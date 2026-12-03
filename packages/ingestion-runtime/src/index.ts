@@ -5,3 +5,5 @@ export * from './product-review-lifecycle.js';
 export * from './batch-store.js';
 export * from './batch-contract.js';
 export * from './batch-service.js';
+export * from './legacy-review-service.js';
+export * from './maintenance-authority.js';

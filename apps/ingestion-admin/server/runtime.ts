@@ -34,6 +34,11 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
     jobRoot: resolve(env.INGESTION_JOB_ROOT ?? defaultJobRoot),
     batchRoot: resolve(env.INGESTION_BATCH_ROOT ?? defaultBatchRoot),
     canonicalRoot: resolve(env.INGESTION_CANONICAL_ROOT ?? join(repositoryRoot, 'data/components')),
+    // Explicit opt-in: reconciliation is a separate private audit ledger and
+    // grants no canonical verification or historical-approval authority.
+    legacyReviewRoot: env.INGESTION_LEGACY_REVIEW_ROOT
+      ? resolve(env.INGESTION_LEGACY_REVIEW_ROOT)
+      : undefined,
     profileRoot: join(repositoryRoot, 'data/ingestion/manufacturer-acquisition-profiles'),
   };
 }
@@ -53,6 +58,8 @@ export async function createProductionOperatorService(
   });
   return Object.assign(batchService, {
     jobService,
+    reviewAuthoredFacts: (...args: Parameters<IngestionJobService['reviewAuthoredFacts']>) =>
+      jobService.reviewAuthoredFacts(...args),
     // The production API receives the batch facade. Source browsing delegates
     // to its ordinary job service so registered byte ownership is identical to
     // direct CLI imports; no URL fetch or canonical lookup is introduced here.

@@ -11,9 +11,15 @@ import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-source-draft-scenario.schema.json' with { type: 'json' };
 import { sourceDraftPvChecks, type SourceDraftPvArray } from './source-draft-pv.js';
+import { installedSourceDraftQuantityUnits } from './source-draft-consumer-contracts.js';
+import {
+  compareEngineeringProperty,
+  type EngineeringPropertyRequirement,
+} from './qualified-engineering-properties.js';
 
 export interface InstalledSourceDraftScenario {
-  version: 'installed-source-draft-scenario.v1';
+  version: 'installed-source-draft-scenario.v1' | 'installed-source-draft-scenario.v2';
+  property_uses?: { instance_id: string; requirements: EngineeringPropertyRequirement[] }[];
   pv_arrays?: SourceDraftPvArray[];
   uses: {
     instance_id: string;
@@ -31,31 +37,7 @@ export interface InstalledSourceDraftScenario {
 }
 // Consumer registry owns electrical meaning and unit: arbitrary source labels
 // are retained for review but cannot accidentally become actionable limits.
-const quantities: Record<string, string> = {
-  input_voltage_range: 'V',
-  output_voltage_range: 'V',
-  operating_voltage_range: 'V',
-  charge_voltage_max: 'V',
-  output_power: 'W',
-  output_apparent_power: 'VA',
-  output_current: 'A',
-  input_current_max: 'A',
-  charge_current: 'A',
-  discharge_current: 'A',
-  ac_phase: 'text',
-  ambient_temperature_range: 'degC',
-  battery_cell_charge_range: 'degC',
-  clearance_above: 'mm',
-  clearance_below: 'mm',
-  max_input_isc: 'A',
-  max_input_voc: 'V',
-  clearance_left: 'mm',
-  clearance_right: 'mm',
-  installed_ambient_max: 'degC',
-  shunt_measurement_max: 'A',
-  measurement_current_range: 'A',
-  measurement_voltage_range: 'V',
-};
+const quantities = installedSourceDraftQuantityUnits;
 const range = (v: DraftValue): v is { min: number; max: number } =>
   typeof v === 'object' && 'min' in v;
 const predicateFor = (quantity: string) =>
@@ -95,7 +77,10 @@ export function bindInstalledSourceDrafts(
 ) {
   if (
     !validScenario(raw) ||
-    (!raw.uses.length && !raw.pv_arrays?.length) ||
+    (!raw.uses.length && !raw.pv_arrays?.length && !raw.property_uses?.length) ||
+    (raw.version === 'installed-source-draft-scenario.v1' && raw.property_uses !== undefined) ||
+    new Set(raw.property_uses?.map((u) => u.instance_id)).size !==
+      (raw.property_uses?.length ?? 0) ||
     new Set(raw.uses.map((u) => u.instance_id)).size !== raw.uses.length ||
     // This version compares a controller-wide array group. Splitting one
     // physical controller into several groups could borrow its entire current
@@ -274,6 +259,57 @@ export function bindInstalledSourceDrafts(
         'Codex-prepared facts are unreviewed; physical wiring, protection, thermal, grounding and installation suitability remain separate',
       fact_ids: [],
     });
+  }
+  // v2 opts into the new backend property contracts explicitly. v1 scenario
+  // replays keep their prior vocabulary and byte-stable results; a canonical
+  // source fact is not silently upgraded because a new consumer was added.
+  for (const use of scenario.property_uses ?? []) {
+    const owners =
+      input.architecture.installation.component_instances?.filter(
+        (i) => i.id === use.instance_id,
+      ) ?? [];
+    const record =
+      owners.length === 1 ? catalog.find((r) => r.id === owners[0]!.component_id) : undefined;
+    const profile = record?.engineering_profile
+      ? parseEngineeringProfile(record.engineering_profile)
+      : undefined;
+    const draft = profile?.source_specification;
+    const exactOwner =
+      draft &&
+      record &&
+      draft.product.id === record.id &&
+      draft.product.model === record.model &&
+      draft.product.hardware_revision === (record.manufacturer_revision ?? null);
+    for (const requirement of use.requirements) {
+      if (!exactOwner) {
+        const contradiction =
+          draft &&
+          record &&
+          (draft.product.id !== record.id ||
+            draft.product.model !== record.model ||
+            (draft.product.hardware_revision !== null &&
+              record.manufacturer_revision != null &&
+              draft.product.hardware_revision !== record.manufacturer_revision));
+        checks.push({
+          instance_id: use.instance_id,
+          quantity: requirement.property_id,
+          status: contradiction ? 'BLOCKED' : 'UNRESOLVED',
+          reason: contradiction
+            ? 'Exact physical component/model/revision contradicts source ownership'
+            : 'Exact physical component/model/revision source ownership unproven',
+          fact_ids: [],
+        });
+        continue;
+      }
+      const comparison = compareEngineeringProperty(draft, requirement);
+      checks.push({
+        instance_id: use.instance_id,
+        quantity: requirement.property_id,
+        status: comparison.status,
+        reason: comparison.comparison + ': ' + comparison.reason + '; ' + comparison.authority,
+        fact_ids: comparison.fact_ids,
+      });
+    }
   }
   checks.push(...sourceDraftPvChecks(input, catalog, scenario.pv_arrays ?? []));
   const content = {

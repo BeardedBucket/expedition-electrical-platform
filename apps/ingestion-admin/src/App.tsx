@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AuthoredDraftView } from './AuthoredDraftView.js';
+import { AuthoredFactReview } from './AuthoredFactReview.js';
 import { ProductReview, SourceLink } from './ProductReview.js';
 import {
   api,
@@ -691,9 +692,19 @@ export function SourceResolution({
   );
 }
 
-function JobPage({ id, client }: { id: string; client: OperatorApi }) {
+function JobPage({
+  id,
+  client,
+  authored = false,
+}: {
+  id: string;
+  client: OperatorApi;
+  authored?: boolean;
+}) {
   const [job, setJob] = useState<OperatorJobDetail>();
-  const [section, setSection] = useState<ReviewSection | 'reviewable'>('overview');
+  const [section, setSection] = useState<ReviewSection | 'reviewable' | 'authored'>(
+    authored ? 'authored' : 'overview',
+  );
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -763,7 +774,7 @@ function JobPage({ id, client }: { id: string; client: OperatorApi }) {
           {starting ? 'Starting preparation…' : 'Start preparation'}
         </button>
       )}
-      {job?.preparation_recovery && (
+      {job?.preparation_recovery && !job.authored_review?.editable && (
         <section>
           <p>
             {job.preparation_recovery.expected_lifecycle_snapshot
@@ -789,6 +800,7 @@ function JobPage({ id, client }: { id: string; client: OperatorApi }) {
             {(
               [
                 'overview',
+                'authored',
                 'reviewable',
                 'unresolved',
                 'evidence',
@@ -803,15 +815,31 @@ function JobPage({ id, client }: { id: string; client: OperatorApi }) {
                 aria-current={section === item ? 'page' : undefined}
                 onClick={() => setSection(item)}
               >
-                {item === 'reviewable'
-                  ? 'Reviewable fields'
-                  : item === 'evidence'
-                    ? 'Evidence / facts'
-                    : item[0].toUpperCase() + item.slice(1)}
+                {item === 'authored'
+                  ? `Authored facts (${job.authored_review?.facts.length ?? 0})`
+                  : item === 'reviewable'
+                    ? 'Reviewable fields'
+                    : item === 'evidence'
+                      ? 'Evidence / facts'
+                      : item[0].toUpperCase() + item.slice(1)}
               </button>
             ))}
           </nav>
-          {section !== 'reviewable' && <Review job={job} section={section} />}
+          {job.authored_review && (
+            <p>
+              {job.authored_review.automatic_fact_count} automatic observations and{' '}
+              {job.authored_review.facts.length} authored proposals are distinct.{' '}
+              <button onClick={() => setSection('authored')}>
+                Review prepared manufacturer facts
+              </button>
+            </p>
+          )}
+          {section === 'authored' && (
+            <AuthoredFactReview job={job} client={client} onUpdate={setJob} />
+          )}
+          {section !== 'reviewable' && section !== 'authored' && (
+            <Review job={job} section={section} />
+          )}
           {job.candidate && (
             <div hidden={section !== 'reviewable'}>
               <ProductReview key={job.summary.id} job={job} client={client} onUpdate={setJob} />
@@ -964,7 +992,8 @@ export default function App({ client = api }: { client?: OperatorApi }) {
       setPending(false);
     }
   }
-  const id = /^#\/jobs\/([^/]+)$/.exec(route)?.[1];
+  const jobRoute = /^#\/jobs\/([^/]+)(?:\/(authored))?$/.exec(route);
+  const id = jobRoute?.[1];
   const batchId = /^#\/batches\/([^/]+)$/.exec(route)?.[1];
   return (
     <>
@@ -988,7 +1017,12 @@ export default function App({ client = api }: { client?: OperatorApi }) {
             <EngineeringPreparation />
           </Suspense>
         ) : id ? (
-          <JobPage key={id} id={id} client={client} />
+          <JobPage
+            key={`${id}.${jobRoute?.[2] ?? ''}`}
+            id={id}
+            client={client}
+            authored={jobRoute?.[2] === 'authored'}
+          />
         ) : route === '#/batches/new' ? (
           <BatchCreate client={client} />
         ) : batchId ? (

@@ -17,6 +17,15 @@ const schemaByCollection = {
   'production-ingestion': 'production-ingestion.schema.json',
 };
 const componentSupportedExtensions = new Set(['.yaml']);
+// Filename selects the closed contract for an executable rule or data set.
+// A malformed artifact cannot fall back to the generic rule schema by editing its identity.
+const ruleSchemaByFilename = new Map([
+  ['architecture-generation.json', 'architecture-generation-policy.schema.json'],
+  ['product-selection.json', 'product-selection-policy.schema.json'],
+  ['recommendation.json', 'recommendation-policy.schema.json'],
+  ['electrical-standards-registry.v1.json', 'electrical-standards-registry.schema.json'],
+  ['us-33cfr-183-table5.v1.json', 'conductor-ampacity-table.schema.json'],
+]);
 
 const displayPath = (filePath, rootDir = process.cwd()) =>
   relative(rootDir, filePath).split(sep).join('/');
@@ -178,19 +187,9 @@ export const validateDataRoot = async (dataRoot = join(process.cwd(), 'data'), o
       throw new Error(`No schema mapping for data file: ${relativePath}`);
     }
 
-    // Phase 4/5/6 policies remain rule collection members, with closed executable
-    // policy schemas that include the existing rule lifecycle metadata.
-    // File identity selects this schema; policy data cannot opt out by changing
-    // its own id. Explicit/tracked scope still owns which files are read.
     const schemaFile = join(
       schemaRoot,
-      collection === 'rules' && basename(dataFile) === 'architecture-generation.json'
-        ? 'architecture-generation-policy.schema.json'
-        : collection === 'rules' && basename(dataFile) === 'product-selection.json'
-          ? 'product-selection-policy.schema.json'
-          : collection === 'rules' && basename(dataFile) === 'recommendation.json'
-            ? 'recommendation-policy.schema.json'
-            : schemaName,
+      (collection === 'rules' && ruleSchemaByFilename.get(basename(dataFile))) || schemaName,
     );
     const validate = ajv.compile(validators.get(schemaFile));
     const document = await readDataFile(dataFile);

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:conductor-ampacity-table",
+  "title": "US Coast Guard Table 5 conductor ampacity dataset",
+  "description": "The v1 dataset pairs each gauge with seven insulation-temperature ampacity cells. Engine-space factors use the same temperature column order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "edition",
+    "publisher",
+    "source",
+    "locator",
+    "temperature_c",
+    "rows",
+    "engine_space_factors",
+    "group_factors",
+    "scope",
+    "separate_minimum_awg",
+    "sheath_minimum_awg",
+    "sheath_18_max_extension_in"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^33-cfr-183-table5-[0-9]{4}$" },
+    "edition": { "type": "string", "format": "date" },
+    "publisher": { "$ref": "#/$defs/nonempty" },
+    "source": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "uri" }
+    },
+    "locator": { "$ref": "#/$defs/nonempty" },
+    "temperature_c": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "array",
+        "minItems": 8,
+        "maxItems": 8,
+        "prefixItems": [{ "type": "string", "pattern": "^(?:[1-9][0-9]*|0{1,4})$" }],
+        "items": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "engine_space_factors": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": { "$ref": "#/$defs/factor" }
+    },
+    "group_factors": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "prefixItems": [{ "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/factor" }],
+        "items": false
+      }
+    },
+    "scope": { "$ref": "#/$defs/nonempty" },
+    "separate_minimum_awg": { "type": "integer", "minimum": 1 },
+    "sheath_minimum_awg": { "type": "integer", "minimum": 1 },
+    "sheath_18_max_extension_in": { "type": "number", "exclusiveMinimum": 0 }
+  },
+  "$defs": {
+    "nonempty": { "type": "string", "minLength": 1 },
+    "factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+  }
+}

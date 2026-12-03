@@ -1,0 +1,945 @@
+battery:
+  nominal_capacity_ah: 100
+capabilities:
+  - id: function.battery
+    port_ids:
+      - source.flag-pair
+    type: energy_storage
+category: battery
+connection_points:
+  - id: battery.negative-flag
+  - id: battery.positive-flag
+electrical:
+  nominal_voltage_v: 12
+engineering_profile:
+  component_id: battle-born-batteries.bb10012
+  evidence:
+    - conditions: []
+      id: edition038.wave3.p27.capacity.1
+      locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+        (BB10012H heater block excluded)
+      manufacturer_revision: null
+      model: BB10012
+      origin: source_stated
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-21T05:26:13.104Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+      source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      statement: "Authored source value reconstruction: capacity 100 Ah"
+    - conditions: []
+      id: edition038.wave3.p27.charge_current.5
+      locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+        (BB10012H heater block excluded)
+      manufacturer_revision: null
+      model: BB10012
+      origin: source_stated
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-21T05:26:13.104Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+      source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      statement: "Authored source value reconstruction: charge_current 50 A"
+    - conditions: []
+      id: edition038.wave3.p27.discharge_current.2
+      locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+        (BB10012H heater block excluded)
+      manufacturer_revision: null
+      model: BB10012
+      origin: source_stated
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-21T05:26:13.104Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+      source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      statement: "Authored source value reconstruction: discharge_current 100 A"
+    - conditions: []
+      id: edition038.wave3.p27.nominal_voltage.0
+      locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+        (BB10012H heater block excluded)
+      manufacturer_revision: null
+      model: BB10012
+      origin: source_stated
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-21T05:26:13.104Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+      source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      statement: "Authored source value reconstruction: nominal_voltage 12 V"
+    - conditions:
+        - Rev 038 publication applicability only. Do not infer installation,
+          series/parallel permission, unrestricted BMS settings or continuous
+          use of surge values.
+      id: wave3.closure.p20.flag_terminal_polarity
+      locator: PDF page 5, terminal callouts; page 14, single battery connection
+      manufacturer_revision: null
+      model: BB10012
+      origin: source_stated
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-21T05:26:13.104Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+      source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      statement: "Authored source value reconstruction: flag_terminal_polarity The
+        documented terminal pair consists of a positive flag post and a negative
+        flag post. text"
+    - conditions: []
+      id: wave3.p27.supported_function.23
+      locator: Exact source product heading/model table establishes battery function;
+        role is a proposed engineering interpretation
+      manufacturer_revision: null
+      model: BB10012
+      origin: engineering_interpretation
+      publisher: Battle Born Batteries
+      retrieved_at: 2026-10-14T19:34:01.037Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+      source_url: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+      statement: Engineering-role interpretation supported by the cited publication.
+  functional_model:
+    functions:
+      - id: function.battery
+        interfaces:
+          - direction: bidirectional
+            domain: dc
+            physical_terminal_group_id: flag-pair
+            physical_terminal_status: source_grouped
+            port_id: source.flag-pair
+            role: battery
+            source_fact_ids:
+              - wave3.closure.p20.flag_terminal_polarity
+        kind: battery
+        source_fact_ids:
+          - wave3.p27.supported_function.23
+    version: functional-engineering.v2
+  manufacturer_revision: null
+  model: BB10012
+  property_bindings:
+    - fact_id: edition038.wave3.p27.capacity.1
+      property_id: battery.nominal_capacity_ah
+    - fact_id: edition038.wave3.p27.charge_current.5
+      property_id: electrical.qualified_charge_current_a
+    - fact_id: edition038.wave3.p27.discharge_current.2
+      property_id: electrical.qualified_discharge_current_a
+    - fact_id: edition038.wave3.p27.nominal_voltage.0
+      property_id: electrical.nominal_voltage_v
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: edition038.wave3.p27.capacity.1
+        locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+          (BB10012H heater block excluded)
+        mode: all
+        normalization: identity
+        normalized:
+          unit: Ah
+          value: 100
+        original:
+          presentation: source_literal
+          unit: Ah
+          value: "100"
+        quantity: capacity
+        source_id: versioned.p27.bb038
+        unresolved_conditions: []
+      - basis: absolute
+        conditions: []
+        context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        direction: input
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: edition038.wave3.p27.charge_current.5
+        locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+          (BB10012H heater block excluded)
+        mode: charge
+        normalization: identity
+        normalized:
+          unit: A
+          value: 50
+        original:
+          presentation: source_literal
+          unit: A
+          value: "50"
+        quantity: charge_current
+        source_id: versioned.p27.bb038
+        unresolved_conditions: []
+      - basis: continuous
+        conditions: []
+        context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: edition038.wave3.p27.discharge_current.2
+        locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+          (BB10012H heater block excluded)
+        mode: discharge
+        normalization: identity
+        normalized:
+          unit: A
+          value: 100
+        original:
+          presentation: source_literal
+          unit: A
+          value: "100"
+        quantity: discharge_current
+        source_id: versioned.p27.bb038
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: edition038.wave3.p27.nominal_voltage.0
+        locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+          (BB10012H heater block excluded)
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 12
+        original:
+          presentation: source_literal
+          unit: V
+          value: "12"
+        quantity: nominal_voltage
+        source_id: versioned.p27.bb038
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p20.flag_terminal_polarity
+        locator: PDF page 5, terminal callouts; page 14, single battery connection
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: The documented terminal pair consists of a positive flag post and a
+            negative flag post.
+        original:
+          presentation: authored_summary
+          unit: text
+          value: The documented terminal pair consists of a positive flag post and a
+            negative flag post.
+        quantity: flag_terminal_polarity
+        source_id: versioned.p27.bb038
+        unresolved_conditions:
+          - Rev 038 publication applicability only. Do not infer installation,
+            series/parallel permission, unrestricted BMS settings or continuous
+            use of surge values.
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p27.supported_function.23
+        locator: Exact source product heading/model table establishes battery function;
+          role is a proposed engineering interpretation
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: battery
+        original:
+          presentation: authored_summary
+          unit: text
+          value: battery
+        quantity: supported_function
+        source_id: p27
+        unresolved_conditions: []
+    holds:
+      - URL filename revision032 redirects to source content revision037;
+        preserve source edition as content-bound decision
+      - Published surge descriptions and charge-temperature/BMS prerequisites
+        require reconciliation; no heater/Smart communications transferred
+      - "UNREVIEWED — NOT ADMITTED: independent human source/product decisions
+        remain pending"
+      - Installed wiring, protection, cooling, access and actual physical
+        instances are not evaluated by component-fact review
+      - Revision037 internally conflicts on operating/charge-temperature and
+        surge/BMS-current predicates. Whole manufacturer row context is
+        retained; product-fact source resolution is held, independently of
+        installation feasibility.
+      - Prior immutable source metadata labeled the retained a190e676... bytes
+        revision037; PDF p2 proves038/2026-08-12. This new append corrects
+        proposed edition identity without rewriting old source metadata or
+        facts.
+      - Independently captured actual037/2026-07-29 is retained historically
+        under249a8ec2...; no blanket applicability to earlier/later physical
+        units.
+      - Both037 and038 retain p7 over500A versus p5/p22 over200A surge wording,
+        p7/p16/p22 thermal differences and current/low-voltage BMS
+        inconsistencies. No winner, conservative invented cutoff or source
+        approval is implied.
+      - New038 source facts are proposed current-document evidence; all
+        superseded legacy-label and historical fact IDs are excluded from the
+        proposed current active admission subset. Canonical scope remains a
+        later human decision.
+    intended_use: Manufacturer component specification and explicit bounded
+      operating comparisons; installed-system feasibility is separate
+    ports:
+      - direction: bidirectional
+        domain: dc
+        id: flag-pair
+        label: Rev 038 positive and negative flag posts
+        source_fact_ids:
+          - wave3.closure.p20.flag_terminal_polarity
+    product:
+      hardware_revision: null
+      id: battle-born-batteries.bb10012
+      manufacturer: Battle Born Batteries
+      manufacturer_part_number: BB10012
+      model: BB10012
+      role_proposal:
+        category: battery
+        product_role: battery
+        source_fact_ids:
+          - wave3.p27.supported_function.23
+    sources:
+      - content_digest: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+        document_revision: null
+        id: p27
+        identity_locator: Exact BB10012 identity and model-owned table/section;
+          publisher/model association proposed for human review
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:34:01.037Z
+        rights: metadata_and_limited_facts_only
+        url: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+      - content_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        document_revision: PMI_BB10012 revision 037; 7/29/2026 (content, not URL)
+        id: p27-hosted-manual
+        identity_locator: Exact BB10012 identity and model-owned table/section;
+          publisher/model association proposed for human review
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:44:03.897Z
+        rights: metadata_and_limited_facts_only
+        url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      - content_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+        document_revision: PMI_BB10012 revision038; printed2026-08-12
+        id: versioned.p27.bb038
+        identity_locator: PDF p2 internal document/revision/date and exact BB10012
+          non-heated model
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:26:13.104Z
+        rights: metadata_and_limited_facts_only
+        url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+      - content_digest: sha256:249a8ec2abb5507063da1d0be42a3f3cd32e0090e319825d1f766c3bb36fafc3
+        document_revision: PMI_BB10012 revision037; printed2026-07-29
+        id: versioned.p27.bb-current-query
+        identity_locator: PDF p2 internal document/revision/date; BB10012 and BB10012H distinct
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:28:04.336Z
+        rights: metadata_and_limited_facts_only
+        url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf?download=1
+      - content_digest: sha256:2321f2200cad20a9e1f2b0eeabc0ad607645e26230b058b4ef42fec0de407731
+        document_revision: PIM_BB10012 revision026; edition stamp04242024
+        id: versioned.p27.bb026-archive
+        identity_locator: PDF p2 edition footer and p3 exact BB10012 contents;
+          manufacturer-attributed distributor archive
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:26:35.555Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.solaris-shop.com/content/BB10012-Manual-Edition.PIM_BB10012Rev026_04242024.pdf
+      - content_digest: sha256:f6af23659ee238e9fa25f3054e3286514e79d596761cc3e7e318c024d1f42305
+        document_revision: null
+        id: versioned.p27.bb-legacy-archive
+        identity_locator: PDF p1 manufacturer-branded BB10012 manual; revision/date
+          unestablished; technical-community attachment is not publisher
+          authentication
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:26:37.862Z
+        rights: metadata_and_limited_facts_only
+        url: https://communityarchive.victronenergy.com/storage/attachments/battle-born-manual.pdf
+      - content_digest: sha256:ca546d058cb618fd6246a0daec1eff628026014224fecba93970a9b24d89f62a
+        document_revision: PMI_BB10012 revision028; printed2025-02-14
+        id: versioned.p27.bb-wayback-20250331170515
+        identity_locator: PDF p2 internal edition and exact BB10012; archive
+          snapshot20250331170515 is not issue date
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:28:07.538Z
+        rights: metadata_and_limited_facts_only
+        url: https://web.archive.org/web/20250331170515id_/https://battlebornbatteries.com/wp-content/uploads/2022/10/100Ah-12V-Standard-Battery-Manual.pdf
+      - content_digest: sha256:3e3424894076fea4d5e05d93f053b68b7520cbf8afadc467d60a68fb65ba0c1c
+        document_revision: PMI_BB10012 revision029; printed2025-07-08
+        id: versioned.p27.bb-wayback-20251016164053
+        identity_locator: PDF p2 internal edition and exact BB10012; archive
+          snapshot20251016164053 is not issue date
+        model: BB10012
+        publisher: Battle Born Batteries
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-21T05:28:12.744Z
+        rights: metadata_and_limited_facts_only
+        url: https://web.archive.org/web/20251016164053id_/https://battlebornbatteries.com/wp-content/uploads/2022/10/100Ah-12V-Standard-Battery-Manual_Rev029_7.8.25.pdf
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: battle-born-batteries.bb10012
+    content_digest: sha256:718073e53f0161998f0622e589fb90ee2bde6ded793f4c30d4ec216aa735548c
+    content_snapshot:
+      battery:
+        nominal_capacity_ah: 100
+      capabilities:
+        - id: function.battery
+          port_ids:
+            - source.flag-pair
+          type: energy_storage
+      category: battery
+      connection_points:
+        - id: battery.negative-flag
+        - id: battery.positive-flag
+      electrical:
+        nominal_voltage_v: 12
+      engineering_profile:
+        component_id: battle-born-batteries.bb10012
+        evidence:
+          - conditions: []
+            id: edition038.wave3.p27.capacity.1
+            locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+              (BB10012H heater block excluded)
+            manufacturer_revision: null
+            model: BB10012
+            origin: source_stated
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-21T05:26:13.104Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+            source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            statement: "Authored source value reconstruction: capacity 100 Ah"
+          - conditions: []
+            id: edition038.wave3.p27.charge_current.5
+            locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+              (BB10012H heater block excluded)
+            manufacturer_revision: null
+            model: BB10012
+            origin: source_stated
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-21T05:26:13.104Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+            source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            statement: "Authored source value reconstruction: charge_current 50 A"
+          - conditions: []
+            id: edition038.wave3.p27.discharge_current.2
+            locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+              (BB10012H heater block excluded)
+            manufacturer_revision: null
+            model: BB10012
+            origin: source_stated
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-21T05:26:13.104Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+            source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            statement: "Authored source value reconstruction: discharge_current 100 A"
+          - conditions: []
+            id: edition038.wave3.p27.nominal_voltage.0
+            locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+              (BB10012H heater block excluded)
+            manufacturer_revision: null
+            model: BB10012
+            origin: source_stated
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-21T05:26:13.104Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+            source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            statement: "Authored source value reconstruction: nominal_voltage 12 V"
+          - conditions:
+              - Rev 038 publication applicability only. Do not infer
+                installation, series/parallel permission, unrestricted BMS
+                settings or continuous use of surge values.
+            id: wave3.closure.p20.flag_terminal_polarity
+            locator: PDF page 5, terminal callouts; page 14, single battery connection
+            manufacturer_revision: null
+            model: BB10012
+            origin: source_stated
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-21T05:26:13.104Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+            source_url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            statement: "Authored source value reconstruction: flag_terminal_polarity The
+              documented terminal pair consists of a positive flag post and a
+              negative flag post. text"
+          - conditions: []
+            id: wave3.p27.supported_function.23
+            locator: Exact source product heading/model table establishes battery function;
+              role is a proposed engineering interpretation
+            manufacturer_revision: null
+            model: BB10012
+            origin: engineering_interpretation
+            publisher: Battle Born Batteries
+            retrieved_at: 2026-10-14T19:34:01.037Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+            source_url: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+            statement: Engineering-role interpretation supported by the cited publication.
+        functional_model:
+          functions:
+            - id: function.battery
+              interfaces:
+                - direction: bidirectional
+                  domain: dc
+                  physical_terminal_group_id: flag-pair
+                  physical_terminal_status: source_grouped
+                  port_id: source.flag-pair
+                  role: battery
+                  source_fact_ids:
+                    - wave3.closure.p20.flag_terminal_polarity
+              kind: battery
+              source_fact_ids:
+                - wave3.p27.supported_function.23
+          version: functional-engineering.v2
+        manufacturer_revision: null
+        model: BB10012
+        property_bindings:
+          - fact_id: edition038.wave3.p27.capacity.1
+            property_id: battery.nominal_capacity_ah
+          - fact_id: edition038.wave3.p27.charge_current.5
+            property_id: electrical.qualified_charge_current_a
+          - fact_id: edition038.wave3.p27.discharge_current.2
+            property_id: electrical.qualified_discharge_current_a
+          - fact_id: edition038.wave3.p27.nominal_voltage.0
+            property_id: electrical.nominal_voltage_v
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: edition038.wave3.p27.capacity.1
+              locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+                (BB10012H heater block excluded)
+              mode: all
+              normalization: identity
+              normalized:
+                unit: Ah
+                value: 100
+              original:
+                presentation: source_literal
+                unit: Ah
+                value: "100"
+              quantity: capacity
+              source_id: versioned.p27.bb038
+              unresolved_conditions: []
+            - basis: absolute
+              conditions: []
+              context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              direction: input
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: edition038.wave3.p27.charge_current.5
+              locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+                (BB10012H heater block excluded)
+              mode: charge
+              normalization: identity
+              normalized:
+                unit: A
+                value: 50
+              original:
+                presentation: source_literal
+                unit: A
+                value: "50"
+              quantity: charge_current
+              source_id: versioned.p27.bb038
+              unresolved_conditions: []
+            - basis: continuous
+              conditions: []
+              context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: edition038.wave3.p27.discharge_current.2
+              locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+                (BB10012H heater block excluded)
+              mode: discharge
+              normalization: identity
+              normalized:
+                unit: A
+                value: 100
+              original:
+                presentation: source_literal
+                unit: A
+                value: "100"
+              quantity: discharge_current
+              source_id: versioned.p27.bb038
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: edition038.wave3.p27.nominal_voltage.0
+              locator: PMI_BB10012 revision038; PMI_BB10012 revision038, PDF p7 BB10012 table
+                (BB10012H heater block excluded)
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 12
+              original:
+                presentation: source_literal
+                unit: V
+                value: "12"
+              quantity: nominal_voltage
+              source_id: versioned.p27.bb038
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p20.flag_terminal_polarity
+              locator: PDF page 5, terminal callouts; page 14, single battery connection
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: The documented terminal pair consists of a positive flag post and a
+                  negative flag post.
+              original:
+                presentation: authored_summary
+                unit: text
+                value: The documented terminal pair consists of a positive flag post and a
+                  negative flag post.
+              quantity: flag_terminal_polarity
+              source_id: versioned.p27.bb038
+              unresolved_conditions:
+                - Rev 038 publication applicability only. Do not infer
+                  installation, series/parallel permission, unrestricted BMS
+                  settings or continuous use of surge values.
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p27.supported_function.23
+              locator: Exact source product heading/model table establishes battery function;
+                role is a proposed engineering interpretation
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: battery
+              original:
+                presentation: authored_summary
+                unit: text
+                value: battery
+              quantity: supported_function
+              source_id: p27
+              unresolved_conditions: []
+          holds:
+            - URL filename revision032 redirects to source content revision037;
+              preserve source edition as content-bound decision
+            - Published surge descriptions and charge-temperature/BMS
+              prerequisites require reconciliation; no heater/Smart
+              communications transferred
+            - "UNREVIEWED — NOT ADMITTED: independent human source/product
+              decisions remain pending"
+            - Installed wiring, protection, cooling, access and actual physical
+              instances are not evaluated by component-fact review
+            - Revision037 internally conflicts on operating/charge-temperature
+              and surge/BMS-current predicates. Whole manufacturer row context
+              is retained; product-fact source resolution is held, independently
+              of installation feasibility.
+            - Prior immutable source metadata labeled the retained a190e676...
+              bytes revision037; PDF p2 proves038/2026-08-12. This new append
+              corrects proposed edition identity without rewriting old source
+              metadata or facts.
+            - Independently captured actual037/2026-07-29 is retained
+              historically under249a8ec2...; no blanket applicability to
+              earlier/later physical units.
+            - Both037 and038 retain p7 over500A versus p5/p22 over200A surge
+              wording, p7/p16/p22 thermal differences and current/low-voltage
+              BMS inconsistencies. No winner, conservative invented cutoff or
+              source approval is implied.
+            - New038 source facts are proposed current-document evidence; all
+              superseded legacy-label and historical fact IDs are excluded from
+              the proposed current active admission subset. Canonical scope
+              remains a later human decision.
+          intended_use: Manufacturer component specification and explicit bounded
+            operating comparisons; installed-system feasibility is separate
+          ports:
+            - direction: bidirectional
+              domain: dc
+              id: flag-pair
+              label: Rev 038 positive and negative flag posts
+              source_fact_ids:
+                - wave3.closure.p20.flag_terminal_polarity
+          product:
+            hardware_revision: null
+            id: battle-born-batteries.bb10012
+            manufacturer: Battle Born Batteries
+            manufacturer_part_number: BB10012
+            model: BB10012
+            role_proposal:
+              category: battery
+              product_role: battery
+              source_fact_ids:
+                - wave3.p27.supported_function.23
+          sources:
+            - content_digest: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+              document_revision: null
+              id: p27
+              identity_locator: Exact BB10012 identity and model-owned table/section;
+                publisher/model association proposed for human review
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:34:01.037Z
+              rights: metadata_and_limited_facts_only
+              url: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+            - content_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              document_revision: PMI_BB10012 revision 037; 7/29/2026 (content, not URL)
+              id: p27-hosted-manual
+              identity_locator: Exact BB10012 identity and model-owned table/section;
+                publisher/model association proposed for human review
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:44:03.897Z
+              rights: metadata_and_limited_facts_only
+              url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            - content_digest: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+              document_revision: PMI_BB10012 revision038; printed2026-08-12
+              id: versioned.p27.bb038
+              identity_locator: PDF p2 internal document/revision/date and exact BB10012
+                non-heated model
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:26:13.104Z
+              rights: metadata_and_limited_facts_only
+              url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+            - content_digest: sha256:249a8ec2abb5507063da1d0be42a3f3cd32e0090e319825d1f766c3bb36fafc3
+              document_revision: PMI_BB10012 revision037; printed2026-07-29
+              id: versioned.p27.bb-current-query
+              identity_locator: PDF p2 internal document/revision/date; BB10012 and BB10012H
+                distinct
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:28:04.336Z
+              rights: metadata_and_limited_facts_only
+              url: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf?download=1
+            - content_digest: sha256:2321f2200cad20a9e1f2b0eeabc0ad607645e26230b058b4ef42fec0de407731
+              document_revision: PIM_BB10012 revision026; edition stamp04242024
+              id: versioned.p27.bb026-archive
+              identity_locator: PDF p2 edition footer and p3 exact BB10012 contents;
+                manufacturer-attributed distributor archive
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:26:35.555Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.solaris-shop.com/content/BB10012-Manual-Edition.PIM_BB10012Rev026_04242024.pdf
+            - content_digest: sha256:f6af23659ee238e9fa25f3054e3286514e79d596761cc3e7e318c024d1f42305
+              document_revision: null
+              id: versioned.p27.bb-legacy-archive
+              identity_locator: PDF p1 manufacturer-branded BB10012 manual; revision/date
+                unestablished; technical-community attachment is not publisher
+                authentication
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:26:37.862Z
+              rights: metadata_and_limited_facts_only
+              url: https://communityarchive.victronenergy.com/storage/attachments/battle-born-manual.pdf
+            - content_digest: sha256:ca546d058cb618fd6246a0daec1eff628026014224fecba93970a9b24d89f62a
+              document_revision: PMI_BB10012 revision028; printed2025-02-14
+              id: versioned.p27.bb-wayback-20250331170515
+              identity_locator: PDF p2 internal edition and exact BB10012; archive
+                snapshot20250331170515 is not issue date
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:28:07.538Z
+              rights: metadata_and_limited_facts_only
+              url: https://web.archive.org/web/20250331170515id_/https://battlebornbatteries.com/wp-content/uploads/2022/10/100Ah-12V-Standard-Battery-Manual.pdf
+            - content_digest: sha256:3e3424894076fea4d5e05d93f053b68b7520cbf8afadc467d60a68fb65ba0c1c
+              document_revision: PMI_BB10012 revision029; printed2025-07-08
+              id: versioned.p27.bb-wayback-20251016164053
+              identity_locator: PDF p2 internal edition and exact BB10012; archive
+                snapshot20251016164053 is not issue date
+              model: BB10012
+              publisher: Battle Born Batteries
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-21T05:28:12.744Z
+              rights: metadata_and_limited_facts_only
+              url: https://web.archive.org/web/20251016164053id_/https://battlebornbatteries.com/wp-content/uploads/2022/10/100Ah-12V-Standard-Battery-Manual_Rev029_7.8.25.pdf
+          version: source-grounded-draft.v2
+      id: battle-born-batteries.bb10012
+      manufacturer: Battle Born Batteries
+      model: BB10012
+      part_number: BB10012
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: bb10012.flag-pair
+            port_id: source.flag-pair
+            source_fact_ids:
+              - wave3.closure.p20.flag_terminal_polarity
+            terminal_ids:
+              - battery.positive-flag
+              - battery.negative-flag
+        terminals:
+          - conductor: positive
+            label: positive flag post
+            point_id: battery.positive-flag
+            source_fact_ids:
+              - wave3.closure.p20.flag_terminal_polarity
+          - conductor: negative
+            label: negative flag post
+            point_id: battery.negative-flag
+            source_fact_ids:
+              - wave3.closure.p20.flag_terminal_polarity
+        version: physical-connection-model.v1
+      ports:
+        - direction: bidirectional
+          domain: dc
+          id: source.flag-pair
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+          voltage_v: 12
+      product_family: null
+      product_role: battery
+      source_refs:
+        - candidate_id: production-candidate.authored.a3e0377e0d5b81f36b6c6828
+          content_hash: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+          fact_ids:
+            - wave3.closure.p20.flag_terminal_polarity
+            - wave3.p27.supported_function.23
+          id: p27
+          publisher: Battle Born Batteries
+          retrieved_at: 2026-10-14T19:34:01.037Z
+          review_id: approval.authored.504835e7f4de66948e3700e9
+          type: other
+          uri: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+        - candidate_id: production-candidate.authored.a3e0377e0d5b81f36b6c6828
+          content_hash: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+          fact_ids:
+            - edition038.wave3.p27.capacity.1
+            - edition038.wave3.p27.capacity.1.projection.battery.nominal_capacity_ah
+            - edition038.wave3.p27.charge_current.5
+            - edition038.wave3.p27.discharge_current.2
+            - edition038.wave3.p27.nominal_voltage.0
+            - edition038.wave3.p27.nominal_voltage.0.projection.electrical.nominal_voltage_v
+            - wave3.closure.p20.flag_terminal_polarity
+            - wave3.closure.p20.flag_terminal_polarity.projection.physical_connection_model
+            - wave3.p27.supported_function.23
+          id: versioned.p27.bb038
+          publisher: Battle Born Batteries
+          retrieved_at: 2026-10-21T05:26:13.104Z
+          review_id: approval.authored.504835e7f4de66948e3700e9
+          type: other
+          uri: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+    id: engineering-verification.bb95294fa7e35ba3e18f23afc6e1c855f1d01d8ec51d6430f265bb4858e87315
+    lineage_digest: sha256:f473f03280018acbc5fb3afd4e557f9963a581759e05ddd72e75f55dbed26be8
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:f08c46eb59964a535970f0e3435815ee95bdbe35695d59518571189cc38888ab
+      job_id: f3c76d54-26dd-498f-b507-b3feb751a13d
+      promotion_digest: sha256:f7affe90ebc6079a1381cde408f6b20ab0576894014b9d15b8c33e414f98fa2f
+      write_digest: sha256:be59798a0514f8181fa1b27ff848e31663f81189973bbfa4edf31ff7aee8aedf
+    recorded_at: 2026-11-18T22:12:16.007Z
+    revision: 1
+id: battle-born-batteries.bb10012
+manufacturer: Battle Born Batteries
+model: BB10012
+part_number: BB10012
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: bb10012.flag-pair
+      port_id: source.flag-pair
+      source_fact_ids:
+        - wave3.closure.p20.flag_terminal_polarity
+      terminal_ids:
+        - battery.positive-flag
+        - battery.negative-flag
+  terminals:
+    - conductor: positive
+      label: positive flag post
+      point_id: battery.positive-flag
+      source_fact_ids:
+        - wave3.closure.p20.flag_terminal_polarity
+    - conductor: negative
+      label: negative flag post
+      point_id: battery.negative-flag
+      source_fact_ids:
+        - wave3.closure.p20.flag_terminal_polarity
+  version: physical-connection-model.v1
+ports:
+  - direction: bidirectional
+    domain: dc
+    id: source.flag-pair
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+    voltage_v: 12
+product_family: null
+product_role: battery
+source_refs:
+  - candidate_id: production-candidate.authored.a3e0377e0d5b81f36b6c6828
+    content_hash: sha256:3d176ed0b757f5cf40fc2f73da6b1720236598dc30fc609e0c371ad0f979340d
+    fact_ids:
+      - wave3.closure.p20.flag_terminal_polarity
+      - wave3.p27.supported_function.23
+    id: p27
+    publisher: Battle Born Batteries
+    retrieved_at: 2026-10-14T19:34:01.037Z
+    review_id: approval.authored.504835e7f4de66948e3700e9
+    type: other
+    uri: https://battlebornbatteries.com/products/100ah-12v-lifepo4-deep-cycle-battery?variant=52064917848345
+  - candidate_id: production-candidate.authored.a3e0377e0d5b81f36b6c6828
+    content_hash: sha256:a190e6760b3c35038e5dcdc24d5fbc5cd62f4caebc7d123295d8c3f38044afe8
+    fact_ids:
+      - edition038.wave3.p27.capacity.1
+      - edition038.wave3.p27.capacity.1.projection.battery.nominal_capacity_ah
+      - edition038.wave3.p27.charge_current.5
+      - edition038.wave3.p27.discharge_current.2
+      - edition038.wave3.p27.nominal_voltage.0
+      - edition038.wave3.p27.nominal_voltage.0.projection.electrical.nominal_voltage_v
+      - wave3.closure.p20.flag_terminal_polarity
+      - wave3.closure.p20.flag_terminal_polarity.projection.physical_connection_model
+      - wave3.p27.supported_function.23
+    id: versioned.p27.bb038
+    publisher: Battle Born Batteries
+    retrieved_at: 2026-10-21T05:26:13.104Z
+    review_id: approval.authored.504835e7f4de66948e3700e9
+    type: other
+    uri: https://cdn.shopify.com/s/files/1/0981/3924/2777/files/BB10012_BB1002H_Manual.pdf
+verification_status: verified

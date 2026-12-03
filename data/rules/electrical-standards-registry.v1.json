@@ -1,0 +1,643 @@
+{
+  "version": "wave3-2026-11-18.v1",
+  "profiles": [
+    {
+      "id": "nfpa-1192-2026",
+      "publisher": "NFPA",
+      "document": "NFPA 1192",
+      "edition": "2026",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.nfpa.org/product/nfpa-1192-standard/p1192code",
+        "locator": "2026 edition details and scope"
+      },
+      "applicability": {
+        "classes": ["rv", "van", "trailer"],
+        "countries": ["US"],
+        "scopes": ["branch", "battery", "charging", "shore"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "RVIA member-inspection transition began June 1, 2026, with required member enforcement September 1, 2026. This is separate from legal adoption."
+      ]
+    },
+    {
+      "id": "rvia-dc-2025",
+      "publisher": "ANSI/RVIA",
+      "document": "DC Standard for DC Voltage Systems in RVs",
+      "edition": "2025",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.rvia.org/standards-regulations/association-and-ansi-adopted-standards",
+        "locator": "Association Adopted Standards"
+      },
+      "applicability": {
+        "classes": ["rv", "van", "trailer"],
+        "countries": ["US"],
+        "scopes": ["branch", "battery", "charging"],
+        "domains": ["dc"],
+        "max_nominal_v": 60
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "nfpa-70-2026",
+      "publisher": "NFPA",
+      "document": "NFPA 70 (NEC)",
+      "edition": "2026",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.nfpa.org/codes-and-standards/nfpa-70-development/70",
+        "locator": "Current edition and issued amendments"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid", "rv", "van", "trailer", "park_model"],
+        "countries": ["US"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "related": ["ma-527-cmr-12-2026"],
+      "history": [
+        "RVIA identifies Article 551 for its 2026 RV inspection handbook. Federal, state, local and application-specific adoption needs distinct evidence."
+      ]
+    },
+    {
+      "id": "ma-527-cmr-12-2026",
+      "publisher": "Massachusetts BFPR",
+      "document": "527 CMR 12.00",
+      "edition": "2026-04-24",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.mass.gov/info-details/massachusetts-electrical-code",
+        "locator": "2026 state electrical code effective-date notice"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "countries": ["US"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": [
+        "applicable_base_code_release_and_local_amendments_need_rule_qualification"
+      ],
+      "rules": [],
+      "related": ["nfpa-70-2026"],
+      "adoptions": [
+        {
+          "country": "US",
+          "region": "MA",
+          "from": "2026-04-24",
+          "use": "binding",
+          "source": {
+            "url": "https://www.mass.gov/info-details/massachusetts-electrical-code",
+            "locator": "State effective date and link to the amendments"
+          }
+        }
+      ],
+      "history": [
+        "Incorporates the specified NFPA 70:2026 release with Massachusetts modifications. Subsequent NFPA amendments require state promulgation."
+      ]
+    },
+    {
+      "id": "nfpa-70-2023",
+      "publisher": "NFPA",
+      "document": "NFPA 70 (NEC)",
+      "edition": "2023",
+      "lifecycle": "historical",
+      "source": {
+        "url": "https://link.nfpa.org/all-publications/1192/2026",
+        "locator": "NFPA LiNK edition catalog lists NFPA 70:2023"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid", "rv", "van", "trailer", "park_model"],
+        "countries": ["US"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "rvia-a1195-2025",
+      "publisher": "ANSI/RVIA",
+      "document": "A119.5 Park Model Recreational Vehicle Standard",
+      "edition": "2025",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.rvia.org/standards-regulations/association-and-ansi-adopted-standards",
+        "locator": "Association and ANSI adopted standards"
+      },
+      "applicability": {
+        "classes": ["park_model"],
+        "countries": ["US"],
+        "scopes": ["branch", "shore"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "abyc-e11-2025",
+      "publisher": "ABYC",
+      "document": "E-11",
+      "edition": "2025 / Supplement 65",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://abycinc.org/news/supplement65/",
+        "locator": "2025–2026 supplement and revised E-11"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "related": [
+        "abyc-e10-metadata",
+        "abyc-e13-2025",
+        "iso-13297-ac-2020-amd1-2022",
+        "iso-13297-dc-2020-amd1-2022"
+      ],
+      "history": ["Voluntary industry standard absent applicable incorporation."]
+    },
+    {
+      "id": "abyc-e10-metadata",
+      "publisher": "ABYC",
+      "document": "E-10",
+      "edition": "Edition not verified",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://abycinc.org/standards-list/",
+        "locator": "Electrical Division, Storage Batteries"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": ["battery", "charging"],
+        "domains": ["dc"]
+      },
+      "open_obligations": ["exact_edition_unverified", "normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "abyc-e13-2025",
+      "publisher": "ABYC",
+      "document": "E-13",
+      "edition": "2025 / Supplement 65",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://abycinc.org/news/standardsupdatewebinar/",
+        "locator": "2025 supplement revision notice"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": ["battery", "charging"],
+        "domains": ["dc"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "iso-13297-ac-2020-amd1-2022",
+      "publisher": "ISO",
+      "document": "ISO 13297",
+      "edition": "2020 + Amd 1:2022",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.iso.org/standard/69551.html",
+        "locator": "Published edition, abstract, amendments, exclusions and lifecycle"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ],
+        "domains": ["ac"],
+        "max_nominal_v": 250,
+        "phases": 1
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "Publisher scope covers small-craft DC up to 50 V and single-phase AC up to 250 V. Propulsion and three-phase are distinct. The registry exposes separate AC/DC scope recommendations."
+      ],
+      "related": ["iso-13297-dc-2020-amd1-2022"]
+    },
+    {
+      "id": "iso-13297-1-dis",
+      "publisher": "ISO",
+      "document": "ISO/DIS 13297-1",
+      "edition": "Draft edition 1",
+      "lifecycle": "draft",
+      "source": {
+        "url": "https://www.iso.org/standard/69551.html",
+        "locator": "Next version under development"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "iso-13297-2014",
+      "publisher": "ISO",
+      "document": "ISO 13297",
+      "edition": "2014",
+      "lifecycle": "withdrawn",
+      "source": {
+        "url": "https://www.iso.org/standard/69551.html",
+        "locator": "Publication lifecycle"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "iec-60364-4-43-2023",
+      "publisher": "IEC",
+      "document": "IEC 60364-4-43",
+      "edition": "2023",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://webstore.iec.ch/en/publication/28432",
+        "locator": "Edition and scope for overcurrent protection"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "iec-60364-5-52-amd1-2024",
+      "publisher": "IEC",
+      "document": "IEC 60364-5-52",
+      "edition": "2009 + Amd 1:2024",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://webstore.iec.ch/en/publication/103734",
+        "locator": "Consolidated edition and wiring-system scope"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "bs-7671-a4-2026",
+      "publisher": "BSI/IET",
+      "document": "BS 7671",
+      "edition": "2018 + A4:2026",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://electrical.theiet.org/wiring-matters/years/2026/109-april-2026/mythbuster-13-the-four-amendments-to-the-rumour-mill/",
+        "locator": "Publication and October 2026 transition"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "countries": ["GB"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "Published 2026-04-15. Publisher says A2 plus A3 withdrawn 2026-10-15. Existing installations depend on actual history and regulatory context."
+      ]
+    },
+    {
+      "id": "bs-7671-a3-2024",
+      "publisher": "BSI/IET",
+      "document": "BS 7671",
+      "edition": "2018 + A2:2022 + A3:2024",
+      "lifecycle": "withdrawn",
+      "source": {
+        "url": "https://electrical.theiet.org/wiring-matters/years/2026/109-april-2026/mythbuster-13-the-four-amendments-to-the-rumour-mill/",
+        "locator": "Withdrawn predecessor and transitional work"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "countries": ["GB"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": []
+    },
+    {
+      "id": "as-nzs-3000-2018",
+      "publisher": "Standards Australia / Standards New Zealand",
+      "document": "AS/NZS 3000",
+      "edition": "2018",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.standards.org.au/flagship-projects/wiring-rules",
+        "locator": "Wiring Rules project and verified base scope"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid"],
+        "countries": ["AU", "NZ"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": ["Edition and local amendments must be resolved from the governing instrument."]
+    },
+    {
+      "id": "as-nzs-3001-1-2022",
+      "publisher": "Standards Australia / Standards New Zealand",
+      "document": "AS/NZS 3001.1",
+      "edition": "2022",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.legislation.govt.nz/secondary-legislation/pco-drafted/2025/225/en/2025-10-13.pdf",
+        "locator": "Schedule 2, installation site-supply part and NZ modifications"
+      },
+      "applicability": {
+        "classes": ["building", "workshop", "off_grid", "rv", "van", "trailer", "park_model"],
+        "countries": ["AU", "NZ"],
+        "scopes": ["feeder", "service", "shore"],
+        "domains": ["ac"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "New Zealand SL 2025/225 cites this edition with modifications. Applicability and use of transitional measures need site evidence."
+      ]
+    },
+    {
+      "id": "as-nzs-3001-2-2022",
+      "publisher": "Standards Australia / Standards New Zealand",
+      "document": "AS/NZS 3001.2",
+      "edition": "2022",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.legislation.govt.nz/secondary-legislation/pco-drafted/2025/225/en/2025-10-13.pdf",
+        "locator": "Schedule 2, connectable-installation part and NZ modifications"
+      },
+      "applicability": {
+        "classes": ["rv", "van", "trailer", "park_model"],
+        "countries": ["AU", "NZ"],
+        "scopes": ["branch", "feeder", "shore"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "New Zealand SL 2025/225 cites this edition with modifications. Applicability and use of transitional measures need site evidence."
+      ]
+    },
+    {
+      "id": "csa-z240-rv-2023",
+      "publisher": "CSA Group",
+      "document": "Z240 RV Series / Z240.6.2 / C22.2 No. 148",
+      "edition": "2023",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://webstore.ansi.org/standards/csa/csaz240rvseries2023",
+        "locator": "CSA scope and electrical part in authorized standards catalog"
+      },
+      "applicability": {
+        "classes": ["rv", "van", "trailer"],
+        "countries": ["CA"],
+        "scopes": ["branch", "charging", "battery", "shore"]
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "Provincial adoption and whether the particular vehicle is within the cord-connected electrical part remain separate."
+      ]
+    },
+    {
+      "id": "us-33cfr-183-i-2025",
+      "publisher": "US Coast Guard / DHS",
+      "document": "33 CFR Part 183 Subpart I",
+      "edition": "2025-07-01 annual snapshot",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.ecfr.gov/current/title-33/chapter-I/subchapter-S/part-183/subpart-I",
+        "locator": "Sections 183.401, 183.405, 183.425, 183.455, 183.460"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "countries": ["US"],
+        "scopes": ["branch"],
+        "domains": ["dc"],
+        "required_premises": [
+          "covered_boat_manufacturing_scope",
+          "inboard_gasoline_engine",
+          "permanently_installed_circuit"
+        ]
+      },
+      "open_obligations": [
+        "table5_current_carrying_and_derating_remain_separate",
+        "placement_device_type_and_other_federal_requirements_unqualified"
+      ],
+      "rules": [
+        {
+          "id": "us-183-455-c1-low-voltage-cap",
+          "applicability": {
+            "scopes": ["branch"],
+            "domains": ["dc"],
+            "nominal_below_v": 50,
+            "required_premises": ["ordinary_ungrounded_conductor"],
+            "excluded_premises": [
+              "current_limiting_resistance_conductor",
+              "secondary_ignition_conductor",
+              "short_appliance_pigtail",
+              "cranking_motor_supply"
+            ]
+          },
+          "source": {
+            "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title33-vol2/pdf/CFR-2025-title33-vol2-sec183-455.pdf",
+            "locator": "33 CFR 183.455(c)(1) and (e), with Table 5 reference from 183.425"
+          },
+          "effect": {
+            "kind": "ocpd_max_reference",
+            "reference": "published_base_conductor_ampacity",
+            "basis_id": "33-cfr-183-table5-2025",
+            "factor": 1.5
+          }
+        },
+        {
+          "id": "us-183-455-d-protector-voltage",
+          "applicability": {
+            "scopes": ["branch"],
+            "domains": ["dc"],
+            "nominal_below_v": 50,
+            "required_premises": ["ordinary_ungrounded_conductor"],
+            "excluded_premises": [
+              "current_limiting_resistance_conductor",
+              "secondary_ignition_conductor",
+              "short_appliance_pigtail",
+              "cranking_motor_supply"
+            ]
+          },
+          "source": {
+            "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title33-vol2/pdf/CFR-2025-title33-vol2-sec183-455.pdf",
+            "locator": "33 CFR 183.455(d) and (e)"
+          },
+          "effect": {
+            "kind": "ocpd_min_nominal_voltage"
+          }
+        }
+      ],
+      "adoptions": [
+        {
+          "country": "US",
+          "from": "2025-07-01",
+          "use": "binding",
+          "source": {
+            "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title33-vol2/pdf/CFR-2025-title33-vol2-sec183-455.pdf",
+            "locator": "Annual CFR edition supported for this scope. Date is the supported snapshot boundary, rather than the original enactment."
+          }
+        }
+      ],
+      "history": [
+        "Narrow implementation for ordinary installed DC branches on regulated inboard-gasoline boats. Source review confirms the same relevant language in eCFR displayed as of 2026-11-12."
+      ]
+    },
+    {
+      "id": "iso-13297-dc-2020-amd1-2022",
+      "publisher": "ISO",
+      "document": "ISO 13297",
+      "edition": "2020 + Amd 1:2022",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://www.iso.org/standard/69551.html",
+        "locator": "Published edition, abstract, amendments, exclusions and lifecycle"
+      },
+      "applicability": {
+        "classes": ["boat"],
+        "scopes": [
+          "branch",
+          "feeder",
+          "service",
+          "pv",
+          "battery",
+          "charging",
+          "shore",
+          "generator_output"
+        ],
+        "domains": ["dc"],
+        "max_nominal_v": 50
+      },
+      "open_obligations": ["normative_sizing_requirements_unqualified"],
+      "rules": [],
+      "history": [
+        "Publisher scope covers small-craft DC up to 50 V and single-phase AC up to 250 V. Propulsion and three-phase are distinct. The registry exposes separate AC/DC scope recommendations."
+      ],
+      "related": ["iso-13297-ac-2020-amd1-2022"]
+    }
+  ]
+}

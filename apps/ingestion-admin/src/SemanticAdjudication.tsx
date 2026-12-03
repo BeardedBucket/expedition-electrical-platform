@@ -697,6 +697,10 @@ export function SemanticAdjudication({
   return (
     <section aria-label="Semantic adjudication" className="specification-review">
       <h2>Specification review</h2>
+      <p>
+        Automatic review statements only. Authored manufacturer facts are reviewed separately in
+        Authored facts; zero automatic statements does not mean zero product facts.
+      </p>
       <p className="workflow-order">
         1 · Find a specification → 2 · Read manufacturer evidence → 3 · Record engineering
         interpretation

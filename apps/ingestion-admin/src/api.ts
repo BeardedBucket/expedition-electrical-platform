@@ -154,6 +154,15 @@ export const verificationApi = {
     ),
 };
 export const api = {
+  authoredFactReview: (
+    id: string,
+    input: Parameters<IngestionJobService['reviewAuthoredFacts']>[1],
+  ) =>
+    request<OperatorJobDetail>(
+      `/${encodeURIComponent(id)}/authored-fact-review`,
+      'POST',
+      input as object,
+    ),
   humanProperties: (
     id: string,
     input: HumanReviewRequest & {

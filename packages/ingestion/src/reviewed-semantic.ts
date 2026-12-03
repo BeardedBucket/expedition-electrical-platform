@@ -32,8 +32,9 @@ import { parseExactUnitValue, resolveUnit } from './units.js';
 import { recognizeSemanticAssertion } from './semantic-rules.js';
 import { isQualificationProvenance } from './qualified-context.js';
 import { previewHumanMapping } from './human-adjudication.js';
+import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
 
-export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v2';
+export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
   readonly intake: ProductIntake;
@@ -104,9 +105,12 @@ export const validateReviewedSemanticDecision = (
 ): readonly string[] => {
   const issues = [...validateProductionArtifactSchema(decision)];
   if (
-    !['reviewed-semantic.v1', 'human-adjudication.v1', REVIEWED_SEMANTIC_POLICY_VERSION].includes(
-      decision.validation_policy_version,
-    )
+    ![
+      'reviewed-semantic.v1',
+      'reviewed-semantic.v2',
+      'human-adjudication.v1',
+      REVIEWED_SEMANTIC_POLICY_VERSION,
+    ].includes(decision.validation_policy_version)
   )
     issues.push('Unsupported reviewed semantic policy version.');
   if (decision.artifact_kind !== 'reviewed_semantic_decision')
@@ -220,6 +224,19 @@ export const reviewedSemanticTargetsForFacts = (
     reviewedSemanticContext(fact, allFacts, acquisitions),
   );
   return productionSemanticFieldDescriptors()
+    .filter((descriptor) => {
+      try {
+        previewReviewedSemanticMapping(
+          descriptor.canonical_field,
+          selectedFacts,
+          allFacts,
+          acquisitions,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    })
     .filter((descriptor) =>
       contexts.every((context) =>
         productionSemanticFieldDescriptor(
@@ -262,6 +279,7 @@ export const previewReviewedSemanticMapping = (
   allFacts: readonly QualifiedFactArtifact[],
   acquisitions: readonly SourceAcquisitionArtifact[],
   reviewedSourceUnit?: string,
+  policyVersion: string = REVIEWED_SEMANTIC_POLICY_VERSION,
 ): ReviewedSemanticMappingPreview => {
   if (!selectedFacts.length) throw new Error('A map decision must select supporting evidence.');
   // Corrected source facts carry a typed, replayable meaning. Sending them back
@@ -314,6 +332,25 @@ export const previewReviewedSemanticMapping = (
     contexts[0]?.region,
   );
   if (!descriptor) throw new Error(`Canonical target '${target}' is not supported.`);
+  if (policyVersion === 'reviewed-semantic.v3')
+    for (const fact of selectedFacts) {
+      if (
+        !['exact', 'structurally_supported'].includes(fact.qualification_state ?? '') ||
+        !fact.metadata.applicability?.value ||
+        !['exact_product', 'exact_mpn_or_sku'].includes(fact.metadata.applicability.kind ?? '')
+      )
+        throw Error(
+          'Requested-model applicability is unresolved; input shape is not semantic eligibility',
+        );
+      assertSemanticTargetMeaning(
+        target,
+        fact.metadata.raw_value,
+        effectiveReviewedSemanticSourceUnit(fact, reviewedSourceUnit),
+        fact.metadata.source_label ?? '',
+        fact.metadata.source_wording ?? fact.metadata.source_label ?? '',
+        descriptor.dimension,
+      );
+    }
   if (reviewedSourceUnit && !descriptor.allows_unit_conversion)
     throw new Error(`Canonical target '${target}' does not allow source-unit recovery.`);
   const targetUnit =
@@ -452,6 +489,7 @@ const validateMappedDecision = (
     allFacts,
     acquisitions,
     decision.source_unit,
+    decision.validation_policy_version,
   );
   if (!deterministicNormalizedValuesEqual(preview.normalized_value, decision.normalized_value))
     throw new Error(

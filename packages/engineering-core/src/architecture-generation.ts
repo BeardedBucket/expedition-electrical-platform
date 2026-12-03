@@ -1,6 +1,7 @@
 /** Node-only Phase 4 entry point. It accepts no product catalog or overlay. */
 export * from './architecture-generation-contracts.js';
 export { ARCHITECTURE_GENERATOR_REVISION } from './architecture-candidate-builder.js';
+import { deriveOperationalNeeds } from './operational-plan.js';
 import defaultPolicy from '../../../data/rules/architecture-generation.json' with { type: 'json' };
 import type {
   ArchitectureGenerationInput,
@@ -17,6 +18,7 @@ import {
 } from './architecture-generation-validation.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { groupArchitectureDemands } from './architecture-demand-groups.js';
+import { suggestStandards, validateProjectDefault } from './standards-policy.js';
 
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
@@ -39,6 +41,7 @@ export const generateArchitectures = (
   const inputDigest = passportDigest(snapshot);
   const policyDigest = passportDigest(policySnapshot);
   const req = snapshot.requirements;
+  if (req.project_default_policy) validateProjectDefault(req.project_default_policy);
   const voltages =
     req.fixed_house_voltage_v === undefined
       ? [...new Set(policySnapshot.candidate_house_voltages_v)].sort((a, b) => a - b)
@@ -95,6 +98,10 @@ export const generateArchitectures = (
       aggregation: 'any_blocked_else_any_unresolved_else_eligible' as const,
       order_affects_authority: false as const,
     },
+    ...(req.operational_plan
+      ? { operational_needs: deriveOperationalNeeds(req.operational_plan) }
+      : {}),
+    ...(req.standards_plan ? { standards_context: suggestStandards(req.standards_plan) } : {}),
     warnings: [
       ...(policySnapshot.status !== 'approved' ? ['generation_policy_requires_human_review'] : []),
       ...(snapshot.assumptions.length ? ['text_assumptions_preserved_without_interpretation'] : []),

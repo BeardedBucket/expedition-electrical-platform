@@ -187,9 +187,20 @@ describe('multifunction and real-record selection', () => {
     );
     const input = verifiedSelectionRequest(corpus);
     const result = evaluateProductSelection(input);
-    expect(result.roles[0]!.candidates).toHaveLength(7);
-    expect(result.roles[0]!.candidates.every((c) => c.status === 'UNRESOLVED')).toBe(true);
-    expect(result.input.corpus.every((c) => c.verification_status === 'unverified')).toBe(true);
+    const candidates = result.roles[0]!.candidates;
+    expect(candidates).toHaveLength(7);
+    expect(candidates.filter((c) => c.status === 'BLOCKED').map((c) => c.component_id)).toEqual([
+      'epoch-batteries.b24100a-c',
+      'victron-energy.scc075015060r',
+    ]);
+    expect(candidates.filter((c) => c.status === 'UNRESOLVED')).toHaveLength(5);
+    expect(
+      result.input.corpus.filter((c) => c.verification_status === 'verified').map((c) => c.id),
+    ).toEqual([
+      'blue-sea-systems.6006',
+      'epoch-batteries.b24100a-c',
+      'victron-energy.scc075015060r',
+    ]);
   });
 });
 
@@ -245,7 +256,7 @@ const pipeline = (shared = false, missingPower = false, withheld = false) => {
   return { selection, ...bound };
 };
 describe('Phase 4 → Phase 5 → exact Phase 3 project-owned demand', () => {
-  it('proves an exact system without a synthetic appliance product', () => {
+  it('replays exact project demand with separate source protection obligations', () => {
     const { input, catalog } = pipeline();
     expect(catalog).toHaveLength(1);
     expect(input.architecture.installation.component_instances).toHaveLength(1);
@@ -255,7 +266,9 @@ describe('Phase 4 → Phase 5 → exact Phase 3 project-owned demand', () => {
     expect(
       passport.decisions
         .filter((d) => d.status !== 'satisfied')
-        .every((d) => d.code === 'inherited_mandatory_condition'),
+        .every((d) =>
+          ['inherited_mandatory_condition', 'source_derived_protection'].includes(d.code),
+        ),
     ).toBe(true);
     expect(passport.result.energy).toMatchObject({
       completeness: 'complete',

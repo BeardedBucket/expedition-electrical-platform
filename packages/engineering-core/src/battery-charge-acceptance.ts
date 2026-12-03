@@ -5,17 +5,24 @@ import {
   type EngineeringSeverity,
 } from './battery-power.js';
 import type { ChargingSourceCapability, ChargingSourceScenarioResult } from './charging-sources.js';
+import {
+  evaluateChargingBus,
+  type ChargingBusPoint,
+  type ChargingBusResult,
+} from './charging-control.js';
 
 export interface BatteryChargeAcceptanceInput {
   readonly battery: BatteryEngineeringInput;
   readonly selectedTopology: BatteryTopology;
   readonly chargingScenario: ChargingSourceScenarioResult;
+  readonly operatingPoint?: Omit<ChargingBusPoint, 'source_available_w'>;
 }
 
 export type BatteryChargeAcceptanceLimitingBasis =
   'source' | 'battery.maximum_continuous' | 'battery.protection_limit' | 'unresolved';
 
 export interface BatteryChargeAcceptanceResult {
+  readonly currentBalance?: ChargingBusResult;
   readonly severity: EngineeringSeverity;
   readonly code: string;
   readonly message: string;
@@ -30,7 +37,13 @@ export interface BatteryChargeAcceptanceResult {
   readonly bankProtectionLimitA?: number;
   readonly usableContinuousChargeA?: number;
   readonly usableContinuousChargePowerW?: number;
+  /** Upper feasibility bound from independently known ceilings. It supplies no dispatch. */
+  readonly staticChargeCapacityBoundA?: number;
+  readonly staticChargeCapacityBoundW?: number;
   readonly selectedBankVoltageV?: number;
+  readonly operatingBusVoltageV?: number;
+  /** Current inside the published recommendation at the stated comparison point. */
+  readonly guidanceCompatibleChargeA?: number;
   readonly hardAcceptanceResolved: boolean;
   readonly guidanceExceeded: boolean;
   readonly limitingBasis: BatteryChargeAcceptanceLimitingBasis;
@@ -72,8 +85,23 @@ export const evaluateBatteryChargeAcceptance = (
       limitingBasis: 'unresolved',
     });
   }
+  return evaluateBatteryChargePoint(
+    input,
+    bank.value.nominalVoltageV,
+    input.battery.chargeCurrent,
+    input.selectedTopology.parallelCount,
+  );
+};
 
-  const semantics = input.battery.chargeCurrent;
+/** Shared arithmetic for explicit input and source-qualified canonical input.
+ * The caller owns topology, product authority and acceptance applicability. */
+export const evaluateBatteryChargePoint = (
+  input: BatteryChargeAcceptanceInput,
+  nominalVoltageV: number,
+  semantics: BatteryEngineeringInput['chargeCurrent'],
+  currentMultiplier: number,
+  applicabilityHolds: readonly string[] = [],
+): BatteryChargeAcceptanceResult => {
   const invalidSemantics =
     semantics !== undefined &&
     [semantics.recommendedA, semantics.maximumContinuousA, semantics.protectionLimitA].some(
@@ -93,22 +121,21 @@ export const evaluateBatteryChargeAcceptance = (
     });
   }
 
-  const parallelCount = input.selectedTopology.parallelCount;
   const bankRecommendedChargeA =
-    semantics?.recommendedA === undefined ? undefined : semantics.recommendedA * parallelCount;
+    semantics?.recommendedA === undefined ? undefined : semantics.recommendedA * currentMultiplier;
   const bankMaximumContinuousChargeA =
     semantics?.maximumContinuousA === undefined
       ? undefined
-      : semantics.maximumContinuousA * parallelCount;
+      : semantics.maximumContinuousA * currentMultiplier;
   const bankProtectionLimitA =
     semantics?.protectionLimitA === undefined
       ? undefined
-      : semantics.protectionLimitA * parallelCount;
+      : semantics.protectionLimitA * currentMultiplier;
 
   const scenario = input.chargingScenario;
   const sourceVoltageV = scenario.batteryVoltageV ?? scenario.designVoltageV;
   const issues: string[] = [];
-  const unresolvedFacts: string[] = [];
+  const unresolvedFacts: string[] = [...applicabilityHolds];
   let sourceAvailableA = scenario.availableCapability.currentA;
   const sourceAvailablePowerW = scenario.availableCapability.powerW;
 
@@ -126,8 +153,8 @@ export const evaluateBatteryChargeAcceptance = (
     unresolvedFacts.push(
       'An explicit source voltage basis is required for charge-current coordination.',
     );
-  } else if (sourceVoltageV !== bank.value.nominalVoltageV) {
-    const issue = `Charging source voltage basis ${sourceVoltageV}V does not match selected bank voltage ${bank.value.nominalVoltageV}V.`;
+  } else if (sourceVoltageV !== nominalVoltageV) {
+    const issue = `Charging source voltage basis ${sourceVoltageV}V does not match selected bank voltage ${nominalVoltageV}V.`;
     return result(input, {
       severity: 'FAIL',
       code: 'battery.charge_acceptance.voltage_incompatible',
@@ -153,6 +180,10 @@ export const evaluateBatteryChargeAcceptance = (
       'A battery recommended or maximum continuous charge acceptance fact is required.',
     );
   }
+  if (bankMaximumContinuousChargeA === undefined)
+    unresolvedFacts.push(
+      'A qualified maximum continuous battery charge acceptance is unavailable.',
+    );
   if (scenario.severity === 'FAIL') {
     issues.push('The charging-source scenario failed and cannot be treated as usable input.');
   }
@@ -160,28 +191,59 @@ export const evaluateBatteryChargeAcceptance = (
     unresolvedFacts.push('The charging-source scenario does not prove total available capability.');
   }
 
+  const currentBalance = input.operatingPoint
+    ? evaluateChargingBus({
+        ...input.operatingPoint,
+        source_available_w:
+          sourceAvailablePowerW ??
+          (sourceAvailableA !== undefined && sourceVoltageV !== undefined
+            ? sourceAvailableA * sourceVoltageV
+            : undefined),
+      })
+    : undefined;
+  const coordinatedA = currentBalance ? currentBalance.battery_charge_a : sourceAvailableA;
+  if (currentBalance?.status === 'unresolved')
+    unresolvedFacts.push('Actual shared-bus delivery/control is unresolved.');
   const guidanceExceeded =
-    sourceAvailableA !== undefined &&
+    coordinatedA !== undefined &&
     bankRecommendedChargeA !== undefined &&
-    sourceAvailableA > bankRecommendedChargeA;
+    coordinatedA > bankRecommendedChargeA;
   if (guidanceExceeded) {
-    issues.push('Source capability exceeds the battery manufacturer recommended charge target.');
+    issues.push('The compared current exceeds the battery manufacturer recommended charge target.');
   }
 
   const exceedsProtection =
-    sourceAvailableA !== undefined &&
+    coordinatedA !== undefined &&
     bankProtectionLimitA !== undefined &&
-    sourceAvailableA > bankProtectionLimitA;
+    coordinatedA > bankProtectionLimitA;
   const exceedsMaximum =
-    sourceAvailableA !== undefined &&
+    coordinatedA !== undefined &&
     bankMaximumContinuousChargeA !== undefined &&
-    sourceAvailableA > bankMaximumContinuousChargeA;
-  const usableContinuousChargeA =
-    sourceAvailableA === undefined || bankMaximumContinuousChargeA === undefined
-      ? sourceAvailableA !== undefined && bankRecommendedChargeA !== undefined && !guidanceExceeded
-        ? sourceAvailableA
-        : undefined
-      : Math.min(sourceAvailableA, bankMaximumContinuousChargeA);
+    coordinatedA > bankMaximumContinuousChargeA;
+  // A capability above a branch limit is a control dependency, not evidence
+  // that that current flows into the battery. Hard failures require an actual
+  // operating point (or an independently failed source scenario).
+  if (!currentBalance && (exceedsMaximum || exceedsProtection))
+    unresolvedFacts.push(
+      'Source capacity exceeds the bank limit; actual current distribution and control are required.',
+    );
+  // Caps constrain the feasible point independently. In particular a
+  // protection ceiling does not throttle a charger to that current.
+  const knownCaps = [
+    sourceAvailableA,
+    bankMaximumContinuousChargeA,
+    bankProtectionLimitA,
+    input.operatingPoint?.battery_current_limit_a,
+  ].filter(validNonNegative);
+  const staticChargeCapacityBoundA = knownCaps.length ? Math.min(...knownCaps) : undefined;
+  if (!currentBalance)
+    unresolvedFacts.push(
+      'An actual routed battery operating point is required to resolve charging power.',
+    );
+  const guidanceCompatibleChargeA =
+    coordinatedA !== undefined && bankRecommendedChargeA !== undefined && !guidanceExceeded
+      ? coordinatedA
+      : undefined;
 
   if (exceedsProtection) {
     const issue = 'Source capability exceeds the battery protection limit.';
@@ -195,14 +257,20 @@ export const evaluateBatteryChargeAcceptance = (
   let code: string;
   let message: string;
   let limitingBasis: BatteryChargeAcceptanceLimitingBasis;
-  if (scenario.severity === 'FAIL' || exceedsProtection || exceedsMaximum) {
+  if (
+    scenario.severity === 'FAIL' ||
+    currentBalance?.status === 'blocked' ||
+    (currentBalance && (exceedsProtection || exceedsMaximum))
+  ) {
     severity = 'FAIL';
     code =
       scenario.severity === 'FAIL'
         ? 'battery.charge_acceptance.source_scenario_failed'
-        : exceedsProtection
-          ? 'battery.charge_acceptance.protection_limit_exceeded'
-          : 'battery.charge_acceptance.maximum_continuous_exceeded';
+        : currentBalance?.status === 'blocked'
+          ? 'battery.charge_acceptance.current_balance_failed'
+          : exceedsProtection
+            ? 'battery.charge_acceptance.protection_limit_exceeded'
+            : 'battery.charge_acceptance.maximum_continuous_exceeded';
     message = issues[issues.length - 1] ?? 'Charge acceptance coordination failed.';
     limitingBasis = exceedsMaximum
       ? 'battery.maximum_continuous'
@@ -218,6 +286,8 @@ export const evaluateBatteryChargeAcceptance = (
     message =
       'Charge acceptance coordination retains known facts but has unresolved capability or acceptance facts.';
     limitingBasis = 'unresolved';
+    if (exceedsMaximum) limitingBasis = 'battery.maximum_continuous';
+    else if (exceedsProtection) limitingBasis = 'battery.protection_limit';
   } else if (guidanceExceeded) {
     severity = 'WARNING';
     code = 'battery.charge_acceptance.recommended_exceeded';
@@ -233,14 +303,17 @@ export const evaluateBatteryChargeAcceptance = (
   }
 
   const hardAcceptanceResolved =
+    currentBalance?.status === 'satisfied' &&
+    coordinatedA !== undefined &&
+    (severity === 'PASS' || severity === 'WARNING') &&
     bankMaximumContinuousChargeA !== undefined &&
     sourceAvailableA !== undefined &&
     scenario.availableCapability.totalResolved &&
     unresolvedFacts.length === 0;
+  const usableContinuousChargeA = hardAcceptanceResolved ? coordinatedA : undefined;
+  const wattsBasis = input.operatingPoint?.bus_voltage_v ?? nominalVoltageV;
   const usableContinuousChargePowerW =
-    usableContinuousChargeA !== undefined
-      ? usableContinuousChargeA * bank.value.nominalVoltageV
-      : undefined;
+    usableContinuousChargeA !== undefined ? usableContinuousChargeA * wattsBasis : undefined;
   return result(input, {
     severity,
     code,
@@ -251,12 +324,21 @@ export const evaluateBatteryChargeAcceptance = (
     bankMaximumContinuousChargeA,
     bankProtectionLimitA,
     usableContinuousChargeA,
+    guidanceCompatibleChargeA,
     usableContinuousChargePowerW,
-    selectedBankVoltageV: bank.value.nominalVoltageV,
+    staticChargeCapacityBoundA,
+    ...(staticChargeCapacityBoundA !== undefined && Number.isFinite(wattsBasis)
+      ? { staticChargeCapacityBoundW: staticChargeCapacityBoundA * wattsBasis }
+      : {}),
+    selectedBankVoltageV: nominalVoltageV,
+    ...(input.operatingPoint?.bus_voltage_v === undefined
+      ? {}
+      : { operatingBusVoltageV: input.operatingPoint.bus_voltage_v }),
     hardAcceptanceResolved,
     guidanceExceeded,
     limitingBasis,
     unresolvedFacts,
     issues,
+    ...(currentBalance ? { currentBalance } : {}),
   });
 };

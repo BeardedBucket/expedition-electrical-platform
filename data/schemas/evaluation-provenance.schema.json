@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:evaluation-provenance",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "evaluation_scope",
+    "evidence_authority",
+    "sandbox_id",
+    "catalog_digest",
+    "authorization_digest"
+  ],
+  "properties": {
+    "version": { "const": "engineering-evaluation-scope.v1" },
+    "evaluation_scope": { "const": "sandbox" },
+    "evidence_authority": { "const": "simulation_only" },
+    "sandbox_id": { "type": "string", "minLength": 1 },
+    "catalog_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "authorization_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+  }
+}

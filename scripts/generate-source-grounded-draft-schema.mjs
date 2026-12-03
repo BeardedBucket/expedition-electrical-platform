@@ -26,18 +26,82 @@ const hash = { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' };
 const nullable = { type: ['string', 'null'] };
 const schema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
-  $id: 'urn:expedition:source-grounded-draft:v1',
+  $id: 'urn:expedition:source-grounded-draft:v2',
   ...obj(
     {
-      version: { const: 'source-grounded-draft.v1' },
+      version: { enum: ['source-grounded-draft.v1', 'source-grounded-draft.v2'] },
       authority: { const: 'codex_prepared_unreviewed' },
-      product: obj({
-        id: text,
-        manufacturer: text,
-        model: text,
-        manufacturer_part_number: nullable,
-        hardware_revision: nullable,
-      }),
+      product: obj(
+        {
+          id: text,
+          manufacturer: text,
+          model: text,
+          manufacturer_part_number: nullable,
+          hardware_revision: nullable,
+          role_proposal: obj(
+            {
+              product_role: {
+                enum: [
+                  'battery',
+                  'inverter_charger',
+                  'inverter',
+                  'charger',
+                  'dc_dc_converter',
+                  'solar_charge_controller',
+                  'fuse',
+                  'breaker',
+                  'fuse_holder',
+                  'disconnect',
+                  'distribution_panel',
+                  'monitor',
+                  'other',
+                ],
+              },
+              category: text,
+              source_fact_ids: { type: 'array', minItems: 1, items: text },
+              protection: obj(
+                {
+                  version: { const: 'authored-protection.v1' },
+                  base_proposal_digest: hash,
+                  source_review_snapshot: hash,
+                  use: { enum: ['primary', 'supplemental', 'passive'] },
+                  domains: {
+                    type: 'array',
+                    minItems: 1,
+                    uniqueItems: true,
+                    items: { enum: ['ac', 'dc'] },
+                  },
+                  // This contact-only projection covers up to 3 phase poles plus
+                  // neutral. Larger assemblies need explicit pole identities and
+                  // a reviewed grouping contract before projecting contacts.
+                  poles: { type: 'integer', minimum: 1, maximum: 4 },
+                  evidence_fact_ids: { ...strings, minItems: 1, uniqueItems: true },
+                  property_fact_ids: { ...strings, minItems: 1, uniqueItems: true },
+                  interruption_bases: {
+                    type: 'array',
+                    items: obj({
+                      fact_id: text,
+                      basis: { enum: ['ultimate', 'ac_symmetrical_rms'] },
+                    }),
+                  },
+                },
+                [
+                  'version',
+                  'base_proposal_digest',
+                  'source_review_snapshot',
+                  'use',
+                  'domains',
+                  'poles',
+                  'evidence_fact_ids',
+                  'property_fact_ids',
+                ],
+              ),
+            },
+            ['product_role', 'category', 'source_fact_ids'],
+          ),
+        },
+        ['id', 'manufacturer', 'model', 'manufacturer_part_number', 'hardware_revision'],
+      ),
       intended_use: text,
       sources: {
         type: 'array',
@@ -80,13 +144,17 @@ const schema = {
           mode: text,
           direction: { enum: ['input', 'output', 'bidirectional', 'none', 'unknown'] },
           electrical_domain: { enum: ['dc', 'ac', 'none', 'unknown'] },
-          original: obj({
-            value: text,
-            unit: text,
-            presentation: {
-              enum: ['source_literal', 'source_value_reconstruction', 'authored_summary'],
+          original: obj(
+            {
+              value: text,
+              unit: text,
+              source_literal: text,
+              presentation: {
+                enum: ['source_literal', 'source_value_reconstruction', 'authored_summary'],
+              },
             },
-          }),
+            ['value', 'unit', 'presentation'],
+          ),
           normalized: obj({ value, unit: text }),
           normalization: {
             enum: [
@@ -100,6 +168,8 @@ const schema = {
               'ma_to_a',
               'percent_to_fraction',
               'minutes_to_seconds',
+              'fahrenheit_to_celsius',
+              'percent_per_celsius_to_percent_per_kelvin',
             ],
           },
           source_id: text,
@@ -114,14 +184,20 @@ const schema = {
       ports: {
         type: 'array',
         minItems: 1,
-        items: obj({
-          id: text,
-          label: text,
-          domain: { enum: ['dc', 'ac'] },
-          direction: { enum: ['input', 'output', 'bidirectional'] },
-          voltage_v: { anyOf: [{ type: 'number' }, range] },
-          source_fact_ids: strings,
-        }),
+        // Physical grouping and electrical rating are independent evidence.
+        // v2 may preserve a known group while its unconditional voltage remains
+        // unknown. The parser still validates every supplied voltage premise.
+        items: obj(
+          {
+            id: text,
+            label: text,
+            domain: { enum: ['dc', 'ac'] },
+            direction: { enum: ['input', 'output', 'bidirectional'] },
+            voltage_v: { anyOf: [{ type: 'number' }, range] },
+            source_fact_ids: strings,
+          },
+          ['id', 'label', 'domain', 'direction', 'source_fact_ids'],
+        ),
       },
       power_paths: {
         type: 'array',
@@ -132,6 +208,33 @@ const schema = {
     ['version', 'authority', 'product', 'intended_use', 'sources', 'facts', 'holds'],
   ),
 };
+// v2 keeps the publisher's lexical range/phase text separate from the value
+// reconstruction consumed by the codec. It also carries an explicitly proposed
+// role, backed by facts, without introducing human approval. Historical v1 is
+// closed to these additions and retains its normalization semantics.
+schema.allOf = [
+  {
+    if: { properties: { version: { const: 'source-grounded-draft.v1' } } },
+    then: {
+      properties: {
+        product: { not: { required: ['role_proposal'] } },
+        ports: { items: { required: ['voltage_v'] } },
+        facts: {
+          items: {
+            properties: {
+              original: { not: { required: ['source_literal'] } },
+              normalization: {
+                not: {
+                  enum: ['fahrenheit_to_celsius', 'percent_per_celsius_to_percent_per_kelvin'],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+];
 const pvArray = obj(
   {
     controller_instance_id: text,
@@ -197,6 +300,33 @@ const scenario = {
     ['version', 'uses'],
   ),
 };
+// v2 adds an explicit opt-in rather than expanding historical v1 replay
+// meaning. Reuse the owned source-fact basis and scenario predicate codecs;
+// property IDs and their engineering semantics are validated by core.
+scenario.$id = 'urn:expedition:installed-source-draft-scenario:v2';
+scenario.properties.version = {
+  enum: ['installed-source-draft-scenario.v1', 'installed-source-draft-scenario.v2'],
+};
+const propertyRequirement = {
+  ...scenario.properties.uses.items.properties.requirements.items.properties,
+};
+delete propertyRequirement.quantity;
+propertyRequirement.property_id = text;
+propertyRequirement.basis = schema.properties.facts.items.properties.basis;
+scenario.properties.property_uses = {
+  type: 'array',
+  minItems: 1,
+  items: obj({
+    instance_id: text,
+    requirements: { type: 'array', minItems: 1, items: obj(propertyRequirement) },
+  }),
+};
+scenario.allOf = [
+  {
+    if: { properties: { version: { const: 'installed-source-draft-scenario.v1' } } },
+    then: { not: { required: ['property_uses'] } },
+  },
+];
 for (const [path, definition] of [
   ['data/schemas/source-grounded-draft.schema.json', schema],
   ['data/schemas/installed-source-draft-scenario.schema.json', scenario],

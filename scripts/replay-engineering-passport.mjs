@@ -3,6 +3,7 @@ import {
   parseEngineeringPassport,
   replayEngineeringPassport,
 } from '../packages/engineering-core/dist/engineering-passport.js';
+import { loadProjectPolicyDeployment } from './project-policy-deployment.mjs';
 
 // Explicit files only: this application boundary neither scans the corpus nor
 // fetches evidence. The catalog is the exact canonical JSON records supplied to
@@ -11,11 +12,16 @@ const [passportPath, catalogPath] = process.argv.slice(2);
 if (!passportPath || !catalogPath) {
   throw new Error('Usage: node scripts/replay-engineering-passport.mjs PASSPORT.json CATALOG.json');
 }
-const passport = parseEngineeringPassport(await readFile(passportPath, 'utf8'));
+const deployment = await loadProjectPolicyDeployment();
+const passport = parseEngineeringPassport(
+  await readFile(passportPath, 'utf8'),
+  undefined,
+  deployment?.authority,
+);
 const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
 if (!Array.isArray(catalog))
   throw new TypeError('Replay catalog must be a canonical record array.');
-const result = replayEngineeringPassport(passport, catalog);
+const result = replayEngineeringPassport(passport, catalog, undefined, deployment?.authority);
 if (!result.ok) {
   console.log(JSON.stringify(result));
   process.exitCode = 1;

@@ -1,6 +1,7 @@
 import { loadIntakeSuggestions } from './suggestions.js';
 import { createOperatorApi } from './api.js';
 import { createProductionOperatorService, operatorConfiguration } from './runtime.js';
+import { LegacyReviewService } from '@expedition/ingestion-runtime';
 
 const config = operatorConfiguration();
 const server = createOperatorApi(
@@ -8,6 +9,9 @@ const server = createOperatorApi(
   config.browserOrigin,
   () => loadIntakeSuggestions(config),
   config.canonicalRoot,
+  config.legacyReviewRoot
+    ? new LegacyReviewService(config.canonicalRoot, config.legacyReviewRoot)
+    : undefined,
 );
 server.listen(config.port, config.host, () => {
   console.log(`Ingestion API: http://${config.host}:${config.port}`);

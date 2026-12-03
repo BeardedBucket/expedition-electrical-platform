@@ -37,7 +37,7 @@ import { jobDetail } from '../server/operator-views.js';
 import { evaluateInstalledPv } from '../../../packages/engineering-core/src/installed-pv-bridge.js';
 import { completeInstalledSystemFixture } from '../../../packages/engineering-core/tests/fixtures/whole-system.js';
 import type { ComponentLibraryRecord } from '../../../packages/engineering-core/src/component-library.js';
-import { input, profile } from './fixtures.js';
+import { input, maintenanceFixture, profile } from './fixtures.js';
 import {
   genuineObservations,
   loadObservation,
@@ -250,7 +250,14 @@ describe('source-backed human adjudication', () => {
       const preview = await f.service.previewHumanAdjudication(f.id, req);
       expect(preview.assertions[0]?.normalized_value).toEqual({ value: Number(v), unit: u });
       if (quantity === 'voc_v') {
-        const server = createOperatorApi(f.service);
+        const server = createOperatorApi(
+          f.service,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          maintenanceFixture(),
+        );
         await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
         try {
           const address = server.address();
@@ -472,7 +479,14 @@ describe('source-backed human adjudication', () => {
       captures: f.p.captures,
       documents: f.p.document_extractions,
     });
-    const server = createOperatorApi(f.service);
+    const server = createOperatorApi(
+      f.service,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      maintenanceFixture(),
+    );
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     try {
       const address = server.address();
@@ -1202,7 +1216,14 @@ describe('source-backed human adjudication', () => {
   });
   it('HTTP rejects extra authority fields and uses the real source preview/save route', async () => {
     const f = await fixture();
-    const server = createOperatorApi(f.service);
+    const server = createOperatorApi(
+      f.service,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      maintenanceFixture(),
+    );
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     try {
       const address = server.address();

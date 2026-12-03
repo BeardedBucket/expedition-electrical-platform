@@ -275,8 +275,16 @@ export class IngestionBatchService {
     id: string,
     approval: Parameters<IngestionJobService['submitApproval']>[1],
     deferral?: Parameters<IngestionJobService['submitApproval']>[2],
+    authored?: Parameters<IngestionJobService['submitApproval']>[3],
+    catalog?: Parameters<IngestionJobService['submitApproval']>[4],
   ): Promise<IngestionJob> {
-    return this.dependencies.jobService.submitApproval(id, approval, deferral);
+    return this.dependencies.jobService.submitApproval(id, approval, deferral, authored, catalog);
+  }
+
+  previewAuthoredProductAdmission(
+    ...args: Parameters<IngestionJobService['previewAuthoredProductAdmission']>
+  ) {
+    return this.dependencies.jobService.previewAuthoredProductAdmission(...args);
   }
 
   recordSemanticDecision(

@@ -1,5 +1,6 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import { atomicProductFields } from './atomic-product-fields.js';
+import { checkAuthoredCandidateProof } from './authored-admission.js';
 import addFormats from 'ajv-formats';
 import candidateSchema from '../../../data/schemas/product-candidate.schema.json' with { type: 'json' };
 import factSchema from '../../../data/schemas/product-fact.schema.json' with { type: 'json' };
@@ -426,6 +427,7 @@ export const validateProductCandidate = (
   candidate: ProductCandidate,
   sources: readonly ProductSource[],
   facts: readonly ProductFact[],
+  authoredPreview = false,
 ): IngestionValidation => {
   const issues = candidateValidator(candidate) ? [] : schemaIssues(candidateValidator, candidate);
   const sourceIds = new Set(sources.map((source) => source.id));
@@ -592,31 +594,33 @@ export const validateProductCandidate = (
       const support = ids.map((id) => factById.get(id)).filter((f): f is ProductFact => Boolean(f));
       if (!support.length || support.length !== ids.length)
         throw new Error('Atomic profile needs complete source support');
-      const proof = support[0]!.human_source?.human_source;
-      if (!proof) throw new Error('Atomic profile requires source-adjudication proof');
-      if (
-        proof.intake.manufacturer !== candidate.identity.manufacturer ||
-        proof.intake.product_model !== candidate.identity.model ||
-        proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number
-      )
-        throw new Error('Atomic profile intake/identity mismatch');
-      const rebuilt = composeAdjudicatedProfile(
-        proof.intake,
-        canonicalIdFor(candidate),
-        support,
-        sources,
-      );
-      if (
-        deterministicSerialize(rebuilt) !==
-        deterministicSerialize(candidate.component_data.engineering_profile)
-      )
-        throw new Error('Atomic profile differs from complete source proof replay');
-      if (
-        support.some(
-          (f) => deterministicSerialize(f.normalized_value) !== deterministicSerialize(rebuilt),
+      if (!checkAuthoredCandidateProof(candidate, sources, facts, authoredPreview)) {
+        const proof = support[0]!.human_source?.human_source;
+        if (!proof) throw new Error('Atomic profile requires source-adjudication proof');
+        if (
+          proof.intake.manufacturer !== candidate.identity.manufacturer ||
+          proof.intake.product_model !== candidate.identity.model ||
+          proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number
         )
-      )
-        throw new Error('Atomic support value changed');
+          throw new Error('Atomic profile intake/identity mismatch');
+        const rebuilt = composeAdjudicatedProfile(
+          proof.intake,
+          canonicalIdFor(candidate),
+          support,
+          sources,
+        );
+        if (
+          deterministicSerialize(rebuilt) !==
+          deterministicSerialize(candidate.component_data.engineering_profile)
+        )
+          throw new Error('Atomic profile differs from complete source proof replay');
+        if (
+          support.some(
+            (f) => deterministicSerialize(f.normalized_value) !== deterministicSerialize(rebuilt),
+          )
+        )
+          throw new Error('Atomic support value changed');
+      }
     } catch (error) {
       issues.push(
         issue(

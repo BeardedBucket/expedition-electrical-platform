@@ -1,7 +1,7 @@
+import { evaluateInstalledSystem } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import { generateArchitectures } from '../src/architecture-generation.js';
 import {
-  evaluateInstalledSystem,
   parseEngineeringPassport,
   serializeEngineeringPassport,
 } from '../src/engineering-passport.js';

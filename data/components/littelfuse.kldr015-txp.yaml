@@ -1,0 +1,1012 @@
+category: protection
+conductive_relationships:
+  - id: pole.1
+    participants:
+      - id: pole.1.side_a.ac
+        kind: port
+      - id: pole.1.side_a.dc
+        kind: port
+      - id: pole.1.side_b.ac
+        kind: port
+      - id: pole.1.side_b.dc
+        kind: port
+connection_points:
+  - connection_kind: cartridge_contact
+    id: pole.1.side_a
+  - connection_kind: cartridge_contact
+    id: pole.1.side_b
+engineering_profile:
+  component_id: littelfuse.kldr015-txp
+  evidence:
+    - conditions:
+        - 'basis: "RMS symmetrical" text'
+      id: littelfuse.kldr015-txp.breaking_capacity.5
+      locator: p1 published ratings and application
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: breaking_capacity 200000 A"
+    - conditions:
+        - 'qualification: "manufacturer self-certified" text'
+        - Actual DC fault and time constant remain unknown
+      id: littelfuse.kldr015-txp.breaking_capacity.6
+      locator: p1 published ratings and application
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: breaking_capacity 20000 A"
+    - conditions: []
+      id: littelfuse.kldr015-txp.engineering-protection-role.v1
+      locator: p3 15 A ordering row
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: engineering_interpretation
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: Engineering-role interpretation supported by the cited publication.
+    - conditions: []
+      id: littelfuse.kldr015-txp.fuse_class.2
+      locator: p1 published ratings and application
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: 'Authored source value reconstruction: fuse_class "Class CC
+        time-delay" text'
+    - conditions: []
+      id: littelfuse.kldr015-txp.nominal_current.1
+      locator: p3 15 A ordering row
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: nominal_current 15 A"
+    - conditions:
+        - Melt test current and domain are not specified in this column.
+        - Pre-arcing I²t does not establish total clearing or suitability on the
+          24 V DC branch.
+      id: littelfuse.kldr015-txp.pre_arcing_i2t.7
+      locator: PDF p5, KLDR015 row, Melt (Pre-Arc) I²t column
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: pre_arcing_i2t 200.5 A²s"
+    - conditions:
+        - Curve alone does not establish total clearing or inrush survival at
+          the installed point
+      id: littelfuse.kldr015-txp.time_current_curve.9
+      locator: p10 15 A trace
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: 'Authored source value reconstruction: time_current_curve "Published
+        15 A curve available" text'
+    - conditions:
+        - "test_current: 200000 A"
+        - Do not extend the single 200 kA test point to a current interval or to
+          the installed 24 V DC branch.
+        - Test domain, voltage and other conditions are not separately
+          identified in this column.
+      id: littelfuse.kldr015-txp.total_clearing_i2t.8
+      locator: PDF p5, KLDR015 row, Total Clearing I²t (200 kA) column
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: total_clearing_i2t 2248 A²s"
+    - conditions: []
+      id: littelfuse.kldr015-txp.voltage_rating.3
+      locator: p1 published ratings and application
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: voltage_rating 600 V"
+    - conditions: []
+      id: littelfuse.kldr015-txp.voltage_rating.4
+      locator: p1 published ratings and application
+      manufacturer_revision: null
+      model: KLDR015.TXP
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:37:29.908Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+      source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+      statement: "Authored source value reconstruction: voltage_rating 300 V"
+  manufacturer_revision: null
+  model: KLDR015.TXP
+  property_bindings:
+    - fact_id: littelfuse.kldr015-txp.nominal_current.1
+      property_id: protection.nominal_current
+    - fact_id: littelfuse.kldr015-txp.fuse_class.2
+      property_id: protection.fuse_class
+    - fact_id: littelfuse.kldr015-txp.voltage_rating.3
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.kldr015-txp.voltage_rating.4
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.kldr015-txp.breaking_capacity.5
+      property_id: protection.symmetrical_rms_breaking_capacity
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: protection
+        conditions:
+          - key: basis
+            unit: text
+            value: RMS symmetrical
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: littelfuse.kldr015-txp.breaking_capacity.5
+        locator: p1 published ratings and application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 200000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "200000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: qualification
+            unit: text
+            value: manufacturer self-certified
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.kldr015-txp.breaking_capacity.6
+        locator: p1 published ratings and application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 20000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "20000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions:
+          - Actual DC fault and time constant remain unknown
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.engineering-protection-role.v1
+        locator: p3 15 A ordering row
+        mode: protection
+        normalization: identity
+        normalized:
+          unit: text
+          value: fuse
+        original:
+          presentation: authored_summary
+          unit: text
+          value: fuse
+        quantity: supported_function
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.fuse_class.2
+        locator: p1 published ratings and application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Class CC time-delay
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"Class CC time-delay"'
+        quantity: fuse_class
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.nominal_current.1
+        locator: p3 15 A ordering row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 15
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "15"
+        quantity: nominal_current
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.pre_arcing_i2t.7
+        locator: PDF p5, KLDR015 row, Melt (Pre-Arc) I²t column
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A²s
+          value: 200.5
+        original:
+          presentation: source_value_reconstruction
+          unit: A²s
+          value: "200.5"
+        quantity: pre_arcing_i2t
+        source_id: source.0
+        unresolved_conditions:
+          - Melt test current and domain are not specified in this column.
+          - Pre-arcing I²t does not establish total clearing or suitability on
+            the 24 V DC branch.
+      - basis: protection
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.time_current_curve.9
+        locator: p10 15 A trace
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Published 15 A curve available
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"Published 15 A curve available"'
+        quantity: time_current_curve
+        source_id: source.0
+        unresolved_conditions:
+          - Curve alone does not establish total clearing or inrush survival at
+            the installed point
+      - basis: protection
+        conditions:
+          - key: test_current
+            unit: A
+            value: 200000
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.kldr015-txp.total_clearing_i2t.8
+        locator: PDF p5, KLDR015 row, Total Clearing I²t (200 kA) column
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A²s
+          value: 2248
+        original:
+          presentation: source_value_reconstruction
+          unit: A²s
+          value: "2248"
+        quantity: total_clearing_i2t
+        source_id: source.0
+        unresolved_conditions:
+          - Do not extend the single 200 kA test point to a current interval or
+            to the installed 24 V DC branch.
+          - Test domain, voltage and other conditions are not separately
+            identified in this column.
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: littelfuse.kldr015-txp.voltage_rating.3
+        locator: p1 published ratings and application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 600
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "600"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.kldr015-txp.voltage_rating.4
+        locator: p1 published ratings and application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 300
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "300"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+    holds:
+      - Cold/hot installed continuous application and exact thermal conditions
+      - Available minimum and maximum fault current, applicable DC time constant
+        or AC test PF, qualified interruption, overload and total clearing
+      - Inrush non-operation at actual installed converter and cable conditions
+      - Exact installed Class CC assembly and qualified DC SCCR
+    intended_use: Source-only review for proposed primary Class CC fuse. Fitted
+      engineering qualification and canonical admission require separate
+      authority.
+    product:
+      hardware_revision: null
+      id: littelfuse.kldr015-txp
+      manufacturer: Littelfuse
+      manufacturer_part_number: KLDR015.TXP
+      model: KLDR015.TXP
+      role_proposal:
+        category: protection
+        product_role: fuse
+        protection:
+          base_proposal_digest: sha256:864c866d50c6b5282c4db7ef246d04f60f02b2d4aac2beb9f65cefade26d0e21
+          domains:
+            - ac
+            - dc
+          evidence_fact_ids:
+            - littelfuse.kldr015-txp.nominal_current.1
+            - littelfuse.kldr015-txp.fuse_class.2
+            - littelfuse.kldr015-txp.voltage_rating.3
+            - littelfuse.kldr015-txp.voltage_rating.4
+            - littelfuse.kldr015-txp.breaking_capacity.5
+            - littelfuse.kldr015-txp.breaking_capacity.6
+          interruption_bases:
+            - basis: ac_symmetrical_rms
+              fact_id: littelfuse.kldr015-txp.breaking_capacity.5
+          poles: 1
+          property_fact_ids:
+            - littelfuse.kldr015-txp.nominal_current.1
+            - littelfuse.kldr015-txp.fuse_class.2
+            - littelfuse.kldr015-txp.voltage_rating.3
+            - littelfuse.kldr015-txp.voltage_rating.4
+            - littelfuse.kldr015-txp.breaking_capacity.5
+          source_review_snapshot: sha256:81a41152cee03ae07285d8d9b65aebcbcbddc49728c642a829ca677f6c313c45
+          use: primary
+          version: authored-protection.v1
+        source_fact_ids:
+          - littelfuse.kldr015-txp.engineering-protection-role.v1
+    sources:
+      - content_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+        document_revision: 2022-06-27
+        id: source.0
+        identity_locator: p3 exact order code; p5 KLDR015 rating row
+        model: KLDR015.TXP
+        publisher: Littelfuse
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-18T17:37:29.908Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: littelfuse.kldr015-txp
+    content_digest: sha256:6edd6ac27af36659fc12d5120792c0da44ca1a707fd71f186476e41c7a4f3876
+    content_snapshot:
+      category: protection
+      conductive_relationships:
+        - id: pole.1
+          participants:
+            - id: pole.1.side_a.ac
+              kind: port
+            - id: pole.1.side_a.dc
+              kind: port
+            - id: pole.1.side_b.ac
+              kind: port
+            - id: pole.1.side_b.dc
+              kind: port
+      connection_points:
+        - connection_kind: cartridge_contact
+          id: pole.1.side_a
+        - connection_kind: cartridge_contact
+          id: pole.1.side_b
+      engineering_profile:
+        component_id: littelfuse.kldr015-txp
+        evidence:
+          - conditions:
+              - 'basis: "RMS symmetrical" text'
+            id: littelfuse.kldr015-txp.breaking_capacity.5
+            locator: p1 published ratings and application
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: breaking_capacity 200000 A"
+          - conditions:
+              - 'qualification: "manufacturer self-certified" text'
+              - Actual DC fault and time constant remain unknown
+            id: littelfuse.kldr015-txp.breaking_capacity.6
+            locator: p1 published ratings and application
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: breaking_capacity 20000 A"
+          - conditions: []
+            id: littelfuse.kldr015-txp.engineering-protection-role.v1
+            locator: p3 15 A ordering row
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: engineering_interpretation
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: Engineering-role interpretation supported by the cited publication.
+          - conditions: []
+            id: littelfuse.kldr015-txp.fuse_class.2
+            locator: p1 published ratings and application
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: 'Authored source value reconstruction: fuse_class "Class CC
+              time-delay" text'
+          - conditions: []
+            id: littelfuse.kldr015-txp.nominal_current.1
+            locator: p3 15 A ordering row
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: nominal_current 15 A"
+          - conditions:
+              - Melt test current and domain are not specified in this column.
+              - Pre-arcing I²t does not establish total clearing or suitability
+                on the 24 V DC branch.
+            id: littelfuse.kldr015-txp.pre_arcing_i2t.7
+            locator: PDF p5, KLDR015 row, Melt (Pre-Arc) I²t column
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: pre_arcing_i2t 200.5 A²s"
+          - conditions:
+              - Curve alone does not establish total clearing or inrush survival
+                at the installed point
+            id: littelfuse.kldr015-txp.time_current_curve.9
+            locator: p10 15 A trace
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: 'Authored source value reconstruction: time_current_curve "Published
+              15 A curve available" text'
+          - conditions:
+              - "test_current: 200000 A"
+              - Do not extend the single 200 kA test point to a current interval
+                or to the installed 24 V DC branch.
+              - Test domain, voltage and other conditions are not separately
+                identified in this column.
+            id: littelfuse.kldr015-txp.total_clearing_i2t.8
+            locator: PDF p5, KLDR015 row, Total Clearing I²t (200 kA) column
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: total_clearing_i2t 2248 A²s"
+          - conditions: []
+            id: littelfuse.kldr015-txp.voltage_rating.3
+            locator: p1 published ratings and application
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: voltage_rating 600 V"
+          - conditions: []
+            id: littelfuse.kldr015-txp.voltage_rating.4
+            locator: p1 published ratings and application
+            manufacturer_revision: null
+            model: KLDR015.TXP
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:37:29.908Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+            source_url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+            statement: "Authored source value reconstruction: voltage_rating 300 V"
+        manufacturer_revision: null
+        model: KLDR015.TXP
+        property_bindings:
+          - fact_id: littelfuse.kldr015-txp.nominal_current.1
+            property_id: protection.nominal_current
+          - fact_id: littelfuse.kldr015-txp.fuse_class.2
+            property_id: protection.fuse_class
+          - fact_id: littelfuse.kldr015-txp.voltage_rating.3
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.kldr015-txp.voltage_rating.4
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.kldr015-txp.breaking_capacity.5
+            property_id: protection.symmetrical_rms_breaking_capacity
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: protection
+              conditions:
+                - key: basis
+                  unit: text
+                  value: RMS symmetrical
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: littelfuse.kldr015-txp.breaking_capacity.5
+              locator: p1 published ratings and application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 200000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "200000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: qualification
+                  unit: text
+                  value: manufacturer self-certified
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.kldr015-txp.breaking_capacity.6
+              locator: p1 published ratings and application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 20000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "20000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions:
+                - Actual DC fault and time constant remain unknown
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.engineering-protection-role.v1
+              locator: p3 15 A ordering row
+              mode: protection
+              normalization: identity
+              normalized:
+                unit: text
+                value: fuse
+              original:
+                presentation: authored_summary
+                unit: text
+                value: fuse
+              quantity: supported_function
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.fuse_class.2
+              locator: p1 published ratings and application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Class CC time-delay
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"Class CC time-delay"'
+              quantity: fuse_class
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.nominal_current.1
+              locator: p3 15 A ordering row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 15
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "15"
+              quantity: nominal_current
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.pre_arcing_i2t.7
+              locator: PDF p5, KLDR015 row, Melt (Pre-Arc) I²t column
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A²s
+                value: 200.5
+              original:
+                presentation: source_value_reconstruction
+                unit: A²s
+                value: "200.5"
+              quantity: pre_arcing_i2t
+              source_id: source.0
+              unresolved_conditions:
+                - Melt test current and domain are not specified in this column.
+                - Pre-arcing I²t does not establish total clearing or
+                  suitability on the 24 V DC branch.
+            - basis: protection
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.time_current_curve.9
+              locator: p10 15 A trace
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Published 15 A curve available
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"Published 15 A curve available"'
+              quantity: time_current_curve
+              source_id: source.0
+              unresolved_conditions:
+                - Curve alone does not establish total clearing or inrush
+                  survival at the installed point
+            - basis: protection
+              conditions:
+                - key: test_current
+                  unit: A
+                  value: 200000
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.kldr015-txp.total_clearing_i2t.8
+              locator: PDF p5, KLDR015 row, Total Clearing I²t (200 kA) column
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A²s
+                value: 2248
+              original:
+                presentation: source_value_reconstruction
+                unit: A²s
+                value: "2248"
+              quantity: total_clearing_i2t
+              source_id: source.0
+              unresolved_conditions:
+                - Do not extend the single 200 kA test point to a current
+                  interval or to the installed 24 V DC branch.
+                - Test domain, voltage and other conditions are not separately
+                  identified in this column.
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: littelfuse.kldr015-txp.voltage_rating.3
+              locator: p1 published ratings and application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 600
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "600"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.kldr015-txp.voltage_rating.4
+              locator: p1 published ratings and application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 300
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "300"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+          holds:
+            - Cold/hot installed continuous application and exact thermal
+              conditions
+            - Available minimum and maximum fault current, applicable DC time
+              constant or AC test PF, qualified interruption, overload and total
+              clearing
+            - Inrush non-operation at actual installed converter and cable
+              conditions
+            - Exact installed Class CC assembly and qualified DC SCCR
+          intended_use: Source-only review for proposed primary Class CC fuse. Fitted
+            engineering qualification and canonical admission require separate
+            authority.
+          product:
+            hardware_revision: null
+            id: littelfuse.kldr015-txp
+            manufacturer: Littelfuse
+            manufacturer_part_number: KLDR015.TXP
+            model: KLDR015.TXP
+            role_proposal:
+              category: protection
+              product_role: fuse
+              protection:
+                base_proposal_digest: sha256:864c866d50c6b5282c4db7ef246d04f60f02b2d4aac2beb9f65cefade26d0e21
+                domains:
+                  - ac
+                  - dc
+                evidence_fact_ids:
+                  - littelfuse.kldr015-txp.nominal_current.1
+                  - littelfuse.kldr015-txp.fuse_class.2
+                  - littelfuse.kldr015-txp.voltage_rating.3
+                  - littelfuse.kldr015-txp.voltage_rating.4
+                  - littelfuse.kldr015-txp.breaking_capacity.5
+                  - littelfuse.kldr015-txp.breaking_capacity.6
+                interruption_bases:
+                  - basis: ac_symmetrical_rms
+                    fact_id: littelfuse.kldr015-txp.breaking_capacity.5
+                poles: 1
+                property_fact_ids:
+                  - littelfuse.kldr015-txp.nominal_current.1
+                  - littelfuse.kldr015-txp.fuse_class.2
+                  - littelfuse.kldr015-txp.voltage_rating.3
+                  - littelfuse.kldr015-txp.voltage_rating.4
+                  - littelfuse.kldr015-txp.breaking_capacity.5
+                source_review_snapshot: sha256:81a41152cee03ae07285d8d9b65aebcbcbddc49728c642a829ca677f6c313c45
+                use: primary
+                version: authored-protection.v1
+              source_fact_ids:
+                - littelfuse.kldr015-txp.engineering-protection-role.v1
+          sources:
+            - content_digest: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+              document_revision: 2022-06-27
+              id: source.0
+              identity_locator: p3 exact order code; p5 KLDR015 rating row
+              model: KLDR015.TXP
+              publisher: Littelfuse
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-18T17:37:29.908Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+          version: source-grounded-draft.v2
+      id: littelfuse.kldr015-txp
+      manufacturer: Littelfuse
+      model: KLDR015.TXP
+      part_number: KLDR015.TXP
+      ports:
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_a.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_a.dc
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_b.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_b.dc
+      product_family: null
+      product_role: fuse
+      protection:
+        instances:
+          - application: external_circuit
+            function: overcurrent
+            id: pole.1.overcurrent
+            target:
+              id: pole.1
+              kind: conductive_relationship
+      source_refs:
+        - candidate_id: production-candidate.authored.3fec0fb872647d098c870aa9
+          content_hash: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+          fact_ids:
+            - littelfuse.kldr015-txp.breaking_capacity.5
+            - littelfuse.kldr015-txp.breaking_capacity.6
+            - littelfuse.kldr015-txp.engineering-protection-role.v1
+            - littelfuse.kldr015-txp.fuse_class.2
+            - littelfuse.kldr015-txp.nominal_current.1
+            - littelfuse.kldr015-txp.pre_arcing_i2t.7
+            - littelfuse.kldr015-txp.time_current_curve.9
+            - littelfuse.kldr015-txp.total_clearing_i2t.8
+            - littelfuse.kldr015-txp.voltage_rating.3
+            - littelfuse.kldr015-txp.voltage_rating.4
+          id: source.0
+          publisher: Littelfuse
+          retrieved_at: 2026-11-18T17:37:29.908Z
+          review_id: approval.authored.1ae843d1cfa14bfc4ce43f78
+          type: other
+          uri: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+    id: engineering-verification.4c7f78149df573cea97075f107de4de193fe299ba1a294c81eda4e48e4783966
+    lineage_digest: sha256:7ae33d70f3c10bb868f2bac1a396d036cba97ace1049d35a6880869555f8e2a4
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:990eb34c2bb56edaeeaa488d2c9fc2c7d79e6b26fdedcbbf375015e14a4b1dc0
+      job_id: 98112b97-b525-4202-a024-18b74e509581
+      promotion_digest: sha256:4a2dde668fbd808e1f6e83f74cf7d9d9b3598aff0f6025e9d0d108731563eed3
+      write_digest: sha256:397ed8ee775dede070ac3803b20be5afce5e912cd2b4117ed8d6a1ecd4d97b71
+    recorded_at: 2026-11-27T07:47:09.875Z
+    revision: 1
+id: littelfuse.kldr015-txp
+manufacturer: Littelfuse
+model: KLDR015.TXP
+part_number: KLDR015.TXP
+ports:
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_a.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_a.dc
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_b.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_b.dc
+product_family: null
+product_role: fuse
+protection:
+  instances:
+    - application: external_circuit
+      function: overcurrent
+      id: pole.1.overcurrent
+      target:
+        id: pole.1
+        kind: conductive_relationship
+source_refs:
+  - candidate_id: production-candidate.authored.3fec0fb872647d098c870aa9
+    content_hash: sha256:ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b
+    fact_ids:
+      - littelfuse.kldr015-txp.breaking_capacity.5
+      - littelfuse.kldr015-txp.breaking_capacity.6
+      - littelfuse.kldr015-txp.engineering-protection-role.v1
+      - littelfuse.kldr015-txp.fuse_class.2
+      - littelfuse.kldr015-txp.nominal_current.1
+      - littelfuse.kldr015-txp.pre_arcing_i2t.7
+      - littelfuse.kldr015-txp.time_current_curve.9
+      - littelfuse.kldr015-txp.total_clearing_i2t.8
+      - littelfuse.kldr015-txp.voltage_rating.3
+      - littelfuse.kldr015-txp.voltage_rating.4
+    id: source.0
+    publisher: Littelfuse
+    retrieved_at: 2026-11-18T17:37:29.908Z
+    review_id: approval.authored.1ae843d1cfa14bfc4ce43f78
+    type: other
+    uri: https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a
+verification_status: verified

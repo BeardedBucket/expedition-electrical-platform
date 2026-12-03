@@ -1,3 +1,5 @@
+import type { EngineeringEvaluationContext } from './evaluation-authority.js';
+import { scopedFunctionalAuthorityStatus } from './functional-engineering-evaluation.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
   bindInstalledSourceDrafts,
@@ -19,6 +21,7 @@ import type {
 import { parseProductSelection } from './product-selection.js';
 import { serializePassportValue } from './portable-json.js';
 import type { ArchitectureDemandEndpoint } from './architecture-generation-contracts.js';
+import type { FunctionalEngineeringContext } from './engineering-functions.js';
 
 type ExactDemandSchedule = {
   readonly demand_id: string;
@@ -64,6 +67,8 @@ export const bindProductSelection = (
   selection: ProductSelectionResult,
   choices: readonly SelectedRoleBinding[],
   options: {
+    readonly evaluation_context?: EngineeringEvaluationContext;
+    readonly functional_engineering?: FunctionalEngineeringContext;
     readonly installed_pv?: InstalledPvScenario;
     readonly installed_operating?: InstalledOperatingScenario;
     readonly installed_source_drafts?: InstalledSourceDraftScenario;
@@ -92,7 +97,10 @@ export const bindProductSelection = (
   operating_binding?: ReturnType<typeof bindInstalledOperating>;
   source_draft_binding?: ReturnType<typeof bindInstalledSourceDrafts>;
 } => {
-  const result = parseProductSelection(serializePassportValue(selection));
+  const result = parseProductSelection(
+    serializePassportValue(selection),
+    options.evaluation_context,
+  );
   const candidate = result.input.generation.candidates.find(
     (c) => c.id === result.input.candidate_id,
   )!;
@@ -138,6 +146,13 @@ export const bindProductSelection = (
         ...new Set([
           ...s.binding.gates.filter((g) => g.truth !== 'YES').map((g) => g.reason),
           ...s.binding.assembly_gates.filter((g) => g.truth !== 'YES').map((g) => g.reason),
+          ...(s.binding.functional_diagnostic &&
+          scopedFunctionalAuthorityStatus(
+            s.binding.functional_diagnostic,
+            options.evaluation_context,
+          ) === 'BLOCKED'
+            ? ['functional_diagnostic_blocked']
+            : []),
           ...(s.role.upstream_unresolved.length ? ['upstream_requirement_unresolved'] : []),
         ]),
       ].sort(),
@@ -191,6 +206,9 @@ export const bindProductSelection = (
   });
   const byRole = new Map(selected.map((s) => [s.role.role.id, s]));
   let input: WholeSystemEvaluationInput = {
+    ...(options.evaluation_context
+      ? { evaluation_provenance: options.evaluation_context.provenance }
+      : {}),
     assumptions,
     architecture: {
       installation: {
@@ -227,6 +245,26 @@ export const bindProductSelection = (
       },
     },
     requirements: {
+      ...(result.input.generation.input.requirements.project_default_policy
+        ? {
+            project_default_policy:
+              result.input.generation.input.requirements.project_default_policy,
+          }
+        : {}),
+      ...(result.input.generation.input.requirements.standards_plan
+        ? { standards_plan: result.input.generation.input.requirements.standards_plan }
+        : {}),
+      ...(result.input.generation.input.requirements.operational_plan
+        ? { operational_plan: result.input.generation.input.requirements.operational_plan }
+        : {}),
+      ...(result.input.generation.input.requirements.operating_point
+        ? {
+            operating_point: {
+              ...result.input.generation.input.requirements.operating_point,
+              coincident_load_ids: candidate.demand_endpoints.map((d) => d.id),
+            },
+          }
+        : {}),
       id: result.input.generation.input.requirements.id,
       house_domain_id: 'house',
       ...(options.evaluation_hours === undefined
@@ -236,14 +274,21 @@ export const bindProductSelection = (
       mandatory_conditions: mandatoryConditions,
       supplies: candidate.topology.routes.map((route) => {
         const endpoint = candidate.demand_endpoints.find((d) => d.id === route.to);
+        // A charging output is an explicit point dispatch, not a downstream load
+        // endpoint. Retain it through handoff so bus balance cannot silently omit
+        // generation. Historical scheduled handoffs keep their original shape.
+        const charging = result.input.generation.input.requirements.operating_point
+          ? result.input.generation.input.requirements.charging_sources.find(
+              (s) => route.id === `charge.${s.id}` && s.purpose !== 'supply_only',
+            )
+          : undefined;
+        const power = endpoint?.required_power_w ?? charging?.required_output_power_w;
         return {
           id: route.id,
           from: route.from,
           to: route.to,
           edge_ids: route.edge_ids,
-          ...(endpoint?.required_power_w === undefined
-            ? {}
-            : { required_power_w: endpoint.required_power_w }),
+          ...(power === undefined ? {} : { required_power_w: power }),
           ...(endpoint?.requires_isolation === undefined
             ? {}
             : { requires_isolation: endpoint.requires_isolation }),
@@ -277,7 +322,11 @@ export const bindProductSelection = (
     if (!options.installed_pv)
       throw new Error('PV module materialization requires an explicit PV scenario');
     const modules = options.pv_modules;
-    if (options.installed_pv.version !== 'installed-pv-scenario.v2')
+    if (
+      !['installed-pv-scenario.v2', 'installed-pv-scenario.v3'].includes(
+        options.installed_pv.version,
+      )
+    )
       throw new Error('Unsupported physical PV inventory version');
     const inventory = Object.values(options.installed_pv.module_instances).flatMap((v) => v ?? []);
     if (new Set(inventory.map((m) => m.instance_id)).size !== inventory.length)
@@ -315,6 +364,9 @@ export const bindProductSelection = (
       if (!existing) catalog.push(m.record);
       return {
         id: `pv-module.${m.instance_id}`,
+        ...(options.installed_pv?.version === 'installed-pv-scenario.v3'
+          ? { binding_scope: 'pv_series_member' as const }
+          : {}),
         instance_id: m.instance_id,
         port_id: m.port_id,
         domain_id: endpoint.id,
@@ -347,8 +399,16 @@ export const bindProductSelection = (
       },
     };
   }
+  if (options.functional_engineering)
+    input = {
+      ...input,
+      requirements: {
+        ...input.requirements,
+        functional_engineering: options.functional_engineering,
+      },
+    };
   const pvBinding = options.installed_pv
-    ? bindInstalledPv(input, catalog, options.installed_pv)
+    ? bindInstalledPv(input, catalog, options.installed_pv, options.evaluation_context)
     : undefined;
   // Preserve every earlier architecture/selection/PV hold before applying the
   // exact operating requirement gate. This adds no ports, wiring or chosen roles.

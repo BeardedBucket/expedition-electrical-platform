@@ -14,8 +14,19 @@ import {
   sourceSupportsQualifiedValue,
   qualifiedValueCollectionValid,
 } from './qualified-values.js';
-import { deterministicSerialize } from './production-contracts.js';
+import {
+  artifactDigest,
+  deterministicSerialize,
+  PRODUCTION_SCHEMA_VERSION,
+} from './production-contracts.js';
+import { extractDocumentFromRetainedCapture } from './document-extraction.js';
+import {
+  applyEngineeringCorrection,
+  correctionFileDigest,
+  type VersionedEngineeringCorrection,
+} from './canonical-engineering-correction.js';
 import { canonicalEngineeringDigest } from '@expedition/engineering-core/canonical-verification';
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
 import { withCanonicalRecordLock } from './canonical-record-lock.js';
 
 export type CanonicalAmendmentStatus = 'proposed' | 'blocked' | 'invalid' | 'dry_run' | 'written';
@@ -85,6 +96,7 @@ export interface CanonicalQualifiedValueChange {
 }
 
 export interface CanonicalAmendmentReview extends PromotionReview {
+  readonly engineering_correction?: VersionedEngineeringCorrection;
   readonly qualified_value_operations?: readonly CanonicalQualifiedValueOperation[];
   readonly qualified_value_evidence?: Readonly<Record<string, readonly string[]>>;
   readonly component_id?: string;
@@ -170,6 +182,9 @@ export interface CanonicalTopologyChange {
 
 export interface CanonicalAmendmentRequest {
   readonly current: JsonObject;
+  readonly current_raw?: string;
+  /** Retained publisher bytes are used under the writer lock and never serialized. */
+  readonly display_label_source_bytes?: Uint8Array;
   readonly candidate?: CanonicalAmendmentCandidate;
   readonly review: CanonicalAmendmentReview;
   readonly facts?: readonly ProductFact[];
@@ -205,6 +220,7 @@ export interface CanonicalAmendmentResult {
   readonly topology_changes?: readonly CanonicalTopologyChange[];
   readonly constraint_changes?: readonly CanonicalConstraintChange[];
   readonly qualified_value_changes?: readonly CanonicalQualifiedValueChange[];
+  readonly engineering_correction?: VersionedEngineeringCorrection;
   readonly schema_valid: boolean;
 }
 
@@ -276,7 +292,11 @@ const setPath = (root: JsonObject, path: string, value: JsonValue): void => {
   cursor[segments[segments.length - 1]] = value;
 };
 
-const canonicalYaml = (value: JsonObject): string => stringifyYaml(value, { sortMapEntries: true });
+// Approval/history and candidate objects can share references. They represent
+// JSON values, not YAML graph identity: sorted keys must not emit an alias before
+// its anchor. The verification writer uses the same value-copy convention.
+const canonicalYaml = (value: JsonObject): string =>
+  stringifyYaml(value, { sortMapEntries: true, aliasDuplicateObjects: false });
 
 export const canonicalSerializedSnapshot = (current: JsonObject): string =>
   `sha256:${createHash('sha256').update(canonicalYaml(current), 'utf8').digest('hex')}`;
@@ -850,6 +870,7 @@ const validateProposedTopology = (proposal: JsonObject): CanonicalAmendmentIssue
 
 export const proposeCanonicalAmendment = ({
   current,
+  current_raw,
   candidate,
   facts = [],
   review,
@@ -950,6 +971,65 @@ export const proposeCanonicalAmendment = ({
     );
   }
 
+  const correction = review.engineering_correction;
+  if (correction) {
+    const mixed =
+      approved.size ||
+      Object.keys(actions).length ||
+      review.topology_operations?.length ||
+      review.constraint_operations?.length ||
+      review.qualified_value_operations?.length;
+    if (
+      issues.length ||
+      mixed ||
+      review.component_id !== correction.component_id ||
+      !Number.isFinite(Date.parse(review.reviewed_at))
+    ) {
+      return {
+        status: 'blocked',
+        schema_valid: false,
+        issues: [
+          ...issues,
+          issue(
+            'amendment_unsupported_operation',
+            'engineering_correction',
+            'An isolated, explicitly attributed correction review is required.',
+          ),
+        ],
+      };
+    }
+    // The public preview and persistent writer both replay display evidence.
+    // This synchronous internal draft only establishes closed scope and CAS.
+    const preview = previewBoundEngineeringCorrection(current, current_raw, correction);
+    if (preview.status !== 'proposed' || !preview.proposal) return preview;
+    const proposal = {
+      ...preview.proposal,
+      amendment_history: [
+        ...(Array.isArray(current.amendment_history) ? current.amendment_history : []),
+        {
+          review_id: review.id,
+          candidate_id: review.candidate_id,
+          expected_snapshot: actualSnapshot,
+          fields: [],
+          source_ids: correction.display_label
+            ? [correction.display_label.source_ref_id]
+            : (correction.new_source_refs?.map((ref) => ref.id) ?? []),
+          engineering_correction: correction as unknown as JsonObject,
+          decision_attribution: {
+            reviewer_id: review.reviewer_id,
+            reviewed_at: review.reviewed_at,
+          },
+        },
+      ],
+    };
+    return {
+      ...preview,
+      proposal,
+      expected_snapshot: expectedSnapshot,
+      actual_snapshot: actualSnapshot,
+      serialized: canonicalYaml(proposal),
+    };
+  }
   const proposal = clone(current) as { [key: string]: JsonValue };
   const fields = new Set([...approved, ...Object.keys(actions)]);
   for (const field of [...fields].sort()) {
@@ -972,7 +1052,9 @@ export const proposeCanonicalAmendment = ({
       continue;
     }
     if (
-      /^qualified_values(?:$|[.[])/.test(field) ||
+      /^(?:qualified_values|conditional_engineering|current_source_bindings)(?:$|[.[])/.test(
+        field,
+      ) ||
       unsafeFieldPath(field) ||
       !isSupportedCanonicalField(field)
     ) {
@@ -1572,6 +1654,15 @@ export const proposeCanonicalAmendment = ({
     ];
   }
   issues.push(...schemaIssues(proposal));
+  if (proposal.physical_connection_model !== undefined) {
+    const checked = validateComponentLibraryRecord(proposal);
+    if (!checked.ok)
+      issues.push(
+        ...checked.errors.map((message) =>
+          issue('amendment_invalid_component', 'physical_connection_model', message),
+        ),
+      );
+  }
 
   // Routine amendments cannot grant authority to new assertions. Retain old
   // events for audit, but require a distinct explicit verification of this
@@ -1614,6 +1705,182 @@ export const proposeCanonicalAmendment = ({
   };
 };
 
+/** Read-only draft using the same checks as a guarded correction. Historical
+ * reviewer attribution is appended only after a genuine approved decision. */
+export function previewCanonicalEngineeringCorrection(
+  current: JsonObject,
+  raw: string | undefined,
+  correction: VersionedEngineeringCorrection,
+): CanonicalAmendmentResult {
+  if (correction.version === 'canonical-display-label-correction.v1')
+    return {
+      status: 'blocked',
+      schema_valid: false,
+      issues: [
+        issue(
+          'amendment_unsupported_operation',
+          'display_label',
+          'Display-label preview requires retained source replay.',
+        ),
+      ],
+    };
+  return previewBoundEngineeringCorrection(current, raw, correction);
+}
+
+function previewBoundEngineeringCorrection(
+  current: JsonObject,
+  raw: string | undefined,
+  correction: VersionedEngineeringCorrection,
+): CanonicalAmendmentResult {
+  try {
+    const next = applyEngineeringCorrection(current, raw, correction);
+    const proposal = {
+      ...next,
+      ...(current.verification_status === 'verified' &&
+      canonicalEngineeringDigest(next) !== canonicalEngineeringDigest(current)
+        ? { verification_status: 'unverified' }
+        : {}),
+    };
+    const checked = validateComponentLibraryRecord(proposal);
+    const issues = schemaIssues(proposal);
+    if (!checked.ok)
+      issues.push(
+        ...checked.errors.map((message) =>
+          issue('amendment_invalid_component', 'engineering_correction', message),
+        ),
+      );
+    if (issues.length) return { status: 'invalid', schema_valid: false, issues };
+    return {
+      status: 'proposed',
+      schema_valid: true,
+      issues,
+      current,
+      proposal,
+      actual_snapshot: canonicalSerializedSnapshot(current),
+      engineering_correction: correction,
+      serialized: canonicalYaml(proposal),
+    };
+  } catch (error) {
+    return {
+      status: 'blocked',
+      schema_valid: false,
+      issues: [issue('canonical_snapshot_mismatch', 'engineering_correction', String(error))],
+    };
+  }
+}
+
+async function replayDisplayLabel(
+  current: JsonObject,
+  correction: VersionedEngineeringCorrection,
+  bytes: Uint8Array | undefined,
+): Promise<void> {
+  const label = correction.display_label;
+  const refs = Array.isArray(current.source_refs) ? current.source_refs : [];
+  const ref = refs.find(
+    (r): r is JsonObject =>
+      !!r && typeof r === 'object' && !Array.isArray(r) && r.id === label?.source_ref_id,
+  );
+  const uri = ref?.uri ?? ref?.url;
+  if (
+    !label ||
+    !bytes ||
+    typeof uri !== 'string' ||
+    new URL(uri).protocol !== 'https:' ||
+    typeof ref?.retrieved_at !== 'string' ||
+    !Number.isFinite(Date.parse(ref.retrieved_at)) ||
+    'sha256:' + createHash('sha256').update(bytes).digest('hex') !== label.source_digest
+  )
+    throw new TypeError(
+      'The exact retained display-label source bytes or capture identity are missing.',
+    );
+  const reference = 'snapshot://sha256/' + label.source_digest.slice(7);
+  const document = await extractDocumentFromRetainedCapture(
+    {
+      schema_version: PRODUCTION_SCHEMA_VERSION,
+      artifact_kind: 'source_capture',
+      id: label.source_ref_id,
+      requested_uri: uri,
+      final_uri: uri,
+      retrieved_at: ref.retrieved_at,
+      media_type:
+        Buffer.from(bytes.subarray(0, 5)).toString() === '%PDF-' ? 'application/pdf' : 'text/html',
+      disposition: 'authoritative',
+      retention_status: 'retained',
+      content_digest: label.source_digest,
+      snapshot: {
+        reference,
+        digest: label.source_digest,
+        kind: 'source_capture',
+        reference_schema_version: '1.0',
+        digest_algorithm: 'sha256',
+      },
+    },
+    {
+      async readSnapshot(address) {
+        if (address !== reference) throw new TypeError('Display-label snapshot address changed.');
+        return Uint8Array.from(bytes);
+      },
+      async writeSnapshot() {
+        throw new TypeError('Display-label replay is read-only.');
+      },
+    },
+  );
+  const blocks = document.blocks.filter((b) =>
+    ['text_block', 'heading', 'document_title', 'paragraph'].includes(b.kind),
+  );
+  const title = label.title_blocks;
+  const start = blocks.findIndex((b) => b.id === title[0]?.id);
+  const group = blocks.slice(start, start + title.length + 1);
+  const idBlock = group.at(-1);
+  const titleText = group
+    .slice(0, -1)
+    .map((b) => b.text.trim())
+    .join(' ')
+    .replace(/\b([A-Za-z])\s+(-[A-Za-z])/g, '$1$2')
+    .replace(/\s+/g, ' ');
+  // A title and exact standalone part number must occupy one adjacent source
+  // group. This excludes a family table assembled from unrelated model rows.
+  if (
+    document.status !== 'extracted' ||
+    start < 0 ||
+    group.length !== title.length + 1 ||
+    !idBlock ||
+    idBlock.id !== label.part_number_block.id ||
+    artifactDigest(idBlock) !== label.part_number_block.digest ||
+    idBlock.text.trim().replace(/^(?:PN|part number|model)\s*:?\s*/i, '') !== label.part_number ||
+    titleText !== label.replacement ||
+    !title.every(
+      (b, i) =>
+        group[i]?.id === b.id &&
+        artifactDigest(group[i]) === b.digest &&
+        (idBlock.locator.page === undefined || group[i]?.locator.page === idBlock.locator.page),
+    )
+  )
+    throw new TypeError('Retained title and exact part-number adjacency did not replay.');
+}
+
+export async function previewCanonicalDisplayLabelCorrection(
+  current: JsonObject,
+  raw: string | undefined,
+  correction: VersionedEngineeringCorrection,
+  bytes: Uint8Array,
+): Promise<CanonicalAmendmentResult> {
+  try {
+    if (correction.version !== 'canonical-display-label-correction.v1')
+      throw new TypeError('Expected a display-label correction.');
+    const proposed = previewBoundEngineeringCorrection(current, raw, correction);
+    if (proposed.status !== 'proposed') return proposed;
+    await replayDisplayLabel(current, correction, bytes);
+    return proposed;
+  } catch (error) {
+    return {
+      status: 'blocked',
+      schema_valid: false,
+      issues: [issue('amendment_unsupported_operation', 'display_label', String(error))],
+    };
+  }
+}
+
 export const proposedAmendedCanonicalComponent = (
   request: CanonicalAmendmentRequest,
 ): CanonicalAmendmentResult => proposeCanonicalAmendment(request);
@@ -1623,6 +1890,16 @@ const writeCanonicalAmendmentUnlocked = async (
 ): Promise<CanonicalAmendmentResult> => {
   const proposalResult = proposeCanonicalAmendment(request);
   if (proposalResult.status !== 'proposed') return proposalResult;
+  const correction = request.review.engineering_correction;
+  if (correction?.version === 'canonical-display-label-correction.v1') {
+    const verified = await previewCanonicalDisplayLabelCorrection(
+      request.current,
+      request.current_raw,
+      correction,
+      request.display_label_source_bytes ?? new Uint8Array(),
+    );
+    if (verified.status !== 'proposed') return verified;
+  }
   const destinationRoot = request.destinationRoot ?? process.cwd();
   const componentId = String(
     request.review.component_id ?? request.review.canonical_id ?? proposalResult.proposal?.id ?? '',
@@ -1671,10 +1948,11 @@ const writeCanonicalAmendmentUnlocked = async (
   }
 
   let diskCurrent: JsonObject;
+  let diskRaw: string;
   try {
     await filesystem.access(targetPath);
-    const raw = await filesystem.readFile(targetPath, 'utf8');
-    const parsed = parseYaml(raw);
+    diskRaw = await filesystem.readFile(targetPath, 'utf8');
+    const parsed = parseYaml(diskRaw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       throw new Error('Canonical target is not an object.');
     diskCurrent = parsed as JsonObject;
@@ -1721,7 +1999,11 @@ const writeCanonicalAmendmentUnlocked = async (
       ],
     };
   }
-  const diskProposal = proposeCanonicalAmendment({ ...request, current: diskCurrent });
+  const diskProposal = proposeCanonicalAmendment({
+    ...request,
+    current: diskCurrent,
+    current_raw: diskRaw,
+  });
   if (diskProposal.status !== 'proposed' || !diskProposal.proposal) return diskProposal;
   const schemaErrors = schemaIssues(diskProposal.proposal);
   if (schemaErrors.length > 0) return { ...diskProposal, status: 'invalid', issues: schemaErrors };
@@ -1746,6 +2028,12 @@ const writeCanonicalAmendmentUnlocked = async (
       await filesystem.rename(tempPath, targetPath);
       replacementCompleted = true;
       await filesystem.access(targetPath);
+      if (
+        request.review.engineering_correction &&
+        correctionFileDigest(await filesystem.readFile(targetPath, 'utf8')) !==
+          correctionFileDigest(serialized)
+      )
+        throw new Error('Independent saved correction readback differs. Backup retained.');
       await filesystem.rm(backupPath, { force: true });
     } catch (error) {
       if (backupCreated && !replacementCompleted) {

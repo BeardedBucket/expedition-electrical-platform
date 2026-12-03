@@ -1,3 +1,4 @@
+import { canonicalEngineeringTargetDefinitions } from '@expedition/engineering-core';
 import type { JsonValue, CanonicalQualifiedValue } from './contracts.js';
 import {
   artifactDigest,
@@ -392,7 +393,16 @@ export const genericSemanticRules: readonly SemanticRule[] = [
     'VA',
     { direction: 'output' },
   ),
-];
+].map((rule) => {
+  const definition = canonicalEngineeringTargetDefinitions[rule.target];
+  if (!definition || definition.unit !== rule.unit || definition.dimension !== rule.dimension)
+    throw Error(
+      'Current parser rule disagrees with the authoritative engineering property: ' + rule.target,
+    );
+  // Legacy descriptors above are frozen replay grammars. Current definitions
+  // retain their bytes but take unit/dimension semantics from the backend.
+  return { ...rule, dimension: definition.dimension, unit: definition.unit };
+});
 export const semanticRulesFor = (interpreter: SemanticInterpreter): readonly SemanticRule[] =>
   interpreter === 'semantic-assertions.v2'
     ? legacySemanticRulesV2

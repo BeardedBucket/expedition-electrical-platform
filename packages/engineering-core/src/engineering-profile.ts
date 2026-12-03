@@ -1,7 +1,13 @@
 import Ajv2020 from 'ajv/dist/2020.js';
+import { authoredProtectionPropertyId } from './authored-protection.js';
 import { parseSourceGroundedDraft, type SourceGroundedDraft } from './source-grounded-draft.js';
 import addFormats from 'ajv-formats';
 import schema from '../../../data/schemas/engineering-profile.schema.json' with { type: 'json' };
+import {
+  sourcePropertyContract,
+  qualifyEngineeringProperty,
+} from './qualified-engineering-properties.js';
+import { functionalModelErrors, type FunctionalEngineeringModel } from './engineering-functions.js';
 
 export const ENGINEERING_PROFILE_VERSION = 'engineering-profile.v1';
 export const ENGINEERING_ENVELOPE_RULE = 'engineering-envelope.v2';
@@ -17,7 +23,7 @@ export interface EngineeringEvidence {
   source_digest: string | null;
   statement: string;
   conditions: string[];
-  origin: 'source_stated' | 'synthetic';
+  origin: 'source_stated' | 'synthetic' | 'engineering_interpretation';
   rights: 'metadata_and_limited_facts_only' | 'project_authored';
   human_interpretation?: {
     version: 'engineering-profile-adjudication.v1' | 'engineering-profile-adjudication.v2';
@@ -137,6 +143,11 @@ export interface EngineeringProfile {
   battery_operating?: BatteryOperating;
   instrumentation?: Instrumentation;
   source_specification?: SourceGroundedDraft;
+  /** Explicit typed references into the immutable conditional source facts.
+   * Bindings preserve every condition and do not confer human review authority. */
+  property_bindings?: { property_id: string; fact_id: string }[];
+  /** Opt-in source-bound functional proposal; no historical draft is migrated. */
+  functional_model?: FunctionalEngineeringModel;
 }
 
 /** Allowed operating ranges are not BMS trip/recovery thresholds. Unknown
@@ -208,6 +219,38 @@ export function engineeringProfileErrors(input: unknown): string[] {
   if (!validate(input)) return [JSON.stringify(validate.errors)];
   const p = input as EngineeringProfile;
   const errors: string[] = [];
+  errors.push(...functionalModelErrors(p));
+  if (
+    new Set(p.property_bindings?.map((b) => b.fact_id)).size !== (p.property_bindings?.length ?? 0)
+  )
+    errors.push('Competing engineering property bindings');
+  for (const b of p.property_bindings ?? []) {
+    const f = p.source_specification?.facts.find((f) => f.id === b.fact_id);
+    const contract = f && sourcePropertyContract(f.quantity, f.normalized.unit);
+    const expectedProperty =
+      contract?.protection_observation && f && p.source_specification
+        ? authoredProtectionPropertyId(p.source_specification, f)
+        : contract?.id;
+    if (!f || !contract || expectedProperty !== b.property_id)
+      errors.push('Foreign/unknown engineering property binding');
+    else {
+      const assessment = qualifyEngineeringProperty(
+        f,
+        contract.protection_observation ? 'functional-v1' : 'legacy-v1',
+      );
+      const structural = assessment.representation_errors;
+      if (structural.length)
+        errors.push('Invalid engineering property binding: ' + structural.join('; '));
+      if (
+        contract.protection_observation &&
+        (!assessment.typed ||
+          !p.source_specification?.product.role_proposal?.protection?.property_fact_ids.includes(
+            f.id,
+          ))
+      )
+        errors.push('Protection property lacks a qualified, explicitly selected interpretation');
+    }
+  }
   if (p.source_specification) {
     try {
       const d = parseSourceGroundedDraft(p.source_specification);
@@ -228,6 +271,12 @@ export function engineeringProfileErrors(input: unknown): string[] {
       errors.push(`Evidence ${e.id}: wrong exact model/revision ownership`);
     if (e.origin === 'synthetic' && e.rights !== 'project_authored')
       errors.push(`Evidence ${e.id}: synthetic rights mismatch`);
+    if (
+      e.origin === 'engineering_interpretation' &&
+      (!p.source_specification?.product.role_proposal?.source_fact_ids.includes(e.id) ||
+        e.human_interpretation)
+    )
+      errors.push(`Evidence ${e.id}: engineering-role interpretation ownership mismatch`);
   }
   const visit = (v: unknown, path: string) => {
     if (!v || typeof v !== 'object') return;

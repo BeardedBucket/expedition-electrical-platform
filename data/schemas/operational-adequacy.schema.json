@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:operational-adequacy",
+  "type": "object",
+  "required": [
+    "version",
+    "plan_id",
+    "scope",
+    "evidence_authority",
+    "mandatory",
+    "mathematical_completeness",
+    "causes",
+    "slices",
+    "trajectory",
+    "goals",
+    "remedies"
+  ],
+  "properties": {
+    "version": { "const": "operational-adequacy.v1" },
+    "plan_id": { "type": "string", "minLength": 1 },
+    "scope": { "const": "bounded-time-resolved-electrical-and-energy-model" },
+    "evidence_authority": { "enum": ["simulation_only", "canonical_or_withheld"] },
+    "mandatory": { "enum": ["satisfied", "blocked", "unresolved"] },
+    "mathematical_completeness": { "enum": ["complete", "incomplete"] },
+    "causes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "source_authority_pending",
+              "manufacturer_fact_missing",
+              "manufacturer_fact_conflict",
+              "installed_context_missing",
+              "user_requirement_missing",
+              "scenario_missing",
+              "topology_missing",
+              "engineering_capability_missing",
+              "mandatory_mismatch"
+            ]
+          },
+          "owner": { "enum": ["manufacturer_review", "installer", "user", "engineering"] },
+          "subject": { "type": "string", "minLength": 1 },
+          "input": { "type": "string", "minLength": 1 },
+          "explanation": { "type": "string", "minLength": 1 }
+        },
+        "required": ["code", "owner", "subject", "input", "explanation"]
+      }
+    },
+    "slices": { "type": "array", "items": { "type": "object" } },
+    "trajectory": { "type": "array", "items": { "type": "object" } },
+    "goals": { "type": "array", "items": { "type": "object" } },
+    "remedies": { "type": "array", "items": { "type": "object" } }
+  }
+}

@@ -42,25 +42,35 @@ describe('whole-system acceptance over the actual tracked canonical corpus', () 
         .filter((entry) => entry.kind === 'schedule' && entry.reasons.includes('schedule_missing'))
         .map((entry) => entry.instance_id),
     ).toEqual(['switch', 'monitor']);
-    expect(
-      passport.examined_evidence.every((entry) => entry.engineering_use.state === 'withheld'),
-    ).toBe(true);
-    expect(
-      passport.decisions
-        .flatMap((entry) => entry.evidence_refs)
-        .every((ref) => ref.engineering_use === 'withheld'),
-    ).toBe(true);
+    const verifiedIds = new Set([
+      'blue-sea-systems.6006',
+      'epoch-batteries.b24100a-c',
+      'victron-energy.scc075015060r',
+    ]);
+    const evidenceUse = new Map(
+      passport.examined_evidence.map((entry) => [entry.id, entry.engineering_use.state]),
+    );
+    for (const evidence of passport.examined_evidence) {
+      const verified = verifiedIds.has(evidence.component_id);
+      expect(evidence.verification_status).toBe(verified ? 'verified' : 'unverified');
+      expect(evidence.engineering_use.state).toBe(verified ? 'accepted_input' : 'withheld');
+    }
+    for (const ref of passport.decisions.flatMap((entry) => entry.evidence_refs))
+      expect(ref.engineering_use).toBe(evidenceUse.get(ref.evidence_id));
     expect(passport.component_bindings).toHaveLength(7);
     expect(
       passport.component_bindings.every(
         (binding) =>
-          binding.record.verification_status === 'unverified' &&
+          binding.record.verification_status ===
+            (verifiedIds.has(binding.component_id) ? 'verified' : 'unverified') &&
           binding.manufacturer_revision.state === 'unknown',
       ),
     ).toBe(true);
     expect(
-      passport.decisions.filter((decision) => decision.code === 'product_review_required'),
-    ).toHaveLength(7);
+      passport.decisions
+        .filter((decision) => decision.code === 'product_review_required')
+        .map((decision) => decision.id),
+    ).toEqual(['review:boost', 'review:reduce', 'review:multifunction', 'review:monitor']);
     expect(passport.decisions.find((decision) => decision.id === 'schedule:switch')?.status).toBe(
       'unresolved',
     );
@@ -81,11 +91,9 @@ describe('whole-system acceptance over the actual tracked canonical corpus', () 
       ['ac_input', 'ac'],
       ['ac_output', 'ac'],
     ]);
-    expect(
-      passport.examined_evidence.every((fact) => fact.verification_status === 'unverified'),
-    ).toBe(true);
     expect(passport.calculations.map((calculation) => calculation.id)).toEqual([
       'energy:resolved-device-subtotal',
+      'bank:house-bank',
     ]);
     expect(passport.calculations[0]!.inputs).toMatchObject({
       resolved_state_energy_wh: [],

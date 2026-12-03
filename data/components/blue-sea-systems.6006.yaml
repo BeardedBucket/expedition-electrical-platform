@@ -1,14 +1,248 @@
+amendment_history:
+  - candidate_id: wave3.candidate.6006.passive-contact
+    expected_snapshot: sha256:2401be5596d2ca04ec52c720b5f0966c381a1f9a63122c1c7bc9f9c2adaa60c3
+    fields:
+      - fact_ids:
+          - wave3.closure.6006.contact-layout
+        field: physical_connection_model
+        new_value:
+          groups:
+            - domain: dc
+              id: switch.side-1
+              port_id: disconnect.side-a
+              source_fact_ids:
+                - extracted.fact.bluesea.6006.main-terminals
+                - extracted.fact.bluesea.6006.terminal-2
+                - extracted.fact.bluesea.6006.main-contact
+                - extracted.fact.bluesea.6006.switch-positions
+                - extracted.fact.bluesea.6006.on-behavior
+                - extracted.fact.bluesea.6006.off-evidence
+              terminal_ids:
+                - bluesea.6006.terminal-1
+            - domain: dc
+              id: switch.side-2
+              port_id: disconnect.side-b
+              source_fact_ids:
+                - extracted.fact.bluesea.6006.main-terminals
+                - extracted.fact.bluesea.6006.terminal-2
+                - extracted.fact.bluesea.6006.main-contact
+                - extracted.fact.bluesea.6006.switch-positions
+                - extracted.fact.bluesea.6006.on-behavior
+                - extracted.fact.bluesea.6006.off-evidence
+              terminal_ids:
+                - bluesea.6006.terminal-2
+          terminals:
+            - conductor: switch_contact
+              label: null
+              point_id: bluesea.6006.terminal-1
+              source_fact_ids:
+                - extracted.fact.bluesea.6006.main-terminals
+            - conductor: switch_contact
+              label: null
+              point_id: bluesea.6006.terminal-2
+              source_fact_ids:
+                - extracted.fact.bluesea.6006.terminal-2
+          version: physical-connection-model.v1
+        operation: add
+        review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+    review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+    source_ids:
+      - bluesea.mseries.6006.dimensioned-drawing
+      - bluesea.mseries.6006.990520240
+      - bluesea.mseries.operation-diagrams
+    topology_operations:
+      - fact_ids:
+          - wave3.closure.6006.topology.disconnect.side-a
+        id: disconnect.side-a
+        kind: port
+        operation: add
+        review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+        value:
+          direction: bidirectional
+          domain: dc
+          id: disconnect.side-a
+      - fact_ids:
+          - wave3.closure.6006.topology.disconnect.side-b
+        id: disconnect.side-b
+        kind: port
+        operation: add
+        review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+        value:
+          direction: bidirectional
+          domain: dc
+          id: disconnect.side-b
+      - fact_ids:
+          - wave3.closure.6006.topology.disconnect.manual-isolation
+        id: disconnect.manual-isolation
+        kind: capability
+        operation: add
+        review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+        value:
+          id: disconnect.manual-isolation
+          notes: Two sides of the same manually selectable contact, no fault interruption.
+          port_ids:
+            - disconnect.side-a
+            - disconnect.side-b
+          type: distribution
+  - candidate_id: wave3.legacy.conditional.blue-sea-systems.6006
+    decision_attribution:
+      reviewed_at: 2026-12-01T20:52:19.607Z
+      reviewer_id: BeardedBucket — Project Owner (Human)
+    engineering_correction:
+      base_engineering_digest: sha256:90f1c709a4b4d082c86080659a99ce4b9d6567b37092becff141c29e4291c3da
+      base_file_digest: sha256:ac98ed38dff64c60e343b4b9d5662c15e5c751711d0a8fd366c55f661598dc26
+      base_lineage_digest: sha256:4856c6d3bd9965b14d4cad2c88f491b0f96318dce47534d8e698e3e3d6f4c407
+      component_id: blue-sea-systems.6006
+      conditional_engineering:
+        conductors_per_terminal: 1
+        continuous_a: 300
+        kind: contact_carry
+        locator: 6006 instruction sheet pp1–2, specifications, installation, operation
+          and mounting options
+        model: "6006"
+        mounting:
+          - surface
+          - front_panel
+          - rear_panel
+        publication_notes:
+          - Terminal accepts up to 4/0 AWG with 120 mm² printed as the alternate
+            designation. Smaller cables reduce the rating. No alternate
+            numerical derating curve is present.
+          - Turn off loads before opening and do not move to OFF with the engine
+            running.
+          - The separate timed observations establish neither repeat duty nor
+            fault interruption or withstand.
+        relationship_id: bluesea.6006.main-contact
+        source_ref_id: bluesea.mseries.6006.990520240
+        terminal_compatibility:
+          maximum_area_mm2: 120
+          maximum_awg: 4/0
+        terminal_stack:
+          - cable_lug
+          - lock_washer
+          - nut
+        timed_publication:
+          - current_a: 500
+            duration_s: 300
+            duty: intermittent
+          - current_a: 775
+            duration_s: 60
+            duty: cranking
+          - current_a: 1500
+            duration_s: 10
+            duty: cranking
+        torque_nm: 13.56
+        wire_awg: 4/0
+      rationale: Keep the published contact ceiling and separately sourced termination
+        limits while binding full carry to the actual fitted conductors.
+      reviewed_source_digests:
+        - sha256:7cc74f7fbfefeb04505edb6118d069b5733d724e912a46875f926bb305f3f980
+        - sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+        - sha256:172387ee3a412c4d445da353972b08c48720c2ef227b6f9f2c8daab00ae7a641
+      supersede_constraints:
+        - id: bluesea.6006.contact-continuous
+          owner: contact
+          owner_id: bluesea.6006.main-contact
+          prior:
+            domain: dc
+            id: bluesea.6006.contact-continuous
+            kind: continuous_rating
+            notes: Manufacturer contact-path continuous rating; 4/0 AWG cable basis is
+              informational evidence, not ampacity.
+            quantity: current
+            unit: A
+            value: 300
+      version: canonical-engineering-correction.v1
+    expected_snapshot: sha256:ac98ed38dff64c60e343b4b9d5662c15e5c751711d0a8fd366c55f661598dc26
+    fields: []
+    review_id: wave3.legacy.conditional.blue-sea-systems.6006
+    source_ids: []
+  - candidate_id: sha256:b92cd410640235c2be537d523596c346215209be22037c4745050bdb54e43293
+    decision_attribution:
+      reviewed_at: 2026-12-02T04:03:52.499Z
+      reviewer_id: BeardedBucket — Project Owner (Human)
+    engineering_correction:
+      base_engineering_digest: sha256:0fd6ee6efb0625b0ab48aa3762bc2a1aba78fd5d3a87e59adf801953f7ac5b44
+      base_file_digest: sha256:0d721ad8c0d9810a3470a7fe31f0850a9a9ceb835a79ea83d13e4e795c76e9b8
+      base_lineage_digest: sha256:e7ca537424002769fd1a7d3909f04e4cc5f300e2fbfcbc8e5d53d2c3ba150be5
+      component_id: blue-sea-systems.6006
+      display_label:
+        manufacturer: Blue Sea Systems
+        part_number: "6006"
+        part_number_block:
+          digest: sha256:f132145b9ce4dcec783eae779c33c6812c0604898e4c7e2bd070e9f35f68ca98
+          id: doc.3908815a9faddaf7
+        prior: m-Series Mini On-Off Battery Switch with Knob - Red
+        replacement: m-Series Single Circuit ON/OFF Battery Switch
+        source_digest: sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+        source_ref_id: bluesea.mseries.6006.990520240
+        title_blocks:
+          - digest: sha256:01b60643d59830848cebcc6a057cdb4fd9ed2ed12172364a01fc21cfd976e59d
+            id: doc.24751c9bb85e0ab7
+          - digest: sha256:9885129366d957d93ad142481035c12533d13feb230cdde19cbf00bbf8b61242
+            id: doc.4d311afed5f34280
+          - digest: sha256:0230e00cfa91692b004adaf2ed6c8f99a56b90489565c1d9be3dfa7b604c6baf
+            id: doc.060dcc9b401241c2
+      rationale: Normalize the display label to the replayed exact part-number title.
+        Preserve all identity and electrical evidence.
+      reviewed_source_digests:
+        - sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+      version: canonical-display-label-correction.v1
+    expected_snapshot: sha256:0d721ad8c0d9810a3470a7fe31f0850a9a9ceb835a79ea83d13e4e795c76e9b8
+    fields: []
+    review_id: wave3.final-legacy.blue-sea-systems.6006.b92cd410640235c2
+    source_ids:
+      - bluesea.mseries.6006.990520240
+capabilities:
+  - id: disconnect.manual-isolation
+    notes: Two sides of the same manually selectable contact, no fault interruption.
+    port_ids:
+      - disconnect.side-a
+      - disconnect.side-b
+    type: distribution
 category: disconnect
+conditional_engineering:
+  conductors_per_terminal: 1
+  continuous_a: 300
+  kind: contact_carry
+  locator: 6006 instruction sheet pp1–2, specifications, installation, operation
+    and mounting options
+  model: "6006"
+  mounting:
+    - surface
+    - front_panel
+    - rear_panel
+  publication_notes:
+    - Terminal accepts up to 4/0 AWG with 120 mm² printed as the alternate
+      designation. Smaller cables reduce the rating. No alternate numerical
+      derating curve is present.
+    - Turn off loads before opening and do not move to OFF with the engine
+      running.
+    - The separate timed observations establish neither repeat duty nor fault
+      interruption or withstand.
+  relationship_id: bluesea.6006.main-contact
+  source_ref_id: bluesea.mseries.6006.990520240
+  terminal_compatibility:
+    maximum_area_mm2: 120
+    maximum_awg: 4/0
+  terminal_stack:
+    - cable_lug
+    - lock_washer
+    - nut
+  timed_publication:
+    - current_a: 500
+      duration_s: 300
+      duty: intermittent
+    - current_a: 775
+      duration_s: 60
+      duty: cranking
+    - current_a: 1500
+      duration_s: 10
+      duty: cranking
+  torque_nm: 13.56
+  wire_awg: 4/0
 conductive_relationships:
   - constraints:
-      - domain: dc
-        id: bluesea.6006.contact-continuous
-        kind: continuous_rating
-        notes: Manufacturer contact-path continuous rating; 4/0 AWG cable basis is
-          informational evidence, not ampacity.
-        quantity: current
-        unit: A
-        value: 300
       - domain: dc
         id: bluesea.6006.contact-maximum-voltage
         kind: absolute_maximum
@@ -27,10 +261,564 @@ connection_points:
     notes: Main switched terminal; 3/8-16 (M10) tin-plated copper stud.
   - id: bluesea.6006.terminal-2
     notes: Main switched terminal; 3/8-16 (M10) tin-plated copper stud.
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: blue-sea-systems.6006
+    content_digest: sha256:529431ea17a08c73922bce8b23bbc72e9dde04bab5a8e4c7159ac68297157306
+    content_snapshot:
+      amendment_history:
+        - candidate_id: wave3.candidate.6006.passive-contact
+          expected_snapshot: sha256:2401be5596d2ca04ec52c720b5f0966c381a1f9a63122c1c7bc9f9c2adaa60c3
+          fields:
+            - fact_ids:
+                - wave3.closure.6006.contact-layout
+              field: physical_connection_model
+              new_value:
+                groups:
+                  - domain: dc
+                    id: switch.side-1
+                    port_id: disconnect.side-a
+                    source_fact_ids:
+                      - extracted.fact.bluesea.6006.main-terminals
+                      - extracted.fact.bluesea.6006.terminal-2
+                      - extracted.fact.bluesea.6006.main-contact
+                      - extracted.fact.bluesea.6006.switch-positions
+                      - extracted.fact.bluesea.6006.on-behavior
+                      - extracted.fact.bluesea.6006.off-evidence
+                    terminal_ids:
+                      - bluesea.6006.terminal-1
+                  - domain: dc
+                    id: switch.side-2
+                    port_id: disconnect.side-b
+                    source_fact_ids:
+                      - extracted.fact.bluesea.6006.main-terminals
+                      - extracted.fact.bluesea.6006.terminal-2
+                      - extracted.fact.bluesea.6006.main-contact
+                      - extracted.fact.bluesea.6006.switch-positions
+                      - extracted.fact.bluesea.6006.on-behavior
+                      - extracted.fact.bluesea.6006.off-evidence
+                    terminal_ids:
+                      - bluesea.6006.terminal-2
+                terminals:
+                  - conductor: switch_contact
+                    label: null
+                    point_id: bluesea.6006.terminal-1
+                    source_fact_ids:
+                      - extracted.fact.bluesea.6006.main-terminals
+                  - conductor: switch_contact
+                    label: null
+                    point_id: bluesea.6006.terminal-2
+                    source_fact_ids:
+                      - extracted.fact.bluesea.6006.terminal-2
+                version: physical-connection-model.v1
+              operation: add
+              review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+          review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+          source_ids:
+            - bluesea.mseries.6006.dimensioned-drawing
+            - bluesea.mseries.6006.990520240
+            - bluesea.mseries.operation-diagrams
+          topology_operations:
+            - fact_ids:
+                - wave3.closure.6006.topology.disconnect.side-a
+              id: disconnect.side-a
+              kind: port
+              operation: add
+              review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+              value:
+                direction: bidirectional
+                domain: dc
+                id: disconnect.side-a
+            - fact_ids:
+                - wave3.closure.6006.topology.disconnect.side-b
+              id: disconnect.side-b
+              kind: port
+              operation: add
+              review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+              value:
+                direction: bidirectional
+                domain: dc
+                id: disconnect.side-b
+            - fact_ids:
+                - wave3.closure.6006.topology.disconnect.manual-isolation
+              id: disconnect.manual-isolation
+              kind: capability
+              operation: add
+              review_id: wave3.authorized.6006.amendment.a4c10661-c64b-4788-8eff-e7df8fff5dfd
+              value:
+                id: disconnect.manual-isolation
+                notes: Two sides of the same manually selectable contact, no fault interruption.
+                port_ids:
+                  - disconnect.side-a
+                  - disconnect.side-b
+                type: distribution
+        - candidate_id: wave3.legacy.conditional.blue-sea-systems.6006
+          decision_attribution:
+            reviewed_at: 2026-12-01T20:52:19.607Z
+            reviewer_id: BeardedBucket — Project Owner (Human)
+          engineering_correction:
+            base_engineering_digest: sha256:90f1c709a4b4d082c86080659a99ce4b9d6567b37092becff141c29e4291c3da
+            base_file_digest: sha256:ac98ed38dff64c60e343b4b9d5662c15e5c751711d0a8fd366c55f661598dc26
+            base_lineage_digest: sha256:4856c6d3bd9965b14d4cad2c88f491b0f96318dce47534d8e698e3e3d6f4c407
+            component_id: blue-sea-systems.6006
+            conditional_engineering:
+              conductors_per_terminal: 1
+              continuous_a: 300
+              kind: contact_carry
+              locator: 6006 instruction sheet pp1–2, specifications, installation, operation
+                and mounting options
+              model: "6006"
+              mounting:
+                - surface
+                - front_panel
+                - rear_panel
+              publication_notes:
+                - Terminal accepts up to 4/0 AWG with 120 mm² printed as the
+                  alternate designation. Smaller cables reduce the rating. No
+                  alternate numerical derating curve is present.
+                - Turn off loads before opening and do not move to OFF with the
+                  engine running.
+                - The separate timed observations establish neither repeat duty
+                  nor fault interruption or withstand.
+              relationship_id: bluesea.6006.main-contact
+              source_ref_id: bluesea.mseries.6006.990520240
+              terminal_compatibility:
+                maximum_area_mm2: 120
+                maximum_awg: 4/0
+              terminal_stack:
+                - cable_lug
+                - lock_washer
+                - nut
+              timed_publication:
+                - current_a: 500
+                  duration_s: 300
+                  duty: intermittent
+                - current_a: 775
+                  duration_s: 60
+                  duty: cranking
+                - current_a: 1500
+                  duration_s: 10
+                  duty: cranking
+              torque_nm: 13.56
+              wire_awg: 4/0
+            rationale: Keep the published contact ceiling and separately sourced termination
+              limits while binding full carry to the actual fitted conductors.
+            reviewed_source_digests:
+              - sha256:7cc74f7fbfefeb04505edb6118d069b5733d724e912a46875f926bb305f3f980
+              - sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+              - sha256:172387ee3a412c4d445da353972b08c48720c2ef227b6f9f2c8daab00ae7a641
+            supersede_constraints:
+              - id: bluesea.6006.contact-continuous
+                owner: contact
+                owner_id: bluesea.6006.main-contact
+                prior:
+                  domain: dc
+                  id: bluesea.6006.contact-continuous
+                  kind: continuous_rating
+                  notes: Manufacturer contact-path continuous rating; 4/0 AWG cable basis is
+                    informational evidence, not ampacity.
+                  quantity: current
+                  unit: A
+                  value: 300
+            version: canonical-engineering-correction.v1
+          expected_snapshot: sha256:ac98ed38dff64c60e343b4b9d5662c15e5c751711d0a8fd366c55f661598dc26
+          fields: []
+          review_id: wave3.legacy.conditional.blue-sea-systems.6006
+          source_ids: []
+        - candidate_id: sha256:b92cd410640235c2be537d523596c346215209be22037c4745050bdb54e43293
+          decision_attribution:
+            reviewed_at: 2026-12-02T04:03:52.499Z
+            reviewer_id: BeardedBucket — Project Owner (Human)
+          engineering_correction:
+            base_engineering_digest: sha256:0fd6ee6efb0625b0ab48aa3762bc2a1aba78fd5d3a87e59adf801953f7ac5b44
+            base_file_digest: sha256:0d721ad8c0d9810a3470a7fe31f0850a9a9ceb835a79ea83d13e4e795c76e9b8
+            base_lineage_digest: sha256:e7ca537424002769fd1a7d3909f04e4cc5f300e2fbfcbc8e5d53d2c3ba150be5
+            component_id: blue-sea-systems.6006
+            display_label:
+              manufacturer: Blue Sea Systems
+              part_number: "6006"
+              part_number_block:
+                digest: sha256:f132145b9ce4dcec783eae779c33c6812c0604898e4c7e2bd070e9f35f68ca98
+                id: doc.3908815a9faddaf7
+              prior: m-Series Mini On-Off Battery Switch with Knob - Red
+              replacement: m-Series Single Circuit ON/OFF Battery Switch
+              source_digest: sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+              source_ref_id: bluesea.mseries.6006.990520240
+              title_blocks:
+                - digest: sha256:01b60643d59830848cebcc6a057cdb4fd9ed2ed12172364a01fc21cfd976e59d
+                  id: doc.24751c9bb85e0ab7
+                - digest: sha256:9885129366d957d93ad142481035c12533d13feb230cdde19cbf00bbf8b61242
+                  id: doc.4d311afed5f34280
+                - digest: sha256:0230e00cfa91692b004adaf2ed6c8f99a56b90489565c1d9be3dfa7b604c6baf
+                  id: doc.060dcc9b401241c2
+            rationale: Normalize the display label to the replayed exact part-number title.
+              Preserve all identity and electrical evidence.
+            reviewed_source_digests:
+              - sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+            version: canonical-display-label-correction.v1
+          expected_snapshot: sha256:0d721ad8c0d9810a3470a7fe31f0850a9a9ceb835a79ea83d13e4e795c76e9b8
+          fields: []
+          review_id: wave3.final-legacy.blue-sea-systems.6006.b92cd410640235c2
+          source_ids:
+            - bluesea.mseries.6006.990520240
+      capabilities:
+        - id: disconnect.manual-isolation
+          notes: Two sides of the same manually selectable contact, no fault interruption.
+          port_ids:
+            - disconnect.side-a
+            - disconnect.side-b
+          type: distribution
+      category: disconnect
+      conditional_engineering:
+        conductors_per_terminal: 1
+        continuous_a: 300
+        kind: contact_carry
+        locator: 6006 instruction sheet pp1–2, specifications, installation, operation
+          and mounting options
+        model: "6006"
+        mounting:
+          - surface
+          - front_panel
+          - rear_panel
+        publication_notes:
+          - Terminal accepts up to 4/0 AWG with 120 mm² printed as the alternate
+            designation. Smaller cables reduce the rating. No alternate
+            numerical derating curve is present.
+          - Turn off loads before opening and do not move to OFF with the engine
+            running.
+          - The separate timed observations establish neither repeat duty nor
+            fault interruption or withstand.
+        relationship_id: bluesea.6006.main-contact
+        source_ref_id: bluesea.mseries.6006.990520240
+        terminal_compatibility:
+          maximum_area_mm2: 120
+          maximum_awg: 4/0
+        terminal_stack:
+          - cable_lug
+          - lock_washer
+          - nut
+        timed_publication:
+          - current_a: 500
+            duration_s: 300
+            duty: intermittent
+          - current_a: 775
+            duration_s: 60
+            duty: cranking
+          - current_a: 1500
+            duration_s: 10
+            duty: cranking
+        torque_nm: 13.56
+        wire_awg: 4/0
+      conductive_relationships:
+        - constraints:
+            - domain: dc
+              id: bluesea.6006.contact-maximum-voltage
+              kind: absolute_maximum
+              notes: Manufacturer maximum DC voltage rating.
+              quantity: voltage
+              unit: V
+              value: 48
+          id: bluesea.6006.main-contact
+          participants:
+            - id: bluesea.6006.terminal-1
+              kind: connection_point
+            - id: bluesea.6006.terminal-2
+              kind: connection_point
+      connection_points:
+        - id: bluesea.6006.terminal-1
+          notes: Main switched terminal; 3/8-16 (M10) tin-plated copper stud.
+        - id: bluesea.6006.terminal-2
+          notes: Main switched terminal; 3/8-16 (M10) tin-plated copper stud.
+      id: blue-sea-systems.6006
+      manufacturer: Blue Sea Systems
+      model: m-Series Single Circuit ON/OFF Battery Switch
+      part_number: "6006"
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: switch.side-1
+            port_id: disconnect.side-a
+            source_fact_ids:
+              - extracted.fact.bluesea.6006.main-terminals
+              - extracted.fact.bluesea.6006.terminal-2
+              - extracted.fact.bluesea.6006.main-contact
+              - extracted.fact.bluesea.6006.switch-positions
+              - extracted.fact.bluesea.6006.on-behavior
+              - extracted.fact.bluesea.6006.off-evidence
+            terminal_ids:
+              - bluesea.6006.terminal-1
+          - domain: dc
+            id: switch.side-2
+            port_id: disconnect.side-b
+            source_fact_ids:
+              - extracted.fact.bluesea.6006.main-terminals
+              - extracted.fact.bluesea.6006.terminal-2
+              - extracted.fact.bluesea.6006.main-contact
+              - extracted.fact.bluesea.6006.switch-positions
+              - extracted.fact.bluesea.6006.on-behavior
+              - extracted.fact.bluesea.6006.off-evidence
+            terminal_ids:
+              - bluesea.6006.terminal-2
+        terminals:
+          - conductor: switch_contact
+            label: null
+            point_id: bluesea.6006.terminal-1
+            source_fact_ids:
+              - extracted.fact.bluesea.6006.main-terminals
+          - conductor: switch_contact
+            label: null
+            point_id: bluesea.6006.terminal-2
+            source_fact_ids:
+              - extracted.fact.bluesea.6006.terminal-2
+        version: physical-connection-model.v1
+      ports:
+        - direction: bidirectional
+          domain: dc
+          id: disconnect.side-a
+        - direction: bidirectional
+          domain: dc
+          id: disconnect.side-b
+      product_family: m-Series
+      product_role: disconnect
+      source_refs:
+        - candidate_id: bluesea.mseries.6006
+          content_hash: sha256:0d61fee8fde4b90f438a4e83cc72ee702f3bcc22445b33fda871bbc6640782f1
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.6006.990520240
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T19:20:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_manual
+          uri: https://d2pyqmyd3fw2i.cloudfront.net/files/resources/instructions/990520240.pdf
+        - candidate_id: bluesea.mseries.6006
+          content_hash: sha256:7cc74f7fbfefeb04505edb6118d069b5733d724e912a46875f926bb305f3f980
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.6006.dimensioned-drawing
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T18:45:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_drawing
+          uri: https://d2pyqmyd3fw2i.cloudfront.net/files/resources/dimensioned_drawing/M_Switch_Knob.pdf
+        - candidate_id: bluesea.mseries.6006
+          content_hash: sha256:1618923f816efde20d21492fc4b756e113831098cbcb18abea7329b3e71b1f83
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.6006.instructions
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T18:45:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_manual
+          uri: https://d2pyqmyd3fw2i.cloudfront.net/files/resources/instructions/6006_web_version.pdf
+        - candidate_id: bluesea.mseries.6006
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.6006.product-page
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T18:45:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_product_page
+          uri: https://www.bluesea.com/products/6006/m-Series_Battery_Switch
+        - candidate_id: bluesea.mseries.6006
+          content_hash: sha256:38df2a287a69f10e6e141eeab3abde852f44c135d240f4c59a9b4c5cc4273f13
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.6006.ul-certificate
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T18:45:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_certificate
+          uri: https://d2pyqmyd3fw2i.cloudfront.net/files/resources/certificates/mSeries-UL.pdf
+        - candidate_id: bluesea.mseries.6006
+          content_hash: sha256:172387ee3a412c4d445da353972b08c48720c2ef227b6f9f2c8daab00ae7a641
+          fact_ids:
+            - extracted.fact.bluesea.6006.cable-basis
+            - extracted.fact.bluesea.6006.category
+            - extracted.fact.bluesea.6006.continuous-rating
+            - extracted.fact.bluesea.6006.family
+            - extracted.fact.bluesea.6006.main-contact
+            - extracted.fact.bluesea.6006.main-terminals
+            - extracted.fact.bluesea.6006.manufacturer
+            - extracted.fact.bluesea.6006.max-voltage
+            - extracted.fact.bluesea.6006.model
+            - extracted.fact.bluesea.6006.off-evidence
+            - extracted.fact.bluesea.6006.on-behavior
+            - extracted.fact.bluesea.6006.part-number
+            - extracted.fact.bluesea.6006.product-role
+            - extracted.fact.bluesea.6006.switch-positions
+            - extracted.fact.bluesea.6006.terminal-2
+          id: bluesea.mseries.operation-diagrams
+          publisher: Blue Sea Systems
+          retrieved_at: 2026-09-08T18:45:00Z
+          review_id: review.human.bluesea.mseries.6006
+          type: manufacturer_manual
+          uri: https://d2pyqmyd3fw2i.cloudfront.net/files/resources/reference/all-switches.pdf
+      switching:
+        configurations:
+          - active_relationship_ids: []
+            id: bluesea.6006.off
+            label: OFF
+          - active_relationship_ids:
+              - bluesea.6006.main-contact
+            id: bluesea.6006.on
+            label: ON
+        controlled_relationship_ids:
+          - bluesea.6006.main-contact
+    id: engineering-verification.49190533099888ffae5c4904416ae1969a50ef94e55c4fc317b157d89376ea5b
+    lineage_digest: sha256:0fb48cc0b0948668d24f0d5687928154554723f0c21d0968f3ee22b5d6f057e4
+    origin:
+      approval:
+        actor:
+          identifier: BeardedBucket — Project Owner (Human)
+          kind: operator_label
+        binding:
+          component_id: blue-sea-systems.6006
+          content_digest: sha256:529431ea17a08c73922bce8b23bbc72e9dde04bab5a8e4c7159ac68297157306
+          evidence_digest: sha256:2a3f3c91230d2b0b2d2272fc46faf3e7cf8c969dfd8ff1533c12ab5a08f05e55
+          file_digest: sha256:f8f15841eb1e9430dc2ec19f027dfa64cfc60220a464c15474c88b5cbbc8c4db
+          leaf: blue-sea-systems.6006.yaml
+          lineage_digest: sha256:0fb48cc0b0948668d24f0d5687928154554723f0c21d0968f3ee22b5d6f057e4
+          prior_status: unverified
+          reconciliation_head: sha256:83c0c99de4a786fdf299fb2111e76683e53826266c759d8ddb9d25f6e44778d1
+          reconciliation_id: ec0eccc7-d4b3-4d2a-8044-3ec2c305c6be
+          snapshot: sha256:8dfa2c42b31b2a9a3fec2b88065d61868b5a8c42431e17aaa6c501441f9ce472
+          target_generation: sha256:2f12e53053a146137b751d171746cea45a11467f706e4f233f554b2bd110129c
+        decision: approve_exact_legacy_content_verification
+        preview_digest: sha256:e54ffaee0e0019b7778d8cac582bcca06ca69a82b7eaf594441d4684c292eda5
+        rationale: I approve current-content verification of this exact canonical record
+          based on the completed independent evidence assessment, accepted
+          reconciliation, reviewed engineering corrections and matching private
+          verification preview. This approval does not establish
+          installed-system suitability or authorize live canonical publication.
+        recorded_at: 2026-12-02T21:40:20.883Z
+      approval_digest: sha256:80edc23909b2623620acb468acc830445ee2e39e30407be19d5127eaf8f9dc9c
+      kind: legacy_current_content
+    policy_version: canonical-engineering-verification.v2
+    recorded_at: 2026-12-02T21:40:20.883Z
+    revision: 1
 id: blue-sea-systems.6006
 manufacturer: Blue Sea Systems
-model: m-Series Mini On-Off Battery Switch with Knob - Red
+model: m-Series Single Circuit ON/OFF Battery Switch
 part_number: "6006"
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: switch.side-1
+      port_id: disconnect.side-a
+      source_fact_ids:
+        - extracted.fact.bluesea.6006.main-terminals
+        - extracted.fact.bluesea.6006.terminal-2
+        - extracted.fact.bluesea.6006.main-contact
+        - extracted.fact.bluesea.6006.switch-positions
+        - extracted.fact.bluesea.6006.on-behavior
+        - extracted.fact.bluesea.6006.off-evidence
+      terminal_ids:
+        - bluesea.6006.terminal-1
+    - domain: dc
+      id: switch.side-2
+      port_id: disconnect.side-b
+      source_fact_ids:
+        - extracted.fact.bluesea.6006.main-terminals
+        - extracted.fact.bluesea.6006.terminal-2
+        - extracted.fact.bluesea.6006.main-contact
+        - extracted.fact.bluesea.6006.switch-positions
+        - extracted.fact.bluesea.6006.on-behavior
+        - extracted.fact.bluesea.6006.off-evidence
+      terminal_ids:
+        - bluesea.6006.terminal-2
+  terminals:
+    - conductor: switch_contact
+      label: null
+      point_id: bluesea.6006.terminal-1
+      source_fact_ids:
+        - extracted.fact.bluesea.6006.main-terminals
+    - conductor: switch_contact
+      label: null
+      point_id: bluesea.6006.terminal-2
+      source_fact_ids:
+        - extracted.fact.bluesea.6006.terminal-2
+  version: physical-connection-model.v1
+ports:
+  - direction: bidirectional
+    domain: dc
+    id: disconnect.side-a
+  - direction: bidirectional
+    domain: dc
+    id: disconnect.side-b
 product_family: m-Series
 product_role: disconnect
 source_refs:
@@ -188,4 +976,4 @@ switching:
       label: ON
   controlled_relationship_ids:
     - bluesea.6006.main-contact
-verification_status: unverified
+verification_status: verified

@@ -198,7 +198,8 @@
                         "control",
                         "distribution",
                         "load_consumption",
-                        "other"
+                        "other",
+                        "ac_transfer"
                       ]
                     },
                     "direction": {

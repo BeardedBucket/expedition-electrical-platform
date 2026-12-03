@@ -1,0 +1,709 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition:functional-engineering:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": "functional-engineering.v1" },
+    "uses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "instance_id": { "type": "string", "minLength": 1 },
+          "function_id": { "type": "string", "minLength": 1 },
+          "mode": { "type": "string", "minLength": 1 },
+          "charge_profile_mode": { "type": "string", "minLength": 1 },
+          "input_voltage_v": { "type": "number", "minimum": 0 },
+          "output_voltage_v": { "type": "number", "minimum": 0 },
+          "battery_nominal_voltage_v": { "type": "number", "minimum": 0 },
+          "output_power_w": { "type": "number", "minimum": 0 },
+          "apparent_power_va": { "type": "number", "minimum": 0 },
+          "current_a": { "type": "number", "minimum": 0 },
+          "duration_s": { "type": "number", "minimum": 0 },
+          "prospective_fault_a": { "type": "number", "minimum": 0 },
+          "required_accuracy_percent": { "type": "number", "minimum": 0 },
+          "source_limit_a": { "type": "number", "minimum": 0 },
+          "bypass_load_a": { "type": "number", "minimum": 0 },
+          "charger_input_a": { "type": "number", "minimum": 0 },
+          "neutral_current_a": { "type": "number", "minimum": 0 },
+          "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+          "rating_basis": { "enum": ["continuous", "peak"] },
+          "duty_history": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "duration_s": { "type": "number", "minimum": 0 },
+              "fraction_of_continuous": { "type": "number", "minimum": 0 }
+            },
+            "required": ["duration_s", "fraction_of_continuous"]
+          },
+          "direction": { "enum": ["forward", "reverse"] },
+          "temperature_c": { "type": "number" },
+          "temperature_point": {
+            "enum": ["ambient", "battery_cell", "battery_internal", "case", "module"]
+          },
+          "operating_state": { "enum": ["starting", "running", "off"] },
+          "requires_isolation": { "type": "boolean" },
+          "primary_secondary_tied": { "type": "boolean" },
+          "optimizer_present": { "type": "boolean" },
+          "neutral_bond_state": { "enum": ["open", "closed"] },
+          "source_neutral_bonded": { "type": "boolean" },
+          "bms_state": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "charge_enabled": { "type": "boolean" },
+              "discharge_enabled": { "type": "boolean" },
+              "heater_ready": { "type": "boolean" },
+              "recovery_requested": { "type": "boolean" },
+              "previous_trip": {
+                "enum": ["low_voltage", "high_voltage", "temperature", "short_circuit"]
+              },
+              "recovery_voltage_v": { "type": "number", "minimum": 0 }
+            },
+            "required": ["charge_enabled", "discharge_enabled"]
+          },
+          "altitude_m": { "type": "number", "minimum": 0 },
+          "relative_humidity_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+          "mounting_support_mass_kg": { "type": "number", "minimum": 0 },
+          "orientation": { "type": "string", "minLength": 1 },
+          "ac_loads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "connection": { "enum": ["line_neutral", "line_line"] },
+                "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                "relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+                "leg": { "enum": ["L1", "L2"] },
+                "current_a": { "type": "number", "minimum": 0 }
+              },
+              "required": ["connection", "voltage_v", "relationship", "current_a"]
+            }
+          },
+          "source_relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+          "source_line_neutral_v": { "type": "number", "exclusiveMinimum": 0 },
+          "source_line_line_v": { "type": "number", "exclusiveMinimum": 0 },
+          "profile_ac_mode": { "type": "string", "minLength": 1 },
+          "envelope_demands": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path_id": { "type": "string", "minLength": 1 },
+                "value": { "type": "number", "minimum": 0 },
+                "unit": { "enum": ["W", "VA", "A"] }
+              },
+              "required": ["path_id", "value", "unit"]
+            }
+          },
+          "required_capacity_group_ids": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          },
+          "series_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "parallel_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "matched_bank": { "type": "boolean" },
+          "heater_active": { "type": "boolean" },
+          "switch_closed": { "type": "boolean" },
+          "automatic_switch": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "control_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+              "sensed_voltage_v": { "type": "number", "minimum": 0 },
+              "steady_duration_s": { "type": "number", "minimum": 0 },
+              "control_mode": { "enum": ["automatic", "manual_open", "manual_closed"] }
+            },
+            "required": [
+              "control_voltage_v",
+              "sensed_voltage_v",
+              "steady_duration_s",
+              "control_mode"
+            ]
+          },
+          "switching_under_load": { "type": "boolean" },
+          "installed_shunt": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "current_a": { "type": "number", "exclusiveMinimum": 0 },
+              "drop_mv": { "type": "number", "exclusiveMinimum": 0 },
+              "configured": { "type": "boolean" },
+              "zero_calibrated": { "type": "boolean" }
+            },
+            "required": ["current_a", "drop_mv", "configured", "zero_calibrated"]
+          },
+          "measured_current_a": { "type": "number" },
+          "measured_drop_mv": { "type": "number" },
+          "accuracy_basis": { "enum": ["reading", "full_scale"] },
+          "protocol": { "type": "string", "minLength": 1 },
+          "peer_protocol": { "type": "string", "minLength": 1 },
+          "electrical_interface": { "type": "string", "minLength": 1 },
+          "peer_electrical_interface": { "type": "string", "minLength": 1 },
+          "charger_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "chemistry": { "type": "string", "minLength": 1 },
+              "max_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+              "max_current_a": { "type": "number", "minimum": 0 },
+              "equalization": { "type": "boolean" },
+              "temperature_compensation": { "type": "boolean" }
+            },
+            "required": [
+              "chemistry",
+              "max_voltage_v",
+              "max_current_a",
+              "equalization",
+              "temperature_compensation"
+            ]
+          },
+          "efficiency_assumption": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fraction": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+              "rationale": { "type": "string", "minLength": 1 }
+            },
+            "required": ["fraction", "rationale"]
+          },
+          "source_present": { "type": "boolean" },
+          "ac_relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+          "leg": { "enum": ["L1", "L2"] },
+          "neutral_bond_configured": { "type": "boolean" },
+          "clearances_mm": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "above": { "type": "number", "minimum": 0 },
+              "below": { "type": "number", "minimum": 0 },
+              "left": { "type": "number", "minimum": 0 },
+              "right": { "type": "number", "minimum": 0 }
+            },
+            "required": []
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": { "type": "string", "minLength": 1 },
+                "value": {
+                  "anyOf": [
+                    { "type": "number" },
+                    { "type": "string", "minLength": 1 },
+                    { "type": "boolean" },
+                    {
+                      "type": "object",
+                      "properties": { "min": { "type": "number" }, "max": { "type": "number" } },
+                      "required": ["min", "max"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "z": { "type": "number" }
+                      },
+                      "required": ["x", "y", "z"],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "unit": { "type": "string", "minLength": 1 }
+              },
+              "required": ["key", "value", "unit"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "instance_id", "function_id", "conditions"]
+      }
+    },
+    "arrays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "controller_use_id": { "type": "string", "minLength": 1 },
+          "strings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "module_instance_ids": {
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1 },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "tracker_id": { "type": "string", "minLength": 1 },
+                "terminal_id": { "type": "string", "minLength": 1 }
+              },
+              "required": ["id", "module_instance_ids", "tracker_id", "terminal_id"]
+            }
+          },
+          "cell_temperature_c": { "type": "number" },
+          "cell_temperature_rationale": { "type": "string", "minLength": 1 },
+          "irradiance_w_m2": { "type": "number", "minimum": 0 },
+          "spectrum": { "type": "string", "minLength": 1 },
+          "operating_input_voltage_v": { "type": "number", "minimum": 0 },
+          "operating_mode": { "enum": ["start", "run"] },
+          "current_upper_factors": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "isc": { "type": "number", "exclusiveMinimum": 0 },
+              "imp": { "type": "number", "exclusiveMinimum": 0 },
+              "rationale": { "type": "string", "minLength": 1 }
+            },
+            "required": ["isc", "imp", "rationale"]
+          }
+        },
+        "required": ["id", "controller_use_id", "strings"]
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "from_use_id": { "type": "string", "minLength": 1 },
+          "to_use_id": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["charging", "power", "measurement"] },
+          "from_port_id": { "type": "string", "minLength": 1 },
+          "to_port_id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["id", "from_use_id", "to_use_id", "kind", "from_port_id", "to_port_id"]
+      }
+    }
+  },
+  "required": ["version", "uses"],
+  "$defs": {
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": "functional-engineering.v1" },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "kind": {
+                "enum": [
+                  "pv_source",
+                  "charge_controller",
+                  "dc_converter",
+                  "battery",
+                  "inverter_charger",
+                  "monitor",
+                  "disconnect",
+                  "distribution"
+                ]
+              },
+              "source_fact_ids": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "peak_duty": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "version": { "const": "peak-duty.v1" },
+                  "peak_duration_s": { "type": "number", "exclusiveMinimum": 0 },
+                  "peak_fraction_of_continuous": { "type": "number", "exclusiveMinimum": 0 },
+                  "recovery_alternatives": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "minimum_duration_s": { "type": "number", "exclusiveMinimum": 0 },
+                        "maximum_load_fraction": { "type": "number", "minimum": 0 }
+                      },
+                      "required": ["minimum_duration_s", "maximum_load_fraction"]
+                    }
+                  },
+                  "source_fact_ids": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "version",
+                  "peak_duration_s",
+                  "peak_fraction_of_continuous",
+                  "recovery_alternatives",
+                  "source_fact_ids"
+                ]
+              },
+              "interfaces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "role": {
+                      "enum": [
+                        "input",
+                        "output",
+                        "battery",
+                        "ac_input",
+                        "ac_output",
+                        "sense",
+                        "supply",
+                        "contact_a",
+                        "contact_b",
+                        "branches"
+                      ]
+                    },
+                    "port_id": { "type": "string", "minLength": 1 },
+                    "domain": { "enum": ["dc", "ac"] },
+                    "direction": { "enum": ["input", "output", "bidirectional"] },
+                    "source_fact_ids": {
+                      "type": "array",
+                      "items": { "type": "string", "minLength": 1 },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "source_mode": { "type": "string", "minLength": 1 },
+                    "physical_terminal_group_id": { "type": "string", "minLength": 1 },
+                    "physical_terminal_status": { "enum": ["source_grouped", "unknown"] }
+                  },
+                  "required": [
+                    "role",
+                    "port_id",
+                    "domain",
+                    "direction",
+                    "source_fact_ids",
+                    "physical_terminal_status"
+                  ]
+                }
+              }
+            },
+            "required": ["id", "kind", "source_fact_ids", "interfaces"]
+          }
+        }
+      },
+      "required": ["version", "functions"]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": "functional-engineering.v1" },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "instance_id": { "type": "string", "minLength": 1 },
+              "function_id": { "type": "string", "minLength": 1 },
+              "mode": { "type": "string", "minLength": 1 },
+              "charge_profile_mode": { "type": "string", "minLength": 1 },
+              "input_voltage_v": { "type": "number", "minimum": 0 },
+              "output_voltage_v": { "type": "number", "minimum": 0 },
+              "battery_nominal_voltage_v": { "type": "number", "minimum": 0 },
+              "output_power_w": { "type": "number", "minimum": 0 },
+              "apparent_power_va": { "type": "number", "minimum": 0 },
+              "current_a": { "type": "number", "minimum": 0 },
+              "duration_s": { "type": "number", "minimum": 0 },
+              "prospective_fault_a": { "type": "number", "minimum": 0 },
+              "required_accuracy_percent": { "type": "number", "minimum": 0 },
+              "source_limit_a": { "type": "number", "minimum": 0 },
+              "bypass_load_a": { "type": "number", "minimum": 0 },
+              "charger_input_a": { "type": "number", "minimum": 0 },
+              "neutral_current_a": { "type": "number", "minimum": 0 },
+              "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+              "rating_basis": { "enum": ["continuous", "peak"] },
+              "duty_history": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "duration_s": { "type": "number", "minimum": 0 },
+                  "fraction_of_continuous": { "type": "number", "minimum": 0 }
+                },
+                "required": ["duration_s", "fraction_of_continuous"]
+              },
+              "direction": { "enum": ["forward", "reverse"] },
+              "temperature_c": { "type": "number" },
+              "temperature_point": {
+                "enum": ["ambient", "battery_cell", "battery_internal", "case", "module"]
+              },
+              "operating_state": { "enum": ["starting", "running", "off"] },
+              "requires_isolation": { "type": "boolean" },
+              "primary_secondary_tied": { "type": "boolean" },
+              "optimizer_present": { "type": "boolean" },
+              "neutral_bond_state": { "enum": ["open", "closed"] },
+              "source_neutral_bonded": { "type": "boolean" },
+              "bms_state": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "charge_enabled": { "type": "boolean" },
+                  "discharge_enabled": { "type": "boolean" },
+                  "heater_ready": { "type": "boolean" },
+                  "recovery_requested": { "type": "boolean" },
+                  "previous_trip": {
+                    "enum": ["low_voltage", "high_voltage", "temperature", "short_circuit"]
+                  },
+                  "recovery_voltage_v": { "type": "number", "minimum": 0 }
+                },
+                "required": ["charge_enabled", "discharge_enabled"]
+              },
+              "altitude_m": { "type": "number", "minimum": 0 },
+              "relative_humidity_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+              "mounting_support_mass_kg": { "type": "number", "minimum": 0 },
+              "orientation": { "type": "string", "minLength": 1 },
+              "ac_loads": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection": { "enum": ["line_neutral", "line_line"] },
+                    "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                    "relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+                    "leg": { "enum": ["L1", "L2"] },
+                    "current_a": { "type": "number", "minimum": 0 }
+                  },
+                  "required": ["connection", "voltage_v", "relationship", "current_a"]
+                }
+              },
+              "source_relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+              "source_line_neutral_v": { "type": "number", "exclusiveMinimum": 0 },
+              "source_line_line_v": { "type": "number", "exclusiveMinimum": 0 },
+              "profile_ac_mode": { "type": "string", "minLength": 1 },
+              "envelope_demands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "path_id": { "type": "string", "minLength": 1 },
+                    "value": { "type": "number", "minimum": 0 },
+                    "unit": { "enum": ["W", "VA", "A"] }
+                  },
+                  "required": ["path_id", "value", "unit"]
+                }
+              },
+              "required_capacity_group_ids": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "uniqueItems": true
+              },
+              "series_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+              "parallel_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+              "matched_bank": { "type": "boolean" },
+              "heater_active": { "type": "boolean" },
+              "switch_closed": { "type": "boolean" },
+              "automatic_switch": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "control_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                  "sensed_voltage_v": { "type": "number", "minimum": 0 },
+                  "steady_duration_s": { "type": "number", "minimum": 0 },
+                  "control_mode": { "enum": ["automatic", "manual_open", "manual_closed"] }
+                },
+                "required": [
+                  "control_voltage_v",
+                  "sensed_voltage_v",
+                  "steady_duration_s",
+                  "control_mode"
+                ]
+              },
+              "switching_under_load": { "type": "boolean" },
+              "installed_shunt": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "current_a": { "type": "number", "exclusiveMinimum": 0 },
+                  "drop_mv": { "type": "number", "exclusiveMinimum": 0 },
+                  "configured": { "type": "boolean" },
+                  "zero_calibrated": { "type": "boolean" }
+                },
+                "required": ["current_a", "drop_mv", "configured", "zero_calibrated"]
+              },
+              "measured_current_a": { "type": "number" },
+              "measured_drop_mv": { "type": "number" },
+              "accuracy_basis": { "enum": ["reading", "full_scale"] },
+              "protocol": { "type": "string", "minLength": 1 },
+              "peer_protocol": { "type": "string", "minLength": 1 },
+              "electrical_interface": { "type": "string", "minLength": 1 },
+              "peer_electrical_interface": { "type": "string", "minLength": 1 },
+              "charger_settings": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "chemistry": { "type": "string", "minLength": 1 },
+                  "max_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                  "max_current_a": { "type": "number", "minimum": 0 },
+                  "equalization": { "type": "boolean" },
+                  "temperature_compensation": { "type": "boolean" }
+                },
+                "required": [
+                  "chemistry",
+                  "max_voltage_v",
+                  "max_current_a",
+                  "equalization",
+                  "temperature_compensation"
+                ]
+              },
+              "efficiency_assumption": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fraction": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                  "rationale": { "type": "string", "minLength": 1 }
+                },
+                "required": ["fraction", "rationale"]
+              },
+              "source_present": { "type": "boolean" },
+              "ac_relationship": { "enum": ["single_phase", "split_phase", "same_phase_legs"] },
+              "leg": { "enum": ["L1", "L2"] },
+              "neutral_bond_configured": { "type": "boolean" },
+              "clearances_mm": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "above": { "type": "number", "minimum": 0 },
+                  "below": { "type": "number", "minimum": 0 },
+                  "left": { "type": "number", "minimum": 0 },
+                  "right": { "type": "number", "minimum": 0 }
+                },
+                "required": []
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": { "type": "string", "minLength": 1 },
+                    "value": {
+                      "anyOf": [
+                        { "type": "number" },
+                        { "type": "string", "minLength": 1 },
+                        { "type": "boolean" },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "min": { "type": "number" },
+                            "max": { "type": "number" }
+                          },
+                          "required": ["min", "max"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "x": { "type": "number" },
+                            "y": { "type": "number" },
+                            "z": { "type": "number" }
+                          },
+                          "required": ["x", "y", "z"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "unit": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["key", "value", "unit"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["id", "instance_id", "function_id", "conditions"]
+          }
+        },
+        "arrays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "controller_use_id": { "type": "string", "minLength": 1 },
+              "strings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "module_instance_ids": {
+                      "type": "array",
+                      "items": { "type": "string", "minLength": 1 },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "tracker_id": { "type": "string", "minLength": 1 },
+                    "terminal_id": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["id", "module_instance_ids", "tracker_id", "terminal_id"]
+                }
+              },
+              "cell_temperature_c": { "type": "number" },
+              "cell_temperature_rationale": { "type": "string", "minLength": 1 },
+              "irradiance_w_m2": { "type": "number", "minimum": 0 },
+              "spectrum": { "type": "string", "minLength": 1 },
+              "operating_input_voltage_v": { "type": "number", "minimum": 0 },
+              "operating_mode": { "enum": ["start", "run"] },
+              "current_upper_factors": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "isc": { "type": "number", "exclusiveMinimum": 0 },
+                  "imp": { "type": "number", "exclusiveMinimum": 0 },
+                  "rationale": { "type": "string", "minLength": 1 }
+                },
+                "required": ["isc", "imp", "rationale"]
+              }
+            },
+            "required": ["id", "controller_use_id", "strings"]
+          }
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "from_use_id": { "type": "string", "minLength": 1 },
+              "to_use_id": { "type": "string", "minLength": 1 },
+              "kind": { "enum": ["charging", "power", "measurement"] },
+              "from_port_id": { "type": "string", "minLength": 1 },
+              "to_port_id": { "type": "string", "minLength": 1 }
+            },
+            "required": ["id", "from_use_id", "to_use_id", "kind", "from_port_id", "to_port_id"]
+          }
+        }
+      },
+      "required": ["version", "uses"]
+    }
+  }
+}

@@ -10,9 +10,19 @@ import { FileIngestionJobStore, JobStoreConflictError } from '../src/job-store.j
 import {
   LocalSnapshotStore,
   artifactDigest,
+  authoredReviewSnapshot,
+  authoredReviewProgress,
+  type AuthoredFactReviewRequest,
   type AuthoredDraftProposal,
 } from '@expedition/ingestion';
 import { parseSourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
+import { createOperatorApi } from '../../../apps/ingestion-admin/server/api.js';
+import type { AddressInfo } from 'node:net';
+import {
+  IngestionJobService as ApiJobService,
+  FileIngestionJobStore as ApiJobStore,
+  createMaintenanceAuthority,
+} from '@expedition/ingestion-runtime';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -136,6 +146,242 @@ async function fixture() {
   return { root, store, service, make, job, proposal };
 }
 describe('nonauthoritative direct source authoring', () => {
+  it('keeps role/category decisions separate from source assertions and preserves their exact evidence owners', async () => {
+    const f = await fixture();
+    f.proposal.draft.version = 'source-grounded-draft.v2';
+    f.proposal.draft.facts.push({
+      ...f.proposal.draft.facts[0]!,
+      id: 'role',
+      quantity: 'supported_function',
+      original: { value: 'conversion', unit: 'text', presentation: 'authored_summary' },
+      normalized: { value: 'conversion', unit: 'text' },
+      direction: 'none',
+      electrical_domain: 'none',
+      mode: 'all',
+      basis: 'descriptive',
+      disposition: 'retained_source_fact',
+    });
+    f.proposal.draft.product.role_proposal = {
+      product_role: 'dc_dc_converter',
+      category: 'converter',
+      source_fact_ids: ['role'],
+    };
+    const before = await f.store.loadVersioned(f.job.id);
+    await f.service.importAuthoredDraft(f.job.id, before.version, f.proposal);
+    const v = await f.store.loadVersioned(f.job.id),
+      entry = v.job.authored_draft_imports!.at(-1)!;
+    const request: AuthoredFactReviewRequest = {
+      version: 'authored-fact-review-request.v1',
+      expected_job_version: v.version,
+      expected_snapshot: authoredReviewSnapshot(f.job.id, entry, []),
+      proposal_digest: entry.proposal_digest,
+      actor_label: 'Synthetic role reviewer',
+      decisions: [
+        {
+          fact_id: 'role',
+          outcome: 'correct',
+          applicability: 'conditional',
+          rationale: 'Interpret the invented conversion heading as a converter module',
+          prior_decision_digest: null,
+          corrected_role: {
+            product_role: 'dc_dc_converter',
+            category: 'converter_module',
+            source_fact_ids: ['role'],
+          },
+        },
+      ],
+    };
+    const saved = await f.service.reviewAuthoredFacts(f.job.id, request);
+    expect(saved.authored_fact_reviews![0].items[0].kind).toBe('role_interpretation');
+    expect(authoredReviewProgress(entry, saved.authored_fact_reviews!)[0].review).toBeNull();
+    expect(
+      saved.authored_draft_imports!.at(-1)!.proposal.draft.product.role_proposal!.category,
+    ).toBe('converter');
+    expect(saved.approval).toBeUndefined();
+  });
+  it('refuses a competing authored review writer and preserves one explicit synthetic decision', async () => {
+    const f = await fixture(),
+      base = await f.store.loadVersioned(f.job.id);
+    await f.service.importAuthoredDraft(f.job.id, base.version, f.proposal);
+    const v = await f.store.loadVersioned(f.job.id),
+      entry = v.job.authored_draft_imports!.at(-1)!;
+    const request: AuthoredFactReviewRequest = {
+      version: 'authored-fact-review-request.v1',
+      expected_job_version: v.version,
+      expected_snapshot: authoredReviewSnapshot(f.job.id, entry, []),
+      proposal_digest: entry.proposal_digest,
+      actor_label: 'Synthetic race operator',
+      decisions: [
+        {
+          fact_id: 'test.voltage',
+          outcome: 'defer',
+          applicability: 'ambiguous',
+          rationale: 'Synthetic conflicting write probe',
+          prior_decision_digest: null,
+        },
+      ],
+    };
+    const results = await Promise.allSettled([
+      f.service.reviewAuthoredFacts(f.job.id, request),
+      f.make().reviewAuthoredFacts(f.job.id, {
+        ...request,
+        decisions: [{ ...request.decisions[0], outcome: 'reject' }],
+      }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const after = await f.make().getJob(f.job.id);
+    expect(after.authored_fact_reviews).toHaveLength(1);
+    expect(after.approval).toBeUndefined();
+  });
+  it('serves and saves the actual authored review contract through the ordinary API in an isolated synthetic store', async () => {
+    const f = await fixture(),
+      v = await f.store.loadVersioned(f.job.id);
+    await f.service.importAuthoredDraft(f.job.id, v.version, f.proposal);
+    // The production API and service use the same built error-class identity;
+    // mixing src/dist instances would test a different module graph.
+    const apiService = new ApiJobService({
+      store: new ApiJobStore(join(f.root, 'jobs')),
+      preparationRequest: () => {
+        throw Error('No recapture during source review');
+      },
+    });
+    const server = createOperatorApi(apiService, undefined, undefined, undefined, undefined, {
+      authority: createMaintenanceAuthority({
+        corpusId: 'synthetic-authored-http',
+        principals: [
+          { id: 'source-reviewer', kind: 'human', auditLabel: 'Synthetic trusted source reviewer' },
+        ],
+        grants: [
+          {
+            principalId: 'source-reviewer',
+            role: 'source_reviewer',
+            resource: { kind: 'job', id: f.job.id },
+          },
+        ],
+      }),
+      resolvePrincipal: () => 'source-reviewer',
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ingestion/jobs/${f.job.id}`;
+    try {
+      const before = await (await fetch(base)).json();
+      expect(before.authored_review.facts).toHaveLength(1);
+      const intent = {
+        version: 'authored-fact-review-request.v1',
+        expected_job_version: before.authored_review.job_version,
+        expected_snapshot: before.authored_review.snapshot,
+        proposal_digest: before.authored_review.proposal_digest,
+        actor_label: 'Synthetic human API test',
+        decisions: [
+          {
+            fact_id: 'test.voltage',
+            outcome: 'defer',
+            applicability: 'ambiguous',
+            rationale: 'Synthetic evidence remains held',
+            prior_decision_digest: null,
+          },
+        ],
+      };
+      const saved = await fetch(base + '/authored-fact-review', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(intent),
+      });
+      expect(saved.status).toBe(200);
+      const after = await saved.json();
+      expect(after.authored_review.history).toHaveLength(1);
+      expect(after.authored_review.facts[0].review.decision.outcome).toBe('defer');
+      expect(after.summary.state).toBe(before.summary.state);
+      const stale = await fetch(base + '/authored-fact-review', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(intent),
+      });
+      expect(stale.status).toBe(409);
+      expect((await f.make().getJob(f.job.id)).approval).toBeUndefined();
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+  it('persists explicit synthetic human meanings with CAS/restart/history while every other fact and product remains unapproved', async () => {
+    const f = await fixture();
+    f.proposal.draft.facts.push({ ...f.proposal.draft.facts[0]!, id: 'unreviewed.second' });
+    const initial = await f.store.loadVersioned(f.job.id);
+    await f.service.importAuthoredDraft(f.job.id, initial.version, f.proposal);
+    const bound = await f.store.loadVersioned(f.job.id),
+      entry = bound.job.authored_draft_imports!.at(-1)!;
+    const request: AuthoredFactReviewRequest = {
+      version: 'authored-fact-review-request.v1',
+      expected_job_version: bound.version,
+      expected_snapshot: authoredReviewSnapshot(f.job.id, entry, []),
+      proposal_digest: entry.proposal_digest,
+      actor_label: 'Synthetic human in isolated fixture',
+      decisions: [
+        {
+          fact_id: 'test.voltage',
+          outcome: 'accept',
+          applicability: 'exact_model',
+          rationale: 'Inspected the invented complete source statement',
+          prior_decision_digest: null,
+        },
+      ],
+    };
+    const saved = await f.service.reviewAuthoredFacts(f.job.id, request);
+    expect(saved.approval).toBeUndefined();
+    expect(saved.finalization_request).toBeUndefined();
+    expect(saved.state).toBe(bound.job.state);
+    expect(artifactDigest(saved.preparation)).toBe(artifactDigest(bound.job.preparation));
+    expect(artifactDigest(saved.authored_draft_imports)).toBe(
+      artifactDigest(bound.job.authored_draft_imports),
+    );
+    const replay = await f.make().getJob(f.job.id);
+    const progress = authoredReviewProgress(entry, replay.authored_fact_reviews!);
+    expect(progress[0].review?.decision.outcome).toBe('accept');
+    expect(progress[1].review).toBeNull();
+    await expect(f.service.reviewAuthoredFacts(f.job.id, request)).rejects.toThrow(
+      /changed|stale/i,
+    );
+    const current = await f.store.loadVersioned(f.job.id);
+    await expect(
+      f.store.save({ ...current.job, authored_fact_reviews: [] }, current.version),
+    ).rejects.toThrow('append-only');
+    const correction = {
+      ...request,
+      expected_job_version: current.version,
+      expected_snapshot: authoredReviewSnapshot(
+        f.job.id,
+        entry,
+        current.job.authored_fact_reviews!,
+      ),
+      decisions: [
+        {
+          ...request.decisions[0],
+          outcome: 'correct' as const,
+          prior_decision_digest: progress[0].review!.decision_digest,
+          corrected_fact: {
+            ...f.proposal.draft.facts[0]!,
+            locator: 'unproven different source row',
+          },
+        },
+      ],
+    };
+    await expect(f.service.reviewAuthoredFacts(f.job.id, correction)).rejects.toThrow(
+      'source proof',
+    );
+    correction.decisions[0].corrected_fact = {
+      ...f.proposal.draft.facts[0]!,
+      unresolved_conditions: ['Synthetic measurement condition requires separate proof'],
+    };
+    correction.decisions[0].applicability = 'conditional';
+    const revised = await f.make().reviewAuthoredFacts(f.job.id, correction);
+    expect(revised.authored_fact_reviews).toHaveLength(2);
+    expect(
+      authoredReviewProgress(entry, revised.authored_fact_reviews!)[0].effective_fact
+        .unresolved_conditions,
+    ).toHaveLength(1);
+    expect(authoredReviewProgress(entry, revised.authored_fact_reviews!)[1].review).toBeNull();
+  });
   it('previews without writing, imports atomically with restart/idempotency and never authors human/candidate decisions', async () => {
     const f = await fixture();
     const before = await f.store.loadVersioned(f.job.id);

@@ -1,0 +1,1094 @@
+category: protection
+conductive_relationships:
+  - id: pole.1
+    participants:
+      - id: pole.1.side_a.ac
+        kind: port
+      - id: pole.1.side_a.dc
+        kind: port
+      - id: pole.1.side_b.ac
+        kind: port
+      - id: pole.1.side_b.dc
+        kind: port
+connection_points:
+  - connection_kind: cartridge_contact
+    id: pole.1.side_a
+  - connection_kind: cartridge_contact
+    id: pole.1.side_b
+engineering_profile:
+  component_id: littelfuse.klkd015-t
+  evidence:
+    - conditions:
+        - 'qualification: "Base published AC interrupting rating; separate 200
+          kA self-certified entry" text'
+      id: littelfuse.klkd015-t.breaking_capacity.5
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: breaking_capacity 100000 A"
+    - conditions:
+        - 'listing_scope: "UL 248-19" text'
+        - 'rated_fuse_range: {"max":30,"min":0.1} A'
+      id: littelfuse.klkd015-t.breaking_capacity.6
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: breaking_capacity 10000 A"
+    - conditions:
+        - 'listing_scope: "UL 248-14" text'
+        - 'rated_fuse_range: {"max":30,"min":0.1} A'
+      id: littelfuse.klkd015-t.breaking_capacity.7
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: breaking_capacity 50000 A"
+    - conditions: []
+      id: littelfuse.klkd015-t.compatible_holder_family.8
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: 'Authored source value reconstruction: compatible_holder_family
+        "L60030M ferrule family" text'
+    - conditions: []
+      id: littelfuse.klkd015-t.engineering-protection-role.v1
+      locator: p3 15 A ordering row
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: engineering_interpretation
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: Engineering-role interpretation supported by the cited publication.
+    - conditions: []
+      id: littelfuse.klkd015-t.nominal_current.1
+      locator: p3 15 A ordering row
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: nominal_current 15 A"
+    - conditions: []
+      id: littelfuse.klkd015-t.protection_role.2
+      locator: p1 application
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: 'Authored source value reconstruction: protection_role "Supplemental
+        backup for primary branch protection" text'
+    - conditions:
+        - "test_voltage: 600 V"
+        - 'curve_basis: "Not filled in on the test sheet" text'
+      id: littelfuse.klkd015-t.time_current_curve.9
+      locator: PDF p3; FCC01-KLKD drawing sheet 4 of 5 rev B
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:17.794Z
+      rights: metadata_and_limited_facts_only
+      source_digest: abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+      source_url: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+      statement: 'Authored source value reconstruction: time_current_curve "Published
+        15 A trace" text'
+    - conditions:
+        - 'rating_scope: "KLKD series DC voltage rating; separate from UL
+          interruption test points" text'
+      id: littelfuse.klkd015-t.voltage_rating.3
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: voltage_rating 600 V"
+    - conditions: []
+      id: littelfuse.klkd015-t.voltage_rating.4
+      locator: p2 ratings and separate UL classifications
+      manufacturer_revision: null
+      model: KLKD015.T
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:09:16.776Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+      source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      statement: "Authored source value reconstruction: voltage_rating 600 V"
+  manufacturer_revision: null
+  model: KLKD015.T
+  property_bindings:
+    - fact_id: littelfuse.klkd015-t.nominal_current.1
+      property_id: protection.nominal_current
+    - fact_id: littelfuse.klkd015-t.voltage_rating.3
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.klkd015-t.voltage_rating.4
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.klkd015-t.breaking_capacity.5
+      property_id: protection.breaking_capacity
+    - fact_id: littelfuse.klkd015-t.breaking_capacity.6
+      property_id: protection.breaking_capacity
+    - fact_id: littelfuse.klkd015-t.breaking_capacity.7
+      property_id: protection.breaking_capacity
+    - fact_id: littelfuse.klkd015-t.compatible_holder_family.8
+      property_id: protection.compatible_holder_family
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: protection
+        conditions:
+          - key: qualification
+            unit: text
+            value: Base published AC interrupting rating; separate 200 kA self-certified
+              entry
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: littelfuse.klkd015-t.breaking_capacity.5
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 100000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "100000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: listing_scope
+            unit: text
+            value: UL 248-19
+          - key: rated_fuse_range
+            unit: A
+            value:
+              max: 30
+              min: 0.1
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.klkd015-t.breaking_capacity.6
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 10000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "10000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: listing_scope
+            unit: text
+            value: UL 248-14
+          - key: rated_fuse_range
+            unit: A
+            value:
+              max: 30
+              min: 0.1
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.klkd015-t.breaking_capacity.7
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 50000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "50000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.klkd015-t.compatible_holder_family.8
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: L60030M ferrule family
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"L60030M ferrule family"'
+        quantity: compatible_holder_family
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.klkd015-t.engineering-protection-role.v1
+        locator: p3 15 A ordering row
+        mode: protection
+        normalization: identity
+        normalized:
+          unit: text
+          value: fuse
+        original:
+          presentation: authored_summary
+          unit: text
+          value: fuse
+        quantity: supported_function
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.klkd015-t.nominal_current.1
+        locator: p3 15 A ordering row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 15
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "15"
+        quantity: nominal_current
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions: []
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.klkd015-t.protection_role.2
+        locator: p1 application
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Supplemental backup for primary branch protection
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"Supplemental backup for primary branch protection"'
+        quantity: protection_role
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: test_voltage
+            unit: V
+            value: 600
+          - key: curve_basis
+            unit: text
+            value: Not filled in on the test sheet
+        context_digest: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.klkd015-t.time_current_curve.9
+        locator: PDF p3; FCC01-KLKD drawing sheet 4 of 5 rev B
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Published 15 A trace
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"Published 15 A trace"'
+        quantity: time_current_curve
+        source_id: source.1
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: rating_scope
+            unit: text
+            value: KLKD series DC voltage rating; separate from UL interruption test points
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.klkd015-t.voltage_rating.3
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 600
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "600"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: littelfuse.klkd015-t.voltage_rating.4
+        locator: p2 ratings and separate UL classifications
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 600
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "600"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+    holds:
+      - Cold/hot installed continuous application and exact thermal conditions
+      - Available minimum and maximum fault current, applicable DC time constant
+        or AC test PF, qualified interruption, overload and total clearing
+      - Inrush non-operation at actual installed converter and cable conditions
+      - Keep supplemental role. No independent branch-protection promotion.
+    intended_use: Source-only review for proposed supplemental ferrule fuse. Fitted
+      engineering qualification and canonical admission require separate
+      authority.
+    product:
+      hardware_revision: null
+      id: littelfuse.klkd015-t
+      manufacturer: Littelfuse
+      manufacturer_part_number: KLKD015.T
+      model: KLKD015.T
+      role_proposal:
+        category: protection
+        product_role: fuse
+        protection:
+          base_proposal_digest: sha256:7e0b251d73b15cc50522e90d361b18d9ea0915f6c7a298dc9cab5f59b3b577cc
+          domains:
+            - ac
+            - dc
+          evidence_fact_ids:
+            - littelfuse.klkd015-t.nominal_current.1
+            - littelfuse.klkd015-t.protection_role.2
+            - littelfuse.klkd015-t.voltage_rating.3
+            - littelfuse.klkd015-t.voltage_rating.4
+            - littelfuse.klkd015-t.breaking_capacity.5
+            - littelfuse.klkd015-t.breaking_capacity.6
+            - littelfuse.klkd015-t.breaking_capacity.7
+            - littelfuse.klkd015-t.compatible_holder_family.8
+          poles: 1
+          property_fact_ids:
+            - littelfuse.klkd015-t.nominal_current.1
+            - littelfuse.klkd015-t.voltage_rating.3
+            - littelfuse.klkd015-t.voltage_rating.4
+            - littelfuse.klkd015-t.breaking_capacity.5
+            - littelfuse.klkd015-t.breaking_capacity.6
+            - littelfuse.klkd015-t.breaking_capacity.7
+            - littelfuse.klkd015-t.compatible_holder_family.8
+          source_review_snapshot: sha256:b8b890f65f5641a0b3bf0eb6d5ae011f08c23a720e8e6d0e7685763c51415edf
+          use: supplemental
+          version: authored-protection.v1
+        source_fact_ids:
+          - littelfuse.klkd015-t.engineering-protection-role.v1
+    sources:
+      - content_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+        document_revision: 2025-05-29
+        id: source.0
+        identity_locator: p3 KLKD015.T ordering row
+        model: KLKD015.T
+        publisher: Littelfuse
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-18T17:09:16.776Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+      - content_digest: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+        document_revision: FCC01-KLKD rev B
+        id: source.1
+        identity_locator: PDF p3 15 A trace
+        model: KLKD015.T
+        publisher: Littelfuse
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-18T17:09:17.794Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: littelfuse.klkd015-t
+    content_digest: sha256:dcdf8fa3d18f0c80316e7af13709cdd33b0f52be48e996f17cce7bc3308a9589
+    content_snapshot:
+      category: protection
+      conductive_relationships:
+        - id: pole.1
+          participants:
+            - id: pole.1.side_a.ac
+              kind: port
+            - id: pole.1.side_a.dc
+              kind: port
+            - id: pole.1.side_b.ac
+              kind: port
+            - id: pole.1.side_b.dc
+              kind: port
+      connection_points:
+        - connection_kind: cartridge_contact
+          id: pole.1.side_a
+        - connection_kind: cartridge_contact
+          id: pole.1.side_b
+      engineering_profile:
+        component_id: littelfuse.klkd015-t
+        evidence:
+          - conditions:
+              - 'qualification: "Base published AC interrupting rating; separate
+                200 kA self-certified entry" text'
+            id: littelfuse.klkd015-t.breaking_capacity.5
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: breaking_capacity 100000 A"
+          - conditions:
+              - 'listing_scope: "UL 248-19" text'
+              - 'rated_fuse_range: {"max":30,"min":0.1} A'
+            id: littelfuse.klkd015-t.breaking_capacity.6
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: breaking_capacity 10000 A"
+          - conditions:
+              - 'listing_scope: "UL 248-14" text'
+              - 'rated_fuse_range: {"max":30,"min":0.1} A'
+            id: littelfuse.klkd015-t.breaking_capacity.7
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: breaking_capacity 50000 A"
+          - conditions: []
+            id: littelfuse.klkd015-t.compatible_holder_family.8
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: 'Authored source value reconstruction: compatible_holder_family
+              "L60030M ferrule family" text'
+          - conditions: []
+            id: littelfuse.klkd015-t.engineering-protection-role.v1
+            locator: p3 15 A ordering row
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: engineering_interpretation
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: Engineering-role interpretation supported by the cited publication.
+          - conditions: []
+            id: littelfuse.klkd015-t.nominal_current.1
+            locator: p3 15 A ordering row
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: nominal_current 15 A"
+          - conditions: []
+            id: littelfuse.klkd015-t.protection_role.2
+            locator: p1 application
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: 'Authored source value reconstruction: protection_role "Supplemental
+              backup for primary branch protection" text'
+          - conditions:
+              - "test_voltage: 600 V"
+              - 'curve_basis: "Not filled in on the test sheet" text'
+            id: littelfuse.klkd015-t.time_current_curve.9
+            locator: PDF p3; FCC01-KLKD drawing sheet 4 of 5 rev B
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:17.794Z
+            rights: metadata_and_limited_facts_only
+            source_digest: abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+            source_url: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+            statement: 'Authored source value reconstruction: time_current_curve "Published
+              15 A trace" text'
+          - conditions:
+              - 'rating_scope: "KLKD series DC voltage rating; separate from UL
+                interruption test points" text'
+            id: littelfuse.klkd015-t.voltage_rating.3
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: voltage_rating 600 V"
+          - conditions: []
+            id: littelfuse.klkd015-t.voltage_rating.4
+            locator: p2 ratings and separate UL classifications
+            manufacturer_revision: null
+            model: KLKD015.T
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:09:16.776Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+            source_url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            statement: "Authored source value reconstruction: voltage_rating 600 V"
+        manufacturer_revision: null
+        model: KLKD015.T
+        property_bindings:
+          - fact_id: littelfuse.klkd015-t.nominal_current.1
+            property_id: protection.nominal_current
+          - fact_id: littelfuse.klkd015-t.voltage_rating.3
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.klkd015-t.voltage_rating.4
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.klkd015-t.breaking_capacity.5
+            property_id: protection.breaking_capacity
+          - fact_id: littelfuse.klkd015-t.breaking_capacity.6
+            property_id: protection.breaking_capacity
+          - fact_id: littelfuse.klkd015-t.breaking_capacity.7
+            property_id: protection.breaking_capacity
+          - fact_id: littelfuse.klkd015-t.compatible_holder_family.8
+            property_id: protection.compatible_holder_family
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: protection
+              conditions:
+                - key: qualification
+                  unit: text
+                  value: Base published AC interrupting rating; separate 200 kA self-certified
+                    entry
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: littelfuse.klkd015-t.breaking_capacity.5
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 100000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "100000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: listing_scope
+                  unit: text
+                  value: UL 248-19
+                - key: rated_fuse_range
+                  unit: A
+                  value:
+                    max: 30
+                    min: 0.1
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.klkd015-t.breaking_capacity.6
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 10000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "10000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: listing_scope
+                  unit: text
+                  value: UL 248-14
+                - key: rated_fuse_range
+                  unit: A
+                  value:
+                    max: 30
+                    min: 0.1
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.klkd015-t.breaking_capacity.7
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 50000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "50000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.klkd015-t.compatible_holder_family.8
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: L60030M ferrule family
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"L60030M ferrule family"'
+              quantity: compatible_holder_family
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.klkd015-t.engineering-protection-role.v1
+              locator: p3 15 A ordering row
+              mode: protection
+              normalization: identity
+              normalized:
+                unit: text
+                value: fuse
+              original:
+                presentation: authored_summary
+                unit: text
+                value: fuse
+              quantity: supported_function
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.klkd015-t.nominal_current.1
+              locator: p3 15 A ordering row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 15
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "15"
+              quantity: nominal_current
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions: []
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.klkd015-t.protection_role.2
+              locator: p1 application
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Supplemental backup for primary branch protection
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"Supplemental backup for primary branch protection"'
+              quantity: protection_role
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: test_voltage
+                  unit: V
+                  value: 600
+                - key: curve_basis
+                  unit: text
+                  value: Not filled in on the test sheet
+              context_digest: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.klkd015-t.time_current_curve.9
+              locator: PDF p3; FCC01-KLKD drawing sheet 4 of 5 rev B
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Published 15 A trace
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"Published 15 A trace"'
+              quantity: time_current_curve
+              source_id: source.1
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: rating_scope
+                  unit: text
+                  value: KLKD series DC voltage rating; separate from UL interruption test points
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.klkd015-t.voltage_rating.3
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 600
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "600"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: littelfuse.klkd015-t.voltage_rating.4
+              locator: p2 ratings and separate UL classifications
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 600
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "600"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+          holds:
+            - Cold/hot installed continuous application and exact thermal
+              conditions
+            - Available minimum and maximum fault current, applicable DC time
+              constant or AC test PF, qualified interruption, overload and total
+              clearing
+            - Inrush non-operation at actual installed converter and cable
+              conditions
+            - Keep supplemental role. No independent branch-protection promotion.
+          intended_use: Source-only review for proposed supplemental ferrule fuse. Fitted
+            engineering qualification and canonical admission require separate
+            authority.
+          product:
+            hardware_revision: null
+            id: littelfuse.klkd015-t
+            manufacturer: Littelfuse
+            manufacturer_part_number: KLKD015.T
+            model: KLKD015.T
+            role_proposal:
+              category: protection
+              product_role: fuse
+              protection:
+                base_proposal_digest: sha256:7e0b251d73b15cc50522e90d361b18d9ea0915f6c7a298dc9cab5f59b3b577cc
+                domains:
+                  - ac
+                  - dc
+                evidence_fact_ids:
+                  - littelfuse.klkd015-t.nominal_current.1
+                  - littelfuse.klkd015-t.protection_role.2
+                  - littelfuse.klkd015-t.voltage_rating.3
+                  - littelfuse.klkd015-t.voltage_rating.4
+                  - littelfuse.klkd015-t.breaking_capacity.5
+                  - littelfuse.klkd015-t.breaking_capacity.6
+                  - littelfuse.klkd015-t.breaking_capacity.7
+                  - littelfuse.klkd015-t.compatible_holder_family.8
+                poles: 1
+                property_fact_ids:
+                  - littelfuse.klkd015-t.nominal_current.1
+                  - littelfuse.klkd015-t.voltage_rating.3
+                  - littelfuse.klkd015-t.voltage_rating.4
+                  - littelfuse.klkd015-t.breaking_capacity.5
+                  - littelfuse.klkd015-t.breaking_capacity.6
+                  - littelfuse.klkd015-t.breaking_capacity.7
+                  - littelfuse.klkd015-t.compatible_holder_family.8
+                source_review_snapshot: sha256:b8b890f65f5641a0b3bf0eb6d5ae011f08c23a720e8e6d0e7685763c51415edf
+                use: supplemental
+                version: authored-protection.v1
+              source_fact_ids:
+                - littelfuse.klkd015-t.engineering-protection-role.v1
+          sources:
+            - content_digest: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+              document_revision: 2025-05-29
+              id: source.0
+              identity_locator: p3 KLKD015.T ordering row
+              model: KLKD015.T
+              publisher: Littelfuse
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-18T17:09:16.776Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+            - content_digest: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+              document_revision: FCC01-KLKD rev B
+              id: source.1
+              identity_locator: PDF p3 15 A trace
+              model: KLKD015.T
+              publisher: Littelfuse
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-18T17:09:17.794Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+          version: source-grounded-draft.v2
+      id: littelfuse.klkd015-t
+      manufacturer: Littelfuse
+      model: KLKD015.T
+      part_number: KLKD015.T
+      ports:
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_a.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_a.dc
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_b.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_b.dc
+      product_family: null
+      product_role: fuse
+      protection:
+        instances:
+          - application: external_circuit
+            function: overcurrent
+            id: pole.1.overcurrent
+            target:
+              id: pole.1
+              kind: conductive_relationship
+      source_refs:
+        - candidate_id: production-candidate.authored.045a97e3ef0bf2ff99ea0adc
+          content_hash: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+          fact_ids:
+            - littelfuse.klkd015-t.breaking_capacity.5
+            - littelfuse.klkd015-t.breaking_capacity.6
+            - littelfuse.klkd015-t.breaking_capacity.7
+            - littelfuse.klkd015-t.compatible_holder_family.8
+            - littelfuse.klkd015-t.engineering-protection-role.v1
+            - littelfuse.klkd015-t.nominal_current.1
+            - littelfuse.klkd015-t.protection_role.2
+            - littelfuse.klkd015-t.voltage_rating.3
+            - littelfuse.klkd015-t.voltage_rating.4
+          id: source.0
+          publisher: Littelfuse
+          retrieved_at: 2026-11-18T17:09:16.776Z
+          review_id: approval.authored.b594a8f2c4e80af204fec8d5
+          type: other
+          uri: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+        - candidate_id: production-candidate.authored.045a97e3ef0bf2ff99ea0adc
+          content_hash: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+          fact_ids:
+            - littelfuse.klkd015-t.breaking_capacity.5
+            - littelfuse.klkd015-t.breaking_capacity.6
+            - littelfuse.klkd015-t.breaking_capacity.7
+            - littelfuse.klkd015-t.compatible_holder_family.8
+            - littelfuse.klkd015-t.engineering-protection-role.v1
+            - littelfuse.klkd015-t.nominal_current.1
+            - littelfuse.klkd015-t.protection_role.2
+            - littelfuse.klkd015-t.time_current_curve.9
+            - littelfuse.klkd015-t.voltage_rating.3
+            - littelfuse.klkd015-t.voltage_rating.4
+          id: source.1
+          publisher: Littelfuse
+          retrieved_at: 2026-11-18T17:09:17.794Z
+          review_id: approval.authored.b594a8f2c4e80af204fec8d5
+          type: other
+          uri: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+    id: engineering-verification.369f893f9932b0984e78df3b00aad4275b28613e2c0f883a236376d496634da4
+    lineage_digest: sha256:beb77af985b8c21f0a7065f6184abb2a60e24407d126353d78f36ecc71023595
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:af763edd6826755389586f1af30d1410942d7f2dc152a5914e992e5a8fdc7a3d
+      job_id: fa03f9bb-675e-44d8-a03c-9ae947315e7f
+      promotion_digest: sha256:5ebde7fdd16db98ee964869e62917ed3f84e0f70b76e30a6acd10a0fc2951874
+      write_digest: sha256:c3c0da08b39737fd297295e3b1dc019e03e6c3bd16e16cb9b4c8ffe4460248e9
+    recorded_at: 2026-11-27T07:47:18.328Z
+    revision: 1
+id: littelfuse.klkd015-t
+manufacturer: Littelfuse
+model: KLKD015.T
+part_number: KLKD015.T
+ports:
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_a.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_a.dc
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_b.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_b.dc
+product_family: null
+product_role: fuse
+protection:
+  instances:
+    - application: external_circuit
+      function: overcurrent
+      id: pole.1.overcurrent
+      target:
+        id: pole.1
+        kind: conductive_relationship
+source_refs:
+  - candidate_id: production-candidate.authored.045a97e3ef0bf2ff99ea0adc
+    content_hash: sha256:c6f4cba4cbd8cf7df9366c15ed9369cd4e62dd644b5593c0f04479b98341f4f8
+    fact_ids:
+      - littelfuse.klkd015-t.breaking_capacity.5
+      - littelfuse.klkd015-t.breaking_capacity.6
+      - littelfuse.klkd015-t.breaking_capacity.7
+      - littelfuse.klkd015-t.compatible_holder_family.8
+      - littelfuse.klkd015-t.engineering-protection-role.v1
+      - littelfuse.klkd015-t.nominal_current.1
+      - littelfuse.klkd015-t.protection_role.2
+      - littelfuse.klkd015-t.voltage_rating.3
+      - littelfuse.klkd015-t.voltage_rating.4
+    id: source.0
+    publisher: Littelfuse
+    retrieved_at: 2026-11-18T17:09:16.776Z
+    review_id: approval.authored.b594a8f2c4e80af204fec8d5
+    type: other
+    uri: https://www.littelfuse.com/assetdocs/klkd-datasheet?assetguid=7b52eebb-c7cc-43df-a8da-9682a338e0f6
+  - candidate_id: production-candidate.authored.045a97e3ef0bf2ff99ea0adc
+    content_hash: sha256:abda836b5de502dd1ffede9cd8dc7815d0e0f7aba6023ab8aab762da2e391e68
+    fact_ids:
+      - littelfuse.klkd015-t.breaking_capacity.5
+      - littelfuse.klkd015-t.breaking_capacity.6
+      - littelfuse.klkd015-t.breaking_capacity.7
+      - littelfuse.klkd015-t.compatible_holder_family.8
+      - littelfuse.klkd015-t.engineering-protection-role.v1
+      - littelfuse.klkd015-t.nominal_current.1
+      - littelfuse.klkd015-t.protection_role.2
+      - littelfuse.klkd015-t.time_current_curve.9
+      - littelfuse.klkd015-t.voltage_rating.3
+      - littelfuse.klkd015-t.voltage_rating.4
+    id: source.1
+    publisher: Littelfuse
+    retrieved_at: 2026-11-18T17:09:17.794Z
+    review_id: approval.authored.b594a8f2c4e80af204fec8d5
+    type: other
+    uri: https://www.littelfuse.com/assetdocs/klkd-time-current-curves?assetguid=b9635129-3de8-42a6-bd3f-b4b588dc9fdf
+verification_status: verified

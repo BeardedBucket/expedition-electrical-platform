@@ -3,254 +3,12 @@ import { engineeringConcepts, type EngineeringConcept } from './EngineeringPrope
 import { ReviewHelp } from './ReviewHelp.js';
 import type { SemanticTargetResponse } from './api.js';
 
-// Presentation-only version. Eligibility, dimensions, units and normalization stay server-owned.
-export const REVIEWER_PROPERTY_CATALOG_VERSION = 'reviewer-properties.v1';
-const entries = [
-  [
-    'electrical.input_voltage_range_v',
-    'Input operating voltage range',
-    'Voltage range accepted at the input.',
-    'Not output voltage or a battery charging setpoint.',
-    'input supply operating dc volts',
-  ],
-  [
-    'electrical.output_voltage_range_v',
-    'Output operating voltage range',
-    'Voltage range provided at the output.',
-    'Not input voltage or a battery charging setpoint.',
-    'output supply operating dc volts',
-  ],
-  [
-    'electrical.nominal_voltage_v',
-    'Nominal operating voltage',
-    'Source-stated nominal system or component voltage.',
-    'Nominal voltage differs from an operating range and charging voltage.',
-    'system rated nominal dc volts',
-  ],
-  [
-    'electrical.continuous_current_a',
-    'Continuous current',
-    'Current rating without an input, output, charging or discharging direction in this property.',
-    'Prefer an explicit directional property when the source establishes it. Do not use for peak or time-limited ratings.',
-    'continuous amps amperes sustained current',
-  ],
-  [
-    'electrical.continuous_input_current_a',
-    'Continuous input current',
-    'Sustained current at the component input.',
-    'Input differs from output; peak current is a separate meaning. AC/DC and operating conditions must remain established by the source.',
-    'continuous input amps amperes supply sustained',
-  ],
-  [
-    'electrical.continuous_output_current_a',
-    'Continuous output current',
-    'Sustained current provided at the component output.',
-    'Output differs from input; peak current is a separate meaning. AC/DC and operating conditions must remain established by the source.',
-    'continuous output amps amperes load sustained',
-  ],
-  [
-    'electrical.continuous_charge_current_a',
-    'Continuous charging current',
-    'Sustained current charging a battery.',
-    'Charging differs from discharging and time-limited peak ratings.',
-    'continuous charge charging amps amperes',
-  ],
-  [
-    'electrical.continuous_discharge_current_a',
-    'Continuous discharging current',
-    'Sustained current drawn from a battery.',
-    'Discharging differs from charging and time-limited peak ratings.',
-    'continuous discharge discharging amps amperes',
-  ],
-  [
-    'electrical.peak_input_current_a',
-    'Peak input current',
-    'Source-stated peak current at the input.',
-    'Not a continuous rating. A duration or other material condition cannot be discarded by scalar mapping.',
-    'peak surge input amps amperes transient',
-  ],
-  [
-    'electrical.peak_output_current_a',
-    'Peak output current',
-    'Source-stated peak current at the output.',
-    'Not a continuous rating. A duration or other material condition cannot be discarded by scalar mapping.',
-    'peak surge output amps amperes transient',
-  ],
-  [
-    'electrical.peak_discharge_current_a',
-    'Peak discharging current',
-    'Source-stated peak current drawn from a battery.',
-    'Not continuous discharge current. Conditioned current/duration relationships require qualified mapping outside this workflow.',
-    'peak discharge surge amps amperes transient',
-  ],
-  [
-    'electrical.peak_discharge_duration_s',
-    'Peak discharge duration',
-    'Source-stated duration associated with peak discharge.',
-    'Selecting a duration property does not authorize discarding the associated rating or its conditions.',
-    'peak discharge duration seconds time surge',
-  ],
-  [
-    'electrical.continuous_power_w',
-    'Continuous real power',
-    'Sustained real power in watts.',
-    'Watts (W) differ from apparent power in volt-amperes (VA); do not substitute a surge rating.',
-    'continuous watts watt real power sustained',
-  ],
-  [
-    'electrical.apparent_power_va',
-    'Apparent power',
-    'AC apparent power in volt-amperes.',
-    'VA differs from real power in watts; no assumed power factor conversion.',
-    'apparent power volt amperes va ac',
-  ],
-  [
-    'electrical.ac_output_voltage_v',
-    'AC output voltage',
-    'Source-stated alternating-current output voltage.',
-    'AC output differs from DC operating voltage and battery charging voltage.',
-    'ac alternating output volts voltage',
-  ],
-  [
-    'electrical.frequency_hz',
-    'Frequency',
-    'Source-stated electrical frequency.',
-    'Preserve the source context; frequency does not establish AC voltage or power.',
-    'frequency hertz hz cycles',
-  ],
-  [
-    'battery.nominal_capacity_ah',
-    'Nominal battery capacity',
-    'Source-stated nominal charge capacity in ampere-hours.',
-    'Ah differs from energy in Wh and usable capacity.',
-    'battery capacity nominal amp hours ah',
-  ],
-  [
-    'battery.nominal_energy_wh',
-    'Nominal battery energy',
-    'Source-stated nominal stored energy in watt-hours.',
-    'Wh differs from capacity in Ah; do not calculate missing source energy here.',
-    'battery energy watt hours wh nominal',
-  ],
-  [
-    'battery.chemistry',
-    'Battery chemistry',
-    'Source-stated battery chemistry.',
-    'Do not infer chemistry from voltage, branding or appearance.',
-    'battery chemistry lithium lead acid lifepo4',
-  ],
-  [
-    'battery.charge_current.recommended_a',
-    'Recommended battery charging current',
-    'Manufacturer-recommended battery charging current.',
-    'A recommendation differs from maximum continuous current and a protection limit.',
-    'battery recommended charge charging amps',
-  ],
-  [
-    'battery.charge_current.maximum_continuous_a',
-    'Maximum continuous battery charging current',
-    'Maximum sustained battery charging current.',
-    'Not the recommended current or protection trip limit.',
-    'battery maximum continuous charge charging amps',
-  ],
-  [
-    'battery.charge_current.protection_limit_a',
-    'Battery charging protection limit',
-    'Source-stated charging current protection limit.',
-    'A protection limit is not a recommended or continuous operating current.',
-    'battery charge charging protection cutoff trip amps',
-  ],
-  [
-    'battery.allowed_series_count',
-    'Allowed batteries in series',
-    'Source-stated allowed count or range for series connection.',
-    'Series differs from parallel; do not infer allowable connections.',
-    'battery series count number connection',
-  ],
-  [
-    'battery.allowed_parallel_count',
-    'Allowed batteries in parallel',
-    'Source-stated allowed count or range for parallel connection.',
-    'Parallel differs from series; do not infer allowable connections.',
-    'battery parallel count number connection',
-  ],
-  [
-    'battery.usable_capacity_ah',
-    'Usable battery capacity',
-    'Source-stated usable charge capacity.',
-    'Not nominal capacity or an inferred depth-of-discharge calculation.',
-    'battery usable capacity amp hours ah',
-  ],
-  [
-    'battery.usable_depth_of_discharge_fraction',
-    'Usable depth of discharge',
-    'Source-stated usable portion of battery discharge, normalized as a fraction.',
-    'A fraction differs from Ah capacity; conditions and cycle-life context must remain visible.',
-    'battery usable depth discharge percent percentage dod',
-  ],
-  [
-    'battery.maximum_series_voltage_v',
-    'Maximum battery series voltage',
-    'Source-stated maximum voltage for a series battery arrangement.',
-    'Not individual nominal voltage or charging voltage.',
-    'battery maximum series voltage volts',
-  ],
-  [
-    'battery.charging_voltage_range_v',
-    'Battery charging voltage range',
-    'Source-stated battery charging voltage range.',
-    'Not nominal operating voltage or float voltage.',
-    'battery charging charge voltage volts absorption',
-  ],
-  [
-    'battery.float_voltage_range_v',
-    'Battery float voltage range',
-    'Source-stated battery float-maintenance voltage range.',
-    'Float differs from charging and nominal operating voltage.',
-    'battery float maintenance voltage volts',
-  ],
-  [
-    'weight_kg',
-    'Component mass',
-    'Source-stated component mass.',
-    'Do not substitute shipping or packaged mass.',
-    'weight mass kilograms kg',
-  ],
-  [
-    'dimensions_mm',
-    'Body dimensions',
-    'Source-stated component body dimensions as a structured set.',
-    'Not the mounted envelope, cable space, ventilation or installation clearance. Preserve source axis orientation.',
-    'physical body dimensions size length width height mm',
-  ],
-  [
-    'dimensions_mm.x',
-    'Body dimension X',
-    'Source-stated body dimension along the established X axis.',
-    'Do not guess which source length, width or height is X; not installation clearance.',
-    'physical body dimension x size mm',
-  ],
-  [
-    'dimensions_mm.y',
-    'Body dimension Y',
-    'Source-stated body dimension along the established Y axis.',
-    'Do not guess which source length, width or height is Y; not installation clearance.',
-    'physical body dimension y size mm',
-  ],
-  [
-    'dimensions_mm.z',
-    'Body dimension Z',
-    'Source-stated body dimension along the established Z axis.',
-    'Do not guess which source length, width or height is Z; not installation clearance.',
-    'physical body dimension z size mm',
-  ],
-] as const;
-export const reviewerProperties = Object.fromEntries(
-  entries.map(([path, label, description, distinction, terms]) => [
-    path,
-    { label, description, distinction, terms },
-  ]),
-);
+import {
+  reviewerProperties,
+  canonicalEngineeringTargetDefinitions,
+} from '@expedition/engineering-core';
+export { reviewerProperties } from '@expedition/engineering-core';
+export const REVIEWER_PROPERTY_CATALOG_VERSION = 'engineering-properties.v1';
 export const propertyName = (path: string) =>
   reviewerProperties[path]?.label ??
   explorerConcepts.find((c) => c.path === path)?.label ??
@@ -271,30 +29,9 @@ export function searchEligibleProperties(
   });
 }
 
-// Unit hints below describe existing property-name conventions only, never conversions.
-// Returned server descriptors remain the authority for dimensions and normalization units.
+// Units come from the backend definition; a field-name suffix is not a unit contract.
 const namedContractUnit = (field: string) =>
-  /dimensions_mm|clearances_mm/.test(field)
-    ? 'mm'
-    : /weight_kg/.test(field)
-      ? 'kg'
-      : /_ah$/.test(field)
-        ? 'Ah'
-        : /_wh$/.test(field)
-          ? 'Wh'
-          : /_va$/.test(field)
-            ? 'VA'
-            : /_hz$/.test(field)
-              ? 'Hz'
-              : /_a$/.test(field)
-                ? 'A'
-                : /_v$/.test(field)
-                  ? 'V'
-                  : /_w$/.test(field)
-                    ? 'W'
-                    : /fraction$/.test(field)
-                      ? 'fraction'
-                      : 'Not documented / structured';
+  canonicalEngineeringTargetDefinitions[field]?.unit ?? 'Not documented / structured';
 export const explorerConcepts = engineeringConcepts(reviewerProperties);
 export function searchPropertyConcepts(query: string, targets: SemanticTargetResponse['targets']) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -401,7 +138,11 @@ export function ReviewerPropertyPicker({
       <li key={concept.id} className={'property-result ' + (eligible ? 'eligible' : 'unavailable')}>
         <div className="property-result-heading">
           <strong>{concept.label}</strong>
-          <span className="review-badge">{eligible ? 'Eligible now' : 'Unavailable'}</span>
+          <span className="review-badge">
+            {eligible
+              ? 'Proposed mapping — requires review'
+              : 'Not applicable / unsupported for this evidence'}
+          </span>
         </div>
         <p>{concept.description}</p>
         <small>

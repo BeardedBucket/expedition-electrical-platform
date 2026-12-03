@@ -1,10 +1,32 @@
 # Whole-system backend proof
 
+## Post-transfer reference baseline
+
+Revision `installed-system-proof/1.5.0` was replayed against the 18 permitted
+canonical records after the three application-local verification transfers.
+The 23 historical Phase 4, 5 and 3 comparisons and seven System C variants
+reproduced all 30 projected outcomes and all projected protection-trace
+differences. The result was 22 unresolved, eight blocked and zero fully
+qualified real installed systems.
+
+The additional block is `source-protection:storage.peer.out` in
+`potential_peer_battery_feed`. Verified Epoch port and energy-storage evidence
+establish the peer as a source. The declared complete inventory leaves
+`successor.switch-to-converter` uncovered from that feed. Eighteen cases changed
+protection traces. Twenty-two obligation changes retained an unresolved status
+because fitted protection or applicable installation inputs were still missing.
+
+The approved `expedition-rv-dc-branch-protection` draft remains inactive.
+Next work will qualify fitted topology, return paths, two-ended circuit demand
+and directional fault coverage before treating a system case as satisfied. The
+[corpus checkpoint](CANONICAL_CORPUS_POPULATION_WAVE3.md#final-bounded-checkpoint)
+records the scope and verification authority.
+
 [Phase 6 recommendation](RECOMMENDATION.md) uses this evaluator through Phase 5's
 exact handoff and preserves the complete passport verbatim. Explicit late endpoint
 accounting is an additive handoff input. Generic Phase 3 `schedule_provenance`
 distinguishes requirement-owned timing from explicit evaluation input; evaluator
-and rule revision `1.3.0` retain that attribution in decisions and calculations.
+and rule revisions starting at `1.3.0` retain that attribution in decisions and calculations.
 All inherited blocked/unresolved conditions remain unchanged. Preference never alters
 the passport's engineering status, warnings or assertion scope.
 
@@ -12,7 +34,7 @@ Phase 5's post-selection audit adds explicit requirement-owned `project_demands`
 and inherited blocked/unresolved `mandatory_conditions`. See
 [Product selection](PRODUCT_SELECTION.md) for the handoff and provenance contract.
 These optional inputs preserve existing valid-input behavior and passport schema
-2.0.0; evaluator/rule revision is now 1.3.0. Project endpoints have no product
+2.0.0. Project endpoints have no product
 instance, canonical evidence or invented idle demand. Their schedules participate
 in device-side accounting with separate unresolved contributions. Inherited
 unknowns cannot be omitted by the exact selection handoff or supplied as YES.
@@ -382,3 +404,75 @@ Port-specific frequency is an additive optional field with range validation.
 The old orchestrator, configurator, ingestion, advisories and builder overlays
 retain their public behavior. Automatic architecture generation, product choice,
 ranking, stationary rules, CAD and product promotion remain outside Phase 3.
+
+## Source-derived coverage in revision 1.4.0
+
+Each exact supplying connection contributes a separate protection obligation.
+Battery, generation and exact conversion-output bindings supply distinct roots.
+An unconfirmed reverse or converter configuration remains a potential feed.
+Fault reachability follows same-domain conductors in both directions. An
+authoritative open contact interrupts that traversal. A conversion path forms
+a boundary between separately supplied electrical zones.
+
+A declared protective circuit remains the owner of its fitted current, holder,
+return, fault and clearing checks. Protection coverage also asks whether its
+exact directional fault witness covers the source and the conductor and whether
+an alternate path bypasses the device. A complete project inventory can show
+that a known source has no suitable protection. A partial inventory, an
+unqualified device or a source-side exposure with no applicable placement
+evidence retains an unresolved duty. The evaluator does not assume a universal
+source-to-protector distance.
+
+Reported conductor records outside a fitted zone and records repeated in a
+fitted circuit are reconciled by exact wire edge and physical contents.
+Terminal compatibility, the maximum published sustained product current and
+the conditions for using its full rating are independent. The same applicable
+fitted contact rating flows to the edge proof and the protection zone.
+
+Coincident operating demand combines the reverse route walk's loss-inclusive
+watts on the same segment. Installed two-ended operating cases and proven
+noncoincidence retain separate design authority. The route subtotal contains
+neither protection device nameplates nor an assumed generation credit. A
+nominal-point result alone does not qualify a complete protection design or
+establish prospective fault current.
+
+## Conditional battery charging
+
+The Node engineering entry point can compare a manufacturer's per-unit charge recommendation
+with either available source capacity or the actual battery branch current. A source-only
+comparison states the consequence if all available current reaches the bank. Current-content
+authority and a matching installed publication and operating-envelope witness are required for
+the recommendation to participate in installed guidance. A recommendation alone leaves hard
+continuous acceptance and usable continuous charge unresolved.
+
+The optional `conditional-battery-charge.v1` witness uses the existing fitted bank identity and
+member evidence. A single unit needs no matching or sharing claim. Multiple units must meet the
+published assembly conditions. Parallel advice scales by the reciprocal of the declared upper
+current fraction in any string. For example, a confirmed fraction of 0.625 gives an 80 A bank
+recommendation from 50 A per string. Series increases nominal voltage and leaves current
+unchanged. Hypothetical fractions produce diagnostic comparisons.
+
+The Phase 3 dispatch trace uses the same loss-inclusive shared bus and source controls as the
+rest of the installed evaluation. It examines actual delivered power, concurrent demand,
+charge/discharge direction and the reaction to load or BMS changes. A separately compared load
+must match the routed operating point before balance arithmetic reuses its current, because the
+branch already deducts the load. The older passport input without the optional witness retains
+its existing replay. The fitter still sizes the source, shared feeder and battery branches from
+their own envelopes and protection obligations. Phase 4 remains product-independent and Phase 5
+continues to qualify product/port selection. Neither asserts actual battery acceptance.
+
+Revision 1.5 requires a charge-specific voltage window for fitted charge
+acceptance. A general port window can reject operating voltage outside it.
+An exact series string requires member terminal voltages within their own
+windows and a sum consistent with the observed bus. The combined-bank witness
+lacks string membership, so it leaves fitted combined charging unresolved.
+Static overlap across source, battery and protection/control ceilings remains a
+capacity bound. Only a qualified routed point can supply accepted power and
+energy. A protection ceiling constrains feasibility and supplies no regulation.
+
+PV fault clearing is a separate upper-voltage test. Positive charging requires
+the appropriate startup or running headroom, enabled output, a fault-free state
+and independently established available input power. The published current
+ceiling applies independently. A known absolute ambient or altitude excursion
+blocks operation. Between qualified full output and absolute operation, reduced
+capacity stays unresolved until a source-supported derating model is available.

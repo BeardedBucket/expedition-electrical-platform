@@ -11,12 +11,14 @@ import {
   normalizeProductionSemanticTarget,
   productionSemanticFieldDescriptor,
   productionSemanticValueMatchesTarget,
+  productionSemanticTargetContract,
 } from './field-mapping.js';
 import { convertUnit, parseExactUnitValue, resolveUnit } from './units.js';
 import { genericSemanticRules, type SourceRatingQualifiers } from './semantic-rules.js';
 import { isCanonicalQualifiedValue, parseSourceObservations } from './qualified-values.js';
 import { profileMemberValue, type ProfileQuantity } from './engineering-profile-adjudication.js';
 import { readSourceOwnedSpecification } from './source-owned-specification.js';
+import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
 
 export const HUMAN_ADJUDICATION_VERSION = 'human-adjudication.v1';
 export interface HumanCitation {
@@ -594,6 +596,7 @@ export interface HumanMappingPreview {
 export function previewHumanMapping(
   fact: QualifiedFactArtifact,
   intent: HumanMappingIntent,
+  strictMeaning = false,
 ): HumanMappingPreview {
   if (!fact.human_source || !equal(humanStatementFact(fact.human_source), fact))
     fail('Human source proof does not reconstruct the retained assertion.');
@@ -611,6 +614,15 @@ export function previewHumanMapping(
     ],
   };
   const target = intent.target;
+  // Discovery and save share this selected-statement guard. Broad catalog
+  // discovery can never substitute a schema shape for engineering meaning.
+  if (strictMeaning && intent.kind !== 'engineering_profile_fact') {
+    const dimension =
+      productionSemanticTargetContract(target)?.dimension ??
+      resolveUnit(genericSemanticRules.find((r) => r.target === target)?.unit ?? '')?.dimension;
+    if (dimension)
+      assertSemanticTargetMeaning(target, s.value, s.unit, s.label, s.wording, dimension);
+  }
   if (intent.kind === 'engineering_profile_fact')
     return {
       target,

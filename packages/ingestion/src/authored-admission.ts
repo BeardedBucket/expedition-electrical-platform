@@ -1,0 +1,704 @@
+import {
+  prepareFunctionalProduct,
+  isPowerTerminal,
+  publishedTerminalAssignments,
+  qualifyEngineeringProperty,
+  validateComponentLibraryRecord,
+  type ComponentLibraryRecord,
+} from '@expedition/engineering-core';
+import { projectAuthoredComponent } from './authored-component-projection.js';
+import {
+  authoredReviewProgress,
+  authoredReviewSnapshot,
+  validateAuthoredReviewHistory,
+} from './authored-fact-review.js';
+import type { AuthoredFactReviewEvent } from './authored-fact-review.js';
+import { validateAuthoredImports, type AuthoredDraftImport } from './source-grounded-authoring.js';
+import type { JsonObject, ProductCandidate, ProductFact, ProductSource } from './contracts.js';
+import {
+  artifactDigest,
+  artifactReference,
+  reviewPackageSnapshot,
+  validateProductionApprovalForPromotion,
+  approvalMatchesReviewPackage,
+  type ProductionApproval,
+  type ReviewPackage,
+} from './production-contracts.js';
+import type { ReviewReadyProductionIngest } from './production-ingest-finalize.js';
+import {
+  canonicalIdForIdentity,
+  previewCandidatePromotion,
+  promoteCandidate,
+  promotionCandidateSnapshot,
+  type PromotionCatalogContext,
+} from './promotion.js';
+
+export interface AuthoredAdmissionRequest {
+  /** Explicit proposed interpretation of accepted physical source statements.
+   * No numeric ratings, power paths or role permission are admitted here. The
+   * later product approval must bind the resulting complete candidate content. */
+  physical_layout?: {
+    rationale: string;
+    model: NonNullable<ComponentLibraryRecord['physical_connection_model']>;
+  };
+  expected_job_version: string;
+  proposal_digest: string;
+  review_snapshot: string;
+  engineering_fact_ids: string[];
+}
+
+export class AuthoredAdmissionError extends Error {
+  constructor(
+    readonly status: 400 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function assertAuthoredAdmissionRequest(
+  raw: unknown,
+): asserts raw is AuthoredAdmissionRequest {
+  const r = raw as AuthoredAdmissionRequest;
+  if (
+    !r ||
+    typeof r !== 'object' ||
+    Array.isArray(r) ||
+    Object.keys(r).some(
+      (k) =>
+        ![
+          'expected_job_version',
+          'proposal_digest',
+          'review_snapshot',
+          'engineering_fact_ids',
+          'physical_layout',
+        ].includes(k),
+    ) ||
+    !/^[0-9a-f]{64}$/.test(r.expected_job_version) ||
+    !/^sha256:[0-9a-f]{64}$/.test(r.proposal_digest) ||
+    !/^sha256:[0-9a-f]{64}$/.test(r.review_snapshot) ||
+    !Array.isArray(r.engineering_fact_ids) ||
+    !r.engineering_fact_ids.length ||
+    r.engineering_fact_ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+    new Set(r.engineering_fact_ids).size !== r.engineering_fact_ids.length
+  )
+    throw new AuthoredAdmissionError(400, 'Invalid authored admission selection');
+  if (
+    r.physical_layout &&
+    (!r.physical_layout.rationale?.trim() ||
+      !r.physical_layout.model ||
+      Object.keys(r.physical_layout).some((k) => !['model', 'rationale'].includes(k)) ||
+      !Array.isArray(r.physical_layout.model.terminals) ||
+      !Array.isArray(r.physical_layout.model.groups))
+  )
+    throw new AuthoredAdmissionError(400, 'Invalid proposed physical layout');
+}
+
+export interface AuthoredAdmissionInput {
+  jobId: string;
+  preparation: ReviewReadyProductionIngest;
+  entry: AuthoredDraftImport;
+  imports: readonly AuthoredDraftImport[];
+  history: readonly AuthoredFactReviewEvent[];
+  request: AuthoredAdmissionRequest;
+}
+
+// Reconstructed objects carry an in-process proof only. Serialization/cloning
+// drops it, so a saved approval always rebuilds from the durable job and source
+// history. Ordinary candidate JSON cannot assert authored admission authority.
+const replayed = new WeakMap<ProductCandidate, { digest: string; blockers: string[] }>();
+export function checkAuthoredCandidateProof(
+  candidate: ProductCandidate,
+  sources: readonly ProductSource[],
+  facts: readonly ProductFact[],
+  preview: boolean,
+) {
+  const proof = replayed.get(candidate);
+  if (!proof) return false;
+  if (proof.digest !== artifactDigest({ candidate, sources, facts }))
+    throw Error('Replayed authored engineering evidence changed');
+  if (!preview && proof.blockers.length)
+    throw Error('Authored engineering candidate remains blocked: ' + proof.blockers.join('; '));
+  return true;
+}
+
+/** Called from the versioned store, whose decoder already replays source bytes,
+ * proof locators, immutable reviews and all archived imports. Callers may select
+ * IDs but cannot supply a projected record, field values, source or review events. */
+export function buildAuthoredAdmission({
+  jobId,
+  preparation,
+  entry,
+  imports,
+  history,
+  request,
+}: AuthoredAdmissionInput) {
+  assertAuthoredAdmissionRequest(request);
+  validateAuthoredImports(imports, [preparation]);
+  validateAuthoredReviewHistory(jobId, imports, history);
+  if (
+    imports.at(-1) !== entry ||
+    entry.preparation_digest !== artifactDigest(preparation) ||
+    entry.proposal_digest !== request.proposal_digest ||
+    entry.proposal_digest !== artifactDigest(entry.proposal) ||
+    authoredReviewSnapshot(jobId, entry, history) !== request.review_snapshot
+  )
+    throw new AuthoredAdmissionError(409, 'Authored admission source/review snapshot is stale');
+
+  const draft = entry.proposal.draft;
+  const role = draft.product.role_proposal;
+  if (!role?.source_fact_ids.length) throw Error('An explicit role interpretation is required');
+  const progress = authoredReviewProgress(entry, history);
+  const byId = new Map(progress.map((row) => [row.fact.id, row]));
+  const exactAccepted = (row: (typeof progress)[number] | undefined) =>
+    row?.review && ['accept', 'correct'].includes(row.review.decision.outcome);
+
+  const pendingRoles: string[] = [];
+  const roles = role.source_fact_ids.map((id) => {
+    const row = byId.get(id)!;
+    if (row.review && row.review.kind !== 'role_interpretation')
+      throw Error('Mismatched engineering-role evidence: ' + id);
+    if (!exactAccepted(row)) pendingRoles.push(id);
+    return row.review?.decision.corrected_role ?? role;
+  });
+  if (new Set(roles.map(artifactDigest)).size !== 1)
+    throw Error('Conflicting engineering role interpretations');
+  const resolvedRole = roles[0]!;
+  const protection = resolvedRole.protection;
+  if (
+    protection &&
+    (request.physical_layout ||
+      artifactDigest([...request.engineering_fact_ids].sort()) !==
+        artifactDigest([...protection.property_fact_ids].sort()))
+  )
+    throw new AuthoredAdmissionError(
+      400,
+      'Protection admission must use the exact role-bound property and connection interpretation',
+    );
+
+  const engineering = request.engineering_fact_ids.map((id) => {
+    const row = byId.get(id);
+    if (!row || !exactAccepted(row) || row.review?.kind !== 'source_assertion')
+      throw new AuthoredAdmissionError(
+        409,
+        'Engineering field requires accepted source fact: ' + id,
+      );
+    const fact = row.effective_fact;
+    const qualification = qualifyEngineeringProperty(fact, 'functional-v1');
+    if (!qualification.typed || !qualification.contract)
+      throw new AuthoredAdmissionError(
+        400,
+        `Unsupported engineering interpretation for ${id}: ${qualification.missing.join('; ')}`,
+      );
+    // The human may narrow publication applicability independently of parsed
+    // source predicates. An unexplained conditional review cannot become a
+    // direct engineering rating.
+    if (row.review.decision.applicability === 'conditional' && !fact.conditions.length)
+      throw Error('Conditional source acceptance has no evaluable predicates: ' + id);
+    return fact;
+  });
+  // Representations with different rating bases or modes stay independent. A
+  // caller selecting two competing values for the exact same predicate must
+  // resolve the source scope before either can be promoted in that selection.
+  const predicates = new Map<string, string>();
+  for (const f of engineering) {
+    const key = artifactDigest({
+      property: qualifyEngineeringProperty(f, 'functional-v1').contract!.id,
+      basis: f.basis,
+      mode: f.mode,
+      direction: f.direction,
+      domain: f.electrical_domain,
+      conditions: [...f.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+    });
+    const prior = predicates.get(key);
+    const value = artifactDigest(f.normalized);
+    if (prior && prior !== value)
+      throw Error('Competing selected ratings at the same operating point: ' + f.id);
+    predicates.set(key, value);
+  }
+  const sourceFacts = [
+    ...engineering,
+    ...role.source_fact_ids.map((id) => byId.get(id)!.fact),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+  if (protection) {
+    // Source-only retention is independent of selected typed properties. Keep
+    // the complete accepted publication history in the projected profile.
+    for (const row of progress)
+      if (
+        row.review?.kind === 'source_assertion' &&
+        exactAccepted(row) &&
+        !sourceFacts.some((f) => f.id === row.fact.id)
+      )
+        sourceFacts.push(row.effective_fact);
+  }
+  const available = new Set(sourceFacts.map((f) => f.id));
+  const reviewedSource = (id: string, geometryOnly = false) => {
+    const row = byId.get(id);
+    return (
+      !!row &&
+      row.review?.kind === 'source_assertion' &&
+      !!exactAccepted(row) &&
+      (geometryOnly || !row.effective_fact.unresolved_conditions.length) &&
+      artifactDigest(row.fact) === artifactDigest(row.effective_fact)
+    );
+  };
+  // Use the existing author-owned physical group only if its premises survived
+  // review independently. A logical interface never proves a pinout.
+  // A reviewed publication can establish a physical group while installed
+  // hardware, polarity or mating remain unresolved. Preserve those source
+  // qualifications in sourceFacts. Numeric ratings and conversion paths still
+  // require the stricter predicate; geometry never supplies their permission.
+  const ports = draft.ports?.filter((port) =>
+    port.source_fact_ids.every((id) => reviewedSource(id, port.voltage_v === undefined)),
+  );
+  const portIds = new Set(ports?.map((port) => port.id));
+  const paths = draft.power_paths?.filter(
+    (path) =>
+      portIds.has(path.from_port) &&
+      portIds.has(path.to_port) &&
+      path.source_fact_ids.every((id) => reviewedSource(id)),
+  );
+  const groupIds = new Set(
+    [...(ports ?? []), ...(paths ?? [])].flatMap((item) => item.source_fact_ids),
+  );
+  for (const id of groupIds) if (!available.has(id)) sourceFacts.push(byId.get(id)!.effective_fact);
+  // Accepted configuration availability belongs in the catalog even when no
+  // guaranteed delivered-current or installed acceptance-window assertion is
+  // selected. Preserve every qualifier. The backend configuration contracts
+  // can only constrain settings; they cannot supply a missing output rating.
+  const configurations = draft.facts.filter(
+    (f) =>
+      ['current_setting_range', 'ac_input_acceptance_programming_range'].includes(f.quantity) &&
+      reviewedSource(f.id, true),
+  );
+  for (const f of configurations) if (!sourceFacts.some((v) => v.id === f.id)) sourceFacts.push(f);
+  const hasConfiguration = (quantity: string) =>
+    configurations.some((f) => f.quantity === quantity);
+  const layout = request.physical_layout?.model;
+  const layoutIds = layout
+    ? [...new Set([...layout.terminals, ...layout.groups].flatMap((item) => item.source_fact_ids))]
+    : [];
+  for (const id of layoutIds) {
+    if (!reviewedSource(id, true))
+      throw new AuthoredAdmissionError(
+        400,
+        'Physical layout lacks an unchanged accepted current source assertion: ' + id,
+      );
+    if (!sourceFacts.some((f) => f.id === id)) sourceFacts.push(byId.get(id)!.effective_fact);
+  }
+  sourceFacts.sort((a, b) => a.id.localeCompare(b.id));
+  const sourceDraft = {
+    ...draft,
+    product: { ...draft.product, role_proposal: resolvedRole },
+    facts: sourceFacts,
+    ...(ports ? { ports } : {}),
+    ...(paths ? { power_paths: paths } : {}),
+  };
+  const authored = projectAuthoredComponent(sourceDraft);
+  const functional = protection ? authored : prepareFunctionalProduct(authored);
+  const model = functional.engineering_profile?.functional_model;
+  if (!protection && !model?.functions.length)
+    throw Error('No supported engineering function on the selected role');
+  const functions = model?.functions ?? [];
+  const interfaces = functions.flatMap((f) => f.interfaces);
+  const connectionPoints = (ports ?? []).flatMap((port) => {
+    const bindings = interfaces.filter(
+      (i) =>
+        i.physical_terminal_group_id === port.id && i.physical_terminal_status === 'source_grouped',
+    );
+    if (bindings.length !== 1) return [];
+    const logical = bindings[0]!;
+    return publishedTerminalAssignments(sourceDraft, port).map((assignment) => ({
+      id: logical.port_id + '.terminal.' + assignment.designation,
+      ...(isPowerTerminal(assignment) ? { port_id: logical.port_id } : {}),
+      terminal_assignment: assignment,
+    }));
+  });
+  const projected = {
+    ...functional,
+    ...(connectionPoints.length ? { connection_points: connectionPoints } : {}),
+    ...(layout
+      ? {
+          physical_connection_model: structuredClone(layout),
+          connection_points: [
+            ...connectionPoints,
+            ...layout.terminals
+              .filter((t) => !connectionPoints.some((p) => p.id === t.point_id))
+              .map((t) => ({ id: t.point_id })),
+          ],
+        }
+      : {}),
+    ports: protection
+      ? functional.ports
+      : functional.ports?.map((port) =>
+          interfaces.some(
+            (i) => i.port_id === port.id && i.physical_terminal_status === 'source_grouped',
+          )
+            ? {
+                ...port,
+                notes: connectionPoints.some((p) => p.port_id === port.id)
+                  ? 'Source-backed terminal group with published assignments; installed wiring is unverified.'
+                  : 'Source-backed terminal group; individual terminal assignments remain unresolved.',
+              }
+            : port,
+        ),
+  };
+  for (const evidence of projected.engineering_profile!.evidence) {
+    if (role.source_fact_ids.includes(evidence.id)) {
+      evidence.origin = 'engineering_interpretation';
+      evidence.statement = 'Engineering-role interpretation supported by the cited publication.';
+    }
+  }
+  const approvedModes = new Set<string>();
+  for (const f of functions) {
+    if (approvedModes.has(f.kind)) throw Error('Competing supported-function interpretations');
+    approvedModes.add(f.kind);
+    const roles: Record<typeof f.kind, readonly string[]> = {
+      battery: ['battery'],
+      dc_converter: ['dc_dc_converter'],
+      pv_source: ['other'],
+      charge_controller: ['charger', 'solar_charge_controller'],
+      inverter_charger: ['inverter_charger'],
+      disconnect: ['disconnect'],
+      monitor: ['monitor'],
+      distribution: ['distribution_panel'],
+    };
+    if (!roles[f.kind].includes(resolvedRole.product_role))
+      throw Error('Engineering function and reviewed catalog role disagree: ' + f.kind);
+  }
+  const validation = validateComponentLibraryRecord(projected);
+  if (!validation.ok)
+    throw Error('Invalid authored engineering model: ' + validation.errors.join('; '));
+  const identity = {
+    manufacturer: draft.product.manufacturer,
+    model: draft.product.model,
+    ...(draft.product.manufacturer_part_number
+      ? { manufacturer_part_number: draft.product.manufacturer_part_number }
+      : {}),
+  };
+  if (canonicalIdForIdentity(identity) !== draft.product.id)
+    throw Error('Authored product identity and canonical naming differ');
+
+  const sourceIds = new Set(sourceFacts.map((f) => f.source_id));
+  const sources: ProductSource[] = draft.sources
+    .filter((s) => sourceIds.has(s.id))
+    .map((s) => ({
+      id: s.id,
+      schema_version: '1.0',
+      uri: s.url,
+      source_type: 'other',
+      authority: 'manufacturer_technical',
+      publisher: s.publisher,
+      retrieved_at: s.retrieved_at,
+      content_hash: s.content_digest,
+      ...(s.document_revision ? { document_revision: s.document_revision } : {}),
+      redistribution_status: 'link_only',
+      applicability: 'direct_identity',
+      product_identity_claim: identity,
+    }));
+  const facts: ProductFact[] = sourceFacts.map((f) => ({
+    schema_version: '1.0',
+    id: f.id,
+    source_id: f.source_id,
+    field: 'engineering_profile',
+    raw_label: f.quantity,
+    raw_value: f.original.value,
+    raw_unit: f.original.unit,
+    normalized_value: f.normalized.value,
+    normalized_unit: f.normalized.unit,
+    source_locator: { fragment: f.locator },
+    extraction_method: 'manual',
+    fact_state: 'provisional',
+  }));
+  const fieldEvidence: Record<string, string[]> = { engineering_profile: facts.map((f) => f.id) };
+  if (layout) {
+    // Keep each historical source fact on engineering_profile. Promotion owns
+    // one field per evidence ID, so the proposed geometry needs distinct derived
+    // projection IDs. These are explicitly interpreted, provisional proposal
+    // evidence, not additional manufacturer statements or live source reviews.
+    const projections = layoutIds.map((id) => {
+      const source = facts.find((f) => f.id === id)!;
+      return {
+        ...source,
+        id: id + '.projection.physical_connection_model',
+        field: 'physical_connection_model',
+        normalized_value: JSON.parse(JSON.stringify(layout)) as ProductFact['normalized_value'],
+        normalized_unit: 'structured',
+        transformation_notes:
+          'Proposed physical interpretation of ' + id + ': ' + request.physical_layout!.rationale,
+      };
+    });
+    facts.push(...projections);
+    fieldEvidence.physical_connection_model = projections.map((f) => f.id);
+  }
+  // The backend owns materialized nominal battery scalars. Give each existing
+  // leaf its exact rating owner. Profile members keep the original fact IDs.
+  const addScalar = (field: string, quantity: string, value: unknown) => {
+    if (typeof value !== 'number') return;
+    const matches = engineering.filter(
+      (f) => f.quantity === quantity && f.normalized.value === value && !f.conditions.length,
+    );
+    if (matches.length !== 1) throw Error('Ambiguous source ownership for ' + field);
+    const source = facts.find((f) => f.id === matches[0]!.id)!;
+    const projection = {
+      ...source,
+      id: source.id + '.projection.' + field,
+      field,
+      transformation_notes: 'Identity projection of ' + source.id,
+    };
+    facts.push(projection);
+    fieldEvidence[field] = [projection.id];
+  };
+  addScalar(
+    'electrical.nominal_voltage_v',
+    'nominal_voltage',
+    projected.electrical?.nominal_voltage_v,
+  );
+  addScalar('battery.nominal_capacity_ah', 'capacity', projected.battery?.nominal_capacity_ah);
+  addScalar('battery.nominal_energy_wh', 'energy', projected.battery?.nominal_energy_wh);
+  const topologyEvidence = Object.fromEntries([
+    ...(layout?.terminals.map(
+      (t) => [`connection_point:${t.point_id}`, t.source_fact_ids] as const,
+    ) ?? []),
+    ...connectionPoints.map(
+      (p) => [`connection_point:${p.id}`, [p.terminal_assignment.source_fact_id]] as const,
+    ),
+    ...(projected.capabilities ?? []).map(
+      (item) => [`capability:${item.id}`, role.source_fact_ids] as const,
+    ),
+    ...(projected.ports ?? []).map(
+      (item) =>
+        [
+          `port:${item.id}`,
+          [
+            ...new Set(
+              functions.flatMap((f) =>
+                f.interfaces.filter((i) => i.port_id === item.id).flatMap((i) => i.source_fact_ids),
+              ),
+            ),
+          ],
+        ] as const,
+    ),
+    ...(projected.power_paths ?? []).map(
+      (item) =>
+        [`power_path:${item.id}`, [...new Set([...role.source_fact_ids, ...groupIds])]] as const,
+    ),
+  ]);
+  if (protection) {
+    const owners = [...role.source_fact_ids, ...protection.evidence_fact_ids];
+    for (const [kind, elements] of [
+      ['port', projected.ports],
+      ['connection_point', projected.connection_points],
+      ['conductive_relationship', projected.conductive_relationships],
+      ['protection_instance', projected.protection?.instances],
+    ] as const) {
+      for (const element of elements ?? []) topologyEvidence[kind + ':' + element.id] = owners;
+    }
+  }
+  const bindings = {
+    job_id: jobId,
+    proposal_digest: request.proposal_digest,
+    preparation_digest: entry.preparation_digest,
+    review_snapshot: request.review_snapshot,
+    fact_decisions: sourceFacts.map((f) => [f.id, byId.get(f.id)?.review?.decision_digest ?? null]),
+    ...(request.physical_layout ? { physical_layout: request.physical_layout } : {}),
+  };
+  const candidate: ProductCandidate = {
+    schema_version: '1.0',
+    id: 'production-candidate.authored.' + artifactDigest(bindings).slice(7, 31),
+    identity_status: 'provisional',
+    identity,
+    review_status: 'pending',
+    promotion_status: 'review_required',
+    source_ids: sources.map((s) => s.id),
+    identity_source_ids: sources.map((s) => s.id),
+    fact_ids: facts.map((f) => f.id),
+    component_data: JSON.parse(
+      JSON.stringify({
+        engineering_profile: projected.engineering_profile,
+        electrical: projected.electrical,
+        battery: projected.battery,
+        capabilities: projected.capabilities,
+        ports: projected.ports,
+        power_paths: projected.power_paths,
+        connection_points: projected.connection_points,
+        ...(protection
+          ? {
+              conductive_relationships: projected.conductive_relationships,
+              protection: projected.protection,
+            }
+          : {}),
+        ...(layout ? { physical_connection_model: projected.physical_connection_model } : {}),
+      }),
+    ) as JsonObject,
+    field_evidence: fieldEvidence,
+    topology_evidence: topologyEvidence,
+  };
+  const candidateSnapshot = promotionCandidateSnapshot(candidate, sources, facts);
+  const semanticSnapshot = artifactDigest({ bindings, candidateSnapshot });
+  const reviewPackage: ReviewPackage = {
+    schema_version: '1.0',
+    artifact_kind: 'review_package',
+    id: 'review-package.authored.' + semanticSnapshot.slice(7, 31),
+    intake: preparation.review_package.intake,
+    ...(preparation.review_package.source_resolution
+      ? { source_resolution: preparation.review_package.source_resolution }
+      : {}),
+    candidate: artifactReference(
+      'product_candidate',
+      candidate,
+      candidate.id,
+      candidate.schema_version,
+    ),
+    source_refs: sources.map((s) => artifactReference('product_source', s, s.id)),
+    fact_refs: facts.map((f) => artifactReference('product_fact', f, f.id, f.schema_version)),
+    proposal_refs: [],
+    semantic_snapshot: semanticSnapshot,
+  };
+  const selection = {
+    schema_version: '1.0',
+    id: 'approval.authored.' + semanticSnapshot.slice(7, 31),
+    candidate_id: candidate.id,
+    candidate_snapshot: candidateSnapshot,
+    approved_fields: Object.keys(fieldEvidence).sort(),
+    topology_evidence: topologyEvidence,
+    evidence_acknowledged: true,
+    product_role: resolvedRole.product_role,
+    category: resolvedRole.category,
+  };
+  const physicalHolds = functions.flatMap((f) =>
+    f.interfaces
+      .filter((i) => i.physical_terminal_status !== 'source_grouped')
+      .map((i) => `${f.id}/${i.role}: exact physical terminal grouping not established`),
+  );
+  const has = (quantity: string, domain?: string, basis?: string) =>
+    engineering.some(
+      (f) =>
+        f.quantity === quantity &&
+        (!domain || f.electrical_domain === domain) &&
+        (!basis || f.basis === basis),
+    );
+  const engineeringHolds = functions.flatMap((f) => {
+    const missing = (quantities: string[]) => quantities.filter((q) => !has(q));
+    switch (f.kind) {
+      case 'pv_source':
+        return missing(['pv_voc', 'pv_vmp', 'pv_isc', 'pv_imp', 'pv_pmax']);
+      case 'battery':
+        return missing(['nominal_voltage', 'capacity']);
+      case 'dc_converter':
+        return [
+          ...missing(['input_voltage_range', 'output_voltage_range']),
+          ...(has('output_current_range') || has('output_current', 'dc', 'continuous')
+            ? []
+            : ['continuous DC output current']),
+          ...(paths?.length ? [] : ['source-bound directed power path']),
+        ];
+      case 'charge_controller':
+        return [
+          ...missing(['output_voltage_range']),
+          ...(has('charge_current') ||
+          has('current_setting_range') ||
+          hasConfiguration('current_setting_range')
+            ? []
+            : ['battery charging current']),
+          ...(resolvedRole.product_role === 'solar_charge_controller'
+            ? missing(['max_input_voc', 'max_input_isc'])
+            : missing(['input_voltage_range'])),
+        ];
+      case 'inverter_charger':
+        return [
+          ...missing(['output_voltage_nominal', 'output_apparent_power']),
+          ...(has('charge_current') || hasConfiguration('current_setting_range')
+            ? []
+            : ['battery charging current or documented configuration range']),
+          ...['ac', 'dc']
+            .filter(
+              (domain) =>
+                !has('input_voltage_range', domain) &&
+                !(domain === 'ac' && hasConfiguration('ac_input_acceptance_programming_range')),
+            )
+            .map((domain) => domain + ' input_voltage_range'),
+        ];
+      case 'disconnect':
+        return missing(['max_contact_voltage', 'contact_current']);
+      // No nominal contact or conversion is inferred for auxiliary equipment.
+      case 'monitor':
+      case 'distribution':
+        return [];
+    }
+  });
+  replayed.set(candidate, {
+    digest: artifactDigest({ candidate, sources, facts }),
+    blockers: [...pendingRoles, ...physicalHolds, ...engineeringHolds],
+  });
+  return {
+    candidate,
+    facts,
+    sources,
+    reviewPackage,
+    selection,
+    pendingRoles,
+    physicalHolds,
+    engineeringHolds,
+    bindings,
+  };
+}
+
+export function previewAuthoredAdmission(
+  input: AuthoredAdmissionInput,
+  catalog?: PromotionCatalogContext,
+) {
+  const binding = buildAuthoredAdmission(input);
+  const preview = previewCandidatePromotion(
+    binding.candidate,
+    binding.sources,
+    binding.facts,
+    binding.selection,
+    catalog,
+  );
+  return {
+    ...binding,
+    preview,
+    content_digest: preview.proposal ? artifactDigest(preview.proposal) : null,
+    target_filename: canonicalIdForIdentity(binding.candidate.identity) + '.yaml',
+  };
+}
+
+export function promoteAuthoredAdmission(
+  input: AuthoredAdmissionInput,
+  approval: ProductionApproval,
+  catalog?: PromotionCatalogContext,
+) {
+  const b = buildAuthoredAdmission(input);
+  if (b.pendingRoles.length)
+    throw Error('Pending engineering-role interpretations: ' + b.pendingRoles.join(', '));
+  if (b.physicalHolds.length)
+    throw Error('Missing physical terminal evidence: ' + b.physicalHolds.join(', '));
+  if (b.engineeringHolds.length)
+    throw Error('Missing engineering premises: ' + b.engineeringHolds.join(', '));
+  const errors = validateProductionApprovalForPromotion(approval);
+  const d = approval.promotion_decisions;
+  if (
+    errors.length ||
+    !d ||
+    !approvalMatchesReviewPackage(approval, b.reviewPackage) ||
+    approval.review_package_snapshot !== reviewPackageSnapshot(b.reviewPackage) ||
+    approval.id !== b.selection.id ||
+    artifactDigest(d) !==
+      artifactDigest({
+        approved_fields: b.selection.approved_fields,
+        topology_evidence: b.selection.topology_evidence,
+        evidence_acknowledged: true,
+        product_role: b.selection.product_role,
+        category: b.selection.category,
+      })
+  )
+    throw Error('Product approval does not bind the exact authored engineering selection');
+  const review = {
+    ...b.selection,
+    decision: 'approved' as const,
+    reviewer_id: approval.reviewer_id,
+    reviewed_at: approval.reviewed_at,
+  };
+  return { review, result: promoteCandidate(b.candidate, b.sources, b.facts, review, catalog) };
+}

@@ -709,10 +709,10 @@ describe('field oriented human product review', () => {
       await waitFor(() =>
         expect(client.review).toHaveBeenCalledWith('test', action, {
           reviewer_id: 'Human',
+          expected_lifecycle_snapshot: 'lifecycle.snapshot',
           ...(action === 'defer'
             ? {
                 reviewed_decisions: ['Await schema support'],
-                expected_lifecycle_snapshot: 'lifecycle.snapshot',
               }
             : {}),
         }),
@@ -729,6 +729,7 @@ describe('field oriented human product review', () => {
     await waitFor(() =>
       expect(client.review).toHaveBeenCalledWith('test', 'approve', {
         reviewer_id: 'Local reviewer',
+        expected_lifecycle_snapshot: 'lifecycle.snapshot',
         promotion_decisions: {
           approved_fields: ['electrical.nominal_voltage'],
           approved_qualified_value_ids: [],

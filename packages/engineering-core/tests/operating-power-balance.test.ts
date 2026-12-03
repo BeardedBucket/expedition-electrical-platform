@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import {
-  evaluateBatteryChargeAcceptance,
   evaluateChargingSourceScenario,
   evaluateLoadDemandScenario,
   evaluateOperatingPowerBalance,
-  type BatteryEngineeringInput,
   type BatteryChargeAcceptanceResult,
   type LoadDemandScenarioResult,
 } from '../src/index.js';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
+import { evaluateCanonicalBatteryChargeAcceptance } from '../src/canonical-battery-charge.js';
 
 const demand = (
   powerW: number | undefined,
@@ -19,6 +18,7 @@ const demand = (
   severity: powerW === undefined ? 'CONDITIONAL' : 'PASS',
   code: 'load_demand.pass',
   message: 'resolved',
+  batteryVoltageV: 24,
   totalLoadSidePowerW: powerW ?? 0,
   totalBatterySidePowerW: powerW,
   contributingLoads: [],
@@ -29,6 +29,7 @@ const demand = (
 
 const acceptance = (
   powerW: number | undefined,
+  demandW: number | undefined,
   overrides: Partial<BatteryChargeAcceptanceResult> = {},
 ): BatteryChargeAcceptanceResult => ({
   severity: powerW === undefined ? 'CONDITIONAL' : 'PASS',
@@ -48,6 +49,20 @@ const acceptance = (
   usableContinuousChargeA: powerW === undefined ? undefined : powerW / 24,
   usableContinuousChargePowerW: powerW,
   selectedBankVoltageV: 24,
+  operatingBusVoltageV: 24,
+  ...(powerW !== undefined && demandW !== undefined
+    ? {
+        currentBalance: {
+          status: 'satisfied',
+          checks: [],
+          formula: 'Synthetic branch receipt',
+          battery_charge_a: Math.max(powerW - demandW, 0) / 24,
+          battery_discharge_a: Math.max(demandW - powerW, 0) / 24,
+          source_output_a: powerW / 24,
+          load_a: demandW / 24,
+        },
+      }
+    : {}),
   hardAcceptanceResolved: powerW !== undefined,
   guidanceExceeded: false,
   limitingBasis: 'source',
@@ -68,7 +83,7 @@ const evaluate = (
   evaluateOperatingPowerBalance({
     operatingCaseId: overrides.operatingCaseId,
     demandScenario: demand(demandPowerW, overrides.demand),
-    chargeAcceptance: acceptance(acceptedPowerW, overrides.acceptance),
+    chargeAcceptance: acceptance(acceptedPowerW, demandPowerW, overrides.acceptance),
   });
 
 describe('operating power balance', () => {
@@ -86,7 +101,7 @@ describe('operating power balance', () => {
       expect(result).toMatchObject({
         severity: 'PASS',
         demandBatteryPowerW: demandW,
-        acceptedChargingPowerW: acceptedW,
+        acceptedChargingPowerW: Math.max(netW, 0),
         netBatteryPowerW: netW,
         chargingSurplusW: surplusW,
         dischargeDeficitW: deficitW,
@@ -103,15 +118,15 @@ describe('operating power balance', () => {
     });
 
     expect(result.netBatteryPowerW).toBe(500);
-    expect(result.acceptedChargingPowerW).toBe(1500);
+    expect(result.acceptedChargingPowerW).toBe(500);
   });
 
-  it('retains resolved charging when demand is unresolved', () => {
+  it('withholds a fitted charging result when its demand is unresolved', () => {
     const result = evaluate(undefined, 500);
 
     expect(result).toMatchObject({
       severity: 'CONDITIONAL',
-      acceptedChargingPowerW: 500,
+      acceptedChargingPowerW: undefined,
       netBatteryPowerW: undefined,
       chargingSurplusW: undefined,
       dischargeDeficitW: undefined,
@@ -176,17 +191,6 @@ describe('operating power balance', () => {
     if (!loaded.ok) return;
 
     const component = loaded.value;
-    const battery: BatteryEngineeringInput = {
-      id: component.id,
-      nominalVoltageV: component.electrical?.nominal_voltage_v as number,
-      nominalCapacityAh: component.battery?.nominal_capacity_ah as number,
-      allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
-      allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
-      chargeCurrent: {
-        recommendedA: component.battery?.charge_current?.recommended_a ?? undefined,
-        maximumContinuousA: component.battery?.charge_current?.maximum_continuous_a ?? undefined,
-      },
-    };
     const demandScenario = evaluateLoadDemandScenario({
       scenarioId: 'driving-loads',
       batteryVoltageV: 25.6,
@@ -209,8 +213,9 @@ describe('operating power balance', () => {
           },
         ],
       });
-    const accepted30 = evaluateBatteryChargeAcceptance({
-      battery,
+    const accepted30 = evaluateCanonicalBatteryChargeAcceptance({
+      component,
+      instanceId: 'battery',
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       chargingScenario: sourceScenario(30, 'driving-charging'),
     });
@@ -221,20 +226,22 @@ describe('operating power balance', () => {
     });
 
     expect(accepted30).toMatchObject({
-      severity: 'PASS',
-      usableContinuousChargeA: 30,
-      usableContinuousChargePowerW: 768,
+      severity: 'CONDITIONAL',
+      canonicalAuthority: 'current_content',
+      sourceAvailablePowerW: 768,
+      publicationComparison: { unitRecommendationA: 50, status: 'within_recommendation' },
       selectedBankVoltageV: 25.6,
     });
     expect(balance30).toMatchObject({
-      severity: 'PASS',
+      severity: 'CONDITIONAL',
       demandBatteryPowerW: 100,
-      acceptedChargingPowerW: 768,
-      netBatteryPowerW: 668,
+      acceptedChargingPowerW: undefined,
+      netBatteryPowerW: undefined,
     });
 
-    const accepted80 = evaluateBatteryChargeAcceptance({
-      battery,
+    const accepted80 = evaluateCanonicalBatteryChargeAcceptance({
+      component,
+      instanceId: 'battery',
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       chargingScenario: sourceScenario(80, 'driving-charging-80a'),
     });
@@ -246,6 +253,7 @@ describe('operating power balance', () => {
 
     expect(accepted80.severity).toBe('CONDITIONAL');
     expect(accepted80.usableContinuousChargeA).toBeUndefined();
+    expect(accepted80.publicationComparison?.status).toBe('above_recommendation');
     expect(balance80.severity).toBe('CONDITIONAL');
     expect(balance80.acceptedChargingPowerW).toBeUndefined();
     expect(balance80.netBatteryPowerW).toBeUndefined();
@@ -256,12 +264,12 @@ describe('operating power balance', () => {
     const campground = evaluate(1300, 1280, { operatingCaseId: 'campground-cooking' });
     const parkedNight = evaluate(200, 0, { operatingCaseId: 'parked-night' });
 
-    expect(driving.netBatteryPowerW).toBe(1692);
-    expect(campground.netBatteryPowerW).toBe(-20);
+    expect(driving.netBatteryPowerW).toBeCloseTo(1692);
+    expect(campground.netBatteryPowerW).toBeCloseTo(-20);
     expect(parkedNight).toMatchObject({
       operatingCaseId: 'parked-night',
       acceptedChargingPowerW: 0,
-      netBatteryPowerW: -200,
+      netBatteryPowerW: expect.closeTo(-200),
       dischargeDeficitW: 200,
     });
   });

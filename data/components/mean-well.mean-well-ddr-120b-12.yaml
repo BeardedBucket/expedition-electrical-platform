@@ -1,0 +1,1147 @@
+capabilities:
+  - id: function.dc_converter
+    port_ids:
+      - source.tb1
+      - source.tb2
+    type: dc_to_dc_conversion
+category: dc_dc_converter
+connection_points:
+  - id: source.tb1.terminal.1
+    terminal_assignment:
+      designation: "1"
+      group_id: TB1
+      label: FG
+      potential: functional_ground
+      source_fact_id: draft.p22.input_terminal_assignments.33
+  - id: source.tb1.terminal.2
+    port_id: source.tb1
+    terminal_assignment:
+      designation: "2"
+      group_id: TB1
+      label: -Vin
+      potential: negative
+      source_fact_id: draft.p22.input_terminal_assignments.33
+  - id: source.tb1.terminal.3
+    port_id: source.tb1
+    terminal_assignment:
+      designation: "3"
+      group_id: TB1
+      label: +Vin
+      potential: positive
+      source_fact_id: draft.p22.input_terminal_assignments.33
+  - id: source.tb2.terminal.1
+    port_id: source.tb2
+    terminal_assignment:
+      designation: "1"
+      group_id: TB2
+      label: -Vo
+      potential: negative
+      source_fact_id: draft.p22.output_terminal_assignments.34
+  - id: source.tb2.terminal.2
+    port_id: source.tb2
+    terminal_assignment:
+      designation: "2"
+      group_id: TB2
+      label: -Vo
+      potential: negative
+      source_fact_id: draft.p22.output_terminal_assignments.34
+  - id: source.tb2.terminal.3
+    port_id: source.tb2
+    terminal_assignment:
+      designation: "3"
+      group_id: TB2
+      label: +Vo
+      potential: positive
+      source_fact_id: draft.p22.output_terminal_assignments.34
+  - id: source.tb2.terminal.4
+    port_id: source.tb2
+    terminal_assignment:
+      designation: "4"
+      group_id: TB2
+      label: +Vo
+      potential: positive
+      source_fact_id: draft.p22.output_terminal_assignments.34
+engineering_profile:
+  component_id: mean-well.mean-well-ddr-120b-12
+  evidence:
+    - conditions: []
+      id: draft.p22.input_terminal_assignments.33
+      locator: PDF p9 Terminal TB1
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: "Authored source value reconstruction: input_terminal_assignments TB1
+        1=FG;2=-Vin;3=+Vin text"
+    - conditions: []
+      id: draft.p22.input_voltage_range.0
+      locator: PDF p2 exact DDR-120B-12 column / INPUT VOLTAGE RANGE Note4
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: 'Authored source value reconstruction: input_voltage_range
+        {"min":16.8,"max":33.6} V'
+    - conditions: []
+      id: draft.p22.internal_power_direction.58
+      locator: PDF p4 block diagram I/P -> switching/rectifiers -> +Vo/-Vo
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: "Authored source value reconstruction: internal_power_direction TB1
+        DC input to isolated conversion to TB2 DC output text"
+    - conditions: []
+      id: draft.p22.output_current_range.5
+      locator: PDF p2 exact DDR-120B-12 column / CURRENT RANGE
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: 'Authored source value reconstruction: output_current_range
+        {"min":0,"max":10} A'
+    - conditions:
+        - 'input_voltage_v: {"max":33.6,"min":21.6} V'
+        - 'ambient_temperature_c: {"max":50,"min":-40} degC'
+        - 'orientation: "vertical" text'
+        - 'altitude_m: {"max":2000,"min":0} m'
+      id: draft.p22.output_power.3
+      locator: PDF p2 exact DDR-120B-12 column / RATED POWER and p4 derating curves
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: "Authored source value reconstruction: output_power 120 W"
+    - conditions: []
+      id: draft.p22.output_terminal_assignments.34
+      locator: PDF p9 Terminal TB2
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: "Authored source value reconstruction: output_terminal_assignments
+        TB2 1,2=-Vo;3,4=+Vo text"
+    - conditions: []
+      id: draft.p22.output_voltage_nominal.2
+      locator: PDF p2 exact DDR-120B-12 column / DC VOLTAGE
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: "Authored source value reconstruction: output_voltage_nominal 12 V"
+    - conditions: []
+      id: draft.p22.output_voltage_range.1
+      locator: PDF p2 exact DDR-120B-12 column / OUTPUT VOLTAGE ADJ. RANGE
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: source_stated
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: 'Authored source value reconstruction: output_voltage_range
+        {"min":9,"max":14} V'
+    - conditions: []
+      id: wave3.p22.supported_function.59
+      locator: Exact source product heading/model table establishes converter
+        function; role is a proposed engineering interpretation
+      manufacturer_revision: null
+      model: DDR-120B-12
+      origin: engineering_interpretation
+      publisher: MEAN WELL
+      retrieved_at: 2026-10-14T19:32:47.138Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+      source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      statement: Engineering-role interpretation supported by the cited publication.
+  functional_model:
+    functions:
+      - id: function.dc_converter
+        interfaces:
+          - direction: input
+            domain: dc
+            physical_terminal_group_id: TB1
+            physical_terminal_status: source_grouped
+            port_id: source.tb1
+            role: input
+            source_fact_ids:
+              - draft.p22.input_terminal_assignments.33
+              - draft.p22.input_voltage_range.0
+          - direction: output
+            domain: dc
+            physical_terminal_group_id: TB2
+            physical_terminal_status: source_grouped
+            port_id: source.tb2
+            role: output
+            source_fact_ids:
+              - draft.p22.output_terminal_assignments.34
+              - draft.p22.output_voltage_range.1
+        kind: dc_converter
+        source_fact_ids:
+          - wave3.p22.supported_function.59
+    version: functional-engineering.v2
+  manufacturer_revision: null
+  model: DDR-120B-12
+  property_bindings:
+    - fact_id: draft.p22.input_voltage_range.0
+      property_id: electrical.input_voltage_range_v
+    - fact_id: draft.p22.internal_power_direction.58
+      property_id: electrical.conversion_direction
+    - fact_id: draft.p22.output_current_range.5
+      property_id: electrical.output_current_range_a
+    - fact_id: draft.p22.output_power.3
+      property_id: electrical.qualified_output_power_w
+    - fact_id: draft.p22.output_voltage_nominal.2
+      property_id: electrical.nominal_output_voltage_v
+    - fact_id: draft.p22.output_voltage_range.1
+      property_id: electrical.output_voltage_range_v
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: installation
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: input
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: draft.p22.input_terminal_assignments.33
+        locator: PDF p9 Terminal TB1
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: TB1 1=FG;2=-Vin;3=+Vin
+        original:
+          presentation: authored_summary
+          unit: text
+          value: TB1 1=FG;2=-Vin;3=+Vin
+        quantity: input_terminal_assignments
+        source_id: p22
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: input
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p22.input_voltage_range.0
+        locator: PDF p2 exact DDR-120B-12 column / INPUT VOLTAGE RANGE Note4
+        mode: dc_conversion
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 33.6
+            min: 16.8
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: '{"min":16.8,"max":33.6}'
+        quantity: input_voltage_range
+        source_id: p22
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: draft.p22.internal_power_direction.58
+        locator: PDF p4 block diagram I/P -> switching/rectifiers -> +Vo/-Vo
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: TB1 DC input to isolated conversion to TB2 DC output
+        original:
+          presentation: authored_summary
+          unit: text
+          value: TB1 DC input to isolated conversion to TB2 DC output
+        quantity: internal_power_direction
+        source_id: p22
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: draft.p22.output_current_range.5
+        locator: PDF p2 exact DDR-120B-12 column / CURRENT RANGE
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value:
+            max: 10
+            min: 0
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: '{"min":0,"max":10}'
+        quantity: output_current_range
+        source_id: p22
+        unresolved_conditions: []
+      - basis: continuous
+        conditions:
+          - key: input_voltage_v
+            unit: V
+            value:
+              max: 33.6
+              min: 21.6
+          - key: ambient_temperature_c
+            unit: degC
+            value:
+              max: 50
+              min: -40
+          - key: orientation
+            unit: text
+            value: vertical
+          - key: altitude_m
+            unit: m
+            value:
+              max: 2000
+              min: 0
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p22.output_power.3
+        locator: PDF p2 exact DDR-120B-12 column / RATED POWER and p4 derating curves
+        mode: dc_conversion
+        normalization: identity
+        normalized:
+          unit: W
+          value: 120
+        original:
+          presentation: source_literal
+          unit: W
+          value: "120"
+        quantity: output_power
+        source_id: p22
+        unresolved_conditions: []
+      - basis: installation
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: draft.p22.output_terminal_assignments.34
+        locator: PDF p9 Terminal TB2
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: TB2 1,2=-Vo;3,4=+Vo
+        original:
+          presentation: authored_summary
+          unit: text
+          value: TB2 1,2=-Vo;3,4=+Vo
+        quantity: output_terminal_assignments
+        source_id: p22
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: draft.p22.output_voltage_nominal.2
+        locator: PDF p2 exact DDR-120B-12 column / DC VOLTAGE
+        mode: dc_conversion
+        normalization: identity
+        normalized:
+          unit: V
+          value: 12
+        original:
+          presentation: source_literal
+          unit: V
+          value: "12"
+        quantity: output_voltage_nominal
+        source_id: p22
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p22.output_voltage_range.1
+        locator: PDF p2 exact DDR-120B-12 column / OUTPUT VOLTAGE ADJ. RANGE
+        mode: dc_conversion
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 14
+            min: 9
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: '{"min":9,"max":14}'
+        quantity: output_voltage_range
+        source_id: p22
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p22.supported_function.59
+        locator: Exact source product heading/model table establishes converter
+          function; role is a proposed engineering interpretation
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: converter
+        original:
+          presentation: authored_summary
+          unit: text
+          value: converter
+        quantity: supported_function
+        source_id: p22
+        unresolved_conditions: []
+    holds:
+      - Exact installed hardware revision not established; capture/document
+        revision is distinct
+      - All authored source meanings require independent human review; no source
+        decision or product authority
+      - Independent model-column/footnote review pending; body evidence is not
+        installed wiring/protection proof
+      - Ventilation/altitude/derating/duty and exact physical terminal
+        installation required before installed eligibility
+      - January2026 installation manual maximum55C is distinct from
+        September2026 datasheet derated range up to70C; retain both and obtain
+        human source-revision reconciliation
+      - "UNREVIEWED — NOT ADMITTED: independent human source/product decisions
+        remain pending"
+      - Installed wiring, protection, cooling, access and actual physical
+        instances are not evaluated by component-fact review
+      - Published model/code is established for review; a separately attested
+        MPN/SKU is not asserted. Earlier model-as-MPN proposal is superseded in
+        this queue, not erased from history.
+    intended_use: Directionally convert an explicit 24 V DC source to an explicit 12
+      V / 50 W load within documented input, output and environmental conditions
+    ports:
+      - direction: input
+        domain: dc
+        id: TB1
+        label: TB1:2(-Vin),3(+Vin); FG separate
+        source_fact_ids:
+          - draft.p22.input_terminal_assignments.33
+          - draft.p22.input_voltage_range.0
+        voltage_v:
+          max: 33.6
+          min: 16.8
+      - direction: output
+        domain: dc
+        id: TB2
+        label: TB2:1,2(-Vo),3,4(+Vo)
+        source_fact_ids:
+          - draft.p22.output_terminal_assignments.34
+          - draft.p22.output_voltage_range.1
+        voltage_v:
+          max: 14
+          min: 9
+    power_paths:
+      - from_port: TB1
+        id: source.tb1-to-tb2
+        source_fact_ids:
+          - draft.p22.internal_power_direction.58
+        to_port: TB2
+    product:
+      hardware_revision: null
+      id: mean-well.mean-well-ddr-120b-12
+      manufacturer: MEAN WELL
+      manufacturer_part_number: null
+      model: DDR-120B-12
+      role_proposal:
+        category: dc_dc_converter
+        product_role: dc_dc_converter
+        source_fact_ids:
+          - wave3.p22.supported_function.59
+    sources:
+      - content_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+        document_revision: DDR-120-SPEC; printed edition date 2026-09-10; numbered
+          revision not asserted
+        id: p22
+        identity_locator: PDF p2 MODEL exact DDR-120B-12 column and input family row
+        model: DDR-120B-12
+        publisher: MEAN WELL
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:32:47.138Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+      - content_digest: sha256:5684ffc8bc607e398343990a31bbf84b26a3bb9d370554d514a8a53410f46582
+        document_revision: 2026.01.12
+        id: meanwell-manual
+        identity_locator: PDF p1 exact DDR-120B-12 row; DDR-120 family-specific instructions
+        model: DDR-120B-12
+        publisher: MEAN WELL
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:32:50.195Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.meanwell.com/Upload/PDF/DDR-120,240,480_EN.pdf
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: mean-well.mean-well-ddr-120b-12
+    content_digest: sha256:ed9d3734961f105f47acd70ecea62eb60b7e40ecefbe5dccc152479aacf7ad84
+    content_snapshot:
+      capabilities:
+        - id: function.dc_converter
+          port_ids:
+            - source.tb1
+            - source.tb2
+          type: dc_to_dc_conversion
+      category: dc_dc_converter
+      connection_points:
+        - id: source.tb1.terminal.1
+          terminal_assignment:
+            designation: "1"
+            group_id: TB1
+            label: FG
+            potential: functional_ground
+            source_fact_id: draft.p22.input_terminal_assignments.33
+        - id: source.tb1.terminal.2
+          port_id: source.tb1
+          terminal_assignment:
+            designation: "2"
+            group_id: TB1
+            label: -Vin
+            potential: negative
+            source_fact_id: draft.p22.input_terminal_assignments.33
+        - id: source.tb1.terminal.3
+          port_id: source.tb1
+          terminal_assignment:
+            designation: "3"
+            group_id: TB1
+            label: +Vin
+            potential: positive
+            source_fact_id: draft.p22.input_terminal_assignments.33
+        - id: source.tb2.terminal.1
+          port_id: source.tb2
+          terminal_assignment:
+            designation: "1"
+            group_id: TB2
+            label: -Vo
+            potential: negative
+            source_fact_id: draft.p22.output_terminal_assignments.34
+        - id: source.tb2.terminal.2
+          port_id: source.tb2
+          terminal_assignment:
+            designation: "2"
+            group_id: TB2
+            label: -Vo
+            potential: negative
+            source_fact_id: draft.p22.output_terminal_assignments.34
+        - id: source.tb2.terminal.3
+          port_id: source.tb2
+          terminal_assignment:
+            designation: "3"
+            group_id: TB2
+            label: +Vo
+            potential: positive
+            source_fact_id: draft.p22.output_terminal_assignments.34
+        - id: source.tb2.terminal.4
+          port_id: source.tb2
+          terminal_assignment:
+            designation: "4"
+            group_id: TB2
+            label: +Vo
+            potential: positive
+            source_fact_id: draft.p22.output_terminal_assignments.34
+      engineering_profile:
+        component_id: mean-well.mean-well-ddr-120b-12
+        evidence:
+          - conditions: []
+            id: draft.p22.input_terminal_assignments.33
+            locator: PDF p9 Terminal TB1
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: "Authored source value reconstruction: input_terminal_assignments TB1
+              1=FG;2=-Vin;3=+Vin text"
+          - conditions: []
+            id: draft.p22.input_voltage_range.0
+            locator: PDF p2 exact DDR-120B-12 column / INPUT VOLTAGE RANGE Note4
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: 'Authored source value reconstruction: input_voltage_range
+              {"min":16.8,"max":33.6} V'
+          - conditions: []
+            id: draft.p22.internal_power_direction.58
+            locator: PDF p4 block diagram I/P -> switching/rectifiers -> +Vo/-Vo
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: "Authored source value reconstruction: internal_power_direction TB1
+              DC input to isolated conversion to TB2 DC output text"
+          - conditions: []
+            id: draft.p22.output_current_range.5
+            locator: PDF p2 exact DDR-120B-12 column / CURRENT RANGE
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: 'Authored source value reconstruction: output_current_range
+              {"min":0,"max":10} A'
+          - conditions:
+              - 'input_voltage_v: {"max":33.6,"min":21.6} V'
+              - 'ambient_temperature_c: {"max":50,"min":-40} degC'
+              - 'orientation: "vertical" text'
+              - 'altitude_m: {"max":2000,"min":0} m'
+            id: draft.p22.output_power.3
+            locator: PDF p2 exact DDR-120B-12 column / RATED POWER and p4 derating curves
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: "Authored source value reconstruction: output_power 120 W"
+          - conditions: []
+            id: draft.p22.output_terminal_assignments.34
+            locator: PDF p9 Terminal TB2
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: "Authored source value reconstruction: output_terminal_assignments
+              TB2 1,2=-Vo;3,4=+Vo text"
+          - conditions: []
+            id: draft.p22.output_voltage_nominal.2
+            locator: PDF p2 exact DDR-120B-12 column / DC VOLTAGE
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: "Authored source value reconstruction: output_voltage_nominal 12 V"
+          - conditions: []
+            id: draft.p22.output_voltage_range.1
+            locator: PDF p2 exact DDR-120B-12 column / OUTPUT VOLTAGE ADJ. RANGE
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: source_stated
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: 'Authored source value reconstruction: output_voltage_range
+              {"min":9,"max":14} V'
+          - conditions: []
+            id: wave3.p22.supported_function.59
+            locator: Exact source product heading/model table establishes converter
+              function; role is a proposed engineering interpretation
+            manufacturer_revision: null
+            model: DDR-120B-12
+            origin: engineering_interpretation
+            publisher: MEAN WELL
+            retrieved_at: 2026-10-14T19:32:47.138Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+            source_url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            statement: Engineering-role interpretation supported by the cited publication.
+        functional_model:
+          functions:
+            - id: function.dc_converter
+              interfaces:
+                - direction: input
+                  domain: dc
+                  physical_terminal_group_id: TB1
+                  physical_terminal_status: source_grouped
+                  port_id: source.tb1
+                  role: input
+                  source_fact_ids:
+                    - draft.p22.input_terminal_assignments.33
+                    - draft.p22.input_voltage_range.0
+                - direction: output
+                  domain: dc
+                  physical_terminal_group_id: TB2
+                  physical_terminal_status: source_grouped
+                  port_id: source.tb2
+                  role: output
+                  source_fact_ids:
+                    - draft.p22.output_terminal_assignments.34
+                    - draft.p22.output_voltage_range.1
+              kind: dc_converter
+              source_fact_ids:
+                - wave3.p22.supported_function.59
+          version: functional-engineering.v2
+        manufacturer_revision: null
+        model: DDR-120B-12
+        property_bindings:
+          - fact_id: draft.p22.input_voltage_range.0
+            property_id: electrical.input_voltage_range_v
+          - fact_id: draft.p22.internal_power_direction.58
+            property_id: electrical.conversion_direction
+          - fact_id: draft.p22.output_current_range.5
+            property_id: electrical.output_current_range_a
+          - fact_id: draft.p22.output_power.3
+            property_id: electrical.qualified_output_power_w
+          - fact_id: draft.p22.output_voltage_nominal.2
+            property_id: electrical.nominal_output_voltage_v
+          - fact_id: draft.p22.output_voltage_range.1
+            property_id: electrical.output_voltage_range_v
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: installation
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: input
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: draft.p22.input_terminal_assignments.33
+              locator: PDF p9 Terminal TB1
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: TB1 1=FG;2=-Vin;3=+Vin
+              original:
+                presentation: authored_summary
+                unit: text
+                value: TB1 1=FG;2=-Vin;3=+Vin
+              quantity: input_terminal_assignments
+              source_id: p22
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: input
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p22.input_voltage_range.0
+              locator: PDF p2 exact DDR-120B-12 column / INPUT VOLTAGE RANGE Note4
+              mode: dc_conversion
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 33.6
+                  min: 16.8
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: '{"min":16.8,"max":33.6}'
+              quantity: input_voltage_range
+              source_id: p22
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: draft.p22.internal_power_direction.58
+              locator: PDF p4 block diagram I/P -> switching/rectifiers -> +Vo/-Vo
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: TB1 DC input to isolated conversion to TB2 DC output
+              original:
+                presentation: authored_summary
+                unit: text
+                value: TB1 DC input to isolated conversion to TB2 DC output
+              quantity: internal_power_direction
+              source_id: p22
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: draft.p22.output_current_range.5
+              locator: PDF p2 exact DDR-120B-12 column / CURRENT RANGE
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value:
+                  max: 10
+                  min: 0
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: '{"min":0,"max":10}'
+              quantity: output_current_range
+              source_id: p22
+              unresolved_conditions: []
+            - basis: continuous
+              conditions:
+                - key: input_voltage_v
+                  unit: V
+                  value:
+                    max: 33.6
+                    min: 21.6
+                - key: ambient_temperature_c
+                  unit: degC
+                  value:
+                    max: 50
+                    min: -40
+                - key: orientation
+                  unit: text
+                  value: vertical
+                - key: altitude_m
+                  unit: m
+                  value:
+                    max: 2000
+                    min: 0
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p22.output_power.3
+              locator: PDF p2 exact DDR-120B-12 column / RATED POWER and p4 derating curves
+              mode: dc_conversion
+              normalization: identity
+              normalized:
+                unit: W
+                value: 120
+              original:
+                presentation: source_literal
+                unit: W
+                value: "120"
+              quantity: output_power
+              source_id: p22
+              unresolved_conditions: []
+            - basis: installation
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: draft.p22.output_terminal_assignments.34
+              locator: PDF p9 Terminal TB2
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: TB2 1,2=-Vo;3,4=+Vo
+              original:
+                presentation: authored_summary
+                unit: text
+                value: TB2 1,2=-Vo;3,4=+Vo
+              quantity: output_terminal_assignments
+              source_id: p22
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: draft.p22.output_voltage_nominal.2
+              locator: PDF p2 exact DDR-120B-12 column / DC VOLTAGE
+              mode: dc_conversion
+              normalization: identity
+              normalized:
+                unit: V
+                value: 12
+              original:
+                presentation: source_literal
+                unit: V
+                value: "12"
+              quantity: output_voltage_nominal
+              source_id: p22
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p22.output_voltage_range.1
+              locator: PDF p2 exact DDR-120B-12 column / OUTPUT VOLTAGE ADJ. RANGE
+              mode: dc_conversion
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 14
+                  min: 9
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: '{"min":9,"max":14}'
+              quantity: output_voltage_range
+              source_id: p22
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p22.supported_function.59
+              locator: Exact source product heading/model table establishes converter
+                function; role is a proposed engineering interpretation
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: converter
+              original:
+                presentation: authored_summary
+                unit: text
+                value: converter
+              quantity: supported_function
+              source_id: p22
+              unresolved_conditions: []
+          holds:
+            - Exact installed hardware revision not established;
+              capture/document revision is distinct
+            - All authored source meanings require independent human review; no
+              source decision or product authority
+            - Independent model-column/footnote review pending; body evidence is
+              not installed wiring/protection proof
+            - Ventilation/altitude/derating/duty and exact physical terminal
+              installation required before installed eligibility
+            - January2026 installation manual maximum55C is distinct from
+              September2026 datasheet derated range up to70C; retain both and
+              obtain human source-revision reconciliation
+            - "UNREVIEWED — NOT ADMITTED: independent human source/product
+              decisions remain pending"
+            - Installed wiring, protection, cooling, access and actual physical
+              instances are not evaluated by component-fact review
+            - Published model/code is established for review; a separately
+              attested MPN/SKU is not asserted. Earlier model-as-MPN proposal is
+              superseded in this queue, not erased from history.
+          intended_use: Directionally convert an explicit 24 V DC source to an explicit 12
+            V / 50 W load within documented input, output and environmental
+            conditions
+          ports:
+            - direction: input
+              domain: dc
+              id: TB1
+              label: TB1:2(-Vin),3(+Vin); FG separate
+              source_fact_ids:
+                - draft.p22.input_terminal_assignments.33
+                - draft.p22.input_voltage_range.0
+              voltage_v:
+                max: 33.6
+                min: 16.8
+            - direction: output
+              domain: dc
+              id: TB2
+              label: TB2:1,2(-Vo),3,4(+Vo)
+              source_fact_ids:
+                - draft.p22.output_terminal_assignments.34
+                - draft.p22.output_voltage_range.1
+              voltage_v:
+                max: 14
+                min: 9
+          power_paths:
+            - from_port: TB1
+              id: source.tb1-to-tb2
+              source_fact_ids:
+                - draft.p22.internal_power_direction.58
+              to_port: TB2
+          product:
+            hardware_revision: null
+            id: mean-well.mean-well-ddr-120b-12
+            manufacturer: MEAN WELL
+            manufacturer_part_number: null
+            model: DDR-120B-12
+            role_proposal:
+              category: dc_dc_converter
+              product_role: dc_dc_converter
+              source_fact_ids:
+                - wave3.p22.supported_function.59
+          sources:
+            - content_digest: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+              document_revision: DDR-120-SPEC; printed edition date 2026-09-10; numbered
+                revision not asserted
+              id: p22
+              identity_locator: PDF p2 MODEL exact DDR-120B-12 column and input family row
+              model: DDR-120B-12
+              publisher: MEAN WELL
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:32:47.138Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+            - content_digest: sha256:5684ffc8bc607e398343990a31bbf84b26a3bb9d370554d514a8a53410f46582
+              document_revision: 2026.01.12
+              id: meanwell-manual
+              identity_locator: PDF p1 exact DDR-120B-12 row; DDR-120 family-specific
+                instructions
+              model: DDR-120B-12
+              publisher: MEAN WELL
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:32:50.195Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.meanwell.com/Upload/PDF/DDR-120,240,480_EN.pdf
+          version: source-grounded-draft.v2
+      id: mean-well.mean-well-ddr-120b-12
+      manufacturer: MEAN WELL
+      model: DDR-120B-12
+      ports:
+        - direction: input
+          domain: dc
+          id: source.tb1
+          notes: Source-backed terminal group with published assignments; installed wiring
+            is unverified.
+          voltage_v:
+            max: 33.6
+            min: 16.8
+        - direction: output
+          domain: dc
+          id: source.tb2
+          notes: Source-backed terminal group with published assignments; installed wiring
+            is unverified.
+          voltage_v:
+            max: 14
+            min: 9
+      power_paths:
+        - capability_id: function.dc_converter
+          from_port: source.tb1
+          id: function.dc_converter.forward
+          to_port: source.tb2
+      product_family: null
+      product_role: dc_dc_converter
+      source_refs:
+        - candidate_id: production-candidate.authored.8696f3d722cf49fd2f4c3d33
+          content_hash: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+          fact_ids:
+            - draft.p22.input_terminal_assignments.33
+            - draft.p22.input_voltage_range.0
+            - draft.p22.internal_power_direction.58
+            - draft.p22.output_current_range.5
+            - draft.p22.output_power.3
+            - draft.p22.output_terminal_assignments.34
+            - draft.p22.output_voltage_nominal.2
+            - draft.p22.output_voltage_range.1
+            - wave3.p22.supported_function.59
+          id: p22
+          publisher: MEAN WELL
+          retrieved_at: 2026-10-14T19:32:47.138Z
+          review_id: approval.authored.6dce0f5acfa0aabd28c328dd
+          type: other
+          uri: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+    id: engineering-verification.54397ec3fca1b85f66cdc8bd8ed73e3e0ab93483120c8b558c29cd668f3eb771
+    lineage_digest: sha256:34b13feb019a371087cf634dc1f29b570f92453e5f11821f8f854394c1edad8a
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:9c50e0fac49d852c1677696b18a1d1d7aa7323e42dfd5969efca57b9e341777a
+      job_id: 991b00e8-9ec8-4964-b719-a028d06f26d6
+      promotion_digest: sha256:ebd7d42cc83c7ef138f7f1b6c1530aaf647c13478798376c667b801a926bcd9e
+      write_digest: sha256:d9027f88c15d7c00b5d93aa22b19bcc641ba8f26a2823952672c2584493f5b0c
+    recorded_at: 2026-11-16T19:17:39.512Z
+    revision: 1
+id: mean-well.mean-well-ddr-120b-12
+manufacturer: MEAN WELL
+model: DDR-120B-12
+ports:
+  - direction: input
+    domain: dc
+    id: source.tb1
+    notes: Source-backed terminal group with published assignments; installed wiring
+      is unverified.
+    voltage_v:
+      max: 33.6
+      min: 16.8
+  - direction: output
+    domain: dc
+    id: source.tb2
+    notes: Source-backed terminal group with published assignments; installed wiring
+      is unverified.
+    voltage_v:
+      max: 14
+      min: 9
+power_paths:
+  - capability_id: function.dc_converter
+    from_port: source.tb1
+    id: function.dc_converter.forward
+    to_port: source.tb2
+product_family: null
+product_role: dc_dc_converter
+source_refs:
+  - candidate_id: production-candidate.authored.8696f3d722cf49fd2f4c3d33
+    content_hash: sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327
+    fact_ids:
+      - draft.p22.input_terminal_assignments.33
+      - draft.p22.input_voltage_range.0
+      - draft.p22.internal_power_direction.58
+      - draft.p22.output_current_range.5
+      - draft.p22.output_power.3
+      - draft.p22.output_terminal_assignments.34
+      - draft.p22.output_voltage_nominal.2
+      - draft.p22.output_voltage_range.1
+      - wave3.p22.supported_function.59
+    id: p22
+    publisher: MEAN WELL
+    retrieved_at: 2026-10-14T19:32:47.138Z
+    review_id: approval.authored.6dce0f5acfa0aabd28c328dd
+    type: other
+    uri: https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF
+verification_status: verified

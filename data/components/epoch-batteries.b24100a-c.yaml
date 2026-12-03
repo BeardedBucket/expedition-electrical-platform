@@ -27,15 +27,101 @@ amendment_history:
           direction: bidirectional
           domain: dc
           id: dc_port
+  - candidate_id: wave3.legacy.conditional.epoch-batteries.b24100a-c
+    decision_attribution:
+      reviewed_at: 2026-12-01T20:52:35.746Z
+      reviewer_id: BeardedBucket — Project Owner (Human)
+    engineering_correction:
+      base_engineering_digest: sha256:31554a980c6d785cfacad01bcced9086743e4bad3a3755a40d05c8713a075f59
+      base_file_digest: sha256:af75655319e7f1425c2f4789fa9895f44bce5cd19c4d8392c94e81f892622177
+      base_lineage_digest: sha256:924b442a447273290f59348645c56535ee417eee60b7b642e1528e0c9b8dcd24
+      component_id: epoch-batteries.b24100a-c
+      conditional_engineering:
+        continuous_discharge_a: 120
+        dc_class_v: 24
+        kind: battery_bank
+        locator: Exact model rows under Voltage and capacity, Current ratings, Series
+          and parallel, Temperature and Fitment
+        max_parallel: 4
+        max_series: 2
+        model: B24100A-C
+        observations:
+          - Match model, age, capacity and state of charge. Balanced wiring,
+            protection and compatible charging configuration remain required.
+            Separate assembly limits do not authorize a combined arrangement.
+          - Internal heating is stated. Charging range with heating is -20 °C to
+            55 °C, and cell charging after heating is 0 °C to 55 °C. Threshold
+            timing, power and recovery remain unknown.
+          - Published BMS categories cover overcharge, over-discharge,
+            overcurrent, short circuit and high or low temperature disconnect.
+            Fault duty and exact thresholds remain unknown.
+          - 50 A is a recommendation for one battery. Actual charge acceptance
+            and BMS control remain separate.
+        peak_discharge_a: 200
+        peak_duration_s: 60
+        recommended_charge_a: 50
+        source_ref_id: epoch.retained.b24100a-c
+      new_source_refs:
+        - content_hash: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+          id: epoch.retained.b24100a-c
+          locator: Exact model specifications, electrical and matched installation rows
+          publisher: Epoch Batteries
+          type: manufacturer_product_page
+          uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
+        - content_hash: sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+          id: epoch.manual.b24100b.context
+          locator: 2022-11-30 p13 B24100B, context only
+          publisher: Epoch Batteries
+          type: manufacturer_manual
+          uri: https://cdn.shopify.com/s/files/1/0251/0484/2798/files/EB_ProductMaunal_221130.pdf?v=1679586939
+        - content_hash: sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+          id: epoch.retained.resources.context
+          locator: Resource listing and linked manual, context only
+          publisher: Epoch Batteries
+          type: manufacturer_product_page
+          uri: https://www.epochbatteries.com/resources
+      rationale: Retain the exact A-C source binding, separate observed current from
+        calculated duty, and hold unknown matching tolerances.
+      reviewed_source_digests:
+        - sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+        - sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+        - sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+      source_bindings:
+        - current_digest: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+          current_ref_id: epoch.retained.b24100a-c
+          historical_digest: sha256:2ae204529a2dba11c8d70657abbdd6612a4c1a3dc59a92d4bb21f479a71378ae
+          historical_ref_id: epoch-batteries.24v-100ah.product-page
+          paths:
+            - /conditional_engineering
+            - /battery
+            - /electrical
+            - /weight_kg
+            - /capabilities
+            - /ports
+            - /part_number
+            - /model
+          reason: Historic bytes unrecovered. Retained exact A-C page independently
+            supports named claims. B-model manual is context.
+      supersede_battery:
+        battery.allowed_parallel_count:
+          max: 4
+          min: 1
+        battery.allowed_series_count:
+          max: 2
+          min: 1
+        battery.charge_current.recommended_a: 50
+        electrical.continuous_discharge_current_a: 120
+        electrical.peak_discharge_current_a: 200
+        electrical.peak_discharge_duration_s: 60
+      version: canonical-engineering-correction.v1
+    expected_snapshot: sha256:af75655319e7f1425c2f4789fa9895f44bce5cd19c4d8392c94e81f892622177
+    fields: []
+    review_id: wave3.legacy.conditional.epoch-batteries.b24100a-c
+    source_ids:
+      - epoch.retained.b24100a-c
+      - epoch.manual.b24100b.context
+      - epoch.retained.resources.context
 battery:
-  allowed_parallel_count:
-    max: 4
-    min: 1
-  allowed_series_count:
-    max: 2
-    min: 1
-  charge_current:
-    recommended_a: 50
   chemistry: lifepo4
   nominal_capacity_ah: 100
   nominal_energy_wh: 2560
@@ -43,11 +129,314 @@ capabilities:
   - id: energy_storage
     type: energy_storage
 category: battery
+conditional_engineering:
+  continuous_discharge_a: 120
+  dc_class_v: 24
+  kind: battery_bank
+  locator: Exact model rows under Voltage and capacity, Current ratings, Series
+    and parallel, Temperature and Fitment
+  max_parallel: 4
+  max_series: 2
+  model: B24100A-C
+  observations:
+    - Match model, age, capacity and state of charge. Balanced wiring,
+      protection and compatible charging configuration remain required. Separate
+      assembly limits do not authorize a combined arrangement.
+    - Internal heating is stated. Charging range with heating is -20 °C to 55
+      °C, and cell charging after heating is 0 °C to 55 °C. Threshold timing,
+      power and recovery remain unknown.
+    - Published BMS categories cover overcharge, over-discharge, overcurrent,
+      short circuit and high or low temperature disconnect. Fault duty and exact
+      thresholds remain unknown.
+    - 50 A is a recommendation for one battery. Actual charge acceptance and BMS
+      control remain separate.
+  peak_discharge_a: 200
+  peak_duration_s: 60
+  recommended_charge_a: 50
+  source_ref_id: epoch.retained.b24100a-c
+current_source_bindings:
+  - current_digest: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+    current_ref_id: epoch.retained.b24100a-c
+    historical_digest: sha256:2ae204529a2dba11c8d70657abbdd6612a4c1a3dc59a92d4bb21f479a71378ae
+    historical_ref_id: epoch-batteries.24v-100ah.product-page
+    paths:
+      - /conditional_engineering
+      - /battery
+      - /electrical
+      - /weight_kg
+      - /capabilities
+      - /ports
+      - /part_number
+      - /model
+    reason: Historic bytes unrecovered. Retained exact A-C page independently
+      supports named claims. B-model manual is context.
 electrical:
-  continuous_discharge_current_a: 120
   nominal_voltage_v: 25.6
-  peak_discharge_current_a: 200
-  peak_discharge_duration_s: 60
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: epoch-batteries.b24100a-c
+    content_digest: sha256:7e6e372367e32945187f8cefe6d85466cd31ea65cf14946c817f3d840c6a8c62
+    content_snapshot:
+      amendment_history:
+        - candidate_id: epoch-b24100a-c-topology-d2
+          expected_snapshot: sha256:a97fdefd53c72fc6e93ba9e22fe83a09b1d4498cd4ad39b55e9a12dfab4bb68c
+          fields: []
+          review_id: review.amendment.epoch-b24100a-c-topology-d2
+          source_ids:
+            - epoch.phase9b-d2.resources-page
+            - epoch.phase9b-d2.b24100a-c.manual
+          topology_operations:
+            - fact_ids:
+                - fact.epoch.energy-storage
+              id: energy_storage
+              kind: capability
+              operation: add
+              review_id: review.amendment.epoch-b24100a-c-topology-d2
+              value:
+                id: energy_storage
+                type: energy_storage
+            - fact_ids:
+                - fact.epoch.dc-charge
+                - fact.epoch.dc-discharge
+              id: dc_port
+              kind: port
+              operation: add
+              review_id: review.amendment.epoch-b24100a-c-topology-d2
+              value:
+                direction: bidirectional
+                domain: dc
+                id: dc_port
+        - candidate_id: wave3.legacy.conditional.epoch-batteries.b24100a-c
+          decision_attribution:
+            reviewed_at: 2026-12-01T20:52:35.746Z
+            reviewer_id: BeardedBucket — Project Owner (Human)
+          engineering_correction:
+            base_engineering_digest: sha256:31554a980c6d785cfacad01bcced9086743e4bad3a3755a40d05c8713a075f59
+            base_file_digest: sha256:af75655319e7f1425c2f4789fa9895f44bce5cd19c4d8392c94e81f892622177
+            base_lineage_digest: sha256:924b442a447273290f59348645c56535ee417eee60b7b642e1528e0c9b8dcd24
+            component_id: epoch-batteries.b24100a-c
+            conditional_engineering:
+              continuous_discharge_a: 120
+              dc_class_v: 24
+              kind: battery_bank
+              locator: Exact model rows under Voltage and capacity, Current ratings, Series
+                and parallel, Temperature and Fitment
+              max_parallel: 4
+              max_series: 2
+              model: B24100A-C
+              observations:
+                - Match model, age, capacity and state of charge. Balanced
+                  wiring, protection and compatible charging configuration
+                  remain required. Separate assembly limits do not authorize a
+                  combined arrangement.
+                - Internal heating is stated. Charging range with heating is -20
+                  °C to 55 °C, and cell charging after heating is 0 °C to 55 °C.
+                  Threshold timing, power and recovery remain unknown.
+                - Published BMS categories cover overcharge, over-discharge,
+                  overcurrent, short circuit and high or low temperature
+                  disconnect. Fault duty and exact thresholds remain unknown.
+                - 50 A is a recommendation for one battery. Actual charge
+                  acceptance and BMS control remain separate.
+              peak_discharge_a: 200
+              peak_duration_s: 60
+              recommended_charge_a: 50
+              source_ref_id: epoch.retained.b24100a-c
+            new_source_refs:
+              - content_hash: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+                id: epoch.retained.b24100a-c
+                locator: Exact model specifications, electrical and matched installation rows
+                publisher: Epoch Batteries
+                type: manufacturer_product_page
+                uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
+              - content_hash: sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+                id: epoch.manual.b24100b.context
+                locator: 2022-11-30 p13 B24100B, context only
+                publisher: Epoch Batteries
+                type: manufacturer_manual
+                uri: https://cdn.shopify.com/s/files/1/0251/0484/2798/files/EB_ProductMaunal_221130.pdf?v=1679586939
+              - content_hash: sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+                id: epoch.retained.resources.context
+                locator: Resource listing and linked manual, context only
+                publisher: Epoch Batteries
+                type: manufacturer_product_page
+                uri: https://www.epochbatteries.com/resources
+            rationale: Retain the exact A-C source binding, separate observed current from
+              calculated duty, and hold unknown matching tolerances.
+            reviewed_source_digests:
+              - sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+              - sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+              - sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+            source_bindings:
+              - current_digest: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+                current_ref_id: epoch.retained.b24100a-c
+                historical_digest: sha256:2ae204529a2dba11c8d70657abbdd6612a4c1a3dc59a92d4bb21f479a71378ae
+                historical_ref_id: epoch-batteries.24v-100ah.product-page
+                paths:
+                  - /conditional_engineering
+                  - /battery
+                  - /electrical
+                  - /weight_kg
+                  - /capabilities
+                  - /ports
+                  - /part_number
+                  - /model
+                reason: Historic bytes unrecovered. Retained exact A-C page independently
+                  supports named claims. B-model manual is context.
+            supersede_battery:
+              battery.allowed_parallel_count:
+                max: 4
+                min: 1
+              battery.allowed_series_count:
+                max: 2
+                min: 1
+              battery.charge_current.recommended_a: 50
+              electrical.continuous_discharge_current_a: 120
+              electrical.peak_discharge_current_a: 200
+              electrical.peak_discharge_duration_s: 60
+            version: canonical-engineering-correction.v1
+          expected_snapshot: sha256:af75655319e7f1425c2f4789fa9895f44bce5cd19c4d8392c94e81f892622177
+          fields: []
+          review_id: wave3.legacy.conditional.epoch-batteries.b24100a-c
+          source_ids:
+            - epoch.retained.b24100a-c
+            - epoch.manual.b24100b.context
+            - epoch.retained.resources.context
+      battery:
+        chemistry: lifepo4
+        nominal_capacity_ah: 100
+        nominal_energy_wh: 2560
+      capabilities:
+        - id: energy_storage
+          type: energy_storage
+      category: battery
+      conditional_engineering:
+        continuous_discharge_a: 120
+        dc_class_v: 24
+        kind: battery_bank
+        locator: Exact model rows under Voltage and capacity, Current ratings, Series
+          and parallel, Temperature and Fitment
+        max_parallel: 4
+        max_series: 2
+        model: B24100A-C
+        observations:
+          - Match model, age, capacity and state of charge. Balanced wiring,
+            protection and compatible charging configuration remain required.
+            Separate assembly limits do not authorize a combined arrangement.
+          - Internal heating is stated. Charging range with heating is -20 °C to
+            55 °C, and cell charging after heating is 0 °C to 55 °C. Threshold
+            timing, power and recovery remain unknown.
+          - Published BMS categories cover overcharge, over-discharge,
+            overcurrent, short circuit and high or low temperature disconnect.
+            Fault duty and exact thresholds remain unknown.
+          - 50 A is a recommendation for one battery. Actual charge acceptance
+            and BMS control remain separate.
+        peak_discharge_a: 200
+        peak_duration_s: 60
+        recommended_charge_a: 50
+        source_ref_id: epoch.retained.b24100a-c
+      current_source_bindings:
+        - current_digest: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+          current_ref_id: epoch.retained.b24100a-c
+          historical_digest: sha256:2ae204529a2dba11c8d70657abbdd6612a4c1a3dc59a92d4bb21f479a71378ae
+          historical_ref_id: epoch-batteries.24v-100ah.product-page
+          paths:
+            - /conditional_engineering
+            - /battery
+            - /electrical
+            - /weight_kg
+            - /capabilities
+            - /ports
+            - /part_number
+            - /model
+          reason: Historic bytes unrecovered. Retained exact A-C page independently
+            supports named claims. B-model manual is context.
+      electrical:
+        nominal_voltage_v: 25.6
+      id: epoch-batteries.b24100a-c
+      manufacturer: Epoch Batteries
+      model: 24V 100Ah LiFePO4 Battery (2.56kWh)
+      part_number: B24100A-C
+      ports:
+        - direction: bidirectional
+          domain: dc
+          id: dc_port
+      product_family: 24V Lithium Batteries
+      product_role: battery
+      source_refs:
+        - candidate_id: epoch-batteries.24v-100ah-marine.b24100a-c
+          content_hash: sha256:2ae204529a2dba11c8d70657abbdd6612a4c1a3dc59a92d4bb21f479a71378ae
+          fact_ids:
+            - extracted.fact.432682d70f01b77d
+            - extracted.fact.5b9bc881b62ec443
+            - extracted.fact.710a8e7b0ff83592
+            - extracted.fact.7ad6a7372e182c2d
+            - extracted.fact.810778558329f81c
+            - extracted.fact.8549431b65921600
+            - extracted.fact.8864e5c73b31e88c
+            - extracted.fact.9200d17163e0a4d8
+            - extracted.fact.961e39a50cd9ff64
+            - extracted.fact.9c71033383ac26f3
+            - extracted.fact.decd79bfd495eae2
+          id: epoch-batteries.24v-100ah.product-page
+          publisher: Epoch Batteries
+          retrieved_at: 2026-09-05T23:39:38.821Z
+          review_id: review.human.epoch-b24100a-c
+          type: manufacturer_product_page
+          uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
+        - content_hash: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+          id: epoch.retained.b24100a-c
+          locator: Exact model specifications, electrical and matched installation rows
+          publisher: Epoch Batteries
+          type: manufacturer_product_page
+          uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
+        - content_hash: sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+          id: epoch.manual.b24100b.context
+          locator: 2022-11-30 p13 B24100B, context only
+          publisher: Epoch Batteries
+          type: manufacturer_manual
+          uri: https://cdn.shopify.com/s/files/1/0251/0484/2798/files/EB_ProductMaunal_221130.pdf?v=1679586939
+        - content_hash: sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+          id: epoch.retained.resources.context
+          locator: Resource listing and linked manual, context only
+          publisher: Epoch Batteries
+          type: manufacturer_product_page
+          uri: https://www.epochbatteries.com/resources
+      weight_kg: 21.999229945
+    id: engineering-verification.876b1d78375dbdd5b3c9b3c7f4cf36553ec49fd9a2c47563915b4dfa583640c6
+    lineage_digest: sha256:c47fc7168223a0681f38c611fabd48fd795e6e4639dea52f869e59e122c6df89
+    origin:
+      approval:
+        actor:
+          identifier: BeardedBucket — Project Owner (Human)
+          kind: operator_label
+        binding:
+          component_id: epoch-batteries.b24100a-c
+          content_digest: sha256:7e6e372367e32945187f8cefe6d85466cd31ea65cf14946c817f3d840c6a8c62
+          evidence_digest: sha256:a40a3ae61e3cb6b1e31729a85bc412e8b06369a7e4d4fef15adc14317f9e84c2
+          file_digest: sha256:c2ec15da52d3cf54cd6d416bfd42c8bf96a2011f15c9755f97fbe968d3ca03a9
+          leaf: epoch-batteries.b24100a-c.yaml
+          lineage_digest: sha256:c47fc7168223a0681f38c611fabd48fd795e6e4639dea52f869e59e122c6df89
+          prior_status: unverified
+          reconciliation_head: sha256:b212e10bdd804739e14c80a31d78b3c34c9d701b6db8b623762eeaa1cecd459b
+          reconciliation_id: e9aa1ed5-bf73-49ce-851e-7c0114124982
+          snapshot: sha256:59b1411c8154eb6ea6a2d4bd7cfc696531adc2574919d0a7df1b5fb5932e3453
+          target_generation: sha256:758284e15162d704f60e1412d94fc77c605dedeb27b369a831f4a24dd5a95025
+        decision: approve_exact_legacy_content_verification
+        preview_digest: sha256:af00e12757843d8d40f34e552ca966f662557d74ee591271ffd4b2520e531cd6
+        rationale: I approve current-content verification of this exact canonical record
+          based on the completed independent evidence assessment, accepted
+          reconciliation, reviewed engineering corrections and matching private
+          verification preview. This approval does not establish
+          installed-system suitability or authorize live canonical publication.
+        recorded_at: 2026-12-02T21:39:55.468Z
+      approval_digest: sha256:0d5f1ddf57c411b8c514c15f04fb0837fba5e116b65896b828cac40b25e74751
+      kind: legacy_current_content
+    policy_version: canonical-engineering-verification.v2
+    recorded_at: 2026-12-02T21:39:55.468Z
+    revision: 1
 id: epoch-batteries.b24100a-c
 manufacturer: Epoch Batteries
 model: 24V 100Ah LiFePO4 Battery (2.56kWh)
@@ -79,5 +468,23 @@ source_refs:
     review_id: review.human.epoch-b24100a-c
     type: manufacturer_product_page
     uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
-verification_status: unverified
+  - content_hash: sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3
+    id: epoch.retained.b24100a-c
+    locator: Exact model specifications, electrical and matched installation rows
+    publisher: Epoch Batteries
+    type: manufacturer_product_page
+    uri: https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery
+  - content_hash: sha256:f0957f0daaf41d319c7ffb3e4f34dc92a841a9a7429c08022a509d6c0755dc3d
+    id: epoch.manual.b24100b.context
+    locator: 2022-11-30 p13 B24100B, context only
+    publisher: Epoch Batteries
+    type: manufacturer_manual
+    uri: https://cdn.shopify.com/s/files/1/0251/0484/2798/files/EB_ProductMaunal_221130.pdf?v=1679586939
+  - content_hash: sha256:49eaaa9cd53a851c22b7ebae2da3d8954fcef691a8c2c3959a17a052d4c394b7
+    id: epoch.retained.resources.context
+    locator: Resource listing and linked manual, context only
+    publisher: Epoch Batteries
+    type: manufacturer_product_page
+    uri: https://www.epochbatteries.com/resources
+verification_status: verified
 weight_kg: 21.999229945

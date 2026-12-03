@@ -52,46 +52,50 @@ export const evaluateOperatingPowerBalance = (
   const unresolvedFacts: string[] = [];
   const issues = [...demand.unresolvedInputs, ...acceptance.issues];
   const demandPower = demand.totalBatterySidePowerW;
-  let acceptedPower = acceptance.usableContinuousChargePowerW;
-
-  if (
-    acceptedPower === undefined &&
-    acceptance.usableContinuousChargeA !== undefined &&
-    acceptance.selectedBankVoltageV !== undefined
-  ) {
-    if (!Number.isFinite(acceptance.selectedBankVoltageV) || acceptance.selectedBankVoltageV <= 0) {
-      unresolvedFacts.push(
-        'Selected bank voltage must be finite and positive for charge-power conversion.',
-      );
-    } else {
-      acceptedPower = acceptance.usableContinuousChargeA * acceptance.selectedBankVoltageV;
-    }
-  }
+  const bus = acceptance.currentBalance;
+  const busVoltage = acceptance.operatingBusVoltageV;
+  const demandVoltage = demand.batteryVoltageV ?? demand.designVoltageV;
+  let acceptedPower: number | undefined;
 
   if (demandPower !== undefined && !validPower(demandPower)) {
     issues.push('Evaluated demand contains invalid battery-side power.');
   }
-  if (acceptedPower !== undefined && !validPower(acceptedPower)) {
-    issues.push('Charge acceptance contains invalid accepted charging power.');
-    acceptedPower = undefined;
-  }
   if (demandPower === undefined) {
     unresolvedFacts.push('Evaluated demand did not resolve total battery-side power.');
   }
+  let actualNetPower: number | undefined;
+  if (bus) {
+    const samePoint =
+      busVoltage !== undefined &&
+      busVoltage === demandVoltage &&
+      bus.load_a !== undefined &&
+      demandPower !== undefined &&
+      // Binary watt/amp conversions need roundoff allowance, not an engineering tolerance.
+      Math.abs(bus.load_a * busVoltage - demandPower) <= Number.EPSILON * Math.max(1, demandPower);
+    if (!samePoint)
+      unresolvedFacts.push(
+        'Actual bus load and the separate demand case do not bind the same operating point.',
+      );
+    else if (
+      bus.status === 'satisfied' &&
+      bus.battery_charge_a !== undefined &&
+      bus.battery_discharge_a !== undefined &&
+      (acceptance.hardAcceptanceResolved || bus.battery_charge_a === 0)
+    ) {
+      acceptedPower = bus.battery_charge_a * busVoltage;
+      // The routed branch already subtracts the coincident load. Never subtract it again.
+      actualNetPower = (bus.battery_charge_a - bus.battery_discharge_a) * busVoltage;
+    }
+  }
   if (acceptedPower === undefined) {
     unresolvedFacts.push(
-      acceptance.usableContinuousChargeA !== undefined
-        ? 'Accepted charging power requires an explicit compatible battery-side voltage basis.'
-        : 'Charge acceptance did not prove usable continuous charging capability.',
+      'Accepted charging power requires a qualified routed operating point and compatible battery-side voltage.',
     );
   }
 
   const hasFailedInput = demand.severity === 'FAIL' || acceptance.severity === 'FAIL';
   const hasInvalidInput = issues.some((issue) => issue.includes('invalid'));
-  const netPower =
-    demandPower !== undefined && acceptedPower !== undefined
-      ? acceptedPower - demandPower
-      : undefined;
+  const netPower = hasFailedInput || hasInvalidInput ? undefined : actualNetPower;
   const resolvedBalance = netPower !== undefined && !hasFailedInput && !hasInvalidInput;
   const balanceState: OperatingPowerBalanceState | undefined =
     netPower === undefined
@@ -117,8 +121,7 @@ export const evaluateOperatingPowerBalance = (
     severity = 'PASS';
   }
 
-  const demandVoltage = demand.batteryVoltageV ?? demand.designVoltageV;
-  const acceptedVoltage = acceptance.selectedBankVoltageV;
+  const acceptedVoltage = bus ? busVoltage : acceptance.selectedBankVoltageV;
   const compatibleVoltage =
     demandVoltage !== undefined &&
     acceptedVoltage !== undefined &&
@@ -128,9 +131,11 @@ export const evaluateOperatingPowerBalance = (
   const acceptedCurrent =
     compatibleVoltage && acceptedPower !== undefined ? acceptedPower / acceptedVoltage : undefined;
   const netCurrent =
-    demandCurrent !== undefined && acceptedCurrent !== undefined
-      ? acceptedCurrent - demandCurrent
-      : undefined;
+    bus && actualNetPower !== undefined && busVoltage !== undefined
+      ? actualNetPower / busVoltage
+      : demandCurrent !== undefined && acceptedCurrent !== undefined
+        ? acceptedCurrent - demandCurrent
+        : undefined;
 
   return {
     operatingCaseId: input.operatingCaseId,

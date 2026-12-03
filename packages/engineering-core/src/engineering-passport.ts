@@ -1,10 +1,31 @@
+export {
+  createProvisionalEngineeringContext,
+  engineeringPathValue,
+  type EngineeringEvaluationContext,
+  type ProvisionalCatalogDeclaration,
+  type EvaluationProvenance,
+} from './evaluation-authority.js';
+export { createProvisionalCatalogReader } from './provisional-catalog-reader.js';
+export {
+  createProjectPolicyAuthority,
+  type ProjectPolicyAuthority,
+} from './project-policy-authority.js';
+import type { ProjectPolicyAuthority } from './project-policy-authority.js';
+import {
+  assertEvaluationContext,
+  type EngineeringEvaluationContext,
+} from './evaluation-authority.js';
 /** Node backend entry point. Kept out of the browser index and ingestion runtime. */
 export * from './installed-pv-bridge.js';
 export * from './installed-operating-bridge.js';
+export * from './canonical-battery-charge.js';
 export * from './installed-source-draft-bridge.js';
 export * from './installed-power-topology.js';
 export * from './engineering-passport-contracts.js';
+export * from './operational-plan.js';
+export * from './engineering-functions.js';
 export {
+  evaluateInstalledOperationalAlternatives,
   evaluateInstalledSystem,
   installedSystemRuleData,
   WHOLE_SYSTEM_EVALUATOR_REVISION,
@@ -24,9 +45,20 @@ import {
   WHOLE_SYSTEM_EVALUATOR_REVISION,
 } from './whole-system-evaluator.js';
 
-const assertReproducible = (value: unknown): EngineeringPassport => {
-  assertPassportSchema(value, 'passport');
+const assertReproducible = (
+  value: unknown,
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
+): EngineeringPassport => {
   const passport = value as EngineeringPassport;
+  if (passport?.evaluation_provenance && !evaluationContext)
+    throw new TypeError('Sandbox artifact cannot enter official evaluation or replay');
+  assertPassportSchema(value, 'passport');
+  assertEvaluationContext(
+    evaluationContext,
+    passport.component_bindings.map((b) => b.record),
+    passport.evaluation_provenance,
+  );
   const { passport_digest: digest, ...body } = passport;
   if (passportDigest(body) !== digest) throw new TypeError('Passport integrity mismatch.');
   if (passport.evaluator_revision !== WHOLE_SYSTEM_EVALUATOR_REVISION)
@@ -36,6 +68,8 @@ const assertReproducible = (value: unknown): EngineeringPassport => {
   const reproduced = evaluateInstalledSystem(
     passport.input,
     passport.component_bindings.map((binding) => binding.record),
+    evaluationContext,
+    projectPolicyAuthority,
   );
   // Loading cannot turn a forged result/trace into authority even if someone
   // recomputes the envelope hash. Reconstruct using the installed implementation.
@@ -44,10 +78,18 @@ const assertReproducible = (value: unknown): EngineeringPassport => {
   return reproduced;
 };
 
-export const serializeEngineeringPassport = (passport: EngineeringPassport): string =>
-  serializePassportValue(assertReproducible(passport));
-export const parseEngineeringPassport = (serialized: string): EngineeringPassport =>
-  assertReproducible(JSON.parse(serialized) as unknown);
+export const serializeEngineeringPassport = (
+  passport: EngineeringPassport,
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
+): string =>
+  serializePassportValue(assertReproducible(passport, evaluationContext, projectPolicyAuthority));
+export const parseEngineeringPassport = (
+  serialized: string,
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
+): EngineeringPassport =>
+  assertReproducible(JSON.parse(serialized) as unknown, evaluationContext, projectPolicyAuthority);
 
 export type PassportReplayResult =
   | { readonly ok: true; readonly passport: EngineeringPassport }
@@ -68,6 +110,7 @@ export const replayEngineeringPassport = (
   passport: EngineeringPassport,
   catalog: readonly ComponentLibraryRecord[],
   currentRuleData: PassportRuleData = installedSystemRuleData,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
 ): PassportReplayResult => {
   // External corpus comparison is authoritative for replay. Embedded snapshots
   // support offline inspection, not permission to ignore changed live records.
@@ -104,7 +147,7 @@ export const replayEngineeringPassport = (
       };
   }
   try {
-    return { ok: true, passport: assertReproducible(passport) };
+    return { ok: true, passport: assertReproducible(passport, undefined, projectPolicyAuthority) };
   } catch (error) {
     return {
       ok: false,
@@ -113,3 +156,9 @@ export const replayEngineeringPassport = (
     };
   }
 };
+
+export { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
+export {
+  prepareProjectPolicyDecision,
+  verifyProjectPolicyDeployment,
+} from './project-policy-deployment.js';

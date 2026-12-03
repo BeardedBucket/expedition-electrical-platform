@@ -1,3 +1,4 @@
+import { canonicalEngineeringTargetDefinitions } from '@expedition/engineering-core';
 import type { CanonicalQualifiedValue, JsonObject, JsonValue } from './contracts.js';
 import type { ReviewedSemanticContext } from './semantic-context.js';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -655,8 +656,6 @@ const normalizeVoltageRangeTarget = (
 
 const targetContract = (
   canonical_field: string,
-  dimension: string,
-  unit: string,
   normalize: ProductionTargetNormalizer,
   options: {
     readonly allowed_roles?: readonly ReviewedSemanticContext['role'][];
@@ -664,6 +663,9 @@ const targetContract = (
     readonly human_adjudication?: 'source_fact' | 'qualified_only';
   } = {},
 ): ProductionSemanticTargetContract | undefined => {
+  const definition = canonicalEngineeringTargetDefinitions[canonical_field];
+  if (!definition) return undefined;
+  const { dimension, unit } = definition;
   const value_shapes = schemaShapesAt(canonical_field);
   if (!value_shapes?.length) return undefined;
   return {
@@ -686,30 +688,29 @@ const targetContract = (
 
 const scalarTarget = (
   canonical_field: string,
-  dimension: string,
-  unit: string,
   options: {
     readonly allowed_roles?: readonly ReviewedSemanticContext['role'][];
   } = {},
 ): ProductionSemanticTargetContract | undefined =>
   targetContract(
     canonical_field,
-    dimension,
-    unit,
-    (rawValue, sourceUnit) => normalizeMeasurementTarget(dimension, unit, rawValue, sourceUnit),
+    (rawValue, sourceUnit) => {
+      const { dimension, unit } = canonicalEngineeringTargetDefinitions[canonical_field]!;
+      return normalizeMeasurementTarget(dimension, unit, rawValue, sourceUnit);
+    },
     options,
   );
 
 const batteryRole = ['battery'] as const;
 
 const semanticTargetContracts: readonly ProductionSemanticTargetContract[] = [
-  targetContract('electrical.input_voltage_range_v', 'voltage', 'V', (raw, unit) =>
+  targetContract('electrical.input_voltage_range_v', (raw, unit) =>
     normalizeVoltageRangeTarget('electrical.input_voltage_range_v', raw, unit),
   ),
-  targetContract('electrical.output_voltage_range_v', 'voltage', 'V', (raw, unit) =>
+  targetContract('electrical.output_voltage_range_v', (raw, unit) =>
     normalizeVoltageRangeTarget('electrical.output_voltage_range_v', raw, unit),
   ),
-  targetContract('dimensions_mm', 'length', 'mm', (raw, unit) => {
+  targetContract('dimensions_mm', (raw, unit) => {
     if (typeof raw !== 'string') return undefined;
     const parsed = parseContextualMeasurement('dimensions_mm', raw, unit);
     return parsed
@@ -719,48 +720,44 @@ const semanticTargetContracts: readonly ProductionSemanticTargetContract[] = [
         }
       : undefined;
   }),
-  targetContract('electrical.nominal_voltage_v', 'voltage', 'V', (raw, unit) => {
+  targetContract('electrical.nominal_voltage_v', (raw, unit) => {
     const voltageSet = normalizeVoltageSet(raw, unit);
     return voltageSet ?? normalizeMeasurementTarget('voltage', 'V', raw, unit);
   }),
-  scalarTarget('electrical.continuous_current_a', 'current', 'A'),
-  scalarTarget('electrical.continuous_input_current_a', 'current', 'A'),
-  scalarTarget('electrical.continuous_output_current_a', 'current', 'A'),
-  scalarTarget('electrical.continuous_charge_current_a', 'current', 'A'),
-  scalarTarget('electrical.continuous_discharge_current_a', 'current', 'A'),
-  scalarTarget('electrical.peak_input_current_a', 'current', 'A'),
-  scalarTarget('electrical.peak_output_current_a', 'current', 'A'),
-  scalarTarget('electrical.peak_discharge_current_a', 'current', 'A'),
-  scalarTarget('electrical.peak_discharge_duration_s', 'time', 's'),
-  scalarTarget('electrical.continuous_power_w', 'power', 'W'),
-  scalarTarget('electrical.apparent_power_va', 'apparent_power', 'VA'),
-  scalarTarget('electrical.ac_output_voltage_v', 'voltage', 'V'),
-  scalarTarget('electrical.frequency_hz', 'frequency', 'Hz'),
-  scalarTarget('battery.nominal_capacity_ah', 'capacity', 'Ah', { allowed_roles: batteryRole }),
-  scalarTarget('battery.nominal_energy_wh', 'energy', 'Wh', { allowed_roles: batteryRole }),
+  scalarTarget('electrical.continuous_current_a'),
+  scalarTarget('electrical.continuous_input_current_a'),
+  scalarTarget('electrical.continuous_output_current_a'),
+  scalarTarget('electrical.continuous_charge_current_a'),
+  scalarTarget('electrical.continuous_discharge_current_a'),
+  scalarTarget('electrical.peak_input_current_a'),
+  scalarTarget('electrical.peak_output_current_a'),
+  scalarTarget('electrical.peak_discharge_current_a'),
+  scalarTarget('electrical.peak_discharge_duration_s'),
+  scalarTarget('electrical.continuous_power_w'),
+  scalarTarget('electrical.apparent_power_va'),
+  scalarTarget('electrical.ac_output_voltage_v'),
+  scalarTarget('electrical.frequency_hz'),
+  scalarTarget('battery.nominal_capacity_ah', { allowed_roles: batteryRole }),
+  scalarTarget('battery.nominal_energy_wh', { allowed_roles: batteryRole }),
   targetContract(
     'battery.chemistry',
-    'chemistry',
-    'string',
     (raw) => {
       const value = typeof raw === 'string' ? normalizeChemistryValue(raw) : undefined;
       return value === undefined ? undefined : { value };
     },
     { allowed_roles: batteryRole },
   ),
-  scalarTarget('battery.charge_current.recommended_a', 'current', 'A', {
+  scalarTarget('battery.charge_current.recommended_a', {
     allowed_roles: batteryRole,
   }),
-  scalarTarget('battery.charge_current.maximum_continuous_a', 'current', 'A', {
+  scalarTarget('battery.charge_current.maximum_continuous_a', {
     allowed_roles: batteryRole,
   }),
-  scalarTarget('battery.charge_current.protection_limit_a', 'current', 'A', {
+  scalarTarget('battery.charge_current.protection_limit_a', {
     allowed_roles: batteryRole,
   }),
   targetContract(
     'battery.allowed_series_count',
-    'count',
-    'structured',
     (raw) => {
       const value = typeof raw === 'string' ? normalizeRangeValue(raw, 'series') : undefined;
       return value === undefined ? undefined : { value };
@@ -769,32 +766,26 @@ const semanticTargetContracts: readonly ProductionSemanticTargetContract[] = [
   ),
   targetContract(
     'battery.allowed_parallel_count',
-    'count',
-    'structured',
     (raw) => {
       const value = typeof raw === 'string' ? normalizeRangeValue(raw, 'parallel') : undefined;
       return value === undefined ? undefined : { value };
     },
     { allowed_roles: batteryRole },
   ),
-  scalarTarget('battery.usable_capacity_ah', 'capacity', 'Ah', { allowed_roles: batteryRole }),
+  scalarTarget('battery.usable_capacity_ah', { allowed_roles: batteryRole }),
   targetContract(
     'battery.usable_depth_of_discharge_fraction',
-    'ratio',
-    'fraction',
     (raw, unit) => {
       const value = typeof raw === 'string' ? depthOfDischarge(raw, unit) : undefined;
       return value === undefined ? undefined : { value };
     },
     { allowed_roles: batteryRole },
   ),
-  scalarTarget('battery.maximum_series_voltage_v', 'voltage', 'V', {
+  scalarTarget('battery.maximum_series_voltage_v', {
     allowed_roles: batteryRole,
   }),
   targetContract(
     'battery.charging_voltage_range_v',
-    'voltage',
-    'V',
     (raw, unit) => {
       const value = typeof raw === 'string' ? batteryVoltageRange(raw, unit) : undefined;
       return value === undefined ? undefined : { value };
@@ -803,19 +794,17 @@ const semanticTargetContracts: readonly ProductionSemanticTargetContract[] = [
   ),
   targetContract(
     'battery.float_voltage_range_v',
-    'voltage',
-    'V',
     (raw, unit) => {
       const value = typeof raw === 'string' ? batteryVoltageRange(raw, unit) : undefined;
       return value === undefined ? undefined : { value };
     },
     { allowed_roles: batteryRole },
   ),
-  scalarTarget('weight_kg', 'mass', 'kg'),
-  scalarTarget('dimensions_mm.x', 'length', 'mm'),
-  scalarTarget('dimensions_mm.y', 'length', 'mm'),
-  scalarTarget('dimensions_mm.z', 'length', 'mm'),
-  targetContract('electrical.power_consumption_w', 'power', 'W', () => undefined, {
+  scalarTarget('weight_kg'),
+  scalarTarget('dimensions_mm.x'),
+  scalarTarget('dimensions_mm.y'),
+  scalarTarget('dimensions_mm.z'),
+  targetContract('electrical.power_consumption_w', () => undefined, {
     human_adjudication: 'qualified_only',
   }),
 ].filter((contract): contract is ProductionSemanticTargetContract => !!contract);

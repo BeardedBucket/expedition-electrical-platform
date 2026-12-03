@@ -26,9 +26,29 @@
       "types": "./dist/canonical-verification.d.ts",
       "import": "./dist/canonical-verification.js"
     },
+    "./owner-verification-authority": {
+      "types": "./dist/owner-verification-authority.d.ts",
+      "import": "./dist/owner-verification-authority.js"
+    },
+    "./authenticated-catalog-deployment": {
+      "types": "./dist/authenticated-catalog-deployment.d.ts",
+      "import": "./dist/authenticated-catalog-deployment.js"
+    },
     "./engineering-passport": {
       "types": "./dist/engineering-passport.d.ts",
       "import": "./dist/engineering-passport.js"
+    },
+    "./circuit-sizing": {
+      "types": "./dist/circuit-sizing.d.ts",
+      "import": "./dist/circuit-sizing.js"
+    },
+    "./standards-policy": {
+      "types": "./dist/standards-policy.d.ts",
+      "import": "./dist/standards-policy.js"
+    },
+    "./discrete-protection-selection": {
+      "types": "./dist/discrete-protection-selection.d.ts",
+      "import": "./dist/discrete-protection-selection.js"
     },
     ".": {
       "types": "./dist/index.d.ts",

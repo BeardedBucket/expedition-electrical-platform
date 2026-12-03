@@ -27,6 +27,7 @@ export const groupArchitectureDemands = (loads: ArchitectureRequirements['loads'
         : load.domain.kind === 'dc' && load.domain.frequency_hz === undefined);
     const key = serializePassportValue({
       domain: load.domain,
+      ...(load.dc_supply ? { dc_supply: load.dc_supply } : {}),
       ...(complete && load.requires_isolation !== true ? {} : { boundary: load.id }),
     });
     let group = groups.get(key);
@@ -34,6 +35,7 @@ export const groupArchitectureDemands = (loads: ArchitectureRequirements['loads'
       group = {
         id: passportDigest(JSON.parse(key)).slice('sha256:'.length),
         domain: load.domain,
+        ...(load.dc_supply ? { dc_supply: load.dc_supply } : {}),
         members: [],
       };
       groups.set(key, group);

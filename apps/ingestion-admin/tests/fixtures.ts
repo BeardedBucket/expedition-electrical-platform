@@ -5,8 +5,41 @@ import {
   type ProductIntake,
   type SourceCaptureAdapter,
 } from '@expedition/ingestion';
-import { IngestionJobService, FileIngestionJobStore } from '@expedition/ingestion-runtime';
+import {
+  createMaintenanceAuthority,
+  IngestionJobService,
+  FileIngestionJobStore,
+  type MaintenanceGrant,
+} from '@expedition/ingestion-runtime';
 import { operatorPolicy } from '../server/runtime.js';
+
+export function maintenanceFixture(resolvePrincipal = (): string | undefined => 'test-human') {
+  const roles: MaintenanceGrant['role'][] = [
+    'source_reviewer',
+    'product_reviewer',
+    'corpus_maintainer',
+    'engineering_verifier',
+    'ingestion_worker',
+  ];
+  return {
+    authority: createMaintenanceAuthority({
+      corpusId: 'synthetic-operator-api',
+      principals: [
+        { id: 'test-human', kind: 'human', auditLabel: 'Authenticated test owner' },
+        { id: 'test-worker', kind: 'automation', auditLabel: 'Synthetic ingestion worker' },
+      ],
+      // A worker cannot acquire human powers even if a deployment misassigns a role.
+      grants: roles.flatMap((role) =>
+        ['test-human', 'test-worker'].map((principalId) => ({
+          principalId,
+          role,
+          resource: { kind: 'job' as const },
+        })),
+      ),
+    }),
+    resolvePrincipal,
+  };
+}
 
 export const input = {
   manufacturer: 'Example Manufacturer',
@@ -83,7 +116,9 @@ export function fixtureAdapter(
         (withCandidate === 'mixed' ? '<td>24 V</td>' : '') +
         '</tr></tbody></table></body></html>';
       const semanticColumn =
-        withCandidate === 'semantic' ? '<th>Mystery electrical rating</th>' : '';
+        // Source meaning is explicit even though the vendor prefix is outside
+        // automatic grammar. New review must not infer output/duty from amps.
+        withCandidate === 'semantic' ? '<th>Vendor continuous output current</th>' : '';
       const semanticValue = withCandidate === 'semantic' ? '<td>150 A</td>' : '';
       const html =
         request.uri.includes('/docs/') && withCandidate === 'provenance'

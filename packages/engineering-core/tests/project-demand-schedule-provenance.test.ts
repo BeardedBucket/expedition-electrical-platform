@@ -329,7 +329,7 @@ describe('generic project demand schedule provenance', () => {
   });
   it('current reconstruction does not silently replay older trace revisions', () => {
     const { passport } = fixture();
-    const forged = { ...passport, evaluator_revision: 'installed-system-proof/1.2.0' };
+    const forged = { ...passport, evaluator_revision: 'installed-system-proof/1.3.0' };
     expect(() => parseEngineeringPassport(serializePassportValue(rehashPassport(forged)))).toThrow(
       /revision/,
     );
@@ -337,8 +337,8 @@ describe('generic project demand schedule provenance', () => {
       ok: false,
       code: 'evaluator_changed',
     });
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.3.0');
-    expect(passport.rule_data.version).toBe('1.3.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.5.0');
+    expect(passport.rule_data.version).toBe('1.5.0');
   });
   it.each([
     { origin: 'requirement' },

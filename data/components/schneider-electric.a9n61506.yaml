@@ -1,0 +1,916 @@
+category: protection
+conductive_relationships:
+  - id: pole.1
+    participants:
+      - id: pole.1.side_a.dc
+        kind: port
+      - id: pole.1.side_b.dc
+        kind: port
+connection_points:
+  - connection_kind: field_conductor_terminal
+    id: pole.1.side_a
+    port_id: pole.1.side_a.dc
+  - connection_kind: field_conductor_terminal
+    id: pole.1.side_b
+    port_id: pole.1.side_b.dc
+engineering_profile:
+  component_id: schneider-electric.a9n61506
+  evidence:
+    - conditions:
+        - "voltage: 110 V"
+        - 'standard: "IEC/EN 60947-2" text'
+        - Do not project across voltage, DC loop time constant or switching
+          polarity
+      id: schneider-electric.a9n61506.breaking_capacity.5
+      locator: Specifications, Icu rating row
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:22:17.324944Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+      source_url: https://eshop.se.com/in/a9n61506.html
+      statement: "Authored source value reconstruction: breaking_capacity 20000 A"
+    - conditions:
+        - "voltage: 220 V"
+        - 'standard: "IEC/EN 60947-2" text'
+        - Do not project across voltage, DC loop time constant or switching
+          polarity
+      id: schneider-electric.a9n61506.breaking_capacity.6
+      locator: Specifications, Icu rating row
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:22:17.324944Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+      source_url: https://eshop.se.com/in/a9n61506.html
+      statement: "Authored source value reconstruction: breaking_capacity 10000 A"
+    - conditions:
+        - "voltage: 250 V"
+        - 'standard: "IEC/EN 60947-2" text'
+        - Do not project across voltage, DC loop time constant or switching
+          polarity
+      id: schneider-electric.a9n61506.breaking_capacity.7
+      locator: Specifications, Icu rating row
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:22:17.324944Z
+      rights: metadata_and_limited_facts_only
+      source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+      source_url: https://eshop.se.com/in/a9n61506.html
+      statement: "Authored source value reconstruction: breaking_capacity 6000 A"
+    - conditions: []
+      id: schneider-electric.a9n61506.engineering-protection-role.v1
+      locator: SKU and IEC declaration p1
+      manufacturer_revision: null
+      model: A9N61506
+      origin: engineering_interpretation
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:20:51.309439Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+      source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+      statement: Engineering-role interpretation supported by the cited publication.
+    - conditions: []
+      id: schneider-electric.a9n61506.nominal_current.1
+      locator: SKU and IEC declaration p1
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:20:51.309439Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+      source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+      statement: "Authored source value reconstruction: nominal_current 6 A"
+    - conditions: []
+      id: schneider-electric.a9n61506.protected_poles.3
+      locator: declaration p1 exact SKU
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:20:51.309439Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+      source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+      statement: "Authored source value reconstruction: protected_poles 1 count"
+    - conditions: []
+      id: schneider-electric.a9n61506.trip_characteristic.4
+      locator: declaration p1 exact SKU
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:20:51.309439Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+      source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+      statement: 'Authored source value reconstruction: trip_characteristic "C" text'
+    - conditions: []
+      id: schneider-electric.a9n61506.voltage_rating.2
+      locator: declaration p1 exact SKU
+      manufacturer_revision: null
+      model: A9N61506
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:20:51.309439Z
+      rights: metadata_and_limited_facts_only
+      source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+      source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+      statement: "Authored source value reconstruction: voltage_rating 250 V"
+  manufacturer_revision: null
+  model: A9N61506
+  property_bindings:
+    - fact_id: schneider-electric.a9n61506.nominal_current.1
+      property_id: protection.nominal_current
+    - fact_id: schneider-electric.a9n61506.voltage_rating.2
+      property_id: protection.voltage_rating
+    - fact_id: schneider-electric.a9n61506.protected_poles.3
+      property_id: protection.protected_poles
+    - fact_id: schneider-electric.a9n61506.trip_characteristic.4
+      property_id: protection.trip_characteristic
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 110
+          - key: standard
+            unit: text
+            value: IEC/EN 60947-2
+        context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.breaking_capacity.5
+        locator: Specifications, Icu rating row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 20000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "20000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions:
+          - Do not project across voltage, DC loop time constant or switching
+            polarity
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 220
+          - key: standard
+            unit: text
+            value: IEC/EN 60947-2
+        context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.breaking_capacity.6
+        locator: Specifications, Icu rating row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 10000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "10000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions:
+          - Do not project across voltage, DC loop time constant or switching
+            polarity
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 250
+          - key: standard
+            unit: text
+            value: IEC/EN 60947-2
+        context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.breaking_capacity.7
+        locator: Specifications, Icu rating row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 6000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "6000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions:
+          - Do not project across voltage, DC loop time constant or switching
+            polarity
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: schneider-electric.a9n61506.engineering-protection-role.v1
+        locator: SKU and IEC declaration p1
+        mode: protection
+        normalization: identity
+        normalized:
+          unit: text
+          value: breaker
+        original:
+          presentation: authored_summary
+          unit: text
+          value: breaker
+        quantity: supported_function
+        source_id: source.1
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.nominal_current.1
+        locator: SKU and IEC declaration p1
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 6
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "6"
+        quantity: nominal_current
+        source_id: source.1
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.protected_poles.3
+        locator: declaration p1 exact SKU
+        mode: all
+        normalization: identity
+        normalized:
+          unit: count
+          value: 1
+        original:
+          presentation: source_value_reconstruction
+          unit: count
+          value: "1"
+        quantity: protected_poles
+        source_id: source.1
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.trip_characteristic.4
+        locator: declaration p1 exact SKU
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: C
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"C"'
+        quantity: trip_characteristic
+        source_id: source.1
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: schneider-electric.a9n61506.voltage_rating.2
+        locator: declaration p1 exact SKU
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 250
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "250"
+        quantity: voltage_rating
+        source_id: source.1
+        unresolved_conditions: []
+    holds:
+      - Cold/hot installed continuous application and exact thermal conditions
+      - Available minimum and maximum fault current, applicable DC time constant
+        or AC test PF, qualified interruption, overload and total clearing
+      - Inrush non-operation at actual installed converter and cable conditions
+      - Require exact source-port polarity and wiring diagram, rated time
+        constant and applicable 24 V interruption, clearing and terminal
+        evidence.
+    intended_use: Source-only review for proposed DC overcurrent breaker. Fitted
+      engineering qualification and canonical admission require separate
+      authority.
+    product:
+      hardware_revision: null
+      id: schneider-electric.a9n61506
+      manufacturer: Schneider Electric
+      manufacturer_part_number: A9N61506
+      model: A9N61506
+      role_proposal:
+        category: protection
+        product_role: breaker
+        protection:
+          base_proposal_digest: sha256:df52216892d84515bd3dff14655ee365f512303f744203ed3b7e69bdd6e3947b
+          domains:
+            - dc
+          evidence_fact_ids:
+            - schneider-electric.a9n61506.nominal_current.1
+            - schneider-electric.a9n61506.voltage_rating.2
+            - schneider-electric.a9n61506.protected_poles.3
+            - schneider-electric.a9n61506.trip_characteristic.4
+            - schneider-electric.a9n61506.breaking_capacity.5
+            - schneider-electric.a9n61506.breaking_capacity.6
+            - schneider-electric.a9n61506.breaking_capacity.7
+          poles: 1
+          property_fact_ids:
+            - schneider-electric.a9n61506.nominal_current.1
+            - schneider-electric.a9n61506.voltage_rating.2
+            - schneider-electric.a9n61506.protected_poles.3
+            - schneider-electric.a9n61506.trip_characteristic.4
+          source_review_snapshot: sha256:e172451793a7dd0a33fdd2204b724d6a30c8ca085ff5f3839f69188947887b35
+          use: primary
+          version: authored-protection.v1
+        source_fact_ids:
+          - schneider-electric.a9n61506.engineering-protection-role.v1
+    sources:
+      - content_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+        document_revision: null
+        id: source.0
+        identity_locator: page SKU and Specifications
+        model: A9N61506
+        publisher: Schneider Electric
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-19T07:22:17.324944Z
+        rights: metadata_and_limited_facts_only
+        url: https://eshop.se.com/in/a9n61506.html
+      - content_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+        document_revision: Declaration date 2013-02-20 (PDF p2), AS60947-2; document
+          context only, hardware revision unknown.
+        id: source.1
+        identity_locator: p1 exact SKU entry
+        model: A9N61506
+        publisher: Schneider Electric
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-19T07:20:51.309439Z
+        rights: metadata_and_limited_facts_only
+        url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: schneider-electric.a9n61506
+    content_digest: sha256:797953658446de4ece59122a7c8cca72b7b9d08274b67c4d929003a745050c84
+    content_snapshot:
+      category: protection
+      conductive_relationships:
+        - id: pole.1
+          participants:
+            - id: pole.1.side_a.dc
+              kind: port
+            - id: pole.1.side_b.dc
+              kind: port
+      connection_points:
+        - connection_kind: field_conductor_terminal
+          id: pole.1.side_a
+          port_id: pole.1.side_a.dc
+        - connection_kind: field_conductor_terminal
+          id: pole.1.side_b
+          port_id: pole.1.side_b.dc
+      engineering_profile:
+        component_id: schneider-electric.a9n61506
+        evidence:
+          - conditions:
+              - "voltage: 110 V"
+              - 'standard: "IEC/EN 60947-2" text'
+              - Do not project across voltage, DC loop time constant or
+                switching polarity
+            id: schneider-electric.a9n61506.breaking_capacity.5
+            locator: Specifications, Icu rating row
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:22:17.324944Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+            source_url: https://eshop.se.com/in/a9n61506.html
+            statement: "Authored source value reconstruction: breaking_capacity 20000 A"
+          - conditions:
+              - "voltage: 220 V"
+              - 'standard: "IEC/EN 60947-2" text'
+              - Do not project across voltage, DC loop time constant or
+                switching polarity
+            id: schneider-electric.a9n61506.breaking_capacity.6
+            locator: Specifications, Icu rating row
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:22:17.324944Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+            source_url: https://eshop.se.com/in/a9n61506.html
+            statement: "Authored source value reconstruction: breaking_capacity 10000 A"
+          - conditions:
+              - "voltage: 250 V"
+              - 'standard: "IEC/EN 60947-2" text'
+              - Do not project across voltage, DC loop time constant or
+                switching polarity
+            id: schneider-electric.a9n61506.breaking_capacity.7
+            locator: Specifications, Icu rating row
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:22:17.324944Z
+            rights: metadata_and_limited_facts_only
+            source_digest: ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+            source_url: https://eshop.se.com/in/a9n61506.html
+            statement: "Authored source value reconstruction: breaking_capacity 6000 A"
+          - conditions: []
+            id: schneider-electric.a9n61506.engineering-protection-role.v1
+            locator: SKU and IEC declaration p1
+            manufacturer_revision: null
+            model: A9N61506
+            origin: engineering_interpretation
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:20:51.309439Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+            source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+            statement: Engineering-role interpretation supported by the cited publication.
+          - conditions: []
+            id: schneider-electric.a9n61506.nominal_current.1
+            locator: SKU and IEC declaration p1
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:20:51.309439Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+            source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+            statement: "Authored source value reconstruction: nominal_current 6 A"
+          - conditions: []
+            id: schneider-electric.a9n61506.protected_poles.3
+            locator: declaration p1 exact SKU
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:20:51.309439Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+            source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+            statement: "Authored source value reconstruction: protected_poles 1 count"
+          - conditions: []
+            id: schneider-electric.a9n61506.trip_characteristic.4
+            locator: declaration p1 exact SKU
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:20:51.309439Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+            source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+            statement: 'Authored source value reconstruction: trip_characteristic "C" text'
+          - conditions: []
+            id: schneider-electric.a9n61506.voltage_rating.2
+            locator: declaration p1 exact SKU
+            manufacturer_revision: null
+            model: A9N61506
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:20:51.309439Z
+            rights: metadata_and_limited_facts_only
+            source_digest: a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+            source_url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+            statement: "Authored source value reconstruction: voltage_rating 250 V"
+        manufacturer_revision: null
+        model: A9N61506
+        property_bindings:
+          - fact_id: schneider-electric.a9n61506.nominal_current.1
+            property_id: protection.nominal_current
+          - fact_id: schneider-electric.a9n61506.voltage_rating.2
+            property_id: protection.voltage_rating
+          - fact_id: schneider-electric.a9n61506.protected_poles.3
+            property_id: protection.protected_poles
+          - fact_id: schneider-electric.a9n61506.trip_characteristic.4
+            property_id: protection.trip_characteristic
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 110
+                - key: standard
+                  unit: text
+                  value: IEC/EN 60947-2
+              context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.breaking_capacity.5
+              locator: Specifications, Icu rating row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 20000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "20000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions:
+                - Do not project across voltage, DC loop time constant or
+                  switching polarity
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 220
+                - key: standard
+                  unit: text
+                  value: IEC/EN 60947-2
+              context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.breaking_capacity.6
+              locator: Specifications, Icu rating row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 10000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "10000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions:
+                - Do not project across voltage, DC loop time constant or
+                  switching polarity
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 250
+                - key: standard
+                  unit: text
+                  value: IEC/EN 60947-2
+              context_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.breaking_capacity.7
+              locator: Specifications, Icu rating row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 6000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "6000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions:
+                - Do not project across voltage, DC loop time constant or
+                  switching polarity
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: schneider-electric.a9n61506.engineering-protection-role.v1
+              locator: SKU and IEC declaration p1
+              mode: protection
+              normalization: identity
+              normalized:
+                unit: text
+                value: breaker
+              original:
+                presentation: authored_summary
+                unit: text
+                value: breaker
+              quantity: supported_function
+              source_id: source.1
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.nominal_current.1
+              locator: SKU and IEC declaration p1
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 6
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "6"
+              quantity: nominal_current
+              source_id: source.1
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.protected_poles.3
+              locator: declaration p1 exact SKU
+              mode: all
+              normalization: identity
+              normalized:
+                unit: count
+                value: 1
+              original:
+                presentation: source_value_reconstruction
+                unit: count
+                value: "1"
+              quantity: protected_poles
+              source_id: source.1
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.trip_characteristic.4
+              locator: declaration p1 exact SKU
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: C
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"C"'
+              quantity: trip_characteristic
+              source_id: source.1
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: schneider-electric.a9n61506.voltage_rating.2
+              locator: declaration p1 exact SKU
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 250
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "250"
+              quantity: voltage_rating
+              source_id: source.1
+              unresolved_conditions: []
+          holds:
+            - Cold/hot installed continuous application and exact thermal
+              conditions
+            - Available minimum and maximum fault current, applicable DC time
+              constant or AC test PF, qualified interruption, overload and total
+              clearing
+            - Inrush non-operation at actual installed converter and cable
+              conditions
+            - Require exact source-port polarity and wiring diagram, rated time
+              constant and applicable 24 V interruption, clearing and terminal
+              evidence.
+          intended_use: Source-only review for proposed DC overcurrent breaker. Fitted
+            engineering qualification and canonical admission require separate
+            authority.
+          product:
+            hardware_revision: null
+            id: schneider-electric.a9n61506
+            manufacturer: Schneider Electric
+            manufacturer_part_number: A9N61506
+            model: A9N61506
+            role_proposal:
+              category: protection
+              product_role: breaker
+              protection:
+                base_proposal_digest: sha256:df52216892d84515bd3dff14655ee365f512303f744203ed3b7e69bdd6e3947b
+                domains:
+                  - dc
+                evidence_fact_ids:
+                  - schneider-electric.a9n61506.nominal_current.1
+                  - schneider-electric.a9n61506.voltage_rating.2
+                  - schneider-electric.a9n61506.protected_poles.3
+                  - schneider-electric.a9n61506.trip_characteristic.4
+                  - schneider-electric.a9n61506.breaking_capacity.5
+                  - schneider-electric.a9n61506.breaking_capacity.6
+                  - schneider-electric.a9n61506.breaking_capacity.7
+                poles: 1
+                property_fact_ids:
+                  - schneider-electric.a9n61506.nominal_current.1
+                  - schneider-electric.a9n61506.voltage_rating.2
+                  - schneider-electric.a9n61506.protected_poles.3
+                  - schneider-electric.a9n61506.trip_characteristic.4
+                source_review_snapshot: sha256:e172451793a7dd0a33fdd2204b724d6a30c8ca085ff5f3839f69188947887b35
+                use: primary
+                version: authored-protection.v1
+              source_fact_ids:
+                - schneider-electric.a9n61506.engineering-protection-role.v1
+          sources:
+            - content_digest: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+              document_revision: null
+              id: source.0
+              identity_locator: page SKU and Specifications
+              model: A9N61506
+              publisher: Schneider Electric
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-19T07:22:17.324944Z
+              rights: metadata_and_limited_facts_only
+              url: https://eshop.se.com/in/a9n61506.html
+            - content_digest: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+              document_revision: Declaration date 2013-02-20 (PDF p2), AS60947-2; document
+                context only, hardware revision unknown.
+              id: source.1
+              identity_locator: p1 exact SKU entry
+              model: A9N61506
+              publisher: Schneider Electric
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-19T07:20:51.309439Z
+              rights: metadata_and_limited_facts_only
+              url: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+          version: source-grounded-draft.v2
+      id: schneider-electric.a9n61506
+      manufacturer: Schneider Electric
+      model: A9N61506
+      part_number: A9N61506
+      ports:
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_a.dc
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_b.dc
+      product_family: null
+      product_role: breaker
+      protection:
+        instances:
+          - application: external_circuit
+            function: overcurrent
+            id: pole.1.overcurrent
+            target:
+              id: pole.1
+              kind: conductive_relationship
+      source_refs:
+        - candidate_id: production-candidate.authored.0764828dc2973a1c82477334
+          content_hash: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+          fact_ids:
+            - schneider-electric.a9n61506.breaking_capacity.5
+            - schneider-electric.a9n61506.breaking_capacity.6
+            - schneider-electric.a9n61506.breaking_capacity.7
+            - schneider-electric.a9n61506.engineering-protection-role.v1
+            - schneider-electric.a9n61506.nominal_current.1
+            - schneider-electric.a9n61506.protected_poles.3
+            - schneider-electric.a9n61506.trip_characteristic.4
+            - schneider-electric.a9n61506.voltage_rating.2
+          id: source.0
+          publisher: Schneider Electric
+          retrieved_at: 2026-11-19T07:22:17.324944Z
+          review_id: approval.authored.62c296bbaf2964241b55e063
+          type: other
+          uri: https://eshop.se.com/in/a9n61506.html
+        - candidate_id: production-candidate.authored.0764828dc2973a1c82477334
+          content_hash: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+          fact_ids:
+            - schneider-electric.a9n61506.breaking_capacity.5
+            - schneider-electric.a9n61506.breaking_capacity.6
+            - schneider-electric.a9n61506.breaking_capacity.7
+            - schneider-electric.a9n61506.engineering-protection-role.v1
+            - schneider-electric.a9n61506.nominal_current.1
+            - schneider-electric.a9n61506.protected_poles.3
+            - schneider-electric.a9n61506.trip_characteristic.4
+            - schneider-electric.a9n61506.voltage_rating.2
+          id: source.1
+          publisher: Schneider Electric
+          retrieved_at: 2026-11-19T07:20:51.309439Z
+          review_id: approval.authored.62c296bbaf2964241b55e063
+          type: other
+          uri: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+    id: engineering-verification.dfeda96378b39c9c0ce8d067b2b57a7669057b734683e0b161c3f1f97a3f15b5
+    lineage_digest: sha256:277801ad34fe671d20214765d90377972effdf6760cf443765c8be775efe5d2c
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:4766585275dc1f9d611a71aebb3ddeef0935d0423070748f0dcb7a5cca47185f
+      job_id: 643da7fe-8d98-46dc-a122-aaa4729438e8
+      promotion_digest: sha256:a797717bc730eafe9004aefd122b45652acbfe5100ccf053555808c2c1f797f4
+      write_digest: sha256:d01e4a226f1759e11c6e3b4966b158c8d053cf4f366ab7a306c2a8d11fe91a00
+    recorded_at: 2026-11-27T07:57:21.832Z
+    revision: 1
+id: schneider-electric.a9n61506
+manufacturer: Schneider Electric
+model: A9N61506
+part_number: A9N61506
+ports:
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_a.dc
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_b.dc
+product_family: null
+product_role: breaker
+protection:
+  instances:
+    - application: external_circuit
+      function: overcurrent
+      id: pole.1.overcurrent
+      target:
+        id: pole.1
+        kind: conductive_relationship
+source_refs:
+  - candidate_id: production-candidate.authored.0764828dc2973a1c82477334
+    content_hash: sha256:ff5467878456323b4f50712df3c09ed47228cb854528fcff91a92d8ffc34b73a
+    fact_ids:
+      - schneider-electric.a9n61506.breaking_capacity.5
+      - schneider-electric.a9n61506.breaking_capacity.6
+      - schneider-electric.a9n61506.breaking_capacity.7
+      - schneider-electric.a9n61506.engineering-protection-role.v1
+      - schneider-electric.a9n61506.nominal_current.1
+      - schneider-electric.a9n61506.protected_poles.3
+      - schneider-electric.a9n61506.trip_characteristic.4
+      - schneider-electric.a9n61506.voltage_rating.2
+    id: source.0
+    publisher: Schneider Electric
+    retrieved_at: 2026-11-19T07:22:17.324944Z
+    review_id: approval.authored.62c296bbaf2964241b55e063
+    type: other
+    uri: https://eshop.se.com/in/a9n61506.html
+  - candidate_id: production-candidate.authored.0764828dc2973a1c82477334
+    content_hash: sha256:a7c254f7e644dea2da12f4f87016502010aee3bcc120ba1f713e044b6737829d
+    fact_ids:
+      - schneider-electric.a9n61506.breaking_capacity.5
+      - schneider-electric.a9n61506.breaking_capacity.6
+      - schneider-electric.a9n61506.breaking_capacity.7
+      - schneider-electric.a9n61506.engineering-protection-role.v1
+      - schneider-electric.a9n61506.nominal_current.1
+      - schneider-electric.a9n61506.protected_poles.3
+      - schneider-electric.a9n61506.trip_characteristic.4
+      - schneider-electric.a9n61506.voltage_rating.2
+    id: source.1
+    publisher: Schneider Electric
+    retrieved_at: 2026-11-19T07:20:51.309439Z
+    review_id: approval.authored.62c296bbaf2964241b55e063
+    type: other
+    uri: https://download.se.com/files?p_Doc_Ref=DecofConformActi9C60HDCMCB
+verification_status: verified

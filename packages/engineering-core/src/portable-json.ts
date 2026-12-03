@@ -78,3 +78,16 @@ export const serializePassportValue = (value: unknown): string => {
 
 export const passportDigest = (value: unknown): string =>
   `sha256:${createHash('sha256').update(serializePassportValue(value), 'utf8').digest('hex')}`;
+
+/** Freeze a validated copy without depending on either engineering authority. */
+export function immutablePortableSnapshot<T>(value: T): T {
+  const freeze = (entry: unknown): void => {
+    if (entry && typeof entry === 'object') {
+      Object.values(entry).forEach(freeze);
+      Object.freeze(entry);
+    }
+  };
+  const copy = JSON.parse(serializePassportValue(value)) as T;
+  freeze(copy);
+  return copy;
+}

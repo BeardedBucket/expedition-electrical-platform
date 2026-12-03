@@ -1,3 +1,9 @@
+import {
+  assertEvaluationContext,
+  immutableEngineeringSnapshot,
+  type EngineeringEvaluationContext,
+} from './evaluation-authority.js';
+import { scopedFunctionalAuthorityStatus } from './functional-engineering-evaluation.js';
 /** Node-only parts picker. Selection never owns architecture, preferences or installed instances. */
 export * from './product-selection-contracts.js';
 export { bindProductSelection, type SelectedRoleBinding } from './product-selection-handoff.js';
@@ -16,6 +22,7 @@ import type {
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
 import { assertSelectionSchema } from './product-selection-validation.js';
+import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 
 export const PRODUCT_SELECTOR_REVISION = 'product-selection/1.0.0';
 const freeze = (v: unknown): void => {
@@ -82,18 +89,41 @@ const minimumAssembly = (
 export const evaluateProductSelection = (
   input: ProductSelectionInput,
   policy: ProductSelectionPolicy = productSelectionPolicy,
+  evaluationContext?: EngineeringEvaluationContext,
 ): ProductSelectionResult => {
+  assertEvaluationContext(evaluationContext, input.corpus, input.evaluation_provenance);
   assertSelectionSchema(input, 'input');
   assertSelectionSchema(policy, 'policy');
   // Canonical encoding rejects hidden/accessor/nonportable input before cloning.
   // Complete Phase 4 reconstruction prevents a detached forged predicate becoming authority.
   const generation = parseArchitectureGeneration(serializePassportValue(input.generation));
   const cloned = JSON.parse(serializePassportValue(input)) as ProductSelectionInput;
-  const snapshot = { ...cloned, corpus: [...cloned.corpus].sort(compareId) };
+  const snapshot = {
+    ...cloned,
+    ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
+    corpus: cloned.corpus.map(immutableEngineeringSnapshot).sort(compareId),
+  };
+  if (snapshot.generation.input.requirements.operating_point && snapshot.functional_engineering)
+    snapshot.functional_engineering.context.operating_point = 'electrical-operating-point.v1';
   const policySnapshot = JSON.parse(serializePassportValue(policy)) as ProductSelectionPolicy;
   const architecture = generation.candidates.find((c) => c.id === snapshot.candidate_id);
   if (!architecture) throw new TypeError('Selection references a missing Phase 4 candidate.');
   const corpus = [...snapshot.corpus].sort(compareId);
+  const functional = snapshot.functional_engineering
+    ? evaluateFunctionalEngineering(
+        snapshot.functional_engineering.context,
+        snapshot.functional_engineering.instances,
+        corpus,
+        evaluationContext,
+      )
+    : undefined;
+  for (const instance of snapshot.functional_engineering?.instances ?? []) {
+    if (
+      !corpus.some((c) => c.id === instance.component_id) ||
+      (instance.role_id && !architecture.required_roles.some((r) => r.id === instance.role_id))
+    )
+      throw Error('Functional inventory must reference exact corpus and Phase4 role identities');
+  }
   if (corpus.length > policy.bounds.max_products)
     throw new TypeError('Product corpus exceeds policy bound; nothing was truncated.');
   unique(
@@ -210,9 +240,57 @@ export const evaluateProductSelection = (
     if (totalBindings + witnesses.length > policy.bounds.max_total_bindings)
       throw new TypeError('Total selection work exceeds policy bound; nothing was truncated.');
     totalBindings += witnesses.length;
-    const bindings = witnesses.map((w) =>
-      evaluateProductWitness(architecture, role, record, w, assembly),
-    );
+    const attached = snapshot.functional_engineering;
+    const relevantInstances =
+      attached?.instances
+        .filter((i) => i.role_id === role.id && i.component_id === record.id)
+        .map((i) => i.id) ?? [];
+    const uses =
+      attached?.context.uses.filter((u) => relevantInstances.includes(u.instance_id)) ?? [];
+    const subjects = new Set(uses.map((u) => u.id));
+    for (const a of attached?.context.arrays ?? [])
+      if (subjects.has(a.controller_use_id)) subjects.add(a.id);
+    for (const c of attached?.context.connections ?? [])
+      if (subjects.has(c.from_use_id) || subjects.has(c.to_use_id)) subjects.add(c.id);
+    const diagnostic =
+      functional && subjects.size
+        ? {
+            ...functional,
+            checks: functional.checks.filter((c) => subjects.has(c.subject)),
+            calculations: functional.calculations.filter((c) =>
+              [...subjects].some((id) => c.id.startsWith(id + '.')),
+            ),
+          }
+        : undefined;
+    if (diagnostic)
+      diagnostic.diagnostic_status = diagnostic.checks.some((c) => c.truth === 'NO')
+        ? 'BLOCKED'
+        : 'UNRESOLVED';
+    const bindings = witnesses.map((w) => {
+      const binding = evaluateProductWitness(
+        architecture,
+        role,
+        record,
+        w,
+        assembly,
+        evaluationContext,
+        snapshot.functional_engineering,
+        corpus,
+      );
+      return diagnostic
+        ? {
+            ...binding,
+            ...(scopedFunctionalAuthorityStatus(diagnostic, evaluationContext) === 'BLOCKED'
+              ? { status: 'BLOCKED' as const }
+              : diagnostic.version === 'functional-engineering.v2' &&
+                  scopedFunctionalAuthorityStatus(diagnostic, evaluationContext) === 'UNRESOLVED' &&
+                  binding.status === 'ELIGIBLE'
+                ? { status: 'UNRESOLVED' as const }
+                : {}),
+            functional_diagnostic: diagnostic,
+          }
+        : binding;
+    });
     // Existential binding: one complete witness proves eligibility. Separate gate
     // truths from different witnesses are never unioned. Every witness remains retained.
     const status = bindings.some((b) => b.status === 'ELIGIBLE')
@@ -231,6 +309,10 @@ export const evaluateProductSelection = (
             ...b.gates.map((g) => g.reason),
             ...b.assembly_gates.map((g) => g.reason),
           ]),
+          ...(diagnostic &&
+          scopedFunctionalAuthorityStatus(diagnostic, evaluationContext) === 'BLOCKED'
+            ? ['functional_diagnostic_blocked' as const]
+            : []),
           ...(role.output_capacity.some(
             (c) => c.scope === 'required_output_sizing' && c.status === 'unresolved',
           )
@@ -315,6 +397,7 @@ export const evaluateProductSelection = (
     };
   });
   const body = {
+    ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '1.0.0' as const,
     selector_revision: PRODUCT_SELECTOR_REVISION,
     input: snapshot,
@@ -325,26 +408,35 @@ export const evaluateProductSelection = (
     policy_digest: passportDigest(policySnapshot),
     roles,
     warnings: policy.status === 'approved' ? [] : ['selection_policy_requires_human_review'],
+    ...(functional ? { functional_engineering: functional } : {}),
   };
   return { ...body, result_digest: passportDigest(body) };
 };
 
-const reconstruct = (value: unknown): ProductSelectionResult => {
+const reconstruct = (
+  value: unknown,
+  evaluationContext?: EngineeringEvaluationContext,
+): ProductSelectionResult => {
   assertSelectionSchema(value, 'result');
   const result = value as ProductSelectionResult;
+  assertEvaluationContext(evaluationContext, result.input.corpus, result.evaluation_provenance);
   if (result.selector_revision !== PRODUCT_SELECTOR_REVISION)
     throw new TypeError('Unsupported selector revision.');
   const { result_digest: digest, ...body } = result;
   if (passportDigest(body) !== digest) throw new TypeError('Selection integrity mismatch.');
-  const reproduced = evaluateProductSelection(result.input, result.policy);
+  const reproduced = evaluateProductSelection(result.input, result.policy, evaluationContext);
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Selection does not reproduce from exact authoritative inputs.');
   return reproduced;
 };
-export const serializeProductSelection = (result: ProductSelectionResult): string =>
-  serializePassportValue(reconstruct(result));
-export const parseProductSelection = (serialized: string): ProductSelectionResult =>
-  reconstruct(JSON.parse(serialized) as unknown);
+export const serializeProductSelection = (
+  result: ProductSelectionResult,
+  evaluationContext?: EngineeringEvaluationContext,
+): string => serializePassportValue(reconstruct(result, evaluationContext));
+export const parseProductSelection = (
+  serialized: string,
+  evaluationContext?: EngineeringEvaluationContext,
+): ProductSelectionResult => reconstruct(JSON.parse(serialized) as unknown, evaluationContext);
 export const replayProductSelection = (
   result: ProductSelectionResult,
   input: ProductSelectionInput,

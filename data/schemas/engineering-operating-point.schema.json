@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:engineering-operating-point",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "coincident_load_ids", "external_supplies"],
+  "properties": {
+    "version": {
+      "const": "engineering-operating-point.v1"
+    },
+    "coincident_load_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "external_supplies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["domain_id", "voltage_v", "current_limit_a", "power_limit_w", "assumption_id"],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "voltage_v": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "current_limit_a": {
+            "type": "number",
+            "minimum": 0
+          },
+          "power_limit_w": {
+            "type": "number",
+            "minimum": 0
+          },
+          "assumption_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "ac_supply": {
+      "enum": ["inversion", "shore_transfer"]
+    }
+  }
+}

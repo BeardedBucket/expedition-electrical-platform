@@ -1,0 +1,3956 @@
+import { functionalUsesForPath } from './functional-path-use.js';
+import {
+  conditionalModeErrors,
+  evaluateConditionalMode,
+  type ConditionalOperatingMode,
+  type InstalledModeState,
+} from './conditional-operating-modes.js';
+import { evaluateDcReturn, type DcReturnNetwork } from './dc-return-network.js';
+import {
+  evaluateOperatingHeadroom,
+  type OperatingHeadroomPreference,
+  type OperatingHeadroomResult,
+} from './operating-headroom.js';
+import {
+  thermalCurveErrors,
+  evaluateThermalRatingCurve,
+  type ThermalRatingCurve,
+} from './thermal-rating-curve.js';
+import {
+  evaluateCircuitRatingWitness,
+  type CircuitRatingWitness,
+} from './circuit-rating-witness.js';
+import type {
+  ComponentLibraryRecord,
+  ComponentLogicalPort,
+  CapabilityType,
+} from './component-library.js';
+import type { EngineeringProfile } from './engineering-profile.js';
+import {
+  evaluateFunctionalEngineering as evaluateV1,
+  functionalModelErrors as modelErrorsV1,
+} from './engineering-functions-v1.js';
+import {
+  parseSourceGroundedDraft,
+  type SourceGroundedDraft,
+  type SourceGroundedFact,
+} from './source-grounded-draft.js';
+import {
+  proposedEngineeringPropertyBindings,
+  qualifyEngineeringProperty,
+  sourcePropertyContract,
+} from './qualified-engineering-properties.js';
+import Ajv2020 from 'ajv/dist/2020.js';
+import functionalSchema from '../../../data/schemas/functional-engineering.schema.json' with { type: 'json' };
+import functionalRuleData from '../../../data/rules/functional-engineering.json' with { type: 'json' };
+import { evaluateEngineeringEnvelope, type OperatingScenario } from './engineering-envelope.js';
+
+const Ajv = Ajv2020 as unknown as new (options: object) => {
+  compile(schema: unknown): ((v: unknown) => boolean) & { errors?: unknown };
+};
+const validContext = new Ajv({ strict: false, strictNumbers: true }).compile(functionalSchema);
+const validPeakContract = new Ajv({ strict: false, strictNumbers: true }).compile(
+  functionalSchema.$defs.model.oneOf[1]!.properties.functions.items.properties.peak_duty,
+);
+const validAltitudeContract = new Ajv({ strict: false, strictNumbers: true }).compile(
+  functionalSchema.$defs.model.oneOf[1]!.properties.functions.items.properties.altitude_thermal,
+);
+// This module owns immutable project rule metadata. Per-result copies prevent a
+// consumer from mutating policy for a later evaluation; no other module is called
+// during freezing, preserving late initialization across the profile/envelope cycle.
+const freezeFunctionalRule = (value: unknown): void => {
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach(freezeFunctionalRule);
+    Object.freeze(value);
+  }
+};
+freezeFunctionalRule(functionalRuleData);
+
+export const FUNCTIONAL_ENGINEERING_VERSION = 'functional-engineering.v2';
+export type EngineeringFunctionKind =
+  | 'pv_source'
+  | 'charge_controller'
+  | 'dc_converter'
+  | 'battery'
+  | 'inverter_charger'
+  | 'monitor'
+  | 'disconnect'
+  | 'distribution';
+export interface EngineeringFunction {
+  id: string;
+  kind: EngineeringFunctionKind;
+  source_fact_ids: string[];
+  peak_duty?: PeakDutyContract;
+  altitude_thermal?: AltitudeThermalContract;
+  thermal_curve?: ThermalRatingCurve;
+  operating_modes?: ConditionalOperatingMode[];
+  interfaces: {
+    role:
+      | 'input'
+      | 'output'
+      | 'battery'
+      | 'ac_input'
+      | 'ac_output'
+      | 'sense'
+      | 'supply'
+      | 'contact_a'
+      | 'contact_b'
+      | 'branches';
+    port_id: string;
+    domain: 'dc' | 'ac';
+    direction: 'input' | 'output' | 'bidirectional';
+    source_fact_ids: string[];
+    source_mode?: string;
+    physical_terminal_group_id?: string;
+    /** An electrical interface is not a pinout, connector mate or protection proof. */
+    physical_terminal_status: 'source_grouped' | 'unknown';
+  }[];
+}
+export type FunctionalEngineeringModel =
+  | {
+      version: 'functional-engineering.v1';
+      functions: import('./engineering-functions-v1.js').EngineeringFunction[];
+    }
+  | { version: typeof FUNCTIONAL_ENGINEERING_VERSION; functions: EngineeringFunction[] };
+export interface FunctionalEngineeringUse {
+  id: string;
+  instance_id: string;
+  function_id: string;
+  /** Exact canonical path when simultaneous modes share a physical function. */
+  power_path_id?: string;
+  mode_state?: InstalledModeState;
+  ac_acceptance_window_v?: { min: number; max: number };
+  return_paths?: {
+    source_circuit_id: string;
+    receiver_circuit_id: string;
+    common_terminal_node_id: string;
+  };
+  /** Explicit installed budget; source-qualified idle draw remains a separate premise. */
+  baseline_input_power_w?: number;
+  mode?: string;
+  charge_profile_mode?: string;
+  input_voltage_v?: number;
+  output_voltage_v?: number;
+  battery_nominal_voltage_v?: number;
+  output_power_w?: number;
+  frequency_hz?: number;
+  apparent_power_va?: number;
+  power_factor?: number;
+  /** Explicit AC input PF; never borrowed from a different output or mode. */
+  input_power_factor?: number;
+  current_a?: number;
+  duration_s?: number;
+  rating_basis?: 'continuous' | 'peak';
+  duty_history?: { duration_s: number; fraction_of_continuous: number };
+  direction?: 'forward' | 'reverse';
+  operating_state?: 'starting' | 'running' | 'off';
+  requires_isolation?: boolean;
+  primary_secondary_tied?: boolean;
+  optimizer_present?: boolean;
+  temperature_c?: number;
+  altitude_m?: number;
+  relative_humidity_percent?: number;
+  mounting_support_mass_kg?: number;
+  orientation?: string;
+  temperature_point?: 'ambient' | 'battery_cell' | 'battery_internal' | 'case' | 'module';
+  series_count?: number;
+  parallel_count?: number;
+  matched_bank?: boolean;
+  heater_active?: boolean;
+  switch_closed?: boolean;
+  automatic_switch?: {
+    control_voltage_v: number;
+    sensed_voltage_v: number;
+    steady_duration_s: number;
+    control_mode: 'automatic' | 'manual_open' | 'manual_closed';
+  };
+  switching_under_load?: boolean;
+  prospective_fault_a?: number;
+  circuit_protection?: CircuitRatingWitness;
+  branch_count?: number;
+  branch_circuits?: {
+    id: string;
+    voltage_v: number;
+    current_a: number;
+    protection: CircuitRatingWitness;
+  }[];
+  installed_shunt?: {
+    current_a: number;
+    drop_mv: number;
+    configured: boolean;
+    zero_calibrated: boolean;
+  };
+  measured_current_a?: number;
+  measured_drop_mv?: number;
+  required_accuracy_percent?: number;
+  accuracy_basis?: 'reading' | 'full_scale';
+  protocol?: string;
+  peer_protocol?: string;
+  peer_electrical_interface?: string;
+  electrical_interface?: string;
+  charger_settings?: {
+    chemistry: string;
+    max_voltage_v: number;
+    max_current_a: number;
+    equalization: boolean;
+    temperature_compensation: boolean;
+  };
+  /** Qualified project assumption, never re-labelled manufacturer efficiency. */
+  efficiency_assumption?: { fraction: number; rationale: string };
+  source_present?: boolean;
+  source_limit_a?: number;
+  bypass_load_a?: number;
+  charger_input_a?: number;
+  ac_relationship?: 'single_phase' | 'split_phase' | 'same_phase_legs';
+  ac_loads?: NonNullable<OperatingScenario['ac_loads']>;
+  source_relationship?: OperatingScenario['source_relationship'];
+  source_line_neutral_v?: number;
+  source_line_line_v?: number;
+  profile_ac_mode?: string;
+  envelope_demands?: OperatingScenario['demands'];
+  required_capacity_group_ids?: string[];
+  leg?: 'L1' | 'L2';
+  neutral_current_a?: number;
+  neutral_bond_configured?: boolean;
+  neutral_bond_state?: 'open' | 'closed';
+  source_neutral_bonded?: boolean;
+  bms_state?: {
+    charge_enabled: boolean;
+    discharge_enabled: boolean;
+    heater_ready?: boolean;
+    recovery_requested?: boolean;
+    previous_trip?: 'low_voltage' | 'high_voltage' | 'temperature' | 'short_circuit';
+    recovery_voltage_v?: number;
+  };
+  clearances_mm?: { above?: number; below?: number; left?: number; right?: number };
+  conditions: SourceGroundedFact['conditions'];
+}
+export interface FunctionalPvArray {
+  id: string;
+  controller_use_id: string;
+  /** Ordered physical members of each explicit series string. No model count expansion. */
+  strings: { id: string; module_instance_ids: string[]; tracker_id: string; terminal_id: string }[];
+  cell_temperature_c?: number;
+  cell_temperature_rationale?: string;
+  irradiance_w_m2?: number;
+  spectrum?: string;
+  current_upper_factors?: { isc: number; imp: number; rationale: string };
+  operating_input_voltage_v?: number;
+  operating_mode?: 'start' | 'run';
+}
+export interface FunctionalEngineeringContext {
+  dc_returns?: DcReturnNetwork;
+  headroom_preferences?: OperatingHeadroomPreference[];
+  operating_point?: 'electrical-operating-point.v1';
+  version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
+  uses: FunctionalEngineeringUse[];
+  arrays?: FunctionalPvArray[];
+  connections?: {
+    id: string;
+    from_use_id: string;
+    to_use_id: string;
+    kind: 'charging' | 'power' | 'measurement';
+    /** Installer-declared sense polarity relative to the linked use's forward direction. */
+    measurement_polarity?: 'positive_forward' | 'negative_forward';
+    from_port_id: string;
+    to_port_id: string;
+    installation?: {
+      version: 'functional-connection-installation.v1';
+      from_terminal_group_id: string;
+      to_terminal_group_id: string;
+      voltage_v: number;
+      current_a: number;
+      protection: CircuitRatingWitness;
+    };
+  }[];
+}
+export interface FunctionalCheckAuthority {
+  version: 'functional-authority.v2';
+  kind: 'independent_rule' | 'admitted_source' | 'provisional_source' | 'simulation_source';
+  component_ids: string[];
+  source_fact_ids: string[];
+}
+/** This is the sole authority conversion used by selection and installation.
+ * v1 absence is historical replay, never a permission for newly produced v2. */
+export function functionalCheckStatus(
+  check: FunctionalEngineeringCheck,
+  version: FunctionalEngineeringResult['version'],
+): 'blocked' | 'satisfied' | 'unresolved' {
+  if (version === 'functional-engineering.v1')
+    return check.truth === 'NO' ? 'blocked' : check.truth === 'YES' ? 'satisfied' : 'unresolved';
+  if (
+    !check.authority ||
+    check.authority.kind === 'provisional_source' ||
+    check.authority.kind === 'simulation_source'
+  )
+    return 'unresolved';
+  return check.truth === 'NO' ? 'blocked' : check.truth === 'YES' ? 'satisfied' : 'unresolved';
+}
+export const functionalAuthorityStatus = (result: FunctionalEngineeringResult) =>
+  result.checks.some((c) => functionalCheckStatus(c, result.version) === 'blocked')
+    ? 'BLOCKED'
+    : result.checks.length &&
+        result.checks.every((c) => functionalCheckStatus(c, result.version) === 'satisfied')
+      ? 'SATISFIED'
+      : 'UNRESOLVED';
+export interface FunctionalEngineeringCheck {
+  id: string;
+  subject: string;
+  truth: 'YES' | 'NO' | 'UNKNOWN';
+  authority?: FunctionalCheckAuthority;
+  cause:
+    | 'SUPPORTED_CONDITIONAL_DIAGNOSTIC'
+    | 'SOURCE_NOT_ESTABLISHED'
+    | 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+    | 'MODEL_SCOPE_OR_REVISION_UNRESOLVED'
+    | 'FUNCTION_OR_PORT_CONTRACT_GAP'
+    | 'MISSING_INSTALLED_INPUT'
+    | 'KNOWN_PHYSICAL_INCOMPATIBILITY'
+    | 'AUTHORITY_NOT_ADMITTED';
+  reason: string;
+  fact_ids: string[];
+  inputs?: unknown;
+}
+export interface FunctionalEngineeringCalculation {
+  id: string;
+  formula: string;
+  inputs: Record<string, number>;
+  value: number;
+  unit: string;
+  fact_ids: string[];
+  assumptions: string[];
+  relation?: 'equals' | 'less_than';
+}
+export interface FunctionalEngineeringResult {
+  operating_headroom?: OperatingHeadroomResult[];
+  evaluation_provenance?: import('./evaluation-authority.js').EvaluationProvenance;
+  /** Public structural metadata avoids leaking JSON module imports into emitted
+   * declarations consumed under NodeNext. Values remain owned by rule data. */
+  rule_data: {
+    id: string;
+    version: string;
+    status: string;
+    kind: string;
+    description: string;
+    inputs: unknown[];
+    expression: unknown;
+    assumptions: string[];
+    source_refs: { type: string; title: string; path: string }[];
+    tests: unknown[];
+  };
+  version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
+  diagnostic_status: 'SATISFIED' | 'BLOCKED' | 'UNRESOLVED';
+  authority: 'PROVISIONAL_DIAGNOSTIC_ONLY';
+  checks: FunctionalEngineeringCheck[];
+  calculations: FunctionalEngineeringCalculation[];
+}
+
+// Closed generic role interpretations come from the existing source-owned
+// supported_function assertion, never brand/model/category name. Numeric meaning
+// still belongs to engineering-property-definitions and its qualifier contracts.
+const kinds: Record<string, EngineeringFunctionKind> = {
+  solar: 'pv_source',
+  mppt: 'charge_controller',
+  converter: 'dc_converter',
+  battery: 'battery',
+  multifunction: 'inverter_charger',
+  dccharger: 'charge_controller',
+  monitor: 'monitor',
+  switch: 'disconnect',
+  distribution: 'distribution',
+};
+const capability: Record<EngineeringFunctionKind, CapabilityType> = {
+  pv_source: 'solar_energy_conversion',
+  charge_controller: 'charging',
+  dc_converter: 'dc_to_dc_conversion',
+  battery: 'energy_storage',
+  inverter_charger: 'inversion',
+  monitor: 'monitoring',
+  disconnect: 'distribution',
+  distribution: 'distribution',
+};
+const equivalentJson = (a: unknown, b: unknown) => {
+  const encode = (v: unknown) =>
+    JSON.stringify(v, (_key, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((k) => [k, value[k]]),
+          )
+        : value,
+    );
+  return encode(a) === encode(b);
+};
+/** The producer explicitly qualifies typed source scope. The engine never parses
+ * publisher prose or treats a human-readable hold as a switch. Hold resolutions
+ * are bound to exact source snapshots and remain provisional until admission. */
+export interface PeakDutyContract {
+  version: 'peak-duty.v2';
+  source_id: string;
+  context_digest: string;
+  model: string;
+  source_fact_ids: string[];
+  rating_fact_ids: string[];
+  continuous_rating_fact_ids: string[];
+  peak_duration_s: number;
+  peak_fraction_of_continuous: number;
+  recovery_alternatives: { minimum_duration_s: number; maximum_load_fraction: number }[];
+  reference_conditions: SourceGroundedFact['conditions'];
+  validity: {
+    mode: string;
+    domain: 'dc' | 'ac';
+    direction: 'input' | 'output';
+    conditions: SourceGroundedFact['conditions'];
+  };
+  unresolved_conditions: string[];
+  hold_resolutions: {
+    fact_id: string;
+    source_conditions: string[];
+    resolution: 'duty_and_reference_contract';
+  }[];
+}
+export interface FunctionalProductPreparation {
+  version: 'functional-product-preparation.v2';
+  peak_duties: PeakDutyContract[];
+  altitude_duties?: AltitudeThermalContract[];
+  thermal_curves?: ThermalRatingCurve[];
+  operating_modes?: {
+    function_kind: 'dc_converter' | 'charge_controller';
+    modes: ConditionalOperatingMode[];
+  }[];
+}
+/** Source-owned ambient correction, not interpolation of an arbitrary power
+ * curve. Units and onset/ceiling come from nominated exact source parameters. */
+export interface AltitudeThermalContract {
+  version: 'altitude-thermal.v1';
+  source_id: string;
+  context_digest: string;
+  model: string;
+  rating_fact_ids: string[];
+  onset_fact_id: string;
+  ceiling_fact_id: string;
+  rate_fact_id: string;
+  reference_conditions: SourceGroundedFact['conditions'];
+}
+function altitudeContractErrors(
+  draft: SourceGroundedDraft,
+  contract: AltitudeThermalContract,
+): string[] {
+  const errors: string[] = [];
+  if (!validAltitudeContract(contract)) return ['Invalid closed altitude-thermal.v1 contract'];
+  const source = draft.sources.find((s) => s.id === contract.source_id);
+  const ids = [
+    contract.onset_fact_id,
+    contract.ceiling_fact_id,
+    contract.rate_fact_id,
+    ...contract.rating_fact_ids,
+  ];
+  const facts = ids.map((id) => draft.facts.find((f) => f.id === id));
+  if (
+    contract.version !== 'altitude-thermal.v1' ||
+    !source ||
+    source.model !== contract.model ||
+    contract.model !== draft.product.model ||
+    source.content_digest !== contract.context_digest ||
+    !contract.rating_fact_ids.length ||
+    new Set(ids).size !== ids.length ||
+    facts.some(
+      (f) =>
+        !f ||
+        f.source_id !== source.id ||
+        f.context_digest !== source.content_digest ||
+        !qualifyEngineeringProperty(f, 'functional-v1').typed,
+    )
+  )
+    return ['Altitude relationship lacks exact qualified source/model/facts'];
+  for (const [id, quantity, unit] of [
+    [contract.onset_fact_id, 'altitude_derating_start', 'm'],
+    [contract.ceiling_fact_id, 'altitude_derating_ceiling', 'm'],
+    [contract.rate_fact_id, 'ambient_altitude_reduction', 'degC/km'],
+  ]) {
+    const f = draft.facts.find((f) => f.id === id)!;
+    if (f.conditions.length || f.mode !== 'all')
+      errors.push('Altitude parameters must be unconditional for this exact product model');
+    if (
+      f.quantity !== quantity ||
+      f.normalized.unit !== unit ||
+      !numeric(f.normalized.value) ||
+      f.normalized.value < 0
+    )
+      errors.push('Invalid altitude parameter/unit');
+  }
+  const onset = draft.facts.find((f) => f.id === contract.onset_fact_id)!.normalized.value;
+  const ceiling = draft.facts.find((f) => f.id === contract.ceiling_fact_id)!.normalized.value;
+  if (!numeric(onset) || !numeric(ceiling) || ceiling < onset)
+    errors.push('Reversed altitude region');
+  const temp = contract.reference_conditions.find(
+    (c) => c.key === 'ambient_temperature_c' && c.unit === 'degC',
+  );
+  const altitude = contract.reference_conditions.find(
+    (c) => c.key === 'altitude_m' && c.unit === 'm',
+  );
+  if (
+    contract.reference_conditions.length !== 2 ||
+    !temp ||
+    typeof temp.value !== 'object' ||
+    !('min' in temp.value) ||
+    !altitude ||
+    typeof altitude.value !== 'object' ||
+    !('min' in altitude.value) ||
+    altitude.value.max !== onset
+  )
+    errors.push('Exact reference temperature/altitude region required');
+  for (const id of contract.rating_fact_ids) {
+    const f = draft.facts.find((f) => f.id === id)!;
+    if (
+      f.basis !== 'continuous' ||
+      f.quantity !== 'output_power' ||
+      !contract.reference_conditions.every((c) => f.conditions.some((fc) => equivalentJson(fc, c)))
+    )
+      errors.push('Altitude rating reference snapshot changed or unsupported');
+  }
+  return errors;
+}
+function peakContractErrors(draft: SourceGroundedDraft, peak: PeakDutyContract): string[] {
+  const errors: string[] = [];
+  if (!validPeakContract(peak)) return ['Invalid closed peak-duty.v2 contract'];
+  const source = draft.sources.find((s) => s.id === peak.source_id);
+  const owned = (ids: string[]) =>
+    ids.length > 0 &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) =>
+      draft.facts.some(
+        (f) =>
+          f.id === id && f.source_id === peak.source_id && f.context_digest === peak.context_digest,
+      ),
+    );
+  if (
+    !source ||
+    source.content_digest !== peak.context_digest ||
+    source.model !== peak.model ||
+    peak.model !== draft.product.model ||
+    !owned(peak.source_fact_ids) ||
+    !owned(peak.rating_fact_ids) ||
+    !owned(peak.continuous_rating_fact_ids)
+  )
+    errors.push('Peak source scope missing or ambiguous');
+  const ratings = draft.facts.filter((f) => peak.rating_fact_ids.includes(f.id));
+  if (
+    draft.facts.some(
+      (f) => peak.source_fact_ids.includes(f.id) && f.disposition === 'evidence_ambiguity',
+    ) &&
+    !peak.unresolved_conditions.length
+  )
+    errors.push('Peak pattern source scope is ambiguous');
+  const bases = draft.facts.filter((f) => peak.continuous_rating_fact_ids.includes(f.id));
+  // A retained held proposal may describe disputed scope; an operative contract
+  // must bind both sets of ratings to the same actual operating function.
+  if (
+    !peak.unresolved_conditions.length &&
+    [...ratings, ...bases].some((f) => !peakFactModeApplies(f, peak.validity.mode))
+  )
+    errors.push('Peak/continuous source operating mode does not cover the duty contract');
+  if (
+    ratings.some(
+      (f) =>
+        f.basis !== 'peak' ||
+        !['output_power', 'output_current_peak'].includes(f.quantity) ||
+        f.electrical_domain !== peak.validity.domain ||
+        f.direction !== peak.validity.direction ||
+        (f.disposition === 'evidence_ambiguity' && !peak.unresolved_conditions.length),
+    )
+  )
+    errors.push('Peak rating basis/domain/direction/scope unqualified');
+  if (
+    !bases.some((f) => f.quantity === 'output_power') ||
+    bases.some(
+      (f) =>
+        f.basis !== 'continuous' ||
+        !['output_power', 'output_current'].includes(f.quantity) ||
+        !qualifyEngineeringProperty(f, 'functional-v1').typed,
+    )
+  )
+    errors.push('Peak requires qualified continuous power basis');
+  if (
+    !(peak.peak_duration_s > 0) ||
+    !(peak.peak_fraction_of_continuous >= 1) ||
+    !peak.recovery_alternatives.length ||
+    peak.recovery_alternatives.some(
+      (a) =>
+        !(a.minimum_duration_s > 0) || a.maximum_load_fraction < 0 || a.maximum_load_fraction > 1,
+    )
+  )
+    errors.push('Peak duration/fraction/recovery invalid');
+  if (
+    new Set(peak.hold_resolutions.map((r) => r.fact_id)).size !== peak.hold_resolutions.length ||
+    peak.hold_resolutions.some(
+      (r) =>
+        !peak.rating_fact_ids.includes(r.fact_id) ||
+        !equivalentJson(
+          r.source_conditions,
+          draft.facts.find((f) => f.id === r.fact_id)?.unresolved_conditions,
+        ),
+    )
+  )
+    errors.push('Peak hold resolution is stale or foreign');
+  if (
+    ratings.some(
+      (f) =>
+        f.unresolved_conditions.length && !peak.hold_resolutions.some((r) => r.fact_id === f.id),
+    )
+  )
+    errors.push('Unresolved peak source holds remain');
+  if (
+    peak.reference_conditions.some(
+      (c) =>
+        !ratings.some((f) => f.conditions.some((r) => equivalentJson(r, c))) ||
+        !ratings.some((f) =>
+          sourcePropertyContract(
+            f.quantity,
+            f.normalized.unit,
+          )?.functional_reference_conditions?.some((r) => equivalentJson(r, c)),
+        ),
+    )
+  )
+    errors.push('Peak reference condition is not a declared rated reference');
+  if (
+    new Set(peak.reference_conditions.map((c) => c.key)).size !==
+      peak.reference_conditions.length ||
+    new Set(peak.validity.conditions.map((c) => c.key)).size !== peak.validity.conditions.length
+  )
+    errors.push('Competing peak conditions');
+  return errors;
+}
+const interfaceRoles: Record<
+  EngineeringFunctionKind,
+  [
+    EngineeringFunction['interfaces'][number]['role'],
+    'dc' | 'ac',
+    ComponentLogicalPort['direction'],
+  ][]
+> = {
+  pv_source: [['output', 'dc', 'output']],
+  charge_controller: [
+    ['input', 'dc', 'input'],
+    ['battery', 'dc', 'output'],
+  ],
+  dc_converter: [
+    ['input', 'dc', 'input'],
+    ['output', 'dc', 'output'],
+  ],
+  battery: [['battery', 'dc', 'bidirectional']],
+  inverter_charger: [
+    ['battery', 'dc', 'bidirectional'],
+    ['ac_input', 'ac', 'input'],
+    ['ac_output', 'ac', 'output'],
+  ],
+  monitor: [
+    ['supply', 'dc', 'input'],
+    ['sense', 'dc', 'input'],
+  ],
+  disconnect: [
+    ['contact_a', 'dc', 'bidirectional'],
+    ['contact_b', 'dc', 'bidirectional'],
+  ],
+  distribution: [
+    ['input', 'dc', 'input'],
+    ['branches', 'dc', 'output'],
+  ],
+};
+/** Pure new proposal revision. Original source/draft is never mutated, and this
+ * function refuses to silently alter an already admitted record. Electrical role
+ * interfaces deliberately do not assert physical terminal identity or pinout. */
+export function prepareFunctionalProduct(
+  record: ComponentLibraryRecord,
+  preparation?: FunctionalProductPreparation,
+): ComponentLibraryRecord {
+  if (record.verification_status !== 'unverified')
+    throw Error('Only unreviewed proposals may be prepared');
+  const profile = record.engineering_profile;
+  if (!profile?.source_specification) throw Error('Source-owned draft required');
+  const draft = parseSourceGroundedDraft(profile.source_specification);
+  const support = draft.facts.filter((f) => f.quantity === 'supported_function');
+  const functions: EngineeringFunction[] = support.flatMap((f) => {
+    const kind = kinds[String(f.normalized.value)];
+    if (!kind) return [];
+    const interfaces: EngineeringFunction['interfaces'] = interfaceRoles[kind].map(
+      ([role, domain, direction]) => {
+        const physical = draft.ports?.filter(
+          (p) => p.domain === domain && p.direction === direction,
+        );
+        const known = physical?.length === 1 ? physical[0] : undefined;
+        return {
+          role,
+          port_id: known
+            ? 'source.' + known.id.toLowerCase().replace(/[^a-z0-9._-]/g, '_')
+            : 'function.' + role,
+          domain,
+          direction,
+          source_fact_ids: known?.source_fact_ids ?? [f.id],
+          ...(known ? { physical_terminal_group_id: known.id } : {}),
+          physical_terminal_status: known ? 'source_grouped' : 'unknown',
+        };
+      },
+    );
+    if (kind === 'charge_controller') {
+      const inputFacts = draft.facts.filter(
+        (f) =>
+          f.quantity === 'input_voltage_range' &&
+          f.direction === 'input' &&
+          f.electrical_domain === 'dc',
+      );
+      const modes = [...new Set(inputFacts.map((f) => f.mode))];
+      if (modes.length > 1) {
+        interfaces.splice(
+          interfaces.findIndex((i) => i.role === 'input'),
+          1,
+        );
+        for (const mode of modes)
+          interfaces.push({
+            role: 'input',
+            port_id: 'function.input.' + mode.replace(/[^a-z0-9._-]/gi, '_'),
+            domain: 'dc',
+            direction: 'input',
+            source_mode: mode,
+            source_fact_ids: inputFacts.filter((f) => f.mode === mode).map((f) => f.id),
+            physical_terminal_status: 'unknown',
+          });
+      }
+    }
+    if (preparation && preparation.version !== 'functional-product-preparation.v2')
+      throw Error('Unsupported functional preparation');
+    const peaks = preparation?.peak_duties ?? [];
+    if (peaks.length > 1 || peaks.some((p) => peakContractErrors(draft, p).length))
+      throw Error('Unqualified or competing typed peak contract');
+    const peak = kind === 'dc_converter' ? peaks[0] : undefined;
+    const altitudeDuties = preparation?.altitude_duties ?? [];
+    if (
+      altitudeDuties.length > 1 ||
+      altitudeDuties.some((a) => altitudeContractErrors(draft, a).length)
+    )
+      throw new TypeError('Unqualified altitude/thermal relationship');
+    const altitude = altitudeDuties[0];
+    const curves = (preparation?.thermal_curves ?? []).filter((c) => c.function_kind === kind);
+    if (curves.length > 1 || curves.some((c) => thermalCurveErrors(draft, c).length))
+      throw new TypeError('Unqualified or competing thermal curve');
+    const curve = curves[0];
+    if (
+      curve?.altitude_correction &&
+      (!altitude ||
+        altitude.source_id !== curve.source_id ||
+        altitude.context_digest !== curve.context_digest ||
+        !altitude.rating_fact_ids.includes(curve.base_rating_fact_id))
+    )
+      throw new TypeError('Thermal curve altitude source/rating coupling absent');
+    const modeSets = preparation?.operating_modes?.filter((m) => m.function_kind === kind) ?? [];
+    if (modeSets.length > 1) throw new TypeError('Competing conditional mode contracts');
+    const operatingModes = modeSets[0]?.modes;
+    if (operatingModes) {
+      if (
+        !operatingModes.length ||
+        new Set(operatingModes.map((m) => m.id)).size !== operatingModes.length ||
+        new Set(operatingModes.map((m) => m.path_id)).size !== operatingModes.length ||
+        operatingModes.some(
+          (m) =>
+            conditionalModeErrors(draft, m).length ||
+            !interfaces.some((i) => i.port_id === m.from_port_id) ||
+            !interfaces.some((i) => i.port_id === m.to_port_id),
+        )
+      )
+        throw new TypeError('Invalid source-owned conditional mode contract');
+      // Both directions must be explicitly source-owned. Merely naming a port
+      // bidirectional does not create a mode or permit a reverse path.
+      for (const i of interfaces)
+        if (
+          operatingModes.some((m) => m.from_port_id === i.port_id) &&
+          operatingModes.some((m) => m.to_port_id === i.port_id)
+        )
+          i.direction = 'bidirectional';
+    }
+    return [
+      {
+        id: 'function.' + kind,
+        kind,
+        source_fact_ids: [f.id],
+        interfaces,
+        ...(peak ? { peak_duty: peak } : {}),
+        ...(altitude ? { altitude_thermal: altitude } : {}),
+        ...(curve ? { thermal_curve: curve } : {}),
+        ...(operatingModes ? { operating_modes: structuredClone(operatingModes) } : {}),
+      },
+    ];
+  });
+  const unconditioned = (
+    quantities: string[],
+    domain: 'dc' | 'ac',
+    direction?: string,
+    mode?: string,
+  ) => {
+    const fs = draft.facts.filter(
+      (f) =>
+        quantities.includes(f.quantity) &&
+        f.electrical_domain === domain &&
+        (!direction || f.direction === direction) &&
+        (!mode || f.mode === mode) &&
+        !f.conditions.length &&
+        qualifyEngineeringProperty(f).typed,
+    );
+    return fs.length && fs.every((f) => equivalentJson(f.normalized, fs[0]!.normalized))
+      ? fs[0]!.normalized.value
+      : undefined;
+  };
+  const ports: ComponentLogicalPort[] = functions.flatMap((f) =>
+    f.interfaces.map((i) => {
+      const input = ['input', 'supply', 'ac_input'].includes(i.role);
+      const voltage =
+        f.kind === 'battery'
+          ? (unconditioned(['system_voltage_class'], 'dc') ??
+            unconditioned(['nominal_voltage'], 'dc'))
+          : unconditioned(
+              input ? ['input_voltage_range'] : ['output_voltage_range'],
+              i.domain,
+              input ? 'input' : 'output',
+              i.source_mode,
+            );
+      return {
+        id: i.port_id,
+        domain: i.domain,
+        direction: i.direction,
+        ...(typeof voltage === 'number' ||
+        (voltage && typeof voltage === 'object' && 'min' in voltage)
+          ? { voltage_v: voltage }
+          : {}),
+        notes:
+          'Provisional logical function interface; physical pin/terminal identity remains unknown.',
+      };
+    }),
+  );
+  const caps = functions.map((f) => ({
+    id: f.id,
+    type: capability[f.kind],
+    port_ids: f.interfaces.map((i) => i.port_id),
+  }));
+  const paths = functions.flatMap((f) => {
+    if (f.operating_modes)
+      return f.operating_modes.map((m) => ({
+        id: m.path_id,
+        capability_id: f.id,
+        from_port: m.from_port_id,
+        to_port: m.to_port_id,
+      }));
+    const port = (role: string) => f.interfaces.find((i) => i.role === role)!.port_id;
+    if (f.kind === 'dc_converter')
+      return [
+        {
+          id: f.id + '.forward',
+          capability_id: f.id,
+          from_port: port('input'),
+          to_port: port('output'),
+        },
+      ];
+    if (f.kind === 'charge_controller') {
+      const solar = draft.facts.some((s) => s.quantity === 'max_input_voc');
+      if (solar)
+        caps.push({
+          id: f.id + '.solar',
+          type: 'solar_energy_conversion',
+          port_ids: [port('input'), port('battery')],
+        });
+      else
+        caps.push({
+          id: f.id + '.conversion',
+          type: 'dc_to_dc_conversion',
+          port_ids: [port('input'), port('battery')],
+        });
+      return f.interfaces
+        .filter((i) => i.role === 'input')
+        .map((i) => {
+          const sourceSolar = solar || i.source_mode === 'solar_charging';
+          if (sourceSolar && !solar)
+            caps.push({
+              id: f.id + '.solar.' + i.port_id,
+              type: 'solar_energy_conversion',
+              port_ids: [i.port_id, port('battery')],
+            });
+          return {
+            id: f.id + '.charge.' + i.port_id,
+            capability_id: solar
+              ? f.id + '.solar'
+              : sourceSolar
+                ? f.id + '.solar.' + i.port_id
+                : f.id,
+            from_port: i.port_id,
+            to_port: port('battery'),
+          };
+        });
+    }
+    if (f.kind === 'inverter_charger') {
+      const transfer = draft.facts.some((f) =>
+        ['transfer_current', 'transfer_capacity'].includes(f.quantity),
+      );
+      if (transfer)
+        caps.push({
+          id: f.id + '.transfer',
+          type: 'ac_transfer',
+          port_ids: [port('ac_input'), port('ac_output')],
+        });
+      caps.push({
+        id: f.id + '.charging',
+        type: 'charging',
+        port_ids: [port('ac_input'), port('battery')],
+      });
+      return [
+        {
+          id: f.id + '.invert',
+          capability_id: f.id,
+          from_port: port('battery'),
+          to_port: port('ac_output'),
+        },
+        {
+          id: f.id + '.charge',
+          capability_id: f.id + '.charging',
+          from_port: port('ac_input'),
+          to_port: port('battery'),
+        },
+        ...(transfer
+          ? [
+              {
+                id: f.id + '.transfer',
+                capability_id: f.id + '.transfer',
+                from_port: port('ac_input'),
+                to_port: port('ac_output'),
+              },
+            ]
+          : []),
+      ];
+    }
+    return [];
+  });
+  const nominal = unconditioned(['nominal_voltage'], 'dc');
+  const capacity = draft.facts.find(
+    (f) => f.quantity === 'capacity' && !f.conditions.length && qualifyEngineeringProperty(f).typed,
+  )?.normalized.value;
+  const energy = draft.facts.find(
+    (f) => f.quantity === 'energy' && !f.conditions.length && qualifyEngineeringProperty(f).typed,
+  )?.normalized.value;
+  return {
+    ...structuredClone(record),
+    ...(functions.some((f) => f.kind === 'battery')
+      ? {
+          electrical: {
+            ...record.electrical,
+            ...(numeric(nominal) ? { nominal_voltage_v: nominal } : {}),
+          },
+          battery: {
+            ...record.battery,
+            ...(numeric(capacity) ? { nominal_capacity_ah: capacity } : {}),
+            ...(numeric(energy) ? { nominal_energy_wh: energy } : {}),
+          },
+        }
+      : {}),
+    ports,
+    capabilities: caps,
+    power_paths: paths,
+    engineering_profile: {
+      ...structuredClone(profile),
+      property_bindings: proposedEngineeringPropertyBindings(draft),
+      functional_model: { version: FUNCTIONAL_ENGINEERING_VERSION, functions },
+    },
+  };
+}
+
+export function functionalModelErrors(profile: EngineeringProfile): string[] {
+  const model = profile.functional_model;
+  if (!model) return [];
+  if (model.version === 'functional-engineering.v1') return modelErrorsV1(profile as never);
+  const draft = profile.source_specification;
+  if (!draft) return ['Functional model requires source specification'];
+  const errors: string[] = [];
+  const ids = new Set<string>();
+  for (const fn of model.functions) {
+    for (const m of fn.operating_modes ?? []) {
+      errors.push(...conditionalModeErrors(draft, m));
+      if (
+        !['dc_converter', 'charge_controller'].includes(fn.kind) ||
+        !fn.interfaces.some((i) => i.port_id === m.from_port_id && i.direction !== 'input') ||
+        !fn.interfaces.some((i) => i.port_id === m.to_port_id && i.direction !== 'output')
+      )
+        errors.push('Conditional mode does not resolve its directed interfaces');
+    }
+    if (fn.peak_duty) errors.push(...peakContractErrors(draft, fn.peak_duty));
+    if (fn.altitude_thermal) errors.push(...altitudeContractErrors(draft, fn.altitude_thermal));
+    if (fn.thermal_curve) {
+      errors.push(...thermalCurveErrors(draft, fn.thermal_curve));
+      if (
+        fn.thermal_curve.function_kind !== fn.kind ||
+        (fn.thermal_curve.altitude_correction &&
+          (!fn.altitude_thermal ||
+            fn.altitude_thermal.source_id !== fn.thermal_curve.source_id ||
+            fn.altitude_thermal.context_digest !== fn.thermal_curve.context_digest ||
+            !fn.altitude_thermal.rating_fact_ids.includes(fn.thermal_curve.base_rating_fact_id)))
+      )
+        errors.push('Thermal curve function/altitude coupling differs');
+    }
+    if (ids.has(fn.id)) errors.push('Duplicate function identity');
+    ids.add(fn.id);
+    if (
+      !fn.source_fact_ids.length ||
+      fn.source_fact_ids.some(
+        (id) =>
+          !draft.facts.some(
+            (f) =>
+              f.id === id &&
+              f.quantity === 'supported_function' &&
+              kinds[String(f.normalized.value)] === fn.kind,
+          ),
+      )
+    )
+      errors.push('Function meaning lacks exact source evidence');
+    const roles = interfaceRoles[fn.kind];
+    if (
+      !roles ||
+      roles.some(([role, domain, direction]) => {
+        const count = fn.interfaces.filter(
+          (i) =>
+            i.role === role &&
+            i.domain === domain &&
+            (i.direction === direction ||
+              (!!fn.operating_modes && i.direction === 'bidirectional')),
+        ).length;
+        return fn.kind === 'charge_controller' && role === 'input' ? count < 1 : count !== 1;
+      }) ||
+      fn.interfaces.some(
+        (i) =>
+          !roles.some(
+            ([r, d, v]) =>
+              i.role === r &&
+              i.domain === d &&
+              (i.direction === v || (!!fn.operating_modes && i.direction === 'bidirectional')),
+          ),
+      )
+    )
+      errors.push('Function interface relationship mismatch');
+    if (new Set(fn.interfaces.map((i) => i.port_id)).size !== fn.interfaces.length)
+      errors.push('Reused function interface identity');
+    for (const i of fn.interfaces)
+      if (
+        !i.source_fact_ids.length ||
+        i.source_fact_ids.some((id) => !draft.facts.some((f) => f.id === id))
+      )
+        errors.push('Interface lacks owned source evidence');
+    for (const i of fn.interfaces)
+      if (
+        i.source_mode &&
+        !i.source_fact_ids.some((id) =>
+          draft.facts.some(
+            (f) => f.id === id && f.mode === i.source_mode && f.direction === i.direction,
+          ),
+        )
+      )
+        errors.push('Interface mode lacks exact source ownership');
+    for (const i of fn.interfaces)
+      if (
+        i.physical_terminal_status === 'source_grouped' &&
+        !draft.ports?.some(
+          (p) =>
+            p.id === i.physical_terminal_group_id &&
+            p.domain === i.domain &&
+            (p.direction === i.direction ||
+              (!!fn.operating_modes && i.direction === 'bidirectional')) &&
+            i.source_fact_ids.every((id) => p.source_fact_ids.includes(id)),
+        )
+      )
+        errors.push('Physical terminal grouping lacks exact source ownership');
+  }
+  return errors;
+}
+
+const numeric = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const within = (a: unknown, b: unknown): boolean | undefined =>
+  typeof a === 'number' && typeof b === 'number'
+    ? a === b
+    : typeof a === 'number' && b && typeof b === 'object' && 'min' in b && 'max' in b
+      ? a >= Number(b.min) && a <= Number(b.max)
+      : undefined;
+const normalizedMode = (mode: string) =>
+  (
+    ({
+      inverting: 'inversion',
+      charging: 'charge',
+      discharging: 'discharge',
+      dc_conversion: 'conversion',
+    }) as Record<string, string>
+  )[mode] ?? mode;
+// This existing normalized authoring code combines conversion with its peak
+// basis. Resolve that exact typed pair, never a publisher-note/suffix grammar.
+// `all` is explicit source-wide applicability, not an absent actual use mode.
+const peakFactMode = (f: SourceGroundedFact) =>
+  f.basis === 'peak' && f.mode === 'dc_conversion_peak' ? 'conversion' : normalizedMode(f.mode);
+const peakFactModeApplies = (f: SourceGroundedFact, mode: string | undefined) =>
+  mode !== undefined &&
+  !['all', 'unknown'].includes(mode) &&
+  (f.mode === 'all' || peakFactMode(f) === normalizedMode(mode));
+function functionalFactApplies(
+  f: SourceGroundedFact,
+  use: FunctionalEngineeringUse,
+  mode = true,
+  qualifiedPeakReference = false,
+  functionKind?: EngineeringFunctionKind,
+) {
+  return (
+    qualifyEngineeringProperty(f, 'functional-v1').typed &&
+    f.conditions.every((c) => {
+      // A rated-load test point for a continuous capacity is a source reference,
+      // not a requirement that the user's load equal the device's full rating.
+      // Other properties (notably efficiency) retain exact load applicability.
+      if (
+        (f.basis === 'continuous' || qualifiedPeakReference) &&
+        sourcePropertyContract(
+          f.quantity,
+          f.normalized.unit,
+        )?.functional_reference_conditions?.some(
+          (r) => r.key === c.key && r.unit === c.unit && r.value === c.value,
+        )
+      )
+        return true;
+      if (c.key === 'ambient_max_c' && c.unit === 'degC' && numeric(c.value))
+        return (
+          use.temperature_point === 'ambient' &&
+          use.temperature_c !== undefined &&
+          use.temperature_c <= c.value
+        );
+      const typed: Record<string, { unit: string; value: unknown }> = {
+        input_voltage_v: { unit: 'V', value: use.input_voltage_v },
+        output_voltage_v: { unit: 'V', value: use.output_voltage_v },
+        battery_voltage_v: { unit: 'V', value: use.battery_nominal_voltage_v },
+        ambient_temperature_c: {
+          unit: 'degC',
+          value: use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+        },
+        measurement_point: { unit: 'text', value: use.temperature_point },
+        altitude_m: { unit: 'm', value: use.altitude_m },
+        duration_s: { unit: 's', value: use.duration_s },
+        duration: { unit: 's', value: use.duration_s },
+        power_factor: { unit: 'fraction', value: use.power_factor },
+        input_power_factor: { unit: 'fraction', value: use.input_power_factor },
+        orientation: { unit: 'text', value: use.orientation },
+        phase: { unit: 'text', value: use.source_relationship },
+        trip_kind: { unit: 'text', value: use.bms_state?.previous_trip },
+      };
+      const known = typed[c.key];
+      const supplied =
+        known?.unit === c.unit && known.value !== undefined
+          ? {
+              key: c.key,
+              unit: c.unit,
+              value: known.value as SourceGroundedFact['conditions'][number]['value'],
+            }
+          : use.conditions.find((v) => v.key === c.key && v.unit === c.unit);
+      return (
+        supplied !== undefined &&
+        (equal(c.value, supplied.value) ||
+          within(supplied.value, c.value) === true ||
+          (['duration', 'duration_s'].includes(c.key) &&
+            c.unit === 's' &&
+            numeric(c.value) &&
+            numeric(supplied.value) &&
+            supplied.value >= 0 &&
+            supplied.value <= c.value))
+      );
+    }) &&
+    (!mode ||
+      use.mode === undefined ||
+      normalizedMode(f.mode) === normalizedMode(use.mode) ||
+      f.mode === use.charge_profile_mode ||
+      ['all', 'mounting', 'battery'].includes(f.mode) ||
+      (functionKind === 'monitor' &&
+        use.operating_state !== 'off' &&
+        ['supply', 'measurement', 'monitoring'].includes(f.mode) &&
+        ['supply', 'measurement', 'monitoring'].includes(use.mode)) ||
+      (f.quantity === 'input_turn_on' &&
+        f.mode === 'turn_on' &&
+        use.operating_state === 'starting') ||
+      (f.quantity === 'input_turn_off' &&
+        f.mode === 'turn_off' &&
+        use.operating_state === 'running') ||
+      (f.mode === 'charging' && use.mode.endsWith('_charging')) ||
+      (f.mode.startsWith('charging_') &&
+        normalizedMode(use.mode) === 'charge' &&
+        f.conditions.some((c) => c.key === 'phase')) ||
+      (f.mode === 'ac_input' && ['charging', 'bypass'].includes(use.mode)))
+  );
+}
+function functionalRating(
+  draft: SourceGroundedDraft,
+  use: FunctionalEngineeringUse,
+  quantities: string[],
+  mode = true,
+) {
+  const fs = draft.facts.filter(
+    (f) => quantities.includes(f.quantity) && functionalFactApplies(f, use, mode),
+  );
+  return fs.length && fs.every((f) => equivalentJson(f.normalized, fs[0]!.normalized))
+    ? { value: fs[0]!.normalized.value, ids: fs.map((f) => f.id) }
+    : undefined;
+}
+
+/** The same conditional evaluator is called by Phase 5 and Phase 3. Its YES is
+ * a provisional numeric/functional diagnostic, never a selection authority gate.
+ * Each source condition is conjunctive. A project context cannot erase a source
+ * hold, supply a missing source property, or reclassify an ambiguous edition. */
+export function evaluateFunctionalDiagnostic(
+  context: FunctionalEngineeringContext,
+  instances: readonly { id: string; component_id: string }[],
+  catalog: readonly ComponentLibraryRecord[],
+): FunctionalEngineeringResult {
+  if (context.version === 'functional-engineering.v1')
+    return evaluateV1(
+      context as never,
+      instances,
+      catalog as never,
+    ) as unknown as FunctionalEngineeringResult;
+  if (context.version !== FUNCTIONAL_ENGINEERING_VERSION)
+    throw Error('Unsupported functional engineering context');
+  if (!validContext(context))
+    throw Error('Invalid functional context: ' + JSON.stringify(validContext.errors));
+  const checks: FunctionalEngineeringCheck[] = [],
+    calculations: FunctionalEngineeringCalculation[] = [];
+  const unique = (values: readonly { id: string }[]) => {
+    if (new Set(values.map((v) => v.id)).size !== values.length)
+      throw Error('Ambiguous functional identity');
+  };
+  unique(context.uses);
+  unique(instances);
+  unique(catalog);
+  unique(context.arrays ?? []);
+  unique(context.connections ?? []);
+  const owners = new Map(
+    instances.map((i) => [i.id, catalog.find((c) => c.id === i.component_id)]),
+  );
+  const add = (
+    id: string,
+    subject: string,
+    test: boolean | undefined,
+    reason: string,
+    fact_ids: string[] = [],
+    inputs?: unknown,
+    cause?: FunctionalEngineeringCheck['cause'],
+    independent = false,
+  ) => {
+    checks.push({
+      id,
+      subject,
+      authority: {
+        version: 'functional-authority.v2',
+        kind: independent ? 'independent_rule' : 'provisional_source',
+        component_ids: [...new Set([...owners.values()].flatMap((r) => (r ? [r.id] : [])))].sort(),
+        source_fact_ids: [...new Set(fact_ids)].sort(),
+      },
+      truth: test === undefined ? 'UNKNOWN' : test ? 'YES' : 'NO',
+      cause:
+        cause ??
+        (test === undefined
+          ? 'MISSING_INSTALLED_INPUT'
+          : test
+            ? 'SUPPORTED_CONDITIONAL_DIAGNOSTIC'
+            : 'KNOWN_PHYSICAL_INCOMPATIBILITY'),
+      reason,
+      fact_ids,
+      ...(inputs === undefined ? {} : { inputs }),
+    });
+  };
+  const calculation = (
+    id: string,
+    formula: string,
+    inputs: Record<string, number>,
+    value: number,
+    unit: string,
+    fact_ids: string[],
+    assumptions: string[] = [],
+  ) => {
+    if (!Number.isFinite(value)) throw Error('Nonfinite functional calculation');
+    calculations.push({
+      id,
+      formula,
+      inputs,
+      value,
+      unit,
+      fact_ids: [...new Set(fact_ids)].sort(),
+      assumptions,
+    });
+    return value;
+  };
+  const state = new Map<
+    string,
+    {
+      use: FunctionalEngineeringUse;
+      record: ComponentLibraryRecord;
+      draft: SourceGroundedDraft;
+      fn: EngineeringFunction;
+    }
+  >();
+  for (const use of context.uses) {
+    if (new Set(use.conditions.map((c) => c.key)).size !== use.conditions.length)
+      throw Error('Competing installed functional conditions');
+    const duplicated: Record<string, number | string | undefined> = {
+      input_voltage_v: use.input_voltage_v,
+      battery_voltage_v: use.battery_nominal_voltage_v,
+      duration_s: use.duration_s,
+      power_factor: use.power_factor,
+      input_power_factor: use.input_power_factor,
+      ambient_temperature_c: use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+      measurement_point: use.temperature_point,
+    };
+    for (const c of use.conditions)
+      if (
+        duplicated[c.key] !== undefined &&
+        !(equal(c.value, duplicated[c.key]) || within(duplicated[c.key], c.value) === true)
+      )
+        throw Error('Installed condition conflicts with the explicit functional input: ' + c.key);
+    const record = owners.get(use.instance_id),
+      profile = record?.engineering_profile;
+    const model = profile?.functional_model;
+    if (model && model.version !== FUNCTIONAL_ENGINEERING_VERSION)
+      throw Error(
+        'v2 requires explicit re-preparation of the functional model; no silent v1 migration',
+      );
+    const fn = model?.functions.find((f) => f.id === use.function_id);
+    if (!record || !profile?.source_specification || !fn) {
+      add(
+        use.id + '.function',
+        use.id,
+        undefined,
+        'Exact instance/function/source contract absent',
+        [],
+        undefined,
+        'FUNCTION_OR_PORT_CONTRACT_GAP',
+      );
+      continue;
+    }
+    if (functionalModelErrors(profile).length) throw Error('Invalid source-owned functional model');
+    const draft = parseSourceGroundedDraft(profile.source_specification);
+    state.set(use.id, { use, record, draft, fn });
+    add(
+      use.id + '.authority',
+      use.id,
+      undefined,
+      'Source authority requires current content-bound canonical verification; diagnostic success grants no authority',
+      fn.source_fact_ids,
+      undefined,
+      'AUTHORITY_NOT_ADMITTED',
+    );
+    add(
+      use.id + '.interface',
+      use.id,
+      fn.interfaces.every((i) =>
+        record.ports?.some(
+          (p) => p.id === i.port_id && p.domain === i.domain && p.direction === i.direction,
+        ),
+      ) || undefined,
+      'Logical function interfaces must resolve in the exact product; pinout remains a separate installed prerequisite',
+      fn.source_fact_ids,
+    );
+    if (fn.interfaces.some((i) => i.physical_terminal_status === 'unknown'))
+      add(
+        use.id + '.terminals',
+        use.id,
+        undefined,
+        'Physical terminal/pin identity, mating, conductor and protection installation must be specified',
+        fn.source_fact_ids,
+      );
+    if (use.power_path_id) {
+      const path = record.power_paths?.find((p) => p.id === use.power_path_id);
+      add(
+        use.id + '.active_path_mode',
+        use.id,
+        !!path &&
+          functionalUsesForPath([use], record, use.power_path_id).length === 1 &&
+          fn.interfaces.some((i) => i.port_id === path.from_port) &&
+          fn.interfaces.some((i) => i.port_id === path.to_port),
+        'The declared simultaneous function must use its exact canonical physical path and supported mode',
+        fn.source_fact_ids,
+      );
+    }
+    const facts = (quantities: string[], domain?: 'dc' | 'ac') =>
+      draft.facts.filter(
+        (f) => quantities.includes(f.quantity) && (!domain || f.electrical_domain === domain),
+      );
+    const altitudeContract = fn.altitude_thermal;
+    const altitudeIds = altitudeContract
+      ? [
+          altitudeContract.onset_fact_id,
+          altitudeContract.ceiling_fact_id,
+          altitudeContract.rate_fact_id,
+          ...altitudeContract.rating_fact_ids,
+        ]
+      : [];
+    const altitudeDatum = (id: string) =>
+      draft.facts.find((f) => f.id === id)!.normalized.value as number;
+    const onset = altitudeContract ? altitudeDatum(altitudeContract.onset_fact_id) : undefined;
+    const ceiling = altitudeContract ? altitudeDatum(altitudeContract.ceiling_fact_id) : undefined;
+    const rate = altitudeContract ? altitudeDatum(altitudeContract.rate_fact_id) : undefined;
+    const referenceAmbient = altitudeContract?.reference_conditions.find(
+      (c) => c.key === 'ambient_temperature_c',
+    )?.value as { min: number; max: number } | undefined;
+    const temperatureReduction =
+      altitudeContract && use.altitude_m !== undefined
+        ? calculation(
+            use.id + '.altitude_ambient_reduction',
+            'ambientReduction_degC = rate_degC_per_km * max(0, altitude_m - onset_m) / 1000',
+            { rate_degC_per_km: rate!, altitude_m: use.altitude_m, onset_m: onset! },
+            (rate! * Math.max(0, use.altitude_m - onset!)) / 1000,
+            'degC',
+            altitudeIds,
+            ['1000m = 1km; source-stated ambient correction, no power-curve interpolation'],
+          )
+        : undefined;
+    if (altitudeContract) {
+      add(
+        use.id + '.altitude_scope',
+        use.id,
+        use.altitude_m === undefined
+          ? undefined
+          : use.altitude_m >= 0 && use.altitude_m <= ceiling!,
+        'Source-owned altitude validity is bounded separately from the thermal correction',
+        altitudeIds,
+        { actual_altitude_m: use.altitude_m ?? null, ceiling_m: ceiling! },
+      );
+      add(
+        use.id + '.altitude_thermal',
+        use.id,
+        use.temperature_point !== 'ambient' ||
+          use.temperature_c === undefined ||
+          temperatureReduction === undefined
+          ? undefined
+          : use.temperature_c >= referenceAmbient!.min &&
+              use.temperature_c <= referenceAmbient!.max - temperatureReduction
+            ? true
+            : undefined,
+        'Membership of the full-rating guarantee after source altitude correction; outside this region requires a source curve or another rating, not a blanket prohibition',
+        altitudeIds,
+        {
+          ambient_c: use.temperature_c ?? null,
+          ambient_point: use.temperature_point ?? null,
+          reduction_c: temperatureReduction ?? null,
+          allowed_min_c: referenceAmbient!.min,
+          allowed_max_c:
+            temperatureReduction === undefined
+              ? null
+              : referenceAmbient!.max - temperatureReduction,
+        },
+      );
+    }
+    const appliesAtEnvironment = (
+      f: SourceGroundedFact,
+      operating: FunctionalEngineeringUse = use,
+    ) => {
+      if (!altitudeContract?.rating_fact_ids.includes(f.id))
+        return functionalFactApplies(f, operating, true, false, fn.kind);
+      if (
+        operating.altitude_m === undefined ||
+        operating.altitude_m < 0 ||
+        operating.altitude_m > ceiling! ||
+        operating.temperature_point !== 'ambient' ||
+        operating.temperature_c === undefined
+      )
+        return false;
+      const reduction = (rate! * Math.max(0, operating.altitude_m - onset!)) / 1000;
+      if (
+        operating.temperature_c < referenceAmbient!.min ||
+        operating.temperature_c > referenceAmbient!.max - reduction
+      )
+        return false;
+      return functionalFactApplies(
+        {
+          ...f,
+          conditions: f.conditions.filter(
+            (c) => !altitudeContract.reference_conditions.some((ref) => equivalentJson(ref, c)),
+          ),
+        },
+        operating,
+        true,
+        false,
+        fn.kind,
+      );
+    };
+    const peakCandidate = fn.peak_duty;
+    const peakModeFacts = draft.facts.filter(
+      (f) =>
+        peakCandidate?.rating_fact_ids.includes(f.id) ||
+        peakCandidate?.continuous_rating_fact_ids.includes(f.id),
+    );
+    const peakModesApply =
+      peakCandidate &&
+      use.mode !== undefined &&
+      normalizedMode(use.mode) === normalizedMode(peakCandidate.validity.mode) &&
+      peakModeFacts.every(
+        (f) =>
+          peakFactModeApplies(f, peakCandidate.validity.mode) && peakFactModeApplies(f, use.mode),
+      );
+    const peak =
+      peakCandidate &&
+      !peakCandidate.unresolved_conditions.length &&
+      functionalFactApplies(
+        {
+          ...draft.facts.find((f) => peakCandidate.continuous_rating_fact_ids.includes(f.id))!,
+          mode: peakFactMode(
+            draft.facts.find((f) => peakCandidate.continuous_rating_fact_ids.includes(f.id))!,
+          ),
+          conditions: peakCandidate.validity.conditions,
+        },
+        use,
+      ) &&
+      peakModesApply
+        ? peakCandidate
+        : undefined;
+    if (use.rating_basis === 'peak')
+      add(
+        use.id + '.peak_mode_scope',
+        use.id,
+        peakModesApply ? true : undefined,
+        'Peak and continuous source modes must cover the typed contract and the actual use; absent or competing scope supplies no permission',
+        peakModeFacts.map((f) => f.id),
+        {
+          requested_mode: use.mode ?? null,
+          contract_mode: peakCandidate?.validity.mode ?? null,
+          source_modes: peakModeFacts.map((f) => ({ fact_id: f.id, basis: f.basis, mode: f.mode })),
+        },
+        peakModesApply ? undefined : 'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+      );
+    const dutySatisfied =
+      peak &&
+      use.duration_s !== undefined &&
+      use.duration_s > 0 &&
+      use.duration_s <= peak.peak_duration_s &&
+      use.duty_history &&
+      peak.recovery_alternatives.some(
+        (a) =>
+          use.duty_history!.duration_s >= a.minimum_duration_s &&
+          use.duty_history!.fraction_of_continuous <= a.maximum_load_fraction,
+      );
+    const continuous = (quantities: string[]) =>
+      draft.facts.filter(
+        (f) =>
+          quantities.includes(f.quantity) &&
+          f.basis === 'continuous' &&
+          (!peak || peak.continuous_rating_fact_ids.includes(f.id)) &&
+          appliesAtEnvironment(f, { ...use, rating_basis: 'continuous' }),
+      );
+    const qualified = (f: SourceGroundedFact) => {
+      if (f.basis !== 'peak' || use.rating_basis !== 'peak' || fn.kind !== 'dc_converter')
+        return appliesAtEnvironment(f);
+      if (!dutySatisfied || !peak || !continuous(['output_power']).length) return false;
+      if (!peak.rating_fact_ids.includes(f.id)) return false;
+      const resolution = peak.hold_resolutions.find((r) => r.fact_id === f.id);
+      // The typed producer's exact-snapshot resolution covers only this fact.
+      // Any added/changed source hold invalidates the contract; no prose is read.
+      if (f.unresolved_conditions.length && !resolution) return false;
+      return functionalFactApplies(
+        {
+          ...f,
+          mode: peakFactMode(f),
+          unresolved_conditions: [],
+          conditions: f.conditions.filter(
+            (c) => !peak.reference_conditions.some((r) => equivalentJson(r, c)),
+          ),
+        },
+        use,
+        true,
+        true,
+      );
+    };
+    const select = (
+      quantities: string[],
+      domain?: 'dc' | 'ac',
+      bases?: SourceGroundedFact['basis'][],
+    ) =>
+      facts(quantities, domain).filter((f) => qualified(f) && (!bases || bases.includes(f.basis)));
+    const curve = fn.thermal_curve;
+    const curveTemperature =
+      use.temperature_point === 'ambient' &&
+      use.temperature_c !== undefined &&
+      (!curve?.altitude_correction ||
+        (temperatureReduction !== undefined &&
+          use.altitude_m !== undefined &&
+          use.altitude_m >= 0 &&
+          use.altitude_m <= ceiling!))
+        ? use.temperature_c + (curve?.altitude_correction ? temperatureReduction! : 0)
+        : undefined;
+    const curvePoint = curve
+      ? evaluateThermalRatingCurve(draft, curve, curveTemperature, (f) =>
+          functionalFactApplies(
+            curve.altitude_correction
+              ? { ...f, conditions: f.conditions.filter((c) => c.key !== 'altitude_m') }
+              : f,
+            { ...use, rating_basis: 'continuous' },
+            true,
+            false,
+            fn.kind,
+          ),
+        )
+      : undefined;
+    const curveIds = curvePoint
+      ? [...curvePoint.fact_ids, ...(curve?.altitude_correction ? altitudeIds : [])]
+      : [];
+    if (curvePoint)
+      calculation(
+        use.id + '.continuous_thermal_power',
+        'P_supported = source_rated_W * (f_left + (f_right - f_left) * (effective_ambient - T_left) / (T_right - T_left))',
+        curvePoint.inputs,
+        curvePoint.value,
+        'W',
+        curveIds,
+        [
+          'Source-stated linear segment only; no extrapolation. Effective ambient includes only the separately source-owned altitude correction.',
+        ],
+      );
+    if (curvePoint && altitudeContract) {
+      const thermal = checks.find((c) => c.id === use.id + '.altitude_thermal')!;
+      thermal.truth = 'YES';
+      thermal.cause = 'SUPPORTED_CONDITIONAL_DIAGNOSTIC';
+      thermal.fact_ids = [...new Set(curveIds)];
+      thermal.authority!.source_fact_ids = [...thermal.fact_ids].sort();
+      thermal.reason =
+        'A source-owned derated operating region is established at the actual ambient/altitude point; the separate power/current predicates must still satisfy its calculated ceiling';
+      thermal.inputs = {
+        curve_power_w: curvePoint.value,
+        effective_ambient_c: curveTemperature!,
+        full_rating_region_only: false,
+      };
+    }
+
+    const value = (
+      quantities: string[],
+      domain?: 'dc' | 'ac',
+      bases?: SourceGroundedFact['basis'][],
+    ) => {
+      const fs = select(quantities, domain, bases);
+      const scalar =
+        fs.length && fs.every((f) => equivalentJson(f.normalized, fs[0]!.normalized))
+          ? { value: fs[0]!.normalized.value, ids: fs.map((f) => f.id) }
+          : undefined;
+      if (
+        curvePoint &&
+        quantities.includes('output_power') &&
+        (!bases || bases.includes('continuous')) &&
+        use.rating_basis !== 'peak' &&
+        (!domain ||
+          draft.facts.find((f) => f.id === curve!.base_rating_fact_id)!.electrical_domain ===
+            domain)
+      ) {
+        if (fs.length && (!scalar || scalar.value !== curvePoint.value)) return undefined;
+        return { value: curvePoint.value, ids: [...(scalar?.ids ?? []), ...curveIds] };
+      }
+      return scalar;
+    };
+    const bound = (
+      name: string,
+      quantities: string[],
+      actual: number | undefined,
+      direction: 'max' | 'min' | 'within' = 'max',
+      domain?: 'dc' | 'ac',
+      bases?: SourceGroundedFact['basis'][],
+    ) => {
+      let q = value(quantities, domain, bases);
+      let limitScope = 'published_property';
+      // A qualified delivered-power guarantee also establishes its narrower
+      // environmental validity region. This does not release a held broad
+      // ambient/altitude rating or invent behavior beyond that exact region.
+      const conditionKey = (
+        { ambient: 'ambient_temperature_c', altitude: 'altitude_m' } as Record<string, string>
+      )[name];
+      if (!q && conditionKey && use.output_power_w !== undefined) {
+        const envelopes = continuous(['output_power']).filter(
+          (f) =>
+            f.basis === 'continuous' &&
+            numeric(f.normalized.value) &&
+            f.normalized.value >=
+              (use.rating_basis === 'peak' && peak
+                ? use.output_power_w! / peak.peak_fraction_of_continuous
+                : use.output_power_w!),
+        );
+        const conditions = envelopes.flatMap((f) =>
+          f.conditions
+            .filter(
+              (c) =>
+                c.key === conditionKey &&
+                (numeric(c.value) || (typeof c.value === 'object' && 'min' in c.value)),
+            )
+            .map((c) => ({ f, c })),
+        );
+        if (conditions.length) {
+          const ranges = conditions.map((e) =>
+            numeric(e.c.value)
+              ? { min: e.c.value, max: e.c.value }
+              : (e.c.value as { min: number; max: number }),
+          );
+          q = {
+            value: {
+              min: Math.max(...ranges.map((r) => r.min)),
+              max: Math.min(...ranges.map((r) => r.max)),
+            },
+            ids: [...new Set(conditions.map((e) => e.f.id))],
+          };
+          limitScope = 'qualified_delivered_power_condition';
+        }
+      }
+      if (
+        !q &&
+        name === 'current' &&
+        fn.kind === 'dc_converter' &&
+        !draft.facts.some(
+          (f) =>
+            f.quantity === 'output_current_max' ||
+            (f.quantity === 'output_current' && f.basis === 'absolute'),
+        ) &&
+        use.output_voltage_v !== undefined &&
+        use.output_voltage_v > 0
+      ) {
+        const supportedPower = value(
+          ['output_power'],
+          undefined,
+          use.rating_basis === 'peak' ? ['peak'] : ['continuous'],
+        );
+        const outputRange = value(['output_voltage_range'], 'dc');
+        if (
+          supportedPower &&
+          numeric(supportedPower.value) &&
+          outputRange &&
+          within(use.output_voltage_v, outputRange.value) === true
+        ) {
+          const amps = calculation(
+            use.id + '.supported_output_current',
+            'Isupported = qualified delivered power / selected output voltage',
+            { power_w: supportedPower.value, voltage_v: use.output_voltage_v },
+            supportedPower.value / use.output_voltage_v,
+            'A',
+            [...supportedPower.ids, ...outputRange.ids],
+            [
+              'Supported current at this exact operating point, not a missing independent absolute current ceiling',
+            ],
+          );
+          q = { value: amps, ids: [...supportedPower.ids, ...outputRange.ids] };
+          limitScope = 'qualified_delivered_power_at_output_voltage';
+        }
+      }
+      if (
+        !q &&
+        name === 'ambient' &&
+        curvePoint &&
+        use.output_power_w !== undefined &&
+        use.output_power_w <= curvePoint.value &&
+        use.temperature_point === 'ambient' &&
+        use.temperature_c !== undefined
+      ) {
+        q = { value: { min: use.temperature_c, max: use.temperature_c }, ids: curveIds };
+        limitScope = 'qualified_source_curve_at_actual_point';
+      }
+      if (altitudeContract && name === 'altitude') {
+        q = { value: ceiling!, ids: altitudeIds };
+        limitScope = 'source_owned_altitude_thermal_region';
+      }
+      if (altitudeContract && name === 'ambient' && temperatureReduction !== undefined) {
+        if (
+          q &&
+          limitScope === 'published_property' &&
+          typeof q.value === 'object' &&
+          'min' in q.value
+        ) {
+          q = {
+            value: { min: q.value.min, max: q.value.max - temperatureReduction },
+            ids: [...q.ids, ...altitudeIds],
+          };
+          limitScope = 'source_owned_absolute_ambient_with_altitude_shift';
+        } else if (
+          use.temperature_point === 'ambient' &&
+          use.temperature_c !== undefined &&
+          use.temperature_c >= referenceAmbient!.min &&
+          use.temperature_c <= referenceAmbient!.max - temperatureReduction
+        ) {
+          q = {
+            value: {
+              min: referenceAmbient!.min,
+              max: referenceAmbient!.max - temperatureReduction,
+            },
+            ids: altitudeIds,
+          };
+          limitScope = 'qualified_delivered_power_condition';
+        } else if (limitScope !== 'qualified_source_curve_at_actual_point') q = undefined;
+      }
+      const v = q?.value;
+      const test =
+        actual === undefined || v === undefined
+          ? undefined
+          : direction === 'within'
+            ? within(actual, v)
+            : typeof v === 'number'
+              ? direction === 'max'
+                ? actual <= v
+                : actual >= v
+              : typeof v === 'object' && 'min' in v
+                ? direction === 'max'
+                  ? actual <= v.max
+                  : actual >= v.min
+                : undefined;
+      add(
+        use.id + '.' + name,
+        use.id,
+        test,
+        q
+          ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
+          : 'Source rating absent, contradictory, unqualified, or context not supplied',
+        q?.ids ?? facts(quantities, domain).map((f) => f.id),
+        {
+          actual: actual ?? null,
+          source: v ?? null,
+          ...(context.headroom_preferences ? { comparison: direction } : {}),
+          ...(limitScope === 'published_property' ? {} : { limit_scope: limitScope }),
+        },
+        q
+          ? undefined
+          : facts(quantities, domain).length
+            ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+            : 'SOURCE_NOT_ESTABLISHED',
+      );
+      return q;
+    };
+    const inputV = () => {
+      if (
+        fn.kind === 'inverter_charger' &&
+        !['inversion', 'inverting'].includes(use.mode ?? '') &&
+        facts(['ac_input_acceptance_programming_range'], 'ac').length
+      ) {
+        const source = value(['ac_input_acceptance_programming_range'], 'ac');
+        const range = source?.value,
+          window = use.ac_acceptance_window_v;
+        add(
+          use.id + '.ac_acceptance_configuration',
+          use.id,
+          !window || !range || typeof range !== 'object' || !('min' in range)
+            ? undefined
+            : window.min <= window.max && window.min >= range.min && window.max <= range.max,
+          'The installed AC acceptance window is selected inside the source-qualified programming span; the span is not the installed window.',
+          source?.ids ?? facts(['ac_input_acceptance_programming_range'], 'ac').map((f) => f.id),
+          { selected_window: window ?? null, programming_span: range ?? null },
+        );
+        add(
+          use.id + '.input_voltage',
+          use.id,
+          window === undefined || use.input_voltage_v === undefined
+            ? undefined
+            : use.input_voltage_v >= window.min && use.input_voltage_v <= window.max,
+          'Actual AC input must fit its explicit installed acceptance window. Source tolerances and qualifications remain independent.',
+          source?.ids ?? [],
+          { actual: use.input_voltage_v ?? null, selected_window: window ?? null },
+        );
+        return;
+      }
+      return bound(
+        'input_voltage',
+        ['input_voltage_range'],
+        use.input_voltage_v,
+        'within',
+        fn.kind === 'inverter_charger' && !['inversion', 'inverting'].includes(use.mode ?? '')
+          ? 'ac'
+          : 'dc',
+      );
+    };
+    // Nominal class is not an operating setpoint/range (12V chargers legitimately
+    // charge above12V). Never combine nominal and operating values as competitors.
+    const outputV = () =>
+      bound('output_voltage', ['output_voltage_range'], use.output_voltage_v, 'within', 'dc');
+    const power = () =>
+      bound(
+        'real_power',
+        ['output_power'],
+        use.output_power_w,
+        'max',
+        undefined,
+        use.rating_basis === 'peak'
+          ? ['peak']
+          : use.rating_basis === 'continuous'
+            ? ['continuous']
+            : ['continuous', 'operating'],
+      );
+    const current = (qs: string[]) => {
+      if (qs.includes('output_current_range') && facts(['output_current_range']).length)
+        bound('output_current_range', ['output_current_range'], use.current_a, 'within', 'dc');
+      return bound(
+        'current',
+        qs.filter((q) => q !== 'output_current_range'),
+        use.current_a,
+        'max',
+        'dc',
+        use.rating_basis === 'peak' ? ['peak'] : ['continuous', 'operating', 'absolute'],
+      );
+    };
+    const conditionalMode = !!fn.operating_modes?.length;
+    const physicalModel = record.physical_connection_model;
+    const commonReturnDesign =
+      ['dc_converter', 'charge_controller'].includes(fn.kind) &&
+      physicalModel?.terminals.some(
+        (t) =>
+          t.conductor === 'dc_common_return' &&
+          physicalModel.groups.filter(
+            (g) =>
+              fn.interfaces.some((i) => i.port_id === g.port_id) &&
+              g.terminal_ids.includes(t.point_id),
+          ).length >= 2,
+      );
+    if (conditionalMode || commonReturnDesign || use.return_paths) {
+      const eta = use.efficiency_assumption;
+      const inputCurrent =
+        use.output_power_w !== undefined &&
+        use.input_voltage_v !== undefined &&
+        use.input_voltage_v > 0 &&
+        eta &&
+        eta.fraction > 0 &&
+        eta.fraction <= 1 &&
+        eta.rationale.trim()
+          ? use.output_power_w / eta.fraction / use.input_voltage_v
+          : undefined;
+      let returnTruth: boolean | undefined;
+      if (
+        commonReturnDesign ||
+        use.return_paths ||
+        fn.operating_modes?.find((m) => m.id === use.mode)?.requires_return_path
+      ) {
+        const witness = use.return_paths;
+        const network = context.dc_returns;
+        const source = evaluateDcReturn(
+          network,
+          witness?.source_circuit_id,
+          instances,
+          catalog,
+          inputCurrent,
+        );
+        const receiver = evaluateDcReturn(
+          network,
+          witness?.receiver_circuit_id,
+          instances,
+          catalog,
+          use.current_a,
+        );
+        const node = network?.nodes.find((n) => n.id === witness?.common_terminal_node_id);
+        const terminal = record.physical_connection_model?.terminals.find(
+          (t) => t.point_id === node?.terminal_id,
+        );
+        const circuits = [witness?.source_circuit_id, witness?.receiver_circuit_id].map((id) =>
+          network?.circuits.find((c) => c.id === id),
+        );
+        const common =
+          node?.instance_id === use.instance_id &&
+          terminal?.conductor === 'dc_common_return' &&
+          circuits.every((c) => c && (c.from === node.id || c.to === node.id)) &&
+          circuits[0]?.id !== circuits[1]?.id &&
+          (circuits[0]?.from === node.id ? circuits[0]?.to : circuits[0]?.from) !==
+            (circuits[1]?.from === node.id ? circuits[1]?.to : circuits[1]?.from);
+        const states = [source.status, receiver.status];
+        returnTruth = states.includes('blocked')
+          ? false
+          : states.every((s) => s === 'satisfied') && common
+            ? true
+            : undefined;
+        add(
+          use.id + '.return_network',
+          use.id,
+          returnTruth,
+          'Source and receiving loops must independently reach the same source-backed common terminal with current, integrity, voltage-drop and protection evidence.',
+          [
+            ...new Set([
+              ...fn.source_fact_ids,
+              ...source.fact_ids,
+              ...receiver.fact_ids,
+              ...(terminal?.source_fact_ids ?? []),
+            ]),
+          ],
+          { source, receiver, common_terminal_resolved: common },
+        );
+      }
+      for (const c of conditionalMode
+        ? evaluateConditionalMode(
+            draft,
+            fn.operating_modes!,
+            use.mode,
+            use.direction,
+            use.mode_state,
+            {
+              current_a: use.current_a,
+              input_current_a: inputCurrent,
+              input_voltage_v: use.input_voltage_v,
+              output_voltage_v: use.output_voltage_v,
+              duration_s: use.duration_s,
+              return_path_satisfied: returnTruth,
+            },
+            (f) => functionalFactApplies(f, use, true, false, fn.kind),
+          )
+        : [])
+        add(use.id + '.conditional_mode.' + c.id, use.id, c.truth, c.reason, c.fact_ids, c.inputs);
+      if (conditionalMode)
+        add(
+          use.id + '.conditional_mode.output_point',
+          use.id,
+          use.current_a === undefined ||
+            use.output_voltage_v === undefined ||
+            use.output_power_w === undefined
+            ? undefined
+            : Math.abs(use.current_a * use.output_voltage_v - use.output_power_w) <=
+                Number.EPSILON * Math.max(1, Math.abs(use.output_power_w)),
+          'Directional mode current, voltage and real power must be one simultaneous output point.',
+          fn.source_fact_ids,
+        );
+    }
+    if (fn.kind === 'dc_converter' && !conditionalMode) {
+      if (context.operating_point) {
+        const fields = [use.output_power_w, use.output_voltage_v, use.current_a];
+        const expected =
+          use.output_voltage_v !== undefined && use.current_a !== undefined
+            ? use.output_voltage_v * use.current_a
+            : undefined;
+        const consistent =
+          expected === undefined || use.output_power_w === undefined
+            ? undefined
+            : Math.abs(expected - use.output_power_w) <=
+              Number.EPSILON * Math.max(1, Math.abs(expected), Math.abs(use.output_power_w));
+        // One binary64 relative rounding unit permits the two equivalent input
+        // representations P and V*I; it is numerical encoding, not a rating margin.
+        add(
+          use.id + '.output_point_consistency',
+          use.id,
+          consistent,
+          'Explicit simultaneous output W, V and A must describe the same operating point',
+          fn.source_fact_ids,
+          { requested: fields.map((f) => f ?? null), voltage_times_current_w: expected ?? null },
+        );
+      }
+      inputV();
+      outputV();
+      power();
+      current(
+        use.rating_basis === 'peak'
+          ? ['output_current_peak']
+          : ['output_current', 'output_current_range'],
+      );
+      if (use.rating_basis === 'peak') {
+        add(
+          use.id + '.peak_duration',
+          use.id,
+          !peak || use.duration_s === undefined
+            ? undefined
+            : use.duration_s > 0 && use.duration_s <= peak.peak_duration_s,
+          'Peak time limit is independent of continuous rating and source qualification',
+          peak?.source_fact_ids ?? [],
+        );
+        add(
+          use.id + '.peak_recovery',
+          use.id,
+          !peak || !use.duty_history
+            ? undefined
+            : peak.recovery_alternatives.some(
+                (a) =>
+                  use.duty_history!.duration_s >= a.minimum_duration_s &&
+                  use.duty_history!.fraction_of_continuous <= a.maximum_load_fraction,
+              ),
+          'Explicit preceding load/duration must satisfy a complete source-supported recovery alternative',
+          peak?.source_fact_ids ?? [],
+        );
+        for (const [name, quantities, demand] of [
+          ['power', ['output_power'], use.output_power_w],
+          ['current', ['output_current'], use.current_a],
+        ] as const) {
+          let base = continuous([...quantities]);
+          let values = base.map((f) => f.normalized.value).filter(numeric);
+          if (
+            name === 'current' &&
+            !values.length &&
+            use.output_voltage_v !== undefined &&
+            use.output_voltage_v > 0
+          ) {
+            base = continuous(['output_power']);
+            values = base
+              .map((f) => f.normalized.value)
+              .filter(numeric)
+              .map((p) => p / use.output_voltage_v!);
+            if (values.length && new Set(values).size === 1)
+              calculation(
+                use.id + '.continuous_current_from_power',
+                'Icontinuous_supported = Pcontinuous_qualified / Voutput_actual',
+                { power_w: base[0]!.normalized.value as number, voltage_v: use.output_voltage_v },
+                values[0]!,
+                'A',
+                base.map((f) => f.id),
+                [
+                  'Derived supported operating current; not an independent absolute manufacturer current ceiling',
+                ],
+              );
+          }
+          const limit =
+            peak && values.length && new Set(values).size === 1
+              ? values[0]! * peak.peak_fraction_of_continuous
+              : undefined;
+          if (limit !== undefined)
+            calculation(
+              use.id + '.peak_' + name + '_limit',
+              'Peak bound = applicable continuous bound * source peak fraction',
+              { continuous_bound: values[0]!, peak_fraction: peak!.peak_fraction_of_continuous },
+              limit,
+              name === 'power' ? 'W' : 'A',
+              [...base.map((f) => f.id), ...peak!.source_fact_ids],
+            );
+          add(
+            use.id + '.peak_derated_' + name,
+            use.id,
+            limit === undefined || demand === undefined ? undefined : demand <= limit,
+            'Peak magnitude cannot escape the applicable continuous input/thermal derating context',
+            [...base.map((f) => f.id), ...(peak?.source_fact_ids ?? [])],
+          );
+        }
+      }
+      const direction = value(['internal_power_direction']);
+      const forwardOnly =
+        direction &&
+        typeof direction.value === 'string' &&
+        /\bunidirectional\b|\bforward only\b|\breverse (?:power )?flow (?:is )?(?:prohibited|not permitted)\b/i.test(
+          direction.value,
+        );
+      const declaredForward = fn.interfaces.some(
+        (i) =>
+          i.role === 'input' &&
+          record.power_paths?.some(
+            (p) =>
+              p.from_port === i.port_id &&
+              fn.interfaces.some((o) => o.role === 'output' && o.port_id === p.to_port) &&
+              record.capabilities?.some(
+                (c) => c.id === p.capability_id && c.type === 'dc_to_dc_conversion',
+              ),
+          ),
+      );
+      add(
+        use.id + '.direction',
+        use.id,
+        use.direction === 'reverse'
+          ? forwardOnly
+            ? false
+            : undefined
+          : use.direction === 'forward'
+            ? direction || declaredForward
+              ? true
+              : undefined
+            : undefined,
+        'Reverse NO requires explicit unidirectional/prohibited-flow source meaning; a forward input/output label alone leaves reverse capability unknown',
+        direction?.ids ?? (declaredForward ? fn.source_fact_ids : []),
+      );
+      if (use.operating_state === 'starting')
+        bound('turn_on', ['input_turn_on'], use.input_voltage_v, 'min', 'dc');
+      if (use.operating_state === 'running')
+        bound('turn_off', ['input_turn_off'], use.input_voltage_v, 'min', 'dc');
+      if (use.primary_secondary_tied) {
+        const permission = value(['primary_secondary_tie_permission']);
+        add(
+          use.id + '.primary_secondary_tie',
+          use.id,
+          permission && typeof permission.value === 'boolean' ? permission.value : undefined,
+          'Input/output tie permission is separate from dielectric withstand and galvanic isolation',
+          permission?.ids ?? [],
+        );
+      }
+    }
+    if (
+      (['dc_converter', 'charge_controller'].includes(fn.kind) ||
+        (fn.kind === 'inverter_charger' && ['inversion', 'inverting'].includes(use.mode ?? ''))) &&
+      use.output_power_w !== undefined &&
+      use.output_power_w > 0 &&
+      use.input_voltage_v !== undefined &&
+      use.input_voltage_v > 0
+    ) {
+      const e = use.efficiency_assumption;
+      if (e && e.fraction > 0 && e.fraction <= 1 && e.rationale.trim()) {
+        const inputPower = calculation(
+          use.id + '.input_power',
+          'Pin = Pout / efficiency',
+          { Pout: use.output_power_w, efficiency: e.fraction },
+          use.output_power_w / e.fraction,
+          'W',
+          [],
+          [e.rationale],
+        );
+        const inputCurrent = calculation(
+          use.id + '.input_current',
+          'Iin = Pin / Vin',
+          { Pin: inputPower, Vin: use.input_voltage_v },
+          inputPower / use.input_voltage_v,
+          'A',
+          [],
+          [e.rationale],
+        );
+        if (!conditionalMode && facts(['input_current_max'], 'dc').length)
+          bound('dc_input_current', ['input_current_max'], inputCurrent, 'max', 'dc');
+      } else
+        add(
+          use.id + '.efficiency',
+          use.id,
+          undefined,
+          'Qualified efficiency assumption or applicable measured efficiency required; peak/typical efficiency is not a guaranteed budget',
+        );
+    }
+    if (fn.kind === 'charge_controller' && !conditionalMode) {
+      inputV();
+      outputV();
+      current(['charge_current']);
+      // This is the range of allowed configuration values. A setpoint does
+      // not establish available output current, thermal capacity or battery
+      // acceptance, which retain their own checks.
+      // Opt in via the materialized property binding. Prior snapshots can
+      // retain the source wording without acquiring a new replay obligation.
+      if (
+        profile.property_bindings?.some(
+          (b) => b.property_id === 'charger.configurable_current_range_a',
+        )
+      )
+        bound(
+          'charge_current_setpoint',
+          ['current_setting_range'],
+          use.charger_settings?.max_current_a,
+          'within',
+        );
+      const chargeRating = value(['charge_current']);
+      const supportedWatts =
+        chargeRating && numeric(chargeRating.value) && use.output_voltage_v !== undefined
+          ? calculation(
+              use.id + '.regulated_power_limit',
+              'Pregulated_supported = source_charge_current * actual_output_voltage',
+              { charge_current_a: chargeRating.value, output_voltage_v: use.output_voltage_v },
+              chargeRating.value * use.output_voltage_v,
+              'W',
+              chargeRating.ids,
+              [
+                'Derived at this exact regulated output point; does not replace PV input power, clipping policy or independent absolute limits',
+              ],
+            )
+          : undefined;
+      add(
+        use.id + '.real_power',
+        use.id,
+        use.output_power_w === undefined || supportedWatts === undefined
+          ? undefined
+          : use.output_power_w <= supportedWatts,
+        'Regulated output power must fit source-qualified charge current at the actual output voltage; array input power remains separately mandatory',
+        chargeRating?.ids ?? [],
+        { actual_power_w: use.output_power_w ?? null, supported_power_w: supportedWatts ?? null },
+      );
+      if (draft.facts.some((f) => ['max_input_voc', 'nominal_pv_power'].includes(f.quantity)))
+        add(
+          use.id + '.pv_array',
+          use.id,
+          context.arrays?.some((a) => a.controller_use_id === use.id) ? true : undefined,
+          'Solar source requires explicit physical array, tracker grouping and regulated battery output',
+        );
+      if (!use.charger_settings)
+        add(
+          use.id + '.charge_settings',
+          use.id,
+          undefined,
+          'Battery chemistry, voltage/current limits, equalization and temperature compensation require installed settings',
+        );
+      if (use.optimizer_present) {
+        const permission = value(['optimizer_permission']);
+        add(
+          use.id + '.optimizer',
+          use.id,
+          permission && typeof permission.value === 'boolean' ? permission.value : undefined,
+          'Source optimizer permission must be explicit; controller category does not establish compatibility',
+          permission?.ids ?? [],
+        );
+      }
+    }
+    if (
+      use.output_power_w === 0 &&
+      ['dc_converter', 'charge_controller', 'inverter_charger'].includes(fn.kind)
+    ) {
+      if (use.baseline_input_power_w === undefined) {
+        add(
+          use.id + '.idle_input_budget',
+          use.id,
+          undefined,
+          'Zero delivered output does not establish zero input consumption; effective loaded efficiency cannot supply an unsupported idle/off power budget',
+        );
+      } else {
+        if (
+          fn.kind !== 'inverter_charger' &&
+          use.input_voltage_v !== undefined &&
+          use.input_voltage_v > 0 &&
+          facts(['input_current_max'], 'dc').length
+        )
+          bound(
+            'dc_input_current',
+            ['input_current_max'],
+            use.baseline_input_power_w / use.input_voltage_v,
+            'max',
+            'dc',
+          );
+        const idle = select(['self_consumption', 'self_consumption_less_than']).filter((f) =>
+          ['operating', 'continuous', 'absolute'].includes(f.basis),
+        );
+        const watts = idle.map((f) =>
+          f.normalized.unit === 'W' && typeof f.normalized.value === 'number'
+            ? f.normalized.value
+            : f.normalized.unit === 'mA' &&
+                typeof f.normalized.value === 'number' &&
+                use.input_voltage_v !== undefined
+              ? (f.normalized.value * use.input_voltage_v) / 1000
+              : undefined,
+        );
+        const limit =
+          watts.length && watts.every((w) => w !== undefined) && new Set(watts).size === 1
+            ? watts[0]
+            : undefined;
+        // 1000mA=1A is unit conversion, not a loss allowance. A typical-only
+        // observation cannot establish a guaranteed idle/off input budget.
+        add(
+          use.id + '.idle_input_budget',
+          use.id,
+          limit === undefined ? undefined : use.baseline_input_power_w >= limit,
+          'An explicit baseline allocation must cover the source-qualified idle/off draw at this exact mode/input voltage',
+          idle.map((f) => f.id),
+          { declared_baseline_w: use.baseline_input_power_w, source_idle_w: limit ?? null },
+        );
+      }
+    }
+    if (
+      context.operating_point &&
+      (fn.kind === 'charge_controller' ||
+        (fn.kind === 'inverter_charger' && use.mode === 'charging'))
+    ) {
+      for (const [axis, actual, maximum] of [
+        ['voltage', use.output_voltage_v, use.charger_settings?.max_voltage_v],
+        ['current', use.current_a, use.charger_settings?.max_current_a],
+      ] as const)
+        add(
+          use.id + '.programmed_' + axis,
+          use.id,
+          actual === undefined || maximum === undefined ? undefined : actual <= maximum,
+          'The declared operating point must respect its programmed charger ceiling; settings do not replace published ratings',
+          fn.source_fact_ids,
+          { actual: actual ?? null, programmed_maximum: maximum ?? null },
+        );
+    }
+    if (fn.kind === 'battery') {
+      if (context.operating_point)
+        add(
+          use.id + '.terminal_point',
+          use.id,
+          use.input_voltage_v === undefined || use.output_voltage_v === undefined
+            ? undefined
+            : use.input_voltage_v === use.output_voltage_v,
+          'One bidirectional battery terminal has one instantaneous bus voltage; charging setpoint, energy nominal voltage and system class are separate quantities',
+          fn.source_fact_ids,
+        );
+      bound(
+        'voltage',
+        ['operating_voltage_range'],
+        use.output_voltage_v ?? use.input_voltage_v,
+        'within',
+        'dc',
+      );
+      current(use.direction === 'reverse' ? ['charge_current'] : ['discharge_current']);
+      if (use.rating_basis === 'peak' && use.duration_s === undefined)
+        add(
+          use.id + '.peak_duration',
+          use.id,
+          undefined,
+          'Peak loading requires explicit duration and source repetition/recovery context',
+        );
+      const operation = use.direction === 'reverse' ? 'charge' : 'discharge';
+      bound(
+        'temperature',
+        operation === 'charge'
+          ? ['battery_cell_charge_range', 'charge_temperature_range_with_heating']
+          : ['battery_discharge_range', 'discharge_temperature_range'],
+        use.temperature_c,
+        'within',
+      );
+      const ranges = facts(
+        operation === 'charge'
+          ? ['battery_cell_charge_range']
+          : ['battery_discharge_range', 'discharge_temperature_range'],
+      );
+      const point = ranges
+        .flatMap((f) => f.conditions)
+        .find((c) => c.key === 'measurement_point')?.value;
+      add(
+        use.id + '.temperature_point',
+        use.id,
+        point && use.temperature_point ? point === use.temperature_point : undefined,
+        'Temperature sensor location is not ambient by inference',
+        ranges.map((f) => f.id),
+      );
+      for (const [axis, count] of [
+        ['series', use.series_count],
+        ['parallel', use.parallel_count],
+      ] as const) {
+        if (count === 1)
+          add(
+            use.id + '.' + axis,
+            use.id,
+            true,
+            'One native unit does not assert interconnected bank permission',
+          );
+        else bound(axis, [axis + '_count_max'], count);
+      }
+      if ((use.series_count ?? 1) > 1 || (use.parallel_count ?? 1) > 1)
+        add(
+          use.id + '.matched_bank',
+          use.id,
+          use.matched_bank === true ? true : undefined,
+          'Matched model, capacity, state-of-charge and bank wiring must be explicit',
+        );
+      for (const [name, quantities, actual, dir] of [
+        ['high_cutoff', ['bms_high_voltage_cutoff'], use.input_voltage_v, 'max'],
+        ['low_cutoff', ['bms_discharge_voltage_cutoff'], use.output_voltage_v, 'min'],
+      ] as const)
+        bound(name, [...quantities], actual, dir);
+      if (facts(['bms_temperature_' + operation + '_cutoff']).length)
+        bound('bms_temperature', ['bms_temperature_' + operation + '_cutoff'], use.temperature_c);
+      if (use.bms_state?.recovery_requested) {
+        // A generic reconnect number does not identify the applicable trip.
+        // Require source-owned trip scope before evaluating a reset prerequisite.
+        const scopedRestore = select(['bms_reconnect_voltage']).filter((f) =>
+          f.conditions.some(
+            (c) =>
+              c.key === 'trip_kind' &&
+              c.unit === 'text' &&
+              c.value === use.bms_state?.previous_trip,
+          ),
+        );
+        const restore =
+          scopedRestore.length === 1
+            ? { value: scopedRestore[0]!.normalized.value, ids: [scopedRestore[0]!.id] }
+            : undefined;
+        add(
+          use.id + '.bms_restore',
+          use.id,
+          use.bms_state.previous_trip !== 'low_voltage' ||
+            !restore ||
+            !numeric(restore.value) ||
+            use.bms_state.recovery_voltage_v === undefined
+            ? undefined
+            : use.bms_state.recovery_voltage_v > restore.value,
+          'Low-voltage reconnect threshold is a strict voltage prerequisite, not proof of reset sequence, delay or recovery from another trip',
+          restore?.ids ?? [],
+        );
+      }
+      const requiresHeater = ranges.some((f) =>
+        f.conditions.some((c) => c.key === 'heater_state' && c.value === 'after_heating'),
+      );
+      if (requiresHeater)
+        add(
+          use.id + '.heater_ready',
+          use.id,
+          use.bms_state?.heater_ready === undefined || use.heater_active === undefined
+            ? undefined
+            : use.bms_state.heater_ready && use.heater_active,
+          'A source condition after heating requires explicit installed heater activity and readiness; heater presence alone is insufficient',
+          ranges.map((f) => f.id),
+        );
+      const protection = evaluateCircuitRatingWitness(
+        use.circuit_protection,
+        operation === 'charge' ? use.input_voltage_v : use.output_voltage_v,
+        use.current_a,
+        instances,
+        catalog,
+      );
+      add(
+        use.id + '.bms_installation',
+        use.id,
+        protection.supported === false
+          ? false
+          : !use.bms_state || protection.supported === undefined
+            ? undefined
+            : operation === 'charge'
+              ? use.bms_state.charge_enabled
+              : use.bms_state.discharge_enabled,
+        'Explicit BMS permission and bounded external conductor/protective-device coordination; temperature, recovery and heater checks remain independently mandatory',
+        protection.fact_ids,
+        protection.inputs,
+      );
+      if (use.bms_state && use.current_a !== undefined && use.current_a > 0)
+        add(
+          use.id + '.bms_enabled',
+          use.id,
+          operation === 'charge' ? use.bms_state.charge_enabled : use.bms_state.discharge_enabled,
+          'Explicit installed BMS enable state controls the requested direction; this is an installed scenario assumption, not a manufacturer assertion',
+        );
+      const nominal = record.electrical?.nominal_voltage_v,
+        energy = record.battery?.nominal_energy_wh;
+      if (numeric(nominal) && use.series_count !== undefined)
+        calculation(
+          use.id + '.bank_voltage',
+          'Vbank = Vunit * seriesCount',
+          { Vunit: nominal, seriesCount: use.series_count },
+          nominal * use.series_count,
+          'V',
+          draft.facts.filter((f) => f.quantity === 'nominal_voltage').map((f) => f.id),
+          ['Arithmetic only; independent bank permission and matching predicates remain mandatory'],
+        );
+      if (numeric(energy) && use.series_count !== undefined && use.parallel_count !== undefined)
+        calculation(
+          use.id + '.bank_energy',
+          'Whbank = Whunit * seriesCount * parallelCount',
+          { Whunit: energy, seriesCount: use.series_count, parallelCount: use.parallel_count },
+          energy * use.series_count * use.parallel_count,
+          'Wh',
+          draft.facts.filter((f) => f.quantity === 'energy').map((f) => f.id),
+          ['Nominal energy is not usable energy, dispatch or series/parallel permission'],
+        );
+    }
+    if (fn.kind === 'inverter_charger') {
+      inputV();
+      if (use.frequency_hz !== undefined)
+        bound(
+          'frequency',
+          ['inversion', 'inverting'].includes(use.mode ?? '')
+            ? ['output_frequency_hz']
+            : ['input_frequency_range'],
+          use.frequency_hz,
+          'within',
+          'ac',
+        );
+      if (use.mode === 'inversion' || use.mode === 'inverting') {
+        power();
+        bound('apparent_power', ['output_apparent_power'], use.apparent_power_va, 'max', 'ac');
+        bound('output_voltage', ['output_voltage_nominal'], use.output_voltage_v, 'within', 'ac');
+        const phase = value(['ac_phase'], 'ac');
+        add(
+          use.id + '.phase',
+          use.id,
+          phase && use.ac_relationship ? phase.value === use.ac_relationship : undefined,
+          'Phase/leg relationship must be source-established, not inferred from120V',
+          phase?.ids ?? [],
+        );
+        if (use.output_power_w !== undefined && use.apparent_power_va !== undefined)
+          add(
+            use.id + '.power_factor',
+            use.id,
+            use.power_factor === undefined
+              ? undefined
+              : use.power_factor > 0 &&
+                  use.power_factor <= 1 &&
+                  use.output_power_w === use.apparent_power_va * use.power_factor,
+            'W and VA remain separate; explicit power factor must reproduce requested real power',
+          );
+      } else if (use.mode === 'charging') {
+        outputV();
+        current(['charge_current']);
+        const charge = value(['charge_current'], 'dc');
+        const chargeLimit =
+          charge && numeric(charge.value) && use.output_voltage_v !== undefined
+            ? calculation(
+                use.id + '.charge_power_limit',
+                'Pcharge_supported = Icharge_qualified * Vdc_output_actual',
+                { current_a: charge.value, voltage_v: use.output_voltage_v },
+                charge.value * use.output_voltage_v,
+                'W',
+                charge.ids,
+                ['Supported installed charging point, not an independent published watt rating'],
+              )
+            : undefined;
+        add(
+          use.id + '.charge_power',
+          use.id,
+          chargeLimit === undefined || use.output_power_w === undefined
+            ? undefined
+            : use.output_power_w <= chargeLimit,
+          'Charging power uses source-qualified current and separately checked actual DC output voltage',
+          charge?.ids ?? [],
+          { actual_power_w: use.output_power_w ?? null, limit_w: chargeLimit ?? null },
+        );
+      } else if (use.mode === 'bypass') {
+        bound('output_voltage', ['input_voltage_range'], use.output_voltage_v, 'within', 'ac');
+        bound(
+          'transfer_current',
+          ['transfer_current', 'transfer_capacity'],
+          use.bypass_load_a,
+          'max',
+          'ac',
+        );
+        const transfer = value(['transfer_current', 'transfer_capacity'], 'ac');
+        const watts =
+          transfer &&
+          numeric(transfer.value) &&
+          use.output_voltage_v !== undefined &&
+          use.power_factor !== undefined &&
+          use.power_factor > 0 &&
+          use.power_factor <= 1
+            ? calculation(
+                use.id + '.transfer_power_limit',
+                'Ptransfer_supported = Itransfer_rated * Vac * explicit_load_power_factor',
+                {
+                  current_a: transfer.value,
+                  voltage_v: use.output_voltage_v,
+                  power_factor: use.power_factor,
+                },
+                transfer.value * use.output_voltage_v * use.power_factor,
+                'W',
+                transfer.ids,
+                [
+                  'Derived real-power budget for this load PF; never a publisher W-vs-VA substitution',
+                ],
+              )
+            : undefined;
+        add(
+          use.id + '.transfer_power',
+          use.id,
+          watts === undefined || use.output_power_w === undefined
+            ? undefined
+            : use.output_power_w <= watts,
+          'Source-qualified transfer current and explicit load PF define this pass-through power budget',
+          transfer?.ids ?? [],
+          { actual_power_w: use.output_power_w ?? null, limit_w: watts ?? null },
+        );
+        add(
+          use.id + '.source',
+          use.id,
+          use.source_present,
+          'Bypass requires the declared installed AC source',
+        );
+      } else
+        add(
+          use.id + '.mode',
+          use.id,
+          undefined,
+          'Select inversion, charging or bypass for the exact single physical device',
+        );
+      if (use.bypass_load_a !== undefined || use.charger_input_a !== undefined) {
+        const loaded = use.efficiency_assumption;
+        const pointInput =
+          use.output_power_w !== undefined &&
+          use.input_voltage_v !== undefined &&
+          use.input_power_factor !== undefined &&
+          loaded?.rationale.trim()
+            ? use.output_power_w / loaded.fraction / (use.input_voltage_v * use.input_power_factor)
+            : undefined;
+        if (context.operating_point && pointInput !== undefined && use.power_path_id !== undefined)
+          calculation(
+            use.id + '.own_ac_input_current',
+            'Iown = Pout / eta / (Vac_input * explicit_input_PF)',
+            {
+              output_power_w: use.output_power_w!,
+              efficiency: loaded!.fraction,
+              voltage_v: use.input_voltage_v!,
+              input_power_factor: use.input_power_factor!,
+            },
+            pointInput,
+            'A',
+            [],
+            [loaded!.rationale],
+          );
+        const pointExtra =
+          use.mode === 'bypass'
+            ? use.charger_input_a
+            : use.mode === 'charging'
+              ? use.bypass_load_a
+              : undefined;
+        const pointTotal =
+          pointInput === undefined || pointExtra === undefined
+            ? undefined
+            : pointInput + pointExtra;
+        const total = context.operating_point
+          ? pointTotal === undefined
+            ? undefined
+            : calculation(
+                use.id + '.shared_ac_current',
+                'Iac_input_total = selected_path_output_W / eta_loaded / (Vac_input * explicit_input_PF) + other_declared_input_A',
+                {
+                  output_power_w: use.output_power_w!,
+                  efficiency: loaded!.fraction,
+                  voltage_v: use.input_voltage_v!,
+                  input_power_factor: use.input_power_factor!,
+                  other_input_a: pointExtra!,
+                },
+                pointTotal,
+                'A',
+                [],
+                [
+                  'Explicit hypothetical loaded input point; no output-PF reuse or idle/standby default',
+                ],
+              )
+          : use.bypass_load_a === undefined || use.charger_input_a === undefined
+            ? undefined
+            : calculation(
+                use.id + '.shared_ac_current',
+                'Iinput = Ibypass + Icharger',
+                { Ibypass: use.bypass_load_a, Icharger: use.charger_input_a },
+                use.bypass_load_a + use.charger_input_a,
+                'A',
+                [],
+              );
+        add(
+          use.id + '.source_current',
+          use.id,
+          total === undefined || use.source_limit_a === undefined
+            ? undefined
+            : total <= use.source_limit_a,
+          'Concurrent charger and pass-through demand must share the same explicitly programmed/source AC current budget',
+        );
+        bound(
+          'input_current',
+          use.mode === 'charging'
+            ? ['input_current_max', 'ac_input_current_per_leg', 'charger_ac_input_current']
+            : ['input_current_max', 'ac_input_current_per_leg'],
+          total,
+          'max',
+          'ac',
+        );
+      }
+      const bond = value(
+        use.mode === 'inversion' || use.mode === 'inverting'
+          ? ['neutral_bond_inverting']
+          : ['neutral_bond_charging'],
+      );
+      const expectedBond =
+        bond && typeof bond.value === 'string'
+          ? /\bopens?\b/i.test(bond.value)
+            ? 'open'
+            : /connected to chassis|bond closes/i.test(bond.value)
+              ? 'closed'
+              : undefined
+          : undefined;
+      add(
+        use.id + '.neutral_bond',
+        use.id,
+        expectedBond === undefined || use.neutral_bond_state === undefined
+          ? undefined
+          : expectedBond === use.neutral_bond_state,
+        'Exact source-qualified mode-specific neutral bond state differs from AC protective earth and DC fault/chassis bonding',
+        bond?.ids ?? [],
+      );
+      if (use.source_neutral_bonded !== undefined)
+        add(
+          use.id + '.source_bond_coordination',
+          use.id,
+          use.neutral_bond_state === undefined || !use.source_present
+            ? undefined
+            : use.source_neutral_bonded && use.neutral_bond_state === 'closed'
+              ? false
+              : undefined,
+          'A declared bonded shore source and closed downstream neutral bond cannot be silently treated as an approved neutral/fault topology; remaining return-path and transfer context stays unresolved',
+        );
+      if (use.ac_loads || use.envelope_demands) {
+        const modes =
+          profile.ac_modes?.filter(
+            (m) => m.kind === (use.mode === 'bypass' ? 'bypass' : 'inversion'),
+          ) ?? [];
+        const mode = use.profile_ac_mode ?? (modes.length === 1 ? modes[0]!.id : undefined);
+        const operating: OperatingScenario = {
+          component_id: record.id,
+          demands: use.envelope_demands ?? [],
+          ...(mode ? { mode } : {}),
+          ...(use.ac_loads ? { ac_loads: use.ac_loads } : {}),
+          ...(use.source_present === undefined ? {} : { source_present: use.source_present }),
+          ...(use.source_relationship ? { source_relationship: use.source_relationship } : {}),
+          ...(use.source_line_neutral_v === undefined
+            ? {}
+            : { source_line_neutral_v: use.source_line_neutral_v }),
+          ...(use.source_line_line_v === undefined
+            ? {}
+            : { source_line_line_v: use.source_line_line_v }),
+          ...(use.neutral_current_a === undefined
+            ? {}
+            : { neutral_current_a: use.neutral_current_a }),
+          ...(use.temperature_c === undefined ? {} : { temperature_c: use.temperature_c }),
+          ...(use.required_capacity_group_ids
+            ? { required_capacity_group_ids: use.required_capacity_group_ids }
+            : {}),
+        };
+        // Existing AC leg/neutral/shared-capacity evaluator remains the owner.
+        // Invocation is late: profile -> function -> envelope -> profile is an
+        // existing style of runtime cycle; no eager cross-module helper is run.
+        const envelope = evaluateEngineeringEnvelope({
+          schema_version: 'engineering-envelope-input.v1',
+          profiles: [profile],
+          operating,
+        });
+        envelope.checks.forEach((c, i) =>
+          add(
+            use.id + '.operating.' + i + '.' + c.code,
+            use.id,
+            c.status === 'BLOCKED' ? false : c.status === 'ELIGIBLE' ? true : undefined,
+            c.explanation,
+            c.evidence_ids,
+            { actual: c.actual ?? null, limit: c.limit ?? null, unit: c.unit ?? null },
+            c.status === 'UNRESOLVED' ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE' : undefined,
+          ),
+        );
+        for (const c of envelope.calculations)
+          calculation(
+            use.id + '.operating.' + c.id,
+            c.formula,
+            c.inputs,
+            c.value,
+            c.unit,
+            c.evidence_ids,
+            c.assumptions,
+          );
+      }
+    }
+    if (fn.kind === 'monitor') {
+      inputV();
+      const shunt = use.installed_shunt;
+      if (
+        shunt &&
+        shunt.current_a > 0 &&
+        shunt.drop_mv > 0 &&
+        use.measured_current_a !== undefined
+      ) {
+        const drop = calculation(
+          use.id + '.shunt_drop',
+          'drop_mV = current_A * nominal_drop_mV / nominal_current_A',
+          {
+            current_A: use.measured_current_a,
+            nominal_drop_mV: shunt.drop_mv,
+            nominal_current_A: shunt.current_a,
+          },
+          (use.measured_current_a * shunt.drop_mv) / shunt.current_a,
+          'mV',
+          [],
+          ['Installer-supplied shunt transfer, not a measurement maximum'],
+        );
+        add(
+          use.id + '.shunt_transfer',
+          use.id,
+          use.measured_drop_mv === undefined ? undefined : use.measured_drop_mv === drop,
+          'Installed calibrated transfer compared without borrowing a different reference-shunt maximum',
+        );
+        add(
+          use.id + '.calibration',
+          use.id,
+          shunt.configured && shunt.zero_calibrated ? true : undefined,
+          'Installed shunt A/mV settings and zero calibration required',
+        );
+      } else
+        add(
+          use.id + '.shunt_transfer',
+          use.id,
+          undefined,
+          'Actual installed shunt A/mV transfer and measurement required',
+        );
+      bound(
+        'measurement_limit',
+        ['shunt_measurement_max'],
+        use.measured_current_a === undefined ? undefined : Math.abs(use.measured_current_a),
+        'max',
+      );
+      // A scalar measurement maximum is a magnitude ceiling in either current
+      // direction. A published signed interval retains its directional bounds.
+      if (facts(['measurement_current_range']).length)
+        bound('measurement_range', ['measurement_current_range'], use.measured_current_a, 'within');
+      const nominalCurrent = functionalRating(draft, use, ['reference_shunt_current'], false),
+        nominalDrop = functionalRating(draft, use, ['reference_shunt_drop'], false);
+      add(
+        use.id + '.shunt_configuration',
+        use.id,
+        !shunt || !nominalCurrent || !nominalDrop
+          ? undefined
+          : shunt.current_a === nominalCurrent.value && shunt.drop_mv === nominalDrop.value
+            ? true
+            : undefined,
+        'Exact nominal transfer may establish configured reference compatibility; a different shunt requires its own source-supported alternative and never borrows a measurement maximum',
+        [...(nominalCurrent?.ids ?? []), ...(nominalDrop?.ids ?? [])],
+      );
+      const accuracy = value(['current_accuracy_percent']),
+        a = profile.instrumentation?.accuracy?.find((a) => a.quantity === 'current');
+      const applicable =
+        accuracy &&
+        a &&
+        a.electrical_domain === 'dc' &&
+        a.basis !== 'unknown' &&
+        a.basis === use.accuracy_basis &&
+        a.range &&
+        use.measured_current_a !== undefined &&
+        within(use.measured_current_a, a.range) === true &&
+        a.temperature_c &&
+        use.temperature_c !== undefined &&
+        within(use.temperature_c, a.temperature_c) === true &&
+        (a.required_shunt_a === undefined ||
+          (shunt?.current_a === a.required_shunt_a && shunt?.drop_mv === a.required_shunt_drop_mv));
+      add(
+        use.id + '.accuracy',
+        use.id,
+        applicable && numeric(accuracy.value) && use.required_accuracy_percent !== undefined
+          ? accuracy.value <= use.required_accuracy_percent
+          : undefined,
+        'Accuracy requires source denominator, DC measurement domain, range, reference shunt and applicable temperature; calibration is a separate prerequisite',
+        accuracy?.ids ?? [],
+      );
+      add(
+        use.id + '.measurement_path',
+        use.id,
+        context.connections?.some((c) => c.kind === 'measurement' && c.to_use_id === use.id)
+          ? true
+          : undefined,
+        'Measurement relation must link the same battery/load path; monitor does not provide load current',
+      );
+    }
+    if (fn.kind === 'disconnect' || fn.kind === 'distribution') {
+      if (fn.kind === 'disconnect') {
+        if (use.automatic_switch) {
+          const control = use.automatic_switch;
+          const nominalControl = value(['control_nominal_voltage']);
+          add(
+            use.id + '.control_voltage',
+            use.id,
+            !nominalControl ||
+              !numeric(nominalControl.value) ||
+              nominalControl.value !== control.control_voltage_v
+              ? undefined
+              : true,
+            'Nominal control-class agreement is not an operating-voltage range; a different supplied voltage stays unknown without a source-qualified operating bound',
+            nominalControl?.ids ?? [],
+          );
+          bound(
+            'control_operating_voltage',
+            ['control_operating_voltage_range'],
+            control.control_voltage_v,
+            'within',
+          );
+          const supported = value(['switching_modes']);
+          let expected: boolean | undefined;
+          const used: string[] = [];
+          if (supported) {
+            if (control.control_mode === 'manual_open') expected = false;
+            else if (control.control_mode === 'manual_closed') expected = true;
+            else {
+              // Sustained-voltage delays are minimum trigger times, distinct
+              // from a peak rating's maximum permitted operating duration.
+              const triggered = (quantity: string, side: 'min' | 'max') =>
+                facts([quantity]).filter((f) => {
+                  if (
+                    !qualifyEngineeringProperty(f, 'functional-v1').typed ||
+                    !numeric(f.normalized.value)
+                  )
+                    return false;
+                  const delay = f.conditions.find((c) => c.key === 'duration_s' && c.unit === 's');
+                  if (f.conditions.some((c) => c !== delay)) return false;
+                  const duration = delay?.value;
+                  return (
+                    (duration === undefined ||
+                      (numeric(duration) && control.steady_duration_s >= duration)) &&
+                    (side === 'min'
+                      ? control.sensed_voltage_v >= f.normalized.value
+                      : control.sensed_voltage_v <= f.normalized.value)
+                  );
+                });
+              const lock = [
+                  ...triggered('lockout_voltage_low', 'max'),
+                  ...triggered('lockout_voltage_high', 'min'),
+                ],
+                open = triggered('open_low_voltage', 'max'),
+                close = triggered('combine_voltage', 'min');
+              used.push(...[...lock, ...open, ...close].map((f) => f.id));
+              if (lock.length || open.length) expected = false;
+              else if (close.length) expected = true;
+              // With no proven trigger the previous latched state is unknown.
+            }
+          }
+          add(
+            use.id + '.automatic_state',
+            use.id,
+            expected === undefined || use.switch_closed === undefined
+              ? undefined
+              : expected === use.switch_closed,
+            'Source-qualified sustained voltage triggers or explicit manual mode determine contact state; missing history, isolation wiring and malformed operating range remain independent holds',
+            [...(supported?.ids ?? []), ...used],
+          );
+        }
+        add(
+          use.id + '.switch_state',
+          use.id,
+          use.switch_closed,
+          'An open disconnect interrupts the selected supply path; missing state is unknown',
+        );
+        bound(
+          'contact_current',
+          ['contact_current'],
+          use.current_a,
+          'max',
+          'dc',
+          use.rating_basis === 'peak' ? ['peak'] : ['continuous'],
+        );
+        bound('contact_voltage', ['max_contact_voltage'], use.input_voltage_v);
+        if (use.switching_under_load)
+          bound('live_switching', ['live_switching_current'], use.current_a);
+        if (use.prospective_fault_a !== undefined)
+          add(
+            use.id + '.fault_interruption',
+            use.id,
+            false,
+            'Disconnect/contact carry rating is not an overcurrent protective-device interrupting rating',
+            fn.source_fact_ids,
+            {
+              rule: 'ordinary_contact_is_not_ocpd',
+              prospective_fault_a: use.prospective_fault_a,
+              premise_origin: 'source_owned_function_identity_requires_admission',
+            },
+          );
+      } else {
+        bound('branches', ['branch_count'], use.branch_count ?? use.parallel_count);
+        const branchCount = use.branch_count ?? use.parallel_count;
+        const branches = use.branch_circuits;
+        if (branches && new Set(branches.map((b) => b.id)).size !== branches.length)
+          throw new TypeError('Duplicate installed branch circuit');
+        const proofs = branches?.map((b) =>
+          evaluateCircuitRatingWitness(b.protection, b.voltage_v, b.current_a, instances, catalog),
+        );
+        const complete = branchCount !== undefined && branches?.length === branchCount;
+        add(
+          use.id + '.branch_protection',
+          use.id,
+          proofs?.some((p) => p.supported === false)
+            ? false
+            : !complete || !proofs || proofs.some((p) => p.supported === undefined)
+              ? undefined
+              : true,
+          'Every declared installed branch needs its exact external protective witness and conductor budgets; a suggested upstream fuse is not a fitted branch OCPD',
+          proofs?.flatMap((p) => p.fact_ids) ?? [],
+          { expected_branches: branchCount ?? null, proofs: proofs ?? null },
+        );
+        const branchCurrent = branches?.reduce((n, b) => n + b.current_a, 0);
+        add(
+          use.id + '.branch_budget',
+          use.id,
+          !complete ||
+            branchCurrent === undefined ||
+            use.current_a === undefined ||
+            use.input_voltage_v === undefined
+            ? undefined
+            : branchCurrent <= use.current_a &&
+                branches!.every((b) => b.voltage_v === use.input_voltage_v),
+          'Explicit simultaneous branch currents cannot exceed the declared distribution input budget; no diversity or branch-voltage conversion inferred',
+          fn.source_fact_ids,
+          { branch_current_a: branchCurrent ?? null, input_current_a: use.current_a ?? null },
+        );
+      }
+      const protection = evaluateCircuitRatingWitness(
+        use.circuit_protection,
+        use.input_voltage_v,
+        use.current_a,
+        instances,
+        catalog,
+      );
+      add(
+        use.id + '.conductor_protection',
+        use.id,
+        protection.supported,
+        protection.reason,
+        protection.fact_ids,
+        protection.inputs,
+      );
+    }
+    if (use.protocol !== undefined || use.peer_protocol !== undefined)
+      add(
+        use.id + '.protocol',
+        use.id,
+        use.protocol === undefined ||
+          use.peer_protocol === undefined ||
+          use.electrical_interface === undefined ||
+          use.peer_electrical_interface === undefined
+          ? undefined
+          : use.protocol !== use.peer_protocol ||
+              use.electrical_interface !== use.peer_electrical_interface
+            ? false
+            : undefined,
+        'Known declared protocol/interface mismatch fails; matching labels alone remain unresolved pending the existing installed communication relationship/requirements evaluator',
+      );
+    if (use.requires_isolation) {
+      const isolation = value(['galvanic_isolation', 'pv_battery_isolation']);
+      add(
+        use.id + '.isolation',
+        use.id,
+        isolation && typeof isolation.value === 'boolean' ? isolation.value : undefined,
+        'Explicit functional isolation differs from a dielectric withstand test; absent/held isolation remains unknown',
+        isolation?.ids ?? [],
+      );
+    }
+    if (use.input_voltage_v !== undefined) {
+      const consumption = select([
+        'supply_current_less_than',
+        'no_load_current_less_than',
+        'standby_current_less_than',
+        'self_consumption_less_than',
+      ]);
+      if (
+        consumption.length === 1 &&
+        consumption[0]!.normalized.unit === 'mA' &&
+        numeric(consumption[0]!.normalized.value)
+      ) {
+        const f = consumption[0]!,
+          current = f.normalized.value as number;
+        const amount = calculation(
+          use.id + '.supply_power_upper',
+          'Psupply < Vin * Ibound_mA / 1000',
+          { Vin: use.input_voltage_v, Ibound_mA: current },
+          (use.input_voltage_v * current) / 1000,
+          'W',
+          [f.id],
+          ['1000mA =1A; strict upper bound is not exact idle/off energy or zero'],
+        );
+        calculations[calculations.length - 1]!.relation = 'less_than';
+        add(
+          use.id + '.supply_draw',
+          use.id,
+          true,
+          'Calculated the applicable source-stated strict current bound at the explicit supply voltage; unknown operating schedules remain unknown',
+          [f.id],
+          { power_w_upper: amount, relation: 'less_than' },
+        );
+      }
+    }
+    if (facts(['altitude_max']).length) bound('altitude', ['altitude_max'], use.altitude_m);
+    if (facts(['humidity_max']).length)
+      bound('humidity', ['humidity_max'], use.relative_humidity_percent);
+    if (facts(['humidity_range']).length)
+      bound('humidity_range', ['humidity_range'], use.relative_humidity_percent, 'within');
+    if (facts(['mounting_support_mass_min']).length)
+      bound('mounting_support', ['mounting_support_mass_min'], use.mounting_support_mass_kg, 'min');
+    if (draft.facts.some((f) => f.quantity === 'ambient_temperature_range'))
+      bound(
+        'ambient',
+        ['ambient_temperature_range'],
+        use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+        'within',
+      );
+    if (draft.facts.some((f) => f.quantity === 'installed_ambient_max'))
+      bound(
+        'installed_ambient',
+        ['installed_ambient_max'],
+        use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+        'max',
+      );
+    for (const side of ['above', 'below', 'left', 'right'] as const)
+      if (facts(['clearance_' + side]).length)
+        bound('clearance_' + side, ['clearance_' + side], use.clearances_mm?.[side], 'min');
+  }
+  // System consumers below preserve exact physical instances and reuse these
+  // source-owned facts. No connection materializes absent wiring or protection.
+  evaluateFunctionalArrays(context, state, owners, add, calculation);
+  const occupancies = new Map<string, FunctionalEngineeringUse[]>();
+  for (const use of context.uses) {
+    const key = use.instance_id + '\0' + use.function_id;
+    occupancies.set(key, [...(occupancies.get(key) ?? []), use]);
+  }
+  for (const uses of occupancies.values())
+    if (uses.length > 1) {
+      const record = owners.get(uses[0]!.instance_id)!,
+        profile = record?.engineering_profile;
+      const mode = uses[0]!.profile_ac_mode;
+      const inventory = profile?.shared_capacity_inventory?.find((i) => i.mode === mode);
+      const complete =
+        !!mode &&
+        uses.every((u) => u.profile_ac_mode === mode && !!u.power_path_id) &&
+        new Set(uses.map((u) => u.power_path_id)).size === uses.length;
+      const demands = uses.map((u) => ({
+        path_id: u.power_path_id!,
+        unit: 'A' as const,
+        value: calculations.find((c) => c.id === u.id + '.own_ac_input_current')?.value,
+      }));
+      const known = complete && inventory && demands.every((d) => d.value !== undefined);
+      const envelope = known
+        ? evaluateEngineeringEnvelope({
+            schema_version: 'engineering-envelope-input.v1',
+            profiles: [profile!],
+            operating: {
+              component_id: record.id,
+              mode: mode!,
+              demands: demands.map((d) => ({ ...d, value: d.value! })),
+              required_capacity_group_ids: inventory!.group_ids,
+              ...(uses[0]!.temperature_c === undefined
+                ? {}
+                : { temperature_c: uses[0]!.temperature_c }),
+            },
+          })
+        : undefined;
+      add(
+        uses[0]!.id + '.shared_occupancy',
+        uses[0]!.instance_id,
+        envelope?.checks.some((c) => c.status === 'BLOCKED')
+          ? false
+          : envelope?.checks.length && envelope.checks.every((c) => c.status === 'ELIGIBLE')
+            ? true
+            : undefined,
+        'Concurrent physical paths require a complete source-owned mode/group inventory and the same existing shared-boundary consumer; loss-inclusive AC input demands are counted once',
+        envelope?.checks.flatMap((c) => c.evidence_ids) ?? [],
+        {
+          mode: mode ?? null,
+          demands: demands.map((d) => ({ ...d, value: d.value ?? null })),
+          checks: envelope?.checks ?? [],
+        },
+      );
+    }
+  for (const c of context.connections ?? []) {
+    const from = state.get(c.from_use_id),
+      to = state.get(c.to_use_id);
+    if (!from || !to) throw Error('Functional connection references a missing use');
+    const fp = from.fn.interfaces.find((i) => i.port_id === c.from_port_id),
+      tp = to.fn.interfaces.find((i) => i.port_id === c.to_port_id);
+    if (!fp || !tp) throw Error('Functional connection references a missing interface');
+    add(
+      c.id + '.domain',
+      c.id,
+      fp.domain === tp.domain,
+      'Physical electrical domains must match; a wire does not convert voltage',
+      [...from.fn.source_fact_ids, ...to.fn.source_fact_ids],
+      {
+        declared_from_domain: fp.domain,
+        declared_to_domain: tp.domain,
+        premise_origin: 'source_owned_interfaces_require_admission',
+      },
+    );
+    if (c.kind === 'measurement') {
+      if (context.operating_point) {
+        const expected =
+          from.use.current_a === undefined || !from.use.direction || !c.measurement_polarity
+            ? undefined
+            : from.use.current_a *
+              (from.use.direction === 'reverse' ? -1 : 1) *
+              (c.measurement_polarity === 'negative_forward' ? -1 : 1);
+        add(
+          c.id + '.measured_path_current',
+          c.id,
+          expected === undefined || to.use.measured_current_a === undefined
+            ? undefined
+            : expected === to.use.measured_current_a,
+          'A point-scoped series shunt measures the linked path current with explicit installer polarity; a separate nameplate transfer cannot supply the actual current or orientation',
+          [...from.fn.source_fact_ids, ...to.fn.source_fact_ids],
+          {
+            expected_current_a: expected ?? null,
+            measured_current_a: to.use.measured_current_a ?? null,
+          },
+        );
+      }
+      add(
+        c.id + '.relationship',
+        c.id,
+        to.fn.kind === 'monitor' && tp.role === 'sense',
+        'Sense relationship is separate from the power circuit; no monitor capacity contribution',
+      );
+    } else {
+      add(
+        c.id + '.direction',
+        c.id,
+        fp.direction !== 'input' && tp.direction !== 'output',
+        'Output-to-input power flow must follow the exact functional interface directions',
+      );
+      const voltageFrom = from.use.output_voltage_v,
+        voltageTo = to.use.input_voltage_v;
+      add(
+        c.id + '.voltage',
+        c.id,
+        voltageFrom === undefined || voltageTo === undefined
+          ? undefined
+          : voltageFrom === voltageTo,
+        'Project-declared connected boundary voltages must agree; this wire-intent contradiction does not establish a product interface rating',
+        [],
+        {
+          from_voltage_v: voltageFrom ?? null,
+          to_voltage_v: voltageTo ?? null,
+          premise_origin: 'explicit_installed_project_boundaries',
+        },
+        undefined,
+        true,
+      );
+      if (c.kind === 'charging') {
+        add(
+          c.id + '.regulated_charge',
+          c.id,
+          from.fn.kind === 'charge_controller' || from.fn.kind === 'inverter_charger',
+          'Variable PV source is not a regulated battery charger',
+        );
+        const settings = from.use.charger_settings;
+        const maximum = functionalRating(to.draft, to.use, ['charge_voltage_max'], false);
+        const band = functionalRating(to.draft, to.use, ['bulk_absorption_range'], false);
+        add(
+          c.id + '.charge_voltage',
+          c.id,
+          !settings || !maximum || !numeric(maximum.value)
+            ? undefined
+            : settings.max_voltage_v <= maximum.value,
+          'Configured charger ceiling compared with source-stated battery maximum; a hard negative survives missing BMS evidence',
+          maximum?.ids ?? [],
+        );
+        add(
+          c.id + '.charge_setpoint',
+          c.id,
+          !settings || !band ? undefined : within(settings.max_voltage_v, band.value),
+          'Configured absorption voltage must satisfy the exact battery charge domain',
+          band?.ids ?? [],
+        );
+        const chemistry = functionalRating(to.draft, to.use, ['chemistry'], false);
+        add(
+          c.id + '.chemistry',
+          c.id,
+          !settings || !chemistry || typeof chemistry.value !== 'string'
+            ? undefined
+            : chemistry.value.toLowerCase() === settings.chemistry.toLowerCase(),
+          'Explicit battery chemistry and configured charger chemistry must agree; category/model names supply neither',
+          chemistry?.ids ?? [],
+        );
+        const currentLimit = to.draft.facts.filter(
+          (f) =>
+            f.quantity === 'charge_current' &&
+            ['continuous', 'absolute', 'operating'].includes(f.basis) &&
+            functionalFactApplies(f, to.use, false),
+        );
+        const limits = currentLimit.map((f) => f.normalized.value).filter(numeric);
+        add(
+          c.id + '.charge_current',
+          c.id,
+          !settings || !limits.length || new Set(limits).size !== 1
+            ? undefined
+            : settings.max_current_a <= limits[0]!,
+          'Continuous battery charge acceptance is distinct from recommended current or BMS trip/peak rating',
+          currentLimit.map((f) => f.id),
+        );
+        const batteryChecks = checks.filter(
+          (check) => check.subject === to.use.id && !check.id.endsWith('.authority'),
+        );
+        add(
+          c.id + '.acceptance',
+          c.id,
+          batteryChecks.some((check) => check.truth === 'NO')
+            ? false
+            : !batteryChecks.length || batteryChecks.some((check) => check.truth === 'UNKNOWN')
+              ? undefined
+              : true,
+          'The exact receiving battery use must satisfy its BMS, temperature, heater/recovery, current and installed protection checks; matching charger scalars cannot replace them',
+          batteryChecks.flatMap((check) => check.fact_ids),
+          {
+            battery_use_id: to.use.id,
+            required_checks: batteryChecks.map((check) => ({ id: check.id, truth: check.truth })),
+          },
+        );
+      }
+    }
+    const installed = c.installation;
+    const protection = evaluateCircuitRatingWitness(
+      installed?.protection,
+      installed?.voltage_v,
+      installed?.current_a,
+      instances,
+      catalog,
+    );
+    const groups =
+      installed &&
+      fp.physical_terminal_status === 'source_grouped' &&
+      tp.physical_terminal_status === 'source_grouped' &&
+      fp.physical_terminal_group_id === installed.from_terminal_group_id &&
+      tp.physical_terminal_group_id === installed.to_terminal_group_id;
+    const point =
+      installed && c.kind !== 'measurement'
+        ? from.use.output_voltage_v === undefined || to.use.input_voltage_v === undefined
+          ? undefined
+          : installed.voltage_v === from.use.output_voltage_v &&
+            installed.voltage_v === to.use.input_voltage_v
+        : undefined;
+    add(
+      c.id + '.installation',
+      c.id,
+      protection.supported === false || point === false
+        ? false
+        : !groups ||
+            protection.supported === undefined ||
+            (c.kind !== 'measurement' && point === undefined)
+          ? undefined
+          : true,
+      'Exact source terminal groups and explicit installed circuit coordination are required; group connectivity is not individual pin polarity, trip selectivity or certification',
+      [...from.fn.source_fact_ids, ...to.fn.source_fact_ids, ...protection.fact_ids],
+      {
+        installation: installed ?? null,
+        source_terminal_groups: {
+          from: fp.physical_terminal_group_id ?? null,
+          to: tp.physical_terminal_group_id ?? null,
+        },
+        protection: protection.inputs,
+      },
+    );
+  }
+  return {
+    version: FUNCTIONAL_ENGINEERING_VERSION,
+    rule_data: structuredClone(functionalRuleData),
+    diagnostic_status: checks.some((c) => c.truth === 'NO')
+      ? 'BLOCKED'
+      : checks.some((c) => c.truth === 'UNKNOWN') || !checks.length
+        ? 'UNRESOLVED'
+        : 'SATISFIED',
+    authority: 'PROVISIONAL_DIAGNOSTIC_ONLY',
+    checks,
+    calculations,
+    ...(context.headroom_preferences
+      ? {
+          operating_headroom: context.headroom_preferences.map((preference) => {
+            const check = checks.find((c) => c.id === preference.check_id);
+            const inputs = check?.inputs as
+              { actual?: unknown; source?: unknown; comparison?: unknown } | undefined;
+            const upper =
+              inputs?.source && typeof inputs.source === 'object' && 'max' in inputs.source
+                ? inputs.source.max
+                : inputs?.source;
+            return evaluateOperatingHeadroom(
+              preference,
+              check
+                ? {
+                    truth: check.truth,
+                    ...(inputs?.comparison === 'max' && typeof inputs.actual === 'number'
+                      ? { actual: inputs.actual }
+                      : {}),
+                    ...(inputs?.comparison === 'max' && typeof upper === 'number'
+                      ? { limit: upper }
+                      : {}),
+                    fact_ids: check.fact_ids,
+                  }
+                : undefined,
+            );
+          }),
+        }
+      : {}),
+  };
+}
+
+function evaluateFunctionalArrays(
+  context: FunctionalEngineeringContext,
+  states: Map<
+    string,
+    {
+      use: FunctionalEngineeringUse;
+      record: ComponentLibraryRecord;
+      draft: SourceGroundedDraft;
+      fn: EngineeringFunction;
+    }
+  >,
+  owners: Map<string, ComponentLibraryRecord | undefined>,
+  add: (
+    id: string,
+    subject: string,
+    test: boolean | undefined,
+    reason: string,
+    fact_ids?: string[],
+    inputs?: unknown,
+    cause?: FunctionalEngineeringCheck['cause'],
+  ) => void,
+  calculate: (
+    id: string,
+    formula: string,
+    inputs: Record<string, number>,
+    value: number,
+    unit: string,
+    ids: string[],
+    assumptions?: string[],
+  ) => number,
+) {
+  for (const array of context.arrays ?? []) {
+    const controller = states.get(array.controller_use_id);
+    if (!controller || controller.fn.kind !== 'charge_controller')
+      throw Error('PV array requires an exact charge-controller use');
+    if (
+      array.operating_input_voltage_v !== undefined &&
+      controller.use.input_voltage_v !== undefined &&
+      array.operating_input_voltage_v !== controller.use.input_voltage_v
+    )
+      throw Error('Conflicting array/controller operating input voltage');
+    const operatingInputVoltage = array.operating_input_voltage_v ?? controller.use.input_voltage_v;
+    if (
+      (context.arrays ?? []).filter(
+        (a) => states.get(a.controller_use_id)?.use.instance_id === controller.use.instance_id,
+      ).length !== 1
+    )
+      throw Error(
+        'One physical controller input budget cannot be split into independently evaluated arrays',
+      );
+    const memberValidity: {
+      instance_id: string;
+      source_complete: boolean;
+      reference_complete: boolean;
+      voltage_complete: boolean;
+    }[] = [];
+    const stringValidity: {
+      string_id: string;
+      complete: boolean;
+      member_instance_ids: string[];
+    }[] = [];
+    const used = new Set<string>(),
+      groups = new Map<
+        string,
+        { voc: number; vmp: number; isc: number; imp: number; power: number; ids: string[] }[]
+      >();
+    for (const string of array.strings) {
+      if (!string.module_instance_ids.length) throw Error('Empty PV string');
+      let voc = 0,
+        vmp = 0,
+        power = 0,
+        isc: number | undefined,
+        imp: number | undefined,
+        complete = true;
+      const ids: string[] = [];
+      for (const instance of string.module_instance_ids) {
+        if (used.has(instance)) throw Error('Physical PV module reused across strings');
+        used.add(instance);
+        const record = owners.get(instance),
+          profile = record?.engineering_profile,
+          pv = profile?.pv;
+        if (!record || !profile?.functional_model?.functions.some((f) => f.kind === 'pv_source'))
+          throw Error('PV inventory references a missing/non-source physical module');
+        if (
+          !pv?.voc_v ||
+          !pv.vmp_v ||
+          !pv.isc_a ||
+          !pv.imp_a ||
+          !pv.pmax_w ||
+          !pv.reference_cell_c ||
+          !pv.irradiance_w_m2 ||
+          !pv.spectrum
+        ) {
+          complete = false;
+          memberValidity.push({
+            instance_id: instance,
+            source_complete: false,
+            reference_complete: false,
+            voltage_complete: false,
+          });
+          continue;
+        }
+        const quantities = [
+          ['voc_v', 'pv_voc'],
+          ['vmp_v', 'pv_vmp'],
+          ['isc_a', 'pv_isc'],
+          ['imp_a', 'pv_imp'],
+          ['pmax_w', 'pv_pmax'],
+        ] as const;
+        // Reference values need their own exact source ownership. Matching an
+        // installed number to unbound profile metadata cannot qualify a string.
+        const referenceValues = [
+          ['reference_cell_c', 'reference_module_temperature', 'degC'],
+          ['irradiance_w_m2', 'reference_irradiance', 'W/m2'],
+          ['spectrum', 'reference_spectrum', 'text'],
+        ] as const;
+        const referenceBound = referenceValues.every(
+          ([key, quantity, unit]) =>
+            pv[key]!.evidence_ids.length > 0 &&
+            pv[key]!.evidence_ids.every((id) =>
+              profile.source_specification?.facts.some(
+                (f) =>
+                  f.id === id &&
+                  f.quantity === quantity &&
+                  f.normalized.unit === unit &&
+                  f.normalized.value === pv[key]!.value &&
+                  !f.conditions.length &&
+                  qualifyEngineeringProperty(f, 'functional-v1').typed,
+              ),
+            ),
+        );
+        const referenceConditions = [
+          { key: 'module_temperature_c', unit: 'degC', value: pv.reference_cell_c.value },
+          { key: 'irradiance_w_m2', unit: 'W/m2', value: pv.irradiance_w_m2.value },
+          { key: 'spectrum', unit: 'text', value: pv.spectrum.value },
+        ];
+        const sourceBound =
+          referenceBound &&
+          quantities.every(
+            ([key, quantity]) =>
+              pv[key]!.evidence_ids.length > 0 &&
+              pv[key]!.evidence_ids.every((id) =>
+                profile.source_specification?.facts.some(
+                  (f) =>
+                    f.id === id &&
+                    f.quantity === quantity &&
+                    f.normalized.unit === pv[key]!.unit &&
+                    f.normalized.value === pv[key]!.value &&
+                    qualifyEngineeringProperty(f, 'functional-v1').typed &&
+                    f.conditions.every((c) =>
+                      referenceConditions.some((r) => equivalentJson(r, c)),
+                    ),
+                ),
+              ),
+          );
+        if (!sourceBound) {
+          complete = false;
+          memberValidity.push({
+            instance_id: instance,
+            source_complete: false,
+            reference_complete: false,
+            voltage_complete: false,
+          });
+          add(
+            array.id + '.' + instance + '.source_binding',
+            array.id,
+            undefined,
+            'Typed PV values must equal their exact owned source assertions; a compatible schema/evidence ID alone is insufficient',
+            [],
+            undefined,
+            'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+          );
+          continue;
+        }
+        const reference =
+          array.cell_temperature_c === pv.reference_cell_c.value &&
+          array.irradiance_w_m2 === pv.irradiance_w_m2.value &&
+          array.spectrum === pv.spectrum.value;
+        let moduleVoc: number | undefined = reference ? pv.voc_v.value : undefined;
+        const coefficient = pv.coefficients?.voc;
+        if (
+          !reference &&
+          array.cell_temperature_c !== undefined &&
+          coefficient?.cell_domain_c &&
+          array.cell_temperature_c >= coefficient.cell_domain_c.min &&
+          array.cell_temperature_c <= coefficient.cell_domain_c.max
+        ) {
+          const delta = array.cell_temperature_c - pv.reference_cell_c.value;
+          moduleVoc =
+            coefficient.unit === 'V/K'
+              ? pv.voc_v.value + coefficient.value * delta
+              : pv.voc_v.value *
+                (1 + (coefficient.value * delta) / (coefficient.unit === 'percent/K' ? 100 : 1));
+        }
+        add(
+          array.id + '.' + instance + '.cold_voc',
+          array.id,
+          moduleVoc === undefined ? undefined : true,
+          'Voc correction requires the published coefficient validity domain; no beta-Vmp or coefficient extrapolation',
+          [...pv.voc_v.evidence_ids, ...(coefficient?.evidence_ids ?? [])],
+        );
+        memberValidity.push({
+          instance_id: instance,
+          source_complete: true,
+          reference_complete: reference,
+          voltage_complete: moduleVoc !== undefined,
+        });
+        if (moduleVoc === undefined || !reference) complete = false;
+        voc += moduleVoc ?? 0;
+        vmp += pv.vmp_v.value;
+        power += pv.pmax_w.value;
+        if (
+          (isc !== undefined && isc !== pv.isc_a.value) ||
+          (imp !== undefined && imp !== pv.imp_a.value)
+        )
+          complete = false;
+        isc = pv.isc_a.value;
+        imp = pv.imp_a.value;
+        ids.push(
+          ...pv.voc_v.evidence_ids,
+          ...pv.vmp_v.evidence_ids,
+          ...pv.isc_a.evidence_ids,
+          ...pv.imp_a.evidence_ids,
+          ...pv.pmax_w.evidence_ids,
+          ...pv.reference_cell_c.evidence_ids,
+          ...pv.irradiance_w_m2.evidence_ids,
+          ...pv.spectrum.evidence_ids,
+        );
+      }
+      stringValidity.push({
+        string_id: string.id,
+        complete: complete && isc !== undefined && imp !== undefined,
+        member_instance_ids: [...string.module_instance_ids],
+      });
+      if (!complete || isc === undefined || imp === undefined) {
+        add(
+          array.id + '.' + string.id,
+          array.id,
+          undefined,
+          'Reference environment, mixed-series current/I-V relationship or coefficient domain unproven',
+          ids,
+        );
+        continue;
+      }
+      const input = {
+        series: string.module_instance_ids.length,
+        stringVoc: voc,
+        stringVmp: vmp,
+        stringIsc: isc,
+        stringImp: imp,
+        stringPower: power,
+      };
+      calculate(
+        array.id + '.' + string.id + '.voc',
+        'Vstring = sum(Vmodule); Istring = Imodule for established identical-current series members',
+        input,
+        voc,
+        'V',
+        ids,
+      );
+      calculate(
+        array.id + '.' + string.id + '.vmp',
+        'Vmp_string = sum(Vmp_module) at the explicitly identical reference environment',
+        input,
+        vmp,
+        'V',
+        ids,
+      );
+      calculate(
+        array.id + '.' + string.id + '.imp',
+        'Imp_string = Imp_module for established identical-current series members',
+        input,
+        imp,
+        'A',
+        ids,
+      );
+      const group = groups.get(string.tracker_id) ?? [];
+      group.push({ voc, vmp, isc, imp, power, ids });
+      groups.set(string.tracker_id, group);
+    }
+    const allStrings = [...groups.values()].flat();
+    let totalIsc = 0,
+      totalPower = 0;
+    let completeGroups = true;
+    const groupValidity: {
+      tracker_id: string;
+      voltage_model: boolean;
+      grouping: boolean;
+      included: boolean;
+    }[] = [];
+    for (const [tracker, strings] of groups) {
+      const equalVoltage = strings.every(
+        (s) => s.voc === strings[0]!.voc && s.vmp === strings[0]!.vmp,
+      );
+      const trackerContract = controller.record.engineering_profile?.trackers?.find(
+        (t) => t.id === tracker,
+      );
+      const declaredStrings = array.strings.filter((s) => s.tracker_id === tracker);
+      const grouping =
+        trackerContract?.grouping_status === 'source_supported' &&
+        declaredStrings.every((s) => trackerContract.terminal_ids?.includes(s.terminal_id)) &&
+        (declaredStrings.length === 1 || trackerContract.input_sharing === 'permitted');
+      const included = equalVoltage && grouping && strings.length === declaredStrings.length;
+      groupValidity.push({ tracker_id: tracker, voltage_model: equalVoltage, grouping, included });
+      if (!included) completeGroups = false;
+      // Each established series-string Voc is independently comparable even if
+      // parallel behavior is unresolved. No partial current/power bound is used.
+      const absolute = functionalRating(controller.draft, controller.use, ['max_input_voc'], false);
+      for (const [index, string] of strings.entries())
+        add(
+          array.id + '.' + tracker + '.string' + index + '.absolute_voc',
+          array.id,
+          absolute && numeric(absolute.value) ? string.voc <= absolute.value : undefined,
+          'Independent qualified series-string open-circuit ceiling; incomplete parallel current cannot erase an established negative',
+          [...string.ids, ...(absolute?.ids ?? [])],
+          { actual_voc: string.voc, limit: absolute?.value ?? null },
+        );
+      if (!equalVoltage) {
+        add(
+          array.id + '.' + tracker,
+          array.id,
+          undefined,
+          'Unequal parallel-string I/V requires a source-supported model; no equivalent module invented',
+        );
+        continue;
+      }
+      const ids = strings.flatMap((s) => s.ids),
+        current = strings.reduce((n, s) => n + s.isc, 0),
+        power = strings.reduce((n, s) => n + s.power, 0);
+      if (included) {
+        totalIsc += current;
+        totalPower += power;
+      }
+      calculate(
+        array.id + '.' + tracker + '.isc',
+        'Iarray = sum(Istring)',
+        { parallel: strings.length, current },
+        current,
+        'A',
+        ids,
+      );
+      const mpCurrent = strings.reduce((n, s) => n + s.imp, 0);
+      calculate(
+        array.id + '.' + tracker + '.imp',
+        'Imp_array = sum(Imp_string)',
+        { parallel: strings.length, current: mpCurrent },
+        mpCurrent,
+        'A',
+        ids,
+      );
+      calculate(
+        array.id + '.' + tracker + '.pmax',
+        'Parray = sum(Pstring)',
+        { parallel: strings.length, power },
+        power,
+        'W',
+        ids,
+      );
+      const fs = controller.draft.facts;
+      const qualify = (q: string) =>
+        fs.filter(
+          (f) =>
+            f.quantity === q &&
+            qualifyEngineeringProperty(f).typed &&
+            f.conditions.every((c) =>
+              controller.use.conditions.some(
+                (v) =>
+                  v.key === c.key &&
+                  v.unit === c.unit &&
+                  (equal(v.value, c.value) || within(v.value, c.value) === true),
+              ),
+            ),
+        );
+      for (const [name, quantity, actual] of [['voc', 'max_input_voc', strings[0]!.voc]] as const) {
+        const limits = qualify(quantity);
+        const sameLimit = limits.every((f) => equivalentJson(f.normalized, limits[0]!.normalized));
+        const limit =
+          limits.length && sameLimit && numeric(limits[0]!.normalized.value)
+            ? limits[0]!.normalized.value
+            : undefined;
+        add(
+          array.id + '.' + tracker + '.' + name,
+          array.id,
+          actual === undefined || limit === undefined ? undefined : actual <= limit,
+          'Per-owned tracker absolute ceiling; no assumption that it establishes an MPPT operating window',
+          [...ids, ...limits.map((f) => f.id)],
+          { actual: actual ?? null, limit: limit ?? null },
+        );
+      }
+      const terminals = array.strings
+        .filter((s) => s.tracker_id === tracker)
+        .map((s) => s.terminal_id);
+      add(
+        array.id + '.' + tracker + '.grouping',
+        array.id,
+        !trackerContract || trackerContract.grouping_status !== 'source_supported'
+          ? undefined
+          : terminals.every((id) => trackerContract.terminal_ids?.includes(id)) &&
+              (strings.length === 1 || trackerContract.input_sharing === 'permitted'),
+        'Exact source-owned tracker/terminal grouping and parallel sharing required; an invented label cannot duplicate capacity',
+        trackerContract?.evidence_ids ?? [],
+      );
+      const mode = array.operating_mode;
+      const headroom = functionalRating(
+        controller.draft,
+        controller.use,
+        mode === 'start'
+          ? ['startup_delta_v', 'startup_headroom']
+          : ['running_delta_v', 'running_headroom'],
+        false,
+      );
+      const batteryVoltage = controller.use.output_voltage_v;
+      add(
+        array.id + '.' + tracker + '.headroom',
+        array.id,
+        !headroom ||
+          !numeric(headroom.value) ||
+          batteryVoltage === undefined ||
+          operatingInputVoltage === undefined ||
+          !mode
+          ? undefined
+          : operatingInputVoltage >= batteryVoltage + headroom.value,
+        'Source-defined start/run headroom compares actual selected PV operating voltage to battery voltage; STC Vmp alone is not an operating-voltage guarantee',
+        headroom?.ids ?? [],
+      );
+      const max = trackerContract?.operating_max_v;
+      const operatingLimit =
+        trackerContract?.operating_max_basis === 'vmp_envelope' ||
+        trackerContract?.operating_max_basis === 'voc_envelope'
+          ? max?.value
+          : undefined;
+      add(
+        array.id + '.' + tracker + '.mppt_window',
+        array.id,
+        operatingInputVoltage === undefined || operatingLimit === undefined
+          ? undefined
+          : operatingInputVoltage <= operatingLimit &&
+              (trackerContract?.operating_min_v
+                ? operatingInputVoltage >= trackerContract.operating_min_v.value
+                : true),
+        'Conditional MPPT window uses only the source-qualified voltage basis; absolute Voc never fills this gate',
+        max?.evidence_ids ?? [],
+      );
+    }
+    const inputLimit = functionalRating(controller.draft, controller.use, ['max_input_isc'], false);
+    const upperIsc = array.current_upper_factors
+      ? totalIsc * array.current_upper_factors.isc
+      : undefined;
+    // Common whole-input permission requires the complete electrical/current
+    // envelope. No subset is treated as a lower/upper bound: mixed I/V can
+    // invalidate even a subtotal. Independent string Voc checks remain visible.
+    const completeArray =
+      Boolean(array.current_upper_factors) &&
+      completeGroups &&
+      groupValidity.length > 0 &&
+      allStrings.length === array.strings.length &&
+      allStrings.length > 0;
+    add(
+      array.id + '.whole_input_isc',
+      array.id,
+      !completeArray || !inputLimit || !numeric(inputLimit.value) || upperIsc === undefined
+        ? undefined
+        : upperIsc > inputLimit.value
+          ? false
+          : completeArray
+            ? true
+            : undefined,
+      'Whole-device source-current limit applies to the sum of every explicit string across all tracker labels; incomplete inventory cannot supply a positive total',
+      [...(inputLimit?.ids ?? []), ...allStrings.flatMap((s) => s.ids)],
+      {
+        complete_array: completeArray,
+        declared_strings: array.strings.map((s) => ({
+          id: s.id,
+          module_instance_ids: s.module_instance_ids,
+        })),
+        qualified_strings: allStrings.length,
+        member_validity: memberValidity,
+        string_validity: stringValidity,
+        group_validity: groupValidity,
+        upperIsc: completeArray ? (upperIsc ?? null) : null,
+        source_limit: inputLimit?.value ?? null,
+      },
+    );
+    const nominal = functionalRating(controller.draft, controller.use, ['nominal_pv_power'], false);
+    add(
+      array.id + '.power_budget',
+      array.id,
+      completeArray && nominal && numeric(nominal.value) && totalPower <= nominal.value
+        ? true
+        : undefined,
+      'Nominal/clipping power is not an absolute prohibition; source qualifiers and battery-voltage-specific controller policy govern',
+      [...(nominal?.ids ?? []), ...allStrings.flatMap((s) => s.ids)],
+      {
+        complete_array: completeArray,
+        nominal_reference_power_w: completeArray ? totalPower : null,
+        source_nominal_power_w: nominal?.value ?? null,
+      },
+    );
+    const output = controller.use.output_power_w,
+      efficiency = controller.use.efficiency_assumption;
+    if (output !== undefined) {
+      if (
+        efficiency &&
+        efficiency.fraction > 0 &&
+        efficiency.fraction <= 1 &&
+        efficiency.rationale.trim()
+      ) {
+        const inputPower = calculate(
+          array.id + '.required_pv_input',
+          'Required PV input power = regulated output demand / project efficiency',
+          { output_power_w: output, efficiency: efficiency.fraction },
+          output / efficiency.fraction,
+          'W',
+          [],
+          [
+            efficiency.rationale,
+            'Conditional nominal-reference MPP budget; no source-energy trajectory or actual irradiance guarantee',
+          ],
+        );
+        add(
+          array.id + '.regulated_power_balance',
+          array.id,
+          completeArray ? inputPower <= totalPower : undefined,
+          'Regulated output demand must fit the explicit nominal-reference source budget under the named efficiency assumption; incomplete array inventory cannot supply YES',
+          allStrings.flatMap((s) => s.ids),
+          { required_input_power_w: inputPower, nominal_reference_array_power_w: totalPower },
+        );
+      } else
+        add(
+          array.id + '.regulated_power_balance',
+          array.id,
+          undefined,
+          'A regulated output budget needs an explicit efficiency assumption; peak efficiency is not silently used',
+        );
+    }
+  }
+}

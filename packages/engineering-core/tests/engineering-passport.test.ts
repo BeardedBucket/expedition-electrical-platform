@@ -1,9 +1,8 @@
+import { evaluateInstalledSystem, replayEngineeringPassport } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import {
-  evaluateInstalledSystem,
   parseEngineeringPassport,
   serializeEngineeringPassport,
-  replayEngineeringPassport,
   passportDigest,
   serializePassportValue,
   installedSystemRuleData,

@@ -1,0 +1,121 @@
+import {
+  assertEvaluationContext,
+  canUseEngineeringPredicate,
+  type EngineeringEvaluationContext,
+} from './evaluation-authority.js';
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import { evaluateOperatingHeadroom } from './operating-headroom.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import {
+  evaluateFunctionalDiagnostic,
+  functionalCheckStatus,
+  type FunctionalEngineeringCheck,
+  type FunctionalEngineeringContext,
+  type FunctionalEngineeringResult,
+} from './engineering-functions.js';
+
+/** Backend authority boundary shared by selection and installation. Structural
+ * profile validation remains browser-portable and cannot import the Node snapshot
+ * verifier. Callers supply records, never a trusted/approved boolean or registry.
+ * Conservatively require admission of the complete participating inventory: a
+ * controller check can depend transitively on module or battery interpretations.
+ * This deliberately withholds authority when even one dependency is unadmitted;
+ * it does not infer approval from a status label or from numeric qualification. */
+export function evaluateFunctionalEngineering(
+  context: FunctionalEngineeringContext,
+  instances: readonly { id: string; component_id: string }[],
+  catalog: readonly ComponentLibraryRecord[],
+  evaluationContext?: EngineeringEvaluationContext,
+): FunctionalEngineeringResult {
+  assertEvaluationContext(evaluationContext, catalog);
+  if (evaluationContext && context.version !== 'functional-engineering.v2')
+    throw new TypeError('Sandbox authority cannot enable historical functional semantics');
+  const result = evaluateFunctionalDiagnostic(context, instances, catalog);
+  if (evaluationContext) result.evaluation_provenance = evaluationContext.provenance;
+  if (result.version === 'functional-engineering.v1') return result;
+  const admitted =
+    instances.length > 0 &&
+    instances.every((instance) => {
+      const record = catalog.find((r) => r.id === instance.component_id);
+      return (
+        record && hasCurrentCanonicalVerification(record as unknown as Record<string, unknown>)
+      );
+    });
+  // Preference signals consume the same scoped authority as their exact hard
+  // predicate. Diagnostic source numbers cannot become a portable positive
+  // recommendation merely because a margin calculation is mathematically valid.
+  const bindHeadroom = () => {
+    if (!result.operating_headroom) return;
+    result.operating_headroom = result.operating_headroom.map((metric) => {
+      const preference = context.headroom_preferences!.find((p) => p.check_id === metric.check_id)!;
+      const check = result.checks.find((c) => c.id === metric.check_id);
+      const status = check
+        ? scopedFunctionalCheckStatus(check, result.version, evaluationContext)
+        : 'unresolved';
+      return {
+        ...evaluateOperatingHeadroom(preference, {
+          truth: status === 'satisfied' ? 'YES' : status === 'blocked' ? 'NO' : 'UNKNOWN',
+          ...(metric.actual === undefined ? {} : { actual: metric.actual }),
+          ...(metric.limit === undefined ? {} : { limit: metric.limit }),
+          fact_ids: metric.source_fact_ids,
+        }),
+        ...(check?.authority ? { authority: structuredClone(check.authority) } : {}),
+      };
+    });
+  };
+  if (!admitted && !evaluationContext) {
+    bindHeadroom();
+    return result;
+  }
+  for (const check of result.checks) {
+    if (check.authority?.kind !== 'provisional_source') continue;
+    if (
+      evaluationContext &&
+      !canUseEngineeringPredicate(evaluationContext, check.id, check.fact_ids)
+    )
+      continue;
+    check.authority.kind = evaluationContext ? 'simulation_source' : 'admitted_source';
+    if (check.cause === 'AUTHORITY_NOT_ADMITTED') {
+      check.truth = 'YES';
+      check.cause = 'SUPPORTED_CONDITIONAL_DIAGNOSTIC';
+      check.reason = evaluationContext
+        ? 'Selected source predicates authorized for this immutable simulation only; not human reviewed or admitted'
+        : 'All participating source records have current content-bound canonical verification';
+    }
+  }
+  result.diagnostic_status = result.checks.some((c) => c.truth === 'NO')
+    ? 'BLOCKED'
+    : result.checks.some((c) => c.truth === 'UNKNOWN') || !result.checks.length
+      ? 'UNRESOLVED'
+      : 'SATISFIED';
+  bindHeadroom();
+  return result;
+}
+
+/** Simulation labels are not portable authority. Only the explicit live context
+ * can consume them; the browser/default status helper always withholds them. */
+export function scopedFunctionalCheckStatus(
+  check: FunctionalEngineeringCheck,
+  version: FunctionalEngineeringResult['version'],
+  context?: EngineeringEvaluationContext,
+) {
+  if (check.authority?.kind !== 'simulation_source') return functionalCheckStatus(check, version);
+  if (!context || !canUseEngineeringPredicate(context, check.id, check.fact_ids))
+    return 'unresolved' as const;
+  return check.truth === 'NO'
+    ? ('blocked' as const)
+    : check.truth === 'YES'
+      ? ('satisfied' as const)
+      : ('unresolved' as const);
+}
+export function scopedFunctionalAuthorityStatus(
+  result: FunctionalEngineeringResult,
+  context?: EngineeringEvaluationContext,
+) {
+  const states = result.checks.map((c) => scopedFunctionalCheckStatus(c, result.version, context));
+  return states.includes('blocked')
+    ? ('BLOCKED' as const)
+    : states.length && states.every((s) => s === 'satisfied')
+      ? ('SATISFIED' as const)
+      : ('UNRESOLVED' as const);
+}

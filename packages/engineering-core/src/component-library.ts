@@ -1,8 +1,29 @@
+import {
+  integralSourceProtectionErrors,
+  type IntegralSourceProtection,
+} from './source-protection-coverage.js';
+import {
+  conditionalEngineeringErrors,
+  type ConditionalEngineering,
+} from './conditional-engineering.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { parse as parseYaml } from 'yaml';
 import componentSchema from '../../../data/schemas/component.schema.json' with { type: 'json' };
+import { authoredProtectionTopologyErrors } from './authored-protection.js';
+import {
+  circuitProtectionErrors,
+  type CircuitProtectionSpecification,
+  type TerminalRating,
+} from './installed-circuit.js';
 import { engineeringProfileErrors, type EngineeringProfile } from './engineering-profile.js';
+import { physicalConnectionErrors, type PhysicalConnectionModel } from './physical-connections.js';
+import {
+  isPowerTerminal,
+  publishedTerminalAssignments,
+  type PublishedTerminalAssignment,
+} from './terminal-assignments.js';
+export { isPowerTerminal, publishedTerminalAssignments } from './terminal-assignments.js';
 import {
   validateOrientationConstraint,
   type BodyEnvelopeMm,
@@ -158,6 +179,7 @@ export type ProductRole =
   | 'solar_charge_controller'
   | 'fuse'
   | 'breaker'
+  | 'fuse_holder'
   | 'disconnect'
   | 'busbar'
   | 'distribution_panel'
@@ -168,6 +190,8 @@ export type ProductRole =
 
 export type CapabilityType =
   | 'energy_storage'
+  | 'generation'
+  | 'ac_transfer'
   | 'inversion'
   | 'charging'
   | 'dc_to_dc_conversion'
@@ -229,6 +253,7 @@ export interface ComponentLibraryBattery {
    */
   readonly usable_capacity_ah?: number | null;
   readonly nominal_energy_wh?: number | null;
+  readonly charging_voltage_range_v?: ComponentLibraryRange | null;
   readonly chemistry?: 'flooded_lead_acid' | 'agm' | 'gel' | 'lifepo4' | 'other' | null;
   readonly charge_current?: {
     readonly recommended_a?: number | null;
@@ -252,6 +277,7 @@ export interface ComponentCapability {
 }
 
 export interface ComponentLogicalPort {
+  readonly circuit_operating_envelopes?: readonly CircuitPortEnvelope[];
   readonly id: string;
   readonly domain: LogicalPortDomain;
   readonly direction: PortDirection;
@@ -285,9 +311,12 @@ export const capabilityAllowsPathParticipants = (
   (capability.port_ids.includes(path.from_port) && capability.port_ids.includes(path.to_port));
 
 export interface ComponentConnectionPoint {
+  readonly connection_kind?: 'cartridge_contact' | 'field_conductor_terminal';
+  readonly termination_rating?: TerminalRating;
   readonly id: string;
   readonly port_id?: string | null;
   readonly notes?: string | null;
+  readonly terminal_assignment?: PublishedTerminalAssignment;
 }
 
 export type ConductiveParticipantKind = 'port' | 'connection_point';
@@ -491,6 +520,10 @@ export interface ComponentLibraryAdvisoryReference extends Record<string, unknow
 }
 
 export interface ComponentLibraryRecord {
+  readonly integral_source_protection?: readonly IntegralSourceProtection[];
+  readonly conditional_engineering?: ConditionalEngineering;
+  readonly operating_exclusion_controls?: readonly import('./circuit-demand-evidence.js').OperatingExclusionControl[];
+  readonly circuit_protection?: CircuitProtectionSpecification;
   readonly engineering_profile?: EngineeringProfile;
   /** Explicit reviewed negative assertions, independent of an incomplete positive list. */
   readonly unsupported_capabilities?: readonly CapabilityType[];
@@ -506,6 +539,7 @@ export interface ComponentLibraryRecord {
   readonly ports?: readonly ComponentLogicalPort[];
   readonly power_paths?: readonly ComponentPowerPath[];
   readonly connection_points?: readonly ComponentConnectionPoint[];
+  readonly physical_connection_model?: PhysicalConnectionModel;
   readonly conductive_relationships?: readonly ComponentConductiveRelationship[];
   readonly switching?: ComponentSwitching | null;
   readonly protection?: ComponentProtection | null;
@@ -658,10 +692,12 @@ const toNameList = (values: readonly string[] | undefined): readonly string[] =>
 
 const componentCapabilityTypes: readonly CapabilityType[] = [
   'energy_storage',
+  'generation',
   'inversion',
   'charging',
   'dc_to_dc_conversion',
   'solar_energy_conversion',
+  'ac_transfer',
   'monitoring',
   'communication',
   'control',
@@ -940,6 +976,7 @@ const validateEngineeringConstraints = (input: unknown): readonly string[] => {
       'solar_charge_controller',
       'fuse',
       'breaker',
+      'fuse_holder',
       'disconnect',
       'busbar',
       'distribution_panel',
@@ -975,7 +1012,7 @@ const validateEngineeringConstraints = (input: unknown): readonly string[] => {
       ) {
         addMessage(
           `capabilities[${index}].type`,
-          'must be one of energy_storage, inversion, charging, dc_to_dc_conversion, solar_energy_conversion, monitoring, communication, control, distribution, load_consumption, or other',
+          'must be one of energy_storage, inversion, ac_transfer, charging, dc_to_dc_conversion, solar_energy_conversion, monitoring, communication, control, distribution, load_consumption, or other',
         );
       }
       if (
@@ -1823,6 +1860,51 @@ export const validateComponentLibraryRecord = (
 
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
+  semanticErrors.push(...physicalConnectionErrors(record));
+  semanticErrors.push(
+    ...circuitProtectionErrors(record),
+    ...conditionalEngineeringErrors(record),
+    ...integralSourceProtectionErrors(record),
+  );
+  semanticErrors.push(...authoredProtectionTopologyErrors(record));
+  const terminalIds = new Set<string>();
+  const draft = record.engineering_profile?.source_specification;
+  const interfaces =
+    record.engineering_profile?.functional_model?.functions.flatMap((f) => f.interfaces) ?? [];
+  for (const point of record.connection_points ?? []) {
+    const a = point.terminal_assignment;
+    if (!a) continue;
+    const field = `connection_points.${point.id}.terminal_assignment`;
+    const key = JSON.stringify([a.group_id, a.designation]);
+    if (terminalIds.has(key))
+      semanticErrors.push(field + ': duplicates a designation within its group');
+    terminalIds.add(key);
+    const owner = draft?.ports?.find((p) => p.id === a.group_id);
+    const found =
+      draft &&
+      owner &&
+      publishedTerminalAssignments(draft, owner).some(
+        (p) =>
+          p.designation === a.designation &&
+          p.label === a.label &&
+          p.potential === a.potential &&
+          p.source_fact_id === a.source_fact_id,
+      );
+    if (!found)
+      semanticErrors.push(field + ': requires an exact source-backed terminal assignment');
+    const groups = interfaces.filter(
+      (i) =>
+        i.physical_terminal_group_id === a.group_id &&
+        i.physical_terminal_status === 'source_grouped',
+    );
+    if (
+      groups.length !== 1 ||
+      (isPowerTerminal(a) ? point.port_id !== groups[0]?.port_id : point.port_id != null)
+    )
+      semanticErrors.push(
+        field + ': power-port ownership does not match the group or ground assignment',
+      );
+  }
   if (record.engineering_profile) {
     semanticErrors.push(...engineeringProfileErrors(record.engineering_profile));
     if (
@@ -2688,3 +2770,4 @@ export const componentCompatibilityStatusFor = (
 
 export const readComponentSchema = (): Record<string, unknown> =>
   JSON.parse(JSON.stringify(componentSchema));
+import type { CircuitPortEnvelope } from './circuit-sizing.js';

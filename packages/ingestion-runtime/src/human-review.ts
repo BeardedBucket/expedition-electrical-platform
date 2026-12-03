@@ -134,7 +134,7 @@ export function createHumanSourceEvent(
             throw new Error(
               'Grouped extraction fragments need a shared retained source block and unchanged source values; unrelated specifications remain separate.',
             );
-          if (statement.mapping) previewHumanMapping(fact, statement.mapping);
+          if (statement.mapping) previewHumanMapping(fact, statement.mapping, true);
           return fact;
         });
   return {

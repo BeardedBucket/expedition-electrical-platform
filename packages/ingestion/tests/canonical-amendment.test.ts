@@ -34,6 +34,14 @@ const syntheticTopologyComponent = (): Record<string, unknown> => ({
   verification_status: 'unverified',
 });
 
+it('serializes shared approval/candidate values without sorted aliases preceding anchors', () => {
+  const shared = { assertion: 'Project-authored serialization control' };
+  const value = { ...syntheticTopologyComponent(), z_value: shared, a_value: shared };
+  const independent = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  expect(canonicalSerializedSnapshot(value)).toBe(canonicalSerializedSnapshot(independent));
+  expect(() => canonicalSerializedSnapshot(value)).not.toThrow();
+});
+
 const topologyFact = (
   id: string,
   kind:

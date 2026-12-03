@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { validateAuthoredImports } from '@expedition/ingestion';
+import {
+  promoteAuthoredAdmission,
+  validateAuthoredImports,
+  validateAuthoredReviewHistory,
+  validateProtectionSourceRevision,
+} from '@expedition/ingestion';
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { deserializeJob, serializeJob } from './codec.js';
@@ -46,6 +51,10 @@ const encodeRecord = (job: IngestionJob): string => {
   const digest = createHash('sha256').update(payload).digest('hex');
   return JSON.stringify({ digest, payload }) + '\n';
 };
+/** Same serialized byte identity as the durable CAS envelope; DTOs must not use
+ * a different JSON digest to label a browser's expected job version. */
+export const ingestionJobVersion = (job: IngestionJob): string =>
+  createHash('sha256').update(serializeJob(job)).digest('hex');
 const decodeRecord = (raw: string): { readonly value: unknown; readonly version: string } => {
   const envelope = JSON.parse(raw) as { digest?: unknown; payload?: unknown };
   if (
@@ -127,12 +136,38 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
   const attempts = job.source_resolution_attempts ?? [];
   if (!Array.isArray(attempts)) return false;
   try {
+    validateAuthoredReviewHistory(
+      job.id!,
+      job.authored_draft_imports ?? [],
+      job.authored_fact_reviews ?? [],
+    );
     validateAuthoredImports(job.authored_draft_imports ?? [], [
       ...(job.preparation ? [job.preparation] : []),
       ...(job.human_adjudication_original ? [job.human_adjudication_original] : []),
       ...(job.preparation_recovery_history ?? []).map((h) => h.preparation),
       ...(job.source_resolution_recovery_history ?? []).map((h) => h.preparation),
     ]);
+    if (job.authored_admission) {
+      const entry = job.authored_draft_imports?.at(-1);
+      if (
+        !entry ||
+        job.preparation?.status !== 'review_ready' ||
+        !job.approval ||
+        !['approved', 'finalizing', 'finalized', 'finalization_failed'].includes(job.state) ||
+        promoteAuthoredAdmission(
+          {
+            jobId: id,
+            preparation: job.preparation,
+            entry,
+            imports: job.authored_draft_imports!,
+            history: job.authored_fact_reviews ?? [],
+            request: job.authored_admission,
+          },
+          job.approval,
+        ).result.status !== 'success'
+      )
+        return false;
+    }
     if (
       job.preparation_recovery_history !== undefined &&
       !Array.isArray(job.preparation_recovery_history)
@@ -472,7 +507,49 @@ export class FileIngestionJobStore implements IngestionJobStore {
         throw new JobStoreConflictError(
           `Ingestion job ${job.id} changed since it was loaded; reload before updating.`,
         );
+      if (previous.job.authored_admission) {
+        if (
+          serializeJob(previous.job.authored_admission) !== serializeJob(job.authored_admission) ||
+          serializeJob(previous.job.approval) !== serializeJob(job.approval)
+        )
+          throw new JobStoreConflictError('Approved authored admission binding is immutable');
+      } else if (
+        job.authored_admission &&
+        (previous.job.state !== 'review_ready' ||
+          job.state !== 'approved' ||
+          job.authored_admission.expected_job_version !== expectedVersion ||
+          serializeJob(previous.job.preparation) !== serializeJob(job.preparation))
+      )
+        throw new JobStoreConflictError(
+          'Authored admission must bind the current unmodified preparation',
+        );
       const oldEvents = previous.job.product_review_history ?? [];
+      const oldAuthoredReviews = previous.job.authored_fact_reviews ?? [];
+      const authoredReviews = job.authored_fact_reviews ?? [];
+      if (
+        oldAuthoredReviews.length > authoredReviews.length ||
+        oldAuthoredReviews.some((e, i) => serializeJob(e) !== serializeJob(authoredReviews[i]))
+      )
+        throw Error('Authored human review history is immutable and append-only');
+      if (
+        authoredReviews.length > oldAuthoredReviews.length &&
+        (authoredReviews.length !== oldAuthoredReviews.length + 1 ||
+          authoredReviews.at(-1)!.request.expected_job_version !== previous.version ||
+          authoredReviews.at(-1)!.request.proposal_digest !==
+            previous.job.authored_draft_imports?.at(-1)?.proposal_digest ||
+          !previous.job.preparation ||
+          artifactDigest(previous.job.preparation) !==
+            previous.job.authored_draft_imports?.at(-1)?.preparation_digest ||
+          previous.job.approval ||
+          previous.job.finalization_request ||
+          !['review_ready', 'preparation_failed'].includes(previous.job.state) ||
+          serializeJob({
+            ...previous.job,
+            updated_at: undefined,
+            authored_fact_reviews: undefined,
+          }) !== serializeJob({ ...job, updated_at: undefined, authored_fact_reviews: undefined }))
+      )
+        throw Error('Authored fact review cannot replace source/candidate/product authority');
       const oldDrafts = previous.job.authored_draft_imports ?? [];
       const drafts = job.authored_draft_imports ?? [];
       if (
@@ -492,6 +569,22 @@ export class FileIngestionJobStore implements IngestionJobStore {
           }) !== serializeJob({ ...job, updated_at: undefined, authored_draft_imports: undefined }))
       )
         throw Error('Authoring cannot mutate review or product authority');
+      if (drafts.length > oldDrafts.length) {
+        const draft = drafts.at(-1)!;
+        if (draft.proposal.draft.product.role_proposal?.protection) {
+          const active = oldDrafts.at(-1);
+          if (
+            !active ||
+            draft.base_job_version !== previous.version ||
+            draft.preparation_digest !== active.preparation_digest ||
+            artifactDigest(previous.job.preparation) !== active.preparation_digest ||
+            serializeJob(draft.supporting_preparations) !==
+              serializeJob(active.supporting_preparations)
+          )
+            throw Error('Protection revision must retain the current exact source preparations');
+          validateProtectionSourceRevision(job.id, draft.proposal, oldDrafts, oldAuthoredReviews);
+        }
+      }
       const events = job.product_review_history ?? [];
       if (
         oldEvents.length > events.length ||

@@ -4,6 +4,9 @@ const sourceDraft = JSON.parse(
 );
 delete sourceDraft.$id;
 delete sourceDraft.$schema;
+const functionalModel = JSON.parse(
+  readFileSync('data/schemas/functional-engineering.schema.json', 'utf8'),
+).$defs.model;
 
 // One definition generates both the portable profile and its inline canonical
 // copy. Inline inclusion keeps historical standalone AJV consumers portable;
@@ -176,7 +179,7 @@ const profile = obj(
           source_digest: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' },
           statement: text,
           conditions: { type: 'array', items: text },
-          origin: { enum: ['source_stated', 'synthetic'] },
+          origin: { enum: ['source_stated', 'synthetic', 'engineering_interpretation'] },
           rights: { enum: ['metadata_and_limited_facts_only', 'project_authored'] },
           human_interpretation: obj(
             {
@@ -309,6 +312,14 @@ const profile = obj(
       ['version'],
     ),
     source_specification: sourceDraft,
+    functional_model: functionalModel,
+    property_bindings: {
+      type: 'array',
+      uniqueItems: true,
+      items: obj({ property_id: text, fact_id: text }, ['property_id', 'fact_id']),
+      description:
+        'Backend-defined typed property references into source_specification. Runtime validates property identity, quantity, unit, shape and rating meaning. Conditions and unresolved predicates remain source-owned; this does not grant review authority.',
+    },
   },
   ['schema_version', 'component_id', 'model', 'manufacturer_revision', 'evidence'],
 );

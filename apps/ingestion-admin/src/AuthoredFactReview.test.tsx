@@ -1,0 +1,157 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, it, expect, vi } from 'vitest';
+import { AuthoredFactReview } from './AuthoredFactReview.js';
+import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
+afterEach(cleanup);
+function fixture() {
+  // Project-authored statement and hashes, never a real product/source or actor.
+  const fact = {
+    id: 'invented.fact',
+    quantity: 'pv_voc',
+    source_id: 'source',
+    locator: 'Invented table',
+    original: { value: '20', unit: 'V', presentation: 'source_literal' },
+    normalized: { value: 20, unit: 'V' },
+    normalization: 'identity',
+    basis: 'nominal',
+    electrical_domain: 'dc',
+    direction: 'output',
+    mode: 'pv_reference',
+    conditions: [],
+    unresolved_conditions: [],
+  };
+  const draft = {
+    product: { model: 'Invented' },
+    sources: [
+      {
+        id: 'source',
+        model: 'Invented',
+        content_digest: 'sha256:invented',
+        url: 'https://example.test/source',
+        document_revision: null,
+      },
+    ],
+    holds: ['Source and installation holds retained'],
+  };
+  const representation = {
+    kind: 'source_assertion',
+    target: 'engineering_profile.source_specification.facts[invented.fact]',
+    declared_consumer: 'sourceDraftPvChecks conditional contract',
+    applicability: 'human review required',
+    qualification_gaps: [],
+    schema_classification: 'existing canonical engineering concept',
+  };
+  const job = {
+    summary: { id: 'synthetic.job' },
+    authored_review: {
+      editable: true,
+      snapshot: 'sha256:snapshot',
+      proposal_digest: 'sha256:proposal',
+      job_version: 'version',
+      automatic_fact_count: 0,
+      source_assertion_count: 1,
+      role_interpretation_count: 0,
+      history: [],
+      draft,
+      facts: [
+        {
+          fact,
+          effective_fact: fact,
+          representation,
+          review: null,
+          automatic_outcome: 'No qualified automatic facts; source retained',
+        },
+      ],
+    },
+  } as unknown as OperatorJobDetail;
+  const client = {
+    authoredFactReview: vi.fn().mockResolvedValue(job),
+    get: vi.fn().mockResolvedValue(job),
+  } as unknown as OperatorApi;
+  return { job, client };
+}
+it('shows zero automatic and actual authored counts, no automatic approval, then sends only explicit snapshot-bound human intent', async () => {
+  const f = fixture(),
+    updated = vi.fn();
+  render(<AuthoredFactReview {...f} onUpdate={updated} />);
+  expect(screen.getByText(/0 automatic observations/)).toHaveTextContent(
+    '1 authored source assertions',
+  );
+  const save = screen.getByRole('button', { name: 'Save selected source decisions' });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Select invented.fact'));
+  fireEvent.change(screen.getByLabelText('Actual reviewer label'), {
+    target: { value: 'Synthetic human' },
+  });
+  fireEvent.change(screen.getByLabelText('Source-meaning decision'), {
+    target: { value: 'accept' },
+  });
+  fireEvent.change(screen.getByLabelText('Applicability decision'), {
+    target: { value: 'conditional' },
+  });
+  fireEvent.change(screen.getByLabelText('Reason / correction explanation'), {
+    target: { value: 'Inspected invented source context' },
+  });
+  fireEvent.click(screen.getByLabelText(/I inspected the selected source meanings/));
+  fireEvent.click(save);
+  await waitFor(() => expect(f.client.authoredFactReview).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).toMatchObject({
+    expected_job_version: 'version',
+    proposal_digest: 'sha256:proposal',
+    actor_label: 'Synthetic human',
+    decisions: [{ fact_id: 'invented.fact', outcome: 'accept' }],
+  });
+  await waitFor(() => expect(updated).toHaveBeenCalledWith(f.job));
+});
+it('shows a stale save failure, retains non-decisions and requires reloading current evidence', async () => {
+  const f = fixture();
+  vi.mocked(f.client.authoredFactReview).mockRejectedValue(
+    new OperatorApiError(409, 'Changed source review snapshot'),
+  );
+  render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
+  fireEvent.click(screen.getByLabelText('Select invented.fact'));
+  fireEvent.change(screen.getByLabelText('Actual reviewer label'), {
+    target: { value: 'Synthetic human' },
+  });
+  fireEvent.change(screen.getByLabelText('Reason / correction explanation'), {
+    target: { value: 'Explicit defer' },
+  });
+  fireEvent.click(screen.getByLabelText(/I inspected the selected source meanings/));
+  fireEvent.click(screen.getByRole('button', { name: 'Save selected source decisions' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Changed source review snapshot');
+  expect(screen.getByRole('button', { name: 'Save selected source decisions' })).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Reload current authored review' }),
+  ).toBeInTheDocument();
+});
+it('explicit product grouping excludes material exceptions, roles and prior decisions and never saves by selection', () => {
+  const f = fixture();
+  const original = f.job.authored_review!.facts[0]!;
+  f.job.authored_review!.facts.push({
+    ...original,
+    fact: { ...original.fact, id: 'held' },
+    effective_fact: {
+      ...original.effective_fact,
+      id: 'held',
+      unresolved_conditions: ['Different source edition'],
+    },
+  });
+  f.job.authored_review!.facts.push({
+    ...original,
+    fact: { ...original.fact, id: 'role' },
+    effective_fact: { ...original.effective_fact, id: 'role' },
+    representation: { ...original.representation, kind: 'role_interpretation' },
+  });
+  render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Select prepared non-exception source facts (1)' }),
+  );
+  expect(screen.getByLabelText('Select invented.fact')).toBeChecked();
+  expect(screen.getByLabelText('Select held')).not.toBeChecked();
+  expect(screen.getByLabelText('Select role')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Save selected source decisions' })).toBeDisabled();
+  expect(f.client.authoredFactReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear source-fact selection' }));
+  expect(screen.getByLabelText('Select invented.fact')).not.toBeChecked();
+});

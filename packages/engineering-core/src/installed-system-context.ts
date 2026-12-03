@@ -1,3 +1,13 @@
+import {
+  assertEvaluationContext,
+  immutableEngineeringSnapshot,
+  canUseEngineeringPath,
+  type EngineeringEvaluationContext,
+} from './evaluation-authority.js';
+import {
+  trustedProjectInstallation,
+  type ProjectPolicyAuthority,
+} from './project-policy-authority.js';
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
 import { validateReferenceSystem } from './reference-system.js';
@@ -23,7 +33,7 @@ import type {
 
 // Version owns interpretation and composition, not manufacturer revision. Bump
 // alongside rule data whenever behavior changes; replay requires exact equality.
-export const WHOLE_SYSTEM_EVALUATOR_REVISION = 'installed-system-proof/1.3.0';
+export const WHOLE_SYSTEM_EVALUATOR_REVISION = 'installed-system-proof/1.5.0';
 const freezeRuleData = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freezeRuleData);
@@ -75,11 +85,19 @@ export const unique = <T extends { readonly id: string }>(
 export const createInstalledSystemContext = (
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
 ) => {
+  assertEvaluationContext(evaluationContext, catalog, input.evaluation_provenance);
   assertPassportSchema(input, 'input');
   // Snapshot ownership: outputs retain independent JSON copies so later caller
   // mutation cannot rewrite evidence or alter an already evaluated passport.
   const request = JSON.parse(serializePassportValue(input)) as WholeSystemEvaluationInput;
+  if (evaluationContext)
+    (request as { evaluation_provenance: unknown }).evaluation_provenance =
+      evaluationContext.provenance;
+  if (request.requirements.operating_point && request.requirements.functional_engineering)
+    request.requirements.functional_engineering.operating_point = 'electrical-operating-point.v1';
   const topology = request.architecture.power_topology;
   const installation = request.architecture.installation;
   const instances = unique(installation.component_instances ?? [], 'instance');
@@ -92,7 +110,7 @@ export const createInstalledSystemContext = (
     const validation = validateComponentLibraryRecord(record);
     if (!validation.ok)
       throw new TypeError(`Invalid component '${record.id}': ${validation.errors.join('; ')}`);
-    components.set(record.id, JSON.parse(serializePassportValue(record)) as ComponentLibraryRecord);
+    components.set(record.id, immutableEngineeringSnapshot(record));
   }
   const validation = validateReferenceSystem(installation, {
     components: [...components.values()],
@@ -104,6 +122,26 @@ export const createInstalledSystemContext = (
   const edges = unique(topology.edges, 'edge');
   const assumptions = unique(request.assumptions, 'assumption');
   const projectDemands = unique(request.requirements.project_demands ?? [], 'project demand');
+  const point = request.requirements.operating_point;
+  if (point) {
+    if (
+      serializePassportValue([...point.coincident_load_ids].sort()) !==
+        serializePassportValue([...projectDemands.keys()].sort()) ||
+      [...projectDemands.values()].some((d) => d.schedule !== undefined) ||
+      request.requirements.evaluation_hours !== undefined ||
+      request.requirements.load_states.length ||
+      request.requirements.desired_autonomy_hours !== undefined
+    )
+      throw new TypeError('Instantaneous proof cannot retain a temporal/energy/autonomy claim');
+    unique(
+      point.external_supplies.map((s) => ({ id: s.domain_id })),
+      'operating source',
+    );
+    for (const supply of point.external_supplies)
+      if (!assumptions.has(supply.assumption_id) || !domains.has(supply.domain_id))
+        throw new TypeError('Operating supply requires an exact domain and assumption');
+  }
+
   unique(request.requirements.mandatory_conditions ?? [], 'mandatory condition');
   for (const demand of projectDemands.values()) {
     if (domains.has(demand.id) || bindings.has(demand.id) || instances.has(demand.id))
@@ -240,10 +278,10 @@ export const createInstalledSystemContext = (
       canonical_value: value,
       origin: productDerivation === undefined ? 'canonical_assertion' : 'product_derivation',
       verification_status: component.verification_status,
-      engineering_use:
-        component.verification_status === 'verified'
-          ? { state: 'accepted_input' }
-          : { state: 'withheld', reason: 'record_not_verified' },
+      ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
+      engineering_use: canUseEngineeringPath(component, path, evaluationContext)
+        ? { state: 'accepted_input' }
+        : { state: 'withheld', reason: 'record_not_verified' },
       source_refs: component.source_refs ?? [],
       source_native: { state: 'not_retained_in_canonical_record' },
       normalization: {
@@ -254,12 +292,17 @@ export const createInstalledSystemContext = (
       ...(productDerivation === undefined ? {} : { product_derivation: productDerivation }),
     });
     factIds.push(id);
-    return component.verification_status === 'verified' ? value : undefined;
+    return canUseEngineeringPath(component, path, evaluationContext) ? value : undefined;
   };
   const getPort = (binding: InstalledPowerBinding): ComponentLogicalPort | undefined =>
     componentFor(binding.instance_id).ports?.find((port) => port.id === binding.port_id);
 
   return {
+    evaluationContext,
+    projectPolicyAuthority,
+    projectInstallation: trustedProjectInstallation(projectPolicyAuthority),
+    canUse: (component: ComponentLibraryRecord, path: string) =>
+      canUseEngineeringPath(component, path, evaluationContext),
     request,
     topology,
     installation,

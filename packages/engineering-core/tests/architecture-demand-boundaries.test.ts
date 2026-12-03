@@ -1,3 +1,4 @@
+import { evaluateInstalledSystem } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import {
   generateArchitectures,
@@ -11,7 +12,6 @@ import {
 import { passportDigest } from '../src/portable-json.js';
 import { evaluateAbstractPowerTopology } from '../src/abstract-power-evaluation.js';
 import {
-  evaluateInstalledSystem,
   parseEngineeringPassport,
   serializeEngineeringPassport,
 } from '../src/engineering-passport.js';
