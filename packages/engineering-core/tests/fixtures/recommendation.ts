@@ -32,10 +32,11 @@ export const recommendationSource = (
   corpus: readonly ComponentLibraryRecord[] = [tradeoffProduct()],
   fixed = false,
   shared = false,
+  installation: 'nominal' | 'fitted' = 'fitted',
 ): SelectionOptionSource => {
   const input: ArchitectureGenerationInput = {
     schema_version: '2.0.0',
-    assumptions: [fittedProtectionAssumption],
+    assumptions: installation === 'fitted' ? [fittedProtectionAssumption] : [],
     requirements: {
       id: 'fixture.recommendation',
       fixed_house_voltage_v: 24,
@@ -55,6 +56,35 @@ export const recommendationSource = (
   };
   const generation = generateArchitectures(input);
   const candidate = generation.candidates[0]!;
+  const selection = evaluateProductSelection({
+    schema_version: '1.0.0',
+    generation,
+    candidate_id: candidate.id,
+    corpus: corpus.map(verifySyntheticRecord),
+    fixed_existing: fixed
+      ? [{ role_id: candidate.required_roles[0]!.id, component_id: corpus[0]!.id }]
+      : [],
+    assemblies: [],
+  });
+  const deviceStates = candidate.required_roles.map((r, i) => ({
+    id: `device.${i}`,
+    binding_id: candidate.topology.bindings.find(
+      (b) => b.role_id === r.id && b.domain_id === 'house',
+    )!.id,
+    state: 'active' as const,
+    duration_hours: 1,
+    power: { kind: 'component' as const },
+  }));
+  const handoff: SelectionOptionSource['handoff'] = {
+    evaluation_hours: 1,
+    project_demand_schedules: candidate.demand_endpoints.map((d) => ({
+      demand_id: d.id,
+      schedule: [{ state: 'active', duration_hours: 1 }],
+    })),
+    device_states: deviceStates,
+  };
+  if (installation === 'nominal') return { selection, handoff };
+
   const storage = candidate.topology.bindings[0]!;
   const terminal = verifySyntheticRecord(fixtureTerminalEquipment(24));
   const logical = [
@@ -83,20 +113,10 @@ export const recommendationSource = (
     ],
     [{ endpoint: storage.id, voltage: 24, wires: wires.map((wire) => wire.id) }],
   );
-  const selection = evaluateProductSelection({
-    schema_version: '1.0.0',
-    generation,
-    candidate_id: candidate.id,
-    corpus: corpus.map(verifySyntheticRecord),
-    fixed_existing: fixed
-      ? [{ role_id: candidate.required_roles[0]!.id, component_id: corpus[0]!.id }]
-      : [],
-    assemblies: [],
-  });
   return {
     selection,
     handoff: {
-      evaluation_hours: 1,
+      ...handoff,
       fitted_wiring: {
         ...fitted,
         component_records: [terminal],
@@ -106,20 +126,8 @@ export const recommendationSource = (
           status: 'selected' as const,
         })),
       },
-      project_demand_schedules: candidate.demand_endpoints.map((d) => ({
-        demand_id: d.id,
-        schedule: [{ state: 'active', duration_hours: 1 }],
-      })),
       device_states: [
-        ...candidate.required_roles.map((r, i) => ({
-          id: `device.${i}`,
-          binding_id: candidate.topology.bindings.find(
-            (b) => b.role_id === r.id && b.domain_id === 'house',
-          )!.id,
-          state: 'active' as const,
-          duration_hours: 1,
-          power: { kind: 'component' as const },
-        })),
+        ...deviceStates,
         ...fitted.bindings.map((binding) => ({
           id: `service.${binding.id}`,
           binding_id: binding.id,

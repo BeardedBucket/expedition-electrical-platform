@@ -23,7 +23,7 @@ import {
 } from './fixtures/recommendation.js';
 
 const fixture = (upstream = false) => {
-  const source = recommendationSource([tradeoffProduct()], false, upstream);
+  const source = recommendationSource([tradeoffProduct()], false, upstream, 'nominal');
   const request = recommendationRequest([source]);
   const result = evaluateRecommendation(request);
   const option = result.options[0]!;
