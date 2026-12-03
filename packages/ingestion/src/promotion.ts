@@ -2,6 +2,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { createHash } from 'node:crypto';
 import componentSchema from '../../../data/schemas/component.schema.json' with { type: 'json' };
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
 import { atomicProductFields } from './atomic-product-fields.js';
 import type {
   JsonObject,
@@ -242,6 +243,10 @@ export const canonicalIdForIdentity = (identity: ProductCandidate['identity']): 
 };
 
 export const canonicalProposalSchemaIssues = (proposal: JsonObject): PromotionIssue[] => {
+  const physical =
+    proposal.physical_connection_model === undefined
+      ? undefined
+      : validateComponentLibraryRecord(proposal);
   componentValidator(proposal);
   const extra = qualifiedValueCollectionValid(proposal.qualified_values)
     ? []
@@ -254,6 +259,11 @@ export const canonicalProposalSchemaIssues = (proposal: JsonObject): PromotionIs
       ];
   return [
     ...extra,
+    ...(physical && !physical.ok
+      ? physical.errors.map((message) =>
+          issue('promotion_invalid_component', 'physical_connection_model', message),
+        )
+      : []),
     ...(componentValidator.errors ?? []).map((error) =>
       issue(
         'promotion_invalid_component',
@@ -265,7 +275,9 @@ export const canonicalProposalSchemaIssues = (proposal: JsonObject): PromotionIs
 };
 
 export const canonicalProposalSchemaValid = (proposal: JsonObject): boolean =>
-  componentValidator(proposal) && qualifiedValueCollectionValid(proposal.qualified_values);
+  componentValidator(proposal) &&
+  qualifiedValueCollectionValid(proposal.qualified_values) &&
+  (proposal.physical_connection_model === undefined || validateComponentLibraryRecord(proposal).ok);
 
 export const canonicalIdentityCollision = (
   proposal: JsonObject,
@@ -546,13 +558,14 @@ const topologyProjectionIssues = (
   return issues;
 };
 
-export const promoteCandidate = (
+const evaluateCandidatePromotion = (
   candidate: ProductCandidate,
   sources: readonly ProductSource[],
   facts: readonly ProductFact[],
   review: PromotionReview,
   catalogContext: PromotionCatalogContext = {},
   options: PromotionOptions = {},
+  preview = false,
 ): PromotionResult => {
   const issues: PromotionIssue[] = [];
   const snapshot = promotionCandidateSnapshot(candidate, sources, facts);
@@ -579,6 +592,7 @@ export const promoteCandidate = (
     candidate,
     sources,
     factsForCandidateValidation(candidate, facts),
+    preview,
   );
   if (candidateValidation.status === 'invalid') {
     issues.push(
@@ -588,7 +602,7 @@ export const promoteCandidate = (
     );
     return { status: 'invalid', issues };
   }
-  if (review.candidate_id !== candidate.id || review.decision !== 'approved') {
+  if (review.candidate_id !== candidate.id || (!preview && review.decision !== 'approved')) {
     issues.push(
       issue(
         'promotion_review_not_approved',
@@ -597,7 +611,10 @@ export const promoteCandidate = (
       ),
     );
   }
-  if (!review.id.trim() || !review.reviewer_id.trim() || !review.reviewed_at.trim()) {
+  if (
+    !review.id.trim() ||
+    (!preview && (!review.reviewer_id.trim() || !review.reviewed_at.trim()))
+  ) {
     issues.push(
       issue(
         'promotion_review_not_approved',
@@ -917,4 +934,39 @@ export const promoteCandidate = (
     reviewed_evidence_fact_ids: [...reviewedEvidenceFactIds].sort(),
   };
   return { status: 'success', issues: [], proposal, audit };
+};
+
+export const promoteCandidate = (
+  candidate: ProductCandidate,
+  sources: readonly ProductSource[],
+  facts: readonly ProductFact[],
+  review: PromotionReview,
+  catalogContext?: PromotionCatalogContext,
+  options?: PromotionOptions,
+): PromotionResult =>
+  evaluateCandidatePromotion(candidate, sources, facts, review, catalogContext, options);
+
+/** Same proposal/validation path as promotion. The result deliberately cannot
+ * be passed to the canonical writer as a successful promotion. */
+export const previewCandidatePromotion = (
+  candidate: ProductCandidate,
+  sources: readonly ProductSource[],
+  facts: readonly ProductFact[],
+  selection: Omit<PromotionReview, 'decision' | 'reviewer_id' | 'reviewed_at'>,
+  catalogContext?: PromotionCatalogContext,
+) => {
+  const result = evaluateCandidatePromotion(
+    candidate,
+    sources,
+    facts,
+    { ...selection, decision: 'rejected', reviewer_id: '', reviewed_at: '' },
+    catalogContext,
+    {},
+    true,
+  );
+  return {
+    status: result.status === 'success' ? ('preview' as const) : result.status,
+    issues: result.issues,
+    ...(result.proposal ? { proposal: result.proposal } : {}),
+  };
 };

@@ -1,4 +1,7 @@
-import { deriveBatteryBank } from './battery-power.js';
+import { batteryRouteCurrent, type RoutePower } from './routed-current.js';
+import { batteryAssemblyBasis, batteryDischargeBasis } from './conditional-engineering.js';
+import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
+import { deriveNativeBatteryUnit, deriveBatteryBank } from './battery-power.js';
 import { directPowerToCurrent } from './calculations.js';
 import { evaluateLoadStateEnergy } from './load-state-energy.js';
 import type {
@@ -303,7 +306,10 @@ export const evaluateInstalledScheduledDemand = (
 };
 
 /** Exact selected bank only; reuse arithmetic without enumerating or recommending alternatives. */
-export const evaluateInstalledBatteryBanks = (context: InstalledSystemContext): void => {
+export const evaluateInstalledBatteryBanks = (
+  context: InstalledSystemContext,
+  routedSources: readonly RoutePower[] = [],
+): void => {
   const { request, warnings, decide, derive, consume, componentFor, endpointDomain } = context;
   for (const bank of request.requirements.battery_banks) {
     const component = componentFor(bank.instance_id);
@@ -323,18 +329,86 @@ export const evaluateInstalledBatteryBanks = (context: InstalledSystemContext): 
       factIds,
       'Ah',
     );
-    const series = consume(
+    const legacySeries = consume(
       component,
       'battery.allowed_series_count',
       component.battery?.allowed_series_count,
       factIds,
     );
-    const parallel = consume(
+    const legacyParallel = consume(
       component,
       'battery.allowed_parallel_count',
       component.battery?.allowed_parallel_count,
       factIds,
     );
+    const condition =
+      component.conditional_engineering === undefined
+        ? undefined
+        : consume(component, 'conditional_engineering', component.conditional_engineering, factIds);
+    const governed = condition?.kind === 'battery_bank' ? condition : undefined;
+    const fittedBasis = request.assumptions.some(
+      (a) => a.id === bank.fitted_basis?.assumption_id && a.statement.trim(),
+    )
+      ? bank.fitted_basis
+      : undefined;
+    const assembly = governed
+      ? batteryAssemblyBasis(
+          governed,
+          component.id,
+          bank.instance_id,
+          bank.series_count,
+          bank.parallel_count,
+          fittedBasis,
+        )
+      : component.conditional_engineering?.kind === 'battery_bank'
+        ? 'unresolved'
+        : undefined;
+    if (assembly) {
+      decide(
+        'bank-assembly:' + bank.id,
+        assembly,
+        'battery_matched_assembly',
+        'Separate series and parallel limits require applicable matched units for a multi-unit installation.',
+        bank,
+        factIds,
+      );
+      if (bank.fitted_basis?.duty || governed) {
+        const duty = fittedBasis?.duty;
+        const routed = batteryRouteCurrent(context, bank, routedSources);
+        const lower = routed.amps ?? routed.known_individual_max_a;
+        const applicable =
+          governed && duty
+            ? batteryDischargeBasis(governed, component.id, bank.instance_id, fittedBasis)
+            : 'unresolved';
+        const conflict = duty && lower !== null && duty.discharge_a < lower;
+        decide(
+          'bank-discharge:' + bank.id,
+          conflict || applicable === 'blocked'
+            ? 'blocked'
+            : applicable === 'satisfied' && routed.amps !== null
+              ? 'satisfied'
+              : 'unresolved',
+          'battery_discharge_publication_basis',
+          'Observed discharge must cover the computed demand. Rated duty, actual demand and fault current are separate.',
+          {
+            fitted_basis: fittedBasis ?? null,
+            routed_discharge: routed,
+            witness_understates_demand: !!conflict,
+          },
+          factIds,
+        );
+      }
+    }
+    const series = governed
+      ? assembly === 'satisfied'
+        ? { min: 1, max: governed.max_series }
+        : undefined
+      : legacySeries;
+    const parallel = governed
+      ? assembly === 'satisfied'
+        ? { min: 1, max: governed.max_parallel }
+        : undefined
+      : legacyParallel;
     const energyWh = consume(
       component,
       'battery.nominal_energy_wh',
@@ -344,15 +418,20 @@ export const evaluateInstalledBatteryBanks = (context: InstalledSystemContext): 
     );
     const batteryCapability = consume(
       component,
-      'capabilities.energy_storage',
+      request.requirements.operating_point
+        ? `capabilities.${component.capabilities?.find((c) => c.type === 'energy_storage')?.id ?? 'missing'}`
+        : 'capabilities.energy_storage',
       component.capabilities?.find((entry) => entry.type === 'energy_storage'),
       factIds,
     );
+    const native =
+      (!!request.requirements.operating_point || !!governed) &&
+      bank.series_count === 1 &&
+      bank.parallel_count === 1;
     if (
       typeof voltage !== 'number' ||
       capacity === undefined ||
-      !series ||
-      !parallel ||
+      (!native && (!series || !parallel)) ||
       !batteryCapability
     ) {
       decide(
@@ -365,16 +444,22 @@ export const evaluateInstalledBatteryBanks = (context: InstalledSystemContext): 
       );
       continue;
     }
-    const result = deriveBatteryBank(
-      {
-        nominalVoltageV: voltage,
-        nominalCapacityAh: capacity,
-        allowedSeriesCount: series,
-        allowedParallelCount: parallel,
-        ...(energyWh === undefined ? {} : { nominalEnergyWh: energyWh }),
-      },
-      { seriesCount: bank.series_count, parallelCount: bank.parallel_count },
-    );
+    const result = native
+      ? deriveNativeBatteryUnit({
+          nominalVoltageV: voltage,
+          nominalCapacityAh: capacity,
+          ...(energyWh === undefined ? {} : { nominalEnergyWh: energyWh }),
+        })
+      : deriveBatteryBank(
+          {
+            nominalVoltageV: voltage,
+            nominalCapacityAh: capacity,
+            allowedSeriesCount: series,
+            allowedParallelCount: parallel,
+            ...(energyWh === undefined ? {} : { nominalEnergyWh: energyWh }),
+          },
+          { seriesCount: bank.series_count, parallelCount: bank.parallel_count },
+        );
     if (!result.ok) {
       decide(
         `bank:${bank.id}`,
@@ -386,10 +471,35 @@ export const evaluateInstalledBatteryBanks = (context: InstalledSystemContext): 
       );
       continue;
     }
+    // Nominal cell-sum voltage and a source-stated system class are different
+    // meanings (e.g. 25.6V stored-energy basis, 24V design class). Preserve both;
+    // the class is never inferred from a familiar voltage family or tolerance.
+    const classFacts = request.requirements.operating_point
+      ? (component.engineering_profile?.source_specification?.facts.filter(
+          (f) =>
+            f.quantity === 'system_voltage_class' &&
+            qualifyEngineeringProperty(f, 'functional-v1').typed,
+        ) ?? [])
+      : [];
+    const unitClass =
+      classFacts.length === 1
+        ? consume(
+            component,
+            'engineering_profile.source_specification.facts.' + classFacts[0]!.id,
+            classFacts[0]!.normalized.value,
+            factIds,
+            'V',
+          )
+        : undefined;
+    const designClass = governed?.dc_class_v ?? unitClass;
+    const designVoltage =
+      typeof designClass === 'number'
+        ? designClass * bank.series_count
+        : result.value.nominalVoltageV;
     let status: PassportStatus =
       domain.nominal_voltage_v === undefined
         ? 'unresolved'
-        : domain.kind === 'ac' || domain.nominal_voltage_v !== result.value.nominalVoltageV
+        : domain.kind === 'ac' || domain.nominal_voltage_v !== designVoltage
           ? 'blocked'
           : 'satisfied';
     if (

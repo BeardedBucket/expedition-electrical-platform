@@ -11,12 +11,21 @@ import {
   productReviewLifecycleSnapshot,
 } from '../src/index.js';
 import { serializeJob } from '../src/codec.js';
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
+import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import * as replacement from '../src/file-replacement.js';
 import type { IngestionJob } from '../src/job-service.js';
 import type { IngestionJobStore } from '../src/job-store.js';
 import {
   artifactReference,
   artifactDigest,
+  authoredReviewSnapshot,
+  authoredReviewProgress,
+  type AuthoredDraftProposal,
+  type AuthoredFactDecision,
+  promoteCandidate,
+  LocalSnapshotStore,
   buildProductionSemanticProposals,
   deterministicSerialize,
   finalizeProductionIngest,
@@ -113,6 +122,7 @@ const adapter: SourceCaptureAdapter = {
 const prepare = async (
   current = '10 A',
   additionalTable = '',
+  snapshotRoot?: string,
 ): Promise<ReviewReadyProductionIngest> => {
   const fixtureAdapter: SourceCaptureAdapter = {
     async capture(request) {
@@ -132,7 +142,15 @@ const prepare = async (
     intake,
     profile,
     adapter: fixtureAdapter,
-    policy: { now: () => '2026-09-08T00:00:00.000Z' },
+    policy: {
+      now: () => '2026-09-08T00:00:00.000Z',
+      ...(snapshotRoot
+        ? {
+            retention_status: 'retained',
+            snapshot_store: new LocalSnapshotStore(snapshotRoot),
+          }
+        : {}),
+    },
   });
   expect(result.status).toBe('review_ready');
   if (result.status !== 'review_ready')
@@ -216,10 +234,12 @@ const service = (storageRoot: string, prepared: ReviewReadyProductionIngest) => 
 };
 
 const mysteryRatingTable =
-  '<table><thead><tr><th>Model</th><th>Mystery electrical rating</th></tr></thead><tbody><tr><td>EX-1</td><td>150 A</td></tr></tbody></table>';
+  // The vendor prefix remains outside automatic label grammar, while the
+  // invented source now establishes the meaning these lifecycle tests review.
+  '<table><thead><tr><th>Model</th><th>Vendor continuous output current</th></tr></thead><tbody><tr><td>EX-1</td><td>150 A</td></tr></tbody></table>';
 const unknownProposal = (prepared: ReviewReadyProductionIngest) => {
   const proposal = prepared.proposals.find(
-    (item) => item.target === 'source_label:mystery electrical rating',
+    (item) => item.target === 'source_label:vendor continuous output current',
   );
   if (!proposal) throw new Error('Fixture has no unsupported mystery-rating proposal.');
   return proposal;
@@ -273,6 +293,604 @@ const createReviewReady = async (runtime: IngestionJobService) => {
   assertReviewReady(ready);
   return ready;
 };
+
+describe('authored engineering admission using a synthetic manufacturer', () => {
+  it.each([
+    ['fuse', 'primary', 'dc'],
+    ['fuse', 'supplemental', 'ac'],
+    ['breaker', 'primary', 'dc'],
+    ['breaker', 'primary', 'ac'],
+    ['fuse_holder', 'passive', 'dc'],
+  ] as const)(
+    'reviews and verifies synthetic %s %s %s through the existing lifecycle',
+    async (kind, use, domain) => {
+      const storage = await root();
+      const prepared = await prepare('10 A', '', await root());
+      const { runtime } = service(storage, prepared);
+      const store = new FileIngestionJobStore(storage);
+      const job = await createReviewReady(runtime);
+      const read = () => store.loadVersioned(job.id);
+      const capture = prepared.acquisition.seed_capture;
+      const digest = capture.artifact.content_digest!;
+      const locator = 'Invented protection statement';
+      const fact = (
+        id: string,
+        quantity: string,
+        value: number | string,
+        unit: string,
+        basis: SourceGroundedFact['basis'],
+      ): SourceGroundedFact => ({
+        id,
+        quantity,
+        basis,
+        mode: 'protection',
+        direction: 'none',
+        electrical_domain: domain,
+        original: {
+          value: JSON.stringify(value),
+          unit,
+          presentation: 'source_value_reconstruction',
+        },
+        normalized: { value, unit },
+        normalization: 'identity',
+        source_id: 'fixture.source',
+        locator,
+        context_digest: digest,
+        conditions: [],
+        unresolved_conditions: [],
+        disposition: 'retained_source_fact',
+      });
+      const facts = [
+        fact('fixture.nominal', 'nominal_current', 10, 'A', 'nominal'),
+        fact('fixture.voltage', 'voltage_rating', 24, 'V', 'nominal'),
+        fact('fixture.inactive', 'voltage_rating', 48, 'V', 'nominal'),
+      ];
+      const original: AuthoredDraftProposal = {
+        version: 'authored-draft-proposal.v1',
+        draft: {
+          version: 'source-grounded-draft.v2',
+          authority: 'codex_prepared_unreviewed',
+          product: {
+            id: 'example-manufacturer.ex-1',
+            manufacturer: intake.manufacturer,
+            model: intake.product_model,
+            manufacturer_part_number: 'EX-1',
+            hardware_revision: null,
+          },
+          intended_use: 'Synthetic protection role and exact published observations only.',
+          sources: [
+            {
+              id: 'fixture.source',
+              url: capture.artifact.final_uri,
+              publisher: intake.manufacturer,
+              retrieved_at: capture.artifact.retrieved_at,
+              content_digest: digest,
+              document_revision: null,
+              model: intake.product_model,
+              identity_locator: locator,
+              rights: 'metadata_and_limited_facts_only',
+              redistribution_grant: 'not_established',
+            },
+          ],
+          facts,
+          holds: ['No fitted application established.'],
+        },
+        proofs: [
+          {
+            source_id: 'fixture.source',
+            locator,
+            context_digest: digest,
+            start_byte: 0,
+            end_byte: capture.source.body.bytes.length,
+          },
+        ],
+      };
+      await runtime.importAuthoredDraft(job.id, (await read()).version, original);
+      const decision = (fact_id: string): AuthoredFactDecision => ({
+        fact_id,
+        outcome: 'accept',
+        applicability: 'exact_model',
+        rationale: 'Synthetic review of a specific proposition.',
+        prior_decision_digest: null,
+      });
+      const review = async (decisions: AuthoredFactDecision[]) => {
+        const { job: current, version } = await read();
+        const entry = current.authored_draft_imports!.at(-1)!;
+        return runtime.reviewAuthoredFacts(job.id, {
+          version: 'authored-fact-review-request.v1',
+          expected_job_version: version,
+          expected_snapshot: authoredReviewSnapshot(
+            job.id,
+            entry,
+            current.authored_fact_reviews ?? [],
+          ),
+          proposal_digest: entry.proposal_digest,
+          actor_label: 'Isolated synthetic operator',
+          decisions,
+        });
+      };
+      const ids = facts.slice(0, 2).map((f) => f.id);
+      const sourceAccepted = await review(ids.map(decision));
+      const base = sourceAccepted.authored_draft_imports![0]!;
+      const current = await read();
+      const revision = structuredClone(original);
+      const roleFact = fact('fixture.role', 'supported_function', kind, 'text', 'descriptive');
+      roleFact.original = { value: kind, unit: 'text', presentation: 'authored_summary' };
+      revision.draft.facts.push(roleFact);
+      const role = {
+        product_role: kind,
+        category: 'protection',
+        source_fact_ids: [roleFact.id],
+        protection: {
+          version: 'authored-protection.v1' as const,
+          base_proposal_digest: base.proposal_digest,
+          source_review_snapshot: authoredReviewSnapshot(
+            job.id,
+            base,
+            sourceAccepted.authored_fact_reviews!,
+          ),
+          domains: [domain],
+          use,
+          poles: 1,
+          property_fact_ids: ids,
+          evidence_fact_ids: ids,
+        },
+      };
+      revision.draft.product.role_proposal = role;
+      const notAccepted = structuredClone(revision);
+      notAccepted.draft.product.role_proposal!.protection!.evidence_fact_ids.push(facts[2]!.id);
+      // Preserve the selected properties while proposing an unreviewed premise.
+      notAccepted.draft.product.role_proposal!.protection!.property_fact_ids = [...ids];
+      await expect(
+        runtime.previewAuthoredDraft(job.id, current.version, notAccepted),
+      ).rejects.toThrow(/accepted source premise/);
+      const changed = structuredClone(revision);
+      changed.draft.facts[0] = fact('fixture.nominal', 'nominal_current', 11, 'A', 'nominal');
+      await expect(runtime.previewAuthoredDraft(job.id, current.version, changed)).rejects.toThrow(
+        /changed a retained source/,
+      );
+      const extra = structuredClone(revision);
+      extra.draft.product.role_proposal!.protection!.source_review_snapshot =
+        'sha256:' + '0'.repeat(64);
+      await expect(runtime.previewAuthoredDraft(job.id, current.version, extra)).rejects.toThrow(
+        /exact current source-only/,
+      );
+      expect((await read()).version).toBe(current.version);
+      const dry = await runtime.previewAuthoredDraft(job.id, current.version, revision);
+      await runtime.importAuthoredDraft(job.id, current.version, revision);
+      const selection = async () => {
+        const { job: reloaded, version } = await read();
+        const entry = reloaded.authored_draft_imports!.at(-1)!;
+        expect(entry.proposal_digest).toBe(dry.proposal_digest);
+        expect(reloaded.authored_fact_reviews![0]).toEqual(
+          sourceAccepted.authored_fact_reviews![0],
+        );
+        const progress = authoredReviewProgress(entry, reloaded.authored_fact_reviews!);
+        expect(progress.slice(0, 2).map((x) => x.review)).toEqual(
+          sourceAccepted.authored_fact_reviews![0]!.items,
+        );
+        expect(progress[2]!.review).toBeNull();
+        return {
+          expected_job_version: version,
+          proposal_digest: entry.proposal_digest,
+          review_snapshot: authoredReviewSnapshot(job.id, entry, reloaded.authored_fact_reviews!),
+          engineering_fact_ids: ids,
+        };
+      };
+      const pending = await selection();
+      const preliminary = await runtime.previewAuthoredProductAdmission(job.id, pending);
+      expect(preliminary.pendingRoles).toEqual([roleFact.id]);
+      const approval = (v: typeof preliminary): ProductionApproval => ({
+        ...approvalFor(prepared),
+        id: v.selection.id,
+        review_package: artifactReference('review_package', v.reviewPackage),
+        review_package_snapshot: reviewPackageSnapshot(v.reviewPackage),
+        semantic_snapshot: v.reviewPackage.semantic_snapshot,
+        promotion_decisions: {
+          approved_fields: v.selection.approved_fields,
+          evidence_acknowledged: true,
+          product_role: v.selection.product_role,
+          category: v.selection.category,
+          topology_evidence: v.selection.topology_evidence,
+        },
+      });
+      await expect(
+        runtime.submitApproval(job.id, approval(preliminary), undefined, pending),
+      ).rejects.toThrow(/Pending engineering-role/);
+      await expect(review([decision(ids[0]!)])).rejects.toThrow(/exact proposed role/);
+      await review([decision(roleFact.id)]);
+      const approvedSelection = await selection();
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...approvedSelection,
+          engineering_fact_ids: [ids[0]!],
+        }),
+      ).rejects.toThrow(/exact role-bound/);
+      const preview = await runtime.previewAuthoredProductAdmission(job.id, approvedSelection);
+      expect(preview.pendingRoles).toEqual([]);
+      expect(preview.preview.status).toBe('preview');
+      const target = await root();
+      await runtime.submitApproval(job.id, approval(preview), undefined, approvedSelection);
+      const finished = await runtime.finalizeJob(job.id, { destinationRoot: target, write: true });
+      expect(finished.final_result?.write_result.status).toBe('written');
+      const path = join(target, preview.target_filename);
+      const unverified = await loadComponentLibraryFile(path);
+      expect(unverified.ok && unverified.value.verification_status).toBe('unverified');
+      const verification = await runtime.engineeringVerificationPreview(job.id, target);
+      await expect(
+        runtime.verifyEngineering(job.id, target, 'sha256:' + '0'.repeat(64), 'Synthetic verifier'),
+      ).rejects.toThrow(/stale|changed/i);
+      const verified = await runtime.verifyEngineering(
+        job.id,
+        target,
+        verification.snapshot,
+        'Synthetic verifier',
+      );
+      expect(verified.current).toBe(true);
+      const canonical = await loadComponentLibraryFile(path);
+      if (!canonical.ok) throw Error(canonical.errors.join('; '));
+      const record = canonical.value;
+      expect(record.verification_status).toBe('verified');
+      expect(record.product_role).toBe(kind);
+      expect(record.protection?.instances.length ?? 0).toBe(kind === 'fuse_holder' ? 0 : 1);
+      expect(record.ports?.every((p) => p.domain === domain && !p.voltage_v && !p.current_a)).toBe(
+        true,
+      );
+      expect(
+        record.connection_points?.filter((p) => p.connection_kind === 'cartridge_contact'),
+      ).toHaveLength(kind === 'breaker' ? 0 : 2);
+      expect(
+        record.connection_points?.filter((p) => p.connection_kind === 'field_conductor_terminal'),
+      ).toHaveLength(kind === 'fuse' ? 0 : 2);
+      expect(record.circuit_protection).toBeUndefined();
+      expect(record.engineering_profile?.property_bindings?.map((b) => b.fact_id)).toEqual(ids);
+      expect((await read()).job.authored_fact_reviews).toHaveLength(2);
+    },
+  );
+  it('replays source and role history through the ordinary approval and guarded no-write finalizer', async () => {
+    const storage = await root();
+    const prepared = await prepare('10 A', '', await root());
+    const { runtime } = service(storage, prepared);
+    const store = new FileIngestionJobStore(storage);
+    const job = await createReviewReady(runtime);
+    const initial = await store.loadVersioned(job.id);
+    const capture = prepared.acquisition.seed_capture;
+    const digest = capture.artifact.content_digest!;
+    const locator = 'Synthetic source fixture';
+    const fact = (
+      id: string,
+      quantity: string,
+      value: unknown,
+      unit: string,
+      basis: string,
+      direction: string,
+      domain = 'dc',
+    ) => ({
+      id,
+      quantity,
+      basis,
+      direction,
+      electrical_domain: domain,
+      mode: 'conversion',
+      original: { value: JSON.stringify(value), unit, presentation: 'source_value_reconstruction' },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: 'fixture.source',
+      locator,
+      context_digest: digest,
+      conditions: [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    });
+    const facts = [
+      fact(
+        'fixture.role',
+        'supported_function',
+        'converter',
+        'text',
+        'descriptive',
+        'none',
+        'none',
+      ),
+      fact('fixture.input', 'input_voltage_range', { min: 20, max: 28 }, 'V', 'operating', 'input'),
+      fact(
+        'fixture.output',
+        'output_voltage_range',
+        { min: 11, max: 13 },
+        'V',
+        'operating',
+        'output',
+      ),
+      fact('fixture.current', 'output_current', 10, 'A', 'continuous', 'output'),
+      fact(
+        'fixture.input.terminals',
+        'input_terminal_assignments',
+        'IN 1=FG;2=-DC;3=+DC',
+        'text',
+        'installation',
+        'input',
+      ),
+      fact(
+        'fixture.path',
+        'internal_power_direction',
+        'Input pair → output pair',
+        'text',
+        'descriptive',
+        'none',
+      ),
+      fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
+    ];
+    const proposal = {
+      version: 'authored-draft-proposal.v1',
+      draft: {
+        version: 'source-grounded-draft.v2',
+        authority: 'codex_prepared_unreviewed',
+        product: {
+          id: 'example-manufacturer.ex-1',
+          manufacturer: intake.manufacturer,
+          model: intake.product_model,
+          manufacturer_part_number: 'EX-1',
+          hardware_revision: null,
+          role_proposal: {
+            product_role: 'dc_dc_converter',
+            category: 'dc_dc_converter',
+            source_fact_ids: ['fixture.role'],
+          },
+        },
+        intended_use: 'Synthetic lifecycle proof',
+        sources: [
+          {
+            id: 'fixture.source',
+            url: capture.artifact.final_uri,
+            publisher: intake.manufacturer,
+            model: intake.product_model,
+            retrieved_at: capture.artifact.retrieved_at,
+            content_digest: digest,
+            document_revision: null,
+            identity_locator: locator,
+            rights: 'metadata_and_limited_facts_only',
+            redistribution_grant: 'not_established',
+          },
+        ],
+        facts,
+        holds: [],
+        ports: [
+          {
+            id: 'IN',
+            label: 'Input pair',
+            domain: 'dc',
+            direction: 'input',
+            voltage_v: { min: 20, max: 28 },
+            source_fact_ids: ['fixture.input', 'fixture.input.terminals'],
+          },
+          {
+            id: 'OUT',
+            label: 'Output pair',
+            domain: 'dc',
+            direction: 'output',
+            voltage_v: { min: 11, max: 13 },
+            source_fact_ids: ['fixture.output'],
+          },
+        ],
+        power_paths: [
+          { id: 'forward', from_port: 'IN', to_port: 'OUT', source_fact_ids: ['fixture.path'] },
+        ],
+      },
+      proofs: [
+        {
+          source_id: 'fixture.source',
+          locator,
+          context_digest: digest,
+          start_byte: 0,
+          end_byte: capture.source!.body.bytes.length,
+        },
+      ],
+    };
+    const badPort = structuredClone(proposal);
+    badPort.draft.power_paths[0]!.from_port = 'OUT';
+    await expect(runtime.previewAuthoredDraft(job.id, initial.version, badPort)).rejects.toThrow(
+      /power path/,
+    );
+    const badHash = structuredClone(proposal);
+    badHash.draft.sources[0]!.content_digest = 'sha256:' + '0'.repeat(64);
+    await expect(runtime.previewAuthoredDraft(job.id, initial.version, badHash)).rejects.toThrow(
+      /digest/,
+    );
+    await runtime.importAuthoredDraft(job.id, initial.version, proposal);
+    const current = async () => {
+      const loaded = await store.loadVersioned(job.id);
+      const entry = loaded.job.authored_draft_imports!.at(-1)!;
+      return {
+        expected_job_version: loaded.version,
+        proposal_digest: entry.proposal_digest,
+        review_snapshot: authoredReviewSnapshot(
+          job.id,
+          entry,
+          loaded.job.authored_fact_reviews ?? [],
+        ),
+        engineering_fact_ids: ['fixture.input', 'fixture.output', 'fixture.current'],
+      };
+    };
+    const vote = async (ids: string[], held = false) => {
+      const state = await current();
+      await runtime.reviewAuthoredFacts(job.id, {
+        version: 'authored-fact-review-request.v1',
+        expected_job_version: state.expected_job_version,
+        expected_snapshot: state.review_snapshot,
+        proposal_digest: state.proposal_digest,
+        actor_label: 'Synthetic fixture reviewer',
+        decisions: ids.map((fact_id) => ({
+          fact_id,
+          outcome: held ? 'defer' : 'accept',
+          applicability: held ? 'ambiguous' : 'exact_model',
+          rationale: 'Synthetic test premise',
+          prior_decision_digest: null,
+        })),
+      });
+    };
+    await expect(runtime.previewAuthoredProductAdmission(job.id, await current())).rejects.toThrow(
+      /accepted source fact/,
+    );
+    await vote([
+      'fixture.input',
+      'fixture.output',
+      'fixture.current',
+      'fixture.path',
+      'fixture.input.terminals',
+    ]);
+    await vote(['fixture.held'], true);
+    const pending = await current();
+    const candidate = await runtime.previewAuthoredProductAdmission(job.id, pending);
+    expect(candidate.preview.status).toBe('preview');
+    expect(candidate.pendingRoles).toEqual(['fixture.role']);
+    expect(candidate.candidate.component_data.engineering_profile).toMatchObject({
+      evidence: expect.arrayContaining([
+        expect.objectContaining({ id: 'fixture.role', origin: 'engineering_interpretation' }),
+        expect.objectContaining({ id: 'fixture.input', origin: 'source_stated' }),
+      ]),
+    });
+    expect(candidate.physicalHolds).toEqual([]);
+    expect(candidate.engineeringHolds).toEqual([]);
+    const canonical = candidate.preview.proposal!;
+    const physical_layout = {
+      rationale: 'Synthetic proposed geometry, no polarity or electrical rating inference',
+      model: {
+        version: 'physical-connection-model.v1' as const,
+        terminals: ['out.a', 'out.b'].map((point_id) => ({
+          point_id,
+          label: null,
+          conductor: 'unknown' as const,
+          source_fact_ids: ['fixture.output'],
+        })),
+        groups: [
+          {
+            id: 'output.group',
+            domain: 'dc' as const,
+            port_id: 'source.out',
+            terminal_ids: ['out.a', 'out.b'],
+            source_fact_ids: ['fixture.output'],
+          },
+        ],
+      },
+    };
+    const layoutPreview = await runtime.previewAuthoredProductAdmission(job.id, {
+      ...pending,
+      physical_layout,
+    });
+    expect(layoutPreview.preview.proposal?.physical_connection_model).toEqual(
+      physical_layout.model,
+    );
+    expect(layoutPreview.content_digest).not.toBe(candidate.content_digest);
+    expect((await store.loadVersioned(job.id)).version).toBe(pending.expected_job_version);
+    const heldLayout = structuredClone(physical_layout);
+    heldLayout.model.terminals[0]!.source_fact_ids = ['fixture.held'];
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, { ...pending, physical_layout: heldLayout }),
+    ).rejects.toThrow('accepted current source assertion');
+    const points = canonical.connection_points as {
+      id: string;
+      port_id?: string;
+      terminal_assignment: { designation: string; potential: string; source_fact_id: string };
+    }[];
+    expect(points).toHaveLength(3);
+    const fg = points.find((p) => p.terminal_assignment.potential === 'functional_ground')!;
+    expect(fg.port_id).toBeUndefined();
+    expect(points.filter((p) => p.port_id === 'source.in')).toHaveLength(2);
+    expect(
+      points.every((p) => p.terminal_assignment.source_fact_id === 'fixture.input.terminals'),
+    ).toBe(true);
+    expect(validateComponentLibraryRecord(canonical).ok).toBe(true);
+    const forged = {
+      ...canonical,
+      connection_points: points.map((p) => (p.id === fg.id ? { ...p, port_id: 'source.in' } : p)),
+    };
+    expect(validateComponentLibraryRecord(forged).ok).toBe(false);
+    const swapped = {
+      ...canonical,
+      connection_points: points.map((p) =>
+        p.terminal_assignment.potential === 'positive'
+          ? { ...p, terminal_assignment: { ...p.terminal_assignment, potential: 'negative' } }
+          : p,
+      ),
+    };
+    expect(validateComponentLibraryRecord(swapped).ok).toBe(false);
+    expect(candidate.candidate.component_data.power_paths).toEqual([
+      {
+        id: 'function.dc_converter.forward',
+        capability_id: 'function.dc_converter',
+        from_port: 'source.in',
+        to_port: 'source.out',
+      },
+    ]);
+    expect(
+      promoteCandidate(candidate.candidate, candidate.sources, candidate.facts, {
+        ...candidate.selection,
+        decision: 'approved',
+        reviewer_id: 'fixture',
+        reviewed_at: '2026-09-10T00:00:00.000Z',
+      }).status,
+    ).toBe('invalid');
+    const approvalFrom = (preview: typeof candidate): ProductionApproval => ({
+      ...approvalFor(prepared),
+      id: preview.selection.id,
+      review_package: artifactReference('review_package', preview.reviewPackage),
+      review_package_snapshot: reviewPackageSnapshot(preview.reviewPackage),
+      semantic_snapshot: preview.reviewPackage.semantic_snapshot,
+      promotion_decisions: {
+        approved_fields: preview.selection.approved_fields,
+        evidence_acknowledged: true,
+        product_role: preview.selection.product_role,
+        category: preview.selection.category,
+        topology_evidence: preview.selection.topology_evidence,
+      },
+    });
+    await expect(
+      runtime.submitApproval(job.id, approvalFrom(candidate), undefined, pending),
+    ).rejects.toThrow(/Pending engineering-role/);
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...pending,
+        engineering_fact_ids: ['fixture.held'],
+      }),
+    ).rejects.toThrow(/accepted source fact/);
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...pending,
+        proposal_digest: 'sha256:' + '0'.repeat(64),
+      }),
+    ).rejects.toThrow(/snapshot is stale/);
+    await vote(['fixture.role']);
+    await expect(runtime.previewAuthoredProductAdmission(job.id, pending)).rejects.toThrow(
+      /job version is stale/,
+    );
+    const finalSelection = await current();
+    const finalPreview = await runtime.previewAuthoredProductAdmission(job.id, finalSelection);
+    expect(finalPreview.pendingRoles).toEqual([]);
+    const collision = await runtime.previewAuthoredProductAdmission(job.id, finalSelection, {
+      components: [finalPreview.preview.proposal!],
+    });
+    expect(collision.preview.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'promotion_already_exists' })]),
+    );
+    await expect(
+      runtime.submitApproval(job.id, approvalFrom(candidate), undefined, finalSelection),
+    ).rejects.toThrow(/exact authored engineering selection/);
+    const authorized = approvalFrom(finalPreview);
+    await runtime.submitApproval(job.id, authorized, undefined, finalSelection);
+    const finished = await runtime.finalizeJob(job.id, {
+      destinationRoot: await root(),
+      write: false,
+    });
+    expect(finished.final_result?.write_result.status).toBe('dry_run');
+    expect(artifactDigest(finished.final_result?.promotion.result.proposal)).toBe(
+      finalPreview.content_digest,
+    );
+    expect(finished.authored_fact_reviews?.length).toBe(3);
+    expect(finished.authored_draft_imports?.[0]?.proposal_digest).toBe(
+      finalSelection.proposal_digest,
+    );
+  });
+});
 function assertReviewReady(
   job: IngestionJob,
 ): asserts job is IngestionJob & { preparation: ReviewReadyProductionIngest } {

@@ -7,7 +7,7 @@ export function AuthoredDraftView({ job }: { job: OperatorJobDetail }) {
       <h2>Codex-prepared product drafts</h2>
       <p>
         Unreviewed proposals. These values have not replaced the pending candidate or recorded a
-        human decision.
+        human decision. Use the Authored facts tab for durable human source-meaning decisions.
       </p>
       {job.authored_drafts.map((entry) => (
         <details key={entry.proposal_digest}>
@@ -19,6 +19,12 @@ export function AuthoredDraftView({ job }: { job: OperatorJobDetail }) {
           </summary>
           <p>Intended use: {entry.draft.intended_use}</p>
           <p>Proposal snapshot: {entry.proposal_digest}</p>
+          {entry.component_proposal && (
+            <details>
+              <summary>Proposed canonical component — UNREVIEWED, NOT ADMITTED</summary>
+              <pre>{JSON.stringify(entry.component_proposal, null, 2)}</pre>
+            </details>
+          )}
           <ul>
             {entry.draft.sources.map((source) => (
               <li key={source.id}>
@@ -45,6 +51,9 @@ export function AuthoredDraftView({ job }: { job: OperatorJobDetail }) {
                 normalized: {JSON.stringify(f.normalized.value)} {f.normalized.unit} (
                 {f.normalization})
               </p>
+              {f.original.source_literal && (
+                <p>Original publisher wording: {f.original.source_literal}</p>
+              )}
               <p>
                 {f.basis} · {f.mode} · {f.direction} · {f.electrical_domain}
               </p>

@@ -14,6 +14,8 @@ import {
   hasCurrentCanonicalVerification,
   verificationMatchesPromotion,
   type CanonicalVerificationEvent,
+  type AnyCanonicalVerificationEvent,
+  CANONICAL_VERIFICATION_REVISION as PROMOTION_POLICY,
 } from '@expedition/engineering-core/canonical-verification';
 import { passportDigest } from '@expedition/engineering-core/engineering-passport';
 import { artifactDigest, type ProductionApproval } from './production-contracts.js';
@@ -89,10 +91,12 @@ const readPreviewAt = async (path: string, origin: VerificationOrigin) => {
   )
     throw new Error('Canonical verification record or history is invalid.');
   const history = record.engineering_verification_history as
-    CanonicalVerificationEvent[] | undefined;
+    AnyCanonicalVerificationEvent[] | undefined;
   if (
     history?.some(
-      (event) => !verificationMatchesPromotion(event, verificationPromotionBinding(origin)),
+      (event) =>
+        event.policy_version === PROMOTION_POLICY &&
+        !verificationMatchesPromotion(event, verificationPromotionBinding(origin)),
     )
   )
     throw new Error('Canonical verification history does not match this durable promotion.');

@@ -30,6 +30,31 @@
                   "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/loadState"
                 }
               },
+              "fitted_wiring": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "component_records": {
+                    "type": "array",
+                    "items": { "$ref": "urn:expedition-electrical-platform:schema:component" }
+                  },
+                  "component_instances": {
+                    "$ref": "urn:expedition-electrical-platform:schema:reference-system#/properties/component_instances"
+                  },
+                  "bindings": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/bindings"
+                  },
+                  "source_protection": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/source_protection"
+                  },
+                  "fitted_conductors": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/fitted_conductors"
+                  },
+                  "return_links": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/return_links"
+                  }
+                }
+              },
               "project_demand_schedules": {
                 "type": "array",
                 "items": {
@@ -198,7 +223,8 @@
                         "control",
                         "distribution",
                         "load_consumption",
-                        "other"
+                        "other",
+                        "ac_transfer"
                       ]
                     },
                     "direction": {

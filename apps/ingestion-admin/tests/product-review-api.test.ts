@@ -12,12 +12,13 @@ import {
 import { createOperatorApi } from '../server/api.js';
 import { constructApproval } from '../server/product-review.js';
 import { jobDetail, productReviewView } from '../server/operator-views.js';
-import { fixtureService, input } from './fixtures.js';
+import { fixtureService, input, maintenanceFixture } from './fixtures.js';
 import {
   FileIngestionBatchStore,
   FileIngestionJobStore,
   IngestionBatchService,
   IngestionJobService,
+  productReviewLifecycleSnapshot,
 } from '@expedition/ingestion-runtime';
 import type { SemanticDecisionRequest } from '@expedition/ingestion-runtime';
 
@@ -44,6 +45,7 @@ const post = (url: string, body: unknown) =>
 async function fixture(
   candidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   resolved = false,
+  resolvePrincipal?: () => string | undefined,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'human-review-'));
   roots.push(root);
@@ -55,7 +57,14 @@ async function fixture(
     store: new FileIngestionBatchStore(join(root, 'batches')),
     jobService: service,
   });
-  const server = createOperatorApi(operatorService, undefined, undefined, canonical);
+  const server = createOperatorApi(
+    operatorService,
+    undefined,
+    undefined,
+    canonical,
+    undefined,
+    maintenanceFixture(resolvePrincipal),
+  );
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -88,9 +97,43 @@ async function fixture(
     category: 'distribution',
     product_role: 'distribution_panel',
   };
-  const human = { reviewer_id: 'Offline reviewer', promotion_decisions: selections };
+  const human = {
+    reviewer_id: 'Offline reviewer',
+    promotion_decisions: selections,
+    expected_lifecycle_snapshot: productReviewLifecycleSnapshot(job),
+  };
   return { root, canonical, service, url: `${url}/${id}`, id, job, detail, human, selections };
 }
+it('rejects body-selected human identities and scoped worker admission or verification', async () => {
+  let principal: string | undefined = 'test-worker';
+  const f = await fixture(true, false, () => principal);
+  const intent = { ...f.human, reviewer_id: 'Authenticated test owner' };
+  for (const current of [undefined, 'test-worker']) {
+    principal = current;
+    expect((await post(f.url + '/review/approve', intent)).status).toBe(403);
+    expect((await post(f.url + '/finalize', { write: true })).status).toBe(403);
+    expect(
+      (
+        await post(f.url + '/engineering-verification', {
+          expected_snapshot: 'sha256:' + '0'.repeat(64),
+          operator_label: 'Authenticated test owner',
+        })
+      ).status,
+    ).toBe(403);
+  }
+  expect(await readdir(f.canonical)).toEqual([]);
+  expect((await f.service.getJob(f.id)).approval).toBeUndefined();
+  principal = 'test-human';
+  expect(
+    (await post(f.url + '/review/approve', { ...intent, expected_lifecycle_snapshot: 'stale' }))
+      .status,
+  ).toBe(409);
+  expect(
+    (await post(f.url + '/review/approve', { ...intent, reviewer_id: 'Spoofed attribution' }))
+      .status,
+  ).toBe(200);
+  expect((await f.service.getJob(f.id)).approval?.reviewer_id).toBe('Authenticated test owner');
+});
 
 const semanticRequest = (
   job: Awaited<ReturnType<IngestionJobService['getJob']>>,
@@ -98,7 +141,7 @@ const semanticRequest = (
   const preparation = job.preparation;
   if (preparation?.status !== 'review_ready') throw new Error('Fixture did not prepare');
   const proposal = preparation.proposals.find(
-    (item) => item.target === 'source_label:mystery electrical rating',
+    (item) => item.target === 'source_label:vendor continuous output current',
   );
   if (!proposal) throw new Error('Fixture has no unsupported semantic proposal');
   return {
@@ -117,6 +160,21 @@ const semanticRequest = (
 };
 
 describe('human review and guarded finalization API', () => {
+  it('routes authored admission preview through the production facade without changing a job', async () => {
+    const f = await fixture();
+    const before = await f.service.getJob(f.id);
+    const endpoint = `${f.url}/authored-admission-preview`;
+    expect((await post(endpoint, { authority: 'invented' })).status).toBe(400);
+    const stale = await post(endpoint, {
+      expected_job_version: '0'.repeat(64),
+      proposal_digest: 'sha256:' + '1'.repeat(64),
+      review_snapshot: 'sha256:' + '2'.repeat(64),
+      engineering_fact_ids: ['fixture.fact'],
+    });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error.message).toMatch(/job version is stale/);
+    expect(await f.service.getJob(f.id)).toEqual(before);
+  });
   it('discovers explicit targets, previews without persistence, and persists the exact preview', async () => {
     const f = await fixture('semantic');
     const request = semanticRequest(await f.service.getJob(f.id));
@@ -238,7 +296,7 @@ describe('human review and guarded finalization API', () => {
     if (current.preparation?.status !== 'review_ready')
       throw new Error('Fixture did not reach review_ready.');
     const proposal = current.preparation.proposals.find(
-      (item) => item.target === 'source_label:mystery electrical rating',
+      (item) => item.target === 'source_label:vendor continuous output current',
     );
     if (!proposal) throw new Error('Fixture has no unsupported semantic proposal.');
     const selectedFactIds = (proposal.fact_refs ?? [])
@@ -293,7 +351,7 @@ describe('human review and guarded finalization API', () => {
     const { job, version } = await store.loadVersioned(f.id);
     if (job.preparation?.status !== 'review_ready') throw new Error('Fixture not review-ready');
     const proposal = job.preparation.proposals.find(
-      (item) => item.target === 'source_label:mystery electrical rating',
+      (item) => item.target === 'source_label:vendor continuous output current',
     );
     if (!proposal) throw new Error('Fixture proposal missing');
     const derived = {
@@ -348,7 +406,7 @@ describe('human review and guarded finalization API', () => {
     const proposal =
       f.job.preparation?.status === 'review_ready'
         ? f.job.preparation.proposals.find(
-            (item) => item.target === 'source_label:mystery electrical rating',
+            (item) => item.target === 'source_label:vendor continuous output current',
           )
         : undefined;
     expect(proposal).toBeDefined();
@@ -362,7 +420,7 @@ describe('human review and guarded finalization API', () => {
         expect.objectContaining({
           raw_value: '150',
           unit: 'A',
-          label: 'Mystery electrical rating',
+          label: 'Vendor continuous output current',
         }),
       ]),
     });
@@ -654,7 +712,16 @@ describe('human review and guarded finalization API', () => {
       actor_label: request.actor_label,
       outcome: 'evidence_only',
     });
-    expect((await post(`${f.url}/review/approve`, f.human)).status).toBe(200);
+    expect((await post(`${f.url}/review/approve`, f.human)).status).toBe(409);
+    const refreshed = productReviewLifecycleSnapshot(await f.service.getJob(f.id));
+    expect(
+      (
+        await post(`${f.url}/review/approve`, {
+          ...f.human,
+          expected_lifecycle_snapshot: refreshed,
+        })
+      ).status,
+    ).toBe(200);
     const before = await readFile(join(f.root, 'jobs', `${f.id}.json`), 'utf8');
     const response = await post(`${f.url}/review/semantic-decisions`, {
       ...request,
@@ -776,11 +843,10 @@ describe('human review and guarded finalization API', () => {
         (
           await post(`${f.url}/review/${action}`, {
             reviewer_id: 'Human',
+            expected_lifecycle_snapshot: f.human.expected_lifecycle_snapshot,
             ...(action === 'defer'
               ? {
                   reviewed_decisions: ['Await capability'],
-                  expected_lifecycle_snapshot:
-                    f.detail.product_review_lifecycle!.expected_lifecycle_snapshot,
                 }
               : {}),
           })
@@ -846,11 +912,10 @@ describe('human review and guarded finalization API', () => {
       const f = await fixture(false);
       const result = await post(`${f.url}/review/${action}`, {
         reviewer_id: 'Human',
+        expected_lifecycle_snapshot: f.human.expected_lifecycle_snapshot,
         ...(action === 'defer'
           ? {
               reviewed_decisions: ['Await capability'],
-              expected_lifecycle_snapshot:
-                f.detail.product_review_lifecycle!.expected_lifecycle_snapshot,
             }
           : {}),
       });
@@ -919,7 +984,10 @@ describe('human review and guarded finalization API', () => {
     async (state) => {
       const f = await fixture();
       if (state === 'review_rejected')
-        await post(`${f.url}/review/reject`, { reviewer_id: 'Human' });
+        await post(`${f.url}/review/reject`, {
+          reviewer_id: 'Human',
+          expected_lifecycle_snapshot: f.human.expected_lifecycle_snapshot,
+        });
       else {
         expect((await post(`${f.url}/review/approve`, f.human)).status).toBe(200);
         if (state === 'finalized') await post(`${f.url}/finalize`, { write: true });

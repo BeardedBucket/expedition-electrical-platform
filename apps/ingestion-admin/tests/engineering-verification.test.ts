@@ -11,10 +11,14 @@ import {
   canonicalVerificationEventId,
 } from '@expedition/engineering-core/canonical-verification';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
-import { fixtureService, intake } from './fixtures.js';
+import { fixtureService, intake, maintenanceFixture } from './fixtures.js';
 import { constructApproval } from '../server/product-review.js';
 import { createOperatorApi } from '../server/api.js';
-import { IngestionBatchService, FileIngestionBatchStore } from '@expedition/ingestion-runtime';
+import {
+  IngestionBatchService,
+  FileIngestionBatchStore,
+  productReviewLifecycleSnapshot,
+} from '@expedition/ingestion-runtime';
 import type { Server } from 'node:http';
 import { readEngineeringVerificationPreview } from '../../../packages/ingestion/src/engineering-verification.js';
 
@@ -45,6 +49,7 @@ const promoted = async (write = true) => {
   await service.submitApproval(
     created.id,
     constructApproval(prepared, 'approved', {
+      expected_lifecycle_snapshot: productReviewLifecycleSnapshot(prepared),
       reviewer_id: 'Approval label',
       promotion_decisions: {
         approved_fields: Object.keys(candidate.field_evidence),
@@ -254,7 +259,14 @@ describe('separate trusted local engineering verification', () => {
       jobService: f.service,
       store: new FileIngestionBatchStore(join(f.root, 'batches')),
     });
-    const server = createOperatorApi(facade, undefined, undefined, f.canonical);
+    const server = createOperatorApi(
+      facade,
+      undefined,
+      undefined,
+      f.canonical,
+      undefined,
+      maintenanceFixture(),
+    );
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();

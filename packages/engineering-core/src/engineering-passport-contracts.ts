@@ -1,3 +1,6 @@
+import type { OperationalPlan, OperationalAdequacy } from './operational-plan.js';
+import type { OperatingPointIntent } from './operating-point-contract.js';
+import type { EvaluationProvenance } from './evaluation-authority.js';
 import type {
   ComponentLibraryRecord,
   ComponentLibrarySourceRef,
@@ -5,6 +8,12 @@ import type {
 } from './component-library.js';
 import type { InstalledSystemArchitecture } from './installed-power-topology.js';
 import type { SystemEvaluationResult } from './system-evaluation.js';
+import type {
+  FunctionalEngineeringContext,
+  FunctionalEngineeringResult,
+} from './engineering-functions.js';
+
+import type { ProjectDefaultPolicy, StandardsPlan } from './standards-policy-contract.js';
 
 export type PassportStatus = 'satisfied' | 'blocked' | 'unresolved';
 export interface PassportAssumption {
@@ -27,6 +36,13 @@ export type ProjectDemandScheduleProvenance =
   | { readonly origin: 'unknown' };
 
 export interface InstalledSystemRequirements {
+  readonly project_default_policy?: ProjectDefaultPolicy;
+  readonly standards_plan?: StandardsPlan;
+  readonly operational_plan?: OperationalPlan;
+  readonly pv_circuits?: readonly import('./installed-pv-bridge.js').InstalledPvScenario[];
+  readonly operating_point?: OperatingPointIntent;
+  /** Explicit versioned functional diagnostics, independent of admission gates. */
+  readonly functional_engineering?: FunctionalEngineeringContext;
   /** Requirement-owned endpoints have no component/instance identity or manufacturer facts. */
   readonly project_demands?: readonly {
     readonly id: string;
@@ -91,10 +107,12 @@ export interface InstalledSystemRequirements {
     readonly series_count: number;
     readonly parallel_count: number;
     readonly required_nominal_energy_wh?: number;
+    readonly fitted_basis?: import('./conditional-engineering.js').InstalledBatteryBasis;
   }[];
 }
 
 export interface WholeSystemEvaluationInput {
+  readonly evaluation_provenance?: EvaluationProvenance;
   readonly requirements: InstalledSystemRequirements;
   readonly architecture: InstalledSystemArchitecture;
   readonly assumptions: readonly PassportAssumption[];
@@ -108,6 +126,7 @@ export interface PassportEvidenceReference {
 }
 
 export interface ExaminedProductEvidence {
+  readonly evaluation_provenance?: EvaluationProvenance;
   readonly id: string;
   readonly component_id: string;
   readonly record_digest: string;
@@ -120,7 +139,17 @@ export interface ExaminedProductEvidence {
     | { readonly state: 'withheld'; readonly reason: 'record_not_verified' };
   /** Record-level references retain locators; they do not fabricate field-level attribution. */
   readonly source_refs: readonly ComponentLibrarySourceRef[];
-  readonly source_native: { readonly state: 'not_retained_in_canonical_record' };
+  readonly source_native:
+    | { readonly state: 'not_retained_in_canonical_record' }
+    | {
+        readonly state: 'retained_source_fact';
+        readonly source_id: string;
+        readonly content_digest: string;
+        readonly locator: string;
+        readonly original: unknown;
+        readonly conditions: unknown;
+        readonly unresolved_conditions: readonly string[];
+      };
   readonly normalization: {
     readonly kind: 'canonical_projection';
     readonly value: unknown;
@@ -183,7 +212,7 @@ export type UnresolvedEnergyContribution =
         'schedule_missing' | 'duration_unknown' | 'horizon_unknown' | 'horizon_mismatch'
       )[];
     }
-  | { readonly kind: 'evaluation'; readonly reason: 'no_states' };
+  | { readonly kind: 'evaluation'; readonly reason: 'no_states' | 'outside_declared_scope' };
 
 export type PassportEnergyResult = {
   readonly basis: 'device-side';
@@ -205,6 +234,9 @@ export type PassportEnergyResult = {
 );
 
 export interface EngineeringPassport {
+  readonly operational_adequacy?: OperationalAdequacy;
+  readonly evaluation_provenance?: EvaluationProvenance;
+  readonly functional_engineering?: FunctionalEngineeringResult;
   readonly schema_version: '2.0.0';
   readonly evaluator_revision: string;
   readonly input: WholeSystemEvaluationInput;
@@ -230,7 +262,10 @@ export interface EngineeringPassport {
   readonly calculations: readonly PassportCalculation[];
   readonly result: {
     readonly status: PassportStatus;
-    readonly assertion_scope: 'nominal-connectivity-and-device-demand';
+    readonly assertion_scope:
+      | 'time-resolved-operational-plan'
+      | 'nominal-connectivity-and-device-demand'
+      | 'instantaneous-connectivity-and-functional-power';
     readonly installation_safety: 'not_evaluated';
     /** Existing rule lifecycle metadata is separate from nominal satisfaction and installation approval. */
     readonly rule_lifecycle_status: string;

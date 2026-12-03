@@ -1,26 +1,26 @@
+import { evaluateInstalledSystem } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import { generateArchitectures } from '../src/architecture-generation.js';
 import {
-  evaluateInstalledSystem,
   parseEngineeringPassport,
   serializeEngineeringPassport,
 } from '../src/engineering-passport.js';
 import { mixedArchitectureRequirements } from './fixtures/architecture-requirements.js';
 import { architectureWitness } from './fixtures/architecture-witness.js';
+import { expectNominalProofWithProtectionHold } from './fixtures/nominal-protection-hold.js';
 
 describe('abstract roles instantiate through the exact Phase 3 nominal authority (test only)', () => {
   for (const candidate of generateArchitectures(mixedArchitectureRequirements()).candidates) {
     it(`${candidate.choices.house_voltage_v} V ${candidate.choices.ac_function_arrangement} witnesses retain every directed nominal relationship`, () => {
       const { input, catalog } = architectureWitness(candidate);
       const passport = evaluateInstalledSystem(input, catalog);
-      expect(passport.decisions.filter((decision) => decision.status !== 'satisfied')).toEqual([]);
-      expect(passport.result.status).toBe('satisfied');
+      expectNominalProofWithProtectionHold(passport);
       expect(passport.result.installation_safety).toBe('not_evaluated');
-      expect(
-        passport.decisions
-          .filter((decision) => decision.id.startsWith('edge:'))
-          .every((decision) => decision.status === 'satisfied'),
-      ).toBe(true);
+      expect(passport.decisions.filter((decision) => decision.id.startsWith('edge:'))).toEqual(
+        input.architecture.power_topology.edges.map((edge) =>
+          expect.objectContaining({ id: `edge:${edge.id}`, status: 'satisfied' }),
+        ),
+      );
       expect(parseEngineeringPassport(serializeEngineeringPassport(passport))).toEqual(passport);
       expect(
         passport.calculations.some((calculation) => calculation.id.startsWith('conversion:')),

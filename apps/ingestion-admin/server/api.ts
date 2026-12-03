@@ -1,6 +1,10 @@
 import {
   validateProductIntake,
   validateHumanAdjudicationIntent,
+  assertAuthoredAdmissionRequest,
+  AuthoredAdmissionError,
+  loadCanonicalCatalog,
+  type ProductionApproval,
   type ProductIntake,
 } from '@expedition/ingestion';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +16,12 @@ import {
   isHumanPreviewIntent,
   isHumanDiscoveryRepresentation,
   JobStoreConflictError,
+  LegacyReviewConflict,
+  MaintenanceAccessDenied,
+  type MaintenanceAuthority,
+  type MaintenancePermission,
+  type MaintenanceResource,
+  type LegacyReviewService,
   PreparationRecoveryError,
   type IngestionBatchService,
   type IngestionJobService,
@@ -51,6 +61,8 @@ export type OperatorService = Pick<
       | 'engineeringVerificationPreview'
       | 'verifyEngineering'
       | 'authoredSourceBytes'
+      | 'reviewAuthoredFacts'
+      | 'previewAuthoredProductAdmission'
     >
   > &
   Partial<Pick<IngestionBatchService, 'createBatch' | 'getBatch' | 'listBatches' | 'prepareBatch'>>;
@@ -299,6 +311,14 @@ export function createOperatorApi(
     throw new Error('Canonical suggestion provider is not configured.');
   },
   canonicalRoot?: string,
+  legacyReview?: LegacyReviewService,
+  maintenance?: {
+    authority: MaintenanceAuthority;
+    /** Trusted session/deployment adapter. Request actor fields never identify a principal. */
+    resolvePrincipal: (
+      request: IncomingMessage,
+    ) => string | undefined | Promise<string | undefined>;
+  },
 ) {
   return createServer((req, res) => {
     const requestId = randomUUID();
@@ -309,6 +329,20 @@ export function createOperatorApi(
       (req.url ?? '/').split('?')[0],
     );
     let prepareStarted: number | undefined;
+    async function requirePermission(
+      permission: MaintenancePermission,
+      kind: MaintenanceResource['kind'],
+      id: string,
+    ) {
+      try {
+        if (!maintenance) throw new MaintenanceAccessDenied();
+        const principal = await maintenance.resolvePrincipal(req);
+        return maintenance.authority.require(principal, permission, { kind, id });
+      } catch (error) {
+        if (!(error instanceof MaintenanceAccessDenied)) throw error;
+        throw new RequestError(403, 'Trusted scoped maintenance authorization required.');
+      }
+    }
     void (async () => {
       // Local maintainer boundary: do not accept cross-site browser mutations.
       if (req.headers['sec-fetch-site'] === 'cross-site')
@@ -321,6 +355,87 @@ export function createOperatorApi(
         throw new RequestError(403, 'Origin must match the local admin server.');
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
       context = requestContext(requestId, req.method ?? 'UNKNOWN', pathname);
+      const legacyMatch = /^\/api\/ingestion\/legacy\/([a-z0-9][a-z0-9._-]+)$/.exec(pathname);
+      if (legacyMatch) {
+        if (!legacyReview)
+          throw new RequestError(503, 'Legacy reconciliation ledger is not configured.');
+        if (req.method === 'GET')
+          return send(res, 200, await legacyReview.preview(legacyMatch[1]!));
+        if (req.method === 'POST') {
+          const principal = await requirePermission(
+            'canonical.reconcile',
+            'component',
+            legacyMatch[1]!,
+          );
+          const body = await jsonBody(req);
+          if (
+            Object.keys(body).some(
+              (k) =>
+                ![
+                  'expected_preview',
+                  'expected_version',
+                  'operator_label',
+                  'rationale',
+                  'reviewed_artifact_sha256',
+                ].includes(k),
+            ) ||
+            !['expected_preview', 'expected_version', 'operator_label', 'rationale'].every(
+              (k) => typeof body[k] === 'string',
+            ) ||
+            !Array.isArray(body.reviewed_artifact_sha256) ||
+            !body.reviewed_artifact_sha256.every((d) => typeof d === 'string')
+          )
+            throw new RequestError(400, 'Send only exact current-content reconciliation intent.');
+          return send(
+            res,
+            201,
+            await legacyReview.record(legacyMatch[1]!, {
+              ...body,
+              operator_label: principal.auditLabel,
+            } as unknown as Parameters<LegacyReviewService['record']>[1]),
+          );
+        }
+        throw new RequestError(405, 'Method not allowed.');
+      }
+      const authoredReviewMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-fact-review$/.exec(
+        pathname,
+      );
+      if (authoredReviewMatch && req.method === 'POST') {
+        if (!validId.test(authoredReviewMatch[1]!) || !service.reviewAuthoredFacts)
+          throw new RequestError(400, 'Authored fact review unavailable.');
+        const principal = await requirePermission('source.review', 'job', authoredReviewMatch[1]!);
+        const body = await jsonBody(req);
+        return send(
+          res,
+          200,
+          jobDetail(
+            await service.reviewAuthoredFacts(authoredReviewMatch[1]!, {
+              ...body,
+              actor_label: principal.auditLabel,
+            }),
+          ),
+        );
+      }
+      const admissionMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-admission-preview$/.exec(
+        pathname,
+      );
+      if (admissionMatch && req.method === 'POST') {
+        const id = admissionMatch[1]!;
+        if (!validId.test(id) || !service.previewAuthoredProductAdmission)
+          throw new RequestError(400, 'Authored admission preview unavailable.');
+        const input = await jsonBody(req);
+        try {
+          assertAuthoredAdmissionRequest(input);
+        } catch {
+          throw new RequestError(400, 'Invalid authored admission selection.');
+        }
+        const components = canonicalRoot ? await loadCanonicalCatalog(canonicalRoot) : undefined;
+        return send(
+          res,
+          200,
+          await service.previewAuthoredProductAdmission(id, input, { components }),
+        );
+      }
       if (pathname === '/api/ingestion/suggestions' && req.method === 'GET') {
         try {
           return send(res, 200, await suggestions());
@@ -335,6 +450,7 @@ export function createOperatorApi(
         if (req.method === 'GET')
           return send(res, 200, { jobs: (await service.listJobs()).map(jobSummary) });
         if (req.method === 'POST') {
+          if (maintenance) await requirePermission('ingestion.prepare', 'job', 'new');
           const input = await intakeBody(req);
           const job = await service.createJob({
             schema_version: '1.0',
@@ -352,6 +468,7 @@ export function createOperatorApi(
         if (req.method === 'GET')
           return send(res, 200, { batches: (await service.listBatches()).map(batchSummary) });
         if (req.method === 'POST') {
+          if (maintenance) await requirePermission('ingestion.prepare', 'job', 'new');
           const input = await jsonValue(req);
           if (!Array.isArray(input) || input.length === 0)
             throw new RequestError(400, 'Provide a non-empty array of product intakes.');
@@ -423,6 +540,7 @@ export function createOperatorApi(
         if (!validId.test(batchMatch[1]))
           throw new RequestError(400, 'Malformed ingestion batch ID.');
         if (batchMatch[2] === '/prepare' && req.method === 'POST') {
+          if (maintenance) await requirePermission('ingestion.prepare', 'job', batchMatch[1]);
           return send(res, 200, batchDetail(await service.prepareBatch(batchMatch[1])));
         }
         if (!batchMatch[2] && req.method === 'GET')
@@ -436,10 +554,10 @@ export function createOperatorApi(
           throw new RequestError(409, 'Engineering verification is not configured.');
         if (!['GET', 'POST'].includes(req.method ?? ''))
           throw new RequestError(405, 'Method not allowed.');
-        // Intent only: the runtime owns canonical path, durable promotion and time.
-        // This endpoint has the existing trusted local operator boundary, no authentication.
+        // Intent only: the runtime owns the canonical path, durable promotion and time.
         let intent: { expected_snapshot: string; operator_label: string } | undefined;
         if (req.method === 'POST') {
+          const principal = await requirePermission('canonical.verify', 'job', jobMatch[1]);
           const body = await jsonBody(req);
           if (
             Object.keys(body).some((k) => !['expected_snapshot', 'operator_label'].includes(k)) ||
@@ -452,7 +570,10 @@ export function createOperatorApi(
               400,
               'Provide only the exact snapshot and operator-supplied label.',
             );
-          intent = body as typeof intent;
+          intent = {
+            expected_snapshot: body.expected_snapshot,
+            operator_label: principal.auditLabel,
+          };
         }
         try {
           return send(
@@ -503,11 +624,16 @@ export function createOperatorApi(
       if (jobMatch[2] === '/review/semantic-decisions' && req.method === 'POST') {
         if (!service.recordSemanticDecision)
           throw new Error('Semantic adjudication service is not configured.');
+        const principal = await requirePermission('source.review', 'job', jobMatch[1]);
+        const request = await semanticDecisionBody(req);
         return send(
           res,
           200,
           jobDetail(
-            await service.recordSemanticDecision(jobMatch[1], await semanticDecisionBody(req)),
+            await service.recordSemanticDecision(jobMatch[1], {
+              ...request,
+              actor_label: principal.auditLabel,
+            }),
           ),
         );
       }
@@ -544,10 +670,16 @@ export function createOperatorApi(
         }
         if (!service.recordHumanAdjudication)
           throw new RequestError(400, 'Source correction is unavailable.');
+        const principal = await requirePermission('source.review', 'job', jobMatch[1]);
         return send(
           res,
           200,
-          jobDetail(await service.recordHumanAdjudication(jobMatch[1], request)),
+          jobDetail(
+            await service.recordHumanAdjudication(jobMatch[1], {
+              ...request,
+              actor_label: principal.auditLabel,
+            }),
+          ),
         );
       }
       if (jobMatch[2] === '/review/human-evidence' && req.method === 'POST') {
@@ -621,6 +753,7 @@ export function createOperatorApi(
         );
       }
       if (jobMatch[2] === '/review/resume' && req.method === 'POST') {
+        const principal = await requirePermission('product.review', 'job', jobMatch[1]);
         const body = await jsonBody(req);
         if (
           Object.keys(body).some(
@@ -638,16 +771,51 @@ export function createOperatorApi(
           jobDetail(
             await service.resumeDeferredReview(jobMatch[1], {
               expected_lifecycle_snapshot: body.expected_lifecycle_snapshot,
-              actor_label: body.actor_label,
+              actor_label: principal.auditLabel,
             }),
           ),
         );
       }
       if (jobMatch[2]?.startsWith('/review/') && req.method === 'POST') {
+        const principal = await requirePermission('product.review', 'job', jobMatch[1]);
         const input = await jsonBody(req);
         const action = jobMatch[2].split('/').at(-1);
         const decision =
           action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'deferred';
+        if ('authored_admission' in input) {
+          if (
+            decision !== 'approved' ||
+            !service.submitApproval ||
+            !canonicalRoot ||
+            Object.keys(input).some((key) => key !== 'authored_admission' && key !== 'approval')
+          )
+            throw new RequestError(
+              400,
+              'Provide the exact authored selection and separate product approval.',
+            );
+          const selection = input.authored_admission;
+          try {
+            assertAuthoredAdmissionRequest(selection);
+          } catch {
+            throw new RequestError(400, 'Invalid authored admission selection.');
+          }
+          const approval = input.approval as unknown as ProductionApproval;
+          if (approval?.reviewer_id !== principal.auditLabel)
+            throw new RequestError(
+              403,
+              'Authored approval does not identify the authenticated reviewer.',
+            );
+          const components = await loadCanonicalCatalog(canonicalRoot);
+          return send(
+            res,
+            200,
+            jobDetail(
+              await service.submitApproval(jobMatch[1]!, approval, undefined, selection, {
+                components,
+              }),
+            ),
+          );
+        }
         const approval = constructApproval(await service.getJob(jobMatch[1]), decision, input);
         if (!service.submitApproval) throw new Error('Approval service is not configured.');
         return send(
@@ -656,7 +824,7 @@ export function createOperatorApi(
           jobDetail(
             await service.submitApproval(
               jobMatch[1],
-              approval,
+              { ...approval, reviewer_id: principal.auditLabel },
               decision === 'deferred' && typeof input.expected_lifecycle_snapshot === 'string'
                 ? {
                     expected_lifecycle_snapshot: input.expected_lifecycle_snapshot,
@@ -668,6 +836,7 @@ export function createOperatorApi(
         );
       }
       if (jobMatch[2] === '/finalize' && req.method === 'POST') {
+        await requirePermission('canonical.admit', 'job', jobMatch[1]);
         const input = await jsonBody(req);
         if (Object.keys(input).length !== 1 || input.write !== true)
           throw new RequestError(
@@ -676,21 +845,32 @@ export function createOperatorApi(
           );
         if (!canonicalRoot || !service.finalizeJob)
           throw new Error('Canonical finalization is not configured.');
+        const job = await service.getJob(jobMatch[1]!);
+        const components = job.authored_admission
+          ? await loadCanonicalCatalog(canonicalRoot)
+          : undefined;
         return send(
           res,
           200,
           jobDetail(
-            await service.finalizeJob(jobMatch[1], {
-              destinationRoot: canonicalRoot,
-              write: true,
-              overwrite: false,
-            }),
+            await service.finalizeJob(
+              jobMatch[1],
+              {
+                destinationRoot: canonicalRoot,
+                write: true,
+                overwrite: false,
+                ...(components ? { catalogComponents: components } : {}),
+              },
+              components ? { components } : undefined,
+            ),
           ),
         );
       }
       if (jobMatch[2]?.startsWith('/source-resolution/') && req.method === 'POST') {
         const body = await jsonBody(req);
         const action = jobMatch[2].split('/').at(-1);
+        if (action !== 'candidates') await requirePermission('source.review', 'job', jobMatch[1]);
+        else if (maintenance) await requirePermission('ingestion.prepare', 'job', jobMatch[1]);
         if (action === 'reopen') {
           if (Object.keys(body).length)
             throw new RequestError(400, 'Source-selection recovery accepts no request fields.');
@@ -718,6 +898,7 @@ export function createOperatorApi(
         return send(res, 200, jobDetail(job));
       }
       if (jobMatch[2] === '/preparation/reopen' && req.method === 'POST') {
+        await requirePermission('product.review', 'job', jobMatch[1]);
         const body = await jsonBody(req);
         if (
           Object.keys(body).some(
@@ -745,6 +926,7 @@ export function createOperatorApi(
         );
       }
       if (jobMatch[2] === '/prepare' && req.method === 'POST') {
+        if (maintenance) await requirePermission('ingestion.prepare', 'job', jobMatch[1]);
         prepareStarted = performance.now();
         logRequest('PREPARE REQUEST START', context);
         const job = await service.prepareJob(jobMatch[1]);
@@ -761,33 +943,36 @@ export function createOperatorApi(
     })().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : '';
       const status =
-        error instanceof RequestError
-          ? error.status
-          : error instanceof SourceResolutionError ||
-              error instanceof PreparationRecoveryError ||
-              error instanceof ProductReviewLifecycleError ||
-              error instanceof ProductReviewError ||
-              error instanceof SemanticDecisionError ||
-              error instanceof SemanticReviewIncompleteError ||
-              error instanceof JobStoreConflictError
+        error instanceof LegacyReviewConflict
+          ? 409
+          : error instanceof RequestError
             ? error.status
-            : message.startsWith('Invalid product intake:') ||
-                message.startsWith('Invalid product intake in batch:') ||
-                message.startsWith('Batch input must be an array of product intakes.') ||
-                message.startsWith('Batch must contain at least one product intake.') ||
-                message.startsWith('Batch size exceeds the maximum of ')
-              ? 400
-              : message.startsWith('Unknown ingestion job ID:') ||
-                  message.startsWith('Unknown ingestion batch ID:')
-                ? 404
-                : message.startsWith('Cannot prepare job in state ') ||
-                    message.startsWith('Cannot prepare batch in state ') ||
-                    message.startsWith('Cannot approve job in state ') ||
-                    message.startsWith('Cannot finalize job in state ') ||
-                    message === 'Production approval does not match the exact review package.' ||
-                    message.includes('already has an operation in progress.')
-                  ? 409
-                  : 500;
+            : error instanceof SourceResolutionError ||
+                error instanceof PreparationRecoveryError ||
+                error instanceof ProductReviewLifecycleError ||
+                error instanceof ProductReviewError ||
+                error instanceof SemanticDecisionError ||
+                error instanceof SemanticReviewIncompleteError ||
+                error instanceof AuthoredAdmissionError ||
+                error instanceof JobStoreConflictError
+              ? error.status
+              : message.startsWith('Invalid product intake:') ||
+                  message.startsWith('Invalid product intake in batch:') ||
+                  message.startsWith('Batch input must be an array of product intakes.') ||
+                  message.startsWith('Batch must contain at least one product intake.') ||
+                  message.startsWith('Batch size exceeds the maximum of ')
+                ? 400
+                : message.startsWith('Unknown ingestion job ID:') ||
+                    message.startsWith('Unknown ingestion batch ID:')
+                  ? 404
+                  : message.startsWith('Cannot prepare job in state ') ||
+                      message.startsWith('Cannot prepare batch in state ') ||
+                      message.startsWith('Cannot approve job in state ') ||
+                      message.startsWith('Cannot finalize job in state ') ||
+                      message === 'Production approval does not match the exact review package.' ||
+                      message.includes('already has an operation in progress.')
+                    ? 409
+                    : 500;
       if (prepareStarted !== undefined) {
         logRequest('PREPARE REQUEST FAILED', context, {
           status,

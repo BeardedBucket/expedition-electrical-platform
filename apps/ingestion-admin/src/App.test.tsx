@@ -51,6 +51,7 @@ const detail: OperatorJobDetail = {
   diagnostics: [],
 };
 const client = (): OperatorApi => ({
+  authoredFactReview: vi.fn(),
   humanEvidence: vi.fn(),
   humanProperties: vi.fn(),
   humanPreview: vi.fn(),

@@ -1,3 +1,4 @@
+import type { EvaluationProvenance } from './evaluation-authority.js';
 import type {
   ArchitectureGenerationResult,
   RequiredProductRole,
@@ -5,6 +6,10 @@ import type {
 } from './architecture-generation-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { ExaminedProductEvidence } from './engineering-passport-contracts.js';
+import type {
+  FunctionalEngineeringContext,
+  FunctionalEngineeringResult,
+} from './engineering-functions.js';
 
 export type GateTruth = 'YES' | 'NO' | 'UNKNOWN';
 export type ProductFeasibility = 'ELIGIBLE' | 'BLOCKED' | 'UNRESOLVED';
@@ -19,7 +24,8 @@ export type SelectionReason =
   | 'upstream_requirement_unresolved'
   | 'fixed_component_record_missing'
   | 'assembly_permission_unknown'
-  | 'assembly_reduction_unresolved';
+  | 'assembly_reduction_unresolved'
+  | 'functional_diagnostic_blocked';
 
 export interface StorageAssemblyIntent {
   readonly kind: 'homogeneous';
@@ -33,6 +39,12 @@ export interface FixedExistingBinding {
   readonly assembly?: StorageAssemblyIntent;
 }
 export interface ProductSelectionInput {
+  readonly evaluation_provenance?: EvaluationProvenance;
+  /** Explicit physical diagnostic inventory is not inferred from candidate SKUs. */
+  readonly functional_engineering?: {
+    context: FunctionalEngineeringContext;
+    instances: readonly { id: string; component_id: string; role_id?: string }[];
+  };
   readonly schema_version: '1.0.0';
   /** Complete reconstructible Phase 4 authority, rather than a detached editable role list. */
   readonly generation: ArchitectureGenerationResult;
@@ -62,6 +74,11 @@ export interface ProductSelectionPolicy {
   };
 }
 export interface SelectionGate {
+  readonly functional_proof?: {
+    readonly check: import('./engineering-functions.js').FunctionalEngineeringCheck;
+    readonly use_id: string;
+    readonly source_fact_ids: readonly string[];
+  };
   readonly constraint: RequiredRoleConstraint;
   readonly truth: GateTruth;
   readonly reason: SelectionReason;
@@ -80,6 +97,7 @@ export interface ProductBindingWitness {
   readonly paths: Readonly<Record<string, string | null>>;
 }
 export interface CandidateBindingEvaluation {
+  readonly functional_diagnostic?: FunctionalEngineeringResult;
   readonly id: string;
   readonly witness: ProductBindingWitness;
   readonly status: ProductFeasibility;
@@ -110,6 +128,8 @@ export interface RoleSelection {
   readonly candidates: readonly ProductCandidateEvaluation[];
 }
 export interface ProductSelectionResult {
+  readonly evaluation_provenance?: EvaluationProvenance;
+  readonly functional_engineering?: FunctionalEngineeringResult;
   readonly schema_version: '1.0.0';
   readonly selector_revision: string;
   readonly input: ProductSelectionInput;

@@ -1,0 +1,1587 @@
+import { verifySyntheticRecord } from './fixtures/verification.js';
+import { evaluateFunctionalEngineering } from '../src/functional-engineering-evaluation.js';
+import { prepareFunctionalProduct as prepareV1 } from '../src/engineering-functions-v1.js';
+import {
+  canonicalEngineeringContent,
+  canonicalEngineeringDigest,
+  canonicalLineageDigest,
+  canonicalVerificationEventId,
+  type CanonicalVerificationEvent,
+} from '../src/canonical-verification.js';
+import { describe, expect, it } from 'vitest';
+import {
+  prepareFunctionalProduct,
+  type FunctionalEngineeringContext,
+  type FunctionalEngineeringUse,
+  type PeakDutyContract,
+  functionalCheckStatus,
+} from '../src/engineering-functions.js';
+import { engineeringProfileErrors } from '../src/engineering-profile.js';
+import {
+  validateComponentLibraryRecord,
+  type ComponentLibraryRecord,
+} from '../src/component-library.js';
+import type { SourceGroundedDraft, SourceGroundedFact } from '../src/source-grounded-draft.js';
+import {
+  evaluateInstalledSystem,
+  parseEngineeringPassport,
+  serializeEngineeringPassport,
+} from '../src/engineering-passport.js';
+import { generateArchitectures } from '../src/architecture-generation.js';
+import {
+  evaluateProductSelection,
+  parseProductSelection,
+  serializeProductSelection,
+  bindProductSelection,
+} from '../src/product-selection.js';
+import { qualifyEngineeringProperty } from '../src/qualified-engineering-properties.js';
+
+// Portable project-authored numeric fixtures. No manufacturer claim, source
+// acceptance or canonical verification event is fabricated by these tests.
+const digest = 'sha256:' + 'a'.repeat(64);
+const recordResidualProof = (id: string, value: unknown) => {
+  if (process.env.EXPEDITION_RESIDUAL_PROOFS === '1')
+    console.log('RESIDUAL_PROOF:' + JSON.stringify({ id, value }));
+};
+const fact = (
+  quantity: string,
+  value: SourceGroundedFact['normalized']['value'],
+  unit: string,
+  extra: Partial<SourceGroundedFact> = {},
+): SourceGroundedFact => ({
+  id: 'fixture.' + quantity,
+  quantity,
+  basis: 'operating',
+  mode: 'all',
+  direction: 'input',
+  electrical_domain: 'dc',
+  original: {
+    value: typeof value === 'object' ? JSON.stringify(value) : String(value),
+    unit,
+    presentation: 'authored_summary',
+  },
+  normalized: { value, unit },
+  normalization: 'identity',
+  source_id: 'fixture',
+  locator: 'Project-authored synthetic table',
+  context_digest: digest,
+  conditions: [],
+  unresolved_conditions: [],
+  disposition: 'typed_consumer',
+  ...extra,
+});
+function record(kind: string, facts: SourceGroundedFact[]): ComponentLibraryRecord {
+  facts = facts.map((f, index) => ({
+    ...f,
+    id: 'fixture.' + kind + '.' + f.quantity + '.' + index,
+  }));
+  const draft: SourceGroundedDraft = {
+    version: 'source-grounded-draft.v2',
+    authority: 'codex_prepared_unreviewed',
+    product: {
+      id: 'fixture.' + kind,
+      manufacturer: 'Project fixture',
+      model: kind,
+      manufacturer_part_number: null,
+      hardware_revision: null,
+    },
+    intended_use: 'Synthetic conditional engineering regression',
+    sources: [
+      {
+        id: 'fixture',
+        url: 'https://example.com/project-fixture',
+        publisher: 'Project fixture',
+        retrieved_at: '2026-10-18T00:00:00Z',
+        content_digest: digest,
+        document_revision: null,
+        model: kind,
+        identity_locator: 'Synthetic fixture',
+        rights: 'metadata_and_limited_facts_only',
+        redistribution_grant: 'not_established',
+      },
+    ],
+    facts: [
+      ...facts,
+      {
+        ...fact('supported_function', kind, 'text', {
+          basis: 'descriptive',
+          direction: 'none',
+          electrical_domain: 'none',
+        }),
+        id: 'fixture.' + kind + '.supported_function',
+      },
+    ],
+    holds: [],
+  };
+  return prepareFunctionalProduct({
+    id: draft.product.id,
+    manufacturer: draft.product.manufacturer,
+    model: kind,
+    category: 'test',
+    verification_status: 'unverified',
+    source_refs: [{ id: 'fixture', url: draft.sources[0]!.url }],
+    engineering_profile: {
+      schema_version: 'engineering-profile.v1',
+      component_id: draft.product.id,
+      model: kind,
+      manufacturer_revision: null,
+      evidence: [],
+      source_specification: draft,
+    },
+  });
+}
+const converter = () =>
+  record('converter', [
+    fact('input_voltage_range', { min: 16.8, max: 33.6 }, 'V'),
+    fact('output_voltage_range', { min: 9, max: 14 }, 'V', { direction: 'output' }),
+    fact('output_power', 120, 'W', { basis: 'continuous', direction: 'output' }),
+    fact('output_current', 10, 'A', { basis: 'continuous', direction: 'output' }),
+    fact('internal_power_direction', 'Unidirectional DC input to DC output; forward only', 'text', {
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+    }),
+  ]);
+const typedPeak = (c: ComponentLibraryRecord): PeakDutyContract => {
+  const d = c.engineering_profile!.source_specification!;
+  const ratings = d.facts.filter((f) => f.basis === 'peak');
+  const base = d.facts.filter((f) => f.basis === 'continuous' && !f.unresolved_conditions.length);
+  return {
+    version: 'peak-duty.v2',
+    source_id: d.sources[0]!.id,
+    context_digest: d.sources[0]!.content_digest,
+    model: d.product.model,
+    source_fact_ids: d.facts.filter((f) => f.quantity === 'peak_loading_pattern').map((f) => f.id),
+    rating_fact_ids: ratings.map((f) => f.id),
+    continuous_rating_fact_ids: base.map((f) => f.id),
+    peak_duration_s: 3,
+    peak_fraction_of_continuous: 1.5,
+    recovery_alternatives: [
+      { minimum_duration_s: 100, maximum_load_fraction: 1 },
+      { minimum_duration_s: 10, maximum_load_fraction: 0.4 },
+    ],
+    reference_conditions: [{ key: 'load', value: 'rated', unit: 'text' }],
+    validity: { mode: 'conversion', domain: 'dc', direction: 'output', conditions: [] },
+    unresolved_conditions: [],
+    hold_resolutions: ratings
+      .filter((f) => f.unresolved_conditions.length)
+      .map((f) => ({
+        fact_id: f.id,
+        source_conditions: [...f.unresolved_conditions],
+        resolution: 'duty_and_reference_contract',
+      })),
+  };
+};
+const use = (
+  r: ComponentLibraryRecord,
+  patch: Partial<FunctionalEngineeringUse> = {},
+): FunctionalEngineeringUse => ({
+  id: 'use',
+  instance_id: 'device',
+  function_id: r.engineering_profile!.functional_model!.functions[0]!.id,
+  conditions: [],
+  ...patch,
+});
+function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse> = {}) {
+  return evaluateFunctionalEngineering(
+    { version: 'functional-engineering.v2', uses: [use(r, patch)] },
+    [{ id: 'device', component_id: r.id }],
+    [r],
+  );
+}
+const check = (r: ReturnType<typeof run>, suffix: string) =>
+  r.checks.find((c) => c.id === 'use.' + suffix);
+function pvFixture(series: number, parallel: number, limit = 20) {
+  const reference = [
+    { key: 'module_temperature_c', value: 25, unit: 'degC' },
+    { key: 'irradiance_w_m2', value: 1000, unit: 'W/m2' },
+    { key: 'spectrum', value: 'fixture.reference', unit: 'text' },
+  ];
+  const solar = record('solar', [
+    ...[
+      ['pv_voc', 24, 'V'],
+      ['pv_vmp', 20, 'V'],
+      ['pv_isc', 6, 'A'],
+      ['pv_imp', 5, 'A'],
+      ['pv_pmax', 100, 'W'],
+    ].map(([q, v, u]) =>
+      fact(q as string, v as number, u as string, {
+        basis: 'nominal',
+        direction: 'output',
+        conditions: reference,
+      }),
+    ),
+    fact('reference_module_temperature', 25, 'degC', {
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+    }),
+    fact('reference_irradiance', 1000, 'W/m2', {
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+    }),
+    fact('reference_spectrum', 'fixture.reference', 'text', {
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+    }),
+  ]);
+  const profile = solar.engineering_profile!,
+    fs = profile.source_specification!.facts;
+  profile.evidence = fs.map((f) => ({
+    id: f.id,
+    source_url: 'https://example.com/project-fixture',
+    publisher: 'Project fixture',
+    model: 'solar',
+    manufacturer_revision: null,
+    retrieved_at: '2026-10-18T00:00:00Z',
+    locator: 'Synthetic source row',
+    source_digest: null,
+    statement: 'Project-authored synthetic source fixture',
+    conditions: [],
+    origin: 'synthetic',
+    rights: 'project_authored',
+  }));
+  const value = (quantity: string) => {
+    const f = fs.find((f) => f.quantity === quantity)!;
+    return { value: f.normalized.value as number, evidence_ids: [f.id] };
+  };
+  profile.pv = {
+    voc_v: { ...value('pv_voc'), unit: 'V' },
+    vmp_v: { ...value('pv_vmp'), unit: 'V' },
+    isc_a: { ...value('pv_isc'), unit: 'A' },
+    imp_a: { ...value('pv_imp'), unit: 'A' },
+    pmax_w: { ...value('pv_pmax'), unit: 'W' },
+    reference_cell_c: { ...value('reference_module_temperature'), unit: 'degC' },
+    irradiance_w_m2: { ...value('reference_irradiance'), unit: 'W/m2' },
+    spectrum: {
+      value: 'fixture.reference',
+      evidence_ids: [fs.find((f) => f.quantity === 'reference_spectrum')!.id],
+    },
+  };
+  const controller = record('mppt', [
+    fact('max_input_voc', 60, 'V', { basis: 'absolute' }),
+    fact('max_input_isc', limit, 'A', { basis: 'absolute' }),
+  ]);
+  controller.engineering_profile!.trackers = [
+    {
+      id: 'tracker',
+      grouping_status: 'source_supported',
+      terminal_ids: ['function.input'],
+      input_sharing: 'permitted',
+      evidence_ids: [controller.engineering_profile!.source_specification!.facts[0]!.id],
+    },
+  ];
+  const strings = Array.from({ length: parallel }, (_, i) => ({
+    id: 's' + i,
+    module_instance_ids: Array.from({ length: series }, (_, j) => 'm' + i + '.' + j),
+    tracker_id: 'tracker',
+    terminal_id: 'function.input',
+  }));
+  const context: FunctionalEngineeringContext = {
+    version: 'functional-engineering.v2',
+    uses: [use(controller)],
+    arrays: [
+      {
+        id: 'array',
+        controller_use_id: 'use',
+        strings,
+        cell_temperature_c: 25,
+        irradiance_w_m2: 1000,
+        spectrum: 'fixture.reference',
+        current_upper_factors: {
+          isc: 1,
+          imp: 1,
+          rationale: 'Exact controlled reference case, not a standards multiplier',
+        },
+      },
+    ],
+  };
+  const instances = [
+    { id: 'device', component_id: controller.id },
+    ...strings.flatMap((s) => s.module_instance_ids.map((id) => ({ id, component_id: solar.id }))),
+  ];
+  return { context, instances, catalog: [solar, controller], solar };
+}
+
+describe('source-owned functional engineering, authority and composition', () => {
+  it.each(['dccharger', 'mppt'])(
+    'checks the configured charge setpoint independently of delivered current for %s',
+    (kind) => {
+      const charger = record(kind, [
+        fact(
+          'current_setting_range',
+          { min: 1, max: 50 },
+          'A',
+          kind === 'mppt'
+            ? { direction: 'output' }
+            : { direction: 'none', electrical_domain: 'none' },
+        ),
+      ]);
+      const settings = {
+        chemistry: 'synthetic',
+        max_voltage_v: 14,
+        max_current_a: 51,
+        equalization: false,
+        temperature_compensation: false,
+      };
+      const above = run(charger, { charger_settings: settings, current_a: 2 });
+      expect(check(above, 'charge_current_setpoint')?.truth).toBe('NO');
+      expect(check(above, 'current')?.truth).toBe('UNKNOWN');
+      expect(
+        check(
+          run(charger, { charger_settings: { ...settings, max_current_a: 50 } }),
+          'charge_current_setpoint',
+        )?.truth,
+      ).toBe('YES');
+      expect(check(run(charger), 'charge_current_setpoint')?.truth).toBe('UNKNOWN');
+      delete charger.engineering_profile!.property_bindings;
+      expect(
+        check(run(charger, { charger_settings: settings }), 'charge_current_setpoint'),
+      ).toBeUndefined();
+    },
+  );
+  it('does not calculate zero input power from unsupported idle draw and a loaded efficiency assumption', () => {
+    const result = run(converter(), {
+      input_voltage_v: 24,
+      output_power_w: 0,
+      efficiency_assumption: { fraction: 0.85, rationale: 'Synthetic loaded efficiency' },
+    });
+    expect(result.calculations.some((c) => c.id.endsWith('.input_power'))).toBe(false);
+    expect(check(result, 'idle_input_budget')?.truth).toBe('UNKNOWN');
+  });
+  it('rejects competing PV operating voltages across the array and its controller use', () => {
+    const f = pvFixture(2, 1);
+    f.context.uses[0]!.input_voltage_v = 40;
+    f.context.arrays![0]!.operating_input_voltage_v = 41;
+    expect(() => evaluateFunctionalEngineering(f.context, f.instances, f.catalog)).toThrow(
+      'Conflicting array/controller',
+    );
+  });
+  it('uses real output power for both regulated charge and inverter DC-input budgets', () => {
+    for (const kind of ['dccharger', 'multifunction']) {
+      const r = record(kind, []),
+        result = run(r, {
+          mode: kind === 'multifunction' ? 'inversion' : 'charge',
+          input_voltage_v: 24,
+          output_power_w: 60,
+          apparent_power_va: 75,
+          power_factor: 0.8,
+          efficiency_assumption: {
+            fraction: 0.8,
+            rationale: 'Synthetic effective operating-point assumption',
+          },
+        });
+      expect(result.calculations.find((c) => c.id.endsWith('.input_power'))!.value).toBe(75);
+      expect(result.calculations.find((c) => c.id.endsWith('.input_current'))!.value).toBe(3.125);
+    }
+  });
+  it('checks reverse sensed-current magnitude separately from a signed measurement interval', () => {
+    const monitor = record('monitor', [
+      fact('shunt_measurement_max', 500, 'A', { basis: 'measurement' }),
+      fact('measurement_current_range', { min: -20, max: 50 }, 'A', { basis: 'measurement' }),
+    ]);
+    const negative = run(monitor, { measured_current_a: -600 });
+    expect(check(negative, 'measurement_limit')?.truth).toBe('NO');
+    const withinMagnitude = run(monitor, { measured_current_a: -100 });
+    expect(check(withinMagnitude, 'measurement_limit')?.truth).toBe('YES');
+    expect(check(withinMagnitude, 'measurement_range')?.truth).toBe('NO');
+  });
+  it('separates relay minimum trigger delay from peak duration and does not invent latched history', () => {
+    const relay = record('switch', [
+      fact('control_nominal_voltage', 12, 'V', { basis: 'nominal', direction: 'none' }),
+      fact('control_operating_voltage_range', { min: 9, max: 16 }, 'V'),
+      fact('switching_modes', 'Manual override suspends automatic operation', 'text', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+      fact('combine_voltage', 13.5, 'V', {
+        basis: 'protection',
+        direction: 'none',
+        electrical_domain: 'none',
+        conditions: [{ key: 'duration_s', value: 30, unit: 's' }],
+      }),
+      fact('lockout_voltage_high', 16.2, 'V', {
+        basis: 'protection',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+    const base = {
+      switch_closed: true,
+      automatic_switch: {
+        control_voltage_v: 12,
+        sensed_voltage_v: 13.6,
+        steady_duration_s: 30,
+        control_mode: 'automatic' as const,
+      },
+    };
+    expect(run(relay, base).checks.find((c) => c.id.endsWith('.automatic_state'))!.truth).toBe(
+      'YES',
+    );
+    expect(
+      run(relay, {
+        ...base,
+        automatic_switch: { ...base.automatic_switch, steady_duration_s: 29 },
+      }).checks.find((c) => c.id.endsWith('.automatic_state'))!.truth,
+    ).toBe('UNKNOWN');
+    expect(
+      run(relay, {
+        ...base,
+        automatic_switch: { ...base.automatic_switch, sensed_voltage_v: 17 },
+      }).checks.find((c) => c.id.endsWith('.automatic_state'))!.truth,
+    ).toBe('NO');
+    expect(
+      run(relay, {
+        ...base,
+        automatic_switch: { ...base.automatic_switch, control_voltage_v: 24 },
+      }).checks.find((c) => c.id.endsWith('.control_voltage'))!.truth,
+    ).toBe('UNKNOWN');
+    expect(
+      run(relay, {
+        ...base,
+        automatic_switch: { ...base.automatic_switch, control_voltage_v: 24 },
+      }).checks.find((c) => c.id.endsWith('.control_operating_voltage'))!.truth,
+    ).toBe('NO');
+  });
+  it('keeps internal BMS temperature distinct from ambient and checks strict recovery prerequisites', () => {
+    const battery = record('battery', [
+      fact('bms_temperature_discharge_cutoff', 60, 'degC', {
+        basis: 'protection',
+        direction: 'none',
+        electrical_domain: 'none',
+        conditions: [{ key: 'measurement_point', value: 'battery_internal', unit: 'text' }],
+      }),
+      fact('bms_reconnect_voltage', 10, 'V', {
+        basis: 'protection',
+        direction: 'none',
+        electrical_domain: 'none',
+        conditions: [{ key: 'trip_kind', value: 'low_voltage', unit: 'text' }],
+      }),
+    ]);
+    const base = {
+      mode: 'discharge',
+      temperature_c: 61,
+      temperature_point: 'battery_internal' as const,
+      bms_state: {
+        charge_enabled: true,
+        discharge_enabled: true,
+        recovery_requested: true,
+        previous_trip: 'low_voltage' as const,
+        recovery_voltage_v: 11,
+      },
+    };
+    const r = run(battery, base);
+    expect(r.checks.find((c) => c.id.endsWith('.bms_temperature'))!.truth).toBe('NO');
+    expect(r.checks.find((c) => c.id.endsWith('.bms_restore'))!.truth).toBe('YES');
+    expect(
+      run(battery, { ...base, temperature_point: 'ambient' }).checks.find((c) =>
+        c.id.endsWith('.bms_temperature'),
+      )!.truth,
+    ).toBe('UNKNOWN');
+    expect(
+      run(battery, {
+        ...base,
+        bms_state: { ...base.bms_state, recovery_voltage_v: 10 },
+      }).checks.find((c) => c.id.endsWith('.bms_restore'))!.truth,
+    ).toBe('NO');
+    expect(
+      run(battery, {
+        ...base,
+        bms_state: { ...base.bms_state, previous_trip: 'short_circuit' },
+      }).checks.find((c) => c.id.endsWith('.bms_restore'))!.truth,
+    ).toBe('UNKNOWN');
+  });
+  it('prepares typed interfaces and paths without mutating source or acquiring authority', () => {
+    const c = converter();
+    expect(engineeringProfileErrors(c.engineering_profile)).toEqual([]);
+    expect(validateComponentLibraryRecord(c).ok).toBe(true);
+    expect(c.verification_status).toBe('unverified');
+    expect(c.power_paths).toHaveLength(1);
+    expect(c.ports?.[0]?.voltage_v).toEqual({ min: 16.8, max: 33.6 });
+    expect(() => prepareFunctionalProduct({ ...c, verification_status: 'verified' })).toThrow(
+      'unreviewed',
+    );
+  });
+  it('calculates output-load input budget with the explicit efficiency assumption', () => {
+    const r = run(converter(), {
+      input_voltage_v: 24,
+      output_voltage_v: 12,
+      output_power_w: 60,
+      current_a: 5,
+      direction: 'forward',
+      efficiency_assumption: {
+        fraction: 0.8,
+        rationale: 'Project conservative scenario, not manufacturer efficiency',
+      },
+    });
+    expect(check(r, 'input_voltage')?.truth).toBe('YES');
+    expect(check(r, 'real_power')?.truth).toBe('YES');
+    expect(r.calculations.map((c) => [c.unit, c.value])).toEqual([
+      ['W', 75],
+      ['A', 3.125],
+    ]);
+    expect(r.diagnostic_status).toBe('UNRESOLVED');
+    expect(r.authority).toBe('PROVISIONAL_DIAGNOSTIC_ONLY');
+  });
+  it('known reverse direction NO survives missing ratings and installation UNKNOWNs', () => {
+    const r = run(converter(), { direction: 'reverse' });
+    expect(check(r, 'direction')?.truth).toBe('NO');
+    expect(r.diagnostic_status).toBe('BLOCKED');
+    expect(r.checks.some((c) => c.truth === 'UNKNOWN')).toBe(true);
+  });
+  it('an unknown reverse path is not a physical negative', () => {
+    const c = converter();
+    c.engineering_profile!.source_specification!.facts =
+      c.engineering_profile!.source_specification!.facts.filter(
+        (f) => f.quantity !== 'internal_power_direction',
+      );
+    expect(check(run(c, { direction: 'reverse' }), 'direction')?.truth).toBe('UNKNOWN');
+  });
+  it('a forward input/output label alone does not prove reverse prohibition', () => {
+    const c = converter(),
+      f = c.engineering_profile!.source_specification!.facts.find(
+        (f) => f.quantity === 'internal_power_direction',
+      )!;
+    f.normalized.value = 'DC input to DC output';
+    f.original.value = 'DC input to DC output';
+    expect(check(run(c, { direction: 'reverse' }), 'direction')?.truth).toBe('UNKNOWN');
+  });
+  it('evaluates a source-owned peak duty model without reclassifying it as continuous', () => {
+    let c = record('converter', [
+      fact('input_voltage_range', { min: 16.8, max: 33.6 }, 'V'),
+      fact('output_voltage_range', { min: 9, max: 14 }, 'V', { direction: 'output' }),
+      fact('output_power', 120, 'W', { basis: 'continuous', direction: 'output' }),
+      fact('output_current', 10, 'A', { basis: 'continuous', direction: 'output' }),
+      fact('output_power', 180, 'W', {
+        basis: 'peak',
+        direction: 'output',
+        conditions: [{ key: 'duration_s', value: 3, unit: 's' }],
+        unresolved_conditions: [
+          'Peak loading duty pattern and complete derating applicability unresolved',
+        ],
+      }),
+      fact('output_current_peak', 15, 'A', {
+        basis: 'peak',
+        direction: 'output',
+        conditions: [
+          { key: 'duration_s', value: 3, unit: 's' },
+          { key: 'load', value: 'rated', unit: 'text' },
+        ],
+        unresolved_conditions: ['Peak duty/recovery and thermal applicability must be proven'],
+      }),
+      fact('peak_loading_pattern', '3s at150%; preceding100s at100% or10s at40%', 'text', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+        unresolved_conditions: ['Duty model unsupported; no180W continuous rating'],
+      }),
+    ]);
+    c = prepareFunctionalProduct(c, {
+      version: 'functional-product-preparation.v2',
+      peak_duties: [typedPeak(c)],
+    });
+    const operating: Partial<FunctionalEngineeringUse> = {
+      mode: 'conversion',
+      input_voltage_v: 24,
+      output_voltage_v: 12,
+      output_power_w: 180,
+      current_a: 15,
+      rating_basis: 'peak',
+      duration_s: 3,
+      duty_history: { duration_s: 10, fraction_of_continuous: 0.4 },
+    };
+    expect(engineeringProfileErrors(JSON.parse(JSON.stringify(c.engineering_profile)))).toEqual([]);
+    let result = run(c, operating);
+    expect(check(result, 'real_power')?.truth).toBe('YES');
+    expect(check(result, 'current')?.truth).toBe('YES');
+    expect(check(result, 'peak_recovery')?.truth).toBe('YES');
+    result = run(c, { ...operating, duty_history: { duration_s: 9, fraction_of_continuous: 0.4 } });
+    expect(check(result, 'peak_recovery')?.truth).toBe('NO');
+    expect(result.diagnostic_status).toBe('BLOCKED');
+    result = run(c, { ...operating, rating_basis: 'continuous' });
+    expect(check(result, 'real_power')?.truth).toBe('NO');
+    c.engineering_profile!.source_specification!.facts.find(
+      (f) => f.quantity === 'output_current_peak',
+    )!.unresolved_conditions.push('Wrong sibling model column');
+    expect(() => run(c, operating)).toThrow('Invalid source-owned functional model');
+    c.engineering_profile!.functional_model!.functions[0]!.peak_duty!.model = 'wrong sibling';
+    expect(engineeringProfileErrors(c.engineering_profile).length).toBeGreaterThan(0);
+  });
+  it('retains strict source consumption bounds as bounds, never exact or zero idle power', () => {
+    const c = record('monitor', [
+      fact('input_voltage_range', { min: 6.5, max: 70 }, 'V'),
+      fact('supply_current_less_than', 1, 'mA'),
+    ]);
+    const r = run(c, { input_voltage_v: 24 });
+    expect(r.calculations.find((c) => c.id === 'use.supply_power_upper')).toMatchObject({
+      value: 0.024,
+      unit: 'W',
+      relation: 'less_than',
+    });
+  });
+  it('does not invent guaranteed efficiency from a typical/peak observation', () => {
+    const r = run(converter(), { input_voltage_v: 24, output_power_w: 60 });
+    expect(r.calculations).toEqual([]);
+    expect(check(r, 'efficiency')?.truth).toBe('UNKNOWN');
+  });
+  it('retains material conditions, wrong model and invalid source bindings', () => {
+    const c = converter(),
+      f = c.engineering_profile!.source_specification!.facts.find(
+        (f) => f.quantity === 'output_power',
+      )!;
+    f.conditions = [{ key: 'ambient_temperature_c', value: { min: -40, max: 50 }, unit: 'degC' }];
+    expect(check(run(c, { output_power_w: 60 }), 'real_power')?.truth).toBe('UNKNOWN');
+    expect(
+      check(
+        run(c, {
+          output_power_w: 60,
+          conditions: [{ key: 'ambient_temperature_c', value: 25, unit: 'degC' }],
+        }),
+        'real_power',
+      )?.truth,
+    ).toBe('YES');
+    f.unresolved_conditions = ['Conflicting source edition'];
+    expect(
+      check(
+        run(c, {
+          output_power_w: 60,
+          conditions: [{ key: 'ambient_temperature_c', value: 25, unit: 'degC' }],
+        }),
+        'real_power',
+      )?.truth,
+    ).toBe('UNKNOWN');
+    c.engineering_profile!.source_specification!.product.model = 'Sibling';
+    expect(engineeringProfileErrors(c.engineering_profile).length).toBeGreaterThan(0);
+  });
+  it('source-owned function evidence cannot be replaced with an unrelated fact', () => {
+    const c = converter();
+    c.engineering_profile!.functional_model!.functions[0]!.source_fact_ids = [
+      'fixture.input_voltage_range',
+    ];
+    expect(engineeringProfileErrors(c.engineering_profile).length).toBeGreaterThan(0);
+  });
+  it('rejects malformed/nonfinite context and dangling identities', () => {
+    expect(() => run(converter(), { output_power_w: Infinity })).toThrow('Invalid functional');
+    const c = converter();
+    expect(() =>
+      evaluateFunctionalEngineering(
+        { version: 'functional-engineering.v2', uses: [use(c), use(c)] },
+        [{ id: 'device', component_id: c.id }],
+        [c],
+      ),
+    ).toThrow('Ambiguous');
+  });
+  it('nominal charger class never becomes an actual charge-voltage rejection', () => {
+    const c = record('dccharger', [
+      fact('output_voltage_nominal', 12, 'V', { basis: 'nominal', direction: 'output' }),
+      fact('output_voltage_range', { min: 13.9, max: 14.6 }, 'V', { direction: 'output' }),
+    ]);
+    expect(check(run(c, { output_voltage_v: 14.4 }), 'output_voltage')?.truth).toBe('YES');
+  });
+  it('source-specific nominal scope guards are versioned and never remove a model hold', () => {
+    const f = fact('reference_shunt_current', 500, 'A', {
+      basis: 'nominal',
+      direction: 'none',
+      electrical_domain: 'none',
+      unresolved_conditions: [
+        'Nominal transfer is not independently sourced measurement maximum, circuit ampacity or battery limit',
+      ],
+      disposition: 'evidence_ambiguity',
+    });
+    expect(qualifyEngineeringProperty(f).typed).toBe(false);
+    expect(qualifyEngineeringProperty(f, 'functional-v1').typed).toBe(true);
+    f.unresolved_conditions.push('Wrong sibling model column');
+    expect(qualifyEngineeringProperty(f, 'functional-v1').typed).toBe(false);
+  });
+  it('thermal locations use authoritative explicit meanings without changing legacy replay', () => {
+    const f = fact('installed_ambient_max', 55, 'degC', {
+      basis: 'installation',
+      direction: 'none',
+      electrical_domain: 'none',
+    });
+    expect(qualifyEngineeringProperty(f).typed).toBe(false);
+    expect(qualifyEngineeringProperty(f, 'functional-v1').typed).toBe(true);
+    f.conditions = [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }];
+    expect(qualifyEngineeringProperty(f, 'functional-v1').typed).toBe(false);
+  });
+  it('contradictory explicit installed conditions cannot qualify another operating point', () => {
+    expect(() =>
+      run(converter(), {
+        input_voltage_v: 48,
+        conditions: [{ key: 'input_voltage_v', unit: 'V', value: 24 }],
+      }),
+    ).toThrow('conflicts');
+  });
+  it('disconnect carry capacity never becomes fuse interrupting capability', () => {
+    const c = record('switch', [
+      fact('contact_current', 300, 'A', { basis: 'continuous', direction: 'bidirectional' }),
+      fact('max_contact_voltage', 48, 'V', { basis: 'absolute', direction: 'bidirectional' }),
+    ]);
+    const r = run(c, {
+      switch_closed: true,
+      current_a: 200,
+      input_voltage_v: 24,
+      prospective_fault_a: 1000,
+    });
+    expect(check(r, 'contact_current')?.truth).toBe('YES');
+    expect(check(r, 'fault_interruption')?.truth).toBe('NO');
+    expect(r.diagnostic_status).toBe('BLOCKED');
+  });
+  it('peak duration, continuous duty and cable prerequisites remain independent', () => {
+    const f = fact('contact_current', 500, 'A', {
+      basis: 'peak',
+      direction: 'bidirectional',
+      conditions: [
+        { key: 'duration_s', value: 300, unit: 's' },
+        { key: 'cable_configuration', value: 'source-specified cable', unit: 'text' },
+      ],
+    });
+    const c = record('switch', [f]);
+    expect(
+      check(run(c, { current_a: 400, rating_basis: 'continuous' }), 'contact_current')?.truth,
+    ).toBe('UNKNOWN');
+    expect(
+      check(
+        run(c, {
+          current_a: 400,
+          rating_basis: 'peak',
+          duration_s: 60,
+          conditions: [
+            { key: 'duration_s', value: 60, unit: 's' },
+            { key: 'cable_configuration', value: 'source-specified cable', unit: 'text' },
+          ],
+        }),
+        'contact_current',
+      )?.truth,
+    ).toBe('YES');
+    expect(
+      check(
+        run(c, {
+          current_a: 400,
+          rating_basis: 'peak',
+          duration_s: 400,
+          conditions: [
+            { key: 'duration_s', value: 400, unit: 's' },
+            { key: 'cable_configuration', value: 'source-specified cable', unit: 'text' },
+          ],
+        }),
+        'contact_current',
+      )?.truth,
+    ).toBe('UNKNOWN');
+  });
+  it('a calibrated shunt transfer does not create supply capacity or measurement maximum', () => {
+    const c = record('monitor', [fact('input_voltage_range', { min: 6.5, max: 70 }, 'V')]);
+    const r = run(c, {
+      input_voltage_v: 24,
+      installed_shunt: { current_a: 500, drop_mv: 50, configured: true, zero_calibrated: true },
+      measured_current_a: 100,
+      measured_drop_mv: 10,
+    });
+    expect(c.power_paths).toEqual([]);
+    expect(r.calculations[0]?.value).toBe(10);
+    expect(check(r, 'measurement_limit')?.truth).toBe('UNKNOWN');
+    expect(check(r, 'calibration')?.truth).toBe('YES');
+  });
+  for (const [series, parallel] of [
+    [1, 1],
+    [2, 1],
+    [1, 2],
+    [2, 2],
+  ])
+    it(`PV ${series}S${parallel}P keeps physical counts, series voltage and parallel current distinct`, () => {
+      const f = pvFixture(series!, parallel!);
+      const r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+      expect(r.calculations.find((c) => c.id === 'array.s0.voc')?.value).toBe(24 * series!);
+      expect(r.calculations.find((c) => c.id === 'array.tracker.isc')?.value).toBe(6 * parallel!);
+      expect(r.calculations.find((c) => c.id === 'array.tracker.imp')?.value).toBe(5 * parallel!);
+      expect(r.calculations.find((c) => c.id === 'array.tracker.pmax')?.value).toBe(
+        100 * series! * parallel!,
+      );
+      expect(r.diagnostic_status).toBe('UNRESOLVED');
+    });
+  it('unowned tracker labels cannot establish a whole-device current budget', () => {
+    const f = pvFixture(1, 2, 10);
+    f.context.arrays![0]!.strings[1]!.tracker_id = 'another-label';
+    const r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+    expect(r.checks.find((c) => c.id === 'array.whole_input_isc')?.truth).toBe('UNKNOWN');
+    expect(r.checks.some((c) => c.id.endsWith('.grouping') && c.truth === 'UNKNOWN')).toBe(true);
+  });
+  it('rejects duplicated physical modules and split controller-budget contexts', () => {
+    const f = pvFixture(1, 2);
+    f.context.arrays![0]!.strings[1]!.module_instance_ids =
+      f.context.arrays![0]!.strings[0]!.module_instance_ids;
+    expect(() => evaluateFunctionalEngineering(f.context, f.instances, f.catalog)).toThrow(
+      'reused',
+    );
+    const g = pvFixture(1, 1);
+    g.context.arrays!.push({ ...g.context.arrays![0]!, id: 'second' });
+    expect(() => evaluateFunctionalEngineering(g.context, g.instances, g.catalog)).toThrow('split');
+  });
+  it('cold coefficient domains and wrong typed-source values remain unresolved', () => {
+    const f = pvFixture(1, 1);
+    f.context.arrays![0]!.cell_temperature_c = -10;
+    let r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+    expect(r.checks.find((c) => c.id === 'array.m0.0.cold_voc')?.truth).toBe('UNKNOWN');
+    const g = pvFixture(1, 1);
+    g.solar.engineering_profile!.pv!.voc_v!.value = 999;
+    r = evaluateFunctionalEngineering(g.context, g.instances, g.catalog);
+    expect(r.checks.find((c) => c.id === 'array.m0.0.source_binding')?.truth).toBe('UNKNOWN');
+    expect(r.calculations.some((c) => c.id.endsWith('.voc'))).toBe(false);
+  });
+  it('boolean isolation permissions preserve false versus unknown', () => {
+    const c = record('dccharger', [
+      fact('pv_battery_isolation', false, 'boolean', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+    expect(check(run(c, { requires_isolation: true }), 'isolation')?.truth).toBe('NO');
+    expect(check(run(converter(), { requires_isolation: true }), 'isolation')?.truth).toBe(
+      'UNKNOWN',
+    );
+  });
+  it('does not silently reuse one physical converter as two independent sources', () => {
+    const c = converter();
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v2',
+      uses: [use(c), use(c, { id: 'second' })],
+    };
+    expect(
+      evaluateFunctionalEngineering(
+        context,
+        [{ id: 'device', component_id: c.id }],
+        [c],
+      ).checks.some((c) => c.id.endsWith('shared_occupancy') && c.truth === 'UNKNOWN'),
+    ).toBe(true);
+  });
+  it('Phase4 supporting monitoring roles are product independent and Phase5 replays provisional diagnostics', () => {
+    const generation = generateArchitectures({
+      schema_version: '2.0.0',
+      assumptions: [],
+      requirements: {
+        id: 'fixture.supporting',
+        fixed_house_voltage_v: 24,
+        loads: [],
+        charging_sources: [],
+        functional_requirements: {
+          version: 'functional-engineering.v1',
+          roles: [{ id: 'monitor', kind: 'monitoring' }],
+        },
+      },
+    });
+    expect(generation.candidates[0]!.required_roles[0]!.function).toBe('monitoring');
+    const c = record('monitor', [fact('input_voltage_range', { min: 6.5, max: 70 }, 'V')]);
+    const result = evaluateProductSelection({
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: generation.candidates[0]!.id,
+      corpus: [c],
+      fixed_existing: [],
+      assemblies: [],
+      functional_engineering: {
+        context: { version: 'functional-engineering.v2', uses: [use(c, { input_voltage_v: 24 })] },
+        instances: [{ id: 'device', component_id: c.id }],
+      },
+    });
+    expect(result.functional_engineering?.checks.some((c) => c.truth === 'YES')).toBe(true);
+    expect(result.roles[0]!.candidates[0]!.status).toBe('UNRESOLVED');
+    expect(parseProductSelection(serializeProductSelection(result))).toEqual(result);
+  });
+  it('Phase3 preserves a provisional adverse NO without authoritative rejection', () => {
+    const c = converter();
+    const passport = evaluateInstalledSystem(
+      {
+        assumptions: [],
+        requirements: {
+          id: 'fixture.installed',
+          supplies: [],
+          load_states: [],
+          battery_banks: [],
+          functional_engineering: {
+            version: 'functional-engineering.v2',
+            uses: [use(c, { input_voltage_v: 48, direction: 'reverse' })],
+          },
+        },
+        architecture: {
+          installation: {
+            schema_version: '1.0.0',
+            id: 'fixture.installed',
+            name: 'Synthetic functional integration',
+            status: 'candidate',
+            component_instances: [{ id: 'device', component_id: c.id, status: 'selected' }],
+          },
+          power_topology: {
+            domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 48 }],
+            bindings: [],
+            edges: [],
+          },
+        },
+      },
+      [c],
+    );
+    expect(passport.result.status).toBe('unresolved');
+    expect(passport.functional_engineering?.checks.some((c) => c.truth === 'NO')).toBe(true);
+    expect(passport.result.installation_safety).toBe('not_evaluated');
+    expect(parseEngineeringPassport(serializeEngineeringPassport(passport))).toEqual(passport);
+  });
+  it('exact Phase5 provisional NO stays unresolved through the normal Phase3 handoff', () => {
+    const c = converter();
+    const generation = generateArchitectures({
+        schema_version: '2.0.0',
+        assumptions: [],
+        requirements: {
+          id: 'fixture.convert',
+          fixed_house_voltage_v: 48,
+          loads: [
+            { id: 'load', domain: { kind: 'dc', nominal_voltage_v: 12 }, required_power_w: 60 },
+          ],
+          charging_sources: [],
+        },
+      }),
+      candidate = generation.candidates[0]!,
+      role = candidate.required_roles[0]!;
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v2',
+      uses: [
+        use(c, {
+          instance_id: role.id,
+          input_voltage_v: 48,
+          output_voltage_v: 12,
+          direction: 'reverse',
+        }),
+      ],
+    };
+    const result = evaluateProductSelection({
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: candidate.id,
+      corpus: [c],
+      fixed_existing: [{ role_id: role.id, component_id: c.id }],
+      assemblies: [],
+      functional_engineering: {
+        context,
+        instances: [{ id: role.id, component_id: c.id, role_id: role.id }],
+      },
+    });
+    const product = result.roles[0]!.candidates[0]!;
+    expect(product.status).toBe('UNRESOLVED');
+    expect(product.bindings[0]!.gates.some((g) => g.truth === 'UNKNOWN')).toBe(true);
+    const witness = product.bindings.find(
+      (b) =>
+        b.witness.interfaces.dc === 'function.input' &&
+        b.witness.interfaces.output === 'function.output' &&
+        Object.values(b.witness.paths).every((p) => p !== null),
+    )!;
+    const handoff = bindProductSelection(
+      result,
+      [{ role_id: role.id, component_id: c.id, binding_id: witness.id }],
+      { functional_engineering: context },
+    );
+    const passport = evaluateInstalledSystem(handoff.input, handoff.catalog);
+    expect(passport.result.status).toBe('unresolved');
+    expect(
+      passport.decisions.some(
+        (d) =>
+          d.code === 'inherited_mandatory_condition' &&
+          JSON.stringify(d.inputs).includes('functional_diagnostic_blocked'),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('Oct19 code-gate failing reproductions', () => {
+  it('A: unreviewed source range NO cannot become an authoritative passport block', () => {
+    const c = converter();
+    const r = run(c, { input_voltage_v: 48 });
+    expect(check(r, 'input_voltage')?.truth).toBe('NO');
+    expect(check(r, 'input_voltage')).toHaveProperty('authority.kind', 'provisional_source');
+  });
+  it('B: legacy prose alone cannot manufacture a qualified peak-duty permission in the new evaluator', () => {
+    const c = record('converter', [
+      fact('peak_loading_pattern', '3s at150%; preceding100s at100% or10s at40%', 'text', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+    expect(c.engineering_profile!.functional_model!.functions[0]!.peak_duty).toBeUndefined();
+  });
+  it('C: an unequal parallel group plus a healthy tracker cannot satisfy a whole input ceiling', () => {
+    const f = pvFixture(1, 3);
+    f.context.arrays![0]!.strings[1]!.module_instance_ids.push('extra');
+    f.instances.push({ id: 'extra', component_id: f.solar.id });
+    f.context.arrays![0]!.strings[2]!.tracker_id = 'healthy';
+    const r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+    expect(r.checks.find((c) => c.id === 'array.whole_input_isc')?.truth).toBe('UNKNOWN');
+  });
+});
+
+describe('v2 authority, duty scope and complete PV aggregates', () => {
+  const chain = (
+    c: ComponentLibraryRecord,
+    kind: 'converter' | 'switch',
+    patch: Partial<FunctionalEngineeringUse>,
+  ) => {
+    const generation = generateArchitectures({
+      schema_version: '2.0.0',
+      assumptions: [],
+      requirements: {
+        id: 'test.gate',
+        fixed_house_voltage_v: 48,
+        loads: [
+          {
+            id: 'load',
+            domain: { kind: 'dc', nominal_voltage_v: kind === 'converter' ? 12 : 48 },
+            required_power_w: 60,
+          },
+        ],
+        charging_sources: [],
+        ...(kind === 'switch'
+          ? {
+              functional_requirements: {
+                version: 'functional-engineering.v1',
+                roles: [{ id: 'disconnect', kind: 'disconnect' }],
+              },
+            }
+          : {}),
+      },
+    });
+    const candidate = generation.candidates[0]!;
+    const role = candidate.required_roles.find(
+      (r) => r.function === (kind === 'converter' ? 'dc_conversion' : 'disconnect'),
+    )!;
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v2',
+      uses: [use(c, { instance_id: role.id, ...patch })],
+    };
+    const selection = evaluateProductSelection({
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: candidate.id,
+      corpus: [c],
+      fixed_existing: [{ role_id: role.id, component_id: c.id }],
+      assemblies: [],
+      functional_engineering: {
+        context,
+        instances: [{ id: role.id, component_id: c.id, role_id: role.id }],
+      },
+    });
+    const product = selection.roles.find((r) => r.role.id === role.id)!.candidates[0]!;
+    const binding = product.bindings.find(
+      (b) =>
+        Object.values(b.witness.interfaces).every((p) => p !== null) &&
+        new Set(Object.values(b.witness.interfaces)).size ===
+          Object.values(b.witness.interfaces).length &&
+        Object.values(b.witness.paths).every((p) => p !== null),
+    )!;
+    const handoff = bindProductSelection(
+      selection,
+      [{ role_id: role.id, component_id: c.id, binding_id: binding.id }],
+      { functional_engineering: context },
+    );
+    const passport = evaluateInstalledSystem(handoff.input, handoff.catalog);
+    expect(parseEngineeringPassport(serializeEngineeringPassport(passport))).toEqual(passport);
+    return { selection, product, handoff, passport };
+  };
+  it('retains provisional source NO as an unresolved passport caution through all phases and fixed equipment', () => {
+    const { product, passport, handoff } = chain(converter(), 'converter', { input_voltage_v: 48 });
+    expect(product.status).toBe('UNRESOLVED');
+    expect(
+      handoff.input.requirements.mandatory_conditions!.every((c) => c.status !== 'blocked'),
+    ).toBe(true);
+    const no = passport.functional_engineering!.checks.find((c) =>
+      c.id.endsWith('.input_voltage'),
+    )!;
+    expect(no).toMatchObject({ truth: 'NO', authority: { kind: 'provisional_source' } });
+    expect(passport.decisions.find((d) => d.id === 'functional:' + no.id)).toMatchObject({
+      status: 'unresolved',
+      inputs: { diagnostic_truth: 'NO', authority: { kind: 'provisional_source' } },
+    });
+    expect(passport.result.status).toBe('unresolved');
+  });
+  it('requires source authority for ordinary-contact identity before an OCPD rejection', () => {
+    const r = chain(record('switch', []), 'switch', { prospective_fault_a: 1000 });
+    recordResidualProof('ordinary-contact-unreviewed-fixture', r);
+    expect(r.product.status).toBe('UNRESOLVED');
+    expect(r.passport.result.status).toBe('unresolved');
+    expect(
+      r.passport.functional_engineering!.checks.find((c) => c.id.endsWith('.fault_interruption')),
+    ).toMatchObject({
+      truth: 'NO',
+      authority: { kind: 'provisional_source' },
+      inputs: { premise_origin: 'source_owned_function_identity_requires_admission' },
+    });
+    const admitted = verifySyntheticRecord({
+      ...record('switch', []),
+      verification_status: 'verified' as const,
+    });
+    const known = chain(admitted, 'switch', { prospective_fault_a: 1000 });
+    recordResidualProof('ordinary-contact-admitted-fixture', known);
+    expect(known.product.status).toBe('BLOCKED');
+    expect(known.passport.result.status).toBe('blocked');
+    expect(
+      known.handoff.input.requirements.mandatory_conditions!.some((c) => c.status === 'blocked'),
+    ).toBe(true);
+    expect(
+      known.passport.functional_engineering!.checks.find((c) =>
+        c.id.endsWith('.fault_interruption'),
+      ),
+    ).toMatchObject({ truth: 'NO', authority: { kind: 'admitted_source' } });
+  });
+  it('requires a current content-bound admission, not a verified status label, for a source NO', () => {
+    const c = converter();
+    const labelled = { ...c, verification_status: 'verified' as const };
+    expect(check(run(labelled, { input_voltage_v: 48 }), 'input_voltage')?.authority?.kind).toBe(
+      'provisional_source',
+    );
+    const content: Omit<CanonicalVerificationEvent, 'id'> = {
+      revision: 1,
+      policy_version: 'canonical-engineering-verification.v1',
+      actor: { kind: 'operator_label', identifier: 'Synthetic regression only' },
+      authority_boundary: 'trusted_local_operator',
+      recorded_at: '2026-10-19T00:00:00Z',
+      component_id: c.id,
+      content_snapshot: canonicalEngineeringContent(labelled),
+      content_digest: canonicalEngineeringDigest(labelled),
+      lineage_digest: canonicalLineageDigest(labelled),
+      promotion_binding: {
+        job_id: 'synthetic',
+        approval_digest: digest,
+        promotion_digest: digest,
+        write_digest: digest,
+      },
+    };
+    const admitted = {
+      ...labelled,
+      engineering_verification_history: [{ id: canonicalVerificationEventId(content), ...content }],
+    };
+    const r = run(admitted, { input_voltage_v: 48 });
+    const no = check(r, 'input_voltage')!;
+    expect(no.authority?.kind).toBe('admitted_source');
+    expect(functionalCheckStatus(no, r.version)).toBe('blocked');
+    expect(chain(admitted, 'converter', { input_voltage_v: 48 }).passport.result.status).toBe(
+      'blocked',
+    );
+    expect(
+      check(run({ ...admitted, model: 'changed' }, { input_voltage_v: 48 }), 'input_voltage')
+        ?.authority?.kind,
+    ).toBe('provisional_source');
+  });
+  it('replays the v1 numerical and authority boundary explicitly and refuses silent model migration', () => {
+    const legacy = prepareV1(converter() as never) as unknown as ComponentLibraryRecord;
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v1',
+      uses: [use(legacy, { input_voltage_v: 48 })],
+    };
+    const r = evaluateFunctionalEngineering(
+      context,
+      [{ id: 'device', component_id: legacy.id }],
+      [legacy],
+    );
+    expect(r.version).toBe('functional-engineering.v1');
+    expect(r.rule_data.version).toBe('1.0.0');
+    expect(functionalCheckStatus(check(r, 'input_voltage')!, r.version)).toBe('blocked');
+    expect(() =>
+      evaluateFunctionalEngineering(
+        { ...context, version: 'functional-engineering.v2' },
+        [{ id: 'device', component_id: legacy.id }],
+        [legacy],
+      ),
+    ).toThrow('explicit re-preparation');
+  });
+  it.each([
+    'different prose entirely',
+    'changed Note reference',
+    '3s at150%; preceding100s at100% or10s at40%',
+  ])('typed duty is independent of descriptive wording: %s', (text) => {
+    const c = record('converter', [
+      fact('output_power', 120, 'W', { basis: 'continuous', direction: 'output' }),
+      fact('output_power', 180, 'W', {
+        basis: 'peak',
+        direction: 'output',
+        conditions: [
+          { key: 'duration_s', value: 3, unit: 's' },
+          { key: 'load', value: 'rated', unit: 'text' },
+        ],
+        unresolved_conditions: ['Explicit producer-reviewed duty applicability'],
+      }),
+      fact('peak_loading_pattern', text, 'text', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+    const contract = typedPeak(c);
+    const prepared = prepareFunctionalProduct(c, {
+      version: 'functional-product-preparation.v2',
+      peak_duties: [contract],
+    });
+    const operating = {
+      mode: 'conversion',
+      output_power_w: 180,
+      rating_basis: 'peak' as const,
+      duration_s: 3,
+      duty_history: { duration_s: 10, fraction_of_continuous: 0.4 },
+    };
+    expect(check(run(prepared, operating), 'real_power')?.truth).toBe('YES');
+    expect(check(run(prepared, { ...operating, mode: undefined }), 'real_power')?.truth).toBe(
+      'UNKNOWN',
+    );
+    expect(check(run(prepared, { ...operating, duration_s: 4 }), 'peak_duration')?.truth).toBe(
+      'NO',
+    );
+    expect(
+      check(run(prepared, { ...operating, duty_history: undefined }), 'peak_recovery')?.truth,
+    ).toBe('UNKNOWN');
+    expect(
+      check(run(prepared, { ...operating, rating_basis: 'continuous' }), 'real_power')?.truth,
+    ).toBe('NO');
+    expect(
+      check(
+        run(
+          prepareFunctionalProduct(c, {
+            version: 'functional-product-preparation.v2',
+            peak_duties: [{ ...contract, unresolved_conditions: ['Unresolved model scope'] }],
+          }),
+          operating,
+        ),
+        'real_power',
+      )?.truth,
+    ).toBe('UNKNOWN');
+    expect(() =>
+      prepareFunctionalProduct(c, {
+        version: 'functional-product-preparation.v2',
+        peak_duties: [{ ...contract, recovery_alternatives: [] }],
+      }),
+    ).toThrow('Unqualified');
+    expect(() =>
+      prepareFunctionalProduct(c, {
+        version: 'functional-product-preparation.v2',
+        peak_duties: [{ ...contract, model: 'sibling' }],
+      }),
+    ).toThrow('Unqualified');
+    expect(() =>
+      prepareFunctionalProduct(c, {
+        version: 'functional-product-preparation.v2',
+        peak_duties: [
+          {
+            ...contract,
+            reference_conditions: [{ key: 'ambient_temperature_c', value: 25, unit: 'degC' }],
+          },
+        ],
+      }),
+    ).toThrow('Unqualified');
+  });
+  it.each([
+    'mixed',
+    'unsupported',
+    'missing_reference',
+    'missing_current',
+    'missing_factor',
+    'missing_reference_binding',
+    'forged_reference',
+    'unmodeled_source_condition',
+  ])('withholds all whole-device positive totals for %s in either order', (failure) => {
+    const f = pvFixture(1, 3);
+    const a = f.context.arrays![0]!;
+    const controller = f.catalog[1]!;
+    controller.engineering_profile!.source_specification!.facts.push(
+      fact('nominal_pv_power', 1000, 'W', { id: 'fixture.nominal', basis: 'nominal' }),
+    );
+    f.context.uses[0]!.output_power_w = 50;
+    f.context.uses[0]!.efficiency_assumption = {
+      fraction: 1,
+      rationale: 'Synthetic controlled reference',
+    };
+    a.strings[2]!.tracker_id = 'healthy';
+    controller.engineering_profile!.trackers!.push({
+      ...controller.engineering_profile!.trackers![0]!,
+      id: 'healthy',
+    });
+    if (failure === 'mixed') {
+      a.strings[1]!.module_instance_ids.push('extra');
+      f.instances.push({ id: 'extra', component_id: f.solar.id });
+    }
+    if (failure === 'unsupported')
+      controller.engineering_profile!.trackers![0]!.grouping_status = 'unknown';
+    if (failure === 'missing_reference') delete a.spectrum;
+    if (failure === 'missing_current') delete f.solar.engineering_profile!.pv!.isc_a;
+    if (failure === 'missing_factor') delete a.current_upper_factors;
+    if (failure === 'missing_reference_binding')
+      f.solar.engineering_profile!.pv!.reference_cell_c!.evidence_ids = [];
+    if (failure === 'forged_reference') {
+      f.solar.engineering_profile!.pv!.reference_cell_c!.value = 26;
+      a.cell_temperature_c = 26;
+    }
+    if (failure === 'unmodeled_source_condition')
+      f.solar
+        .engineering_profile!.source_specification!.facts.find((f) => f.quantity === 'pv_vmp')!
+        .conditions.push({ key: 'unmodeled_reference', unit: 'text', value: 'unknown' });
+    for (const order of [false, true]) {
+      if (order) {
+        a.strings.reverse();
+        f.instances.reverse();
+        f.catalog.reverse();
+      }
+      const r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+      for (const suffix of ['whole_input_isc', 'power_budget', 'regulated_power_balance'])
+        expect(r.checks.find((c) => c.id === 'array.' + suffix)?.truth).not.toBe('YES');
+      expect(new Set(a.strings.flatMap((s) => s.module_instance_ids)).size).toBe(
+        f.instances.length - 1,
+      );
+    }
+  });
+  it('complete supported groups still prove a real current NO and incomplete groups retain independent Voc NO', () => {
+    const f = pvFixture(3, 2, 5);
+    let r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+    expect(r.checks.find((c) => c.id === 'array.whole_input_isc')?.truth).toBe('NO');
+    delete f.context.arrays![0]!.current_upper_factors;
+    r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
+    expect(r.checks.find((c) => c.id === 'array.whole_input_isc')?.truth).toBe('UNKNOWN');
+    expect(r.checks.some((c) => c.id.endsWith('.absolute_voc') && c.truth === 'NO')).toBe(true);
+  });
+});
+
+describe('residual premise and peak-mode applicability', () => {
+  // Optional stdout receipts capture real API calls over portable project fixtures.
+  // No source, authority or file-store event is written, even in proof mode.
+  const capture = recordResidualProof;
+  const chain = (
+    c: ComponentLibraryRecord,
+    extra?: ComponentLibraryRecord,
+    output?: number,
+    input: number | undefined = 24,
+    patch: Partial<FunctionalEngineeringUse> = {},
+  ) => {
+    const generation = generateArchitectures({
+      schema_version: '2.0.0',
+      assumptions: [],
+      requirements: {
+        id: 'fixture.residual',
+        fixed_house_voltage_v: 24,
+        loads: [
+          { id: 'load', domain: { kind: 'dc', nominal_voltage_v: 12 }, required_power_w: 60 },
+        ],
+        charging_sources: [],
+      },
+    });
+    const candidate = generation.candidates[0]!,
+      role = candidate.required_roles[0]!;
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v2',
+      uses: [
+        use(c, {
+          instance_id: role.id,
+          ...(input === undefined ? {} : { input_voltage_v: input }),
+          output_voltage_v: 12,
+          ...patch,
+        }),
+      ],
+    };
+    context.uses[0] = JSON.parse(JSON.stringify(context.uses[0]));
+    const instances: { id: string; component_id: string; role_id?: string }[] = [
+      { id: role.id, component_id: c.id, role_id: role.id },
+    ];
+    const catalog = [c];
+    if (extra) {
+      catalog.push(extra);
+      instances.push({ id: 'extra', component_id: extra.id });
+      const fn = extra.engineering_profile!.functional_model!.functions[0]!;
+      context.uses.push(
+        use(extra, {
+          id: 'extra-use',
+          instance_id: 'extra',
+          ...(output === undefined ? {} : { output_voltage_v: output }),
+        }),
+      );
+      context.connections = [
+        {
+          id: 'wire',
+          from_use_id: 'extra-use',
+          to_use_id: 'use',
+          kind: 'power',
+          from_port_id: fn.interfaces.find((i) => i.role === 'ac_output')!.port_id,
+          to_port_id: 'function.input',
+        },
+      ];
+    }
+    const selection = evaluateProductSelection({
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: candidate.id,
+      corpus: catalog,
+      fixed_existing: [{ role_id: role.id, component_id: c.id }],
+      assemblies: [],
+      functional_engineering: { context, instances },
+    });
+    const product = selection.roles[0]!.candidates[0]!;
+    const binding = product.bindings.find(
+      (b) =>
+        b.witness.interfaces.dc === 'function.input' &&
+        b.witness.interfaces.output === 'function.output' &&
+        Object.values(b.witness.paths).every((p) => p !== null),
+    )!;
+    const handoff = bindProductSelection(
+      selection,
+      [{ role_id: role.id, component_id: c.id, binding_id: binding.id }],
+      { functional_engineering: context },
+    );
+    // This is explicit hypothetical extra installed inventory, not a new supply
+    // edge or a claim that an unreviewed product has an authoritative AC role.
+    if (extra)
+      handoff.input.architecture.installation.component_instances!.push({
+        id: 'extra',
+        component_id: extra.id,
+        status: 'selected',
+      });
+    const passport = evaluateInstalledSystem(handoff.input, handoff.catalog);
+    expect(parseProductSelection(serializeProductSelection(selection))).toEqual(selection);
+    expect(parseEngineeringPassport(serializeEngineeringPassport(passport))).toEqual(passport);
+    return { generation, selection, product, handoff, passport };
+  };
+  const predicate = (r: ReturnType<typeof chain>, id: string) =>
+    r.passport.functional_engineering!.checks.find((c) => c.id === id)!;
+  it('does not let an unreviewed source-domain premise block either consumer', () => {
+    const r = chain(converter(), record('multifunction', []), 24);
+    capture('source-domain-unreviewed', r);
+    expect(predicate(r, 'wire.domain')).toMatchObject({
+      truth: 'NO',
+      authority: { kind: 'provisional_source' },
+    });
+    expect(r.product.status).toBe('UNRESOLVED');
+    expect(r.passport.result.status).toBe('unresolved');
+    expect(r.passport.decisions.find((d) => d.id === 'functional:wire.domain')).toMatchObject({
+      status: 'unresolved',
+      inputs: { diagnostic_truth: 'NO' },
+    });
+  });
+  it('blocks the same domain contradiction only with content-bound synthetic source admission', () => {
+    // Existing fixture-only verifier refuses production IDs. This models the
+    // completed authority boundary in memory; it is not a manufacturer approval.
+    const c = verifySyntheticRecord({ ...converter(), verification_status: 'verified' as const });
+    const e = verifySyntheticRecord({
+      ...record('multifunction', []),
+      verification_status: 'verified' as const,
+    });
+    const r = chain(c, e, 24);
+    capture('source-domain-admitted-fixture', r);
+    expect(predicate(r, 'wire.domain')).toMatchObject({
+      truth: 'NO',
+      authority: { kind: 'admitted_source' },
+    });
+    expect(r.product.status).toBe('BLOCKED');
+    expect(r.passport.result.status).toBe('blocked');
+  });
+  it.each([
+    ['conflict', 12, 'NO', 'blocked'],
+    ['equal', 24, 'YES', 'unresolved'],
+    ['missing', undefined, 'UNKNOWN', 'unresolved'],
+  ] as const)(
+    'preserves independently declared wire voltage: %s',
+    (_name, voltage, truth, status) => {
+      const r = chain(converter(), record('multifunction', []), voltage);
+      capture('project-voltage-' + _name, r);
+      expect(predicate(r, 'wire.voltage')).toMatchObject({
+        truth,
+        authority: { kind: 'independent_rule' },
+      });
+      expect(r.passport.result.status).toBe(status);
+      expect(r.product.status).toBe(status === 'blocked' ? 'BLOCKED' : 'UNRESOLVED');
+    },
+  );
+  const peakRecord = (peakMode = 'dc_conversion_peak', baseMode = 'dc_conversion') =>
+    record('converter', [
+      fact('input_voltage_range', { min: 16.8, max: 33.6 }, 'V'),
+      fact('output_voltage_range', { min: 9, max: 14 }, 'V', { direction: 'output' }),
+      fact('output_power', 120, 'W', { basis: 'continuous', direction: 'output', mode: baseMode }),
+      fact('output_power', 180, 'W', {
+        basis: 'peak',
+        direction: 'output',
+        mode: peakMode,
+        conditions: [
+          { key: 'duration_s', unit: 's', value: 3 },
+          { key: 'load', unit: 'text', value: 'rated' },
+        ],
+      }),
+      fact('peak_loading_pattern', 'Project-authored typed recovery fixture', 'text', {
+        basis: 'descriptive',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+  const operating: Partial<FunctionalEngineeringUse> = {
+    mode: 'dc_conversion',
+    rating_basis: 'peak',
+    duration_s: 3,
+    output_power_w: 180,
+    duty_history: { duration_s: 10, fraction_of_continuous: 0.4 },
+  };
+  it.each([
+    ['charging', 'dc_conversion'],
+    ['dc_conversion_peak', 'charging'],
+    ['unknown', 'dc_conversion'],
+    ['dc_conversion_peak', 'unknown'],
+  ])('rejects laundering source modes peak=%s continuous=%s', (peakMode, baseMode) => {
+    const c = peakRecord(peakMode, baseMode),
+      pk = typedPeak(c);
+    let attempt: unknown;
+    let accepted = false;
+    try {
+      const prepared = prepareFunctionalProduct(c, {
+        version: 'functional-product-preparation.v2',
+        peak_duties: [pk],
+      });
+      attempt = chain(prepared, undefined, undefined, 24, operating);
+      accepted = true;
+    } catch (e) {
+      attempt = { rejected: String(e) };
+    }
+    capture('mode-rejection-' + peakMode + '-' + baseMode, attempt);
+    expect(accepted).toBe(false);
+    const held = prepareFunctionalProduct(c, {
+      version: 'functional-product-preparation.v2',
+      peak_duties: [
+        {
+          ...pk,
+          unresolved_conditions: [
+            'Cited source mode does not establish the requested conversion scope',
+          ],
+        },
+      ],
+    });
+    const r = chain(held, undefined, undefined, 24, operating);
+    capture('mode-held-' + peakMode + '-' + baseMode, r);
+    expect(predicate(r, 'use.real_power').truth).toBe('UNKNOWN');
+    expect(r.passport.result.status).toBe('unresolved');
+  });
+  it.each(['match', 'missing-mode', 'missing-history', 'duration-negative'] as const)(
+    'evaluates actual peak scope and prerequisites: %s',
+    (name) => {
+      const c = peakRecord(),
+        prepared = prepareFunctionalProduct(c, {
+          version: 'functional-product-preparation.v2',
+          peak_duties: [typedPeak(c)],
+        });
+      const patch = {
+        ...operating,
+        ...(name === 'missing-mode'
+          ? { mode: undefined }
+          : name === 'missing-history'
+            ? { duty_history: undefined }
+            : name === 'duration-negative'
+              ? { duration_s: 4 }
+              : {}),
+      };
+      const r = chain(prepared, undefined, undefined, 24, patch);
+      capture('peak-' + name, r);
+      expect(
+        predicate(r, name === 'duration-negative' ? 'use.peak_duration' : 'use.real_power').truth,
+      ).toBe(name === 'match' ? 'YES' : name === 'duration-negative' ? 'NO' : 'UNKNOWN');
+      expect(r.passport.result.status).toBe('unresolved');
+    },
+  );
+});

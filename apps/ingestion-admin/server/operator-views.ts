@@ -4,6 +4,7 @@ import {
   isPreparationRecoveryEligible,
   isResumedPreparationRecoveryEligible,
   productReviewLifecycleSnapshot,
+  ingestionJobVersion,
 } from '@expedition/ingestion-runtime';
 import type {
   ArtifactReference,
@@ -12,6 +13,10 @@ import type {
 } from '@expedition/ingestion';
 import {
   artifactDigest,
+  authoredReviewSnapshot,
+  authoredReviewProgress,
+  authoredFactRepresentation,
+  projectAuthoredComponent,
   suggestEngineeringProfileSources,
   canonicalIdFor,
   canonicalizeConversionNoise,
@@ -22,6 +27,7 @@ import {
 } from '@expedition/ingestion';
 import { productRoles } from './product-review.js';
 import { correctionRecord } from './correction-record.js';
+import { engineeringPropertyEvidencePaths } from '@expedition/engineering-core';
 
 const valueAt = (data: unknown, path: string): unknown =>
   path
@@ -524,12 +530,71 @@ export const jobDetail = (job: IngestionJob) => {
       : undefined;
   return {
     summary: jobSummary(job),
+    authored_review: job.authored_draft_imports?.length
+      ? (() => {
+          const entry = job.authored_draft_imports.at(-1)!;
+          const facts = authoredReviewProgress(entry, job.authored_fact_reviews ?? []);
+          const projectedProfile = projectAuthoredComponent(
+            entry.proposal.draft,
+          ).engineering_profile;
+          return {
+            version: 'authored-fact-review-view.v1' as const,
+            job_version: ingestionJobVersion(job),
+            snapshot: authoredReviewSnapshot(job.id, entry, job.authored_fact_reviews ?? []),
+            proposal_digest: entry.proposal_digest,
+            preparation_digest: entry.preparation_digest,
+            editable:
+              !job.approval &&
+              !job.finalization_request &&
+              ['review_ready', 'preparation_failed'].includes(job.state) &&
+              !!job.preparation &&
+              artifactDigest(job.preparation) === entry.preparation_digest,
+            draft: entry.proposal.draft,
+            history: job.authored_fact_reviews ?? [],
+            facts: facts.map((f) => {
+              const source = entry.proposal.draft.sources.find((s) => s.id === f.fact.source_id)!;
+              const preps = entry.supporting_preparations.filter(
+                (p) => p.acquisition.seed_capture.artifact.content_digest === source.content_digest,
+              );
+              const count = preps.reduce(
+                (n, p) => n + (p.status === 'review_ready' ? p.qualified_facts.length : 0),
+                0,
+              );
+              return {
+                ...f,
+                representation: authoredFactRepresentation(
+                  entry.proposal.draft,
+                  f.effective_fact,
+                  engineeringPropertyEvidencePaths(projectedProfile, f.fact.id),
+                ),
+                automatic_outcome: count
+                  ? `${count} automatic observations from this retained source; fact-level meaning/qualifier linkage is separate. This preproposed authored fact requires your decision.`
+                  : 'Exact source retained; automatic extraction/qualification yielded no qualified facts. Direct authoring supplies this source-bound review proposal.',
+              };
+            }),
+            automatic_fact_count:
+              job.preparation?.status === 'review_ready'
+                ? job.preparation.qualified_facts.length
+                : 0,
+            source_assertion_count: facts.filter(
+              (f) =>
+                !entry.proposal.draft.product.role_proposal?.source_fact_ids.includes(f.fact.id),
+            ).length,
+            role_interpretation_count: facts.filter((f) =>
+              entry.proposal.draft.product.role_proposal?.source_fact_ids.includes(f.fact.id),
+            ).length,
+          };
+        })()
+      : undefined,
     authored_drafts: (job.authored_draft_imports ?? []).map((entry, index) => ({
       proposal_digest: entry.proposal_digest,
       current_preparation: p ? entry.preparation_digest === artifactDigest(p) : false,
       authority: entry.authority,
       recorded_at: entry.recorded_at,
       draft: entry.proposal.draft,
+      // Read-only validated canonical shape stays bound to the immutable source
+      // attachment. It does not replace the automatic candidate or its approval.
+      component_proposal: projectAuthoredComponent(entry.proposal.draft),
       facts: entry.proposal.draft.facts.map((f) => ({
         ...f,
         change: !job.authored_draft_imports?.[index - 1]?.proposal.draft.facts.some(
@@ -929,11 +994,21 @@ export const jobDetail = (job: IngestionJob) => {
 export type OperatorJobSummary = ReturnType<typeof jobSummary>;
 export type OperatorJobDetail = Omit<
   ReturnType<typeof jobDetail>,
-  'product_review' | 'approval' | 'finalization' | 'pipeline_summary' | 'authored_drafts'
+  | 'product_review'
+  | 'approval'
+  | 'finalization'
+  | 'pipeline_summary'
+  | 'authored_drafts'
+  | 'authored_review'
 > &
   Partial<
     Pick<
       ReturnType<typeof jobDetail>,
-      'product_review' | 'approval' | 'finalization' | 'pipeline_summary' | 'authored_drafts'
+      | 'product_review'
+      | 'approval'
+      | 'finalization'
+      | 'pipeline_summary'
+      | 'authored_drafts'
+      | 'authored_review'
     >
   >;

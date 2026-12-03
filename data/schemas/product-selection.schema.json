@@ -17,50 +17,23 @@
     "result_digest"
   ],
   "properties": {
-    "schema_version": {
-      "const": "1.0.0"
+    "schema_version": { "const": "1.0.0" },
+    "selector_revision": { "const": "product-selection/1.0.0" },
+    "input": { "$ref": "urn:expedition-electrical-platform:schema:product-selection-input" },
+    "input_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "corpus_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "architecture_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "policy": { "$ref": "urn:expedition-electrical-platform:schema:product-selection-policy" },
+    "policy_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "roles": { "type": "array", "items": { "type": "object" } },
+    "warnings": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "result_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "functional_engineering": {
+      "type": "object",
+      "description": "Exact conditional functional diagnostic reconstructed by the exported evaluator; no source/product/installation approval."
     },
-    "selector_revision": {
-      "const": "product-selection/1.0.0"
-    },
-    "input": {
-      "$ref": "urn:expedition-electrical-platform:schema:product-selection-input"
-    },
-    "input_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
-    "corpus_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
-    "architecture_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
-    "policy": {
-      "$ref": "urn:expedition-electrical-platform:schema:product-selection-policy"
-    },
-    "policy_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
-    "roles": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "warnings": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "result_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
+    "evaluation_provenance": {
+      "$ref": "urn:expedition-electrical-platform:schema:evaluation-provenance"
     }
   },
   "additionalProperties": false

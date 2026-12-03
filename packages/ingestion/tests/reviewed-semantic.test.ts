@@ -61,13 +61,14 @@ const fact = (
   options: {
     readonly source_unit?: string;
     readonly conditions?: readonly string[];
+    readonly source_wording?: string;
   } = {},
 ): QualifiedFactArtifact =>
   buildQualifiedFactArtifact({
     source_capture: artifactReference('source_capture', capture),
     source_acquisition: artifactReference('source_acquisition', acquisition),
     metadata: {
-      source_wording: `${label}: ${raw_value}`,
+      source_wording: options.source_wording ?? `${label}: ${raw_value}`,
       source_label: label,
       raw_value,
       ...(options.source_unit ? { source_unit: options.source_unit } : {}),
@@ -89,6 +90,64 @@ const prepare = (facts: readonly QualifiedFactArtifact[]) => {
   });
   return { reconciliation, proposals };
 };
+describe('v3 specific source eligibility, not catalog shape', () => {
+  it.each([
+    ['Operating temperature', '-40°C to 85°C'],
+    ['Max System Voltage', '1000 V DC'],
+    ['Stored energy', '2.56 kWh'],
+  ])('does not suggest unrelated AC or dimension targets for %s', (label, value) => {
+    const f = fact(label, value),
+      targets = reviewedSemanticTargetsForFacts([f], [f], [acquisition]);
+    expect(targets.some((t) => t.canonical_field === 'electrical.ac_output_voltage_v')).toBe(false);
+    expect(targets.some((t) => t.canonical_field === 'dimensions_mm.z')).toBe(false);
+  });
+  it('keeps legitimate mass conversion and unresolved model scope distinct', () => {
+    const f = fact('Weight', '2 kg');
+    expect(
+      reviewedSemanticTargetsForFacts([f], [f], [acquisition]).some(
+        (t) => t.canonical_field === 'weight_kg',
+      ),
+    ).toBe(true);
+    const unknown = {
+      ...f,
+      metadata: { ...f.metadata, applicability: { kind: 'unresolved', value: 'family' } },
+    };
+    expect(reviewedSemanticTargetsForFacts([unknown], [unknown], [acquisition])).toEqual([]);
+  });
+  it('does not turn W into VA or shunt transfer into a maximum', () => {
+    const watts = fact('Continuous output power', '100 W');
+    expect(() =>
+      previewReviewedSemanticMapping(
+        'electrical.apparent_power_va',
+        [watts],
+        [watts],
+        [acquisition],
+      ),
+    ).toThrow();
+    const shunt = fact('Shunt (included)', '500 A / 50 mV');
+    expect(
+      reviewedSemanticTargetsForFacts([shunt], [shunt], [acquisition]).some((t) =>
+        t.canonical_field.includes('current_a'),
+      ),
+    ).toBe(false);
+  });
+  it('withholds direction/duty for a mystery current instead of borrowing it from the chosen property', () => {
+    const unknown = fact('Mystery electrical rating', '150 A');
+    expect(
+      reviewedSemanticTargetsForFacts([unknown], [unknown], [acquisition]).some(
+        (t) => t.canonical_field === 'electrical.continuous_output_current_a',
+      ),
+    ).toBe(false);
+    expect(() =>
+      previewReviewedSemanticMapping(
+        'electrical.continuous_output_current_a',
+        [unknown],
+        [unknown],
+        [acquisition],
+      ),
+    ).toThrow(/direction|basis/);
+  });
+});
 
 const decision = (
   facts: readonly QualifiedFactArtifact[],
@@ -180,7 +239,13 @@ describe('reviewed semantic interpretation', () => {
   });
 
   it('discovers a contract target for an unsupported label and previews the persisted normalization', () => {
-    const facts = [fact('Mystery electrical rating', '150 A')];
+    const facts = [
+      fact('Mystery electrical rating', '150 A', {
+        source_wording: 'Continuous DC output current: 150 A',
+      }),
+    ];
+    // Unsupported vendor labels can use a reviewed correction only when the
+    // selected source statement actually establishes direction and duty.
     const { proposals } = prepare(facts);
     expect(proposals[0].target).toBe('source_label:mystery electrical rating');
     const targets = reviewedSemanticTargetsForFacts(facts, facts, [acquisition]);

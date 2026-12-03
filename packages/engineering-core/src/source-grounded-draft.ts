@@ -4,7 +4,7 @@ import schema from '../../../data/schemas/source-grounded-draft.schema.json' wit
 export type DraftValue =
   number | string | boolean | { min: number; max: number } | { x: number; y: number; z: number };
 export interface SourceGroundedDraft {
-  version: 'source-grounded-draft.v1';
+  version: 'source-grounded-draft.v1' | 'source-grounded-draft.v2';
   authority: 'codex_prepared_unreviewed';
   product: {
     id: string;
@@ -12,6 +12,35 @@ export interface SourceGroundedDraft {
     model: string;
     manufacturer_part_number: string | null;
     hardware_revision: string | null;
+    role_proposal?: {
+      product_role:
+        | 'battery'
+        | 'inverter_charger'
+        | 'inverter'
+        | 'charger'
+        | 'dc_dc_converter'
+        | 'solar_charge_controller'
+        | 'fuse'
+        | 'breaker'
+        | 'fuse_holder'
+        | 'disconnect'
+        | 'distribution_panel'
+        | 'monitor'
+        | 'other';
+      category: string;
+      source_fact_ids: string[];
+      protection?: {
+        version: 'authored-protection.v1';
+        base_proposal_digest: string;
+        source_review_snapshot: string;
+        use: 'primary' | 'supplemental' | 'passive';
+        domains: ('ac' | 'dc')[];
+        poles: number;
+        evidence_fact_ids: string[];
+        property_fact_ids: string[];
+        interruption_bases?: { fact_id: string; basis: 'ultimate' | 'ac_symmetrical_rms' }[];
+      };
+    };
   };
   intended_use: string;
   sources: {
@@ -33,7 +62,10 @@ export interface SourceGroundedDraft {
     label: string;
     domain: 'dc' | 'ac';
     direction: 'input' | 'output' | 'bidirectional';
-    voltage_v: number | { min: number; max: number };
+    /** v2 physical grouping may be known before an unconditional voltage is
+     * established. Omission preserves that unknown and supplies no rating.
+     * A supplied voltage still requires its exact independent source premise. */
+    voltage_v?: number | { min: number; max: number };
     source_fact_ids: string[];
   }[];
   power_paths?: { id: string; from_port: string; to_port: string; source_fact_ids: string[] }[];
@@ -61,6 +93,8 @@ export interface SourceGroundedFact {
     value: string;
     unit: string;
     presentation: 'source_literal' | 'source_value_reconstruction' | 'authored_summary';
+    /** Exact publisher text; distinct from reconstructed numeric/semantic value. */
+    source_literal?: string;
   };
   normalized: { value: DraftValue; unit: string };
   normalization:
@@ -73,7 +107,9 @@ export interface SourceGroundedFact {
     | 'kwh_to_wh'
     | 'ma_to_a'
     | 'percent_to_fraction'
-    | 'minutes_to_seconds';
+    | 'minutes_to_seconds'
+    | 'percent_per_celsius_to_percent_per_kelvin'
+    | 'fahrenheit_to_celsius';
   source_id: string;
   locator: string;
   context_digest: string;
@@ -97,6 +133,54 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
     new Set(d.facts.map((f) => f.id)).size !== d.facts.length
   )
     throw Error('Duplicate draft source/fact');
+  const role = d.product.role_proposal;
+  if (
+    role &&
+    (new Set(role.source_fact_ids).size !== role.source_fact_ids.length ||
+      role.source_fact_ids.some((id) => !d.facts.some((f) => f.id === id)))
+  )
+    throw Error('Missing/duplicate proposed-role source evidence');
+  const protection = role?.protection;
+  if (role && ['fuse', 'breaker', 'fuse_holder'].includes(role.product_role) !== !!protection)
+    throw Error('Protection role requires its bounded engineering interpretation');
+  if (protection && role) {
+    const premises = new Set(protection.evidence_fact_ids);
+    const owners = new Set(role.source_fact_ids);
+    if (
+      role.category !== 'protection' ||
+      (protection.use === 'passive') !== (role.product_role === 'fuse_holder') ||
+      !Number.isSafeInteger(protection.poles) ||
+      d.ports !== undefined ||
+      d.power_paths !== undefined ||
+      owners.size !== 1 ||
+      d.facts.some(
+        (f) =>
+          owners.has(f.id) &&
+          (f.quantity !== 'supported_function' ||
+            f.normalized.value !== role.product_role ||
+            f.original.presentation !== 'authored_summary' ||
+            f.disposition !== 'retained_source_fact'),
+      ) ||
+      [...premises].some((id) => owners.has(id) || !d.facts.some((f) => f.id === id)) ||
+      protection.property_fact_ids.some((id) => !premises.has(id)) ||
+      (protection.interruption_bases &&
+        (new Set(protection.interruption_bases.map((item) => item.fact_id)).size !==
+          protection.interruption_bases.length ||
+          protection.interruption_bases.some(
+            (item) =>
+              !protection.property_fact_ids.includes(item.fact_id) ||
+              !d.facts.some(
+                (f) =>
+                  f.id === item.fact_id &&
+                  f.quantity === 'breaking_capacity' &&
+                  (item.basis !== 'ac_symmetrical_rms' || f.electrical_domain === 'ac'),
+              ),
+          )))
+    )
+      throw Error(
+        'Protection interpretation needs distinct source premises, properties and a role decision',
+      );
+  }
   for (const s of d.sources) {
     if (
       s.model !== d.product.model ||
@@ -130,6 +214,34 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
         f.original.unit !== f.normalized.unit
       )
         throw Error('Unreproducible symmetric source range');
+    } else if (f.normalization === 'fahrenheit_to_celsius') {
+      // Exact scale definition: °C=(°F-32)*5/9. Range endpoints convert
+      // independently; no rounding, inferred thermometer location or BMS state.
+      const original =
+        f.original.presentation === 'source_value_reconstruction'
+          ? (JSON.parse(f.original.value) as unknown)
+          : Number(f.original.value);
+      const c = (v: number) => ((v - 32) * 5) / 9;
+      if (
+        f.original.unit !== 'degF' ||
+        f.normalized.unit !== 'degC' ||
+        (typeof original === 'number'
+          ? !Number.isFinite(original) || n !== c(original)
+          : !original ||
+            typeof original !== 'object' ||
+            Object.keys(original).sort().join(',') !== 'max,min' ||
+            !('min' in original) ||
+            !('max' in original) ||
+            typeof original.min !== 'number' ||
+            typeof original.max !== 'number' ||
+            !Number.isFinite(original.min) ||
+            !Number.isFinite(original.max) ||
+            typeof n !== 'object' ||
+            !('min' in n) ||
+            n.min !== c(original.min) ||
+            n.max !== c(original.max))
+      )
+        throw Error('Unreproducible Fahrenheit conversion');
     } else if (f.normalization !== 'identity') {
       // Defined unit conversions, not empirical margins. KVdc retains this
       // publisher spelling; kilo is 1000 and a DC test is not a working rating.
@@ -142,15 +254,33 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
         ma_to_a: ['mA', 'A', 0.001],
         percent_to_fraction: ['%', 'fraction', 0.01],
         minutes_to_seconds: ['min', 's', 60],
+        // Temperature intervals have identical magnitude in °C and K; this is
+        // not conversion of an absolute temperature or inference of beta-Vmp.
+        percent_per_celsius_to_percent_per_kelvin: ['%/degC', '%/K', 1],
       } as const;
       const [from, to, factor] = conversions[f.normalization];
-      const original = Number(f.original.value);
-      if (
-        f.original.unit !== from ||
-        f.normalized.unit !== to ||
-        !Number.isFinite(original) ||
-        n !== original * factor
-      )
+      const original =
+        d.version === 'source-grounded-draft.v2' &&
+        f.original.presentation === 'source_value_reconstruction'
+          ? (JSON.parse(f.original.value) as unknown)
+          : Number(f.original.value);
+      // v2 declares numeric reconstruction independently of publisher wording.
+      // Convert only identical closed range/dimension shapes, endpoint by endpoint;
+      // v1 retains its scalar-only contract. No source axis meaning is inferred.
+      const matches =
+        typeof original === 'number'
+          ? Number.isFinite(original) && n === original * factor
+          : original &&
+            typeof original === 'object' &&
+            typeof n === 'object' &&
+            Object.keys(original).sort().join(',') === Object.keys(n).sort().join(',') &&
+            Object.entries(original).every(
+              ([key, value]) =>
+                typeof value === 'number' &&
+                Number.isFinite(value) &&
+                (n as unknown as Record<string, number>)[key] === value * factor,
+            );
+      if (f.original.unit !== from || f.normalized.unit !== to || !matches)
         throw Error('Unreproducible normalization');
     } else if (
       f.normalization === 'identity' &&
@@ -196,6 +326,7 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
     )
       throw Error('Missing source port evidence');
     if (
+      port.voltage_v !== undefined &&
       !port.source_fact_ids.some((id) =>
         d.facts.some(
           (f) =>

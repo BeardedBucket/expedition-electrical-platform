@@ -224,4 +224,29 @@ describe('canonical catalog validation', () => {
     );
     await expect(validateDataRoot(path)).resolves.toMatchObject({ validated: 1 });
   });
+
+  it('validates the bundled electrical standards registry and Table 5 dataset by filename', async () => {
+    const root = await makeRoot();
+    await mkdir(join(root, 'rules'));
+    const contracts = [
+      ['electrical-standards-registry.v1.json', 'electrical-standards-registry.schema.json'],
+      ['us-33cfr-183-table5.v1.json', 'conductor-ampacity-table.schema.json'],
+    ];
+    for (const [file, schema] of contracts) {
+      await writeFile(
+        join(root, 'schemas', schema),
+        await readFile(join(repoRoot, 'data', 'schemas', schema)),
+      );
+      await writeFile(
+        join(root, 'rules', file),
+        await readFile(join(repoRoot, 'data', 'rules', file)),
+      );
+    }
+    await expect(validateDataRoot(root)).resolves.toMatchObject({ validated: 2 });
+    const tablePath = join(root, 'rules', contracts[1][0]);
+    const table = JSON.parse(await readFile(tablePath, 'utf8'));
+    table.rows[0].pop();
+    await writeFile(tablePath, JSON.stringify(table));
+    await expect(validateDataRoot(root)).rejects.toThrow(/Table5|table5/);
+  });
 });

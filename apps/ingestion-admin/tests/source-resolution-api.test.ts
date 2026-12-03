@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, expect, it } from 'vitest';
-import { fixtureService, fixtureAdapter, profile, intake, input } from './fixtures.js';
+import {
+  fixtureService,
+  fixtureAdapter,
+  profile,
+  intake,
+  input,
+  maintenanceFixture,
+} from './fixtures.js';
 import { artifactDigest } from '@expedition/ingestion';
 import { IngestionJobService, FileIngestionJobStore } from '@expedition/ingestion-runtime';
 import { createOperatorApi } from '../server/api.js';
@@ -32,7 +39,14 @@ async function fixture(failedCapture = false) {
   const service = fixtureService(root, true, failedCapture);
   const { official_product_uri: _url, ...mpnOnly } = intake;
   const job = await service.createJob(mpnOnly);
-  const server = createOperatorApi(service);
+  const server = createOperatorApi(
+    service,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    maintenanceFixture(),
+  );
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -68,7 +82,14 @@ it('reopens only the displayed empty preparation and preserves its source/histor
   const ready = await service.prepareJob(job.id);
   const dto = jobDetail(ready);
   expect(dto.preparation_recovery).toBeDefined();
-  const server = createOperatorApi(service);
+  const server = createOperatorApi(
+    service,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    maintenanceFixture(),
+  );
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();

@@ -40,6 +40,7 @@ import {
 import { productReviewView } from '../../../apps/ingestion-admin/server/operator-views.js';
 import { constructApproval } from '../../../apps/ingestion-admin/server/product-review.js';
 import type { IngestionJob } from '../../ingestion-runtime/src/job-service.js';
+import { productReviewLifecycleSnapshot } from '../../ingestion-runtime/src/product-review-lifecycle.js';
 import { mkdtemp, mkdir, copyFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -533,6 +534,7 @@ describe('atomic qualified power consumption', () => {
       );
       expect(displayed.proposals).toHaveLength(1);
       const approval = constructApproval(job, 'approved', {
+        expected_lifecycle_snapshot: productReviewLifecycleSnapshot(job),
         reviewer_id: 'Synthetic construction only',
         promotion_decisions: {
           ...s.approval.promotion_decisions,

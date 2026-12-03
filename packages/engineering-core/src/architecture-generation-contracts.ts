@@ -1,9 +1,24 @@
+import type { OperationalPlan } from './operational-plan.js';
+import type { ProjectDefaultPolicy, StandardsPlan } from './standards-policy-contract.js';
+import type { OperatingPointIntent } from './operating-point-contract.js';
 import type { CapabilityType, PortDirection } from './component-library.js';
 import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { InstalledElectricalDomain } from './installed-power-topology.js';
 
 /** End-system intent, without product IDs, installed ports, corpus, or commercial policy. */
 export interface ArchitectureRequirements {
+  readonly project_default_policy?: ProjectDefaultPolicy;
+  readonly standards_plan?: StandardsPlan;
+  readonly operational_plan?: OperationalPlan;
+  readonly operating_point?: OperatingPointIntent;
+  /** Product-independent supporting functions; no brand/model or inferred wire. */
+  readonly functional_requirements?: {
+    readonly version: 'functional-engineering.v1';
+    readonly roles: readonly {
+      readonly id: string;
+      readonly kind: 'monitoring' | 'disconnect' | 'distribution';
+    }[];
+  };
   readonly id: string;
   readonly fixed_house_voltage_v?: number;
   readonly loads: readonly {
@@ -11,6 +26,13 @@ export interface ArchitectureRequirements {
     readonly domain: Omit<InstalledElectricalDomain, 'id'>;
     /** Individual delivered demand, not a simultaneity assertion. */
     readonly required_power_w?: number;
+    /** Explicit intermediate DC feed for an AC load boundary. The input budget
+     * is project intent, not inferred efficiency or a selected product rating. */
+    readonly dc_supply?: {
+      readonly voltage_v: number;
+      readonly input_budget_w: number;
+      readonly assumption_id: string;
+    };
     readonly schedule?: readonly {
       readonly state: 'active' | 'idle' | 'standby' | 'off';
       readonly duration_hours?: number;
@@ -19,6 +41,8 @@ export interface ArchitectureRequirements {
     readonly requires_isolation?: boolean;
   }[];
   readonly charging_sources: readonly {
+    /** An explicitly supplied shore feed may power AC loads without charging storage. */
+    readonly purpose?: 'charging' | 'supply_only';
     readonly id: string;
     readonly kind: 'vehicle' | 'solar' | 'shore';
     readonly domain: Omit<InstalledElectricalDomain, 'id'>;
@@ -80,6 +104,10 @@ export type ArchitectureProvenance =
 
 /** Every gate is an independent required predicate. Phase 5 must retain all gate outcomes. */
 export type RoleConstraintPredicate =
+  | {
+      readonly kind: 'functional_relationship';
+      readonly function_kind: 'monitor' | 'disconnect' | 'distribution';
+    }
   | { readonly kind: 'capability'; readonly capability: CapabilityType }
   | {
       readonly kind: 'interface';
@@ -91,6 +119,7 @@ export type RoleConstraintPredicate =
   | { readonly kind: 'ac_frequency'; readonly interface_id: string; readonly frequency_hz: number }
   | {
       readonly kind: 'minimum_output_power';
+      readonly sizing_only?: true;
       readonly interface_id: string;
       readonly power_w: number;
     }
@@ -115,10 +144,14 @@ export interface RequiredProductRole {
   readonly function:
     | 'storage'
     | 'dc_conversion'
+    | 'ac_transfer'
     | 'inverter'
     | 'charger'
     | 'solar_charge_control'
-    | 'inverter_charger';
+    | 'inverter_charger'
+    | 'monitoring'
+    | 'disconnect'
+    | 'distribution';
   /** Combined functions must bind one device; storage may bind an evidence-supported assembly later. */
   readonly binding_scope: 'single_device' | 'storage_assembly';
   readonly constraints: readonly RequiredRoleConstraint[];
@@ -221,6 +254,10 @@ export interface ArchitectureCandidate {
 }
 
 export interface ArchitectureGenerationResult {
+  readonly standards_context?: ReturnType<typeof import('./standards-policy.js').suggestStandards>;
+  readonly operational_needs?: ReturnType<
+    typeof import('./operational-plan.js').deriveOperationalNeeds
+  >;
   readonly schema_version: '2.0.0';
   readonly generator_revision: string;
   readonly input: ArchitectureGenerationInput;

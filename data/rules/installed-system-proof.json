@@ -1,16 +1,17 @@
 {
   "id": "electrical.installed-system-proof",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "status": "draft",
   "kind": "constraint",
-  "description": "Project-authored installed topology interpretation: exact directed canonical power paths, same-domain passive continuity, nominal port compatibility, evidence-qualified schedules and explicitly permitted battery banks. No standards-derived numeric thresholds or installation certification.",
+  "description": "Project-authored installed topology interpretation: exact directed canonical power paths, same-domain passive continuity, nominal port compatibility, evidence-qualified schedules, explicitly permitted battery banks and independent source-derived conductor protection coverage. No standards-derived numeric thresholds or installation certification.",
   "inputs": [],
   "expression": null,
   "assumptions": [
     "Domain voltages are explicit nominal design points, not complete operating envelopes.",
-    "Only explicitly supplied routes and schedules are evaluated; no architecture or products are selected.",
+    "Operating demand follows declared routes and schedules. Potential fault-feed traversal uses reversible same-domain wires, passive continuity and separate conversion boundaries.",
     "Project-owned demand endpoints retain explicit requirement provenance and schedules separately from manufacturer products; inherited mandatory unknowns/failures cannot strengthen proof.",
-    "Schedule provenance distinguishes requirement-owned timing from explicit evaluation input; omitted origin remains unknown. Attribution changes neither engineering truth nor evidence authenticity."
+    "Schedule provenance distinguishes requirement-owned timing from explicit evaluation input; omitted origin remains unknown. Attribution changes neither engineering truth nor evidence authenticity.",
+    "A PV overvoltage clearing boundary carries no positive-power authority. Startup or running headroom, known output state, available input power and applicable rated-output conditions are evaluated independently."
   ],
   "source_refs": [
     {

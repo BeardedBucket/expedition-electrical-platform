@@ -1,0 +1,541 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:electrical-standards-plan",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": "electrical-standards-plan.v1"
+    },
+    "registry_version": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "installation": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "enum": ["rv", "van", "trailer", "park_model", "boat", "building", "workshop", "off_grid"]
+        },
+        "assessment": {
+          "enum": ["new", "modification", "existing"]
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "country": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 1
+        },
+        "construction_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "model_year": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": ["class", "assessment", "date"],
+      "additionalProperties": false
+    },
+    "circuits": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "scope": {
+            "enum": [
+              "branch",
+              "feeder",
+              "service",
+              "battery",
+              "charging",
+              "pv",
+              "shore",
+              "generator_output"
+            ]
+          },
+          "domain": {
+            "enum": ["dc", "ac"]
+          },
+          "nominal_voltage_v": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "frequency_hz": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "phases": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ambient_c": {
+            "type": "number"
+          },
+          "premises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "value": {
+                  "type": "boolean"
+                },
+                "assumption_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                }
+              },
+              "required": ["id", "value", "assumption_id"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "scope", "domain"],
+        "additionalProperties": false
+      }
+    },
+    "selections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "use": {
+            "enum": ["binding", "incorporated", "voluntary", "advisory", "unknown"]
+          }
+        },
+        "required": ["profile_id", "use"],
+        "additionalProperties": false
+      }
+    },
+    "project_minimums": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "circuit_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "target": {
+            "enum": ["conductor", "ocpd"]
+          },
+          "basis": {
+            "enum": ["fallback", "project_requirement"]
+          },
+          "assumption_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "factors": {
+            "type": "object",
+            "properties": {
+              "continuous": {
+                "type": "number",
+                "minimum": 1
+              },
+              "noncontinuous": {
+                "type": "number",
+                "minimum": 1
+              }
+            },
+            "required": ["continuous", "noncontinuous"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "circuit_id", "target", "basis", "assumption_id", "factors"],
+        "additionalProperties": false
+      }
+    },
+    "preferences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "circuit_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "fraction": {
+            "type": "number",
+            "minimum": 0
+          },
+          "basis": {
+            "enum": ["selected_ocpd", "required_corrected_ampacity"]
+          }
+        },
+        "required": ["circuit_id", "fraction", "basis"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["version", "registry_version", "installation", "circuits", "selections"],
+  "additionalProperties": false,
+  "$defs": {
+    "projectDefault": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "installation": {
+          "type": "object",
+          "properties": {
+            "class": {
+              "enum": [
+                "rv",
+                "van",
+                "trailer",
+                "park_model",
+                "boat",
+                "building",
+                "workshop",
+                "off_grid"
+              ]
+            },
+            "assessment": {
+              "enum": ["new", "modification", "existing"]
+            },
+            "date": {
+              "type": "string",
+              "format": "date"
+            },
+            "country": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1
+            },
+            "authority": {
+              "type": "string",
+              "minLength": 1
+            },
+            "construction_date": {
+              "type": "string",
+              "format": "date"
+            },
+            "model_year": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": ["class", "assessment", "date"],
+          "additionalProperties": false
+        },
+        "activation": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "draft"
+                }
+              },
+              "required": ["state"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "owner_authorized"
+                },
+                "owner": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "decision_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                }
+              },
+              "required": ["state", "owner", "decision_id"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "scopes": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "scope": {
+                "enum": [
+                  "branch",
+                  "feeder",
+                  "service",
+                  "battery",
+                  "charging",
+                  "pv",
+                  "shore",
+                  "generator_output"
+                ]
+              },
+              "domain": {
+                "enum": ["ac", "dc"]
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1
+              },
+              "conductor": {
+                "type": "object",
+                "properties": {
+                  "basis": {
+                    "enum": ["fallback", "project_requirement"]
+                  },
+                  "factors": {
+                    "type": "object",
+                    "properties": {
+                      "continuous": {
+                        "type": "number",
+                        "minimum": 1
+                      },
+                      "noncontinuous": {
+                        "type": "number",
+                        "minimum": 1
+                      }
+                    },
+                    "required": ["continuous", "noncontinuous"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["basis", "factors"],
+                "additionalProperties": false
+              },
+              "ocpd": {
+                "type": "object",
+                "properties": {
+                  "basis": {
+                    "enum": ["fallback", "project_requirement"]
+                  },
+                  "factors": {
+                    "type": "object",
+                    "properties": {
+                      "continuous": {
+                        "type": "number",
+                        "minimum": 1
+                      },
+                      "noncontinuous": {
+                        "type": "number",
+                        "minimum": 1
+                      }
+                    },
+                    "required": ["continuous", "noncontinuous"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["basis", "factors"],
+                "additionalProperties": false
+              },
+              "conductor_to_protector_factor": {
+                "type": "number",
+                "minimum": 1
+              },
+              "terminal_floor_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "passive_floor_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "provisional_drop": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": ["volts", "percent"]
+                  },
+                  "value": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "basis_voltage_v": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": ["kind", "value", "basis_voltage_v"],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "percent"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "exclusiveMaximum": 100
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "preferred_headroom": {
+                "type": "object",
+                "required": ["fraction", "basis"],
+                "additionalProperties": false,
+                "properties": {
+                  "fraction": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "basis": {
+                    "enum": ["selected_ocpd", "required_corrected_ampacity"]
+                  }
+                }
+              },
+              "context": {
+                "type": "object",
+                "properties": {
+                  "nominal_voltage_v": {
+                    "type": "object",
+                    "properties": {
+                      "min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": ["min", "max"],
+                    "additionalProperties": false
+                  },
+                  "ambient_c": {
+                    "type": "object",
+                    "properties": {
+                      "min": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["min", "max"],
+                    "additionalProperties": false
+                  },
+                  "frequency_hz": {
+                    "type": "object",
+                    "properties": {
+                      "min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": ["min", "max"],
+                    "additionalProperties": false
+                  },
+                  "phases": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "premises": {
+                    "type": "object",
+                    "propertyNames": {
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "protection_first": {
+                "type": "object",
+                "properties": {
+                  "additional_margin": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "enum": ["minimum", "preference"]
+                      },
+                      "fraction": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["kind", "fraction"],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": ["id", "rationale"],
+            "additionalProperties": false
+          }
+        },
+        "effective": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date"
+            },
+            "until": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "required": ["from"],
+          "additionalProperties": false
+        },
+        "portability": {
+          "const": "jurisdiction_independent"
+        }
+      },
+      "required": ["id", "version", "installation", "activation", "scopes"],
+      "additionalProperties": false
+    }
+  }
+}

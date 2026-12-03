@@ -1,0 +1,1653 @@
+capabilities:
+  - id: function.inverter_charger
+    port_ids:
+      - source.battery
+      - source.grid
+      - source.load
+    type: inversion
+  - id: function.inverter_charger.charging
+    port_ids:
+      - source.grid
+      - source.battery
+    type: charging
+  - id: function.inverter_charger.transfer
+    port_ids:
+      - source.grid
+      - source.load
+    type: ac_transfer
+category: inverter_charger
+connection_points:
+  - id: battery.negative
+  - id: battery.positive
+  - id: generator.ground
+  - id: generator.line
+  - id: generator.neutral
+  - id: grid.ground
+  - id: grid.line
+  - id: grid.neutral
+  - id: load.ground
+  - id: load.line
+  - id: load.neutral
+engineering_profile:
+  ac_modes:
+    - evidence_ids:
+        - draft.p15.ac_phase.3
+        - draft.p15.output_voltage_nominal.1
+      id: source.inverting
+      kind: inversion
+      line_neutral_v:
+        evidence_ids:
+          - draft.p15.output_voltage_nominal.1
+        unit: V
+        value: 120
+      relationship: single_phase
+  component_id: samlex-america.samlex-america-evo-2212
+  evidence:
+    - conditions: []
+      id: draft.p15.ac_phase.3
+      locator: PDF p127 exact EVO-2212 column / Single Phase
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction: ac_phase single_phase text"
+    - conditions:
+        - "ambient_temperature_c: 25 degC"
+        - Setpoint, BMS acceptance and shared AC demand may lower charging
+          current
+        - Configurable charging-current setting range. Delivered current depends
+          on AC budget, battery acceptance, stage, programmed setting and
+          thermal conditions.
+      id: draft.p15.charge_current.31
+      locator: PDF page 128, charging-mode table, programmable bulk charge-current row
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: 'Authored source value reconstruction: current_setting_range
+        {"min":0,"max":100} A'
+    - conditions: []
+      id: draft.p15.input_voltage_range.0
+      locator: PDF p127 exact EVO-2212 column / Input battery voltage range
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: 'Authored source value reconstruction: input_voltage_range
+        {"min":9.1,"max":17} V'
+    - conditions:
+        - Selectable acceptance range ±5%; actual programmed window must be
+          proven
+        - This is the available acceptance-programming span with published
+          tolerance, not proof of an actual installed acceptance window or a
+          universal continuous AC operating range.
+      id: draft.p15.input_voltage_range.23
+      locator: PDF page 128, charging-mode AC input programming table
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: 'Authored source value reconstruction:
+        ac_input_acceptance_programming_range {"min":60,"max":140} V'
+    - conditions:
+        - "manufacturer_rating_pf: 0.95 ratio"
+        - "rating_ambient: 25 degC"
+      id: draft.p15.output_apparent_power.4
+      locator: PDF p127 exact EVO-2212 column / Continuous Output Power and p129 notes
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction: output_apparent_power 2200 VA"
+    - conditions: []
+      id: draft.p15.output_voltage_nominal.1
+      locator: PDF p127 exact EVO-2212 column / Nominal AC output
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction: output_voltage_nominal 120 V"
+    - conditions: []
+      id: draft.p15.output_voltage_range.32
+      locator: PDF p128 exact EVO-2212 column / Programmable bulk charging voltage
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: 'Authored source value reconstruction: output_voltage_range
+        {"min":12,"max":16.5} V'
+    - conditions: []
+      id: draft.p15.transfer_capacity.26
+      locator: PDF p127 exact EVO-2212 column / Transfer relay
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction: transfer_capacity 40 A"
+    - conditions: []
+      id: sandbox.revision3.p15.ac_input_frequency
+      locator: PDF p127 AC Input Frequency, exact model
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: 'Authored source value reconstruction: input_frequency_range
+        {"min":40,"max":70} Hz'
+    - conditions:
+        - No assumption about fixed neutral bonds. Retain neutral-to-chassis
+          mode and transfer conditions from the exact wiring section.
+      id: wave3.closure.p08.ac_grid_generator_output_groups
+      locator: PDF page 50, §3.6 Fig. 3.9, legend items 4–12
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction:
+        ac_grid_generator_output_groups Separate Grid input, Generator input,
+        and Load Output groups, each with line, ground and neutral. Figure
+        legend numbers are callouts, not stamped terminal numbers. text"
+    - conditions: []
+      id: wave3.closure.p08.battery_terminal_pair
+      locator: PDF page 46, §3.5.2, battery polarity
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: source_stated
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:41.573Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+      source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+      statement: "Authored source value reconstruction: battery_terminal_pair Battery
+        input has separate positive and negative terminals; that section assigns
+        battery polarity explicitly. text"
+    - conditions: []
+      id: wave3.p15.supported_function.75
+      locator: Exact source product heading/model table establishes multifunction
+        function; role is a proposed engineering interpretation
+      manufacturer_revision: null
+      model: EVO-2212
+      origin: engineering_interpretation
+      publisher: Samlex America
+      retrieved_at: 2026-10-14T19:33:39.392Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+      source_url: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+      statement: Engineering-role interpretation supported by the cited publication.
+  functional_model:
+    functions:
+      - id: function.inverter_charger
+        interfaces:
+          - direction: bidirectional
+            domain: dc
+            physical_terminal_group_id: battery
+            physical_terminal_status: source_grouped
+            port_id: source.battery
+            role: battery
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+          - direction: input
+            domain: ac
+            physical_terminal_group_id: grid
+            physical_terminal_status: source_grouped
+            port_id: source.grid
+            role: ac_input
+            source_fact_ids:
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - direction: output
+            domain: ac
+            physical_terminal_group_id: load
+            physical_terminal_status: source_grouped
+            port_id: source.load
+            role: ac_output
+            source_fact_ids:
+              - wave3.closure.p08.ac_grid_generator_output_groups
+        kind: inverter_charger
+        source_fact_ids:
+          - wave3.p15.supported_function.75
+    version: functional-engineering.v2
+  manufacturer_revision: null
+  model: EVO-2212
+  property_bindings:
+    - fact_id: draft.p15.ac_phase.3
+      property_id: electrical.ac_phase
+    - fact_id: draft.p15.charge_current.31
+      property_id: charger.configurable_current_range_a
+    - fact_id: draft.p15.input_voltage_range.0
+      property_id: electrical.input_voltage_range_v
+    - fact_id: draft.p15.input_voltage_range.23
+      property_id: charger.configurable_ac_acceptance_range_v
+    - fact_id: draft.p15.output_apparent_power.4
+      property_id: electrical.qualified_apparent_power_va
+    - fact_id: draft.p15.output_voltage_nominal.1
+      property_id: electrical.nominal_output_voltage_v
+    - fact_id: draft.p15.output_voltage_range.32
+      property_id: electrical.output_voltage_range_v
+    - fact_id: draft.p15.transfer_capacity.26
+      property_id: electrical.transfer_current_a
+    - fact_id: sandbox.revision3.p15.ac_input_frequency
+      property_id: ac.input_frequency_range_hz
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: operating
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: ac
+        id: draft.p15.ac_phase.3
+        locator: PDF p127 exact EVO-2212 column / Single Phase
+        mode: inverting
+        normalization: identity
+        normalized:
+          unit: text
+          value: single_phase
+        original:
+          presentation: authored_summary
+          unit: text
+          value: single_phase
+        quantity: ac_phase
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: operating
+        conditions:
+          - key: ambient_temperature_c
+            unit: degC
+            value: 25
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p15.charge_current.31
+        locator: PDF page 128, charging-mode table, programmable bulk charge-current row
+        mode: charging
+        normalization: identity
+        normalized:
+          unit: A
+          value:
+            max: 100
+            min: 0
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: '{"min":0,"max":100}'
+        quantity: current_setting_range
+        source_id: p15-manual
+        unresolved_conditions:
+          - Setpoint, BMS acceptance and shared AC demand may lower charging
+            current
+          - Configurable charging-current setting range. Delivered current
+            depends on AC budget, battery acceptance, stage, programmed setting
+            and thermal conditions.
+      - basis: operating
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: input
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p15.input_voltage_range.0
+        locator: PDF p127 exact EVO-2212 column / Input battery voltage range
+        mode: inverting
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 17
+            min: 9.1
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: '{"min":9.1,"max":17}'
+        quantity: input_voltage_range
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: input
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: draft.p15.input_voltage_range.23
+        locator: PDF page 128, charging-mode AC input programming table
+        mode: ac_input
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 140
+            min: 60
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: '{"min":60,"max":140}'
+        quantity: ac_input_acceptance_programming_range
+        source_id: p15-manual
+        unresolved_conditions:
+          - Selectable acceptance range ±5%; actual programmed window must be
+            proven
+          - This is the available acceptance-programming span with published
+            tolerance, not proof of an actual installed acceptance window or a
+            universal continuous AC operating range.
+      - basis: continuous
+        conditions:
+          - key: manufacturer_rating_pf
+            unit: ratio
+            value: 0.95
+          - key: rating_ambient
+            unit: degC
+            value: 25
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: draft.p15.output_apparent_power.4
+        locator: PDF p127 exact EVO-2212 column / Continuous Output Power and p129 notes
+        mode: inverter_output
+        normalization: identity
+        normalized:
+          unit: VA
+          value: 2200
+        original:
+          presentation: source_literal
+          unit: VA
+          value: "2200"
+        quantity: output_apparent_power
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: draft.p15.output_voltage_nominal.1
+        locator: PDF p127 exact EVO-2212 column / Nominal AC output
+        mode: inverting
+        normalization: identity
+        normalized:
+          unit: V
+          value: 120
+        original:
+          presentation: source_literal
+          unit: V
+          value: "120"
+        quantity: output_voltage_nominal
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p15.output_voltage_range.32
+        locator: PDF p128 exact EVO-2212 column / Programmable bulk charging voltage
+        mode: charging
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 16.5
+            min: 12
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: '{"min":12,"max":16.5}'
+        quantity: output_voltage_range
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: absolute
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: output
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: draft.p15.transfer_capacity.26
+        locator: PDF p127 exact EVO-2212 column / Transfer relay
+        mode: bypass
+        normalization: identity
+        normalized:
+          unit: A
+          value: 40
+        original:
+          presentation: source_literal
+          unit: A
+          value: "40"
+        quantity: transfer_capacity
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: input
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: sandbox.revision3.p15.ac_input_frequency
+        locator: PDF p127 AC Input Frequency, exact model
+        mode: ac_input
+        normalization: identity
+        normalized:
+          unit: Hz
+          value:
+            max: 70
+            min: 40
+        original:
+          presentation: source_value_reconstruction
+          unit: Hz
+          value: '{"min":40,"max":70}'
+        quantity: input_frequency_range
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p08.ac_grid_generator_output_groups
+        locator: PDF page 50, §3.6 Fig. 3.9, legend items 4–12
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Separate Grid input, Generator input, and Load Output groups, each with
+            line, ground and neutral. Figure legend numbers are callouts, not
+            stamped terminal numbers.
+        original:
+          presentation: authored_summary
+          unit: text
+          value: Separate Grid input, Generator input, and Load Output groups, each with
+            line, ground and neutral. Figure legend numbers are callouts, not
+            stamped terminal numbers.
+        quantity: ac_grid_generator_output_groups
+        source_id: p15-manual
+        unresolved_conditions:
+          - No assumption about fixed neutral bonds. Retain neutral-to-chassis
+            mode and transfer conditions from the exact wiring section.
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p08.battery_terminal_pair
+        locator: PDF page 46, §3.5.2, battery polarity
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Battery input has separate positive and negative terminals; that section
+            assigns battery polarity explicitly.
+        original:
+          presentation: authored_summary
+          unit: text
+          value: Battery input has separate positive and negative terminals; that section
+            assigns battery polarity explicitly.
+        quantity: battery_terminal_pair
+        source_id: p15-manual
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p15.supported_function.75
+        locator: Exact source product heading/model table establishes multifunction
+          function; role is a proposed engineering interpretation
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: multifunction
+        original:
+          presentation: authored_summary
+          unit: text
+          value: multifunction
+        quantity: supported_function
+        source_id: p15
+        unresolved_conditions: []
+    holds:
+      - Exact installed hardware revision not established; capture/document
+        revision is distinct
+      - All authored source meanings require independent human review; no source
+        decision or product authority
+      - Published W/VA labels require human reconciliation; no unity power
+        factor or split-phase assumption
+      - Actual firmware/revision, BMS interfaces, neutral-ground setting, AC
+        source limits, protection, shared-current dynamics and cooling remain
+        holds
+      - "UNREVIEWED — NOT ADMITTED: independent human source/product decisions
+        remain pending"
+      - Installed wiring, protection, cooling, access and actual physical
+        instances are not evaluated by component-fact review
+      - Published model/code is established for review; a separately attested
+        MPN/SKU is not asserted. Earlier model-as-MPN proposal is superseded in
+        this queue, not erased from history.
+      - Exact manual rating PF0.95 and charger input PF>0.95 are distinct. No
+        unity-PF substitution or inferred continuous W rating.
+    intended_use: Mode-specific12V DC inversion to120V single-phase AC and AC-input
+      charging with explicit shared-current, transfer/neutral and installed
+      cooling constraints
+    ports:
+      - direction: bidirectional
+        domain: dc
+        id: battery
+        label: Published battery terminal pair
+        source_fact_ids:
+          - wave3.closure.p08.battery_terminal_pair
+      - direction: input
+        domain: ac
+        id: grid
+        label: Grid AC terminal group in the selected Grid-only configuration
+        source_fact_ids:
+          - wave3.closure.p08.ac_grid_generator_output_groups
+      - direction: output
+        domain: ac
+        id: load
+        label: AC Load output terminal group
+        source_fact_ids:
+          - wave3.closure.p08.ac_grid_generator_output_groups
+    product:
+      hardware_revision: null
+      id: samlex-america.samlex-america-evo-2212
+      manufacturer: Samlex America
+      manufacturer_part_number: null
+      model: EVO-2212
+      role_proposal:
+        category: inverter_charger
+        product_role: inverter_charger
+        source_fact_ids:
+          - wave3.p15.supported_function.75
+    sources:
+      - content_digest: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+        document_revision: null
+        id: p15
+        identity_locator: EVO-2212 product title/specs; exclude EVO-2224/EVO-2212E siblings
+        model: EVO-2212
+        publisher: Samlex America
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:33:39.392Z
+        rights: metadata_and_limited_facts_only
+        url: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+      - content_digest: sha256:71e314a57ad30e32cecb8a0926b9c5893837587ec1f1cb7ce1ef3dee2d87f02b
+        document_revision: 12025-EVO-2212-3012-2224-4024-1121
+        id: p15-spec
+        identity_locator: PDF p2 exact EVO-2212 first column and notes
+        model: EVO-2212
+        publisher: Samlex America
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:33:39.742Z
+        rights: metadata_and_limited_facts_only
+        url: https://samlexamerica.com/wp-content/uploads/2021/11/Samlex-EVO-Features-Spec-Sheet-1121.pdf
+      - content_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+        document_revision: 11025-EVO-2212-3012-2224-4024-0326; firmware Rev0.82
+        id: p15-manual
+        identity_locator: PDF cover model; p127/128 exact EVO-2212 column
+        model: EVO-2212
+        publisher: Samlex America
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:33:41.573Z
+        rights: metadata_and_limited_facts_only
+        url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: samlex-america.samlex-america-evo-2212
+    content_digest: sha256:cb90798fc6f2ad3ee689cbac37781d5aa73de9457048573488cd5106286f0e78
+    content_snapshot:
+      capabilities:
+        - id: function.inverter_charger
+          port_ids:
+            - source.battery
+            - source.grid
+            - source.load
+          type: inversion
+        - id: function.inverter_charger.charging
+          port_ids:
+            - source.grid
+            - source.battery
+          type: charging
+        - id: function.inverter_charger.transfer
+          port_ids:
+            - source.grid
+            - source.load
+          type: ac_transfer
+      category: inverter_charger
+      connection_points:
+        - id: battery.negative
+        - id: battery.positive
+        - id: generator.ground
+        - id: generator.line
+        - id: generator.neutral
+        - id: grid.ground
+        - id: grid.line
+        - id: grid.neutral
+        - id: load.ground
+        - id: load.line
+        - id: load.neutral
+      engineering_profile:
+        ac_modes:
+          - evidence_ids:
+              - draft.p15.ac_phase.3
+              - draft.p15.output_voltage_nominal.1
+            id: source.inverting
+            kind: inversion
+            line_neutral_v:
+              evidence_ids:
+                - draft.p15.output_voltage_nominal.1
+              unit: V
+              value: 120
+            relationship: single_phase
+        component_id: samlex-america.samlex-america-evo-2212
+        evidence:
+          - conditions: []
+            id: draft.p15.ac_phase.3
+            locator: PDF p127 exact EVO-2212 column / Single Phase
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction: ac_phase single_phase text"
+          - conditions:
+              - "ambient_temperature_c: 25 degC"
+              - Setpoint, BMS acceptance and shared AC demand may lower charging
+                current
+              - Configurable charging-current setting range. Delivered current
+                depends on AC budget, battery acceptance, stage, programmed
+                setting and thermal conditions.
+            id: draft.p15.charge_current.31
+            locator: PDF page 128, charging-mode table, programmable bulk charge-current row
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: 'Authored source value reconstruction: current_setting_range
+              {"min":0,"max":100} A'
+          - conditions: []
+            id: draft.p15.input_voltage_range.0
+            locator: PDF p127 exact EVO-2212 column / Input battery voltage range
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: 'Authored source value reconstruction: input_voltage_range
+              {"min":9.1,"max":17} V'
+          - conditions:
+              - Selectable acceptance range ±5%; actual programmed window must
+                be proven
+              - This is the available acceptance-programming span with published
+                tolerance, not proof of an actual installed acceptance window or
+                a universal continuous AC operating range.
+            id: draft.p15.input_voltage_range.23
+            locator: PDF page 128, charging-mode AC input programming table
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: 'Authored source value reconstruction:
+              ac_input_acceptance_programming_range {"min":60,"max":140} V'
+          - conditions:
+              - "manufacturer_rating_pf: 0.95 ratio"
+              - "rating_ambient: 25 degC"
+            id: draft.p15.output_apparent_power.4
+            locator: PDF p127 exact EVO-2212 column / Continuous Output Power and p129 notes
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction: output_apparent_power 2200 VA"
+          - conditions: []
+            id: draft.p15.output_voltage_nominal.1
+            locator: PDF p127 exact EVO-2212 column / Nominal AC output
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction: output_voltage_nominal 120 V"
+          - conditions: []
+            id: draft.p15.output_voltage_range.32
+            locator: PDF p128 exact EVO-2212 column / Programmable bulk charging voltage
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: 'Authored source value reconstruction: output_voltage_range
+              {"min":12,"max":16.5} V'
+          - conditions: []
+            id: draft.p15.transfer_capacity.26
+            locator: PDF p127 exact EVO-2212 column / Transfer relay
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction: transfer_capacity 40 A"
+          - conditions: []
+            id: sandbox.revision3.p15.ac_input_frequency
+            locator: PDF p127 AC Input Frequency, exact model
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: 'Authored source value reconstruction: input_frequency_range
+              {"min":40,"max":70} Hz'
+          - conditions:
+              - No assumption about fixed neutral bonds. Retain
+                neutral-to-chassis mode and transfer conditions from the exact
+                wiring section.
+            id: wave3.closure.p08.ac_grid_generator_output_groups
+            locator: PDF page 50, §3.6 Fig. 3.9, legend items 4–12
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction:
+              ac_grid_generator_output_groups Separate Grid input, Generator
+              input, and Load Output groups, each with line, ground and neutral.
+              Figure legend numbers are callouts, not stamped terminal numbers.
+              text"
+          - conditions: []
+            id: wave3.closure.p08.battery_terminal_pair
+            locator: PDF page 46, §3.5.2, battery polarity
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: source_stated
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:41.573Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+            source_url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+            statement: "Authored source value reconstruction: battery_terminal_pair Battery
+              input has separate positive and negative terminals; that section
+              assigns battery polarity explicitly. text"
+          - conditions: []
+            id: wave3.p15.supported_function.75
+            locator: Exact source product heading/model table establishes multifunction
+              function; role is a proposed engineering interpretation
+            manufacturer_revision: null
+            model: EVO-2212
+            origin: engineering_interpretation
+            publisher: Samlex America
+            retrieved_at: 2026-10-14T19:33:39.392Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+            source_url: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+            statement: Engineering-role interpretation supported by the cited publication.
+        functional_model:
+          functions:
+            - id: function.inverter_charger
+              interfaces:
+                - direction: bidirectional
+                  domain: dc
+                  physical_terminal_group_id: battery
+                  physical_terminal_status: source_grouped
+                  port_id: source.battery
+                  role: battery
+                  source_fact_ids:
+                    - wave3.closure.p08.battery_terminal_pair
+                - direction: input
+                  domain: ac
+                  physical_terminal_group_id: grid
+                  physical_terminal_status: source_grouped
+                  port_id: source.grid
+                  role: ac_input
+                  source_fact_ids:
+                    - wave3.closure.p08.ac_grid_generator_output_groups
+                - direction: output
+                  domain: ac
+                  physical_terminal_group_id: load
+                  physical_terminal_status: source_grouped
+                  port_id: source.load
+                  role: ac_output
+                  source_fact_ids:
+                    - wave3.closure.p08.ac_grid_generator_output_groups
+              kind: inverter_charger
+              source_fact_ids:
+                - wave3.p15.supported_function.75
+          version: functional-engineering.v2
+        manufacturer_revision: null
+        model: EVO-2212
+        property_bindings:
+          - fact_id: draft.p15.ac_phase.3
+            property_id: electrical.ac_phase
+          - fact_id: draft.p15.charge_current.31
+            property_id: charger.configurable_current_range_a
+          - fact_id: draft.p15.input_voltage_range.0
+            property_id: electrical.input_voltage_range_v
+          - fact_id: draft.p15.input_voltage_range.23
+            property_id: charger.configurable_ac_acceptance_range_v
+          - fact_id: draft.p15.output_apparent_power.4
+            property_id: electrical.qualified_apparent_power_va
+          - fact_id: draft.p15.output_voltage_nominal.1
+            property_id: electrical.nominal_output_voltage_v
+          - fact_id: draft.p15.output_voltage_range.32
+            property_id: electrical.output_voltage_range_v
+          - fact_id: draft.p15.transfer_capacity.26
+            property_id: electrical.transfer_current_a
+          - fact_id: sandbox.revision3.p15.ac_input_frequency
+            property_id: ac.input_frequency_range_hz
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: operating
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: ac
+              id: draft.p15.ac_phase.3
+              locator: PDF p127 exact EVO-2212 column / Single Phase
+              mode: inverting
+              normalization: identity
+              normalized:
+                unit: text
+                value: single_phase
+              original:
+                presentation: authored_summary
+                unit: text
+                value: single_phase
+              quantity: ac_phase
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: operating
+              conditions:
+                - key: ambient_temperature_c
+                  unit: degC
+                  value: 25
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p15.charge_current.31
+              locator: PDF page 128, charging-mode table, programmable bulk charge-current row
+              mode: charging
+              normalization: identity
+              normalized:
+                unit: A
+                value:
+                  max: 100
+                  min: 0
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: '{"min":0,"max":100}'
+              quantity: current_setting_range
+              source_id: p15-manual
+              unresolved_conditions:
+                - Setpoint, BMS acceptance and shared AC demand may lower
+                  charging current
+                - Configurable charging-current setting range. Delivered current
+                  depends on AC budget, battery acceptance, stage, programmed
+                  setting and thermal conditions.
+            - basis: operating
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: input
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p15.input_voltage_range.0
+              locator: PDF p127 exact EVO-2212 column / Input battery voltage range
+              mode: inverting
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 17
+                  min: 9.1
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: '{"min":9.1,"max":17}'
+              quantity: input_voltage_range
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: input
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: draft.p15.input_voltage_range.23
+              locator: PDF page 128, charging-mode AC input programming table
+              mode: ac_input
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 140
+                  min: 60
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: '{"min":60,"max":140}'
+              quantity: ac_input_acceptance_programming_range
+              source_id: p15-manual
+              unresolved_conditions:
+                - Selectable acceptance range ±5%; actual programmed window must
+                  be proven
+                - This is the available acceptance-programming span with
+                  published tolerance, not proof of an actual installed
+                  acceptance window or a universal continuous AC operating
+                  range.
+            - basis: continuous
+              conditions:
+                - key: manufacturer_rating_pf
+                  unit: ratio
+                  value: 0.95
+                - key: rating_ambient
+                  unit: degC
+                  value: 25
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: draft.p15.output_apparent_power.4
+              locator: PDF p127 exact EVO-2212 column / Continuous Output Power and p129 notes
+              mode: inverter_output
+              normalization: identity
+              normalized:
+                unit: VA
+                value: 2200
+              original:
+                presentation: source_literal
+                unit: VA
+                value: "2200"
+              quantity: output_apparent_power
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: draft.p15.output_voltage_nominal.1
+              locator: PDF p127 exact EVO-2212 column / Nominal AC output
+              mode: inverting
+              normalization: identity
+              normalized:
+                unit: V
+                value: 120
+              original:
+                presentation: source_literal
+                unit: V
+                value: "120"
+              quantity: output_voltage_nominal
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p15.output_voltage_range.32
+              locator: PDF p128 exact EVO-2212 column / Programmable bulk charging voltage
+              mode: charging
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 16.5
+                  min: 12
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: '{"min":12,"max":16.5}'
+              quantity: output_voltage_range
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: absolute
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: output
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: draft.p15.transfer_capacity.26
+              locator: PDF p127 exact EVO-2212 column / Transfer relay
+              mode: bypass
+              normalization: identity
+              normalized:
+                unit: A
+                value: 40
+              original:
+                presentation: source_literal
+                unit: A
+                value: "40"
+              quantity: transfer_capacity
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: input
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: sandbox.revision3.p15.ac_input_frequency
+              locator: PDF p127 AC Input Frequency, exact model
+              mode: ac_input
+              normalization: identity
+              normalized:
+                unit: Hz
+                value:
+                  max: 70
+                  min: 40
+              original:
+                presentation: source_value_reconstruction
+                unit: Hz
+                value: '{"min":40,"max":70}'
+              quantity: input_frequency_range
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p08.ac_grid_generator_output_groups
+              locator: PDF page 50, §3.6 Fig. 3.9, legend items 4–12
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Separate Grid input, Generator input, and Load Output groups, each with
+                  line, ground and neutral. Figure legend numbers are callouts,
+                  not stamped terminal numbers.
+              original:
+                presentation: authored_summary
+                unit: text
+                value: Separate Grid input, Generator input, and Load Output groups, each with
+                  line, ground and neutral. Figure legend numbers are callouts,
+                  not stamped terminal numbers.
+              quantity: ac_grid_generator_output_groups
+              source_id: p15-manual
+              unresolved_conditions:
+                - No assumption about fixed neutral bonds. Retain
+                  neutral-to-chassis mode and transfer conditions from the exact
+                  wiring section.
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p08.battery_terminal_pair
+              locator: PDF page 46, §3.5.2, battery polarity
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Battery input has separate positive and negative terminals; that section
+                  assigns battery polarity explicitly.
+              original:
+                presentation: authored_summary
+                unit: text
+                value: Battery input has separate positive and negative terminals; that section
+                  assigns battery polarity explicitly.
+              quantity: battery_terminal_pair
+              source_id: p15-manual
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p15.supported_function.75
+              locator: Exact source product heading/model table establishes multifunction
+                function; role is a proposed engineering interpretation
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: multifunction
+              original:
+                presentation: authored_summary
+                unit: text
+                value: multifunction
+              quantity: supported_function
+              source_id: p15
+              unresolved_conditions: []
+          holds:
+            - Exact installed hardware revision not established;
+              capture/document revision is distinct
+            - All authored source meanings require independent human review; no
+              source decision or product authority
+            - Published W/VA labels require human reconciliation; no unity power
+              factor or split-phase assumption
+            - Actual firmware/revision, BMS interfaces, neutral-ground setting,
+              AC source limits, protection, shared-current dynamics and cooling
+              remain holds
+            - "UNREVIEWED — NOT ADMITTED: independent human source/product
+              decisions remain pending"
+            - Installed wiring, protection, cooling, access and actual physical
+              instances are not evaluated by component-fact review
+            - Published model/code is established for review; a separately
+              attested MPN/SKU is not asserted. Earlier model-as-MPN proposal is
+              superseded in this queue, not erased from history.
+            - Exact manual rating PF0.95 and charger input PF>0.95 are distinct.
+              No unity-PF substitution or inferred continuous W rating.
+          intended_use: Mode-specific12V DC inversion to120V single-phase AC and AC-input
+            charging with explicit shared-current, transfer/neutral and
+            installed cooling constraints
+          ports:
+            - direction: bidirectional
+              domain: dc
+              id: battery
+              label: Published battery terminal pair
+              source_fact_ids:
+                - wave3.closure.p08.battery_terminal_pair
+            - direction: input
+              domain: ac
+              id: grid
+              label: Grid AC terminal group in the selected Grid-only configuration
+              source_fact_ids:
+                - wave3.closure.p08.ac_grid_generator_output_groups
+            - direction: output
+              domain: ac
+              id: load
+              label: AC Load output terminal group
+              source_fact_ids:
+                - wave3.closure.p08.ac_grid_generator_output_groups
+          product:
+            hardware_revision: null
+            id: samlex-america.samlex-america-evo-2212
+            manufacturer: Samlex America
+            manufacturer_part_number: null
+            model: EVO-2212
+            role_proposal:
+              category: inverter_charger
+              product_role: inverter_charger
+              source_fact_ids:
+                - wave3.p15.supported_function.75
+          sources:
+            - content_digest: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+              document_revision: null
+              id: p15
+              identity_locator: EVO-2212 product title/specs; exclude EVO-2224/EVO-2212E siblings
+              model: EVO-2212
+              publisher: Samlex America
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:33:39.392Z
+              rights: metadata_and_limited_facts_only
+              url: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+            - content_digest: sha256:71e314a57ad30e32cecb8a0926b9c5893837587ec1f1cb7ce1ef3dee2d87f02b
+              document_revision: 12025-EVO-2212-3012-2224-4024-1121
+              id: p15-spec
+              identity_locator: PDF p2 exact EVO-2212 first column and notes
+              model: EVO-2212
+              publisher: Samlex America
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:33:39.742Z
+              rights: metadata_and_limited_facts_only
+              url: https://samlexamerica.com/wp-content/uploads/2021/11/Samlex-EVO-Features-Spec-Sheet-1121.pdf
+            - content_digest: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+              document_revision: 11025-EVO-2212-3012-2224-4024-0326; firmware Rev0.82
+              id: p15-manual
+              identity_locator: PDF cover model; p127/128 exact EVO-2212 column
+              model: EVO-2212
+              publisher: Samlex America
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:33:41.573Z
+              rights: metadata_and_limited_facts_only
+              url: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+          version: source-grounded-draft.v2
+      id: samlex-america.samlex-america-evo-2212
+      manufacturer: Samlex America
+      model: EVO-2212
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: samlex.battery
+            port_id: source.battery
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+            terminal_ids:
+              - battery.positive
+              - battery.negative
+          - domain: ac
+            id: samlex.grid
+            port_id: source.grid
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+            terminal_ids:
+              - grid.line
+              - grid.neutral
+              - grid.ground
+          - domain: ac
+            id: samlex.generator
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+            terminal_ids:
+              - generator.line
+              - generator.neutral
+              - generator.ground
+          - domain: ac
+            id: samlex.load
+            port_id: source.load
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+            terminal_ids:
+              - load.line
+              - load.neutral
+              - load.ground
+        terminals:
+          - conductor: positive
+            label: BAT+
+            point_id: battery.positive
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: negative
+            label: BAT-
+            point_id: battery.negative
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_line
+            label: L
+            point_id: grid.line
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_neutral
+            label: N
+            point_id: grid.neutral
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: equipment_ground
+            label: G
+            point_id: grid.ground
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_line
+            label: L
+            point_id: generator.line
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_neutral
+            label: N
+            point_id: generator.neutral
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: equipment_ground
+            label: G
+            point_id: generator.ground
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_line
+            label: L
+            point_id: load.line
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: ac_neutral
+            label: N
+            point_id: load.neutral
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+          - conductor: equipment_ground
+            label: G
+            point_id: load.ground
+            source_fact_ids:
+              - wave3.closure.p08.battery_terminal_pair
+              - wave3.closure.p08.ac_grid_generator_output_groups
+        version: physical-connection-model.v1
+      ports:
+        - direction: bidirectional
+          domain: dc
+          id: source.battery
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+          voltage_v:
+            max: 16.5
+            min: 12
+        - direction: input
+          domain: ac
+          id: source.grid
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+        - direction: output
+          domain: ac
+          id: source.load
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+      power_paths:
+        - capability_id: function.inverter_charger.charging
+          from_port: source.grid
+          id: function.inverter_charger.charge
+          to_port: source.battery
+        - capability_id: function.inverter_charger
+          from_port: source.battery
+          id: function.inverter_charger.invert
+          to_port: source.load
+        - capability_id: function.inverter_charger.transfer
+          from_port: source.grid
+          id: function.inverter_charger.transfer
+          to_port: source.load
+      product_family: null
+      product_role: inverter_charger
+      source_refs:
+        - candidate_id: production-candidate.authored.8829e62e8932494182977c4d
+          content_hash: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+          fact_ids:
+            - wave3.closure.p08.ac_grid_generator_output_groups
+            - wave3.closure.p08.battery_terminal_pair
+            - wave3.p15.supported_function.75
+          id: p15
+          publisher: Samlex America
+          retrieved_at: 2026-10-14T19:33:39.392Z
+          review_id: approval.authored.8a4b4ce8ef29b4c893af6349
+          type: other
+          uri: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+        - candidate_id: production-candidate.authored.8829e62e8932494182977c4d
+          content_hash: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+          fact_ids:
+            - draft.p15.ac_phase.3
+            - draft.p15.charge_current.31
+            - draft.p15.input_voltage_range.0
+            - draft.p15.input_voltage_range.23
+            - draft.p15.output_apparent_power.4
+            - draft.p15.output_voltage_nominal.1
+            - draft.p15.output_voltage_range.32
+            - draft.p15.transfer_capacity.26
+            - sandbox.revision3.p15.ac_input_frequency
+            - wave3.closure.p08.ac_grid_generator_output_groups
+            - wave3.closure.p08.ac_grid_generator_output_groups.projection.physical_connection_model
+            - wave3.closure.p08.battery_terminal_pair
+            - wave3.closure.p08.battery_terminal_pair.projection.physical_connection_model
+            - wave3.p15.supported_function.75
+          id: p15-manual
+          publisher: Samlex America
+          retrieved_at: 2026-10-14T19:33:41.573Z
+          review_id: approval.authored.8a4b4ce8ef29b4c893af6349
+          type: other
+          uri: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+    id: engineering-verification.fc30a8a9c1713f5c95ab81cf3e8795c406d2f72ab4f2b1312da5296238c45d49
+    lineage_digest: sha256:4d915681b4a39c7442b6de3a8bc8ff68b9fe11750a411a1869f7f3feae3ce241
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:a4b069e0d21606da62b593d247cd9d567c20e5bfacd013720248f4a3d0f4dd41
+      job_id: 56548b1c-7474-40c8-aed9-1605d190b3c6
+      promotion_digest: sha256:726e20c548986796001c7ec6a85b03d66983acdee88a904cadc77e05c255d8d2
+      write_digest: sha256:2c9ebf756e4a115a6c851070d0b623489b36022a2697ecaa1caca02edf9cec41
+    recorded_at: 2026-11-18T22:13:08.090Z
+    revision: 1
+id: samlex-america.samlex-america-evo-2212
+manufacturer: Samlex America
+model: EVO-2212
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: samlex.battery
+      port_id: source.battery
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+      terminal_ids:
+        - battery.positive
+        - battery.negative
+    - domain: ac
+      id: samlex.grid
+      port_id: source.grid
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+      terminal_ids:
+        - grid.line
+        - grid.neutral
+        - grid.ground
+    - domain: ac
+      id: samlex.generator
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+      terminal_ids:
+        - generator.line
+        - generator.neutral
+        - generator.ground
+    - domain: ac
+      id: samlex.load
+      port_id: source.load
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+      terminal_ids:
+        - load.line
+        - load.neutral
+        - load.ground
+  terminals:
+    - conductor: positive
+      label: BAT+
+      point_id: battery.positive
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: negative
+      label: BAT-
+      point_id: battery.negative
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_line
+      label: L
+      point_id: grid.line
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_neutral
+      label: N
+      point_id: grid.neutral
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: equipment_ground
+      label: G
+      point_id: grid.ground
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_line
+      label: L
+      point_id: generator.line
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_neutral
+      label: N
+      point_id: generator.neutral
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: equipment_ground
+      label: G
+      point_id: generator.ground
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_line
+      label: L
+      point_id: load.line
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: ac_neutral
+      label: N
+      point_id: load.neutral
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+    - conductor: equipment_ground
+      label: G
+      point_id: load.ground
+      source_fact_ids:
+        - wave3.closure.p08.battery_terminal_pair
+        - wave3.closure.p08.ac_grid_generator_output_groups
+  version: physical-connection-model.v1
+ports:
+  - direction: bidirectional
+    domain: dc
+    id: source.battery
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+    voltage_v:
+      max: 16.5
+      min: 12
+  - direction: input
+    domain: ac
+    id: source.grid
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+  - direction: output
+    domain: ac
+    id: source.load
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+power_paths:
+  - capability_id: function.inverter_charger.charging
+    from_port: source.grid
+    id: function.inverter_charger.charge
+    to_port: source.battery
+  - capability_id: function.inverter_charger
+    from_port: source.battery
+    id: function.inverter_charger.invert
+    to_port: source.load
+  - capability_id: function.inverter_charger.transfer
+    from_port: source.grid
+    id: function.inverter_charger.transfer
+    to_port: source.load
+product_family: null
+product_role: inverter_charger
+source_refs:
+  - candidate_id: production-candidate.authored.8829e62e8932494182977c4d
+    content_hash: sha256:6f01e227c7dc33333160a49dcac79fc9b6eaab28a845c59765f95ba35dd36b42
+    fact_ids:
+      - wave3.closure.p08.ac_grid_generator_output_groups
+      - wave3.closure.p08.battery_terminal_pair
+      - wave3.p15.supported_function.75
+    id: p15
+    publisher: Samlex America
+    retrieved_at: 2026-10-14T19:33:39.392Z
+    review_id: approval.authored.8a4b4ce8ef29b4c893af6349
+    type: other
+    uri: https://samlexamerica.com/products/2200-watt-pure-sine-inverter-charger-evo-2212/
+  - candidate_id: production-candidate.authored.8829e62e8932494182977c4d
+    content_hash: sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d
+    fact_ids:
+      - draft.p15.ac_phase.3
+      - draft.p15.charge_current.31
+      - draft.p15.input_voltage_range.0
+      - draft.p15.input_voltage_range.23
+      - draft.p15.output_apparent_power.4
+      - draft.p15.output_voltage_nominal.1
+      - draft.p15.output_voltage_range.32
+      - draft.p15.transfer_capacity.26
+      - sandbox.revision3.p15.ac_input_frequency
+      - wave3.closure.p08.ac_grid_generator_output_groups
+      - wave3.closure.p08.ac_grid_generator_output_groups.projection.physical_connection_model
+      - wave3.closure.p08.battery_terminal_pair
+      - wave3.closure.p08.battery_terminal_pair.projection.physical_connection_model
+      - wave3.p15.supported_function.75
+    id: p15-manual
+    publisher: Samlex America
+    retrieved_at: 2026-10-14T19:33:41.573Z
+    review_id: approval.authored.8a4b4ce8ef29b4c893af6349
+    type: other
+    uri: https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf
+verification_status: verified

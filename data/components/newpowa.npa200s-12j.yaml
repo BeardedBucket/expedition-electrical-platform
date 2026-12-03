@@ -1,0 +1,1233 @@
+capabilities:
+  - id: function.pv_source
+    port_ids:
+      - source.pv-output
+    type: solar_energy_conversion
+category: solar_module
+connection_points:
+  - id: pv.lead-a
+  - id: pv.lead-b
+engineering_profile:
+  component_id: newpowa.npa200s-12j
+  evidence:
+    - conditions:
+        - "module_temperature_c: 25 degC"
+        - "irradiance_w_m2: 1000 W/m2"
+        - 'spectrum: "AM1.5g" text'
+      id: draft.p25.pv_imp.2
+      locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Current MPP Imp
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: pv_imp 9.68 A"
+    - conditions:
+        - "module_temperature_c: 25 degC"
+        - "irradiance_w_m2: 1000 W/m2"
+        - 'spectrum: "AM1.5g" text'
+      id: draft.p25.pv_isc.4
+      locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Short Circuit Current
+        Isc
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: pv_isc 10.31 A"
+    - conditions:
+        - "module_temperature_c: 25 degC"
+        - "irradiance_w_m2: 1000 W/m2"
+        - 'spectrum: "AM1.5g" text'
+      id: draft.p25.pv_pmax.0
+      locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Power Output
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: pv_pmax 200 W"
+    - conditions:
+        - "module_temperature_c: 25 degC"
+        - "irradiance_w_m2: 1000 W/m2"
+        - 'spectrum: "AM1.5g" text'
+      id: draft.p25.pv_vmp.1
+      locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage MPP Vmp
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: pv_vmp 20.74 V"
+    - conditions:
+        - "module_temperature_c: 25 degC"
+        - "irradiance_w_m2: 1000 W/m2"
+        - 'spectrum: "AM1.5g" text'
+      id: draft.p25.pv_voc.3
+      locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage Open Circuit
+        Voc
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: pv_voc 24.34 V"
+    - conditions: []
+      id: draft.p25.reference_irradiance.6
+      locator: PDF p2 STC footnote
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: reference_irradiance 1000 W/m2"
+    - conditions: []
+      id: draft.p25.reference_module_temperature.5
+      locator: PDF p2 STC footnote
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: reference_module_temperature
+        25 degC"
+    - conditions: []
+      id: draft.p25.reference_spectrum.7
+      locator: PDF p2 STC footnote
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: reference_spectrum AM1.5g text"
+    - conditions: []
+      id: wave3.closure.p01.junction_box_lead_pair
+      locator: PDF page 2, rear view (lower-right) and adjacent cable callout
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: source_stated
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:35.115Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+      source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+      statement: "Authored source value reconstruction: junction_box_lead_pair A
+        single junction box is shown with two exiting leads. Their polarity and
+        connector family are not labeled in the dimensioned rear view. text"
+    - conditions: []
+      id: wave3.p25.supported_function.30
+      locator: Exact source product heading/model table establishes solar function;
+        role is a proposed engineering interpretation
+      manufacturer_revision: null
+      model: NPA200S-12J
+      origin: engineering_interpretation
+      publisher: Newpowa
+      retrieved_at: 2026-10-14T19:32:31.773Z
+      rights: metadata_and_limited_facts_only
+      source_digest: d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+      source_url: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+      statement: Engineering-role interpretation supported by the cited publication.
+  functional_model:
+    functions:
+      - id: function.pv_source
+        interfaces:
+          - direction: output
+            domain: dc
+            physical_terminal_group_id: pv-output
+            physical_terminal_status: source_grouped
+            port_id: source.pv-output
+            role: output
+            source_fact_ids:
+              - wave3.closure.p01.junction_box_lead_pair
+        kind: pv_source
+        source_fact_ids:
+          - wave3.p25.supported_function.30
+    version: functional-engineering.v2
+  manufacturer_revision: null
+  model: NPA200S-12J
+  property_bindings:
+    - fact_id: draft.p25.pv_imp.2
+      property_id: engineering_profile.pv.imp_a
+    - fact_id: draft.p25.pv_isc.4
+      property_id: engineering_profile.pv.isc_a
+    - fact_id: draft.p25.pv_pmax.0
+      property_id: engineering_profile.pv.pmax_w
+    - fact_id: draft.p25.pv_vmp.1
+      property_id: engineering_profile.pv.vmp_v
+    - fact_id: draft.p25.pv_voc.3
+      property_id: engineering_profile.pv.voc_v
+    - fact_id: draft.p25.reference_irradiance.6
+      property_id: engineering_profile.pv.irradiance_w_m2
+    - fact_id: draft.p25.reference_module_temperature.5
+      property_id: engineering_profile.pv.reference_cell_c
+    - fact_id: draft.p25.reference_spectrum.7
+      property_id: engineering_profile.pv.spectrum
+  pv:
+    coefficients: {}
+    imp_a:
+      evidence_ids:
+        - draft.p25.pv_imp.2
+      unit: A
+      value: 9.68
+    irradiance_w_m2:
+      evidence_ids:
+        - draft.p25.reference_irradiance.6
+      unit: W/m2
+      value: 1000
+    isc_a:
+      evidence_ids:
+        - draft.p25.pv_isc.4
+      unit: A
+      value: 10.31
+    pmax_w:
+      evidence_ids:
+        - draft.p25.pv_pmax.0
+      unit: W
+      value: 200
+    reference_cell_c:
+      evidence_ids:
+        - draft.p25.reference_module_temperature.5
+      unit: degC
+      value: 25
+    spectrum:
+      evidence_ids:
+        - draft.p25.reference_spectrum.7
+      value: AM1.5g
+    vmp_v:
+      evidence_ids:
+        - draft.p25.pv_vmp.1
+      unit: V
+      value: 20.74
+    voc_v:
+      evidence_ids:
+        - draft.p25.pv_voc.3
+      unit: V
+      value: 24.34
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: nominal
+        conditions:
+          - key: module_temperature_c
+            unit: degC
+            value: 25
+          - key: irradiance_w_m2
+            unit: W/m2
+            value: 1000
+          - key: spectrum
+            unit: text
+            value: AM1.5g
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p25.pv_imp.2
+        locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Current MPP Imp
+        mode: pv_reference
+        normalization: identity
+        normalized:
+          unit: A
+          value: 9.68
+        original:
+          presentation: source_literal
+          unit: A
+          value: "9.68"
+        quantity: pv_imp
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: module_temperature_c
+            unit: degC
+            value: 25
+          - key: irradiance_w_m2
+            unit: W/m2
+            value: 1000
+          - key: spectrum
+            unit: text
+            value: AM1.5g
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p25.pv_isc.4
+        locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Short Circuit Current
+          Isc
+        mode: pv_reference
+        normalization: identity
+        normalized:
+          unit: A
+          value: 10.31
+        original:
+          presentation: source_literal
+          unit: A
+          value: "10.31"
+        quantity: pv_isc
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: module_temperature_c
+            unit: degC
+            value: 25
+          - key: irradiance_w_m2
+            unit: W/m2
+            value: 1000
+          - key: spectrum
+            unit: text
+            value: AM1.5g
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p25.pv_pmax.0
+        locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Power Output
+        mode: pv_reference
+        normalization: identity
+        normalized:
+          unit: W
+          value: 200
+        original:
+          presentation: source_literal
+          unit: W
+          value: "200"
+        quantity: pv_pmax
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: module_temperature_c
+            unit: degC
+            value: 25
+          - key: irradiance_w_m2
+            unit: W/m2
+            value: 1000
+          - key: spectrum
+            unit: text
+            value: AM1.5g
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p25.pv_vmp.1
+        locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage MPP Vmp
+        mode: pv_reference
+        normalization: identity
+        normalized:
+          unit: V
+          value: 20.74
+        original:
+          presentation: source_literal
+          unit: V
+          value: "20.74"
+        quantity: pv_vmp
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: module_temperature_c
+            unit: degC
+            value: 25
+          - key: irradiance_w_m2
+            unit: W/m2
+            value: 1000
+          - key: spectrum
+            unit: text
+            value: AM1.5g
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: draft.p25.pv_voc.3
+        locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage Open Circuit
+          Voc
+        mode: pv_reference
+        normalization: identity
+        normalized:
+          unit: V
+          value: 24.34
+        original:
+          presentation: source_literal
+          unit: V
+          value: "24.34"
+        quantity: pv_voc
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: draft.p25.reference_irradiance.6
+        locator: PDF p2 STC footnote
+        mode: all
+        normalization: identity
+        normalized:
+          unit: W/m2
+          value: 1000
+        original:
+          presentation: source_literal
+          unit: W/m2
+          value: "1000"
+        quantity: reference_irradiance
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: draft.p25.reference_module_temperature.5
+        locator: PDF p2 STC footnote
+        mode: all
+        normalization: identity
+        normalized:
+          unit: degC
+          value: 25
+        original:
+          presentation: source_literal
+          unit: degC
+          value: "25"
+        quantity: reference_module_temperature
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: draft.p25.reference_spectrum.7
+        locator: PDF p2 STC footnote
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: AM1.5g
+        original:
+          presentation: authored_summary
+          unit: text
+          value: AM1.5g
+        quantity: reference_spectrum
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p01.junction_box_lead_pair
+        locator: PDF page 2, rear view (lower-right) and adjacent cable callout
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: A single junction box is shown with two exiting leads. Their polarity and
+            connector family are not labeled in the dimensioned rear view.
+        original:
+          presentation: authored_summary
+          unit: text
+          value: A single junction box is shown with two exiting leads. Their polarity and
+            connector family are not labeled in the dimensioned rear view.
+        quantity: junction_box_lead_pair
+        source_id: p25-datasheet
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p25.supported_function.30
+        locator: Exact source product heading/model table establishes solar function;
+          role is a proposed engineering interpretation
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: solar
+        original:
+          presentation: authored_summary
+          unit: text
+          value: solar
+        quantity: supported_function
+        source_id: p25
+        unresolved_conditions: []
+    holds:
+      - Exact installed hardware revision not established; capture/document
+        revision is distinct
+      - All authored source meanings require independent human review; no source
+        decision or product authority
+      - Explicit beta-Vmp or coefficient validity domain not established in
+        examined sources; hot Vmp remains unknown
+      - Fuse, connector series/ratings, exact ports, installed series/parallel
+        routing, protection and mixed-string behavior remain unproven
+      - "UNREVIEWED — NOT ADMITTED: independent human source/product decisions
+        remain pending"
+      - Installed wiring, protection, cooling, access and actual physical
+        instances are not evaluated by component-fact review
+    intended_use: PV module STC/reference, physical and source-limited operating
+      data for an explicit installed PV design; cold/hot design and connection
+      proof remain held
+    ports:
+      - direction: output
+        domain: dc
+        id: pv-output
+        label: Two unmarked junction-box output leads
+        source_fact_ids:
+          - wave3.closure.p01.junction_box_lead_pair
+    product:
+      hardware_revision: null
+      id: newpowa.npa200s-12j
+      manufacturer: Newpowa
+      manufacturer_part_number: NPA200S-12J
+      model: NPA200S-12J
+      role_proposal:
+        category: solar_module
+        product_role: other
+        source_fact_ids:
+          - wave3.p25.supported_function.30
+    sources:
+      - content_digest: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+        document_revision: null
+        id: p25
+        identity_locator: Product Code row and product SKU JSON
+        model: NPA200S-12J
+        publisher: Newpowa
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:32:31.773Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+      - content_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+        document_revision: null
+        id: p25-datasheet
+        identity_locator: PDF p1 model title; p2 Type NPA200S-12J (200041235A)
+        model: NPA200S-12J
+        publisher: Newpowa
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:32:35.115Z
+        rights: metadata_and_limited_facts_only
+        url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: newpowa.npa200s-12j
+    content_digest: sha256:aa3d0ff20d880bc57c16eebe498b1a2e0bfa9bea878843715a6149926f41348f
+    content_snapshot:
+      capabilities:
+        - id: function.pv_source
+          port_ids:
+            - source.pv-output
+          type: solar_energy_conversion
+      category: solar_module
+      connection_points:
+        - id: pv.lead-a
+        - id: pv.lead-b
+      engineering_profile:
+        component_id: newpowa.npa200s-12j
+        evidence:
+          - conditions:
+              - "module_temperature_c: 25 degC"
+              - "irradiance_w_m2: 1000 W/m2"
+              - 'spectrum: "AM1.5g" text'
+            id: draft.p25.pv_imp.2
+            locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Current MPP Imp
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: pv_imp 9.68 A"
+          - conditions:
+              - "module_temperature_c: 25 degC"
+              - "irradiance_w_m2: 1000 W/m2"
+              - 'spectrum: "AM1.5g" text'
+            id: draft.p25.pv_isc.4
+            locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Short Circuit Current
+              Isc
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: pv_isc 10.31 A"
+          - conditions:
+              - "module_temperature_c: 25 degC"
+              - "irradiance_w_m2: 1000 W/m2"
+              - 'spectrum: "AM1.5g" text'
+            id: draft.p25.pv_pmax.0
+            locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Power Output
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: pv_pmax 200 W"
+          - conditions:
+              - "module_temperature_c: 25 degC"
+              - "irradiance_w_m2: 1000 W/m2"
+              - 'spectrum: "AM1.5g" text'
+            id: draft.p25.pv_vmp.1
+            locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage MPP Vmp
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: pv_vmp 20.74 V"
+          - conditions:
+              - "module_temperature_c: 25 degC"
+              - "irradiance_w_m2: 1000 W/m2"
+              - 'spectrum: "AM1.5g" text'
+            id: draft.p25.pv_voc.3
+            locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage Open Circuit
+              Voc
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: pv_voc 24.34 V"
+          - conditions: []
+            id: draft.p25.reference_irradiance.6
+            locator: PDF p2 STC footnote
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: reference_irradiance 1000
+              W/m2"
+          - conditions: []
+            id: draft.p25.reference_module_temperature.5
+            locator: PDF p2 STC footnote
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: reference_module_temperature
+              25 degC"
+          - conditions: []
+            id: draft.p25.reference_spectrum.7
+            locator: PDF p2 STC footnote
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: reference_spectrum AM1.5g
+              text"
+          - conditions: []
+            id: wave3.closure.p01.junction_box_lead_pair
+            locator: PDF page 2, rear view (lower-right) and adjacent cable callout
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: source_stated
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:35.115Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+            source_url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+            statement: "Authored source value reconstruction: junction_box_lead_pair A
+              single junction box is shown with two exiting leads. Their
+              polarity and connector family are not labeled in the dimensioned
+              rear view. text"
+          - conditions: []
+            id: wave3.p25.supported_function.30
+            locator: Exact source product heading/model table establishes solar function;
+              role is a proposed engineering interpretation
+            manufacturer_revision: null
+            model: NPA200S-12J
+            origin: engineering_interpretation
+            publisher: Newpowa
+            retrieved_at: 2026-10-14T19:32:31.773Z
+            rights: metadata_and_limited_facts_only
+            source_digest: d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+            source_url: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+            statement: Engineering-role interpretation supported by the cited publication.
+        functional_model:
+          functions:
+            - id: function.pv_source
+              interfaces:
+                - direction: output
+                  domain: dc
+                  physical_terminal_group_id: pv-output
+                  physical_terminal_status: source_grouped
+                  port_id: source.pv-output
+                  role: output
+                  source_fact_ids:
+                    - wave3.closure.p01.junction_box_lead_pair
+              kind: pv_source
+              source_fact_ids:
+                - wave3.p25.supported_function.30
+          version: functional-engineering.v2
+        manufacturer_revision: null
+        model: NPA200S-12J
+        property_bindings:
+          - fact_id: draft.p25.pv_imp.2
+            property_id: engineering_profile.pv.imp_a
+          - fact_id: draft.p25.pv_isc.4
+            property_id: engineering_profile.pv.isc_a
+          - fact_id: draft.p25.pv_pmax.0
+            property_id: engineering_profile.pv.pmax_w
+          - fact_id: draft.p25.pv_vmp.1
+            property_id: engineering_profile.pv.vmp_v
+          - fact_id: draft.p25.pv_voc.3
+            property_id: engineering_profile.pv.voc_v
+          - fact_id: draft.p25.reference_irradiance.6
+            property_id: engineering_profile.pv.irradiance_w_m2
+          - fact_id: draft.p25.reference_module_temperature.5
+            property_id: engineering_profile.pv.reference_cell_c
+          - fact_id: draft.p25.reference_spectrum.7
+            property_id: engineering_profile.pv.spectrum
+        pv:
+          coefficients: {}
+          imp_a:
+            evidence_ids:
+              - draft.p25.pv_imp.2
+            unit: A
+            value: 9.68
+          irradiance_w_m2:
+            evidence_ids:
+              - draft.p25.reference_irradiance.6
+            unit: W/m2
+            value: 1000
+          isc_a:
+            evidence_ids:
+              - draft.p25.pv_isc.4
+            unit: A
+            value: 10.31
+          pmax_w:
+            evidence_ids:
+              - draft.p25.pv_pmax.0
+            unit: W
+            value: 200
+          reference_cell_c:
+            evidence_ids:
+              - draft.p25.reference_module_temperature.5
+            unit: degC
+            value: 25
+          spectrum:
+            evidence_ids:
+              - draft.p25.reference_spectrum.7
+            value: AM1.5g
+          vmp_v:
+            evidence_ids:
+              - draft.p25.pv_vmp.1
+            unit: V
+            value: 20.74
+          voc_v:
+            evidence_ids:
+              - draft.p25.pv_voc.3
+            unit: V
+            value: 24.34
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: nominal
+              conditions:
+                - key: module_temperature_c
+                  unit: degC
+                  value: 25
+                - key: irradiance_w_m2
+                  unit: W/m2
+                  value: 1000
+                - key: spectrum
+                  unit: text
+                  value: AM1.5g
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p25.pv_imp.2
+              locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Current MPP Imp
+              mode: pv_reference
+              normalization: identity
+              normalized:
+                unit: A
+                value: 9.68
+              original:
+                presentation: source_literal
+                unit: A
+                value: "9.68"
+              quantity: pv_imp
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: module_temperature_c
+                  unit: degC
+                  value: 25
+                - key: irradiance_w_m2
+                  unit: W/m2
+                  value: 1000
+                - key: spectrum
+                  unit: text
+                  value: AM1.5g
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p25.pv_isc.4
+              locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Short Circuit Current
+                Isc
+              mode: pv_reference
+              normalization: identity
+              normalized:
+                unit: A
+                value: 10.31
+              original:
+                presentation: source_literal
+                unit: A
+                value: "10.31"
+              quantity: pv_isc
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: module_temperature_c
+                  unit: degC
+                  value: 25
+                - key: irradiance_w_m2
+                  unit: W/m2
+                  value: 1000
+                - key: spectrum
+                  unit: text
+                  value: AM1.5g
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p25.pv_pmax.0
+              locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Power Output
+              mode: pv_reference
+              normalization: identity
+              normalized:
+                unit: W
+                value: 200
+              original:
+                presentation: source_literal
+                unit: W
+                value: "200"
+              quantity: pv_pmax
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: module_temperature_c
+                  unit: degC
+                  value: 25
+                - key: irradiance_w_m2
+                  unit: W/m2
+                  value: 1000
+                - key: spectrum
+                  unit: text
+                  value: AM1.5g
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p25.pv_vmp.1
+              locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage MPP Vmp
+              mode: pv_reference
+              normalization: identity
+              normalized:
+                unit: V
+                value: 20.74
+              original:
+                presentation: source_literal
+                unit: V
+                value: "20.74"
+              quantity: pv_vmp
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: module_temperature_c
+                  unit: degC
+                  value: 25
+                - key: irradiance_w_m2
+                  unit: W/m2
+                  value: 1000
+                - key: spectrum
+                  unit: text
+                  value: AM1.5g
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: draft.p25.pv_voc.3
+              locator: PDF p2 ELECTRICAL CHARACTERISTICS / NPA200S-12J / Voltage Open Circuit
+                Voc
+              mode: pv_reference
+              normalization: identity
+              normalized:
+                unit: V
+                value: 24.34
+              original:
+                presentation: source_literal
+                unit: V
+                value: "24.34"
+              quantity: pv_voc
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: draft.p25.reference_irradiance.6
+              locator: PDF p2 STC footnote
+              mode: all
+              normalization: identity
+              normalized:
+                unit: W/m2
+                value: 1000
+              original:
+                presentation: source_literal
+                unit: W/m2
+                value: "1000"
+              quantity: reference_irradiance
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: draft.p25.reference_module_temperature.5
+              locator: PDF p2 STC footnote
+              mode: all
+              normalization: identity
+              normalized:
+                unit: degC
+                value: 25
+              original:
+                presentation: source_literal
+                unit: degC
+                value: "25"
+              quantity: reference_module_temperature
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: draft.p25.reference_spectrum.7
+              locator: PDF p2 STC footnote
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: AM1.5g
+              original:
+                presentation: authored_summary
+                unit: text
+                value: AM1.5g
+              quantity: reference_spectrum
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p01.junction_box_lead_pair
+              locator: PDF page 2, rear view (lower-right) and adjacent cable callout
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: A single junction box is shown with two exiting leads. Their polarity and
+                  connector family are not labeled in the dimensioned rear view.
+              original:
+                presentation: authored_summary
+                unit: text
+                value: A single junction box is shown with two exiting leads. Their polarity and
+                  connector family are not labeled in the dimensioned rear view.
+              quantity: junction_box_lead_pair
+              source_id: p25-datasheet
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p25.supported_function.30
+              locator: Exact source product heading/model table establishes solar function;
+                role is a proposed engineering interpretation
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: solar
+              original:
+                presentation: authored_summary
+                unit: text
+                value: solar
+              quantity: supported_function
+              source_id: p25
+              unresolved_conditions: []
+          holds:
+            - Exact installed hardware revision not established;
+              capture/document revision is distinct
+            - All authored source meanings require independent human review; no
+              source decision or product authority
+            - Explicit beta-Vmp or coefficient validity domain not established
+              in examined sources; hot Vmp remains unknown
+            - Fuse, connector series/ratings, exact ports, installed
+              series/parallel routing, protection and mixed-string behavior
+              remain unproven
+            - "UNREVIEWED — NOT ADMITTED: independent human source/product
+              decisions remain pending"
+            - Installed wiring, protection, cooling, access and actual physical
+              instances are not evaluated by component-fact review
+          intended_use: PV module STC/reference, physical and source-limited operating
+            data for an explicit installed PV design; cold/hot design and
+            connection proof remain held
+          ports:
+            - direction: output
+              domain: dc
+              id: pv-output
+              label: Two unmarked junction-box output leads
+              source_fact_ids:
+                - wave3.closure.p01.junction_box_lead_pair
+          product:
+            hardware_revision: null
+            id: newpowa.npa200s-12j
+            manufacturer: Newpowa
+            manufacturer_part_number: NPA200S-12J
+            model: NPA200S-12J
+            role_proposal:
+              category: solar_module
+              product_role: other
+              source_fact_ids:
+                - wave3.p25.supported_function.30
+          sources:
+            - content_digest: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+              document_revision: null
+              id: p25
+              identity_locator: Product Code row and product SKU JSON
+              model: NPA200S-12J
+              publisher: Newpowa
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:32:31.773Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+            - content_digest: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+              document_revision: null
+              id: p25-datasheet
+              identity_locator: PDF p1 model title; p2 Type NPA200S-12J (200041235A)
+              model: NPA200S-12J
+              publisher: Newpowa
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:32:35.115Z
+              rights: metadata_and_limited_facts_only
+              url: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+          version: source-grounded-draft.v2
+      id: newpowa.npa200s-12j
+      manufacturer: Newpowa
+      model: NPA200S-12J
+      part_number: NPA200S-12J
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: pv.junction-box-output
+            port_id: source.pv-output
+            source_fact_ids:
+              - wave3.closure.p01.junction_box_lead_pair
+            terminal_ids:
+              - pv.lead-a
+              - pv.lead-b
+        terminals:
+          - conductor: unknown
+            label: null
+            point_id: pv.lead-a
+            source_fact_ids:
+              - wave3.closure.p01.junction_box_lead_pair
+          - conductor: unknown
+            label: null
+            point_id: pv.lead-b
+            source_fact_ids:
+              - wave3.closure.p01.junction_box_lead_pair
+        version: physical-connection-model.v1
+      ports:
+        - direction: output
+          domain: dc
+          id: source.pv-output
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+      product_family: null
+      product_role: other
+      source_refs:
+        - candidate_id: production-candidate.authored.4bc6d02d7afcf809db753757
+          content_hash: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+          fact_ids:
+            - wave3.closure.p01.junction_box_lead_pair
+            - wave3.p25.supported_function.30
+          id: p25
+          publisher: Newpowa
+          retrieved_at: 2026-10-14T19:32:31.773Z
+          review_id: approval.authored.1f96f9daf6b181cc7b573028
+          type: other
+          uri: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+        - candidate_id: production-candidate.authored.4bc6d02d7afcf809db753757
+          content_hash: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+          fact_ids:
+            - draft.p25.pv_imp.2
+            - draft.p25.pv_isc.4
+            - draft.p25.pv_pmax.0
+            - draft.p25.pv_vmp.1
+            - draft.p25.pv_voc.3
+            - draft.p25.reference_irradiance.6
+            - draft.p25.reference_module_temperature.5
+            - draft.p25.reference_spectrum.7
+            - wave3.closure.p01.junction_box_lead_pair
+            - wave3.closure.p01.junction_box_lead_pair.projection.physical_connection_model
+            - wave3.p25.supported_function.30
+          id: p25-datasheet
+          publisher: Newpowa
+          retrieved_at: 2026-10-14T19:32:35.115Z
+          review_id: approval.authored.1f96f9daf6b181cc7b573028
+          type: other
+          uri: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+    id: engineering-verification.c65387fd389ce0e96b938fbece6ebdc762174d2670c104ad980725796e25cda2
+    lineage_digest: sha256:70a826c4dee8c9371de75bd455660b37404ce8ee13615e887a35d7bd8adda0d4
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:4191985f1a4140be977c7fa99b273e1e591c4ce449bb40ce2726f8877e62e49c
+      job_id: 33923fbe-2044-4ec5-b805-c949f7f5c38f
+      promotion_digest: sha256:a1520afef6bbc8ddfd72f5dcd9a86be7738902d6faed2df1507c3d106cdbcda5
+      write_digest: sha256:0cba9ff93bef330331727b4478cbf8e09202343827e250d35ebfc2e2c6167119
+    recorded_at: 2026-11-18T22:11:44.471Z
+    revision: 1
+id: newpowa.npa200s-12j
+manufacturer: Newpowa
+model: NPA200S-12J
+part_number: NPA200S-12J
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: pv.junction-box-output
+      port_id: source.pv-output
+      source_fact_ids:
+        - wave3.closure.p01.junction_box_lead_pair
+      terminal_ids:
+        - pv.lead-a
+        - pv.lead-b
+  terminals:
+    - conductor: unknown
+      label: null
+      point_id: pv.lead-a
+      source_fact_ids:
+        - wave3.closure.p01.junction_box_lead_pair
+    - conductor: unknown
+      label: null
+      point_id: pv.lead-b
+      source_fact_ids:
+        - wave3.closure.p01.junction_box_lead_pair
+  version: physical-connection-model.v1
+ports:
+  - direction: output
+    domain: dc
+    id: source.pv-output
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+product_family: null
+product_role: other
+source_refs:
+  - candidate_id: production-candidate.authored.4bc6d02d7afcf809db753757
+    content_hash: sha256:d9839e0b3f3d6563f145a59aa197288405af4276fabfeb5ce0d397556514ccd8
+    fact_ids:
+      - wave3.closure.p01.junction_box_lead_pair
+      - wave3.p25.supported_function.30
+    id: p25
+    publisher: Newpowa
+    retrieved_at: 2026-10-14T19:32:31.773Z
+    review_id: approval.authored.1f96f9daf6b181cc7b573028
+    type: other
+    uri: https://www.newpowa.com/new-200w-12v-monocrystalline-solar-panel/
+  - candidate_id: production-candidate.authored.4bc6d02d7afcf809db753757
+    content_hash: sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7
+    fact_ids:
+      - draft.p25.pv_imp.2
+      - draft.p25.pv_isc.4
+      - draft.p25.pv_pmax.0
+      - draft.p25.pv_vmp.1
+      - draft.p25.pv_voc.3
+      - draft.p25.reference_irradiance.6
+      - draft.p25.reference_module_temperature.5
+      - draft.p25.reference_spectrum.7
+      - wave3.closure.p01.junction_box_lead_pair
+      - wave3.closure.p01.junction_box_lead_pair.projection.physical_connection_model
+      - wave3.p25.supported_function.30
+    id: p25-datasheet
+    publisher: Newpowa
+    retrieved_at: 2026-10-14T19:32:35.115Z
+    review_id: approval.authored.1f96f9daf6b181cc7b573028
+    type: other
+    uri: https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download
+verification_status: verified

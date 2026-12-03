@@ -1,4 +1,10 @@
+import operationalPlan from '../../../data/schemas/operational-plan.schema.json' with { type: 'json' };
+import standardsPlan from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
+import operationalReport from '../../../data/schemas/operational-adequacy.schema.json' with { type: 'json' };
+import { validateOperationalPlan } from './operational-plan.js';
+import operatingPointSchema from '../../../data/schemas/engineering-operating-point.schema.json' with { type: 'json' };
 import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import inputSchema from '../../../data/schemas/architecture-generation-input.schema.json' with { type: 'json' };
 import policySchema from '../../../data/schemas/architecture-generation-policy.schema.json' with { type: 'json' };
 import resultSchema from '../../../data/schemas/architecture-generation.schema.json' with { type: 'json' };
@@ -16,6 +22,11 @@ const AjvCtor = Ajv2020 as unknown as new (options: Record<string, unknown>) => 
   compile(schema: unknown): Validator;
 };
 const ajv = new AjvCtor({ allErrors: true, strict: false, strictNumbers: true });
+(addFormats as unknown as (instance: unknown) => void)(ajv);
+ajv.addSchema(operationalPlan);
+ajv.addSchema(standardsPlan);
+ajv.addSchema(operationalReport);
+ajv.addSchema(operatingPointSchema);
 ajv.addSchema(inputSchema);
 ajv.addSchema(policySchema);
 const validators = {
@@ -48,12 +59,56 @@ export const validateGenerationBoundary = (
   assertArchitectureSchema(input, 'input');
   assertArchitectureSchema(policy, 'policy');
   const requirements = input.requirements;
+  if (requirements.operational_plan) {
+    validateOperationalPlan(requirements.operational_plan);
+    const ids = requirements.operational_plan.loads.map((l) => l.load_id).sort();
+    if (
+      serializePassportValue(ids) !==
+      serializePassportValue(requirements.loads.map((l) => l.id).sort())
+    )
+      throw Error('Operational loads must match all architecture demands');
+  }
+  if (requirements.operating_point) {
+    const point = requirements.operating_point;
+    if (
+      serializePassportValue([...point.coincident_load_ids].sort()) !==
+        serializePassportValue(requirements.loads.map((l) => l.id).sort()) ||
+      requirements.loads.some(
+        (l) =>
+          (!requirements.operational_plan && l.required_power_w === undefined) ||
+          l.schedule !== undefined,
+      ) ||
+      (requirements.storage?.desired_autonomy_hours !== undefined && !requirements.operational_plan)
+    )
+      throw new TypeError(
+        'Operating point requires every explicit simultaneous load power and no temporal/autonomy claim',
+      );
+    assertUniqueIds(
+      point.external_supplies.map((s) => ({ id: s.domain_id })),
+      'external supply',
+    );
+    if (
+      point.external_supplies.some((s) => !input.assumptions.some((a) => a.id === s.assumption_id))
+    )
+      throw new TypeError('External operating supply requires explicit project assumption');
+  }
+  for (const load of requirements.loads)
+    if (
+      load.dc_supply &&
+      (load.domain.kind !== 'ac' ||
+        !input.assumptions.some((a) => a.id === load.dc_supply!.assumption_id))
+    )
+      throw new TypeError(
+        'Intermediate DC feed requires an AC boundary and explicit project assumption',
+      );
   assertUniqueIds(requirements.loads, 'load');
   assertUniqueIds(requirements.charging_sources, 'charging source');
   assertUniqueIds(input.assumptions, 'assumption');
   assertUniqueIds(requirements.unsupported_requirements ?? [], 'unsupported requirement');
+  assertUniqueIds(requirements.functional_requirements?.roles ?? [], 'supporting role');
   if (
-    requirements.loads.length > policy.bounds.max_loads ||
+    requirements.loads.length + (requirements.functional_requirements?.roles.length ?? 0) >
+      policy.bounds.max_loads ||
     requirements.charging_sources.length > policy.bounds.max_charging_sources
   )
     throw new TypeError(

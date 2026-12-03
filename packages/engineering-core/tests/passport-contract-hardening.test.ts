@@ -1,15 +1,18 @@
+import { evaluateInstalledSystem, replayEngineeringPassport } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import {
-  evaluateInstalledSystem,
   installedSystemRuleData,
   parseEngineeringPassport,
   passportDigest,
-  replayEngineeringPassport,
   serializeEngineeringPassport,
   serializePassportValue,
 } from '../src/engineering-passport.js';
 import { evaluateEngineeringRules } from '../src/evaluator.js';
-import { completeInstalledSystemFixture } from './fixtures/whole-system.js';
+import {
+  completeInstalledSystemFixture,
+  fittedWholeSystemFixture,
+} from './fixtures/whole-system.js';
+import { expectNominalProofWithProtectionHold } from './fixtures/nominal-protection-hold.js';
 import { passiveDeviceFixture } from './fixtures/single-device-system.js';
 
 // A recomputed envelope hash alone must not authorize stronger semantics.
@@ -372,7 +375,7 @@ describe('reviewed portable contract hardening', () => {
     expect(passport.decisions.find((entry) => entry.id === 'supply:vehicle-house')?.status).toBe(
       'satisfied',
     );
-    expect(passport.result.status).toBe('satisfied');
+    expectNominalProofWithProtectionHold(passport);
     expect(
       evaluateInstalledSystem(solarInput, catalog).decisions.find(
         (entry) => entry.id === 'supply:vehicle-house',
@@ -411,7 +414,7 @@ describe('reviewed portable contract hardening', () => {
   });
 
   it('draft rule execution remains a scoped proof with visible lifecycle and no promotion', () => {
-    const { input, catalog } = completeInstalledSystemFixture();
+    const { input, catalog } = fittedWholeSystemFixture();
     const passport = evaluateInstalledSystem(input, catalog);
     expect(installedSystemRuleData.status).toBe('draft');
     expect(passport.result).toMatchObject({

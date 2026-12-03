@@ -37,6 +37,39 @@ afterEach(async () => {
 });
 
 describe('production-safe source capture classification', () => {
+  it.each([
+    ['attachment; filename="manufacturer-sheet.pdf"', pdfBytes, 'authoritative'],
+    ['attachment; filename=manufacturer-sheet.PDF', pdfBytes, 'authoritative'],
+    ['attachment; filename="manufacturer-sheet.txt"', pdfBytes, 'non_authoritative'],
+    ['', pdfBytes, 'non_authoritative'],
+    [
+      'attachment; filename="manufacturer-sheet.pdf"',
+      new TextEncoder().encode('<html>challenge</html>'),
+      'non_authoritative',
+    ],
+  ])(
+    'requires a declared PDF attachment and signature for generic binary: %s',
+    async (disposition, bytes, expected) => {
+      const capture = await captureSourceForProduction(
+        adapter(async () =>
+          response(bytes, {
+            headers: {
+              'content-type': 'application/octet-stream',
+              'content-disposition': disposition,
+            },
+          }),
+        ),
+        {
+          capture_id: 'binary.pdf',
+          uri: 'https://example.invalid/download',
+          retention_status: 'not_retained',
+        },
+      );
+      expect(capture.disposition).toBe(expected);
+      expect(capture.artifact.media_type).toBe('application/octet-stream');
+      expect(Array.from(capture.source!.body.bytes)).toEqual(Array.from(bytes));
+    },
+  );
   it('propagates observed transport bytes for success, streaming failure, and early rejection', async () => {
     const successful = await captureSourceForProduction(
       adapter(async () => response('<!doctype html><html><body>captured bytes</body></html>')),

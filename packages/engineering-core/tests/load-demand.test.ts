@@ -1,11 +1,10 @@
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { evaluateBatteryBankConfiguration, type BatteryEngineeringInput } from '../src/index.js';
-import { loadComponentLibraryFile } from '../src/component-library-loader.js';
 import {
   deriveBatteryRequirementsFromLoadDemand,
+  evaluateBatteryBankConfiguration,
   evaluateLoadDemandScenario,
 } from '../src/index.js';
+import { syntheticAuthorizedBankUnit } from './fixtures/battery-bank.js';
 
 describe('load demand aggregation', () => {
   it('aggregates DC continuous power and current', () => {
@@ -142,25 +141,7 @@ describe('load demand aggregation', () => {
     expect(aliasResult.totalLoadEnergyWh).toBe(200);
   });
 
-  it('passes a real Epoch battery-bank feasibility scenario through the full backend chain', async () => {
-    const result = await loadComponentLibraryFile(
-      path.resolve('data/components/epoch-batteries.b24100a-c.yaml'),
-    );
-    expect(result.ok).toBe(true);
-
-    const component = result.value;
-    const battery: BatteryEngineeringInput = {
-      id: component.id,
-      nominalVoltageV: component.electrical?.nominal_voltage_v as number,
-      nominalCapacityAh: component.battery?.nominal_capacity_ah as number,
-      nominalEnergyWh: component.battery?.nominal_energy_wh as number,
-      continuousDischargeCurrentA: component.electrical?.continuous_discharge_current_a as number,
-      peakDischargeCurrentA: component.electrical?.peak_discharge_current_a as number,
-      peakDischargeDurationS: component.electrical?.peak_discharge_duration_s as number,
-      allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
-      allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
-    };
-
+  it('passes load-derived requirements to the bank kernel with explicit synthetic permissions', () => {
     const scenario = evaluateLoadDemandScenario({
       batteryVoltageV: 25.6,
       loads: [
@@ -178,7 +159,7 @@ describe('load demand aggregation', () => {
 
     const requirements = deriveBatteryRequirementsFromLoadDemand(scenario);
     const bankEvaluation = evaluateBatteryBankConfiguration({
-      battery,
+      battery: syntheticAuthorizedBankUnit,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       requirements,
     });

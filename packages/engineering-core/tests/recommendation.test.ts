@@ -75,11 +75,91 @@ describe('exact engineering authority and structured tradeoffs', () => {
       ]),
     ).toEqual([]);
     expect(r.options.every((o) => o.engineering_status === 'satisfied')).toBe(true);
+    expect(
+      r.options[0]!.passport.decisions.find((d) => d.code === 'source_derived_protection'),
+    ).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        coverage: ['e0', 'e1', 'e2', 'e3'].map((wire_edge_id) => ({
+          wire_edge_id,
+          disposition: 'qualified_integral',
+        })),
+      },
+    });
     expect(r.fronts.satisfied[0]).toHaveLength(2);
     expect(serializePassportValue(input)).toBe(before);
     expect(
       r.options.every((o) => o.passport.input.requirements.project_demands?.length === 1),
     ).toBe(true);
+  });
+  it.each([
+    ['omitted', 'unresolved'],
+    ['excess fault current', 'blocked'],
+  ] as const)('keeps %s protection out of the confirmed front', (scenario, status) => {
+    const source = recommendationSource();
+    const { fitted_wiring, ...handoff } = source.handoff;
+    const protection = fitted_wiring!.source_protection!;
+    const result = evaluateRecommendation(
+      recommendationRequest([
+        {
+          ...source,
+          handoff:
+            scenario === 'omitted'
+              ? {
+                  ...handoff,
+                  device_states: handoff.device_states!.filter(
+                    (state) => !fitted_wiring?.bindings?.some((b) => b.id === state.binding_id),
+                  ),
+                }
+              : {
+                  ...handoff,
+                  fitted_wiring: {
+                    ...fitted_wiring,
+                    source_protection: {
+                      ...protection,
+                      integral_uses: protection.integral_uses!.map((use) => ({
+                        ...use,
+                        prospective_fault_a: 51,
+                      })),
+                    },
+                  },
+                },
+        },
+      ]),
+    );
+    expect(result.fronts.satisfied).toEqual([]);
+    expect(result.options[0]!.engineering_status).toBe(status);
+    expect(
+      result.options[0]!.passport.decisions.find((d) => d.code === 'source_derived_protection'),
+    ).toMatchObject({
+      status,
+      inputs: { coverage: expect.arrayContaining([expect.objectContaining({ status })]) },
+    });
+  });
+  it('rejects reusing a supplying port as the physical termination of a logical bus', () => {
+    const source = recommendationSource();
+    const fitted = source.handoff.fitted_wiring!;
+    const protection = fitted.source_protection!;
+    const sourceBinding = protection.integral_uses![0]!.source_endpoint_id;
+    expect(() =>
+      evaluateRecommendation(
+        recommendationRequest([
+          {
+            ...source,
+            handoff: {
+              ...source.handoff,
+              fitted_wiring: {
+                ...fitted,
+                source_protection: {
+                  ...protection,
+                  physical_endpoints: [{ endpoint_id: 'house', binding_id: sourceBinding }],
+                },
+              },
+            },
+          },
+        ]),
+      ),
+    ).toThrow(/distinct, local, non-supplying port binding/);
   });
   it('keeps unresolved exact systems available when no satisfied system exists', () => {
     const r = evaluateRecommendation(

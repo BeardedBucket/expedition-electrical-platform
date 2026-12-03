@@ -95,6 +95,7 @@
       "items": {
         "enum": [
           "energy_storage",
+          "generation",
           "inversion",
           "charging",
           "dc_to_dc_conversion",
@@ -104,7 +105,8 @@
           "control",
           "distribution",
           "load_consumption",
-          "other"
+          "other",
+          "ac_transfer"
         ]
       }
     },
@@ -119,6 +121,7 @@
         "solar_charge_controller",
         "fuse",
         "breaker",
+        "fuse_holder",
         "disconnect",
         "busbar",
         "distribution_panel",
@@ -142,6 +145,7 @@
           "type": {
             "enum": [
               "energy_storage",
+              "generation",
               "inversion",
               "charging",
               "dc_to_dc_conversion",
@@ -151,7 +155,8 @@
               "control",
               "distribution",
               "load_consumption",
-              "other"
+              "other",
+              "ac_transfer"
             ]
           },
           "port_ids": {
@@ -306,6 +311,131 @@
           },
           "notes": {
             "type": ["string", "null"]
+          },
+          "circuit_operating_envelopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "use", "source_ref_ids", "voltage_v"],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "use": {
+                  "enum": ["source", "load"]
+                },
+                "source_ref_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "minItems": 1
+                },
+                "mode": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "power_path_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "voltage_v": {
+                  "type": "object",
+                  "required": ["min", "max"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "continuous_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "continuous_w": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "maximum_acceptance_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Receiving DC limit. Does not assert demanded current."
+                },
+                "minimum_pf": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                },
+                "timed_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "timed_duration_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "additional_conditions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "enforced_setting": {
+                  "type": "object",
+                  "required": ["id", "min_a", "max_a"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "min_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "conversion": {
+                  "type": "object",
+                  "required": ["output_envelope_id", "minimum_efficiency"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "output_envelope_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "minimum_efficiency": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    }
+                  }
+                },
+                "timed_kind": {
+                  "enum": ["startup", "single_event", "intermittent", "repeating"]
+                },
+                "timed_minimum_interval_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "minItems": 1
           }
         },
         "additionalProperties": false
@@ -1141,15 +1271,139 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9._-]+$"
           },
+          "connection_kind": {
+            "enum": ["cartridge_contact", "field_conductor_terminal"]
+          },
           "port_id": {
             "type": ["string", "null"],
             "pattern": "^[a-z0-9][a-z0-9._-]+$"
           },
+          "terminal_assignment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["group_id", "designation", "label", "potential", "source_fact_id"],
+            "properties": {
+              "group_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "designation": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "potential": {
+                "enum": ["positive", "negative", "functional_ground", "protective_earth"]
+              },
+              "source_fact_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
           "notes": {
             "type": ["string", "null"]
+          },
+          "termination_rating": {
+            "$ref": "#/$defs/installedCircuitTerminalRating"
           }
         },
         "additionalProperties": false
+      }
+    },
+    "physical_connection_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "terminals", "groups"],
+      "properties": {
+        "version": {
+          "const": "physical-connection-model.v1"
+        },
+        "terminals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["point_id", "label", "conductor", "source_fact_ids"],
+            "properties": {
+              "point_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": ["string", "null"],
+                "minLength": 1
+              },
+              "conductor": {
+                "enum": [
+                  "positive",
+                  "negative",
+                  "dc_common_return",
+                  "functional_ground",
+                  "ac_line",
+                  "ac_neutral",
+                  "equipment_ground",
+                  "protective_earth",
+                  "switch_contact",
+                  "unknown"
+                ]
+              },
+              "source_fact_ids": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "domain", "terminal_ids", "source_fact_ids"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "domain": {
+                "enum": ["dc", "ac", "unknown"]
+              },
+              "port_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "terminal_ids": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "source_fact_ids": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
       }
     },
     "conductive_relationships": {
@@ -1383,6 +1637,1725 @@
       },
       "description": "Append-only explicit human verification events. Operator labels are unauthenticated trusted-local labels. Hashes bind exact content and origin, not authenticated identity; changed content requires a new explicit action."
     },
+    "integral_source_protection": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "port_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_ref_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "domain": {
+            "enum": ["dc", "ac"]
+          },
+          "working_voltage_v": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "maximum_fault_a": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "maximum_clearing_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "protected_conductor_minimum_a": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "dc_time_constant_max_ms": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "port_id",
+          "source_ref_id",
+          "domain",
+          "working_voltage_v",
+          "maximum_fault_a",
+          "maximum_clearing_s",
+          "protected_conductor_minimum_a"
+        ]
+      }
+    },
+    "conditional_engineering": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source_ref_id",
+            "locator",
+            "model",
+            "relationship_id",
+            "continuous_a",
+            "wire_awg",
+            "conductors_per_terminal",
+            "torque_nm",
+            "terminal_stack",
+            "mounting",
+            "timed_publication"
+          ],
+          "properties": {
+            "kind": {
+              "const": "contact_carry"
+            },
+            "source_ref_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "locator": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hardware_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "publication_notes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "publication_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "terminal_compatibility": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "maximum_awg": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*(/0)?$"
+                },
+                "maximum_area_mm2": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "relationship_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "continuous_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "wire_awg": {
+              "type": "string",
+              "minLength": 1
+            },
+            "conductors_per_terminal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "torque_nm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "terminal_stack": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "mounting": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "timed_publication": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["duty", "current_a", "duration_s"],
+                "properties": {
+                  "duty": {
+                    "enum": ["intermittent", "cranking"]
+                  },
+                  "current_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "duration_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "minItems": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source_ref_id",
+            "locator",
+            "model",
+            "dc_class_v",
+            "continuous_discharge_a",
+            "peak_discharge_a",
+            "peak_duration_s",
+            "recommended_charge_a",
+            "max_series",
+            "max_parallel",
+            "observations"
+          ],
+          "properties": {
+            "kind": {
+              "const": "battery_bank"
+            },
+            "source_ref_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "locator": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hardware_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "publication_notes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "publication_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dc_class_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "continuous_discharge_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "peak_discharge_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "peak_duration_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "recommended_charge_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_series": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_parallel": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "combined_supported": {
+              "type": "boolean"
+            },
+            "observations": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source_ref_id",
+            "locator",
+            "model",
+            "path_id",
+            "input_port_id",
+            "battery_port_id",
+            "maximum_voc_v",
+            "maximum_isc_a",
+            "rated_output_a",
+            "startup_offset_v",
+            "running_offset_v",
+            "recovery_offset_v",
+            "nominal_power"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pv_voltage"
+            },
+            "source_ref_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "locator": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hardware_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "publication_notes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "publication_revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "path_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "input_port_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "battery_port_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maximum_voc_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maximum_isc_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "rated_output_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "rated_output_conditions": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "operating_min_c",
+                "operating_max_c",
+                "operating_max_altitude_m",
+                "full_output_max_c",
+                "full_output_max_altitude_m"
+              ],
+              "properties": {
+                "operating_min_c": { "type": "number" },
+                "operating_max_c": { "type": "number" },
+                "operating_max_altitude_m": { "type": "number", "exclusiveMinimum": 0 },
+                "full_output_max_c": { "type": "number" },
+                "full_output_max_altitude_m": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            },
+            "startup_offset_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "running_offset_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "recovery_offset_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "nominal_power": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["battery_class_v", "power_w"],
+                "properties": {
+                  "battery_class_v": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "power_w": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "current_source_bindings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "historical_ref_id",
+          "historical_digest",
+          "current_ref_id",
+          "current_digest",
+          "reason",
+          "paths"
+        ],
+        "properties": {
+          "historical_ref_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "historical_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "current_ref_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^/[a-z_]+(?:/[^/]+)*$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        }
+      }
+    },
+    "circuit_protection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "protection_id", "form_factor", "applications"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fuse"
+            },
+            "protection_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "form_factor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "applications": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "source_ref_ids",
+                  "ambient_c",
+                  "domain",
+                  "working_voltage_v",
+                  "continuous_a",
+                  "standard",
+                  "use",
+                  "interruption"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "source_ref_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    }
+                  },
+                  "ambient_c": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "additional_conditions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "domain": {
+                    "enum": ["ac", "dc"]
+                  },
+                  "working_voltage_v": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "continuous_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "standard": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "frequency_hz": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "phases": {
+                    "enum": [1, 3]
+                  },
+                  "use": {
+                    "enum": ["primary", "supplemental"]
+                  },
+                  "trip_characteristic": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "interruption": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "total_clearing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "pre_arcing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "peak_let_through": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_peak_a"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_peak_a": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "overload_clearing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "ride_through": {
+                    "type": "object",
+                    "required": ["tested_current_a", "minimum_s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "tested_current_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "minimum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minimum_repeat_interval_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "nominal_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "protection_id", "applications"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "breaker"
+            },
+            "protection_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "applications": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "source_ref_ids",
+                  "ambient_c",
+                  "domain",
+                  "working_voltage_v",
+                  "continuous_a",
+                  "standard",
+                  "use",
+                  "interruption",
+                  "breaker"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "source_ref_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    }
+                  },
+                  "ambient_c": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "additional_conditions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "domain": {
+                    "enum": ["ac", "dc"]
+                  },
+                  "working_voltage_v": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "continuous_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "standard": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "frequency_hz": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "phases": {
+                    "enum": [1, 3]
+                  },
+                  "use": {
+                    "enum": ["primary", "supplemental"]
+                  },
+                  "trip_characteristic": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "interruption": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "total_clearing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "pre_arcing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "peak_let_through": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_peak_a"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_peak_a": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "overload_clearing": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v", "maximum_s", "maximum_a2s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      },
+                      "maximum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "maximum_a2s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "ride_through": {
+                    "type": "object",
+                    "required": ["tested_current_a", "minimum_s"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "tested_current_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "minimum_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minimum_repeat_interval_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "breaker": {
+                    "type": "object",
+                    "required": ["poles_in_series", "direction", "line_port_id"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "poles_in_series": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "direction": {
+                        "enum": ["bidirectional", "line_to_load"]
+                      },
+                      "polarity": {
+                        "enum": ["positive", "negative"]
+                      },
+                      "line_port_id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                      }
+                    }
+                  },
+                  "nominal_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "form_factor", "assemblies"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fuse_holder"
+            },
+            "form_factor": {
+              "type": "string",
+              "minLength": 1
+            },
+            "assemblies": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "object",
+                "required": [
+                  "source_ref_ids",
+                  "ambient_c",
+                  "domain",
+                  "working_voltage_v",
+                  "continuous_a",
+                  "standard",
+                  "fuse_component_id",
+                  "assembly_sccr_a",
+                  "mounting",
+                  "occupied_poles",
+                  "termination"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "source_ref_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    }
+                  },
+                  "ambient_c": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "additional_conditions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "domain": {
+                    "enum": ["ac", "dc"]
+                  },
+                  "working_voltage_v": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "continuous_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "standard": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "frequency_hz": {
+                    "type": "object",
+                    "required": ["min", "max"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  },
+                  "phases": {
+                    "enum": [1, 3]
+                  },
+                  "fuse_component_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "assembly_sccr_a": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "short_circuit": {
+                    "type": "object",
+                    "required": ["prospective_a", "voltage_v"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prospective_a": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "voltage_v": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        }
+                      },
+                      "dc_time_constant_ms": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ac_power_factor": {
+                        "type": "object",
+                        "required": ["min", "max"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "mounting": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "occupied_poles": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "termination": {
+                    "$ref": "#/$defs/installedCircuitTerminalRating"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "operating_exclusion_controls": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "kind": {
+            "enum": ["manufacturer_modes", "interlock", "load_control"]
+          },
+          "source_ref_ids": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "uniqueItems": true
+          },
+          "states": {
+            "minItems": 2,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "enabled_outputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": ["id", "enabled_outputs"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "kind", "source_ref_ids", "states"],
+        "additionalProperties": false
+      }
+    },
     "engineering_profile": {
       "type": "object",
       "additionalProperties": false,
@@ -1452,7 +3425,7 @@
                 }
               },
               "origin": {
-                "enum": ["source_stated", "synthetic"]
+                "enum": ["source_stated", "synthetic", "engineering_interpretation"]
               },
               "rights": {
                 "enum": ["metadata_and_limited_facts_only", "project_authored"]
@@ -3090,7 +5063,7 @@
           "type": "object",
           "properties": {
             "version": {
-              "const": "source-grounded-draft.v1"
+              "enum": ["source-grounded-draft.v1", "source-grounded-draft.v2"]
             },
             "authority": {
               "const": "codex_prepared_unreviewed"
@@ -3115,6 +5088,120 @@
                 },
                 "hardware_revision": {
                   "type": ["string", "null"]
+                },
+                "role_proposal": {
+                  "type": "object",
+                  "properties": {
+                    "product_role": {
+                      "enum": [
+                        "battery",
+                        "inverter_charger",
+                        "inverter",
+                        "charger",
+                        "dc_dc_converter",
+                        "solar_charge_controller",
+                        "fuse",
+                        "breaker",
+                        "fuse_holder",
+                        "disconnect",
+                        "distribution_panel",
+                        "monitor",
+                        "other"
+                      ]
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source_fact_ids": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "protection": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "const": "authored-protection.v1"
+                        },
+                        "base_proposal_digest": {
+                          "type": "string",
+                          "pattern": "^sha256:[a-f0-9]{64}$"
+                        },
+                        "source_review_snapshot": {
+                          "type": "string",
+                          "pattern": "^sha256:[a-f0-9]{64}$"
+                        },
+                        "use": {
+                          "enum": ["primary", "supplemental", "passive"]
+                        },
+                        "domains": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "enum": ["ac", "dc"]
+                          }
+                        },
+                        "poles": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 4
+                        },
+                        "evidence_fact_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "property_fact_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "interruption_bases": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "fact_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "basis": {
+                                "enum": ["ultimate", "ac_symmetrical_rms"]
+                              }
+                            },
+                            "required": ["fact_id", "basis"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "base_proposal_digest",
+                        "source_review_snapshot",
+                        "use",
+                        "domains",
+                        "poles",
+                        "evidence_fact_ids",
+                        "property_fact_ids"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["product_role", "category", "source_fact_ids"],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3240,6 +5327,10 @@
                         "type": "string",
                         "minLength": 1
                       },
+                      "source_literal": {
+                        "type": "string",
+                        "minLength": 1
+                      },
                       "presentation": {
                         "enum": [
                           "source_literal",
@@ -3316,7 +5407,9 @@
                       "kwh_to_wh",
                       "ma_to_a",
                       "percent_to_fraction",
-                      "minutes_to_seconds"
+                      "minutes_to_seconds",
+                      "fahrenheit_to_celsius",
+                      "percent_per_celsius_to_percent_per_kelvin"
                     ]
                   },
                   "source_id": {
@@ -3478,7 +5571,7 @@
                     }
                   }
                 },
-                "required": ["id", "label", "domain", "direction", "voltage_v", "source_fact_ids"],
+                "required": ["id", "label", "domain", "direction", "source_fact_ids"],
                 "additionalProperties": false
               }
             },
@@ -3522,7 +5615,927 @@
             "facts",
             "holds"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "version": {
+                    "const": "source-grounded-draft.v1"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "product": {
+                    "not": {
+                      "required": ["role_proposal"]
+                    }
+                  },
+                  "ports": {
+                    "items": {
+                      "required": ["voltage_v"]
+                    }
+                  },
+                  "facts": {
+                    "items": {
+                      "properties": {
+                        "original": {
+                          "not": {
+                            "required": ["source_literal"]
+                          }
+                        },
+                        "normalization": {
+                          "not": {
+                            "enum": [
+                              "fahrenheit_to_celsius",
+                              "percent_per_celsius_to_percent_per_kelvin"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "functional_model": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "version": {
+                  "const": "functional-engineering.v1"
+                },
+                "functions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "kind": {
+                        "enum": [
+                          "pv_source",
+                          "charge_controller",
+                          "dc_converter",
+                          "battery",
+                          "inverter_charger",
+                          "monitor",
+                          "disconnect",
+                          "distribution"
+                        ]
+                      },
+                      "source_fact_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "peak_duty": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "version": {
+                            "const": "peak-duty.v1"
+                          },
+                          "peak_duration_s": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "peak_fraction_of_continuous": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "recovery_alternatives": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "minimum_duration_s": {
+                                  "type": "number",
+                                  "exclusiveMinimum": 0
+                                },
+                                "maximum_load_fraction": {
+                                  "type": "number",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": ["minimum_duration_s", "maximum_load_fraction"]
+                            }
+                          },
+                          "source_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "uniqueItems": true
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "peak_duration_s",
+                          "peak_fraction_of_continuous",
+                          "recovery_alternatives",
+                          "source_fact_ids"
+                        ]
+                      },
+                      "interfaces": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "role": {
+                              "enum": [
+                                "input",
+                                "output",
+                                "battery",
+                                "ac_input",
+                                "ac_output",
+                                "sense",
+                                "supply",
+                                "contact_a",
+                                "contact_b",
+                                "branches"
+                              ]
+                            },
+                            "port_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "enum": ["dc", "ac"]
+                            },
+                            "direction": {
+                              "enum": ["input", "output", "bidirectional"]
+                            },
+                            "source_fact_ids": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "minItems": 1,
+                              "uniqueItems": true
+                            },
+                            "source_mode": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "physical_terminal_group_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "physical_terminal_status": {
+                              "enum": ["source_grouped", "unknown"]
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "port_id",
+                            "domain",
+                            "direction",
+                            "source_fact_ids",
+                            "physical_terminal_status"
+                          ]
+                        }
+                      }
+                    },
+                    "required": ["id", "kind", "source_fact_ids", "interfaces"]
+                  }
+                }
+              },
+              "required": ["version", "functions"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "version": {
+                  "const": "functional-engineering.v2"
+                },
+                "functions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "kind": {
+                        "enum": [
+                          "pv_source",
+                          "charge_controller",
+                          "dc_converter",
+                          "battery",
+                          "inverter_charger",
+                          "monitor",
+                          "disconnect",
+                          "distribution"
+                        ]
+                      },
+                      "source_fact_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "operating_modes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "version": {
+                              "const": "conditional-operating-mode.v1"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "path_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "direction": {
+                              "enum": ["forward", "reverse"]
+                            },
+                            "from_port_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "to_port_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "source_fact_ids": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "minItems": 1,
+                              "uniqueItems": true
+                            },
+                            "maximum_current_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "maximum_input_current_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "source_floor_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "receiver_ceiling_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "source_voltage_range_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "receiver_voltage_range_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "maximum_duration_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "recovery_duration_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "firmware_min_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "software_min_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "hardware_revision_fact_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "recovery_policy": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "fact_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "after": {
+                                  "enum": ["completed", "all_exits"]
+                                }
+                              },
+                              "required": ["fact_id", "after"]
+                            },
+                            "interlocks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fact_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "any_of": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "minItems": 1,
+                                    "uniqueItems": true
+                                  }
+                                },
+                                "required": ["fact_id", "any_of"]
+                              }
+                            },
+                            "requires_return_path": {
+                              "type": "boolean"
+                            },
+                            "receiving_current_settings": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "fact_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "operation": {
+                                  "const": "minimum"
+                                },
+                                "setting_ids": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "minItems": 1,
+                                  "uniqueItems": true
+                                }
+                              },
+                              "required": ["fact_id", "operation", "setting_ids"]
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "id",
+                            "path_id",
+                            "direction",
+                            "from_port_id",
+                            "to_port_id",
+                            "source_fact_ids",
+                            "interlocks",
+                            "requires_return_path"
+                          ]
+                        },
+                        "minItems": 1
+                      },
+                      "thermal_curve": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "version": {
+                            "const": "continuous-power-thermal-curve.v1"
+                          },
+                          "function_kind": {
+                            "enum": ["dc_converter", "charge_controller", "inverter_charger"]
+                          },
+                          "source_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "context_digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[a-f0-9]{64}$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "base_rating_fact_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "fraction_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 2,
+                            "uniqueItems": true
+                          },
+                          "interpolation_fact_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "altitude_correction": {
+                            "const": "source_ambient_shift"
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "function_kind",
+                          "source_id",
+                          "context_digest",
+                          "model",
+                          "base_rating_fact_id",
+                          "fraction_fact_ids",
+                          "interpolation_fact_id"
+                        ]
+                      },
+                      "altitude_thermal": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "version": {
+                            "const": "altitude-thermal.v1"
+                          },
+                          "source_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "context_digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[a-f0-9]{64}$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "rating_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "uniqueItems": true
+                          },
+                          "onset_fact_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "ceiling_fact_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "rate_fact_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reference_conditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "min": {
+                                          "type": "number"
+                                        },
+                                        "max": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": ["min", "max"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "x": {
+                                          "type": "number"
+                                        },
+                                        "y": {
+                                          "type": "number"
+                                        },
+                                        "z": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": ["x", "y", "z"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "unit": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": ["key", "value", "unit"],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "source_id",
+                          "context_digest",
+                          "model",
+                          "rating_fact_ids",
+                          "onset_fact_id",
+                          "ceiling_fact_id",
+                          "rate_fact_id",
+                          "reference_conditions"
+                        ]
+                      },
+                      "peak_duty": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "version": {
+                            "const": "peak-duty.v2"
+                          },
+                          "source_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "context_digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[a-f0-9]{64}$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "source_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "uniqueItems": true
+                          },
+                          "rating_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "uniqueItems": true
+                          },
+                          "continuous_rating_fact_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "uniqueItems": true
+                          },
+                          "peak_duration_s": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "peak_fraction_of_continuous": {
+                            "type": "number",
+                            "minimum": 1
+                          },
+                          "recovery_alternatives": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "minimum_duration_s": {
+                                  "type": "number",
+                                  "exclusiveMinimum": 0
+                                },
+                                "maximum_load_fraction": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              },
+                              "required": ["minimum_duration_s", "maximum_load_fraction"]
+                            },
+                            "minItems": 1
+                          },
+                          "reference_conditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "min": {
+                                          "type": "number"
+                                        },
+                                        "max": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": ["min", "max"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "x": {
+                                          "type": "number"
+                                        },
+                                        "y": {
+                                          "type": "number"
+                                        },
+                                        "z": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": ["x", "y", "z"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "unit": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": ["key", "value", "unit"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "validity": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "mode": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "domain": {
+                                "enum": ["dc", "ac"]
+                              },
+                              "direction": {
+                                "enum": ["input", "output"]
+                              },
+                              "conditions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "min": {
+                                              "type": "number"
+                                            },
+                                            "max": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": ["min", "max"],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "x": {
+                                              "type": "number"
+                                            },
+                                            "y": {
+                                              "type": "number"
+                                            },
+                                            "z": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": ["x", "y", "z"],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "required": ["key", "value", "unit"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["mode", "domain", "direction", "conditions"]
+                          },
+                          "unresolved_conditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "hold_resolutions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "fact_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "source_conditions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "resolution": {
+                                  "const": "duty_and_reference_contract"
+                                }
+                              },
+                              "required": ["fact_id", "source_conditions", "resolution"]
+                            }
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "source_id",
+                          "context_digest",
+                          "model",
+                          "source_fact_ids",
+                          "rating_fact_ids",
+                          "continuous_rating_fact_ids",
+                          "peak_duration_s",
+                          "peak_fraction_of_continuous",
+                          "recovery_alternatives",
+                          "reference_conditions",
+                          "validity",
+                          "unresolved_conditions",
+                          "hold_resolutions"
+                        ]
+                      },
+                      "interfaces": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "role": {
+                              "enum": [
+                                "input",
+                                "output",
+                                "battery",
+                                "ac_input",
+                                "ac_output",
+                                "sense",
+                                "supply",
+                                "contact_a",
+                                "contact_b",
+                                "branches"
+                              ]
+                            },
+                            "port_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "enum": ["dc", "ac"]
+                            },
+                            "direction": {
+                              "enum": ["input", "output", "bidirectional"]
+                            },
+                            "source_fact_ids": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "minItems": 1,
+                              "uniqueItems": true
+                            },
+                            "source_mode": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "physical_terminal_group_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "physical_terminal_status": {
+                              "enum": ["source_grouped", "unknown"]
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "port_id",
+                            "domain",
+                            "direction",
+                            "source_fact_ids",
+                            "physical_terminal_status"
+                          ]
+                        }
+                      }
+                    },
+                    "required": ["id", "kind", "source_fact_ids", "interfaces"]
+                  }
+                }
+              },
+              "required": ["version", "functions"]
+            }
+          ]
+        },
+        "property_bindings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "property_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fact_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["property_id", "fact_id"]
+          },
+          "description": "Backend-defined typed property references into source_specification. Runtime validates property identity, quantity, unit, shape and rating meaning. Conditions and unresolved predicates remain source-owned; this does not grant review authority."
         }
       },
       "required": ["schema_version", "component_id", "model", "manufacturer_revision", "evidence"],
@@ -4069,6 +7082,176 @@
       ]
     },
     "engineeringVerificationEvent": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent"
+        },
+        {
+          "$ref": "#/$defs/engineeringVerificationLegacyEvent"
+        }
+      ]
+    },
+    "engineeringVerificationLegacyEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision",
+        "policy_version",
+        "actor",
+        "authority_boundary",
+        "recorded_at",
+        "component_id",
+        "content_digest",
+        "content_snapshot",
+        "lineage_digest",
+        "origin"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/revision"
+        },
+        "policy_version": {
+          "const": "canonical-engineering-verification.v2"
+        },
+        "actor": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/actor"
+        },
+        "authority_boundary": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/authority_boundary"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/recorded_at"
+        },
+        "component_id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/component_id"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+        },
+        "content_snapshot": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_snapshot"
+        },
+        "lineage_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/lineage_digest"
+        },
+        "previous_event_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/previous_event_digest"
+        },
+        "origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "approval", "approval_digest"],
+          "properties": {
+            "kind": {
+              "const": "legacy_current_content"
+            },
+            "approval": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision",
+                "actor",
+                "recorded_at",
+                "rationale",
+                "binding",
+                "preview_digest"
+              ],
+              "properties": {
+                "decision": {
+                  "const": "approve_exact_legacy_content_verification"
+                },
+                "actor": {
+                  "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/actor"
+                },
+                "recorded_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "rationale": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "binding": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "component_id",
+                    "leaf",
+                    "target_generation",
+                    "file_digest",
+                    "snapshot",
+                    "content_digest",
+                    "lineage_digest",
+                    "reconciliation_id",
+                    "reconciliation_head",
+                    "evidence_digest",
+                    "prior_status"
+                  ],
+                  "properties": {
+                    "component_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "leaf": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "target_generation": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "file_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "snapshot": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "content_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "lineage_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "reconciliation_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reconciliation_head": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "evidence_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "prior_status": {
+                      "enum": ["verified", "unverified", null]
+                    }
+                  }
+                },
+                "preview_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              }
+            },
+            "approval_digest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "engineeringVerificationPromotionEvent": {
       "type": "object",
       "required": [
         "id",
@@ -4177,6 +7360,243 @@
         }
       },
       "additionalProperties": false
+    },
+    "installedCircuitTerminalRating": {
+      "type": "object",
+      "required": ["source_ref_ids"],
+      "additionalProperties": false,
+      "properties": {
+        "source_ref_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          }
+        },
+        "ambient_c": {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          }
+        },
+        "additional_conditions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "area_mm2": {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "insulation_types": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "torque_nm": {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "rating_temperature_c": {
+          "type": "number"
+        },
+        "maximum_temperature_c": {
+          "type": "number"
+        },
+        "mating_family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_voltage_v": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "domain": {
+          "enum": ["ac", "dc"]
+        },
+        "withstand_a2s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "continuous_a": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "attribute_source_ref_ids": {
+          "type": "object",
+          "required": [],
+          "additionalProperties": false,
+          "properties": {
+            "ambient_c": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "materials": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "area_mm2": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "insulation_types": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "torque_nm": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "rating_temperature_c": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "maximum_temperature_c": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "mating_family": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "working_voltage_v": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "domain": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "withstand_a2s": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "continuous_a": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            },
+            "service_transient": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "service_transient": {
+          "type": "object",
+          "properties": {
+            "maximum_a": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maximum_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minimum_repeat_interval_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": ["maximum_a", "maximum_s"],
+          "additionalProperties": false
+        }
+      }
     }
   }
 }

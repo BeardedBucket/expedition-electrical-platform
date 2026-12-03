@@ -1,3 +1,9 @@
+import { evaluateFunctionalPortRequirement } from './functional-port-evaluation.js';
+import type { ProductSelectionInput } from './product-selection-contracts.js';
+import {
+  canUseEngineeringPath,
+  type EngineeringEvaluationContext,
+} from './evaluation-authority.js';
 import type {
   ArchitectureCandidate,
   RequiredProductRole,
@@ -5,10 +11,10 @@ import type {
 } from './architecture-generation-contracts.js';
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { capabilityAllowsPathParticipants } from './component-library.js';
+import { passiveDisconnectWitness } from './physical-connections.js';
 import type { ExaminedProductEvidence } from './engineering-passport-contracts.js';
 import { includesValue, maximum } from './installed-system-context.js';
 import { passportDigest } from './portable-json.js';
-import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type {
   CandidateBindingEvaluation,
   GateTruth,
@@ -36,6 +42,7 @@ export const examineSelectionFact = (
   path: string,
   value: unknown,
   unit?: string,
+  evaluationContext?: EngineeringEvaluationContext,
 ): ExaminedProductEvidence[] => {
   if (value === undefined || value === null) return [];
   const derivation = (record.derived_fields as Record<string, unknown> | undefined)?.[path];
@@ -48,10 +55,10 @@ export const examineSelectionFact = (
       canonical_value: value,
       verification_status: record.verification_status,
       origin: derivation === undefined ? 'canonical_assertion' : 'product_derivation',
-      engineering_use:
-        record.verification_status === 'verified' && hasCurrentCanonicalVerification(record)
-          ? { state: 'accepted_input' }
-          : { state: 'withheld', reason: 'record_not_verified' },
+      ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
+      engineering_use: canUseEngineeringPath(record, path, evaluationContext)
+        ? { state: 'accepted_input' }
+        : { state: 'withheld', reason: 'record_not_verified' },
       source_refs: record.source_refs ?? [],
       source_native: { state: 'not_retained_in_canonical_record' },
       normalization: {
@@ -121,12 +128,14 @@ export const evaluateProductWitness = (
   record: ComponentLibraryRecord,
   witness: ProductBindingWitness,
   assembly?: StorageAssemblyIntent,
+  evaluationContext?: EngineeringEvaluationContext,
+  functionalInput?: ProductSelectionInput['functional_engineering'],
+  catalog: readonly ComponentLibraryRecord[] = [record],
 ): CandidateBindingEvaluation => {
   const calculations: SelectionCalculation[] = [];
-  const accepted =
-    record.verification_status === 'verified' && hasCurrentCanonicalVerification(record);
+  const accepted = !evaluationContext ? canUseEngineeringPath(record, '', evaluationContext) : true;
   const fact = (path: string, value: unknown, unit?: string) =>
-    examineSelectionFact(record, path, value, unit);
+    examineSelectionFact(record, path, value, unit, evaluationContext);
   const result = (
     c: RequiredRoleConstraint,
     evidence: ExaminedProductEvidence[],
@@ -135,10 +144,18 @@ export const evaluateProductWitness = (
     negativeReason: SelectionReason = 'engineering_mismatch',
   ): SelectionGate => ({
     constraint: c,
-    truth: !evidence.length || !accepted || test === undefined ? 'UNKNOWN' : test ? 'YES' : 'NO',
+    truth:
+      !evidence.length ||
+      !accepted ||
+      evidence.some((e) => e.engineering_use.state !== 'accepted_input') ||
+      test === undefined
+        ? 'UNKNOWN'
+        : test
+          ? 'YES'
+          : 'NO',
     reason: !evidence.length
       ? unknownReason
-      : !accepted
+      : !accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input')
         ? 'evidence_not_engineering_authoritative'
         : test === undefined
           ? unknownReason
@@ -147,6 +164,48 @@ export const evaluateProductWitness = (
             : negativeReason,
     evidence,
   });
+  const functionalGate = (
+    c: RequiredRoleConstraint,
+    portId: string | undefined,
+    quantity: 'voltage' | 'power' | 'frequency',
+    actual: number,
+  ): SelectionGate | undefined => {
+    if (!functionalInput || !portId) return undefined;
+    const inventory = functionalInput.instances.filter(
+      (i) => i.role_id === role.id && i.component_id === record.id,
+    );
+    if (inventory.length !== 1) return undefined;
+    const proof = evaluateFunctionalPortRequirement(
+      functionalInput.context,
+      functionalInput.instances,
+      catalog,
+      inventory[0]!.id,
+      portId,
+      quantity,
+      actual,
+      evaluationContext,
+    );
+    if (!proof) return undefined;
+    return {
+      functional_proof: {
+        check: proof.check,
+        use_id: proof.use_id,
+        source_fact_ids: proof.source_fact_ids,
+      },
+      constraint: c,
+      truth: proof.status === 'unresolved' ? 'UNKNOWN' : proof.status === 'blocked' ? 'NO' : 'YES',
+      reason:
+        proof.status === 'unresolved'
+          ? 'contextual_rating_unresolved'
+          : proof.status === 'blocked'
+            ? 'engineering_mismatch'
+            : 'requirement_supported',
+      evidence: fact(
+        'engineering_profile.functional_model',
+        record.engineering_profile?.functional_model,
+      ),
+    };
+  };
   const portFor = (id: string): ComponentLogicalPort | undefined =>
     record.ports?.find((p) => p.id === witness.interfaces[id]);
   const series = assembly?.series_count ?? 1;
@@ -174,7 +233,8 @@ export const evaluateProductWitness = (
             ...fact('battery.nominal_capacity_ah', ah, 'Ah'),
           ]
         : fact('battery.nominal_energy_wh', energyWh, 'Wh');
-    if (!accepted) return { value: undefined, evidence };
+    if (!accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input'))
+      return { value: undefined, evidence };
     let unitEnergy: number | undefined = energyWh ?? undefined;
     if (unitEnergy === undefined && typeof voltage === 'number' && typeof ah === 'number')
       unitEnergy = calculate(
@@ -206,6 +266,35 @@ export const evaluateProductWitness = (
     ) => SelectionGate;
   };
   const evaluators: Evaluators = {
+    functional_relationship: (c) => {
+      const fn = record.engineering_profile?.functional_model?.functions.find(
+        (f) => f.kind === c.function_kind,
+      );
+      if (!fn && c.function_kind === 'disconnect') {
+        const passive = passiveDisconnectWitness(
+          record,
+          witness.interfaces.input,
+          witness.interfaces.output,
+        );
+        if (passive)
+          return result(
+            c,
+            [
+              ...fact('physical_connection_model', record.physical_connection_model),
+              ...fact('conductive_relationships', record.conductive_relationships),
+              ...fact('switching', record.switching),
+            ],
+            true,
+            'binding_unresolved',
+          );
+      }
+      return result(
+        c,
+        fact('engineering_profile.functional_model', record.engineering_profile?.functional_model),
+        fn ? true : undefined,
+        'binding_unresolved',
+      );
+    },
     capability: (c) => {
       const linked = role.constraints.filter(
         (p): p is Extract<RequiredRoleConstraint, { kind: 'directed_power_path' }> =>
@@ -264,6 +353,19 @@ export const evaluateProductWitness = (
     },
     nominal_voltage: (c) => {
       const port = portFor(c.interface_id);
+      const conditional = record.conditional_engineering;
+      if (conditional?.kind === 'pv_voltage' && port?.id === conditional.battery_port_id) {
+        return result(
+          c,
+          fact('conditional_engineering', conditional),
+          conditional.nominal_power.some((row) => row.battery_class_v === c.voltage_v),
+          'engineering_mismatch',
+        );
+      }
+      if (port?.voltage_v === undefined) {
+        const gate = functionalGate(c, port?.id, 'voltage', c.voltage_v);
+        if (gate) return gate;
+      }
       const evidence = fact(`ports.${port?.id ?? 'missing'}.voltage_v`, port?.voltage_v, 'V');
       let voltage = port?.voltage_v;
       if (assembly && accepted && typeof voltage === 'number')
@@ -283,6 +385,10 @@ export const evaluateProductWitness = (
     },
     ac_frequency: (c) => {
       const port = portFor(c.interface_id);
+      if (port?.frequency_hz === undefined) {
+        const gate = functionalGate(c, port?.id, 'frequency', c.frequency_hz);
+        if (gate) return gate;
+      }
       return result(
         c,
         fact(`ports.${port?.id ?? 'missing'}.frequency_hz`, port?.frequency_hz, 'Hz'),
@@ -292,6 +398,10 @@ export const evaluateProductWitness = (
     },
     minimum_output_power: (c) => {
       const port = portFor(c.interface_id);
+      if (port?.power_w === undefined) {
+        const gate = functionalGate(c, port?.id, 'power', c.power_w);
+        if (gate) return gate;
+      }
       const limit = maximum(port?.power_w);
       // Headline product W and other ports never fill this gate. Material contexts
       // remain unresolved until a typed interpreter can establish applicability.
@@ -359,11 +469,37 @@ export const evaluateProductWitness = (
       ['parallel', parallel],
     ] as const) {
       if (count === 1) continue; // One unit/string introduces no inter-unit connection on this axis.
+      const conditional =
+        record.conditional_engineering?.kind === 'battery_bank'
+          ? record.conditional_engineering
+          : undefined;
+      if (conditional) {
+        const evidence = fact('conditional_engineering', conditional);
+        const maximum = axis === 'series' ? conditional.max_series : conditional.max_parallel;
+        const exceeds =
+          count > maximum ||
+          (series > 1 && parallel > 1 && conditional.combined_supported === false);
+        // Selection has no fitted member identities or matching evidence.
+        const truth: GateTruth =
+          accepted && evidence.every((e) => e.engineering_use.state === 'accepted_input') && exceeds
+            ? 'NO'
+            : 'UNKNOWN';
+        assemblyGates.push({
+          axis,
+          count,
+          truth,
+          reason: truth === 'NO' ? 'engineering_mismatch' : 'assembly_permission_unknown',
+          evidence,
+        });
+        continue;
+      }
       const permission =
         record.battery?.[axis === 'series' ? 'allowed_series_count' : 'allowed_parallel_count'];
       const evidence = fact(`battery.allowed_${axis}_count`, permission);
       const truth: GateTruth =
-        !accepted || !permission
+        !accepted ||
+        !permission ||
+        evidence.some((e) => e.engineering_use.state !== 'accepted_input')
           ? 'UNKNOWN'
           : count >= permission.min && count <= permission.max
             ? 'YES'
@@ -398,7 +534,14 @@ export const evaluateProductWitness = (
   const body = {
     witness,
     status: feasibility(
-      [...gates.map((g) => g.truth), ...assemblyGates.map((g) => g.truth)],
+      [
+        ...gates
+          .filter(
+            (g) => !(g.constraint.kind === 'minimum_output_power' && g.constraint.sizing_only),
+          )
+          .map((g) => g.truth),
+        ...assemblyGates.map((g) => g.truth),
+      ],
       upstream,
     ),
     gates,

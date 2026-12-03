@@ -1,4 +1,9 @@
+import type { InstalledContactBasis, InstalledPvVoltage } from './conditional-engineering.js';
 import type { ReferenceSystem } from './reference-system.js';
+import type { InstalledConnectionVerification } from './physical-connections.js';
+import type { SourceProtectionIntent } from './source-protection-coverage.js';
+import type { FittedConductorRun, InstalledCircuitWitness } from './installed-circuit.js';
+import type { InstalledReturnLink } from './installed-return-path.js';
 
 /** Installation owns domain assignments, wiring and enabled paths, never product capabilities. */
 export interface InstalledElectricalDomain {
@@ -9,6 +14,10 @@ export interface InstalledElectricalDomain {
 }
 
 export interface InstalledPowerBinding {
+  readonly connection_verification?: InstalledConnectionVerification;
+  /** A PV series member is associated with its aggregate source domain; its
+   * individual output is not electrically parallel to that whole string. */
+  readonly binding_scope?: 'pv_series_member';
   readonly id: string;
   readonly instance_id: string;
   readonly port_id: string;
@@ -24,6 +33,7 @@ export type InstalledPowerEdge =
       readonly to: string;
       readonly instance_id: string;
       readonly power_path_id: string;
+      readonly pv_voltage_basis?: InstalledPvVoltage;
     }
   | {
       readonly id: string;
@@ -33,9 +43,22 @@ export type InstalledPowerEdge =
       readonly instance_id: string;
       readonly relationship_id: string;
       readonly switching_configuration_id?: string;
+      /** Bounded carry point for a selected passive DC contact. Project inputs
+       * describe the closed circuit, with no switching or interruption claim. */
+      readonly contact_operating_point?: {
+        readonly maximum_voltage_v: number;
+        readonly maximum_continuous_current_a: number;
+        readonly assumption_id: string;
+        readonly fitted_basis?: InstalledContactBasis;
+        readonly continuous_rating_applicability: 'confirmed' | 'unresolved';
+      };
     };
 
 export interface InstalledPowerTopology {
+  readonly source_protection?: SourceProtectionIntent;
+  readonly fitted_conductors?: readonly FittedConductorRun[];
+  readonly return_links?: readonly InstalledReturnLink[];
+  readonly installed_circuits?: readonly InstalledCircuitWitness[];
   readonly domains: readonly InstalledElectricalDomain[];
   readonly bindings: readonly InstalledPowerBinding[];
   /** Directed edges are explicit; bidirectional operation needs two edges. Domain IDs are bus endpoints. */

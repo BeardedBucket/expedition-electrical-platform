@@ -1,6 +1,8 @@
 import { passportDigest, serializePassportValue } from './portable-json.js';
 
 export const CANONICAL_VERIFICATION_REVISION = 'canonical-engineering-verification.v1';
+export const LEGACY_VERIFICATION_REVISION = 'canonical-engineering-verification.v2';
+export const LEGACY_VERIFICATION_CONFIRMATION = 'approve_exact_legacy_content_verification';
 export interface CanonicalVerificationEvent {
   readonly id: string;
   readonly revision: number;
@@ -20,6 +22,43 @@ export interface CanonicalVerificationEvent {
   };
   readonly previous_event_digest?: string;
 }
+
+export interface LegacyVerificationBinding {
+  readonly component_id: string;
+  readonly leaf: string;
+  readonly target_generation: string;
+  readonly file_digest: string;
+  readonly snapshot: string;
+  readonly content_digest: string;
+  readonly lineage_digest: string;
+  readonly reconciliation_id: string;
+  readonly reconciliation_head: string;
+  readonly evidence_digest: string;
+  readonly prior_status: 'unverified' | 'verified' | null;
+}
+
+export interface LegacyVerificationApproval {
+  readonly decision: typeof LEGACY_VERIFICATION_CONFIRMATION;
+  readonly actor: CanonicalVerificationEvent['actor'];
+  readonly recorded_at: string;
+  readonly rationale: string;
+  readonly binding: LegacyVerificationBinding;
+  readonly preview_digest: string;
+}
+
+export interface LegacyCanonicalVerificationEvent extends Omit<
+  CanonicalVerificationEvent,
+  'policy_version' | 'promotion_binding'
+> {
+  readonly policy_version: typeof LEGACY_VERIFICATION_REVISION;
+  readonly origin: {
+    readonly kind: 'legacy_current_content';
+    readonly approval: LegacyVerificationApproval;
+    readonly approval_digest: string;
+  };
+}
+export type AnyCanonicalVerificationEvent =
+  CanonicalVerificationEvent | LegacyCanonicalVerificationEvent;
 
 /** Conservative whole-record binding: only authority state and its own history
  * are excluded to avoid a self-referential digest. Evidence, amendments, model
@@ -42,9 +81,12 @@ export const canonicalLineageDigest = (record: Record<string, unknown>): string 
   passportDigest({
     source_refs: record.source_refs ?? null,
     amendment_history: record.amendment_history ?? null,
+    ...(record.current_source_bindings
+      ? { current_source_bindings: record.current_source_bindings }
+      : {}),
   });
 export const canonicalVerificationEventId = (
-  event: Omit<CanonicalVerificationEvent, 'id'>,
+  event: Omit<CanonicalVerificationEvent, 'id'> | Omit<LegacyCanonicalVerificationEvent, 'id'>,
 ): string => `engineering-verification.${passportDigest(event).slice(7)}`;
 
 export const canonicalVerificationHistoryValid = (record: Record<string, unknown>): boolean => {
@@ -54,11 +96,14 @@ export const canonicalVerificationHistoryValid = (record: Record<string, unknown
   if (history === undefined) return false;
   if (!Array.isArray(history) || !history.length) return false;
   try {
+    const approvals = new Set<string>();
     for (const [i, raw] of history.entries()) {
-      const e = raw as CanonicalVerificationEvent;
+      const e = raw as AnyCanonicalVerificationEvent;
       if (
         !e ||
-        e.policy_version !== CANONICAL_VERIFICATION_REVISION ||
+        ![CANONICAL_VERIFICATION_REVISION, LEGACY_VERIFICATION_REVISION].includes(
+          e.policy_version,
+        ) ||
         e.revision !== i + 1 ||
         e.component_id !== record.id ||
         e.actor?.kind !== 'operator_label' ||
@@ -68,18 +113,31 @@ export const canonicalVerificationHistoryValid = (record: Record<string, unknown
         e.content_digest !== passportDigest(e.content_snapshot) ||
         e.content_snapshot.id !== e.component_id ||
         e.lineage_digest !== canonicalLineageDigest(e.content_snapshot) ||
-        Object.keys(e.promotion_binding ?? {})
-          .sort()
-          .join(',') !== 'approval_digest,job_id,promotion_digest,write_digest' ||
-        !e.promotion_binding.job_id ||
-        ![
-          e.promotion_binding.approval_digest,
-          e.promotion_binding.promotion_digest,
-          e.promotion_binding.write_digest,
-        ].every((d) => /^sha256:[a-f0-9]{64}$/.test(d)) ||
         e.previous_event_digest !== (i ? passportDigest(history[i - 1]) : undefined)
       )
         return false;
+      if (e.policy_version === CANONICAL_VERIFICATION_REVISION) {
+        if (
+          'origin' in e ||
+          Object.keys(e.promotion_binding ?? {})
+            .sort()
+            .join(',') !== 'approval_digest,job_id,promotion_digest,write_digest' ||
+          !e.promotion_binding.job_id ||
+          ![
+            e.promotion_binding.approval_digest,
+            e.promotion_binding.promotion_digest,
+            e.promotion_binding.write_digest,
+          ].every(isVerificationDigest)
+        )
+          return false;
+      } else {
+        if (
+          !legacyEventValid(e, history.slice(0, i)) ||
+          approvals.has(e.origin.approval.preview_digest)
+        )
+          return false;
+        approvals.add(e.origin.approval.preview_digest);
+      }
       const { id, ...content } = e;
       if (
         id !== canonicalVerificationEventId(content) ||
@@ -93,6 +151,89 @@ export const canonicalVerificationHistoryValid = (record: Record<string, unknown
     return false;
   }
 };
+
+const isVerificationDigest = (value: unknown) =>
+  typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
+
+const exactKeys = (value: object, keys: readonly string[]) =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+export const legacyVerificationPreviewDigest = (binding: LegacyVerificationBinding) =>
+  passportDigest({ kind: 'legacy-current-content-preview.v1', binding });
+
+function legacyEventValid(event: LegacyCanonicalVerificationEvent, prior: unknown[]) {
+  const { origin, content_snapshot: content } = event;
+  const approval = origin?.approval;
+  const binding = approval?.binding;
+  const keys = [
+    'component_id',
+    'leaf',
+    'target_generation',
+    'file_digest',
+    'snapshot',
+    'content_digest',
+    'lineage_digest',
+    'reconciliation_id',
+    'reconciliation_head',
+    'evidence_digest',
+    'prior_status',
+  ];
+  const eventKeys = [
+    'id',
+    'revision',
+    'policy_version',
+    'actor',
+    'authority_boundary',
+    'recorded_at',
+    'component_id',
+    'content_digest',
+    'content_snapshot',
+    'lineage_digest',
+    'origin',
+    ...(prior.length ? ['previous_event_digest'] : []),
+  ];
+  if (
+    !binding ||
+    !exactKeys(event, eventKeys) ||
+    !exactKeys(event.actor, ['kind', 'identifier']) ||
+    !exactKeys(binding, keys) ||
+    !exactKeys(origin, ['kind', 'approval', 'approval_digest']) ||
+    !exactKeys(approval, [
+      'decision',
+      'actor',
+      'recorded_at',
+      'rationale',
+      'binding',
+      'preview_digest',
+    ]) ||
+    origin.kind !== 'legacy_current_content' ||
+    'promotion_binding' in event ||
+    approval.decision !== LEGACY_VERIFICATION_CONFIRMATION ||
+    typeof approval.rationale !== 'string' ||
+    !approval.rationale.trim() ||
+    approval.recorded_at !== event.recorded_at ||
+    passportDigest(approval.actor) !== passportDigest(event.actor) ||
+    passportDigest(approval) !== origin.approval_digest ||
+    approval.preview_digest !== legacyVerificationPreviewDigest(binding) ||
+    binding.component_id !== event.component_id ||
+    !/^[a-z0-9][a-z0-9._-]+$/.test(binding.component_id) ||
+    binding.leaf !== binding.component_id + '.yaml' ||
+    binding.content_digest !== event.content_digest ||
+    binding.lineage_digest !== event.lineage_digest ||
+    typeof binding.reconciliation_id !== 'string' ||
+    !binding.reconciliation_id.trim() ||
+    !keys
+      .slice(2)
+      .filter((key) => !['reconciliation_id', 'prior_status'].includes(key))
+      .every((key) => isVerificationDigest(binding[key as keyof LegacyVerificationBinding])) ||
+    ![null, 'verified', 'unverified'].includes(binding.prior_status)
+  )
+    return false;
+  const previous = { ...content };
+  if (binding.prior_status !== null) previous.verification_status = binding.prior_status;
+  if (prior.length) previous.engineering_verification_history = prior;
+  return canonicalVerificationSnapshot(previous) === binding.snapshot;
+}
 
 export const hasCurrentCanonicalVerification = (record: Record<string, unknown>): boolean => {
   if (record.verification_status !== 'verified') return false;

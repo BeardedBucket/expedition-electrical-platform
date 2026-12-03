@@ -383,6 +383,37 @@ export const calculateDesignUsableEnergy = (
   };
 };
 
+/** One native unit has no inter-unit series/parallel connection. This separate
+ * primitive does not manufacture a {1,1} manufacturer stacking permission. */
+export const deriveNativeBatteryUnit = (
+  battery: Pick<
+    BatteryEngineeringInput,
+    'nominalVoltageV' | 'nominalCapacityAh' | 'nominalEnergyWh'
+  >,
+): CalculationResult<BatteryBankResult> => {
+  if (
+    !validPositive(battery.nominalVoltageV) ||
+    !validNonNegative(battery.nominalCapacityAh) ||
+    (battery.nominalEnergyWh !== undefined && !validNonNegative(battery.nominalEnergyWh))
+  )
+    return invalid(['Native battery voltage/capacity/energy invalid']);
+  const energy = battery.nominalEnergyWh ?? battery.nominalVoltageV * battery.nominalCapacityAh;
+  if (!Number.isFinite(energy)) return invalid(['Native energy arithmetic overflow']);
+  return {
+    ok: true,
+    value: {
+      seriesCount: 1,
+      parallelCount: 1,
+      totalUnitCount: 1,
+      nominalVoltageV: battery.nominalVoltageV,
+      nominalCapacityAh: battery.nominalCapacityAh,
+      nominalEnergyWh: energy,
+      nominalEnergyBasis: battery.nominalEnergyWh === undefined ? 'calculated' : 'manufacturer',
+    },
+    warnings: [],
+  };
+};
+
 export const deriveBatteryBank = (
   battery: BatteryEngineeringInput,
   topology: BatteryTopology,

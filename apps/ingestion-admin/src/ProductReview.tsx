@@ -118,15 +118,10 @@ export function ProductReview({
       action,
       input: {
         reviewer_id: reviewer.trim(),
+        expected_lifecycle_snapshot: job.product_review_lifecycle?.expected_lifecycle_snapshot,
         ...(notes.trim() ? { reviewed_decisions: [notes.trim()] } : {}),
         ...(action === 'approve' ? { promotion_decisions: selections } : {}),
-        ...(action === 'defer'
-          ? {
-              expected_lifecycle_snapshot:
-                job.product_review_lifecycle?.expected_lifecycle_snapshot,
-              ...(deferReason ? { defer_reason: deferReason } : {}),
-            }
-          : {}),
+        ...(action === 'defer' && deferReason ? { defer_reason: deferReason } : {}),
       },
     });
   }

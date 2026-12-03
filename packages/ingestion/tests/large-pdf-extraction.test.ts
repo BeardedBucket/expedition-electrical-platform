@@ -78,6 +78,18 @@ beforeEach(() => {
 });
 
 describe('large PDF extraction boundary', () => {
+  it('dispatches signed generic-binary PDF bytes without changing MIME or captured bytes', async () => {
+    parser();
+    const input = { ...source(64), media_type: 'application/octet-stream' };
+    input.body.bytes.set(new TextEncoder().encode('%PDF-'));
+    const before = new Uint8Array(input.body.bytes);
+    const result = await extractDocumentAsync(input);
+    expect(result.extractor).toBe('pdfjs');
+    expect(input.media_type).toBe('application/octet-stream');
+    expect(input.body.bytes).toEqual(before);
+    const unsigned = { ...source(64), media_type: 'application/octet-stream' };
+    expect((await extractDocumentAsync(unsigned)).status).toBe('unsupported');
+  });
   it.each([10_100, 50_000, 50_001])(
     'bounds %i retained items with independent PDF defaults',
     async (count) => {

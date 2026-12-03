@@ -1,3 +1,8 @@
+import operationalPlan from '../../../data/schemas/operational-plan.schema.json' with { type: 'json' };
+import standardsPlan from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
+import operationalReport from '../../../data/schemas/operational-adequacy.schema.json' with { type: 'json' };
+import operatingPointSchema from '../../../data/schemas/engineering-operating-point.schema.json' with { type: 'json' };
+import evaluationProvenance from '../../../data/schemas/evaluation-provenance.schema.json' with { type: 'json' };
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import componentSchema from '../../../data/schemas/component.schema.json' with { type: 'json' };
@@ -18,7 +23,17 @@ const AjvCtor = Ajv2020 as unknown as new (options: Record<string, unknown>) => 
 };
 const ajv = new AjvCtor({ allErrors: true, strict: false, strictNumbers: true });
 (addFormats as unknown as (instance: unknown) => void)(ajv);
-for (const schema of [componentSchema, referenceSchema, topologySchema, inputSchema])
+for (const schema of [
+  operationalPlan,
+  standardsPlan,
+  operationalReport,
+  operatingPointSchema,
+  evaluationProvenance,
+  componentSchema,
+  referenceSchema,
+  topologySchema,
+  inputSchema,
+])
   ajv.addSchema(schema);
 const validateInput = ajv.compile(inputSchema);
 const validatePassport = ajv.compile(passportSchema);

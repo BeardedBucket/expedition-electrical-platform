@@ -1,3 +1,8 @@
+import { evaluateOperationalInstalledSystem } from './installed-operational-adequacy.js';
+import { evaluateInstalledPvCircuit } from './installed-pv-circuit.js';
+import { type EngineeringEvaluationContext } from './evaluation-authority.js';
+import type { ProjectPolicyAuthority } from './project-policy-authority.js';
+import { scopedFunctionalCheckStatus } from './functional-engineering-evaluation.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type {
   EngineeringPassport,
@@ -13,6 +18,7 @@ import {
   WHOLE_SYSTEM_EVALUATOR_REVISION,
 } from './installed-system-context.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
+import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
   evaluateInstalledScheduledDemand,
   evaluateInstalledBatteryBanks,
@@ -26,8 +32,25 @@ export {
 export const evaluateInstalledSystem = (
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
 ): EngineeringPassport => {
-  const context = createInstalledSystemContext(input, catalog);
+  if (input.requirements.operational_plan) {
+    createInstalledSystemContext(input, catalog, evaluationContext, projectPolicyAuthority);
+    return evaluateOperationalInstalledSystem(
+      input,
+      catalog,
+      evaluationContext,
+      evaluateInstalledSystem,
+      projectPolicyAuthority,
+    );
+  }
+  const context = createInstalledSystemContext(
+    input,
+    catalog,
+    evaluationContext,
+    projectPolicyAuthority,
+  );
   const {
     request,
     topology,
@@ -78,7 +101,7 @@ export const evaluateInstalledSystem = (
         'Power topology requires individually addressed devices; bank multiplicity is declared separately.',
         instance,
       );
-    if (component.verification_status !== 'verified')
+    if (!evaluationContext && component.verification_status !== 'verified')
       decide(
         `review:${instance.id}`,
         'unresolved',
@@ -156,9 +179,121 @@ export const evaluateInstalledSystem = (
       request.requirements.environment,
     );
 
-  const bindingStates = evaluateInstalledPowerTopology(context);
-  const energy = evaluateInstalledScheduledDemand(context, bindingStates);
-  evaluateInstalledBatteryBanks(context);
+  for (const scenario of request.requirements.pv_circuits ?? []) {
+    if (scenario.version !== 'installed-pv-scenario.v3')
+      throw new TypeError('Only the explicit versioned circuit enters this input seam');
+    const circuit = evaluateInstalledPvCircuit(
+      request,
+      [...components.values()],
+      scenario,
+      evaluationContext,
+    );
+    for (const check of circuit.circuit_checks)
+      decide(
+        'pv-circuit:' + scenario.controller_instance_id + ':' + check.id,
+        check.status,
+        'pv_circuit_' + check.id,
+        check.reason,
+        check.inputs,
+      );
+  }
+  const functional = request.requirements.functional_engineering
+    ? evaluateFunctionalEngineering(
+        request.requirements.functional_engineering,
+        [...instances.values()],
+        [...components.values()],
+        evaluationContext,
+      )
+    : undefined;
+  const { bindingStates, routedSources } = evaluateInstalledPowerTopology(context, functional);
+  const instantaneous = !!request.requirements.operating_point;
+  const energy: EngineeringPassport['result']['energy'] = instantaneous
+    ? {
+        status: 'unresolved',
+        completeness: 'incomplete',
+        basis: 'device-side',
+        resolved_subtotal_energy_wh: 0,
+        unresolved_contributions: [{ kind: 'evaluation', reason: 'outside_declared_scope' }],
+      }
+    : evaluateInstalledScheduledDemand(context, bindingStates);
+  evaluateInstalledBatteryBanks(context, routedSources);
+  if (functional) {
+    const sourceTrace = new Map<string, string[]>();
+    for (const record of components.values())
+      for (const fact of record.engineering_profile?.source_specification?.facts ?? []) {
+        if (sourceTrace.has(fact.id))
+          throw new TypeError('Ambiguous functional source fact identity across product records');
+        const traceIds: string[] = [];
+        context.consume(
+          record,
+          `engineering_profile.source_specification.facts.${fact.id}`,
+          fact,
+          traceIds,
+        );
+        for (const id of traceIds)
+          facts.set(id, {
+            ...facts.get(id)!,
+            source_native: {
+              state: 'retained_source_fact',
+              source_id: fact.source_id,
+              content_digest: fact.context_digest,
+              locator: fact.locator,
+              original: fact.original,
+              conditions: fact.conditions,
+              unresolved_conditions: fact.unresolved_conditions,
+            },
+          });
+        sourceTrace.set(fact.id, traceIds);
+      }
+    // A positive provisional diagnostic is visible but cannot remove any of the
+    // existing source/product/installation authority predicates. Only an admitted
+    // source or explicitly independent rule NO dominates unrelated UNKNOWNs.
+    for (const check of functional.checks)
+      decide(
+        `functional:${check.id}`,
+        scopedFunctionalCheckStatus(check, functional.version, evaluationContext),
+        check.cause,
+        check.reason,
+        {
+          subject: check.subject,
+          fact_ids: check.fact_ids,
+          diagnostic_inputs: check.inputs ?? null,
+          authority: check.authority ?? functional.authority,
+          ...(functional.version === 'functional-engineering.v2'
+            ? { diagnostic_truth: check.truth }
+            : {}),
+        },
+        check.fact_ids.flatMap((id) => sourceTrace.get(id) ?? []),
+      );
+    for (let index = 0; index < decisions.length; index++)
+      if (decisions[index]!.id.startsWith('functional:'))
+        decisions[index] = {
+          ...decisions[index]!,
+          rule_id: functional.rule_data.id,
+          rule_revision: functional.rule_data.version,
+        };
+    for (const item of functional.calculations)
+      context.derive(
+        `functional:${item.id}`,
+        item.formula,
+        {
+          values: item.inputs,
+          source_fact_ids: item.fact_ids,
+          assumptions: item.assumptions,
+          authority: functional.authority,
+        },
+        { value: item.value, relation: item.relation ?? 'equals' },
+        item.unit,
+        item.fact_ids.flatMap((id) => sourceTrace.get(id) ?? []),
+      );
+    for (let index = 0; index < calculations.length; index++)
+      if (calculations[index]!.id.startsWith('functional:'))
+        calculations[index] = {
+          ...calculations[index]!,
+          rule_id: functional.rule_data.id,
+          rule_revision: functional.rule_data.version,
+        };
+  }
   for (const context of topology.bonding_contexts ?? []) {
     const component = componentFor(context.instance_id);
     endpointDomain(context.domain_id);
@@ -190,14 +325,18 @@ export const evaluateInstalledSystem = (
   };
   const aggregate = evaluateSystem({
     systemId: installation.id,
-    scope: { mixedVoltage: 'required', loadStates: 'required' },
+    scope: { mixedVoltage: 'required', loadStates: instantaneous ? 'omitted' : 'required' },
     mixedVoltage: subsystem,
-    loadStates: {
-      severity: severityOf(energyStatus),
-      code: 'installed_system.energy',
-      message: 'Device-side scheduled energy.',
-      ...energy,
-    },
+    ...(!instantaneous
+      ? {
+          loadStates: {
+            severity: severityOf(energyStatus),
+            code: 'installed_system.energy',
+            message: 'Device-side scheduled energy.',
+            ...energy,
+          },
+        }
+      : {}),
   });
   const componentBindings = [...components.values()]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -214,6 +353,7 @@ export const evaluateInstalledSystem = (
         : { state: 'unknown' as const },
     }));
   const body = {
+    ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '2.0.0' as const,
     evaluator_revision: WHOLE_SYSTEM_EVALUATOR_REVISION,
     input: request,
@@ -227,9 +367,12 @@ export const evaluateInstalledSystem = (
     examined_evidence: [...facts.values()],
     decisions,
     calculations,
+    ...(functional ? { functional_engineering: functional } : {}),
     result: {
       status,
-      assertion_scope: 'nominal-connectivity-and-device-demand' as const,
+      assertion_scope: instantaneous
+        ? ('instantaneous-connectivity-and-functional-power' as const)
+        : ('nominal-connectivity-and-device-demand' as const),
       installation_safety: 'not_evaluated' as const,
       rule_lifecycle_status: ruleData.status,
       energy,
@@ -247,4 +390,26 @@ export const evaluateInstalledSystem = (
   // non-finite calculation to null or erase an unresolved undefined field.
   const portableBody = JSON.parse(serializePassportValue(body)) as typeof body;
   return { ...portableBody, passport_digest: passportDigest(portableBody) };
+};
+
+/** Evaluate each declared operating alternative with the identical bound physical
+ * catalog and mandatory production rules. No remedy acquires permission from a
+ * sizing formula alone; callers must rebind different hardware in Phase5. */
+export const evaluateInstalledOperationalAlternatives = (
+  input: WholeSystemEvaluationInput,
+  catalog: readonly ComponentLibraryRecord[],
+  plans: readonly import('./operational-plan.js').OperationalPlan[],
+  context?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
+): readonly EngineeringPassport[] => {
+  if (new Set(plans.map((p) => p.id)).size !== plans.length)
+    throw Error('Duplicate alternative identity');
+  return plans.map((plan) =>
+    evaluateInstalledSystem(
+      { ...input, requirements: { ...input.requirements, operational_plan: plan } },
+      catalog,
+      context,
+      projectPolicyAuthority,
+    ),
+  );
 };

@@ -6,6 +6,7 @@ import {
   calculateLoadPower,
   calculateNominalEnergy,
   deriveBatteryBank,
+  deriveNativeBatteryUnit,
   enumerateFeasibleBankConfigurations,
   enumerateFeasibleBankConfigurationsForRequirements,
   evaluateBatteryBankConfiguration,
@@ -20,6 +21,7 @@ import {
   type BatteryEngineeringInput,
 } from '../src/index.js';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
+import { syntheticAuthorizedBankUnit } from './fixtures/battery-bank.js';
 
 const battery = {
   id: 'battery',
@@ -31,29 +33,6 @@ const battery = {
   peakDischargeDurationS: 10,
   allowedSeriesCount: { min: 1, max: 2 },
   allowedParallelCount: { min: 1, max: 4 },
-};
-
-const loadEpochBattery = async (): Promise<BatteryEngineeringInput> => {
-  const result = await loadComponentLibraryFile(
-    path.resolve('data/components/epoch-batteries.b24100a-c.yaml'),
-  );
-  if (!result.ok) throw new Error(result.errors.join('; '));
-  const component = result.value;
-  const scalar = (value: number | number[] | null | undefined): number => {
-    if (typeof value !== 'number') throw new Error('Expected a scalar numeric component field.');
-    return value;
-  };
-  return {
-    id: component.id,
-    nominalVoltageV: scalar(component.electrical?.nominal_voltage_v),
-    nominalCapacityAh: scalar(component.battery?.nominal_capacity_ah),
-    nominalEnergyWh: scalar(component.battery?.nominal_energy_wh),
-    continuousDischargeCurrentA: scalar(component.electrical?.continuous_discharge_current_a),
-    peakDischargeCurrentA: scalar(component.electrical?.peak_discharge_current_a),
-    peakDischargeDurationS: scalar(component.electrical?.peak_discharge_duration_s),
-    allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
-    allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
-  };
 };
 
 describe('battery and power-flow primitives', () => {
@@ -661,10 +640,10 @@ describe('battery bank requirement aggregation', () => {
     );
   });
 
-  it('evaluates every canonical Epoch aggregate scenario without ranking topologies', async () => {
-    const epoch = await loadEpochBattery();
+  it('evaluates aggregate scenarios with explicit synthetic permissions without ranking topologies', () => {
+    const authorizedBank = syntheticAuthorizedBankUnit;
     const scenarioA = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       requirements: {
         nominalVoltageV: 25.6,
@@ -683,7 +662,7 @@ describe('battery bank requirement aggregation', () => {
     ]);
 
     const scenarioB = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 2, parallelCount: 1 },
       requirements: {
         nominalVoltageV: 51.2,
@@ -694,7 +673,7 @@ describe('battery bank requirement aggregation', () => {
     expect(scenarioB.status).toBe('PASS');
 
     const scenarioC = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 2, parallelCount: 1 },
       requirements: {
         nominalVoltageV: 51.2,
@@ -710,7 +689,7 @@ describe('battery bank requirement aggregation', () => {
 
     expect(
       evaluateBatteryBankConfiguration({
-        battery: epoch,
+        battery: authorizedBank,
         selectedTopology: { seriesCount: 1, parallelCount: 1 },
         requirements: {
           nominalVoltageV: 25.6,
@@ -721,7 +700,7 @@ describe('battery bank requirement aggregation', () => {
     ).toBe('PASS');
     expect(
       evaluateBatteryBankConfiguration({
-        battery: epoch,
+        battery: authorizedBank,
         selectedTopology: { seriesCount: 1, parallelCount: 1 },
         requirements: {
           nominalVoltageV: 25.6,
@@ -732,7 +711,7 @@ describe('battery bank requirement aggregation', () => {
     ).toBe('battery.bank.surge_duration_insufficient');
 
     const noVoltageMatch = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       requirements: { nominalVoltageV: 76.8 },
     });
@@ -740,14 +719,14 @@ describe('battery bank requirement aggregation', () => {
     expect(noVoltageMatch.feasibleAlternatives).toEqual([]);
 
     const noCurrentMatch = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       requirements: { nominalVoltageV: 25.6, continuousDischargeCurrentA: 500 },
     });
     expect(noCurrentMatch.feasibleAlternatives).toEqual([]);
 
     const unresolved = evaluateBatteryBankConfiguration({
-      battery: { ...epoch, continuousDischargeCurrentA: undefined },
+      battery: { ...authorizedBank, continuousDischargeCurrentA: undefined },
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       requirements: { nominalVoltageV: 25.6, continuousDischargeCurrentA: 145 },
     });
@@ -755,7 +734,7 @@ describe('battery bank requirement aggregation', () => {
     expect(unresolved.feasibleAlternatives).toEqual([]);
 
     const noRequirements = evaluateBatteryBankConfiguration({
-      battery: epoch,
+      battery: authorizedBank,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
     });
     expect(noRequirements.status).toBe('PASS');
@@ -1126,28 +1105,30 @@ describe('real epoch battery canonical integration', () => {
       nominalVoltageV: asNumber(component.electrical?.nominal_voltage_v),
       nominalCapacityAh: asNumber(component.battery?.nominal_capacity_ah),
       nominalEnergyWh: asNumber(component.battery?.nominal_energy_wh),
-      continuousDischargeCurrentA: asNumber(component.electrical?.continuous_discharge_current_a),
-      peakDischargeCurrentA: asNumber(component.electrical?.peak_discharge_current_a),
-      peakDischargeDurationS: asNumber(component.electrical?.peak_discharge_duration_s),
       allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
       allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
     };
-
-    const expected = [
-      [1, 1, 2560],
-      [1, 2, 5120],
-      [1, 3, 7680],
-      [2, 1, 5120],
-      [2, 4, 20480],
-    ] as const;
-    for (const [seriesCount, parallelCount, nominalEnergyWh] of expected) {
-      expect(deriveBatteryBank(batteryFromCanonical, { seriesCount, parallelCount })).toMatchObject(
-        {
-          ok: true,
-          value: { nominalEnergyWh, nominalEnergyBasis: 'manufacturer' },
-        },
-      );
-    }
+    expect(deriveNativeBatteryUnit(batteryFromCanonical)).toMatchObject({
+      ok: true,
+      value: {
+        nominalVoltageV: 25.6,
+        nominalCapacityAh: 100,
+        nominalEnergyWh: 2560,
+        nominalEnergyBasis: 'manufacturer',
+      },
+    });
+    expect(component.electrical?.continuous_discharge_current_a).toBeUndefined();
+    expect(component.conditional_engineering).toMatchObject({
+      kind: 'battery_bank',
+      max_series: 2,
+      max_parallel: 4,
+      continuous_discharge_a: 120,
+    });
+    expect(
+      deriveBatteryBank(batteryFromCanonical, { seriesCount: 2, parallelCount: 4 }),
+    ).toMatchObject({
+      ok: false,
+    });
   });
 
   it('falls back to calculated V×Ah energy only when source energy is absent', () => {

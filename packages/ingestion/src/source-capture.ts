@@ -373,7 +373,17 @@ const classifySuccessfulCapture = (
   const inspectionText = decodeInspectionText(source);
   const pdf = looksLikePdf(source.body.bytes);
   const html = looksLikeHtml(inspectionText);
-  const declaredPdf = mediaType === 'application/pdf';
+  // Some manufacturer-linked download hosts publish PDF attachments as generic
+  // binary. Both a PDF filename declaration and the actual signature are needed;
+  // neither a URL suffix nor arbitrary octet-stream bytes grant capture authority.
+  // Keep the original MIME/header evidence; extraction owns parser dispatch.
+  const binaryPdfAttachment =
+    mediaType === 'application/octet-stream' &&
+    pdf &&
+    /(?:^|;)\s*filename\s*=\s*(?:"[^"\r\n]+\.pdf"|[^;\s\r\n]+\.pdf)(?:\s*;|\s*$)/i.test(
+      source.metadata?.['content-disposition'] ?? '',
+    );
+  const declaredPdf = mediaType === 'application/pdf' || binaryPdfAttachment;
   const declaredHtml = mediaType?.includes('html') || mediaType?.startsWith('text/');
 
   if (!mediaType) {

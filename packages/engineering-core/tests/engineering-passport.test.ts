@@ -1,15 +1,17 @@
+import { evaluateInstalledSystem, replayEngineeringPassport } from './fixtures/reviewed-system.js';
 import { describe, expect, it } from 'vitest';
 import {
-  evaluateInstalledSystem,
   parseEngineeringPassport,
   serializeEngineeringPassport,
-  replayEngineeringPassport,
   passportDigest,
   serializePassportValue,
   installedSystemRuleData,
 } from '../src/engineering-passport.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
-import { completeInstalledSystemFixture } from './fixtures/whole-system.js';
+import {
+  completeInstalledSystemFixture,
+  fittedWholeSystemFixture,
+} from './fixtures/whole-system.js';
 import { exportPassportProof } from './fixtures/passport-artifact.js';
 
 const evaluate = () => {
@@ -27,7 +29,9 @@ const replace = (
 
 describe('portable installed-system engineering passport', () => {
   it('proves explicit 12 -> 24 -> 12 domains with reviewed synthetic facts', () => {
-    const passport = evaluate();
+    const { input, catalog } = fittedWholeSystemFixture();
+    const passport = evaluateInstalledSystem(input, catalog);
+    expect(passport.decisions.filter((decision) => decision.status !== 'satisfied')).toEqual([]);
     expect(passport.result.status).toBe('satisfied');
     expect(passport.result.system_evaluation.status).toBe('PASS');
     expect(
@@ -345,7 +349,7 @@ describe('portable installed-system engineering passport', () => {
   });
 
   it('advisory state cannot become product ratings or engineering exclusion', () => {
-    const { input, catalog } = completeInstalledSystemFixture();
+    const { input, catalog } = fittedWholeSystemFixture();
     replace(catalog, 0, {
       advisory_refs: [{ id: 'fixture.critical', status: 'critical', continuous_power_w: 99999 }],
     });
@@ -358,7 +362,7 @@ describe('portable installed-system engineering passport', () => {
   });
 
   it('rejects builder/commercial policy at the input boundary', () => {
-    const { input, catalog } = completeInstalledSystemFixture();
+    const { input, catalog } = fittedWholeSystemFixture();
     expect(() =>
       evaluateInstalledSystem(
         { ...input, builder: { preferredManufacturers: ['fixture'] } } as typeof input,

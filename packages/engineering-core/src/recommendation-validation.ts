@@ -1,3 +1,8 @@
+import operationalPlan from '../../../data/schemas/operational-plan.schema.json' with { type: 'json' };
+import standardsPlan from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
+import operationalReport from '../../../data/schemas/operational-adequacy.schema.json' with { type: 'json' };
+import operatingPoint from '../../../data/schemas/engineering-operating-point.schema.json' with { type: 'json' };
+import provenance from '../../../data/schemas/evaluation-provenance.schema.json' with { type: 'json' };
 import Ajv2020 from 'ajv/dist/2020.js';
 import component from '../../../data/schemas/component.schema.json' with { type: 'json' };
 import generationInput from '../../../data/schemas/architecture-generation-input.schema.json' with { type: 'json' };
@@ -28,6 +33,11 @@ const ajv = new Ctor({
   validateFormats: false,
 });
 for (const schema of [
+  operationalPlan,
+  standardsPlan,
+  operationalReport,
+  operatingPoint,
+  provenance,
   component,
   reference,
   topology,

@@ -1,5 +1,20 @@
 # Copilot Workflow
 
+## Wave 3 development handoff
+
+After the [bounded Wave 3 closeout](CANONICAL_CORPUS_POPULATION_WAVE3.md#final-bounded-checkpoint),
+Copilot owns source acquisition, ingestion parsing and extraction, candidate
+normalization, revision and applicability detection, ingestion lifecycle and
+the ingestion-facing maintenance portal. Codex owns the engineering evaluator,
+operating modes, topology, energy flow, circuit sizing, protection and installed
+reference cases.
+
+The owner provisions separate working checkouts and controls Git integration.
+Coordinate changes to canonical schemas, typed engineering definitions,
+source-evidence and maintenance authorization contracts, verification provenance
+and cross-phase fixtures before either workstream modifies them. Preserve source
+facts, conditions, unknowns and engineering safeguards across these interfaces.
+
 ## Recommended proof-of-concept workflow
 
 Use Copilot/Agent locally in VS Code against a normal Git clone. This avoids requiring the GitHub Copilot coding-agent app to create branches or pull requests on your behalf.

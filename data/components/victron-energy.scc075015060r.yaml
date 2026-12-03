@@ -147,20 +147,1120 @@ amendment_history:
       - victron.smartsolar-mppt-75-15.product-page
       - victron.smartsolar-mppt-75-15.manual-rev10
       - victron.smartsolar-charge-controller-overview-datasheet
+  - candidate_id: wave3.legacy.conditional.victron-energy.scc075015060r
+    decision_attribution:
+      reviewed_at: 2026-12-01T20:52:51.827Z
+      reviewer_id: BeardedBucket — Project Owner (Human)
+    engineering_correction:
+      base_engineering_digest: sha256:0040e9b24a27c0aa287b46df801d79324dada888c1b099b8e6787e336e6a33fd
+      base_file_digest: sha256:1ad06a27dadc90157bec0e9b685486187d4539c34401deb55927c4b99905550a
+      base_lineage_digest: sha256:bed09fe59a7a82ed92e08d3e80f1a38a02f485b9c400122db7ef6393513ac742
+      component_id: victron-energy.scc075015060r
+      conditional_engineering:
+        battery_port_id: smartsolar.battery-output
+        input_port_id: smartsolar.pv-input
+        kind: pv_voltage
+        locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+          drawing
+        maximum_isc_a: 15
+        maximum_voc_v: 75
+        model: SCC075015060R
+        nominal_power:
+          - battery_class_v: 12
+            power_w: 220
+          - battery_class_v: 24
+            power_w: 440
+        path_id: smartsolar.pv-to-battery-charge
+        publication_notes:
+          - Strict startup above actual battery-terminal voltage plus 5 V.
+            Running minimum uses actual battery-terminal voltage plus 1 V.
+          - Recovery after error 33 is separate at 70 V or below. The 75 V
+            absolute maximum remains independent.
+          - Input power limiting above class nominal does not relax PV or output
+            limits.
+          - Installation overview identifies PV, battery and load positive and
+            negative screw connections with a published 0.75 N·m terminal
+            torque.
+          - Specifications §9.1 groups the 75/15 with the 15 A continuous
+            load-current row and automatic load disconnect. Settings and
+            source/fault-feed behavior remain separate. Physical-only load
+            terminals receive no executable path.
+          - The separate isolated chassis ground passage is specific to 100/20.
+            Internal shared return and galvanic isolation remain unasserted.
+        rated_output_a: 15
+        recovery_offset_v: 5
+        running_offset_v: 1
+        source_ref_id: victron.75-15.current.specifications
+        startup_offset_v: 5
+      new_source_refs:
+        - content_hash: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+          id: victron.75-15.current.specifications
+          locator: §9.1 75/15 ratings and footnotes
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/technical-specifications.html
+        - content_hash: sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+          fact_ids:
+            - victron.75-15.current.installation.terminal-pairs
+          id: victron.75-15.current.installation
+          locator: §4.4–4.6 connections and grounding
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/installation.html
+        - content_hash: sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+          id: victron.75-15.current.drawing
+          locator: p1 exact SCC075015060R SKU
+          publisher: Victron Energy
+          type: manufacturer_drawing
+          uri: https://www.victronenergy.com/upload/documents/BlueSolar-%26-SmartSolar-MPPT-75-10-%26-75-15.pdf
+        - content_hash: sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+          id: victron.75-15.current.troubleshooting
+          locator: §8.5.6 error 33
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/troubleshooting.html
+      pv_terminal_projection:
+        groups:
+          - negative_label: PV negative
+            port_id: smartsolar.pv-input
+            positive_label: PV positive
+          - negative_label: Battery negative
+            port_id: smartsolar.battery-output
+            positive_label: Battery positive
+        physical_only_groups:
+          - group_id: smartsolar.load-terminals
+            negative_label: Load negative
+            positive_label: Load positive
+        source_fact_id: victron.75-15.current.installation.terminal-pairs
+        source_ref_id: victron.75-15.current.installation
+        termination_torque_nm: 0.75
+      rationale: Retain distinct PV operating regimes and represent all
+        source-supported terminal pairs with exact installation torque.
+      reviewed_source_digests:
+        - sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+        - sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+        - sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+        - sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+      source_bindings:
+        - current_digest: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+          current_ref_id: victron.75-15.current.specifications
+          historical_digest: sha256:c4bbc6836d5139861ad30d73c448e831e86f9338feade96989c66e2e13242ed2
+          historical_ref_id: victron.smartsolar-mppt-75-15.product-page
+          paths:
+            - /electrical
+            - /ports/0/constraints
+            - /conditional_engineering/maximum_voc_v
+            - /conditional_engineering/maximum_isc_a
+            - /conditional_engineering/rated_output_a
+            - /conditional_engineering/startup_offset_v
+            - /conditional_engineering/running_offset_v
+            - /conditional_engineering/nominal_power
+          reason: Old product-page bytes unrecovered. Current manual supports named claims
+            with exact SKU drawing. Historical rev10 and datasheet IDs remain
+            unchanged.
+      supersede_constraints:
+        - id: smartsolar.pv-input.nominal-pv-battery-voltage
+          owner: port
+          owner_id: smartsolar.pv-input
+          prior:
+            id: smartsolar.pv-input.nominal-pv-battery-voltage
+            kind: nominal_design
+            quantity: voltage
+            reference:
+              offset: 5
+              port_id: smartsolar.battery-output
+              relation: greater_than_or_equal
+            unit: V
+        - id: smartsolar.pv-input.overvoltage-recovery
+          owner: port
+          owner_id: smartsolar.pv-input
+          prior:
+            id: smartsolar.pv-input.overvoltage-recovery
+            kind: recovery_hysteresis
+            quantity: voltage
+            recovery:
+              constraint_id: smartsolar.pv-input.max-pv-voc
+              event: overvoltage
+              offset: -5
+              relation: less_than_or_equal
+            unit: V
+      version: canonical-engineering-correction.v1
+    expected_snapshot: sha256:1ad06a27dadc90157bec0e9b685486187d4539c34401deb55927c4b99905550a
+    fields: []
+    review_id: wave3.legacy.conditional.victron-energy.scc075015060r
+    source_ids:
+      - victron.75-15.current.specifications
+      - victron.75-15.current.installation
+      - victron.75-15.current.drawing
+      - victron.75-15.current.troubleshooting
+  - candidate_id: sha256:fe274c9c4c444c0a90d2613a5a2bab04dab5bdac15c05f6260e1e050a9681ac0
+    decision_attribution:
+      reviewed_at: 2026-12-02T04:04:57.195Z
+      reviewer_id: BeardedBucket — Project Owner (Human)
+    engineering_correction:
+      base_engineering_digest: sha256:89cfea858c0fe3174f2234a598c98f92630a8d90a23041bfcb8eb71c32d55139
+      base_file_digest: sha256:e128ee569f993ba07c818ecd34bb37e5d0cc3cee68df17dcd29b3cc2ae77bee6
+      base_lineage_digest: sha256:e78eeb8128e56f82534d3f3591545b29233b7369ceb59ff0c29ef2abd8b46c8f
+      component_id: victron-energy.scc075015060r
+      conditional_engineering:
+        battery_port_id: smartsolar.battery-output
+        input_port_id: smartsolar.pv-input
+        kind: pv_voltage
+        locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+          drawing
+        maximum_isc_a: 15
+        maximum_voc_v: 75
+        model: SCC075015060R
+        nominal_power:
+          - battery_class_v: 12
+            power_w: 220
+          - battery_class_v: 24
+            power_w: 440
+        path_id: smartsolar.pv-to-battery-charge
+        publication_notes:
+          - Strict startup above actual battery-terminal voltage plus 5 V.
+            Running minimum uses actual battery-terminal voltage plus 1 V.
+          - Recovery after error 33 is separate at 70 V or below. The 75 V
+            absolute maximum remains independent.
+          - Input power limiting above class nominal does not relax PV or output
+            limits.
+          - Installation overview identifies PV, battery and load positive and
+            negative screw connections with a published 0.75 N·m terminal
+            torque.
+          - Specifications §9.1 groups the 75/15 with the 15 A continuous
+            load-current row and automatic load disconnect. Settings and
+            source/fault-feed behavior remain separate. Physical-only load
+            terminals receive no executable path.
+          - The separate isolated chassis ground passage is specific to 100/20.
+            Internal shared return and galvanic isolation remain unasserted.
+        rated_output_a: 15
+        rated_output_conditions:
+          full_output_max_altitude_m: 2000
+          full_output_max_c: 40
+          operating_max_altitude_m: 5000
+          operating_max_c: 60
+          operating_min_c: -30
+        recovery_offset_v: 5
+        running_offset_v: 1
+        source_ref_id: victron.75-15.current.specifications
+        startup_offset_v: 5
+      prior_conditional_engineering:
+        battery_port_id: smartsolar.battery-output
+        input_port_id: smartsolar.pv-input
+        kind: pv_voltage
+        locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+          drawing
+        maximum_isc_a: 15
+        maximum_voc_v: 75
+        model: SCC075015060R
+        nominal_power:
+          - battery_class_v: 12
+            power_w: 220
+          - battery_class_v: 24
+            power_w: 440
+        path_id: smartsolar.pv-to-battery-charge
+        publication_notes:
+          - Strict startup above actual battery-terminal voltage plus 5 V.
+            Running minimum uses actual battery-terminal voltage plus 1 V.
+          - Recovery after error 33 is separate at 70 V or below. The 75 V
+            absolute maximum remains independent.
+          - Input power limiting above class nominal does not relax PV or output
+            limits.
+          - Installation overview identifies PV, battery and load positive and
+            negative screw connections with a published 0.75 N·m terminal
+            torque.
+          - Specifications §9.1 groups the 75/15 with the 15 A continuous
+            load-current row and automatic load disconnect. Settings and
+            source/fault-feed behavior remain separate. Physical-only load
+            terminals receive no executable path.
+          - The separate isolated chassis ground passage is specific to 100/20.
+            Internal shared return and galvanic isolation remain unasserted.
+        rated_output_a: 15
+        recovery_offset_v: 5
+        running_offset_v: 1
+        source_ref_id: victron.75-15.current.specifications
+        startup_offset_v: 5
+      rationale: Replace the flat continuous-current field with environmental
+        applicability for the existing published maximum. Unknown derating
+        remains unresolved.
+      reviewed_source_digests:
+        - sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+      supersede_pv_rated_output_a: 15
+      version: canonical-pv-rated-output-correction.v1
+    expected_snapshot: sha256:e128ee569f993ba07c818ecd34bb37e5d0cc3cee68df17dcd29b3cc2ae77bee6
+    fields: []
+    review_id: wave3.final-legacy.victron-energy.scc075015060r.fe274c9c4c444c0a
+    source_ids: []
 capabilities:
   - id: smartsolar.pv-to-battery-charge
     name: PV to battery charging
     type: solar_energy_conversion
 category: solar_charge_controller
+conditional_engineering:
+  battery_port_id: smartsolar.battery-output
+  input_port_id: smartsolar.pv-input
+  kind: pv_voltage
+  locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model drawing
+  maximum_isc_a: 15
+  maximum_voc_v: 75
+  model: SCC075015060R
+  nominal_power:
+    - battery_class_v: 12
+      power_w: 220
+    - battery_class_v: 24
+      power_w: 440
+  path_id: smartsolar.pv-to-battery-charge
+  publication_notes:
+    - Strict startup above actual battery-terminal voltage plus 5 V. Running
+      minimum uses actual battery-terminal voltage plus 1 V.
+    - Recovery after error 33 is separate at 70 V or below. The 75 V absolute
+      maximum remains independent.
+    - Input power limiting above class nominal does not relax PV or output
+      limits.
+    - Installation overview identifies PV, battery and load positive and
+      negative screw connections with a published 0.75 N·m terminal torque.
+    - Specifications §9.1 groups the 75/15 with the 15 A continuous load-current
+      row and automatic load disconnect. Settings and source/fault-feed behavior
+      remain separate. Physical-only load terminals receive no executable path.
+    - The separate isolated chassis ground passage is specific to 100/20.
+      Internal shared return and galvanic isolation remain unasserted.
+  rated_output_a: 15
+  rated_output_conditions:
+    full_output_max_altitude_m: 2000
+    full_output_max_c: 40
+    operating_max_altitude_m: 5000
+    operating_max_c: 60
+    operating_min_c: -30
+  recovery_offset_v: 5
+  running_offset_v: 1
+  source_ref_id: victron.75-15.current.specifications
+  startup_offset_v: 5
+connection_points:
+  - id: smartsolar.pv-input.positive
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+  - id: smartsolar.pv-input.negative
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+  - id: smartsolar.battery-output.positive
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+  - id: smartsolar.battery-output.negative
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+  - id: smartsolar.load-terminals.positive
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+  - id: smartsolar.load-terminals.negative
+    termination_rating:
+      domain: dc
+      source_ref_ids:
+        - victron.75-15.current.installation
+      torque_nm:
+        max: 0.75
+        min: 0.75
+current_source_bindings:
+  - current_digest: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+    current_ref_id: victron.75-15.current.specifications
+    historical_digest: sha256:c4bbc6836d5139861ad30d73c448e831e86f9338feade96989c66e2e13242ed2
+    historical_ref_id: victron.smartsolar-mppt-75-15.product-page
+    paths:
+      - /electrical
+      - /ports/0/constraints
+      - /conditional_engineering/maximum_voc_v
+      - /conditional_engineering/maximum_isc_a
+      - /conditional_engineering/rated_output_a
+      - /conditional_engineering/startup_offset_v
+      - /conditional_engineering/running_offset_v
+      - /conditional_engineering/nominal_power
+    reason: Old product-page bytes unrecovered. Current manual supports named claims
+      with exact SKU drawing. Historical rev10 and datasheet IDs remain
+      unchanged.
 electrical:
-  continuous_charge_current_a: 15
   nominal_voltage_v:
     - 12
     - 24
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: victron-energy.scc075015060r
+    content_digest: sha256:2958d9dfeb19b4b0089fd2972281cc82f2fd33fb52b997e8cf576619900ae0fd
+    content_snapshot:
+      amendment_history:
+        - candidate_id: victron.smartsolar-mppt-75-15.scc075015060r.d-r
+          expected_snapshot: sha256:522609bbaafc266b3b416131f3ab318b5769d6618dd4609baa84275e807fc336
+          fields: []
+          review_id: review.human.scc075015060r.d-r
+          source_ids:
+            - victron.smartsolar-mppt-75-15.product-page
+            - victron.smartsolar-mppt-75-15.manual-rev10
+            - victron.smartsolar-charge-controller-overview-datasheet
+          topology_operations:
+            - fact_ids:
+                - extracted.fact.chargecapability
+              id: smartsolar.pv-to-battery-charge
+              kind: capability
+              operation: add
+              review_id: review.human.scc075015060r.d-r
+              value:
+                id: smartsolar.pv-to-battery-charge
+                name: PV to battery charging
+                type: solar_energy_conversion
+            - fact_ids:
+                - extracted.fact.pvport
+              id: smartsolar.pv-input
+              kind: port
+              operation: add
+              review_id: review.human.scc075015060r.d-r
+              value:
+                constraints:
+                  - id: smartsolar.pv-input.max-pv-voc
+                    kind: absolute_maximum
+                    quantity: voltage
+                    unit: V
+                    value: 75
+                direction: input
+                domain: dc
+                id: smartsolar.pv-input
+            - fact_ids:
+                - extracted.fact.batteryport
+              id: smartsolar.battery-output
+              kind: port
+              operation: add
+              review_id: review.human.scc075015060r.d-r
+              value:
+                direction: output
+                domain: dc
+                id: smartsolar.battery-output
+            - fact_ids:
+                - extracted.fact.chargepath
+              id: smartsolar.pv-to-battery-charge
+              kind: power_path
+              operation: add
+              review_id: review.human.scc075015060r.d-r
+              value:
+                capability_id: smartsolar.pv-to-battery-charge
+                from_port: smartsolar.pv-input
+                id: smartsolar.pv-to-battery-charge
+                to_port: smartsolar.battery-output
+        - candidate_id: victron.smartsolar-mppt-75-15.scc075015060r.d-r2
+          constraint_operations:
+            - fact_ids:
+                - extracted.fact.46e26422cb2ad502
+              id: smartsolar.pv-input.nominal-pv-battery-voltage
+              operation: add
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                id: smartsolar.pv-input.nominal-pv-battery-voltage
+                kind: nominal_design
+                quantity: voltage
+                reference:
+                  offset: 5
+                  port_id: smartsolar.battery-output
+                  relation: greater_than_or_equal
+                unit: V
+            - fact_ids:
+                - extracted.fact.89fdce21d19d1776
+              id: smartsolar.pv-input.overvoltage-recovery
+              operation: add
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                id: smartsolar.pv-input.overvoltage-recovery
+                kind: recovery_hysteresis
+                quantity: voltage
+                recovery:
+                  constraint_id: smartsolar.pv-input.max-pv-voc
+                  event: overvoltage
+                  offset: -5
+                  relation: less_than_or_equal
+                unit: V
+            - fact_ids:
+                - extracted.fact.867bebba68349009
+              id: smartsolar.pv-input.nominal-pv-power-12v
+              operation: add
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                conditions:
+                  - equals: 12
+                    path: electrical.nominal_voltage_v
+                id: smartsolar.pv-input.nominal-pv-power-12v
+                kind: nominal
+                quantity: power
+                unit: W
+                value: 220
+            - fact_ids:
+                - extracted.fact.cb138b497cf13404
+              id: smartsolar.pv-input.nominal-pv-power-24v
+              operation: add
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                conditions:
+                  - equals: 24
+                    path: electrical.nominal_voltage_v
+                id: smartsolar.pv-input.nominal-pv-power-24v
+                kind: nominal
+                quantity: power
+                unit: W
+                value: 440
+            - fact_ids:
+                - extracted.fact.f2dc7ad1a395ead2
+              id: smartsolar.pv-input.max-pv-isc
+              operation: add
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                basis: short_circuit
+                id: smartsolar.pv-input.max-pv-isc
+                kind: absolute_maximum
+                quantity: current
+                unit: A
+                value: 15
+            - fact_ids:
+                - extracted.fact.e60800807e1b1b5f
+                - extracted.fact.f6fee013b4ada60d
+              id: smartsolar.pv-input.max-pv-voc
+              operation: enrich
+              port_id: smartsolar.pv-input
+              review_id: review.human.scc075015060r.d-r2
+              value:
+                basis: open_circuit
+          expected_snapshot: sha256:da5ee9308657cdc7848fa1b6801827b4ba82d6baa10e99200fe9d20d9db35559
+          fields: []
+          review_id: review.human.scc075015060r.d-r2
+          source_ids:
+            - victron.smartsolar-mppt-75-15.product-page
+            - victron.smartsolar-mppt-75-15.manual-rev10
+            - victron.smartsolar-charge-controller-overview-datasheet
+        - candidate_id: wave3.legacy.conditional.victron-energy.scc075015060r
+          decision_attribution:
+            reviewed_at: 2026-12-01T20:52:51.827Z
+            reviewer_id: BeardedBucket — Project Owner (Human)
+          engineering_correction:
+            base_engineering_digest: sha256:0040e9b24a27c0aa287b46df801d79324dada888c1b099b8e6787e336e6a33fd
+            base_file_digest: sha256:1ad06a27dadc90157bec0e9b685486187d4539c34401deb55927c4b99905550a
+            base_lineage_digest: sha256:bed09fe59a7a82ed92e08d3e80f1a38a02f485b9c400122db7ef6393513ac742
+            component_id: victron-energy.scc075015060r
+            conditional_engineering:
+              battery_port_id: smartsolar.battery-output
+              input_port_id: smartsolar.pv-input
+              kind: pv_voltage
+              locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+                drawing
+              maximum_isc_a: 15
+              maximum_voc_v: 75
+              model: SCC075015060R
+              nominal_power:
+                - battery_class_v: 12
+                  power_w: 220
+                - battery_class_v: 24
+                  power_w: 440
+              path_id: smartsolar.pv-to-battery-charge
+              publication_notes:
+                - Strict startup above actual battery-terminal voltage plus 5 V.
+                  Running minimum uses actual battery-terminal voltage plus 1 V.
+                - Recovery after error 33 is separate at 70 V or below. The 75 V
+                  absolute maximum remains independent.
+                - Input power limiting above class nominal does not relax PV or
+                  output limits.
+                - Installation overview identifies PV, battery and load positive
+                  and negative screw connections with a published 0.75 N·m
+                  terminal torque.
+                - Specifications §9.1 groups the 75/15 with the 15 A continuous
+                  load-current row and automatic load disconnect. Settings and
+                  source/fault-feed behavior remain separate. Physical-only load
+                  terminals receive no executable path.
+                - The separate isolated chassis ground passage is specific to
+                  100/20. Internal shared return and galvanic isolation remain
+                  unasserted.
+              rated_output_a: 15
+              recovery_offset_v: 5
+              running_offset_v: 1
+              source_ref_id: victron.75-15.current.specifications
+              startup_offset_v: 5
+            new_source_refs:
+              - content_hash: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+                id: victron.75-15.current.specifications
+                locator: §9.1 75/15 ratings and footnotes
+                publisher: Victron Energy
+                type: manufacturer_manual
+                uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/technical-specifications.html
+              - content_hash: sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+                fact_ids:
+                  - victron.75-15.current.installation.terminal-pairs
+                id: victron.75-15.current.installation
+                locator: §4.4–4.6 connections and grounding
+                publisher: Victron Energy
+                type: manufacturer_manual
+                uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/installation.html
+              - content_hash: sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+                id: victron.75-15.current.drawing
+                locator: p1 exact SCC075015060R SKU
+                publisher: Victron Energy
+                type: manufacturer_drawing
+                uri: https://www.victronenergy.com/upload/documents/BlueSolar-%26-SmartSolar-MPPT-75-10-%26-75-15.pdf
+              - content_hash: sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+                id: victron.75-15.current.troubleshooting
+                locator: §8.5.6 error 33
+                publisher: Victron Energy
+                type: manufacturer_manual
+                uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/troubleshooting.html
+            pv_terminal_projection:
+              groups:
+                - negative_label: PV negative
+                  port_id: smartsolar.pv-input
+                  positive_label: PV positive
+                - negative_label: Battery negative
+                  port_id: smartsolar.battery-output
+                  positive_label: Battery positive
+              physical_only_groups:
+                - group_id: smartsolar.load-terminals
+                  negative_label: Load negative
+                  positive_label: Load positive
+              source_fact_id: victron.75-15.current.installation.terminal-pairs
+              source_ref_id: victron.75-15.current.installation
+              termination_torque_nm: 0.75
+            rationale: Retain distinct PV operating regimes and represent all
+              source-supported terminal pairs with exact installation torque.
+            reviewed_source_digests:
+              - sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+              - sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+              - sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+              - sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+            source_bindings:
+              - current_digest: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+                current_ref_id: victron.75-15.current.specifications
+                historical_digest: sha256:c4bbc6836d5139861ad30d73c448e831e86f9338feade96989c66e2e13242ed2
+                historical_ref_id: victron.smartsolar-mppt-75-15.product-page
+                paths:
+                  - /electrical
+                  - /ports/0/constraints
+                  - /conditional_engineering/maximum_voc_v
+                  - /conditional_engineering/maximum_isc_a
+                  - /conditional_engineering/rated_output_a
+                  - /conditional_engineering/startup_offset_v
+                  - /conditional_engineering/running_offset_v
+                  - /conditional_engineering/nominal_power
+                reason: Old product-page bytes unrecovered. Current manual supports named claims
+                  with exact SKU drawing. Historical rev10 and datasheet IDs
+                  remain unchanged.
+            supersede_constraints:
+              - id: smartsolar.pv-input.nominal-pv-battery-voltage
+                owner: port
+                owner_id: smartsolar.pv-input
+                prior:
+                  id: smartsolar.pv-input.nominal-pv-battery-voltage
+                  kind: nominal_design
+                  quantity: voltage
+                  reference:
+                    offset: 5
+                    port_id: smartsolar.battery-output
+                    relation: greater_than_or_equal
+                  unit: V
+              - id: smartsolar.pv-input.overvoltage-recovery
+                owner: port
+                owner_id: smartsolar.pv-input
+                prior:
+                  id: smartsolar.pv-input.overvoltage-recovery
+                  kind: recovery_hysteresis
+                  quantity: voltage
+                  recovery:
+                    constraint_id: smartsolar.pv-input.max-pv-voc
+                    event: overvoltage
+                    offset: -5
+                    relation: less_than_or_equal
+                  unit: V
+            version: canonical-engineering-correction.v1
+          expected_snapshot: sha256:1ad06a27dadc90157bec0e9b685486187d4539c34401deb55927c4b99905550a
+          fields: []
+          review_id: wave3.legacy.conditional.victron-energy.scc075015060r
+          source_ids:
+            - victron.75-15.current.specifications
+            - victron.75-15.current.installation
+            - victron.75-15.current.drawing
+            - victron.75-15.current.troubleshooting
+        - candidate_id: sha256:fe274c9c4c444c0a90d2613a5a2bab04dab5bdac15c05f6260e1e050a9681ac0
+          decision_attribution:
+            reviewed_at: 2026-12-02T04:04:57.195Z
+            reviewer_id: BeardedBucket — Project Owner (Human)
+          engineering_correction:
+            base_engineering_digest: sha256:89cfea858c0fe3174f2234a598c98f92630a8d90a23041bfcb8eb71c32d55139
+            base_file_digest: sha256:e128ee569f993ba07c818ecd34bb37e5d0cc3cee68df17dcd29b3cc2ae77bee6
+            base_lineage_digest: sha256:e78eeb8128e56f82534d3f3591545b29233b7369ceb59ff0c29ef2abd8b46c8f
+            component_id: victron-energy.scc075015060r
+            conditional_engineering:
+              battery_port_id: smartsolar.battery-output
+              input_port_id: smartsolar.pv-input
+              kind: pv_voltage
+              locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+                drawing
+              maximum_isc_a: 15
+              maximum_voc_v: 75
+              model: SCC075015060R
+              nominal_power:
+                - battery_class_v: 12
+                  power_w: 220
+                - battery_class_v: 24
+                  power_w: 440
+              path_id: smartsolar.pv-to-battery-charge
+              publication_notes:
+                - Strict startup above actual battery-terminal voltage plus 5 V.
+                  Running minimum uses actual battery-terminal voltage plus 1 V.
+                - Recovery after error 33 is separate at 70 V or below. The 75 V
+                  absolute maximum remains independent.
+                - Input power limiting above class nominal does not relax PV or
+                  output limits.
+                - Installation overview identifies PV, battery and load positive
+                  and negative screw connections with a published 0.75 N·m
+                  terminal torque.
+                - Specifications §9.1 groups the 75/15 with the 15 A continuous
+                  load-current row and automatic load disconnect. Settings and
+                  source/fault-feed behavior remain separate. Physical-only load
+                  terminals receive no executable path.
+                - The separate isolated chassis ground passage is specific to
+                  100/20. Internal shared return and galvanic isolation remain
+                  unasserted.
+              rated_output_a: 15
+              rated_output_conditions:
+                full_output_max_altitude_m: 2000
+                full_output_max_c: 40
+                operating_max_altitude_m: 5000
+                operating_max_c: 60
+                operating_min_c: -30
+              recovery_offset_v: 5
+              running_offset_v: 1
+              source_ref_id: victron.75-15.current.specifications
+              startup_offset_v: 5
+            prior_conditional_engineering:
+              battery_port_id: smartsolar.battery-output
+              input_port_id: smartsolar.pv-input
+              kind: pv_voltage
+              locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+                drawing
+              maximum_isc_a: 15
+              maximum_voc_v: 75
+              model: SCC075015060R
+              nominal_power:
+                - battery_class_v: 12
+                  power_w: 220
+                - battery_class_v: 24
+                  power_w: 440
+              path_id: smartsolar.pv-to-battery-charge
+              publication_notes:
+                - Strict startup above actual battery-terminal voltage plus 5 V.
+                  Running minimum uses actual battery-terminal voltage plus 1 V.
+                - Recovery after error 33 is separate at 70 V or below. The 75 V
+                  absolute maximum remains independent.
+                - Input power limiting above class nominal does not relax PV or
+                  output limits.
+                - Installation overview identifies PV, battery and load positive
+                  and negative screw connections with a published 0.75 N·m
+                  terminal torque.
+                - Specifications §9.1 groups the 75/15 with the 15 A continuous
+                  load-current row and automatic load disconnect. Settings and
+                  source/fault-feed behavior remain separate. Physical-only load
+                  terminals receive no executable path.
+                - The separate isolated chassis ground passage is specific to
+                  100/20. Internal shared return and galvanic isolation remain
+                  unasserted.
+              rated_output_a: 15
+              recovery_offset_v: 5
+              running_offset_v: 1
+              source_ref_id: victron.75-15.current.specifications
+              startup_offset_v: 5
+            rationale: Replace the flat continuous-current field with environmental
+              applicability for the existing published maximum. Unknown derating
+              remains unresolved.
+            reviewed_source_digests:
+              - sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+            supersede_pv_rated_output_a: 15
+            version: canonical-pv-rated-output-correction.v1
+          expected_snapshot: sha256:e128ee569f993ba07c818ecd34bb37e5d0cc3cee68df17dcd29b3cc2ae77bee6
+          fields: []
+          review_id: wave3.final-legacy.victron-energy.scc075015060r.fe274c9c4c444c0a
+          source_ids: []
+      capabilities:
+        - id: smartsolar.pv-to-battery-charge
+          name: PV to battery charging
+          type: solar_energy_conversion
+      category: solar_charge_controller
+      conditional_engineering:
+        battery_port_id: smartsolar.battery-output
+        input_port_id: smartsolar.pv-input
+        kind: pv_voltage
+        locator: §9.1 75/15 column and footnotes 1a/1b/2, with §8.5.6 and exact model
+          drawing
+        maximum_isc_a: 15
+        maximum_voc_v: 75
+        model: SCC075015060R
+        nominal_power:
+          - battery_class_v: 12
+            power_w: 220
+          - battery_class_v: 24
+            power_w: 440
+        path_id: smartsolar.pv-to-battery-charge
+        publication_notes:
+          - Strict startup above actual battery-terminal voltage plus 5 V.
+            Running minimum uses actual battery-terminal voltage plus 1 V.
+          - Recovery after error 33 is separate at 70 V or below. The 75 V
+            absolute maximum remains independent.
+          - Input power limiting above class nominal does not relax PV or output
+            limits.
+          - Installation overview identifies PV, battery and load positive and
+            negative screw connections with a published 0.75 N·m terminal
+            torque.
+          - Specifications §9.1 groups the 75/15 with the 15 A continuous
+            load-current row and automatic load disconnect. Settings and
+            source/fault-feed behavior remain separate. Physical-only load
+            terminals receive no executable path.
+          - The separate isolated chassis ground passage is specific to 100/20.
+            Internal shared return and galvanic isolation remain unasserted.
+        rated_output_a: 15
+        rated_output_conditions:
+          full_output_max_altitude_m: 2000
+          full_output_max_c: 40
+          operating_max_altitude_m: 5000
+          operating_max_c: 60
+          operating_min_c: -30
+        recovery_offset_v: 5
+        running_offset_v: 1
+        source_ref_id: victron.75-15.current.specifications
+        startup_offset_v: 5
+      connection_points:
+        - id: smartsolar.pv-input.positive
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+        - id: smartsolar.pv-input.negative
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+        - id: smartsolar.battery-output.positive
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+        - id: smartsolar.battery-output.negative
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+        - id: smartsolar.load-terminals.positive
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+        - id: smartsolar.load-terminals.negative
+          termination_rating:
+            domain: dc
+            source_ref_ids:
+              - victron.75-15.current.installation
+            torque_nm:
+              max: 0.75
+              min: 0.75
+      current_source_bindings:
+        - current_digest: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+          current_ref_id: victron.75-15.current.specifications
+          historical_digest: sha256:c4bbc6836d5139861ad30d73c448e831e86f9338feade96989c66e2e13242ed2
+          historical_ref_id: victron.smartsolar-mppt-75-15.product-page
+          paths:
+            - /electrical
+            - /ports/0/constraints
+            - /conditional_engineering/maximum_voc_v
+            - /conditional_engineering/maximum_isc_a
+            - /conditional_engineering/rated_output_a
+            - /conditional_engineering/startup_offset_v
+            - /conditional_engineering/running_offset_v
+            - /conditional_engineering/nominal_power
+          reason: Old product-page bytes unrecovered. Current manual supports named claims
+            with exact SKU drawing. Historical rev10 and datasheet IDs remain
+            unchanged.
+      electrical:
+        nominal_voltage_v:
+          - 12
+          - 24
+      id: victron-energy.scc075015060r
+      manufacturer: Victron Energy
+      model: SmartSolar MPPT 75/15 Retail
+      part_number: SCC075015060R
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: smartsolar.pv-input.pair
+            port_id: smartsolar.pv-input
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+            terminal_ids:
+              - smartsolar.pv-input.positive
+              - smartsolar.pv-input.negative
+          - domain: dc
+            id: smartsolar.battery-output.pair
+            port_id: smartsolar.battery-output
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+            terminal_ids:
+              - smartsolar.battery-output.positive
+              - smartsolar.battery-output.negative
+          - domain: dc
+            id: smartsolar.load-terminals.pair
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+            terminal_ids:
+              - smartsolar.load-terminals.positive
+              - smartsolar.load-terminals.negative
+        terminals:
+          - conductor: positive
+            label: PV positive
+            point_id: smartsolar.pv-input.positive
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+          - conductor: negative
+            label: PV negative
+            point_id: smartsolar.pv-input.negative
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+          - conductor: positive
+            label: Battery positive
+            point_id: smartsolar.battery-output.positive
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+          - conductor: negative
+            label: Battery negative
+            point_id: smartsolar.battery-output.negative
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+          - conductor: positive
+            label: Load positive
+            point_id: smartsolar.load-terminals.positive
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+          - conductor: negative
+            label: Load negative
+            point_id: smartsolar.load-terminals.negative
+            source_fact_ids:
+              - victron.75-15.current.installation.terminal-pairs
+        version: physical-connection-model.v1
+      ports:
+        - constraints:
+            - basis: open_circuit
+              id: smartsolar.pv-input.max-pv-voc
+              kind: absolute_maximum
+              quantity: voltage
+              unit: V
+              value: 75
+            - conditions:
+                - equals: 12
+                  path: electrical.nominal_voltage_v
+              id: smartsolar.pv-input.nominal-pv-power-12v
+              kind: nominal
+              quantity: power
+              unit: W
+              value: 220
+            - conditions:
+                - equals: 24
+                  path: electrical.nominal_voltage_v
+              id: smartsolar.pv-input.nominal-pv-power-24v
+              kind: nominal
+              quantity: power
+              unit: W
+              value: 440
+            - basis: short_circuit
+              id: smartsolar.pv-input.max-pv-isc
+              kind: absolute_maximum
+              quantity: current
+              unit: A
+              value: 15
+          direction: input
+          domain: dc
+          id: smartsolar.pv-input
+        - direction: output
+          domain: dc
+          id: smartsolar.battery-output
+      power_paths:
+        - capability_id: smartsolar.pv-to-battery-charge
+          from_port: smartsolar.pv-input
+          id: smartsolar.pv-to-battery-charge
+          to_port: smartsolar.battery-output
+      product_family: SmartSolar
+      product_role: solar_charge_controller
+      source_refs:
+        - candidate_id: victron.smartsolar-mppt-75-15.scc075015060r
+          content_hash: sha256:c4bbc6836d5139861ad30d73c448e831e86f9338feade96989c66e2e13242ed2
+          fact_ids:
+            - extracted.fact.82a15570f5ae2c12
+            - extracted.fact.e965f29baa026619
+          id: victron.smartsolar-mppt-75-15.product-page
+          publisher: Victron Energy
+          retrieved_at: 2026-09-07T06:05:12.490Z
+          review_id: review.human.scc075015060r
+          type: manufacturer_product_page
+          uri: https://www.victronenergy.com/solar-charge-controllers/smartsolar-mppt-75-10-75-15-100-15-100-20
+        - content_hash: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+          id: victron.75-15.current.specifications
+          locator: §9.1 75/15 ratings and footnotes
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/technical-specifications.html
+        - content_hash: sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+          fact_ids:
+            - victron.75-15.current.installation.terminal-pairs
+          id: victron.75-15.current.installation
+          locator: §4.4–4.6 connections and grounding
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/installation.html
+        - content_hash: sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+          id: victron.75-15.current.drawing
+          locator: p1 exact SCC075015060R SKU
+          publisher: Victron Energy
+          type: manufacturer_drawing
+          uri: https://www.victronenergy.com/upload/documents/BlueSolar-%26-SmartSolar-MPPT-75-10-%26-75-15.pdf
+        - content_hash: sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+          id: victron.75-15.current.troubleshooting
+          locator: §8.5.6 error 33
+          publisher: Victron Energy
+          type: manufacturer_manual
+          uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/troubleshooting.html
+    id: engineering-verification.fdb06c1747e0638be306259a54fb7ff0ce973eb2d62118f03afc4ed5308acbf6
+    lineage_digest: sha256:694e55b142f10fb84028321c73a380a63d6f6c0d6550ed96de1c622b78b64d9c
+    origin:
+      approval:
+        actor:
+          identifier: BeardedBucket — Project Owner (Human)
+          kind: operator_label
+        binding:
+          component_id: victron-energy.scc075015060r
+          content_digest: sha256:2958d9dfeb19b4b0089fd2972281cc82f2fd33fb52b997e8cf576619900ae0fd
+          evidence_digest: sha256:09b3179a1d4933379d77f52490735f2eace7efddf4dcb9a7bca98a7a8c0b678e
+          file_digest: sha256:496a998b96850c8d66f0baefa35a575795a95edec6713b3b80e14bd69e7d3ecc
+          leaf: victron-energy.scc075015060r.yaml
+          lineage_digest: sha256:694e55b142f10fb84028321c73a380a63d6f6c0d6550ed96de1c622b78b64d9c
+          prior_status: unverified
+          reconciliation_head: sha256:c078cfae4d14287849ee9854cff5bb1fc6def22263b6d20ca815c4fa8ff7647a
+          reconciliation_id: 76596b58-18fe-4d80-aaca-a6b4e49928b5
+          snapshot: sha256:34595f37ebd1bf7f811984d4f6870b6b25cfabd68838b400b1b07a1de96d88ec
+          target_generation: sha256:2adce5316212b67a2ee4c865e3d2071cddd2b59e09bfe376b3e43ea9e0d38cce
+        decision: approve_exact_legacy_content_verification
+        preview_digest: sha256:992b18a982b9db7ea67db7296aa3c7b852b2321f913f122ca5966ea755086cf0
+        rationale: I approve current-content verification of this exact canonical record
+          based on the completed independent evidence assessment, accepted
+          reconciliation, reviewed engineering corrections and matching private
+          verification preview. This approval does not establish
+          installed-system suitability or authorize live canonical publication.
+        recorded_at: 2026-12-02T21:40:44.339Z
+      approval_digest: sha256:78e3f367a77a96b5ff1f668c69414482df1542bf91577bac667de9a61637f70a
+      kind: legacy_current_content
+    policy_version: canonical-engineering-verification.v2
+    recorded_at: 2026-12-02T21:40:44.339Z
+    revision: 1
 id: victron-energy.scc075015060r
 manufacturer: Victron Energy
 model: SmartSolar MPPT 75/15 Retail
 part_number: SCC075015060R
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: smartsolar.pv-input.pair
+      port_id: smartsolar.pv-input
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+      terminal_ids:
+        - smartsolar.pv-input.positive
+        - smartsolar.pv-input.negative
+    - domain: dc
+      id: smartsolar.battery-output.pair
+      port_id: smartsolar.battery-output
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+      terminal_ids:
+        - smartsolar.battery-output.positive
+        - smartsolar.battery-output.negative
+    - domain: dc
+      id: smartsolar.load-terminals.pair
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+      terminal_ids:
+        - smartsolar.load-terminals.positive
+        - smartsolar.load-terminals.negative
+  terminals:
+    - conductor: positive
+      label: PV positive
+      point_id: smartsolar.pv-input.positive
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+    - conductor: negative
+      label: PV negative
+      point_id: smartsolar.pv-input.negative
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+    - conductor: positive
+      label: Battery positive
+      point_id: smartsolar.battery-output.positive
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+    - conductor: negative
+      label: Battery negative
+      point_id: smartsolar.battery-output.negative
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+    - conductor: positive
+      label: Load positive
+      point_id: smartsolar.load-terminals.positive
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+    - conductor: negative
+      label: Load negative
+      point_id: smartsolar.load-terminals.negative
+      source_fact_ids:
+        - victron.75-15.current.installation.terminal-pairs
+  version: physical-connection-model.v1
 ports:
   - constraints:
       - basis: open_circuit
@@ -169,23 +1269,6 @@ ports:
         quantity: voltage
         unit: V
         value: 75
-      - id: smartsolar.pv-input.nominal-pv-battery-voltage
-        kind: nominal_design
-        quantity: voltage
-        reference:
-          offset: 5
-          port_id: smartsolar.battery-output
-          relation: greater_than_or_equal
-        unit: V
-      - id: smartsolar.pv-input.overvoltage-recovery
-        kind: recovery_hysteresis
-        quantity: voltage
-        recovery:
-          constraint_id: smartsolar.pv-input.max-pv-voc
-          event: overvoltage
-          offset: -5
-          relation: less_than_or_equal
-        unit: V
       - conditions:
           - equals: 12
             path: electrical.nominal_voltage_v
@@ -233,4 +1316,30 @@ source_refs:
     review_id: review.human.scc075015060r
     type: manufacturer_product_page
     uri: https://www.victronenergy.com/solar-charge-controllers/smartsolar-mppt-75-10-75-15-100-15-100-20
-verification_status: unverified
+  - content_hash: sha256:7bd71a69c7a9d4c3214030b76c947b8d9da8fb8dd85784f694997afd03892696
+    id: victron.75-15.current.specifications
+    locator: §9.1 75/15 ratings and footnotes
+    publisher: Victron Energy
+    type: manufacturer_manual
+    uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/technical-specifications.html
+  - content_hash: sha256:c6353729f692136ee091d0e14a49c4311f1904d63582ab800dad9c27e698b86f
+    fact_ids:
+      - victron.75-15.current.installation.terminal-pairs
+    id: victron.75-15.current.installation
+    locator: §4.4–4.6 connections and grounding
+    publisher: Victron Energy
+    type: manufacturer_manual
+    uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/installation.html
+  - content_hash: sha256:69c6c98d0878646cdebae7f4e2cb4311012c4ddbbb967e276475b4dc36874865
+    id: victron.75-15.current.drawing
+    locator: p1 exact SCC075015060R SKU
+    publisher: Victron Energy
+    type: manufacturer_drawing
+    uri: https://www.victronenergy.com/upload/documents/BlueSolar-%26-SmartSolar-MPPT-75-10-%26-75-15.pdf
+  - content_hash: sha256:6ec4966ffcead13ff19fcaccc763be7ae5e2df5971f0e4073e9209fc6d6f14f6
+    id: victron.75-15.current.troubleshooting
+    locator: §8.5.6 error 33
+    publisher: Victron Energy
+    type: manufacturer_manual
+    uri: https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/troubleshooting.html
+verification_status: verified

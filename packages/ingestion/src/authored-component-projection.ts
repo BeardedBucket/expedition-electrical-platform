@@ -1,14 +1,35 @@
 import { parseSourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  prepareFunctionalProduct,
+  projectProtectionTopology,
+  authoredProtectionPropertyId,
+} from '@expedition/engineering-core';
 import type {
   EngineeringProfile,
   EngineeringValue,
 } from '@expedition/engineering-core/engineering-profile';
 
+export const AUTHORED_FUNCTIONAL_PROJECTION_VERSION = 'authored-functional-projection.v2';
+/** Explicit new projection entry, not a replacement for historical imports.
+ * Backend-owned functions/properties enter the ordinary canonical-shaped record;
+ * source/proposal/product authority stays UNREVIEWED and no store is written. */
+export function projectAuthoredFunctionalComponent(
+  raw: unknown,
+  preparation?: import('@expedition/engineering-core').FunctionalProductPreparation,
+): ComponentLibraryRecord {
+  const projected = projectAuthoredComponent(raw);
+  if (projected.engineering_profile?.source_specification?.product.role_proposal?.protection) {
+    if (preparation) throw Error('Power conversion preparation is outside the protection role');
+    return projected;
+  }
+  return prepareFunctionalProduct(projected, preparation);
+}
+
 /** A reviewable export only. Never calls candidate approval/canonical writers.
  * Logical keys map explicit manufacturer labels and source facts; physical wire
- * edges, current/power capacities and protection are never generated. Even when
- * a bounded witness exists its source/product authority remains UNRESOLVED. */
+ * edges and current/power capacities are never inferred. An explicit protection
+ * interpretation uses the core's bounded contact topology and remains unapproved. */
 export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
   const d = parseSourceGroundedDraft(raw);
   // The profile owns bare SHA-256 hex; capture/authoring references own a tagged
@@ -59,6 +80,35 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
     evidence,
     source_specification: d,
   };
+  const projection = projectProtectionTopology(d);
+  if (projection) {
+    const role = d.product.role_proposal!;
+    for (const entry of profile.evidence) {
+      if (!role.source_fact_ids.includes(entry.id)) continue;
+      entry.origin = 'engineering_interpretation';
+      entry.statement = 'Engineering-role interpretation supported by the cited publication.';
+    }
+    profile.property_bindings = role.protection!.property_fact_ids.map((id) => ({
+      fact_id: id,
+      property_id: authoredProtectionPropertyId(
+        d,
+        d.facts.find((f) => f.id === id)!,
+      )!,
+    }));
+    return {
+      id: d.product.id,
+      manufacturer: d.product.manufacturer,
+      model: d.product.model,
+      ...(d.product.manufacturer_part_number
+        ? { part_number: d.product.manufacturer_part_number }
+        : {}),
+      product_role: role.product_role,
+      category: role.category,
+      verification_status: 'unverified',
+      engineering_profile: profile,
+      ...projection,
+    };
+  }
   // These are ordinary typed *proposals*, with original source units/qualifiers
   // retained in source_specification. No human_interpretation is synthesized;
   // historical adjudication consumers retain their existing authority checks.
@@ -185,7 +235,10 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
     model: d.product.model,
     part_number: d.product.manufacturer_part_number,
     manufacturer_revision: d.product.hardware_revision,
-    category: 'source_grounded_draft',
+    // An explicit author proposal remains in source_specification with its
+    // source-fact IDs. This changes review presentation, never approval/status.
+    category: d.product.role_proposal?.category ?? 'source_grounded_draft',
+    ...(d.product.role_proposal ? { product_role: d.product.role_proposal.product_role } : {}),
     verification_status: 'unverified',
     source_type: 'manufacturer',
     source_refs: d.sources.map((s) => ({

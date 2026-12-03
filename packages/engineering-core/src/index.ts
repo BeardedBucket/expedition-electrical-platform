@@ -31,3 +31,37 @@ export * from './variable-source-energy.js';
 export * from './mixed-voltage-domains.js';
 export * from './load-state-energy.js';
 export * from './system-evaluation.js';
+export { installedSourceDraftQuantityUnits } from './source-draft-consumer-contracts.js';
+
+export * from './engineering-property-definitions.js';
+export * from './engineering-property-catalog.js';
+export * from './qualified-engineering-properties.js';
+export * from './engineering-property-meaning.js';
+export {
+  authoredProtectionPropertyId,
+  projectProtectionTopology,
+  protectionPublicationObservations,
+} from './authored-protection.js';
+export * from './charging-control.js';
+export * from './conditional-operating-modes.js';
+export * from './dc-return-network.js';
+export * from './operating-headroom.js';
+export {
+  prepareFunctionalProduct,
+  FUNCTIONAL_ENGINEERING_VERSION,
+} from './engineering-functions.js';
+
+export type {
+  PeakDutyContract,
+  FunctionalProductPreparation,
+  FunctionalCheckAuthority,
+} from './engineering-functions.js';
+export {
+  logicalElectricalConnections,
+  evaluateInstalledConnection,
+} from './physical-connections.js';
+export type { InstalledConnectionVerification } from './physical-connections.js';
+export type { CircuitPortEnvelope, CircuitSizingIntent } from './circuit-sizing.js';
+export type { FittedProtectionOption } from './discrete-protection-selection.js';
+export type { InstalledCircuitWitness, TerminalRating } from './installed-circuit.js';
+export type { InstalledReturnLink } from './installed-return-path.js';

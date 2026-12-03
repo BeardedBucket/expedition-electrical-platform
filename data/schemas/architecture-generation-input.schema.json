@@ -5,23 +5,14 @@
   "required": ["schema_version", "requirements", "assumptions"],
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "const": "2.0.0"
-    },
+    "schema_version": { "const": "2.0.0" },
     "requirements": {
       "type": "object",
       "required": ["id", "loads", "charging_sources"],
       "additionalProperties": false,
       "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._-]*$",
-          "maxLength": 128
-        },
-        "fixed_house_voltage_v": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
+        "fixed_house_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
         "loads": {
           "type": "array",
           "items": {
@@ -29,36 +20,19 @@
             "required": ["id", "domain"],
             "additionalProperties": false,
             "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                "maxLength": 128
-              },
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
               "domain": {
                 "type": "object",
                 "required": ["kind"],
                 "additionalProperties": false,
                 "properties": {
-                  "kind": {
-                    "enum": ["dc", "pv_dc", "ac"]
-                  },
-                  "nominal_voltage_v": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  },
-                  "frequency_hz": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  }
+                  "kind": { "enum": ["dc", "pv_dc", "ac"] },
+                  "nominal_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                  "frequency_hz": { "type": "number", "exclusiveMinimum": 0 }
                 }
               },
-              "required_power_w": {
-                "type": "number",
-                "minimum": 0
-              },
-              "requires_isolation": {
-                "type": "boolean"
-              },
+              "required_power_w": { "type": "number", "minimum": 0 },
+              "requires_isolation": { "type": "boolean" },
               "schedule": {
                 "type": "array",
                 "items": {
@@ -66,20 +40,22 @@
                   "required": ["state"],
                   "additionalProperties": false,
                   "properties": {
-                    "state": {
-                      "enum": ["active", "idle", "standby", "off"]
-                    },
-                    "duration_hours": {
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "power_w": {
-                      "type": "number",
-                      "minimum": 0
-                    }
+                    "state": { "enum": ["active", "idle", "standby", "off"] },
+                    "duration_hours": { "type": "number", "minimum": 0 },
+                    "power_w": { "type": "number", "minimum": 0 }
                   }
                 },
                 "maxItems": 64
+              },
+              "dc_supply": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["voltage_v", "input_budget_w", "assumption_id"],
+                "properties": {
+                  "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                  "input_budget_w": { "type": "number", "minimum": 0 },
+                  "assumption_id": { "type": "string", "minLength": 1 }
+                }
               }
             }
           },
@@ -92,39 +68,21 @@
             "required": ["id", "kind", "domain"],
             "additionalProperties": false,
             "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                "maxLength": 128
-              },
-              "kind": {
-                "enum": ["vehicle", "solar", "shore"]
-              },
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
+              "kind": { "enum": ["vehicle", "solar", "shore"] },
               "domain": {
                 "type": "object",
                 "required": ["kind"],
                 "additionalProperties": false,
                 "properties": {
-                  "kind": {
-                    "enum": ["dc", "pv_dc", "ac"]
-                  },
-                  "nominal_voltage_v": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  },
-                  "frequency_hz": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  }
+                  "kind": { "enum": ["dc", "pv_dc", "ac"] },
+                  "nominal_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                  "frequency_hz": { "type": "number", "exclusiveMinimum": 0 }
                 }
               },
-              "required_output_power_w": {
-                "type": "number",
-                "minimum": 0
-              },
-              "requires_isolation": {
-                "type": "boolean"
-              }
+              "required_output_power_w": { "type": "number", "minimum": 0 },
+              "requires_isolation": { "type": "boolean" },
+              "purpose": { "enum": ["charging", "supply_only"] }
             }
           },
           "maxItems": 16
@@ -134,17 +92,9 @@
           "required": ["required"],
           "additionalProperties": false,
           "properties": {
-            "required": {
-              "type": "boolean"
-            },
-            "minimum_nominal_energy_wh": {
-              "type": "number",
-              "minimum": 0
-            },
-            "desired_autonomy_hours": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            }
+            "required": { "type": "boolean" },
+            "minimum_nominal_energy_wh": { "type": "number", "minimum": 0 },
+            "desired_autonomy_hours": { "type": "number", "exclusiveMinimum": 0 }
           }
         },
         "unsupported_requirements": {
@@ -154,11 +104,7 @@
             "required": ["id", "kind", "statement"],
             "additionalProperties": false,
             "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                "maxLength": 128
-              },
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
               "kind": {
                 "enum": [
                   "bonding",
@@ -170,14 +116,42 @@
                   "source_availability"
                 ]
               },
-              "statement": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 4096
-              }
+              "statement": { "type": "string", "minLength": 1, "maxLength": 4096 }
             }
           },
           "maxItems": 64
+        },
+        "functional_requirements": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": { "const": "functional-engineering.v1" },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "kind": { "enum": ["monitoring", "disconnect", "distribution"] }
+                },
+                "required": ["id", "kind"]
+              }
+            }
+          },
+          "required": ["version", "roles"]
+        },
+        "operating_point": {
+          "$ref": "urn:expedition-electrical-platform:schema:engineering-operating-point"
+        },
+        "operational_plan": {
+          "$ref": "urn:expedition-electrical-platform:schema:operational-plan"
+        },
+        "standards_plan": {
+          "$ref": "urn:expedition-electrical-platform:schema:electrical-standards-plan"
+        },
+        "project_default_policy": {
+          "$ref": "urn:expedition-electrical-platform:schema:electrical-standards-plan#/$defs/projectDefault"
         }
       }
     },
@@ -188,19 +162,9 @@
         "required": ["id", "origin", "statement"],
         "additionalProperties": false,
         "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9._-]*$",
-            "maxLength": 128
-          },
-          "origin": {
-            "enum": ["user", "project"]
-          },
-          "statement": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          }
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
+          "origin": { "enum": ["user", "project"] },
+          "statement": { "type": "string", "minLength": 1, "maxLength": 4096 }
         }
       },
       "maxItems": 64

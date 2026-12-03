@@ -1,3 +1,4 @@
+import { operationalBoundaries, operationalLoadMode } from './operational-plan.js';
 import type {
   AbstractPowerTopology,
   ArchitectureDemandEndpoint,
@@ -27,7 +28,28 @@ export const buildArchitectureCandidate = (
   policyDigest: string,
   choices: ArchitectureCandidate['choices'],
 ): ArchitectureCandidate => {
-  const req = input.requirements;
+  const original = input.requirements;
+  // Operational schedules own demand sizing. Legacy caller minima remain
+  // available for historical non-plan inputs, never as substitute autonomy proof.
+  const req = original.operational_plan
+    ? {
+        ...original,
+        loads: original.loads.map((l) => {
+          const profile = original.operational_plan!.loads.find((p) => p.load_id === l.id)!;
+          const times = operationalBoundaries(original.operational_plan!);
+          const powers = times
+            .slice(0, -1)
+            .map((a, i) => operationalLoadMode(profile, (a + times[i + 1]!) / 2).power_w);
+          const { required_power_w: _legacy, ...rest } = l;
+          return {
+            ...rest,
+            ...(powers.every((p) => p !== undefined)
+              ? { required_power_w: Math.max(...(powers as number[])) }
+              : {}),
+          };
+        }),
+      }
+    : original;
   const domains: InstalledElectricalDomain[] = [
     { id: 'house', kind: 'dc', nominal_voltage_v: choices.house_voltage_v },
   ];
@@ -316,7 +338,7 @@ export const buildArchitectureCandidate = (
       edge_ids: [wire(house.id, port)],
       provenance: refs,
     });
-    if (req.storage.minimum_nominal_energy_wh !== undefined)
+    if (req.storage.minimum_nominal_energy_wh !== undefined && !req.operational_plan)
       constrain(
         role,
         {
@@ -325,7 +347,7 @@ export const buildArchitectureCandidate = (
         },
         provenance('/requirements/storage/minimum_nominal_energy_wh', 'storage'),
       );
-    else
+    else if (!req.operational_plan)
       decide(
         'storage-energy',
         'nominal_storage_energy_unknown',
@@ -349,16 +371,30 @@ export const buildArchitectureCandidate = (
       );
     // Direct source-only operating modes require source availability and balancing;
     // source existence alone does not prove continuous supply to house loads.
+    const supplied =
+      req.operating_point?.external_supplies.some((s) => s.domain_id === 'house') ||
+      (req.operating_point?.ac_supply === 'shore_transfer' &&
+        req.loads.every((l) => l.domain.kind === 'ac') &&
+        req.charging_sources.every((s) => s.purpose === 'supply_only') &&
+        req.charging_sources.some(
+          (s) =>
+            s.kind === 'shore' &&
+            req.operating_point!.external_supplies.some(
+              (e) => e.domain_id === 'domain.source.' + s.id,
+            ),
+        ));
     decide(
       'source-only',
-      'storage_free_supply_unmodeled',
-      'unresolved',
+      supplied ? 'explicit_instantaneous_supply_boundary' : 'storage_free_supply_unmodeled',
+      supplied ? 'structurally_viable' : 'unresolved',
       ['/requirements/storage'],
       ['house'],
-      'Storage-free operation requires unmodeled source availability and operating balance.',
+      req.operating_point
+        ? 'Storage-free operation requires an explicit bounded instantaneous source for every supplied route; source existence alone is insufficient.'
+        : 'Storage-free operation requires unmodeled source availability and operating balance.',
     );
   }
-  if (req.storage?.desired_autonomy_hours !== undefined)
+  if (req.storage?.desired_autonomy_hours !== undefined && !req.operational_plan)
     decide(
       'autonomy',
       'autonomy_unmodeled',
@@ -452,6 +488,7 @@ export const buildArchitectureCandidate = (
         );
     }
     let prefix: string[];
+    let routeSource = house.id;
     if (!needsPath) {
       prefix = [wire(house.id, domain.id)];
     } else {
@@ -459,7 +496,13 @@ export const buildArchitectureCandidate = (
       const combined = ac && choices.ac_function_arrangement === 'combined';
       const role = addRole(
         `conversion.${group.id}`,
-        combined ? 'inverter_charger' : ac ? 'inverter' : 'dc_conversion',
+        combined
+          ? 'inverter_charger'
+          : ac
+            ? req.operating_point?.ac_supply === 'shore_transfer'
+              ? 'ac_transfer'
+              : 'inverter'
+            : 'dc_conversion',
       );
       const conversionRefs = [
         ...refs,
@@ -474,15 +517,87 @@ export const buildArchitectureCandidate = (
           [role.id],
           'Required conversion is explicitly disallowed by supplied generation policy.',
         );
-      addInterface(role, 'dc', house, combined ? 'bidirectional' : 'input', conversionRefs);
+      let feed = house;
+      const feedEdges: string[] = [];
+      const intermediate = group.members[0]!.load.dc_supply;
+      if (ac && intermediate && intermediate.voltage_v !== house.nominal_voltage_v) {
+        if (combined)
+          decide(
+            'combined-feed.' + role.id,
+            'combined_dc_feed_mismatch',
+            'blocked',
+            group.members.map(({ index }) => '/requirements/loads/' + index + '/dc_supply'),
+            [role.id],
+            'A combined charger/inverter cannot silently share different physical DC voltage classes.',
+          );
+        feed = {
+          id: 'domain.intermediate.' + group.id,
+          kind: 'dc',
+          nominal_voltage_v: intermediate.voltage_v,
+        };
+        domains.push(feed);
+        const stage = addRole('feed.' + group.id, 'dc_conversion');
+        const stageRefs = provenance(
+          '/requirements/loads/' + group.members[0]!.index + '/dc_supply',
+          'load.' + group.members[0]!.load.id,
+        );
+        const stageIn = addInterface(stage, 'dc', house, 'input', stageRefs);
+        const stageOut = addInterface(stage, 'output', feed, 'output', stageRefs);
+        const stageEdge = internalPath(
+          stage,
+          'supply',
+          'dc',
+          'output',
+          'dc_to_dc_conversion',
+          stageRefs,
+        );
+        outputDemand(
+          stage,
+          'output',
+          group.members.reduce((n, { load }) => n + load.dc_supply!.input_budget_w, 0),
+          '/requirements/loads/' + group.members[0]!.index + '/dc_supply/input_budget_w',
+          'load.' + group.members[0]!.load.id,
+        );
+        feedEdges.push(wire(house.id, stageIn), stageEdge, wire(stageOut, feed.id));
+      }
+      const transferRequested = ac && req.operating_point?.ac_supply === 'shore_transfer';
+      const shore = transferRequested
+        ? req.charging_sources.find((s) => s.kind === 'shore')
+        : undefined;
+      let transferDomain: InstalledElectricalDomain | undefined;
+      if (transferRequested && !shore)
+        decide(
+          'missing-transfer-source.' + role.id,
+          'shore_transfer_source_missing',
+          'unresolved',
+          ['/requirements/charging_sources'],
+          [role.id],
+          'Pass-through requires one explicit shore input; no source is invented.',
+        );
+      if (transferRequested) {
+        transferDomain = shore
+          ? { id: 'domain.source.' + shore.id, ...shore.domain }
+          : { id: 'domain.source.unresolved.' + role.id, kind: 'ac' };
+        if (!domains.some((d) => d.id === transferDomain!.id)) domains.push(transferDomain);
+        addInterface(role, 'input', transferDomain, 'input', conversionRefs);
+      }
+      if (!transferRequested || combined)
+        addInterface(role, 'dc', feed, combined ? 'bidirectional' : 'input', conversionRefs);
       addInterface(role, 'output', domain, 'output', refs);
-      constrain(role, { kind: 'distinct_interfaces', interface_ids: ['dc', 'output'] }, refs);
+      constrain(
+        role,
+        {
+          kind: 'distinct_interfaces',
+          interface_ids: [transferDomain ? 'input' : 'dc', 'output'],
+        },
+        refs,
+      );
       const edge = internalPath(
         role,
         'supply',
-        'dc',
+        transferDomain ? 'input' : 'dc',
         'output',
-        ac ? 'inversion' : 'dc_to_dc_conversion',
+        transferDomain ? 'ac_transfer' : ac ? 'inversion' : 'dc_to_dc_conversion',
         conversionRefs,
       );
       const lowerBounds: string[] = [];
@@ -510,7 +625,40 @@ export const buildArchitectureCandidate = (
       }
       const reasons: RequiredProductRole['output_capacity'][number]['unresolved_reasons'][number][] =
         [];
-      if (group.members.length > 1) reasons.push('concurrency_not_asserted');
+      if (
+        group.members.length > 1 &&
+        req.operating_point &&
+        group.members.every(({ load }) => load.required_power_w !== undefined)
+      ) {
+        const total = req.operational_plan
+          ? Math.max(
+              ...operationalBoundaries(req.operational_plan)
+                .slice(0, -1)
+                .map((a, i) => {
+                  const end = operationalBoundaries(req.operational_plan!)[i + 1]!;
+                  return group.members.reduce(
+                    (n, { load }) =>
+                      n +
+                      operationalLoadMode(
+                        req.operational_plan!.loads.find((l) => l.load_id === load.id)!,
+                        (a + end) / 2,
+                      ).power_w!,
+                    0,
+                  );
+                }),
+            )
+          : group.members.reduce((n, { load }) => n + load.required_power_w!, 0);
+        if (!Number.isFinite(total)) throw new TypeError('Nonfinite simultaneous load total');
+        lowerBounds.push(
+          constrain(
+            role,
+            { kind: 'minimum_output_power', interface_id: 'output', power_w: total },
+            provenance('/requirements/operating_point', 'load.' + group.members[0]!.load.id),
+          ),
+        );
+      }
+      if (group.members.length > 1 && !req.operating_point)
+        reasons.push('concurrency_not_asserted');
       if (group.members.some(({ load }) => load.required_power_w === undefined))
         reasons.push('demand_power_unknown');
       role.output_capacity.push({
@@ -531,13 +679,19 @@ export const buildArchitectureCandidate = (
           [role.id, ...endpointIds],
           'Individual lower bounds remain required; unknown concurrency or demand prevents a final rating. The shared topology remains a candidate.',
         );
-      prefix = [wire(house.id, `${role.id}.dc`), edge, wire(`${role.id}.output`, domain.id)];
+      routeSource = transferDomain?.id ?? house.id;
+      prefix = [
+        ...feedEdges,
+        wire(transferDomain?.id ?? feed.id, `${role.id}.${transferDomain ? 'input' : 'dc'}`),
+        edge,
+        wire(`${role.id}.output`, domain.id),
+      ];
       if (combined) combinedRole = role;
     }
     for (const { load, index } of group.members)
       routes.push({
         id: `supply.${load.id}`,
-        from: house.id,
+        from: routeSource,
         to: `demand.${load.id}`,
         edge_ids: [...prefix, wire(domain.id, `demand.${load.id}`)],
         provenance: provenance(`/requirements/loads/${index}`, `load.${load.id}`),
@@ -547,6 +701,11 @@ export const buildArchitectureCandidate = (
   for (const { item: source, index } of req.charging_sources
     .map((item, index) => ({ item, index }))
     .sort((a, b) => (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0))) {
+    if (source.purpose === 'supply_only') {
+      if (source.kind !== 'shore' || req.operating_point?.ac_supply !== 'shore_transfer')
+        throw new TypeError('Supply-only source requires explicit shore-transfer operating point');
+      continue;
+    }
     const pointer = `/requirements/charging_sources/${index}`;
     const decision = `source.${source.id}`;
     const domain: InstalledElectricalDomain = {
@@ -589,7 +748,8 @@ export const buildArchitectureCandidate = (
             source.kind === 'solar' ? 'solar_charge_control' : 'charger',
           );
     const combined = role === combinedRole;
-    addInterface(role, 'input', domain, 'input', refs);
+    if (!bindings.some((b) => b.role_id === role.id && b.interface_id === 'input'))
+      addInterface(role, 'input', domain, 'input', refs);
     if (!combined)
       addInterface(role, 'dc', house, 'output', [
         ...refs,
@@ -642,6 +802,62 @@ export const buildArchitectureCandidate = (
       provenance: refs,
     });
   }
+  for (const [index, item] of (req.functional_requirements?.roles ?? []).entries()) {
+    const pointer = `/requirements/functional_requirements/roles/${index}`;
+    const decision = `supporting.${item.id}`;
+    decide(
+      decision,
+      'supporting_function_required',
+      'structurally_viable',
+      [pointer],
+      [item.id],
+      'A product-independent supporting role does not add conversion, supply capacity or installed connectivity.',
+    );
+    const refs = provenance(pointer, decision),
+      role = addRole(`role.supporting.${item.id}`, item.kind);
+    constrain(
+      role,
+      {
+        kind: 'functional_relationship',
+        function_kind: item.kind === 'monitoring' ? 'monitor' : item.kind,
+      },
+      refs,
+    );
+    constrain(
+      role,
+      {
+        kind: 'capability',
+        capability: item.kind === 'monitoring' ? 'monitoring' : 'distribution',
+      },
+      refs,
+    );
+    if (item.kind === 'monitoring') addInterface(role, 'supply', house, 'input', refs);
+    else {
+      addInterface(
+        role,
+        'input',
+        house,
+        item.kind === 'disconnect' ? 'bidirectional' : 'input',
+        refs,
+      );
+      addInterface(
+        role,
+        'output',
+        house,
+        item.kind === 'disconnect' ? 'bidirectional' : 'output',
+        refs,
+      );
+      constrain(role, { kind: 'distinct_interfaces', interface_ids: ['input', 'output'] }, refs);
+    }
+    decide(
+      `${decision}.installation`,
+      'supporting_function_installation_required',
+      'unresolved',
+      [pointer],
+      [role.id],
+      'Exact switch/distribution wiring, protection and measurement relationships remain installed-system inputs. No parallel bypass wire is invented.',
+    );
+  }
   for (const [index, unsupported] of (req.unsupported_requirements ?? []).entries())
     decide(
       `unsupported.${unsupported.id}`,
@@ -667,6 +883,10 @@ export const buildArchitectureCandidate = (
   const blocked = decisions
     .filter((decision) => decision.status === 'blocked')
     .map((decision) => decision.id);
+  for (const role of roles)
+    for (const c of role.constraints)
+      if (req.operational_plan && c.kind === 'minimum_output_power')
+        Object.assign(c, { sizing_only: true });
   const body = {
     input_digest: inputDigest,
     policy_digest: policyDigest,

@@ -1,0 +1,968 @@
+capabilities:
+  - id: function.charge_controller
+    port_ids:
+      - source.starter
+      - source.receiving
+    type: charging
+  - id: function.charge_controller.conversion
+    port_ids:
+      - source.starter
+      - source.receiving
+    type: dc_to_dc_conversion
+category: dc_dc_charger
+connection_points:
+  - id: orion.gnd
+  - id: orion.in
+  - id: orion.out
+engineering_profile:
+  component_id: victron-energy.ori121217040
+  evidence:
+    - conditions:
+        - This is the ordinary forward charge configuration. Remote/BMS and
+          source budget apply.
+      id: wave3.closure.p11.normal_charge_direction_and_return
+      locator: §3.5 and §3.8, typical charger connection
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: source_stated
+      publisher: Victron Energy
+      retrieved_at: 2026-11-16T06:44:11.883Z
+      rights: metadata_and_limited_facts_only
+      source_digest: eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+      source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+      statement: "Authored source value reconstruction:
+        normal_charge_direction_and_return Normal charger connection is
+        starter/source positive at IN and charged battery positive at OUT, with
+        GND as the common input/output return. text"
+    - conditions: []
+      id: wave3.closure.p11.power_labels
+      locator: Rev02, page 1, lower-right isometric drawing, device markings
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: source_stated
+      publisher: Victron Energy
+      retrieved_at: 2026-10-14T19:33:56.473Z
+      rights: metadata_and_limited_facts_only
+      source_digest: 400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+      source_url: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+      statement: "Authored source value reconstruction: power_labels Three labeled
+        power terminals: IN, GND, OUT. Verify the actual unit markings; physical
+        terminal ratings remain separate. text"
+    - conditions: []
+      id: wave3.p09.current_setting_range.4
+      locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: source_stated
+      publisher: Victron Energy
+      retrieved_at: 2026-10-14T19:33:55.976Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+      source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+      statement: 'Authored source value reconstruction: current_setting_range
+        {"min":1,"max":50} A'
+    - conditions: []
+      id: wave3.p09.input_voltage_range.0
+      locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: source_stated
+      publisher: Victron Energy
+      retrieved_at: 2026-10-14T19:33:55.976Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+      source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+      statement: 'Authored source value reconstruction: input_voltage_range
+        {"min":9,"max":17} V'
+    - conditions: []
+      id: wave3.p09.output_voltage_range.1
+      locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: source_stated
+      publisher: Victron Energy
+      retrieved_at: 2026-10-14T19:33:55.976Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+      source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+      statement: 'Authored source value reconstruction: output_voltage_range
+        {"min":10,"max":17} V'
+    - conditions: []
+      id: wave3.p09.supported_function.17
+      locator: Exact source product heading/model table establishes dccharger
+        function; role is a proposed engineering interpretation
+      manufacturer_revision: null
+      model: Orion XS 12/12-50A DC-DC battery charger
+      origin: engineering_interpretation
+      publisher: Victron Energy
+      retrieved_at: 2026-10-14T19:33:55.976Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+      source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+      statement: Engineering-role interpretation supported by the cited publication.
+  functional_model:
+    functions:
+      - id: function.charge_controller
+        interfaces:
+          - direction: input
+            domain: dc
+            physical_terminal_group_id: starter
+            physical_terminal_status: source_grouped
+            port_id: source.starter
+            role: input
+            source_fact_ids:
+              - wave3.closure.p11.normal_charge_direction_and_return
+          - direction: output
+            domain: dc
+            physical_terminal_group_id: receiving
+            physical_terminal_status: source_grouped
+            port_id: source.receiving
+            role: battery
+            source_fact_ids:
+              - wave3.closure.p11.normal_charge_direction_and_return
+        kind: charge_controller
+        source_fact_ids:
+          - wave3.p09.supported_function.17
+    version: functional-engineering.v2
+  manufacturer_revision: null
+  model: Orion XS 12/12-50A DC-DC battery charger
+  property_bindings:
+    - fact_id: wave3.p09.current_setting_range.4
+      property_id: charger.configurable_current_range_a
+    - fact_id: wave3.p09.input_voltage_range.0
+      property_id: electrical.input_voltage_range_v
+    - fact_id: wave3.p09.output_voltage_range.1
+      property_id: electrical.output_voltage_range_v
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p11.normal_charge_direction_and_return
+        locator: §3.5 and §3.8, typical charger connection
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Normal charger connection is starter/source positive at IN and charged
+            battery positive at OUT, with GND as the common input/output return.
+        original:
+          presentation: authored_summary
+          unit: text
+          value: Normal charger connection is starter/source positive at IN and charged
+            battery positive at OUT, with GND as the common input/output return.
+        quantity: normal_charge_direction_and_return
+        source_id: closure.orion-xs.installation.snapshot
+        unresolved_conditions:
+          - This is the ordinary forward charge configuration. Remote/BMS and
+            source budget apply.
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.closure.p11.power_labels
+        locator: Rev02, page 1, lower-right isometric drawing, device markings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: "Three labeled power terminals: IN, GND, OUT. Verify the actual unit
+            markings; physical terminal ratings remain separate."
+        original:
+          presentation: authored_summary
+          unit: text
+          value: "Three labeled power terminals: IN, GND, OUT. Verify the actual unit
+            markings; physical terminal ratings remain separate."
+        quantity: power_labels
+        source_id: p09-additional
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p09.current_setting_range.4
+        locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value:
+            max: 50
+            min: 1
+        original:
+          presentation: source_value_reconstruction
+          source_literal: 1 - 50 A
+          unit: A
+          value: '{"min":1,"max":50}'
+        quantity: current_setting_range
+        source_id: p09
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+        direction: input
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: wave3.p09.input_voltage_range.0
+        locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+        mode: charging
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 17
+            min: 9
+        original:
+          presentation: source_value_reconstruction
+          source_literal: 9-17 V
+          unit: V
+          value: '{"min":9,"max":17}'
+        quantity: input_voltage_range
+        source_id: p09
+        unresolved_conditions: []
+      - basis: operating
+        conditions: []
+        context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+        direction: output
+        disposition: typed_consumer
+        electrical_domain: dc
+        id: wave3.p09.output_voltage_range.1
+        locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+        mode: charging
+        normalization: identity
+        normalized:
+          unit: V
+          value:
+            max: 17
+            min: 10
+        original:
+          presentation: source_value_reconstruction
+          source_literal: 10-17 V
+          unit: V
+          value: '{"min":10,"max":17}'
+        quantity: output_voltage_range
+        source_id: p09
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: wave3.p09.supported_function.17
+        locator: Exact source product heading/model table establishes dccharger
+          function; role is a proposed engineering interpretation
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: dccharger
+        original:
+          presentation: authored_summary
+          unit: text
+          value: dccharger
+        quantity: supported_function
+        source_id: p09
+        unresolved_conditions: []
+    holds:
+      - Source notes make 700W voltage-dependent and cooling-dependent; no
+        flat700W current-derived power maximum
+      - Reverse charge and DVCC firmware applicability require separate
+        actual-device review
+      - "UNREVIEWED — NOT ADMITTED: independent human source/product decisions
+        remain pending"
+      - Installed wiring, protection, cooling, access and actual physical
+        instances are not evaluated by component-fact review
+      - Emergency reverse source statements are unapproved. Installed
+        firmware/software, hardware applicability, enablement, shared return and
+        parallel-device interlocks remain independent prerequisites. The
+        accepted engineering role remains normal forward charging only.
+    intended_use: Manufacturer component specification and explicit bounded
+      operating comparisons; installed-system feasibility is separate
+    ports:
+      - direction: input
+        domain: dc
+        id: starter
+        label: Starter/source IN and common return in ordinary charging
+        source_fact_ids:
+          - wave3.closure.p11.normal_charge_direction_and_return
+      - direction: output
+        domain: dc
+        id: receiving
+        label: Receiving OUT and common return in ordinary charging
+        source_fact_ids:
+          - wave3.closure.p11.normal_charge_direction_and_return
+    product:
+      hardware_revision: null
+      id: victron-energy.ori121217040
+      manufacturer: Victron Energy
+      manufacturer_part_number: ORI121217040
+      model: Orion XS 12/12-50A DC-DC battery charger
+      role_proposal:
+        category: dc_dc_charger
+        product_role: charger
+        source_fact_ids:
+          - wave3.p09.supported_function.17
+    sources:
+      - content_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+        document_revision: null
+        id: p09
+        identity_locator: Exact Orion XS 12/12-50A DC-DC battery charger identity and
+          model-owned table/section; publisher/model association proposed for
+          human review
+        model: Orion XS 12/12-50A DC-DC battery charger
+        publisher: Victron Energy
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:33:55.976Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+      - content_digest: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+        document_revision: Dimension drawing Rev02 (printed)
+        id: p09-additional
+        identity_locator: Exact Orion XS 12/12-50A DC-DC battery charger identity and
+          model-owned table/section; publisher/model association proposed for
+          human review
+        model: Orion XS 12/12-50A DC-DC battery charger
+        publisher: Victron Energy
+        redistribution_grant: not_established
+        retrieved_at: 2026-10-14T19:33:56.473Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+      - content_digest: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+        document_revision: null
+        id: closure.orion-xs.installation.snapshot
+        identity_locator: Orion XS 12/12-50A DC-DC battery charger manual title and §3.8
+          linked charger example, model ordering code corroborated by Rev02
+          drawing
+        model: Orion XS 12/12-50A DC-DC battery charger
+        publisher: Victron Energy
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-16T06:44:11.883Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+      - content_digest: sha256:daa80e8b3575615e9ee084f8611d0807a995df5caed58024b06e20f2a248b925
+        document_revision: null
+        id: wave3.nov18.orion.operation
+        identity_locator: Manual title identifies Orion XS 12/12-50A; chapter 4.2 and
+          4.2.1 describe the exact emergency reverse function.
+        model: Orion XS 12/12-50A DC-DC battery charger
+        publisher: Victron Energy
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-18T07:21:26.618Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/operation%2C-configuration-and-monitoring.html
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: victron-energy.ori121217040
+    content_digest: sha256:6fbd18e10b8fafea5dd25a03e65d96c9f6bcaa5947b771026fffc7d414171322
+    content_snapshot:
+      capabilities:
+        - id: function.charge_controller
+          port_ids:
+            - source.starter
+            - source.receiving
+          type: charging
+        - id: function.charge_controller.conversion
+          port_ids:
+            - source.starter
+            - source.receiving
+          type: dc_to_dc_conversion
+      category: dc_dc_charger
+      connection_points:
+        - id: orion.gnd
+        - id: orion.in
+        - id: orion.out
+      engineering_profile:
+        component_id: victron-energy.ori121217040
+        evidence:
+          - conditions:
+              - This is the ordinary forward charge configuration. Remote/BMS
+                and source budget apply.
+            id: wave3.closure.p11.normal_charge_direction_and_return
+            locator: §3.5 and §3.8, typical charger connection
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: source_stated
+            publisher: Victron Energy
+            retrieved_at: 2026-11-16T06:44:11.883Z
+            rights: metadata_and_limited_facts_only
+            source_digest: eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+            source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+            statement: "Authored source value reconstruction:
+              normal_charge_direction_and_return Normal charger connection is
+              starter/source positive at IN and charged battery positive at OUT,
+              with GND as the common input/output return. text"
+          - conditions: []
+            id: wave3.closure.p11.power_labels
+            locator: Rev02, page 1, lower-right isometric drawing, device markings
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: source_stated
+            publisher: Victron Energy
+            retrieved_at: 2026-10-14T19:33:56.473Z
+            rights: metadata_and_limited_facts_only
+            source_digest: 400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+            source_url: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+            statement: "Authored source value reconstruction: power_labels Three labeled
+              power terminals: IN, GND, OUT. Verify the actual unit markings;
+              physical terminal ratings remain separate. text"
+          - conditions: []
+            id: wave3.p09.current_setting_range.4
+            locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: source_stated
+            publisher: Victron Energy
+            retrieved_at: 2026-10-14T19:33:55.976Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+            source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+            statement: 'Authored source value reconstruction: current_setting_range
+              {"min":1,"max":50} A'
+          - conditions: []
+            id: wave3.p09.input_voltage_range.0
+            locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: source_stated
+            publisher: Victron Energy
+            retrieved_at: 2026-10-14T19:33:55.976Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+            source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+            statement: 'Authored source value reconstruction: input_voltage_range
+              {"min":9,"max":17} V'
+          - conditions: []
+            id: wave3.p09.output_voltage_range.1
+            locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: source_stated
+            publisher: Victron Energy
+            retrieved_at: 2026-10-14T19:33:55.976Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+            source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+            statement: 'Authored source value reconstruction: output_voltage_range
+              {"min":10,"max":17} V'
+          - conditions: []
+            id: wave3.p09.supported_function.17
+            locator: Exact source product heading/model table establishes dccharger
+              function; role is a proposed engineering interpretation
+            manufacturer_revision: null
+            model: Orion XS 12/12-50A DC-DC battery charger
+            origin: engineering_interpretation
+            publisher: Victron Energy
+            retrieved_at: 2026-10-14T19:33:55.976Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+            source_url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+            statement: Engineering-role interpretation supported by the cited publication.
+        functional_model:
+          functions:
+            - id: function.charge_controller
+              interfaces:
+                - direction: input
+                  domain: dc
+                  physical_terminal_group_id: starter
+                  physical_terminal_status: source_grouped
+                  port_id: source.starter
+                  role: input
+                  source_fact_ids:
+                    - wave3.closure.p11.normal_charge_direction_and_return
+                - direction: output
+                  domain: dc
+                  physical_terminal_group_id: receiving
+                  physical_terminal_status: source_grouped
+                  port_id: source.receiving
+                  role: battery
+                  source_fact_ids:
+                    - wave3.closure.p11.normal_charge_direction_and_return
+              kind: charge_controller
+              source_fact_ids:
+                - wave3.p09.supported_function.17
+          version: functional-engineering.v2
+        manufacturer_revision: null
+        model: Orion XS 12/12-50A DC-DC battery charger
+        property_bindings:
+          - fact_id: wave3.p09.current_setting_range.4
+            property_id: charger.configurable_current_range_a
+          - fact_id: wave3.p09.input_voltage_range.0
+            property_id: electrical.input_voltage_range_v
+          - fact_id: wave3.p09.output_voltage_range.1
+            property_id: electrical.output_voltage_range_v
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p11.normal_charge_direction_and_return
+              locator: §3.5 and §3.8, typical charger connection
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Normal charger connection is starter/source positive at IN and charged
+                  battery positive at OUT, with GND as the common input/output
+                  return.
+              original:
+                presentation: authored_summary
+                unit: text
+                value: Normal charger connection is starter/source positive at IN and charged
+                  battery positive at OUT, with GND as the common input/output
+                  return.
+              quantity: normal_charge_direction_and_return
+              source_id: closure.orion-xs.installation.snapshot
+              unresolved_conditions:
+                - This is the ordinary forward charge configuration. Remote/BMS
+                  and source budget apply.
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.closure.p11.power_labels
+              locator: Rev02, page 1, lower-right isometric drawing, device markings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: "Three labeled power terminals: IN, GND, OUT. Verify the actual unit
+                  markings; physical terminal ratings remain separate."
+              original:
+                presentation: authored_summary
+                unit: text
+                value: "Three labeled power terminals: IN, GND, OUT. Verify the actual unit
+                  markings; physical terminal ratings remain separate."
+              quantity: power_labels
+              source_id: p09-additional
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p09.current_setting_range.4
+              locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value:
+                  max: 50
+                  min: 1
+              original:
+                presentation: source_value_reconstruction
+                source_literal: 1 - 50 A
+                unit: A
+                value: '{"min":1,"max":50}'
+              quantity: current_setting_range
+              source_id: p09
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+              direction: input
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: wave3.p09.input_voltage_range.0
+              locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+              mode: charging
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 17
+                  min: 9
+              original:
+                presentation: source_value_reconstruction
+                source_literal: 9-17 V
+                unit: V
+                value: '{"min":9,"max":17}'
+              quantity: input_voltage_range
+              source_id: p09
+              unresolved_conditions: []
+            - basis: operating
+              conditions: []
+              context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+              direction: output
+              disposition: typed_consumer
+              electrical_domain: dc
+              id: wave3.p09.output_voltage_range.1
+              locator: HTML Technical data / Orion XS 12/12-50A exact table and notes1–5
+              mode: charging
+              normalization: identity
+              normalized:
+                unit: V
+                value:
+                  max: 17
+                  min: 10
+              original:
+                presentation: source_value_reconstruction
+                source_literal: 10-17 V
+                unit: V
+                value: '{"min":10,"max":17}'
+              quantity: output_voltage_range
+              source_id: p09
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: wave3.p09.supported_function.17
+              locator: Exact source product heading/model table establishes dccharger
+                function; role is a proposed engineering interpretation
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: dccharger
+              original:
+                presentation: authored_summary
+                unit: text
+                value: dccharger
+              quantity: supported_function
+              source_id: p09
+              unresolved_conditions: []
+          holds:
+            - Source notes make 700W voltage-dependent and cooling-dependent; no
+              flat700W current-derived power maximum
+            - Reverse charge and DVCC firmware applicability require separate
+              actual-device review
+            - "UNREVIEWED — NOT ADMITTED: independent human source/product
+              decisions remain pending"
+            - Installed wiring, protection, cooling, access and actual physical
+              instances are not evaluated by component-fact review
+            - Emergency reverse source statements are unapproved. Installed
+              firmware/software, hardware applicability, enablement, shared
+              return and parallel-device interlocks remain independent
+              prerequisites. The accepted engineering role remains normal
+              forward charging only.
+          intended_use: Manufacturer component specification and explicit bounded
+            operating comparisons; installed-system feasibility is separate
+          ports:
+            - direction: input
+              domain: dc
+              id: starter
+              label: Starter/source IN and common return in ordinary charging
+              source_fact_ids:
+                - wave3.closure.p11.normal_charge_direction_and_return
+            - direction: output
+              domain: dc
+              id: receiving
+              label: Receiving OUT and common return in ordinary charging
+              source_fact_ids:
+                - wave3.closure.p11.normal_charge_direction_and_return
+          product:
+            hardware_revision: null
+            id: victron-energy.ori121217040
+            manufacturer: Victron Energy
+            manufacturer_part_number: ORI121217040
+            model: Orion XS 12/12-50A DC-DC battery charger
+            role_proposal:
+              category: dc_dc_charger
+              product_role: charger
+              source_fact_ids:
+                - wave3.p09.supported_function.17
+          sources:
+            - content_digest: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+              document_revision: null
+              id: p09
+              identity_locator: Exact Orion XS 12/12-50A DC-DC battery charger identity and
+                model-owned table/section; publisher/model association proposed
+                for human review
+              model: Orion XS 12/12-50A DC-DC battery charger
+              publisher: Victron Energy
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:33:55.976Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+            - content_digest: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+              document_revision: Dimension drawing Rev02 (printed)
+              id: p09-additional
+              identity_locator: Exact Orion XS 12/12-50A DC-DC battery charger identity and
+                model-owned table/section; publisher/model association proposed
+                for human review
+              model: Orion XS 12/12-50A DC-DC battery charger
+              publisher: Victron Energy
+              redistribution_grant: not_established
+              retrieved_at: 2026-10-14T19:33:56.473Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+            - content_digest: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+              document_revision: null
+              id: closure.orion-xs.installation.snapshot
+              identity_locator: Orion XS 12/12-50A DC-DC battery charger manual title and §3.8
+                linked charger example, model ordering code corroborated by
+                Rev02 drawing
+              model: Orion XS 12/12-50A DC-DC battery charger
+              publisher: Victron Energy
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-16T06:44:11.883Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+            - content_digest: sha256:daa80e8b3575615e9ee084f8611d0807a995df5caed58024b06e20f2a248b925
+              document_revision: null
+              id: wave3.nov18.orion.operation
+              identity_locator: Manual title identifies Orion XS 12/12-50A; chapter 4.2 and
+                4.2.1 describe the exact emergency reverse function.
+              model: Orion XS 12/12-50A DC-DC battery charger
+              publisher: Victron Energy
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-18T07:21:26.618Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/operation%2C-configuration-and-monitoring.html
+          version: source-grounded-draft.v2
+      id: victron-energy.ori121217040
+      manufacturer: Victron Energy
+      model: Orion XS 12/12-50A DC-DC battery charger
+      part_number: ORI121217040
+      physical_connection_model:
+        groups:
+          - domain: dc
+            id: orion.starter
+            port_id: source.starter
+            source_fact_ids:
+              - wave3.closure.p11.power_labels
+              - wave3.closure.p11.normal_charge_direction_and_return
+            terminal_ids:
+              - orion.in
+              - orion.gnd
+          - domain: dc
+            id: orion.receiving
+            port_id: source.receiving
+            source_fact_ids:
+              - wave3.closure.p11.power_labels
+              - wave3.closure.p11.normal_charge_direction_and_return
+            terminal_ids:
+              - orion.out
+              - orion.gnd
+        terminals:
+          - conductor: positive
+            label: IN
+            point_id: orion.in
+            source_fact_ids:
+              - wave3.closure.p11.power_labels
+              - wave3.closure.p11.normal_charge_direction_and_return
+          - conductor: dc_common_return
+            label: GND
+            point_id: orion.gnd
+            source_fact_ids:
+              - wave3.closure.p11.power_labels
+              - wave3.closure.p11.normal_charge_direction_and_return
+          - conductor: positive
+            label: OUT
+            point_id: orion.out
+            source_fact_ids:
+              - wave3.closure.p11.power_labels
+              - wave3.closure.p11.normal_charge_direction_and_return
+        version: physical-connection-model.v1
+      ports:
+        - direction: output
+          domain: dc
+          id: source.receiving
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+          voltage_v:
+            max: 17
+            min: 10
+        - direction: input
+          domain: dc
+          id: source.starter
+          notes: Source-backed terminal group; individual terminal assignments remain
+            unresolved.
+          voltage_v:
+            max: 17
+            min: 9
+      power_paths:
+        - capability_id: function.charge_controller
+          from_port: source.starter
+          id: function.charge_controller.charge.source.starter
+          to_port: source.receiving
+      product_family: null
+      product_role: charger
+      source_refs:
+        - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+          content_hash: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+          fact_ids:
+            - wave3.closure.p11.normal_charge_direction_and_return
+            - wave3.closure.p11.normal_charge_direction_and_return.projection.physical_connection_model
+            - wave3.closure.p11.power_labels
+            - wave3.p09.supported_function.17
+          id: closure.orion-xs.installation.snapshot
+          publisher: Victron Energy
+          retrieved_at: 2026-11-16T06:44:11.883Z
+          review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+          type: other
+          uri: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+        - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+          content_hash: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+          fact_ids:
+            - wave3.closure.p11.normal_charge_direction_and_return
+            - wave3.closure.p11.power_labels
+            - wave3.p09.current_setting_range.4
+            - wave3.p09.input_voltage_range.0
+            - wave3.p09.output_voltage_range.1
+            - wave3.p09.supported_function.17
+          id: p09
+          publisher: Victron Energy
+          retrieved_at: 2026-10-14T19:33:55.976Z
+          review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+          type: other
+          uri: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+        - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+          content_hash: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+          fact_ids:
+            - wave3.closure.p11.normal_charge_direction_and_return
+            - wave3.closure.p11.power_labels
+            - wave3.closure.p11.power_labels.projection.physical_connection_model
+            - wave3.p09.supported_function.17
+          id: p09-additional
+          publisher: Victron Energy
+          retrieved_at: 2026-10-14T19:33:56.473Z
+          review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+          type: other
+          uri: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+    id: engineering-verification.cf7462ac2b640f1bca7fa85fc66d4a5d8958ad946e195e3e1cb75c9fcf82b2b7
+    lineage_digest: sha256:4d493ffe9746eddb3cc01b48f2370f8c16bf53bb03d89c6d50f1c68609cbdd38
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:9f0d8054225ed158f963ec2d147e4e56a3220bf31f9498cb40d7e2ba62481859
+      job_id: ea23d14d-0e3a-45ac-864e-f7e09c95dcc5
+      promotion_digest: sha256:3404fc30d2aa0a3bb582d6a0218829ed6f3714b72196a005743cef36b7dfee2b
+      write_digest: sha256:3d538094d63a0e8de99c902883340cb88737a677fa225fa3055820034677375c
+    recorded_at: 2026-11-18T22:13:19.757Z
+    revision: 1
+id: victron-energy.ori121217040
+manufacturer: Victron Energy
+model: Orion XS 12/12-50A DC-DC battery charger
+part_number: ORI121217040
+physical_connection_model:
+  groups:
+    - domain: dc
+      id: orion.starter
+      port_id: source.starter
+      source_fact_ids:
+        - wave3.closure.p11.power_labels
+        - wave3.closure.p11.normal_charge_direction_and_return
+      terminal_ids:
+        - orion.in
+        - orion.gnd
+    - domain: dc
+      id: orion.receiving
+      port_id: source.receiving
+      source_fact_ids:
+        - wave3.closure.p11.power_labels
+        - wave3.closure.p11.normal_charge_direction_and_return
+      terminal_ids:
+        - orion.out
+        - orion.gnd
+  terminals:
+    - conductor: positive
+      label: IN
+      point_id: orion.in
+      source_fact_ids:
+        - wave3.closure.p11.power_labels
+        - wave3.closure.p11.normal_charge_direction_and_return
+    - conductor: dc_common_return
+      label: GND
+      point_id: orion.gnd
+      source_fact_ids:
+        - wave3.closure.p11.power_labels
+        - wave3.closure.p11.normal_charge_direction_and_return
+    - conductor: positive
+      label: OUT
+      point_id: orion.out
+      source_fact_ids:
+        - wave3.closure.p11.power_labels
+        - wave3.closure.p11.normal_charge_direction_and_return
+  version: physical-connection-model.v1
+ports:
+  - direction: output
+    domain: dc
+    id: source.receiving
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+    voltage_v:
+      max: 17
+      min: 10
+  - direction: input
+    domain: dc
+    id: source.starter
+    notes: Source-backed terminal group; individual terminal assignments remain
+      unresolved.
+    voltage_v:
+      max: 17
+      min: 9
+power_paths:
+  - capability_id: function.charge_controller
+    from_port: source.starter
+    id: function.charge_controller.charge.source.starter
+    to_port: source.receiving
+product_family: null
+product_role: charger
+source_refs:
+  - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+    content_hash: sha256:eee914a1721de00463ef859c319421973c019e04693700ceaaf332f99cc84473
+    fact_ids:
+      - wave3.closure.p11.normal_charge_direction_and_return
+      - wave3.closure.p11.normal_charge_direction_and_return.projection.physical_connection_model
+      - wave3.closure.p11.power_labels
+      - wave3.p09.supported_function.17
+    id: closure.orion-xs.installation.snapshot
+    publisher: Victron Energy
+    retrieved_at: 2026-11-16T06:44:11.883Z
+    review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+    type: other
+    uri: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/installation.html
+  - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+    content_hash: sha256:f7997ad7ce5748fe4f07d126730fc0bb8bb7b2f17bdb2c14d7674407a1cf33c5
+    fact_ids:
+      - wave3.closure.p11.normal_charge_direction_and_return
+      - wave3.closure.p11.power_labels
+      - wave3.p09.current_setting_range.4
+      - wave3.p09.input_voltage_range.0
+      - wave3.p09.output_voltage_range.1
+      - wave3.p09.supported_function.17
+    id: p09
+    publisher: Victron Energy
+    retrieved_at: 2026-10-14T19:33:55.976Z
+    review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+    type: other
+    uri: https://www.victronenergy.com/media/pg/Orion_XS_12-12-50A_DC-DC_battery_charger/en/technical-data.html
+  - candidate_id: production-candidate.authored.f654d278637ad3277b872447
+    content_hash: sha256:400e2a19a45aee2db85bf7a4e2d1a7d230207d37cebb4997b9ef90394e65079f
+    fact_ids:
+      - wave3.closure.p11.normal_charge_direction_and_return
+      - wave3.closure.p11.power_labels
+      - wave3.closure.p11.power_labels.projection.physical_connection_model
+      - wave3.p09.supported_function.17
+    id: p09-additional
+    publisher: Victron Energy
+    retrieved_at: 2026-10-14T19:33:56.473Z
+    review_id: approval.authored.9d8fbe11d2275fbad400a1a6
+    type: other
+    uri: https://www.victronenergy.com/upload/documents/DimensionDrawing-ORI121217040-Orion-XS-12-12-50A-DC-DC-battery-charger.pdf
+verification_status: verified

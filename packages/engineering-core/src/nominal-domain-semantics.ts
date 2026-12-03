@@ -44,6 +44,8 @@ export const powerPathDomainStates = (
   from: InstalledElectricalDomain,
   to: InstalledElectricalDomain,
 ): PassportStatus[] => {
+  if (capability === 'ac_transfer')
+    return from.kind === 'ac' && to.kind === 'ac' ? passiveDomainStates(from, to) : ['blocked'];
   const kinds = [dcKind(from), dcKind(to)].join(':');
   const permitted =
     capability === 'dc_to_dc_conversion' || capability === 'solar_energy_conversion'

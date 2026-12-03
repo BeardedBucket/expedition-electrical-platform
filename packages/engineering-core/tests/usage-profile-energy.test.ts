@@ -9,6 +9,7 @@ import {
   type BatteryEngineeringInput,
 } from '../src/index.js';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
+import { evaluateCanonicalBatteryChargeAcceptance } from '../src/canonical-battery-charge.js';
 
 const balance = (
   operatingCaseId: string,
@@ -305,6 +306,31 @@ describe('usage profile energy', () => {
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       chargingScenario: charging,
+      operatingPoint: {
+        bus_voltage_v: 24,
+        source_dispatched_w: 720,
+        load_bus_w: 100,
+        battery_current_limit_a: 30,
+        charge_enabled: true,
+        active_source_ids: ['source'],
+        control: {
+          version: 'shared-charging-control.v1',
+          bank_id: 'bank',
+          assumption_id: 'synthetic',
+          coordination: 'battery_current_feedback',
+          load_step_response: 'confirmed',
+          bms_response: 'confirmed',
+          intervals: [],
+          sources: [
+            {
+              source_id: 'source',
+              voltage_target_v: 24,
+              stage: 'bulk',
+              reverse_current_blocking: 'confirmed',
+            },
+          ],
+        },
+      },
     });
     const operatingCase = evaluateOperatingPowerBalance({
       operatingCaseId: 'chain-case',
@@ -324,7 +350,7 @@ describe('usage profile energy', () => {
     });
   });
 
-  it('integrates canonical Epoch 668 W and preserves conditional 80 A energy', async () => {
+  it('keeps canonical Epoch guidance separate from resolved temporal energy', async () => {
     const loaded = await loadComponentLibraryFile(
       path.resolve('data/components/epoch-batteries.b24100a-c.yaml'),
     );
@@ -332,17 +358,6 @@ describe('usage profile energy', () => {
     if (!loaded.ok) return;
 
     const component = loaded.value;
-    const battery: BatteryEngineeringInput = {
-      id: component.id,
-      nominalVoltageV: component.electrical?.nominal_voltage_v as number,
-      nominalCapacityAh: component.battery?.nominal_capacity_ah as number,
-      allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
-      allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
-      chargeCurrent: {
-        recommendedA: component.battery?.charge_current?.recommended_a ?? undefined,
-        maximumContinuousA: component.battery?.charge_current?.maximum_continuous_a ?? undefined,
-      },
-    };
     const demandScenario = evaluateLoadDemandScenario({
       scenarioId: 'epoch-temporal-load',
       batteryVoltageV: 25.6,
@@ -363,11 +378,15 @@ describe('usage profile energy', () => {
         ],
       });
     const evaluateEpoch = (currentA: number, operatingCaseId: string) => {
-      const acceptance = evaluateBatteryChargeAcceptance({
-        battery,
+      const acceptance = evaluateCanonicalBatteryChargeAcceptance({
+        component,
+        instanceId: 'battery',
         selectedTopology: { seriesCount: 1, parallelCount: 1 },
         chargingScenario: sourceScenario(currentA, `${operatingCaseId}-source`),
       });
+      expect(acceptance.publicationComparison?.status).toBe(
+        currentA === 30 ? 'within_recommendation' : 'above_recommendation',
+      );
       return evaluateUsageProfileEnergy({
         periodHours: 2,
         entries: [
@@ -384,14 +403,10 @@ describe('usage profile energy', () => {
       });
     };
 
-    const resolved = evaluateEpoch(30, 'epoch-30a');
-    expect(resolved.entries[0]).toMatchObject({
-      netBatteryPowerW: 668,
-      netBatteryEnergyWh: 1336,
-      chargingEnergyWh: 1336,
-      dischargeEnergyWh: 0,
-    });
-    expect(resolved.profileNetBatteryEnergyWh).toBe(1336);
+    const withinRecommendation = evaluateEpoch(30, 'epoch-30a');
+    expect(withinRecommendation.severity).toBe('CONDITIONAL');
+    expect(withinRecommendation.entries[0].netBatteryEnergyWh).toBeUndefined();
+    expect(withinRecommendation.profileNetBatteryEnergyWh).toBeUndefined();
 
     const conditional = evaluateEpoch(80, 'epoch-80a');
     expect(conditional.severity).toBe('CONDITIONAL');

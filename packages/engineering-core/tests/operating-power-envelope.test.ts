@@ -258,7 +258,7 @@ describe('operating power envelope', () => {
       nominalCapacityAh: 100,
       allowedSeriesCount: { min: 1, max: 1 },
       allowedParallelCount: { min: 1, max: 1 },
-      chargeCurrent: { recommendedA: 50 },
+      chargeCurrent: { recommendedA: 50, maximumContinuousA: 50 },
     };
     const demandScenario = evaluateLoadDemandScenario({
       scenarioId: 'driving-loads',
@@ -282,6 +282,31 @@ describe('operating power envelope', () => {
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       chargingScenario: drivingSources,
+      operatingPoint: {
+        bus_voltage_v: 24,
+        source_dispatched_w: 720,
+        load_bus_w: 100,
+        battery_current_limit_a: 30,
+        charge_enabled: true,
+        active_source_ids: ['alternator'],
+        control: {
+          version: 'shared-charging-control.v1',
+          bank_id: 'bank',
+          assumption_id: 'synthetic',
+          coordination: 'battery_current_feedback',
+          load_step_response: 'confirmed',
+          bms_response: 'confirmed',
+          intervals: [],
+          sources: [
+            {
+              source_id: 'alternator',
+              voltage_target_v: 24,
+              stage: 'bulk',
+              reverse_current_blocking: 'confirmed',
+            },
+          ],
+        },
+      },
     });
     const drivingBalance = evaluateOperatingPowerBalance({
       operatingCaseId: 'driving-daylight',
@@ -310,6 +335,12 @@ describe('operating power envelope', () => {
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
       chargingScenario: nightSources,
+      operatingPoint: {
+        bus_voltage_v: 24,
+        source_dispatched_w: 0,
+        load_bus_w: 200,
+        active_source_ids: [],
+      },
     });
     const nightBalance = evaluateOperatingPowerBalance({
       operatingCaseId: 'parked-night',

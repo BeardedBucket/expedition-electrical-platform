@@ -1,0 +1,1129 @@
+category: protection
+conductive_relationships:
+  - id: pole.1.terminal_a
+    participants:
+      - id: pole.1.terminal_a.ac
+        kind: port
+      - id: pole.1.terminal_a.dc
+        kind: port
+      - id: pole.1.side_a.ac
+        kind: port
+      - id: pole.1.side_a.dc
+        kind: port
+  - id: pole.1.terminal_b
+    participants:
+      - id: pole.1.terminal_b.ac
+        kind: port
+      - id: pole.1.terminal_b.dc
+        kind: port
+      - id: pole.1.side_b.ac
+        kind: port
+      - id: pole.1.side_b.dc
+        kind: port
+connection_points:
+  - connection_kind: cartridge_contact
+    id: pole.1.side_a
+  - connection_kind: cartridge_contact
+    id: pole.1.side_b
+  - connection_kind: field_conductor_terminal
+    id: pole.1.terminal_a
+  - connection_kind: field_conductor_terminal
+    id: pole.1.terminal_b
+engineering_profile:
+  component_id: littelfuse.l60030c1c
+  evidence:
+    - conditions:
+        - Base material rating; no 125 °C ambient duty or wire-terminal inference
+      id: littelfuse.l60030c1c.base_temperature.9
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: base_temperature 125 °C"
+    - conditions:
+        - 'accessory: "cover sold separately, one per pole" text'
+      id: littelfuse.l60030c1c.cover_accessory.6
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: 'Authored source value reconstruction: cover_accessory "SPL001" text'
+    - conditions: []
+      id: littelfuse.l60030c1c.engineering-protection-role.v1
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: engineering_interpretation
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: Engineering-role interpretation supported by the cited publication.
+    - conditions:
+        - 'rated_object: "L60030C holder family" text'
+        - 'rating_kind: "withstand SCCR" text'
+        - Confirm exact fitted fuse/holder combination, voltage/domain and test
+          conditions.
+      id: littelfuse.l60030c1c.holder_family_sccr.10
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: holder_family_sccr 200000 A"
+    - conditions: []
+      id: littelfuse.l60030c1c.holder_geometry.1
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: 'Authored source value reconstruction: holder_geometry "Class CC" text'
+    - conditions: []
+      id: littelfuse.l60030c1c.nominal_current.2
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: nominal_current 30 A"
+    - conditions: []
+      id: littelfuse.l60030c1c.occupied_poles.5
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: occupied_poles 1 count"
+    - conditions:
+        - 'connection: "box lug" text'
+      id: littelfuse.l60030c1c.terminal_torque.8
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: terminal_torque 4 N·m"
+    - conditions:
+        - 'material: "copper" text'
+        - 'conductor_form: "solid or stranded" text'
+        - 'connection: "box lug" text'
+      id: littelfuse.l60030c1c.terminal_wire_awg.7
+      locator: PDF p169 / printed p167, Ordering Information, exact non-DIN one-pole
+        Box Lug rows, Wire Range and Wire Type columns
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: 'Authored source value reconstruction: terminal_wire_awg
+        {"min":6,"max":14} AWG'
+    - conditions: []
+      id: littelfuse.l60030c1c.voltage_rating.3
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: voltage_rating 600 V"
+    - conditions: []
+      id: littelfuse.l60030c1c.voltage_rating.4
+      locator: PDF p169 / printed p167, exact ordering row and family ratings
+      manufacturer_revision: null
+      model: L60030C1C
+      origin: source_stated
+      publisher: Littelfuse
+      retrieved_at: 2026-11-18T17:05:29.868Z
+      rights: metadata_and_limited_facts_only
+      source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+      source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+      statement: "Authored source value reconstruction: voltage_rating 600 V"
+  manufacturer_revision: null
+  model: L60030C1C
+  property_bindings:
+    - fact_id: littelfuse.l60030c1c.holder_geometry.1
+      property_id: protection.holder_geometry
+    - fact_id: littelfuse.l60030c1c.nominal_current.2
+      property_id: protection.nominal_current
+    - fact_id: littelfuse.l60030c1c.voltage_rating.3
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.l60030c1c.voltage_rating.4
+      property_id: protection.voltage_rating
+    - fact_id: littelfuse.l60030c1c.occupied_poles.5
+      property_id: protection.occupied_poles
+    - fact_id: littelfuse.l60030c1c.terminal_wire_awg.7
+      property_id: protection.terminal_wire_awg
+    - fact_id: littelfuse.l60030c1c.terminal_torque.8
+      property_id: protection.terminal_torque
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: installation
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.base_temperature.9
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: °C
+          value: 125
+        original:
+          presentation: source_value_reconstruction
+          unit: °C
+          value: "125"
+        quantity: base_temperature
+        source_id: source.0
+        unresolved_conditions:
+          - Base material rating; no 125 °C ambient duty or wire-terminal
+            inference
+      - basis: installation
+        conditions:
+          - key: accessory
+            unit: text
+            value: cover sold separately, one per pole
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.cover_accessory.6
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: SPL001
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"SPL001"'
+        quantity: cover_accessory
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.engineering-protection-role.v1
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: protection
+        normalization: identity
+        normalized:
+          unit: text
+          value: fuse_holder
+        original:
+          presentation: authored_summary
+          unit: text
+          value: fuse_holder
+        quantity: supported_function
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: rated_object
+            unit: text
+            value: L60030C holder family
+          - key: rating_kind
+            unit: text
+            value: withstand SCCR
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.holder_family_sccr.10
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 200000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "200000"
+        quantity: holder_family_sccr
+        source_id: source.0
+        unresolved_conditions:
+          - Confirm exact fitted fuse/holder combination, voltage/domain and
+            test conditions.
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.holder_geometry.1
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: text
+          value: Class CC
+        original:
+          presentation: source_value_reconstruction
+          unit: text
+          value: '"Class CC"'
+        quantity: holder_geometry
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.nominal_current.2
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 30
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "30"
+        quantity: nominal_current
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.occupied_poles.5
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: count
+          value: 1
+        original:
+          presentation: source_value_reconstruction
+          unit: count
+          value: "1"
+        quantity: occupied_poles
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: installation
+        conditions:
+          - key: connection
+            unit: text
+            value: box lug
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.terminal_torque.8
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: N·m
+          value: 4
+        original:
+          presentation: source_value_reconstruction
+          unit: N·m
+          value: "4"
+        quantity: terminal_torque
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: installation
+        conditions:
+          - key: material
+            unit: text
+            value: copper
+          - key: conductor_form
+            unit: text
+            value: solid or stranded
+          - key: connection
+            unit: text
+            value: box lug
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: littelfuse.l60030c1c.terminal_wire_awg.7
+        locator: PDF p169 / printed p167, Ordering Information, exact non-DIN one-pole
+          Box Lug rows, Wire Range and Wire Type columns
+        mode: all
+        normalization: identity
+        normalized:
+          unit: AWG
+          value:
+            max: 14
+            min: 6
+        original:
+          presentation: source_value_reconstruction
+          unit: AWG
+          value: '{"min":6,"max":14}'
+        quantity: terminal_wire_awg
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: littelfuse.l60030c1c.voltage_rating.3
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 600
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "600"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions: []
+        context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: dc
+        id: littelfuse.l60030c1c.voltage_rating.4
+        locator: PDF p169 / printed p167, exact ordering row and family ratings
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 600
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "600"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+    holds:
+      - Geometry candidate for KLDR015.TXP. Verify exact manufacturer assembly,
+        accessory use, SCCR and mounted conditions.
+      - Holder SCCR supplies no fuse interruption or clearing predicate.
+    intended_use: Source-only review for proposed passive fuse holder. Fitted
+      engineering qualification and canonical admission require separate
+      authority.
+    product:
+      hardware_revision: null
+      id: littelfuse.l60030c1c
+      manufacturer: Littelfuse
+      manufacturer_part_number: L60030C1C
+      model: L60030C1C
+      role_proposal:
+        category: protection
+        product_role: fuse_holder
+        protection:
+          base_proposal_digest: sha256:22ebff8b2a7cf7b6785a71b85bdc68e46e15deee2b22815b41052619bc59ef32
+          domains:
+            - ac
+            - dc
+          evidence_fact_ids:
+            - littelfuse.l60030c1c.holder_geometry.1
+            - littelfuse.l60030c1c.nominal_current.2
+            - littelfuse.l60030c1c.voltage_rating.3
+            - littelfuse.l60030c1c.voltage_rating.4
+            - littelfuse.l60030c1c.occupied_poles.5
+            - littelfuse.l60030c1c.terminal_wire_awg.7
+            - littelfuse.l60030c1c.terminal_torque.8
+          poles: 1
+          property_fact_ids:
+            - littelfuse.l60030c1c.holder_geometry.1
+            - littelfuse.l60030c1c.nominal_current.2
+            - littelfuse.l60030c1c.voltage_rating.3
+            - littelfuse.l60030c1c.voltage_rating.4
+            - littelfuse.l60030c1c.occupied_poles.5
+            - littelfuse.l60030c1c.terminal_wire_awg.7
+            - littelfuse.l60030c1c.terminal_torque.8
+          source_review_snapshot: sha256:0197a9273104d78e6fc3c9f921ce5e309d34e0d78a365daa1fb56a3c8e8e87e7
+          use: passive
+          version: authored-protection.v1
+        source_fact_ids:
+          - littelfuse.l60030c1c.engineering-protection-role.v1
+    sources:
+      - content_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+        document_revision: null
+        id: source.0
+        identity_locator: PDF p169 / printed p167, exact ordering row and family ratings
+        model: L60030C1C
+        publisher: Littelfuse
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-18T17:05:29.868Z
+        rights: metadata_and_limited_facts_only
+        url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: littelfuse.l60030c1c
+    content_digest: sha256:dfe307e941d0d3b23b2ef063a76050abd27b2d60b56709138f1fa6bfc8032cfc
+    content_snapshot:
+      category: protection
+      conductive_relationships:
+        - id: pole.1.terminal_a
+          participants:
+            - id: pole.1.terminal_a.ac
+              kind: port
+            - id: pole.1.terminal_a.dc
+              kind: port
+            - id: pole.1.side_a.ac
+              kind: port
+            - id: pole.1.side_a.dc
+              kind: port
+        - id: pole.1.terminal_b
+          participants:
+            - id: pole.1.terminal_b.ac
+              kind: port
+            - id: pole.1.terminal_b.dc
+              kind: port
+            - id: pole.1.side_b.ac
+              kind: port
+            - id: pole.1.side_b.dc
+              kind: port
+      connection_points:
+        - connection_kind: cartridge_contact
+          id: pole.1.side_a
+        - connection_kind: cartridge_contact
+          id: pole.1.side_b
+        - connection_kind: field_conductor_terminal
+          id: pole.1.terminal_a
+        - connection_kind: field_conductor_terminal
+          id: pole.1.terminal_b
+      engineering_profile:
+        component_id: littelfuse.l60030c1c
+        evidence:
+          - conditions:
+              - Base material rating; no 125 °C ambient duty or wire-terminal
+                inference
+            id: littelfuse.l60030c1c.base_temperature.9
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: base_temperature 125 °C"
+          - conditions:
+              - 'accessory: "cover sold separately, one per pole" text'
+            id: littelfuse.l60030c1c.cover_accessory.6
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: 'Authored source value reconstruction: cover_accessory "SPL001" text'
+          - conditions: []
+            id: littelfuse.l60030c1c.engineering-protection-role.v1
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: engineering_interpretation
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: Engineering-role interpretation supported by the cited publication.
+          - conditions:
+              - 'rated_object: "L60030C holder family" text'
+              - 'rating_kind: "withstand SCCR" text'
+              - Confirm exact fitted fuse/holder combination, voltage/domain and
+                test conditions.
+            id: littelfuse.l60030c1c.holder_family_sccr.10
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: holder_family_sccr 200000 A"
+          - conditions: []
+            id: littelfuse.l60030c1c.holder_geometry.1
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: 'Authored source value reconstruction: holder_geometry "Class CC"
+              text'
+          - conditions: []
+            id: littelfuse.l60030c1c.nominal_current.2
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: nominal_current 30 A"
+          - conditions: []
+            id: littelfuse.l60030c1c.occupied_poles.5
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: occupied_poles 1 count"
+          - conditions:
+              - 'connection: "box lug" text'
+            id: littelfuse.l60030c1c.terminal_torque.8
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: terminal_torque 4 N·m"
+          - conditions:
+              - 'material: "copper" text'
+              - 'conductor_form: "solid or stranded" text'
+              - 'connection: "box lug" text'
+            id: littelfuse.l60030c1c.terminal_wire_awg.7
+            locator: PDF p169 / printed p167, Ordering Information, exact non-DIN one-pole
+              Box Lug rows, Wire Range and Wire Type columns
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: 'Authored source value reconstruction: terminal_wire_awg
+              {"min":6,"max":14} AWG'
+          - conditions: []
+            id: littelfuse.l60030c1c.voltage_rating.3
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: voltage_rating 600 V"
+          - conditions: []
+            id: littelfuse.l60030c1c.voltage_rating.4
+            locator: PDF p169 / printed p167, exact ordering row and family ratings
+            manufacturer_revision: null
+            model: L60030C1C
+            origin: source_stated
+            publisher: Littelfuse
+            retrieved_at: 2026-11-18T17:05:29.868Z
+            rights: metadata_and_limited_facts_only
+            source_digest: f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+            source_url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+            statement: "Authored source value reconstruction: voltage_rating 600 V"
+        manufacturer_revision: null
+        model: L60030C1C
+        property_bindings:
+          - fact_id: littelfuse.l60030c1c.holder_geometry.1
+            property_id: protection.holder_geometry
+          - fact_id: littelfuse.l60030c1c.nominal_current.2
+            property_id: protection.nominal_current
+          - fact_id: littelfuse.l60030c1c.voltage_rating.3
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.l60030c1c.voltage_rating.4
+            property_id: protection.voltage_rating
+          - fact_id: littelfuse.l60030c1c.occupied_poles.5
+            property_id: protection.occupied_poles
+          - fact_id: littelfuse.l60030c1c.terminal_wire_awg.7
+            property_id: protection.terminal_wire_awg
+          - fact_id: littelfuse.l60030c1c.terminal_torque.8
+            property_id: protection.terminal_torque
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: installation
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.base_temperature.9
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: °C
+                value: 125
+              original:
+                presentation: source_value_reconstruction
+                unit: °C
+                value: "125"
+              quantity: base_temperature
+              source_id: source.0
+              unresolved_conditions:
+                - Base material rating; no 125 °C ambient duty or wire-terminal
+                  inference
+            - basis: installation
+              conditions:
+                - key: accessory
+                  unit: text
+                  value: cover sold separately, one per pole
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.cover_accessory.6
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: SPL001
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"SPL001"'
+              quantity: cover_accessory
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.engineering-protection-role.v1
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: protection
+              normalization: identity
+              normalized:
+                unit: text
+                value: fuse_holder
+              original:
+                presentation: authored_summary
+                unit: text
+                value: fuse_holder
+              quantity: supported_function
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: rated_object
+                  unit: text
+                  value: L60030C holder family
+                - key: rating_kind
+                  unit: text
+                  value: withstand SCCR
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.holder_family_sccr.10
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 200000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "200000"
+              quantity: holder_family_sccr
+              source_id: source.0
+              unresolved_conditions:
+                - Confirm exact fitted fuse/holder combination, voltage/domain
+                  and test conditions.
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.holder_geometry.1
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: text
+                value: Class CC
+              original:
+                presentation: source_value_reconstruction
+                unit: text
+                value: '"Class CC"'
+              quantity: holder_geometry
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.nominal_current.2
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 30
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "30"
+              quantity: nominal_current
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.occupied_poles.5
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: count
+                value: 1
+              original:
+                presentation: source_value_reconstruction
+                unit: count
+                value: "1"
+              quantity: occupied_poles
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: installation
+              conditions:
+                - key: connection
+                  unit: text
+                  value: box lug
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.terminal_torque.8
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: N·m
+                value: 4
+              original:
+                presentation: source_value_reconstruction
+                unit: N·m
+                value: "4"
+              quantity: terminal_torque
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: installation
+              conditions:
+                - key: material
+                  unit: text
+                  value: copper
+                - key: conductor_form
+                  unit: text
+                  value: solid or stranded
+                - key: connection
+                  unit: text
+                  value: box lug
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: littelfuse.l60030c1c.terminal_wire_awg.7
+              locator: PDF p169 / printed p167, Ordering Information, exact non-DIN one-pole
+                Box Lug rows, Wire Range and Wire Type columns
+              mode: all
+              normalization: identity
+              normalized:
+                unit: AWG
+                value:
+                  max: 14
+                  min: 6
+              original:
+                presentation: source_value_reconstruction
+                unit: AWG
+                value: '{"min":6,"max":14}'
+              quantity: terminal_wire_awg
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: littelfuse.l60030c1c.voltage_rating.3
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 600
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "600"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions: []
+              context_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: dc
+              id: littelfuse.l60030c1c.voltage_rating.4
+              locator: PDF p169 / printed p167, exact ordering row and family ratings
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 600
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "600"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+          holds:
+            - Geometry candidate for KLDR015.TXP. Verify exact manufacturer
+              assembly, accessory use, SCCR and mounted conditions.
+            - Holder SCCR supplies no fuse interruption or clearing predicate.
+          intended_use: Source-only review for proposed passive fuse holder. Fitted
+            engineering qualification and canonical admission require separate
+            authority.
+          product:
+            hardware_revision: null
+            id: littelfuse.l60030c1c
+            manufacturer: Littelfuse
+            manufacturer_part_number: L60030C1C
+            model: L60030C1C
+            role_proposal:
+              category: protection
+              product_role: fuse_holder
+              protection:
+                base_proposal_digest: sha256:22ebff8b2a7cf7b6785a71b85bdc68e46e15deee2b22815b41052619bc59ef32
+                domains:
+                  - ac
+                  - dc
+                evidence_fact_ids:
+                  - littelfuse.l60030c1c.holder_geometry.1
+                  - littelfuse.l60030c1c.nominal_current.2
+                  - littelfuse.l60030c1c.voltage_rating.3
+                  - littelfuse.l60030c1c.voltage_rating.4
+                  - littelfuse.l60030c1c.occupied_poles.5
+                  - littelfuse.l60030c1c.terminal_wire_awg.7
+                  - littelfuse.l60030c1c.terminal_torque.8
+                poles: 1
+                property_fact_ids:
+                  - littelfuse.l60030c1c.holder_geometry.1
+                  - littelfuse.l60030c1c.nominal_current.2
+                  - littelfuse.l60030c1c.voltage_rating.3
+                  - littelfuse.l60030c1c.voltage_rating.4
+                  - littelfuse.l60030c1c.occupied_poles.5
+                  - littelfuse.l60030c1c.terminal_wire_awg.7
+                  - littelfuse.l60030c1c.terminal_torque.8
+                source_review_snapshot: sha256:0197a9273104d78e6fc3c9f921ce5e309d34e0d78a365daa1fb56a3c8e8e87e7
+                use: passive
+                version: authored-protection.v1
+              source_fact_ids:
+                - littelfuse.l60030c1c.engineering-protection-role.v1
+          sources:
+            - content_digest: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+              document_revision: null
+              id: source.0
+              identity_locator: PDF p169 / printed p167, exact ordering row and family ratings
+              model: L60030C1C
+              publisher: Littelfuse
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-18T17:05:29.868Z
+              rights: metadata_and_limited_facts_only
+              url: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+          version: source-grounded-draft.v2
+      id: littelfuse.l60030c1c
+      manufacturer: Littelfuse
+      model: L60030C1C
+      part_number: L60030C1C
+      ports:
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_a.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_a.dc
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_b.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.side_b.dc
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.terminal_a.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.terminal_a.dc
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.terminal_b.ac
+        - direction: bidirectional
+          domain: dc
+          id: pole.1.terminal_b.dc
+      product_family: null
+      product_role: fuse_holder
+      source_refs:
+        - candidate_id: production-candidate.authored.78f6b39a79e808932541fe16
+          content_hash: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+          fact_ids:
+            - littelfuse.l60030c1c.base_temperature.9
+            - littelfuse.l60030c1c.cover_accessory.6
+            - littelfuse.l60030c1c.engineering-protection-role.v1
+            - littelfuse.l60030c1c.holder_family_sccr.10
+            - littelfuse.l60030c1c.holder_geometry.1
+            - littelfuse.l60030c1c.nominal_current.2
+            - littelfuse.l60030c1c.occupied_poles.5
+            - littelfuse.l60030c1c.terminal_torque.8
+            - littelfuse.l60030c1c.terminal_wire_awg.7
+            - littelfuse.l60030c1c.voltage_rating.3
+            - littelfuse.l60030c1c.voltage_rating.4
+          id: source.0
+          publisher: Littelfuse
+          retrieved_at: 2026-11-18T17:05:29.868Z
+          review_id: approval.authored.96880e0570ae660393fc85bc
+          type: other
+          uri: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+    id: engineering-verification.6c6a75faa275cf6f0b39818c29f48934679f3c1390ae935cb6cdb983bf0e1da7
+    lineage_digest: sha256:fa6f9db56c4f8817d18cbb761d337322c80ddc65d2ab2e0fd1a2c79053a4d3c6
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:c5de9d282c8bd97a6d0ffea8830b6da94a1b28e5c3bfb045bc06f83aeef1883c
+      job_id: 64d7c250-0a8c-4e74-ad4f-3fbde1f2e108
+      promotion_digest: sha256:ac278aef5e8ec826754fc9bb711b915d3e1b65dcb3d5d15b03fbaf0aab46782f
+      write_digest: sha256:f37790c2e01750175bbbc2efd1790e506a746c8052e1efe02201a0747299a1af
+    recorded_at: 2026-11-27T07:50:58.301Z
+    revision: 1
+id: littelfuse.l60030c1c
+manufacturer: Littelfuse
+model: L60030C1C
+part_number: L60030C1C
+ports:
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_a.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_a.dc
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_b.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.side_b.dc
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.terminal_a.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.terminal_a.dc
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.terminal_b.ac
+  - direction: bidirectional
+    domain: dc
+    id: pole.1.terminal_b.dc
+product_family: null
+product_role: fuse_holder
+source_refs:
+  - candidate_id: production-candidate.authored.78f6b39a79e808932541fe16
+    content_hash: sha256:f4b95236b160aeec98d4466f599381843edef758656d3a7193f420f962b0d3e0
+    fact_ids:
+      - littelfuse.l60030c1c.base_temperature.9
+      - littelfuse.l60030c1c.cover_accessory.6
+      - littelfuse.l60030c1c.engineering-protection-role.v1
+      - littelfuse.l60030c1c.holder_family_sccr.10
+      - littelfuse.l60030c1c.holder_geometry.1
+      - littelfuse.l60030c1c.nominal_current.2
+      - littelfuse.l60030c1c.occupied_poles.5
+      - littelfuse.l60030c1c.terminal_torque.8
+      - littelfuse.l60030c1c.terminal_wire_awg.7
+      - littelfuse.l60030c1c.voltage_rating.3
+      - littelfuse.l60030c1c.voltage_rating.4
+    id: source.0
+    publisher: Littelfuse
+    retrieved_at: 2026-11-18T17:05:29.868Z
+    review_id: approval.authored.96880e0570ae660393fc85bc
+    type: other
+    uri: https://www.littelfuse.com/assetdocs/powr-gard-catalog?assetguid=85d36235-a32b-4608-bfed-f9878aa43af0
+verification_status: verified

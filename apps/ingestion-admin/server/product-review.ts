@@ -24,7 +24,8 @@ export class ProductReviewError extends Error {
   }
 }
 
-/** The browser supplies human decisions only. All authority bindings come from durable state. */
+/** Resolve exact review and approval bindings from durable state. The host
+ * supplies the authenticated display label before it saves this artifact. */
 export function constructApproval(
   job: IngestionJob,
   decision: ApprovalDecision,
@@ -35,8 +36,9 @@ export function constructApproval(
   const allowed = [
     'reviewer_id',
     'reviewed_decisions',
+    'expected_lifecycle_snapshot',
     ...(decision === 'approved' ? ['promotion_decisions'] : []),
-    ...(decision === 'deferred' ? ['expected_lifecycle_snapshot', 'defer_reason'] : []),
+    ...(decision === 'deferred' ? ['defer_reason'] : []),
   ];
   if (Object.keys(input).some((key) => !allowed.includes(key)))
     throw new ProductReviewError(
@@ -44,15 +46,15 @@ export function constructApproval(
       'Send only the reviewer label and supported human decisions.',
     );
   if (typeof input.reviewer_id !== 'string' || !input.reviewer_id.trim())
-    throw new ProductReviewError(400, 'Enter a reviewer label (not an authenticated identity).');
+    throw new ProductReviewError(400, 'Enter the reviewer label.');
+  if (typeof input.expected_lifecycle_snapshot !== 'string')
+    throw new ProductReviewError(400, 'Product review requires the current lifecycle snapshot.');
+  if (input.expected_lifecycle_snapshot !== productReviewLifecycleSnapshot(job))
+    throw new ProductReviewError(
+      409,
+      'The product-review lifecycle changed; reload before deciding.',
+    );
   if (decision === 'deferred') {
-    if (typeof input.expected_lifecycle_snapshot !== 'string')
-      throw new ProductReviewError(400, 'Deferral requires the current lifecycle snapshot.');
-    if (input.expected_lifecycle_snapshot !== productReviewLifecycleSnapshot(job))
-      throw new ProductReviewError(
-        409,
-        'The product-review lifecycle changed; reload before deferring.',
-      );
     if (
       input.defer_reason !== undefined &&
       !DEFER_REASONS.some((reason) => reason === input.defer_reason)

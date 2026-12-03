@@ -1,0 +1,965 @@
+category: protection
+conductive_relationships:
+  - id: pole.1
+    participants:
+      - id: pole.1.side_a.ac
+        kind: port
+      - id: pole.1.side_b.ac
+        kind: port
+connection_points:
+  - connection_kind: field_conductor_terminal
+    id: pole.1.side_a
+    port_id: pole.1.side_a.ac
+  - connection_kind: field_conductor_terminal
+    id: pole.1.side_b
+    port_id: pole.1.side_b.ac
+engineering_profile:
+  component_id: schneider-electric.m9f17116
+  evidence:
+    - conditions:
+        - "voltage: 240 V"
+        - 'frequency: "50/60" Hz'
+        - 'standard: "EN/IEC 60947-2" text'
+      id: schneider-electric.m9f17116.breaking_capacity.3
+      locator: p1 Icu, phase to neutral
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: breaking_capacity 25000 A"
+    - conditions:
+        - "voltage: 415 V"
+        - 'frequency: "50/60" Hz'
+        - 'standard: "EN/IEC 60947-2" text'
+      id: schneider-electric.m9f17116.breaking_capacity.4
+      locator: p1 Icu, phase to neutral
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: breaking_capacity 3000 A"
+    - conditions: []
+      id: schneider-electric.m9f17116.engineering-protection-role.v1
+      locator: p1 rated current row
+      manufacturer_revision: null
+      model: M9F17116
+      origin: engineering_interpretation
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: Engineering-role interpretation supported by the cited publication.
+    - conditions:
+        - "temperature: 50 °C"
+        - 'standard: "EN/IEC 60947-2" text'
+      id: schneider-electric.m9f17116.nominal_current.1
+      locator: p1 rated current row
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: nominal_current 16 A"
+    - conditions:
+        - "voltage: 240 V"
+        - 'frequency: "50/60" Hz'
+        - 'standard: "EN/IEC 60947-2" text'
+        - 'connection: "phase to neutral" text'
+        - "percentage_of_Icu: 50 %"
+      id: schneider-electric.m9f17116.service_breaking_capacity.5
+      locator: p1 Ics at phase-to-neutral voltage
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: service_breaking_capacity 12500 A"
+    - conditions:
+        - 'terminal: "top or bottom tunnel terminal" text'
+        - 'wire_forms: "rigid, flexible, or flexible with ferrule" text'
+      id: schneider-electric.m9f17116.terminal_area_mm2.6
+      locator: p2 tunnel terminals
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: 'Authored source value reconstruction: terminal_area_mm2
+        {"min":1,"max":25} mm²'
+    - conditions: []
+      id: schneider-electric.m9f17116.terminal_torque.7
+      locator: p2 top and bottom terminals
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: terminal_torque 2 N·m"
+    - conditions:
+        - 'connection: "phase to neutral" text'
+        - 'frequency: "50/60" Hz'
+      id: schneider-electric.m9f17116.voltage_rating.2
+      locator: PDF p1, exact M9F17116 technical data, Complementary > [Ue] Rated
+        operational voltage, 240 V phase-to-neutral row
+      manufacturer_revision: null
+      model: M9F17116
+      origin: source_stated
+      publisher: Schneider Electric
+      retrieved_at: 2026-11-19T07:25:25.251029Z
+      rights: metadata_and_limited_facts_only
+      source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+      source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+      statement: "Authored source value reconstruction: voltage_rating 240 V"
+  manufacturer_revision: null
+  model: M9F17116
+  property_bindings:
+    - fact_id: schneider-electric.m9f17116.nominal_current.1
+      property_id: protection.nominal_current
+    - fact_id: schneider-electric.m9f17116.voltage_rating.2
+      property_id: protection.voltage_rating
+    - fact_id: schneider-electric.m9f17116.breaking_capacity.3
+      property_id: protection.ultimate_breaking_capacity
+    - fact_id: schneider-electric.m9f17116.breaking_capacity.4
+      property_id: protection.ultimate_breaking_capacity
+    - fact_id: schneider-electric.m9f17116.service_breaking_capacity.5
+      property_id: protection.service_breaking_capacity
+    - fact_id: schneider-electric.m9f17116.terminal_area_mm2.6
+      property_id: protection.terminal_area_mm2
+    - fact_id: schneider-electric.m9f17116.terminal_torque.7
+      property_id: protection.terminal_torque
+  schema_version: engineering-profile.v1
+  source_specification:
+    authority: codex_prepared_unreviewed
+    facts:
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 240
+          - key: frequency
+            unit: Hz
+            value: 50/60
+          - key: standard
+            unit: text
+            value: EN/IEC 60947-2
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: schneider-electric.m9f17116.breaking_capacity.3
+        locator: p1 Icu, phase to neutral
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 25000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "25000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 415
+          - key: frequency
+            unit: Hz
+            value: 50/60
+          - key: standard
+            unit: text
+            value: EN/IEC 60947-2
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: schneider-electric.m9f17116.breaking_capacity.4
+        locator: p1 Icu, phase to neutral
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 3000
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "3000"
+        quantity: breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: descriptive
+        conditions: []
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: schneider-electric.m9f17116.engineering-protection-role.v1
+        locator: p1 rated current row
+        mode: protection
+        normalization: identity
+        normalized:
+          unit: text
+          value: breaker
+        original:
+          presentation: authored_summary
+          unit: text
+          value: breaker
+        quantity: supported_function
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: temperature
+            unit: °C
+            value: 50
+          - key: standard
+            unit: text
+            value: EN/IEC 60947-2
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: schneider-electric.m9f17116.nominal_current.1
+        locator: p1 rated current row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 16
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "16"
+        quantity: nominal_current
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: protection
+        conditions:
+          - key: voltage
+            unit: V
+            value: 240
+          - key: frequency
+            unit: Hz
+            value: 50/60
+          - key: standard
+            unit: text
+            value: EN/IEC 60947-2
+          - key: connection
+            unit: text
+            value: phase to neutral
+          - key: percentage_of_Icu
+            unit: "%"
+            value: 50
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: schneider-electric.m9f17116.service_breaking_capacity.5
+        locator: p1 Ics at phase-to-neutral voltage
+        mode: all
+        normalization: identity
+        normalized:
+          unit: A
+          value: 12500
+        original:
+          presentation: source_value_reconstruction
+          unit: A
+          value: "12500"
+        quantity: service_breaking_capacity
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: installation
+        conditions:
+          - key: terminal
+            unit: text
+            value: top or bottom tunnel terminal
+          - key: wire_forms
+            unit: text
+            value: rigid, flexible, or flexible with ferrule
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: schneider-electric.m9f17116.terminal_area_mm2.6
+        locator: p2 tunnel terminals
+        mode: all
+        normalization: identity
+        normalized:
+          unit: mm²
+          value:
+            max: 25
+            min: 1
+        original:
+          presentation: source_value_reconstruction
+          unit: mm²
+          value: '{"min":1,"max":25}'
+        quantity: terminal_area_mm2
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: installation
+        conditions: []
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: none
+        id: schneider-electric.m9f17116.terminal_torque.7
+        locator: p2 top and bottom terminals
+        mode: all
+        normalization: identity
+        normalized:
+          unit: N·m
+          value: 2
+        original:
+          presentation: source_value_reconstruction
+          unit: N·m
+          value: "2"
+        quantity: terminal_torque
+        source_id: source.0
+        unresolved_conditions: []
+      - basis: nominal
+        conditions:
+          - key: connection
+            unit: text
+            value: phase to neutral
+          - key: frequency
+            unit: Hz
+            value: 50/60
+        context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        direction: none
+        disposition: retained_source_fact
+        electrical_domain: ac
+        id: schneider-electric.m9f17116.voltage_rating.2
+        locator: PDF p1, exact M9F17116 technical data, Complementary > [Ue] Rated
+          operational voltage, 240 V phase-to-neutral row
+        mode: all
+        normalization: identity
+        normalized:
+          unit: V
+          value: 240
+        original:
+          presentation: source_value_reconstruction
+          unit: V
+          value: "240"
+        quantity: voltage_rating
+        source_id: source.0
+        unresolved_conditions: []
+    holds:
+      - Cold/hot installed continuous application and exact thermal conditions
+      - Available minimum and maximum fault current, applicable DC time constant
+        or AC test PF, qualified interruption, overload and total clearing
+      - Inrush non-operation at actual installed converter and cable conditions
+      - DC rows exist independently and are excluded from this AC-only
+        assessment. Confirm exact intended jurisdictional listing and mounted
+        application.
+    intended_use: Source-only review for proposed AC breaker candidate evaluated in
+      AC scope. Fitted engineering qualification and canonical admission require
+      separate authority.
+    product:
+      hardware_revision: null
+      id: schneider-electric.m9f17116
+      manufacturer: Schneider Electric
+      manufacturer_part_number: M9F17116
+      model: M9F17116
+      role_proposal:
+        category: protection
+        product_role: breaker
+        protection:
+          base_proposal_digest: sha256:7389533a0190f9f3eaa5270806b5edd2c65439b4ef046adc2149ef0d73705ca5
+          domains:
+            - ac
+          evidence_fact_ids:
+            - schneider-electric.m9f17116.nominal_current.1
+            - schneider-electric.m9f17116.voltage_rating.2
+            - schneider-electric.m9f17116.breaking_capacity.3
+            - schneider-electric.m9f17116.breaking_capacity.4
+            - schneider-electric.m9f17116.service_breaking_capacity.5
+            - schneider-electric.m9f17116.terminal_area_mm2.6
+            - schneider-electric.m9f17116.terminal_torque.7
+          interruption_bases:
+            - basis: ultimate
+              fact_id: schneider-electric.m9f17116.breaking_capacity.3
+            - basis: ultimate
+              fact_id: schneider-electric.m9f17116.breaking_capacity.4
+          poles: 1
+          property_fact_ids:
+            - schneider-electric.m9f17116.nominal_current.1
+            - schneider-electric.m9f17116.voltage_rating.2
+            - schneider-electric.m9f17116.breaking_capacity.3
+            - schneider-electric.m9f17116.breaking_capacity.4
+            - schneider-electric.m9f17116.service_breaking_capacity.5
+            - schneider-electric.m9f17116.terminal_area_mm2.6
+            - schneider-electric.m9f17116.terminal_torque.7
+          source_review_snapshot: sha256:687595d8671b35f11a36ceab32b084ec425ec22aa3362342a995db101e8872a2
+          use: primary
+          version: authored-protection.v1
+        source_fact_ids:
+          - schneider-electric.m9f17116.engineering-protection-role.v1
+    sources:
+      - content_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+        document_revision: Printed issue date 2019-06-07 (PDF p1 footer); document
+          revision code and hardware revision unknown.
+        id: source.0
+        identity_locator: p1 exact product data sheet header
+        model: M9F17116
+        publisher: Schneider Electric
+        redistribution_grant: not_established
+        retrieved_at: 2026-11-19T07:25:25.251029Z
+        rights: metadata_and_limited_facts_only
+        url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+    version: source-grounded-draft.v2
+engineering_verification_history:
+  - actor:
+      identifier: BeardedBucket — Project Owner (Human)
+      kind: operator_label
+    authority_boundary: trusted_local_operator
+    component_id: schneider-electric.m9f17116
+    content_digest: sha256:c12984d78c4970352224a4ad8043731c36868664bb533bf4af82d0508bb727a3
+    content_snapshot:
+      category: protection
+      conductive_relationships:
+        - id: pole.1
+          participants:
+            - id: pole.1.side_a.ac
+              kind: port
+            - id: pole.1.side_b.ac
+              kind: port
+      connection_points:
+        - connection_kind: field_conductor_terminal
+          id: pole.1.side_a
+          port_id: pole.1.side_a.ac
+        - connection_kind: field_conductor_terminal
+          id: pole.1.side_b
+          port_id: pole.1.side_b.ac
+      engineering_profile:
+        component_id: schneider-electric.m9f17116
+        evidence:
+          - conditions:
+              - "voltage: 240 V"
+              - 'frequency: "50/60" Hz'
+              - 'standard: "EN/IEC 60947-2" text'
+            id: schneider-electric.m9f17116.breaking_capacity.3
+            locator: p1 Icu, phase to neutral
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: breaking_capacity 25000 A"
+          - conditions:
+              - "voltage: 415 V"
+              - 'frequency: "50/60" Hz'
+              - 'standard: "EN/IEC 60947-2" text'
+            id: schneider-electric.m9f17116.breaking_capacity.4
+            locator: p1 Icu, phase to neutral
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: breaking_capacity 3000 A"
+          - conditions: []
+            id: schneider-electric.m9f17116.engineering-protection-role.v1
+            locator: p1 rated current row
+            manufacturer_revision: null
+            model: M9F17116
+            origin: engineering_interpretation
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: Engineering-role interpretation supported by the cited publication.
+          - conditions:
+              - "temperature: 50 °C"
+              - 'standard: "EN/IEC 60947-2" text'
+            id: schneider-electric.m9f17116.nominal_current.1
+            locator: p1 rated current row
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: nominal_current 16 A"
+          - conditions:
+              - "voltage: 240 V"
+              - 'frequency: "50/60" Hz'
+              - 'standard: "EN/IEC 60947-2" text'
+              - 'connection: "phase to neutral" text'
+              - "percentage_of_Icu: 50 %"
+            id: schneider-electric.m9f17116.service_breaking_capacity.5
+            locator: p1 Ics at phase-to-neutral voltage
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: service_breaking_capacity
+              12500 A"
+          - conditions:
+              - 'terminal: "top or bottom tunnel terminal" text'
+              - 'wire_forms: "rigid, flexible, or flexible with ferrule" text'
+            id: schneider-electric.m9f17116.terminal_area_mm2.6
+            locator: p2 tunnel terminals
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: 'Authored source value reconstruction: terminal_area_mm2
+              {"min":1,"max":25} mm²'
+          - conditions: []
+            id: schneider-electric.m9f17116.terminal_torque.7
+            locator: p2 top and bottom terminals
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: terminal_torque 2 N·m"
+          - conditions:
+              - 'connection: "phase to neutral" text'
+              - 'frequency: "50/60" Hz'
+            id: schneider-electric.m9f17116.voltage_rating.2
+            locator: PDF p1, exact M9F17116 technical data, Complementary > [Ue] Rated
+              operational voltage, 240 V phase-to-neutral row
+            manufacturer_revision: null
+            model: M9F17116
+            origin: source_stated
+            publisher: Schneider Electric
+            retrieved_at: 2026-11-19T07:25:25.251029Z
+            rights: metadata_and_limited_facts_only
+            source_digest: c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+            source_url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+            statement: "Authored source value reconstruction: voltage_rating 240 V"
+        manufacturer_revision: null
+        model: M9F17116
+        property_bindings:
+          - fact_id: schneider-electric.m9f17116.nominal_current.1
+            property_id: protection.nominal_current
+          - fact_id: schneider-electric.m9f17116.voltage_rating.2
+            property_id: protection.voltage_rating
+          - fact_id: schneider-electric.m9f17116.breaking_capacity.3
+            property_id: protection.ultimate_breaking_capacity
+          - fact_id: schneider-electric.m9f17116.breaking_capacity.4
+            property_id: protection.ultimate_breaking_capacity
+          - fact_id: schneider-electric.m9f17116.service_breaking_capacity.5
+            property_id: protection.service_breaking_capacity
+          - fact_id: schneider-electric.m9f17116.terminal_area_mm2.6
+            property_id: protection.terminal_area_mm2
+          - fact_id: schneider-electric.m9f17116.terminal_torque.7
+            property_id: protection.terminal_torque
+        schema_version: engineering-profile.v1
+        source_specification:
+          authority: codex_prepared_unreviewed
+          facts:
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 240
+                - key: frequency
+                  unit: Hz
+                  value: 50/60
+                - key: standard
+                  unit: text
+                  value: EN/IEC 60947-2
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: schneider-electric.m9f17116.breaking_capacity.3
+              locator: p1 Icu, phase to neutral
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 25000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "25000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 415
+                - key: frequency
+                  unit: Hz
+                  value: 50/60
+                - key: standard
+                  unit: text
+                  value: EN/IEC 60947-2
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: schneider-electric.m9f17116.breaking_capacity.4
+              locator: p1 Icu, phase to neutral
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 3000
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "3000"
+              quantity: breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: descriptive
+              conditions: []
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: schneider-electric.m9f17116.engineering-protection-role.v1
+              locator: p1 rated current row
+              mode: protection
+              normalization: identity
+              normalized:
+                unit: text
+                value: breaker
+              original:
+                presentation: authored_summary
+                unit: text
+                value: breaker
+              quantity: supported_function
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: temperature
+                  unit: °C
+                  value: 50
+                - key: standard
+                  unit: text
+                  value: EN/IEC 60947-2
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: schneider-electric.m9f17116.nominal_current.1
+              locator: p1 rated current row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 16
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "16"
+              quantity: nominal_current
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: protection
+              conditions:
+                - key: voltage
+                  unit: V
+                  value: 240
+                - key: frequency
+                  unit: Hz
+                  value: 50/60
+                - key: standard
+                  unit: text
+                  value: EN/IEC 60947-2
+                - key: connection
+                  unit: text
+                  value: phase to neutral
+                - key: percentage_of_Icu
+                  unit: "%"
+                  value: 50
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: schneider-electric.m9f17116.service_breaking_capacity.5
+              locator: p1 Ics at phase-to-neutral voltage
+              mode: all
+              normalization: identity
+              normalized:
+                unit: A
+                value: 12500
+              original:
+                presentation: source_value_reconstruction
+                unit: A
+                value: "12500"
+              quantity: service_breaking_capacity
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: installation
+              conditions:
+                - key: terminal
+                  unit: text
+                  value: top or bottom tunnel terminal
+                - key: wire_forms
+                  unit: text
+                  value: rigid, flexible, or flexible with ferrule
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: schneider-electric.m9f17116.terminal_area_mm2.6
+              locator: p2 tunnel terminals
+              mode: all
+              normalization: identity
+              normalized:
+                unit: mm²
+                value:
+                  max: 25
+                  min: 1
+              original:
+                presentation: source_value_reconstruction
+                unit: mm²
+                value: '{"min":1,"max":25}'
+              quantity: terminal_area_mm2
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: installation
+              conditions: []
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: none
+              id: schneider-electric.m9f17116.terminal_torque.7
+              locator: p2 top and bottom terminals
+              mode: all
+              normalization: identity
+              normalized:
+                unit: N·m
+                value: 2
+              original:
+                presentation: source_value_reconstruction
+                unit: N·m
+                value: "2"
+              quantity: terminal_torque
+              source_id: source.0
+              unresolved_conditions: []
+            - basis: nominal
+              conditions:
+                - key: connection
+                  unit: text
+                  value: phase to neutral
+                - key: frequency
+                  unit: Hz
+                  value: 50/60
+              context_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              direction: none
+              disposition: retained_source_fact
+              electrical_domain: ac
+              id: schneider-electric.m9f17116.voltage_rating.2
+              locator: PDF p1, exact M9F17116 technical data, Complementary > [Ue] Rated
+                operational voltage, 240 V phase-to-neutral row
+              mode: all
+              normalization: identity
+              normalized:
+                unit: V
+                value: 240
+              original:
+                presentation: source_value_reconstruction
+                unit: V
+                value: "240"
+              quantity: voltage_rating
+              source_id: source.0
+              unresolved_conditions: []
+          holds:
+            - Cold/hot installed continuous application and exact thermal
+              conditions
+            - Available minimum and maximum fault current, applicable DC time
+              constant or AC test PF, qualified interruption, overload and total
+              clearing
+            - Inrush non-operation at actual installed converter and cable
+              conditions
+            - DC rows exist independently and are excluded from this AC-only
+              assessment. Confirm exact intended jurisdictional listing and
+              mounted application.
+          intended_use: Source-only review for proposed AC breaker candidate evaluated in
+            AC scope. Fitted engineering qualification and canonical admission
+            require separate authority.
+          product:
+            hardware_revision: null
+            id: schneider-electric.m9f17116
+            manufacturer: Schneider Electric
+            manufacturer_part_number: M9F17116
+            model: M9F17116
+            role_proposal:
+              category: protection
+              product_role: breaker
+              protection:
+                base_proposal_digest: sha256:7389533a0190f9f3eaa5270806b5edd2c65439b4ef046adc2149ef0d73705ca5
+                domains:
+                  - ac
+                evidence_fact_ids:
+                  - schneider-electric.m9f17116.nominal_current.1
+                  - schneider-electric.m9f17116.voltage_rating.2
+                  - schneider-electric.m9f17116.breaking_capacity.3
+                  - schneider-electric.m9f17116.breaking_capacity.4
+                  - schneider-electric.m9f17116.service_breaking_capacity.5
+                  - schneider-electric.m9f17116.terminal_area_mm2.6
+                  - schneider-electric.m9f17116.terminal_torque.7
+                interruption_bases:
+                  - basis: ultimate
+                    fact_id: schneider-electric.m9f17116.breaking_capacity.3
+                  - basis: ultimate
+                    fact_id: schneider-electric.m9f17116.breaking_capacity.4
+                poles: 1
+                property_fact_ids:
+                  - schneider-electric.m9f17116.nominal_current.1
+                  - schneider-electric.m9f17116.voltage_rating.2
+                  - schneider-electric.m9f17116.breaking_capacity.3
+                  - schneider-electric.m9f17116.breaking_capacity.4
+                  - schneider-electric.m9f17116.service_breaking_capacity.5
+                  - schneider-electric.m9f17116.terminal_area_mm2.6
+                  - schneider-electric.m9f17116.terminal_torque.7
+                source_review_snapshot: sha256:687595d8671b35f11a36ceab32b084ec425ec22aa3362342a995db101e8872a2
+                use: primary
+                version: authored-protection.v1
+              source_fact_ids:
+                - schneider-electric.m9f17116.engineering-protection-role.v1
+          sources:
+            - content_digest: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+              document_revision: Printed issue date 2019-06-07 (PDF p1 footer); document
+                revision code and hardware revision unknown.
+              id: source.0
+              identity_locator: p1 exact product data sheet header
+              model: M9F17116
+              publisher: Schneider Electric
+              redistribution_grant: not_established
+              retrieved_at: 2026-11-19T07:25:25.251029Z
+              rights: metadata_and_limited_facts_only
+              url: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+          version: source-grounded-draft.v2
+      id: schneider-electric.m9f17116
+      manufacturer: Schneider Electric
+      model: M9F17116
+      part_number: M9F17116
+      ports:
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_a.ac
+        - direction: bidirectional
+          domain: ac
+          id: pole.1.side_b.ac
+      product_family: null
+      product_role: breaker
+      protection:
+        instances:
+          - application: external_circuit
+            function: overcurrent
+            id: pole.1.overcurrent
+            target:
+              id: pole.1
+              kind: conductive_relationship
+      source_refs:
+        - candidate_id: production-candidate.authored.23378581a6e05b5b10d7b204
+          content_hash: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+          fact_ids:
+            - schneider-electric.m9f17116.breaking_capacity.3
+            - schneider-electric.m9f17116.breaking_capacity.4
+            - schneider-electric.m9f17116.engineering-protection-role.v1
+            - schneider-electric.m9f17116.nominal_current.1
+            - schneider-electric.m9f17116.service_breaking_capacity.5
+            - schneider-electric.m9f17116.terminal_area_mm2.6
+            - schneider-electric.m9f17116.terminal_torque.7
+            - schneider-electric.m9f17116.voltage_rating.2
+          id: source.0
+          publisher: Schneider Electric
+          retrieved_at: 2026-11-19T07:25:25.251029Z
+          review_id: approval.authored.abbeb6c9de346a289a59ad41
+          type: other
+          uri: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+    id: engineering-verification.fefaab787b7a7ca7d1dbd27df2e67f5cc701bad54974ade815a4f3ae519e8384
+    lineage_digest: sha256:c696891b04ade7b36cd0158af4fa3373c20bbdb96ae61232b6041cfd687d4cc2
+    policy_version: canonical-engineering-verification.v1
+    promotion_binding:
+      approval_digest: sha256:27eb283dc566da71d5b21fab68e49bb5d00f8c94bb1dca0f85fb7ff812f2e6aa
+      job_id: 35d71387-fdda-49f5-a502-41319c256544
+      promotion_digest: sha256:f47a6127648741f89cab8f6a226c0cecb7f525e22c547291d448e34f351d4226
+      write_digest: sha256:6b55b040f08eed4c898ac4391bbaad7259dee436617b5788bd62b6f9f8d45ca4
+    recorded_at: 2026-11-27T07:57:26.062Z
+    revision: 1
+id: schneider-electric.m9f17116
+manufacturer: Schneider Electric
+model: M9F17116
+part_number: M9F17116
+ports:
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_a.ac
+  - direction: bidirectional
+    domain: ac
+    id: pole.1.side_b.ac
+product_family: null
+product_role: breaker
+protection:
+  instances:
+    - application: external_circuit
+      function: overcurrent
+      id: pole.1.overcurrent
+      target:
+        id: pole.1
+        kind: conductive_relationship
+source_refs:
+  - candidate_id: production-candidate.authored.23378581a6e05b5b10d7b204
+    content_hash: sha256:c21ac1cccaa64b6dc89f70c27b2278bbce4c996951e2dce3124939ffbb09dd08
+    fact_ids:
+      - schneider-electric.m9f17116.breaking_capacity.3
+      - schneider-electric.m9f17116.breaking_capacity.4
+      - schneider-electric.m9f17116.engineering-protection-role.v1
+      - schneider-electric.m9f17116.nominal_current.1
+      - schneider-electric.m9f17116.service_breaking_capacity.5
+      - schneider-electric.m9f17116.terminal_area_mm2.6
+      - schneider-electric.m9f17116.terminal_torque.7
+      - schneider-electric.m9f17116.voltage_rating.2
+    id: source.0
+    publisher: Schneider Electric
+    retrieved_at: 2026-11-19T07:25:25.251029Z
+    review_id: approval.authored.abbeb6c9de346a289a59ad41
+    type: other
+    uri: https://iportal.se.com/Contents/docs/SQD-M9F17116_DATA%20SHEET.PDF
+verification_status: verified

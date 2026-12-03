@@ -897,6 +897,17 @@ export interface IngestionJob {
 
 const stableValue = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(stableValue);
+  // Retained capture bodies are plain Uint8Arrays. Their only enumerable
+  // properties are index keys, which JSON already emits in numeric order
+  // after Object.fromEntries. Copy the bytes without allocating and sorting
+  // one entry pair per byte. Decorated arrays and Buffer keep the old path.
+  if (
+    value instanceof Uint8Array &&
+    Object.getPrototypeOf(value) === Uint8Array.prototype &&
+    !('toJSON' in value) &&
+    Object.keys(value).length === value.length
+  )
+    return new Uint8Array(value);
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value)

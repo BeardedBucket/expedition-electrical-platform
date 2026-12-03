@@ -1,34 +1,6 @@
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  evaluateBatteryBankFeasibility,
-  evaluateEnergyStorageRequirement,
-  type BatteryEngineeringInput,
-} from '../src/index.js';
-import { loadComponentLibraryFile } from '../src/component-library-loader.js';
-
-const loadEpochBattery = async (): Promise<BatteryEngineeringInput> => {
-  const result = await loadComponentLibraryFile(
-    path.resolve('data/components/epoch-batteries.b24100a-c.yaml'),
-  );
-  if (!result.ok) throw new Error(result.errors.join('; '));
-  const component = result.value;
-  const scalar = (value: number | number[] | null | undefined): number => {
-    if (typeof value !== 'number') throw new Error('Expected a scalar numeric component field.');
-    return value;
-  };
-  return {
-    id: component.id,
-    nominalVoltageV: scalar(component.electrical?.nominal_voltage_v),
-    nominalCapacityAh: scalar(component.battery?.nominal_capacity_ah),
-    nominalEnergyWh: scalar(component.battery?.nominal_energy_wh),
-    continuousDischargeCurrentA: scalar(component.electrical?.continuous_discharge_current_a),
-    peakDischargeCurrentA: scalar(component.electrical?.peak_discharge_current_a),
-    peakDischargeDurationS: scalar(component.electrical?.peak_discharge_duration_s),
-    allowedSeriesCount: component.battery?.allowed_series_count ?? undefined,
-    allowedParallelCount: component.battery?.allowed_parallel_count ?? undefined,
-  };
-};
+import { evaluateBatteryBankFeasibility, evaluateEnergyStorageRequirement } from '../src/index.js';
+import { syntheticAuthorizedBankUnit as battery } from './fixtures/battery-bank.js';
 
 const storageRequirement = (requiredUsableEnergyWh = 3000) =>
   evaluateEnergyStorageRequirement({
@@ -40,8 +12,7 @@ const storageRequirement = (requiredUsableEnergyWh = 3000) =>
   });
 
 describe('battery bank feasibility integration', () => {
-  it('bridges Phase 3B energy and keeps the selected topology separate', async () => {
-    const battery = await loadEpochBattery();
+  it('bridges Phase 3B energy and keeps the selected topology separate', () => {
     const result = evaluateBatteryBankFeasibility({
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
@@ -59,8 +30,7 @@ describe('battery bank feasibility integration', () => {
     ]);
   });
 
-  it('enforces voltage, continuous current, and peak duration through the kernel', async () => {
-    const battery = await loadEpochBattery();
+  it('enforces voltage, continuous current, and peak duration through the kernel', () => {
     const input = {
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },
@@ -88,8 +58,7 @@ describe('battery bank feasibility integration', () => {
     ).toBe('battery.bank.surge_duration_insufficient');
   });
 
-  it('supports exact series voltage constraints and zero energy without creating 0S0P', async () => {
-    const battery = await loadEpochBattery();
+  it('supports exact series voltage constraints and zero energy without creating 0S0P', () => {
     const result = evaluateBatteryBankFeasibility({
       battery,
       selectedTopology: { seriesCount: 2, parallelCount: 1 },
@@ -112,8 +81,7 @@ describe('battery bank feasibility integration', () => {
     expect(zero.feasibleAlternatives).not.toContainEqual({ seriesCount: 0, parallelCount: 0 });
   });
 
-  it('propagates failed storage requirements and excludes unresolved or illegal alternatives', async () => {
-    const battery = await loadEpochBattery();
+  it('propagates failed storage requirements and excludes unresolved or illegal alternatives', () => {
     const failed = evaluateBatteryBankFeasibility({
       battery,
       selectedTopology: { seriesCount: 1, parallelCount: 1 },

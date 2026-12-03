@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { projectAuthoredComponent } from '../src/authored-component-projection.js';
+import {
+  projectAuthoredComponent,
+  projectAuthoredFunctionalComponent,
+} from '../src/authored-component-projection.js';
 import { parseSourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
 import { validateComponentLibraryRecord } from '@expedition/engineering-core';
 
@@ -12,6 +15,66 @@ const draft = (id: string) =>
     JSON.parse(readFileSync(`data/ingestion/engineering-wave2/authored-drafts/${id}.json`, 'utf8')),
   );
 describe('actual authored component exports', () => {
+  it('new opt-in projection adds backend-owned functions without changing historical exports or source facts', () => {
+    const d = {
+      version: 'source-grounded-draft.v2',
+      authority: 'codex_prepared_unreviewed',
+      product: {
+        id: 'fixture.converter',
+        manufacturer: 'Project fixture',
+        model: 'Synthetic converter',
+        manufacturer_part_number: null,
+        hardware_revision: null,
+      },
+      intended_use: 'Synthetic projection regression',
+      sources: [
+        {
+          id: 'fixture',
+          url: 'https://example.com/fixture',
+          publisher: 'Project fixture',
+          retrieved_at: '2026-10-18T00:00:00Z',
+          content_digest: 'sha256:' + 'a'.repeat(64),
+          document_revision: null,
+          model: 'Synthetic converter',
+          identity_locator: 'Project fixture',
+          rights: 'metadata_and_limited_facts_only',
+          redistribution_grant: 'not_established',
+        },
+      ],
+      facts: [
+        {
+          id: 'fixture.role',
+          quantity: 'supported_function',
+          basis: 'descriptive',
+          mode: 'all',
+          direction: 'none',
+          electrical_domain: 'none',
+          original: { value: 'converter', unit: 'text', presentation: 'authored_summary' },
+          normalized: { value: 'converter', unit: 'text' },
+          normalization: 'identity',
+          source_id: 'fixture',
+          locator: 'Project fixture',
+          context_digest: 'sha256:' + 'a'.repeat(64),
+          conditions: [],
+          unresolved_conditions: [],
+          disposition: 'retained_source_fact',
+        },
+      ],
+      holds: [],
+    };
+    const before = JSON.stringify(d),
+      legacy = projectAuthoredComponent(d),
+      functional = projectAuthoredFunctionalComponent(d);
+    expect(legacy.engineering_profile!.functional_model).toBeUndefined();
+    expect(functional.engineering_profile!.functional_model!.functions[0]!.kind).toBe(
+      'dc_converter',
+    );
+    expect(functional.engineering_profile!.source_specification).toEqual(d);
+    expect(functional.verification_status).toBe('unverified');
+    expect(validateComponentLibraryRecord(functional).ok).toBe(true);
+    expect(JSON.stringify(d)).toBe(before);
+    expect(projectAuthoredComponent(d)).toEqual(legacy);
+  });
   it('rejects a forged literal phase before projecting AC semantics', () => {
     const d = draft('p15'),
       fact = d.facts.find((f) => f.quantity === 'ac_phase')!;

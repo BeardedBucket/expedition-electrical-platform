@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:operational-plan",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": { "enum": ["operational-plan.v1", "operational-plan.v2"] },
+    "id": { "type": "string", "minLength": 1 },
+    "horizon_hours": { "type": "number", "exclusiveMinimum": 0 },
+    "assumption_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timezone": { "type": "string", "minLength": 1 },
+        "season": { "type": "string", "minLength": 1 },
+        "resource_label": { "type": "string", "minLength": 1 }
+      },
+      "required": []
+    },
+    "charging_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": "shared-charging-control.v1" },
+        "bank_id": { "type": "string", "minLength": 1 },
+        "assumption_id": { "type": "string", "minLength": 1 },
+        "coordination": {
+          "enum": ["battery_current_feedback", "independent_voltage", "fixed_output"]
+        },
+        "load_step_response": { "enum": ["confirmed", "unresolved", "absent"] },
+        "bms_response": { "enum": ["confirmed", "unresolved", "absent"] },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source_id": { "type": "string", "minLength": 1 },
+              "voltage_target_v": { "type": "number", "exclusiveMinimum": 0 },
+              "stage": { "enum": ["bulk", "absorption", "float"] },
+              "reverse_current_blocking": { "enum": ["confirmed", "unresolved"] }
+            },
+            "required": ["source_id", "voltage_target_v", "stage", "reverse_current_blocking"]
+          }
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "start_h": { "type": "number", "minimum": 0 },
+              "end_h": { "type": "number", "exclusiveMinimum": 0 },
+              "battery_current_limit_a": { "type": "number", "minimum": 0 },
+              "charge_enabled": { "type": "boolean" }
+            },
+            "required": ["start_h", "end_h"]
+          }
+        }
+      },
+      "required": [
+        "version",
+        "bank_id",
+        "assumption_id",
+        "coordination",
+        "load_step_response",
+        "bms_response",
+        "sources",
+        "intervals"
+      ]
+    },
+    "loads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "load_id": { "type": "string", "minLength": 1 },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "power_w": { "type": "number", "minimum": 0 },
+                "apparent_power_va": { "type": "number", "minimum": 0 },
+                "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                "startup": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "power_w": { "type": "number", "minimum": 0 },
+                    "apparent_power_va": { "type": "number", "minimum": 0 },
+                    "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+                    "recovery_s": { "type": "number", "minimum": 0 },
+                    "recovery_fraction": { "type": "number", "minimum": 0, "maximum": 1 }
+                  },
+                  "required": ["power_w", "duration_s"]
+                }
+              },
+              "required": ["id"]
+            }
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "start_h": { "type": "number", "minimum": 0 },
+                "end_h": { "type": "number", "exclusiveMinimum": 0 },
+                "mode_id": { "type": "string", "minLength": 1 }
+              },
+              "required": ["start_h", "end_h", "mode_id"]
+            }
+          },
+          "repeat_hours": { "type": "number", "exclusiveMinimum": 0 },
+          "default_mode_id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["load_id", "modes", "intervals"]
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["solar", "vehicle", "shore", "generator"] },
+          "outside_windows": { "enum": ["unavailable", "unknown"] },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "start_h": { "type": "number", "minimum": 0 },
+                "end_h": { "type": "number", "exclusiveMinimum": 0 },
+                "input_power_w": { "type": "number", "minimum": 0 },
+                "stc_fraction": { "type": "number", "minimum": 0 }
+              },
+              "required": ["start_h", "end_h"]
+            }
+          },
+          "repeat_hours": { "type": "number", "exclusiveMinimum": 0 },
+          "array_id": { "type": "string", "minLength": 1 },
+          "derate_fraction": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "required": ["source_id", "kind", "outside_windows", "intervals"]
+      }
+    },
+    "device_baselines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role_id": { "type": "string", "minLength": 1 },
+          "domain_id": { "type": "string", "minLength": 1 },
+          "power_w": { "type": "number", "minimum": 0 },
+          "assumption_id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["role_id", "assumption_id"]
+      }
+    },
+    "battery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bank_id": { "type": "string", "minLength": 1 },
+        "initial_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "minimum_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "maximum_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "usable_fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+        "charge_efficiency": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "discharge_efficiency": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "acceptance": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lower_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+              "upper_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+              "max_current_a": { "type": "number", "minimum": 0 }
+            },
+            "required": ["lower_soc", "upper_soc", "max_current_a"]
+          }
+        }
+      },
+      "required": ["bank_id"]
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "load_ids": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          },
+          "maximum_active": { "type": "integer", "minimum": 1 },
+          "assumption_id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["id", "load_ids", "maximum_active", "assumption_id"]
+      }
+    },
+    "goals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["service", "no_charge_autonomy", "energy_neutral", "recharge"] },
+          "priority": { "enum": ["mandatory", "preferred"] },
+          "start_h": { "type": "number", "minimum": 0 },
+          "end_h": { "type": "number", "exclusiveMinimum": 0 },
+          "target_soc": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "required": ["id", "kind", "priority", "start_h", "end_h"]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "id",
+    "horizon_hours",
+    "assumption_ids",
+    "loads",
+    "sources",
+    "device_baselines",
+    "goals"
+  ],
+  "allOf": [
+    {
+      "if": { "properties": { "version": { "const": "operational-plan.v1" } } },
+      "then": { "not": { "required": ["charging_control"] } }
+    }
+  ]
+}

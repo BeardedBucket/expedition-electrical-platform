@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:electrical-standards-registry",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "profiles": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1
+          },
+          "document": {
+            "type": "string",
+            "minLength": 1
+          },
+          "edition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lifecycle": {
+            "enum": ["published", "historical", "withdrawn", "draft", "synthetic"]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "pattern": "^https://[^ ]+$"
+              },
+              "locator": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["url", "locator"],
+            "additionalProperties": false
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "uniqueItems": true
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "applicability": {
+            "type": "object",
+            "properties": {
+              "classes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "rv",
+                    "van",
+                    "trailer",
+                    "park_model",
+                    "boat",
+                    "building",
+                    "workshop",
+                    "off_grid"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "countries": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}$"
+                },
+                "uniqueItems": true
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "branch",
+                    "feeder",
+                    "service",
+                    "battery",
+                    "charging",
+                    "pv",
+                    "shore",
+                    "generator_output"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "enum": ["dc", "ac"]
+                },
+                "uniqueItems": true
+              },
+              "assessments": {
+                "type": "array",
+                "items": {
+                  "enum": ["new", "modification", "existing"]
+                },
+                "uniqueItems": true
+              },
+              "max_nominal_v": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "nominal_below_v": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "phases": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "required_premises": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "uniqueItems": true
+              },
+              "excluded_premises": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "uniqueItems": true
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "open_obligations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "uniqueItems": true
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "applicability": {
+                  "type": "object",
+                  "properties": {
+                    "classes": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "rv",
+                          "van",
+                          "trailer",
+                          "park_model",
+                          "boat",
+                          "building",
+                          "workshop",
+                          "off_grid"
+                        ]
+                      },
+                      "uniqueItems": true
+                    },
+                    "countries": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Z]{2}$"
+                      },
+                      "uniqueItems": true
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "branch",
+                          "feeder",
+                          "service",
+                          "battery",
+                          "charging",
+                          "pv",
+                          "shore",
+                          "generator_output"
+                        ]
+                      },
+                      "uniqueItems": true
+                    },
+                    "domains": {
+                      "type": "array",
+                      "items": {
+                        "enum": ["dc", "ac"]
+                      },
+                      "uniqueItems": true
+                    },
+                    "assessments": {
+                      "type": "array",
+                      "items": {
+                        "enum": ["new", "modification", "existing"]
+                      },
+                      "uniqueItems": true
+                    },
+                    "max_nominal_v": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "nominal_below_v": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "phases": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "required_premises": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                      },
+                      "uniqueItems": true
+                    },
+                    "excluded_premises": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "pattern": "^https://[^ ]+$"
+                    },
+                    "locator": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["url", "locator"],
+                  "additionalProperties": false
+                },
+                "replaces": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "uniqueItems": true
+                },
+                "effect": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "load_multiplier"
+                        },
+                        "target": {
+                          "enum": ["conductor", "ocpd"]
+                        },
+                        "factors": {
+                          "type": "object",
+                          "properties": {
+                            "continuous": {
+                              "type": "number",
+                              "minimum": 1
+                            },
+                            "noncontinuous": {
+                              "type": "number",
+                              "minimum": 1
+                            }
+                          },
+                          "required": ["continuous", "noncontinuous"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["kind", "target", "factors"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "demand_multiplier"
+                        },
+                        "fraction": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": ["kind", "fraction"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "ocpd_max_reference"
+                        },
+                        "reference": {
+                          "const": "published_base_conductor_ampacity"
+                        },
+                        "factor": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "basis_id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                        }
+                      },
+                      "required": ["kind", "reference", "factor", "basis_id"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "ocpd_min_nominal_voltage"
+                        }
+                      },
+                      "required": ["kind"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": ["id", "applicability", "source", "effect"],
+              "additionalProperties": false
+            }
+          },
+          "adoptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "country": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}$"
+                },
+                "region": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "until": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "use": {
+                  "enum": ["binding", "incorporated"]
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "pattern": "^https://[^ ]+$"
+                    },
+                    "locator": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["url", "locator"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["country", "from", "use", "source"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "publisher",
+          "document",
+          "edition",
+          "lifecycle",
+          "source",
+          "applicability",
+          "open_obligations",
+          "rules"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["version", "profiles"],
+  "additionalProperties": false
+}

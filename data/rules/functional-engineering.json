@@ -1,0 +1,24 @@
+{
+  "id": "electrical.functional-engineering",
+  "version": "2.1.0",
+  "status": "draft",
+  "kind": "constraint",
+  "description": "Project-authored conditional functional diagnostics over exact source-owned UNREVIEWED component proposals and explicit installed scenario inputs. Domain/direction, qualified operating limits, physical PV inventory, regulated conversion budgets, bank arithmetic, measurement transfer and switching/protection distinctions do not grant source approval, canonical authority or installation certification. Version 2 separates diagnostic truth from source authority; peak permission requires typed source-duty scope and PV totals require every group. Source-derived interface/contact premises require admission; typed peak ratings must cover the actual operating mode. Qualified operating-point consumers reuse source conditions, state-specific startup thresholds and explicit scoped simulation authority without changing source facts.",
+  "inputs": [],
+  "expression": null,
+  "assumptions": [
+    "Source facts retain original units, model/edition identity, conditions, provenance and material holds; derived calculations are not manufacturer assertions.",
+    "A known negative dominates independent unknowns. Missing source/installation data and missing software handling are not physical negatives.",
+    "Project efficiency/current-envelope assumptions are explicit inputs rather than standards or manufacturer defaults.",
+    "A continuous capacity's rated-load reference does not require actual demand to equal the full device rating. Typical efficiency still requires its own complete operating context.",
+    "Provisional diagnostics cannot supply verified-only Phase5 eligibility or installation safety. Historical inputs without functional-engineering.v1 preserve their original results."
+  ],
+  "source_refs": [
+    {
+      "type": "project-rationale",
+      "title": "Wave 3 functional engineering ownership, qualification and phase integration",
+      "path": "docs/WAVE3_ENGINEERING_CAPABILITY_CLOSURE.md"
+    }
+  ],
+  "tests": []
+}

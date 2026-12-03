@@ -1,5 +1,16 @@
 # Architecture
 
+Wave 3's opt-in functional contracts, normal Phase 4/5/3 connections, provisional
+diagnostic authority, replay and source-unit boundaries are documented in
+[Engineering capability closure](WAVE3_ENGINEERING_CAPABILITY_CLOSURE.md).
+
+The [final Wave 3 checkpoint](CANONICAL_CORPUS_POPULATION_WAVE3.md#final-bounded-checkpoint)
+records the bounded live corpus and the handoff to separate engineering and
+ingestion work. The current HTTP mutation adapter requires a trusted principal
+resolver and a scoped grant. An installation can maintain its own application-local
+corpus under its own trust configuration. Signed distribution remains an
+independent deployment choice.
+
 Wave2 direct source authoring and current conditional diagnostics are documented
 in [WAVE2_DIRECT_PRODUCT_AUTHORING.md](WAVE2_DIRECT_PRODUCT_AUTHORING.md).
 
@@ -71,6 +82,65 @@ source assertion text stays unresolved and cannot disappear during comparison.
 See [the architecture repair](INGESTION_ARCHITECTURE_REPAIR.md) for vocabulary
 governance, legacy replay, lock/write ownership, authority limits, and pressure
 evidence.
+
+The legacy owner maintenance runtime can verify an exact copy under separately
+configured private roots. For a relocated record the owner pins the original
+physical target, file and reconciliation preview digests, and the exact ledger
+digest and head. The runtime replays the original preview with the copied
+content and retains the private path and file generation in its new approval
+preview. It never opens the original canonical target. A verification event
+from that workflow is published inside the private root by the existing
+guarded writer. A trusted executable and trusted input roots, including relevant
+parents, are part of the authority boundary. A process with the owner token
+can still exercise the owner's filesystem rights. The canonical event digests
+establish content consistency within that boundary. The event format has no
+signature or independent trust anchor.
+
+The interactive owner CLI can save a complete, diagnostic JSON receipt while
+printing the usual console result. Receipt output is optional and kept in the
+owner's dedicated local receipt directory, separate from canonical, ledger,
+assessment, and source storage. The workflow checks physical paths and Windows
+mutation permissions and publishes only flushed bytes to a new name. It reads
+back that file to report its SHA-256. A receipt is neither a verification event
+nor a signed authorization. It does not enter approval digest computation.
+When a publish attempt has occurred, a receipt failure must be reconciled with
+readback before any retry.
+
+An optional authenticated owner deployment reads a detached Ed25519 envelope
+over that exact event and its pre-publication state. The signed payload has a
+different version, purpose and byte domain from project-policy activation.
+Trusted startup provisions public keys and one current authorization digest
+per product. Records and requests cannot provide this configuration. The
+guarded publisher independently checks the live pre-image and generation and
+replays the private evidence before writing only the verification state and
+history append. The signed-only Node composition screens full catalog records
+before Phase 5 selection, handoff and Phase 3 evaluation or replay. Removing an
+envelope or reverting a record to structural authority withholds engineering
+authority in that deployment. The existing development evaluator keeps its
+trusted-local semantics. The writer's lock serializes participating writers
+and is not Windows exclusion against arbitrary writers to the live directory.
+The trusted current decision registry and reviewed executable are necessary to
+detect rollback and enforce signature trust independently of the YAML.
+
+Application-maintenance authorization is a separate deployment concern. The
+operator HTTP adapter resolves the principal through a trusted host-supplied
+session adapter, then checks a human or worker role and scope against the
+requested action. Labels in review payloads have no authority. Without a
+trusted adapter, human review, reconciliation, canonical creation, and
+verification mutations are refused. Loopback-only draft preparation remains
+available for the development workflow. This HTTP adapter is not a public
+maintenance portal or an identity provider.
+
+A local installation can transfer a completed privately retained legacy
+verification through an owner-operated workflow. The local transfer and
+explicitly signed deployment use the same guarded writer and replay the
+original record, latest reconciliation, and evidence before appending the
+exact prior event. The local transfer additionally binds the independent
+configuration, receipts, and fresh live generation. It preserves the
+original event and timestamp, and the transfer receipt identifies the
+application-local authority. This path cannot establish signed-distribution
+provenance. A deployment configured for signed-only ingestion still requires
+its independently trusted key and current decision head.
 
 `qualified-context.v1` records producer-owned source semantics, qualification
 provenance, or unresolved context. Current interpreter v7 ignores only valid bound

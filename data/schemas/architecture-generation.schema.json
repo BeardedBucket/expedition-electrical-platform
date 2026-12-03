@@ -17,28 +17,14 @@
   ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "const": "2.0.0"
-    },
-    "generator_revision": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128
-    },
-    "input": {
-      "$ref": "urn:expedition-electrical-platform:schema:architecture-generation-input"
-    },
-    "input_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
+    "schema_version": { "const": "2.0.0" },
+    "generator_revision": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "input": { "$ref": "urn:expedition-electrical-platform:schema:architecture-generation-input" },
+    "input_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
     "policy": {
       "$ref": "urn:expedition-electrical-platform:schema:architecture-generation-policy"
     },
-    "policy_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
-    },
+    "policy_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
     "candidates": {
       "type": "array",
       "items": {
@@ -59,39 +45,18 @@
         ],
         "additionalProperties": false,
         "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^architecture\\.[a-f0-9]{64}$"
-          },
-          "candidate_digest": {
-            "type": "string",
-            "pattern": "^sha256:[a-f0-9]{64}$"
-          },
-          "input_digest": {
-            "type": "string",
-            "pattern": "^sha256:[a-f0-9]{64}$"
-          },
-          "policy_digest": {
-            "type": "string",
-            "pattern": "^sha256:[a-f0-9]{64}$"
-          },
-          "generator_revision": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
+          "id": { "type": "string", "pattern": "^architecture\\.[a-f0-9]{64}$" },
+          "candidate_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "input_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "policy_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "generator_revision": { "type": "string", "minLength": 1, "maxLength": 128 },
           "choices": {
             "type": "object",
             "required": ["house_voltage_v", "ac_function_arrangement"],
             "additionalProperties": false,
             "properties": {
-              "house_voltage_v": {
-                "type": "number",
-                "exclusiveMinimum": 0
-              },
-              "ac_function_arrangement": {
-                "enum": ["separate", "combined"]
-              }
+              "house_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+              "ac_function_arrangement": { "enum": ["separate", "combined"] }
             }
           },
           "required_roles": {
@@ -101,11 +66,7 @@
               "required": ["id", "function", "binding_scope", "constraints", "output_capacity"],
               "additionalProperties": false,
               "properties": {
-                "id": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                },
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 },
                 "function": {
                   "enum": [
                     "storage",
@@ -113,12 +74,14 @@
                     "inverter",
                     "charger",
                     "solar_charge_control",
-                    "inverter_charger"
+                    "inverter_charger",
+                    "monitoring",
+                    "disconnect",
+                    "distribution",
+                    "ac_transfer"
                   ]
                 },
-                "binding_scope": {
-                  "enum": ["single_device", "storage_assembly"]
-                },
+                "binding_scope": { "enum": ["single_device", "storage_assembly"] },
                 "constraints": {
                   "type": "array",
                   "items": {
@@ -133,9 +96,7 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "capability"
-                          },
+                          "kind": { "const": "capability" },
                           "capability": {
                             "enum": [
                               "energy_storage",
@@ -148,7 +109,8 @@
                               "control",
                               "distribution",
                               "load_consumption",
-                              "other"
+                              "other",
+                              "ac_transfer"
                             ]
                           },
                           "provenance": {
@@ -160,9 +122,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -175,9 +135,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -208,9 +166,7 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "interface"
-                          },
+                          "kind": { "const": "interface" },
                           "interface_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -221,9 +177,7 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "direction": {
-                            "enum": ["input", "output", "bidirectional"]
-                          },
+                          "direction": { "enum": ["input", "output", "bidirectional"] },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -233,9 +187,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -248,9 +200,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -274,18 +224,13 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "nominal_voltage"
-                          },
+                          "kind": { "const": "nominal_voltage" },
                           "interface_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "voltage_v": {
-                            "type": "number",
-                            "exclusiveMinimum": 0
-                          },
+                          "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -295,9 +240,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -310,9 +253,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -336,18 +277,13 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "ac_frequency"
-                          },
+                          "kind": { "const": "ac_frequency" },
                           "interface_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "frequency_hz": {
-                            "type": "number",
-                            "exclusiveMinimum": 0
-                          },
+                          "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -357,9 +293,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -372,9 +306,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -398,18 +330,13 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "minimum_output_power"
-                          },
+                          "kind": { "const": "minimum_output_power" },
                           "interface_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "power_w": {
-                            "type": "number",
-                            "minimum": 0
-                          },
+                          "power_w": { "type": "number", "minimum": 0 },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -419,9 +346,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -434,9 +359,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -447,7 +370,8 @@
                               ]
                             },
                             "minItems": 1
-                          }
+                          },
+                          "sizing_only": { "const": true }
                         }
                       },
                       {
@@ -460,13 +384,8 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "minimum_nominal_storage_energy"
-                          },
-                          "energy_wh": {
-                            "type": "number",
-                            "minimum": 0
-                          },
+                          "kind": { "const": "minimum_nominal_storage_energy" },
+                          "energy_wh": { "type": "number", "minimum": 0 },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -476,9 +395,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -491,9 +408,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -525,9 +440,7 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "directed_power_path"
-                          },
+                          "kind": { "const": "directed_power_path" },
                           "path_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -555,7 +468,8 @@
                               "control",
                               "distribution",
                               "load_consumption",
-                              "other"
+                              "other",
+                              "ac_transfer"
                             ]
                           },
                           "provenance": {
@@ -567,9 +481,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -582,9 +494,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -608,9 +518,7 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "distinct_interfaces"
-                          },
+                          "kind": { "const": "distinct_interfaces" },
                           "interface_ids": {
                             "type": "array",
                             "items": {
@@ -630,9 +538,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -645,9 +551,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -671,17 +575,13 @@
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "kind": {
-                            "const": "isolation"
-                          },
+                          "kind": { "const": "isolation" },
                           "path_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
                             "maxLength": 512
                           },
-                          "required": {
-                            "const": true
-                          },
+                          "required": { "const": true },
                           "provenance": {
                             "type": "array",
                             "items": {
@@ -691,9 +591,7 @@
                                   "required": ["kind", "pointer"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "requirement"
-                                    },
+                                    "kind": { "const": "requirement" },
                                     "pointer": {
                                       "type": "string",
                                       "minLength": 1,
@@ -706,9 +604,7 @@
                                   "required": ["kind", "decision_id"],
                                   "additionalProperties": false,
                                   "properties": {
-                                    "kind": {
-                                      "const": "generation_decision"
-                                    },
+                                    "kind": { "const": "generation_decision" },
                                     "decision_id": {
                                       "type": "string",
                                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -721,6 +617,54 @@
                             "minItems": 1
                           }
                         }
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                            "maxLength": 512
+                          },
+                          "kind": { "const": "functional_relationship" },
+                          "function_kind": { "enum": ["monitor", "disconnect", "distribution"] },
+                          "provenance": {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["kind", "pointer"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": { "const": "requirement" },
+                                    "pointer": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 4096
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "required": ["kind", "decision_id"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": { "const": "generation_decision" },
+                                    "decision_id": {
+                                      "type": "string",
+                                      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                                      "maxLength": 512
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "minItems": 1
+                          }
+                        },
+                        "required": ["id", "kind", "function_kind", "provenance"]
                       }
                     ]
                   },
@@ -746,12 +690,8 @@
                         "pattern": "^[a-z0-9][a-z0-9._-]*$",
                         "maxLength": 512
                       },
-                      "scope": {
-                        "enum": ["required_output_sizing", "storage_dispatch"]
-                      },
-                      "status": {
-                        "enum": ["specified", "unresolved"]
-                      },
+                      "scope": { "enum": ["required_output_sizing", "storage_dispatch"] },
+                      "status": { "enum": ["specified", "unresolved"] },
                       "demand_endpoint_ids": {
                         "type": "array",
                         "items": {
@@ -790,14 +730,8 @@
                               "required": ["kind", "pointer"],
                               "additionalProperties": false,
                               "properties": {
-                                "kind": {
-                                  "const": "requirement"
-                                },
-                                "pointer": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 4096
-                                }
+                                "kind": { "const": "requirement" },
+                                "pointer": { "type": "string", "minLength": 1, "maxLength": 4096 }
                               }
                             },
                             {
@@ -805,9 +739,7 @@
                               "required": ["kind", "decision_id"],
                               "additionalProperties": false,
                               "properties": {
-                                "kind": {
-                                  "const": "generation_decision"
-                                },
+                                "kind": { "const": "generation_decision" },
                                 "decision_id": {
                                   "type": "string",
                                   "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -842,17 +774,9 @@
                       "pattern": "^[a-z0-9][a-z0-9._-]*$",
                       "maxLength": 512
                     },
-                    "kind": {
-                      "enum": ["dc", "pv_dc", "ac"]
-                    },
-                    "nominal_voltage_v": {
-                      "type": "number",
-                      "exclusiveMinimum": 0
-                    },
-                    "frequency_hz": {
-                      "type": "number",
-                      "exclusiveMinimum": 0
-                    }
+                    "kind": { "enum": ["dc", "pv_dc", "ac"] },
+                    "nominal_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+                    "frequency_hz": { "type": "number", "exclusiveMinimum": 0 }
                   }
                 }
               },
@@ -900,9 +824,7 @@
                           "pattern": "^[a-z0-9][a-z0-9._-]*$",
                           "maxLength": 512
                         },
-                        "kind": {
-                          "const": "wire"
-                        },
+                        "kind": { "const": "wire" },
                         "from": {
                           "type": "string",
                           "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -925,9 +847,7 @@
                           "pattern": "^[a-z0-9][a-z0-9._-]*$",
                           "maxLength": 512
                         },
-                        "kind": {
-                          "const": "required_power_path"
-                        },
+                        "kind": { "const": "required_power_path" },
                         "from": {
                           "type": "string",
                           "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -992,14 +912,8 @@
                             "required": ["kind", "pointer"],
                             "additionalProperties": false,
                             "properties": {
-                              "kind": {
-                                "const": "requirement"
-                              },
-                              "pointer": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 4096
-                              }
+                              "kind": { "const": "requirement" },
+                              "pointer": { "type": "string", "minLength": 1, "maxLength": 4096 }
                             }
                           },
                           {
@@ -1007,9 +921,7 @@
                             "required": ["kind", "decision_id"],
                             "additionalProperties": false,
                             "properties": {
-                              "kind": {
-                                "const": "generation_decision"
-                              },
+                              "kind": { "const": "generation_decision" },
                               "decision_id": {
                                 "type": "string",
                                 "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -1028,11 +940,7 @@
           },
           "used_assumption_ids": {
             "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9._-]*$",
-              "maxLength": 128
-            }
+            "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 }
           },
           "decisions": {
             "type": "array",
@@ -1050,36 +958,18 @@
               ],
               "additionalProperties": false,
               "properties": {
-                "id": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                },
-                "code": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                },
-                "status": {
-                  "enum": ["structurally_viable", "blocked", "unresolved"]
-                },
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 },
+                "code": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 },
+                "status": { "enum": ["structurally_viable", "blocked", "unresolved"] },
                 "policy_id": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9._-]*$",
                   "maxLength": 128
                 },
-                "policy_revision": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
+                "policy_revision": { "type": "string", "minLength": 1, "maxLength": 128 },
                 "requirement_pointers": {
                   "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 4096
-                  }
+                  "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
                 },
                 "subject_ids": {
                   "type": "array",
@@ -1089,11 +979,7 @@
                     "maxLength": 512
                   }
                 },
-                "message": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 4096
-                }
+                "message": { "type": "string", "minLength": 1, "maxLength": 4096 }
               }
             }
           },
@@ -1111,44 +997,24 @@
             ],
             "additionalProperties": false,
             "properties": {
-              "status": {
-                "enum": ["structurally_viable", "blocked", "unresolved"]
-              },
-              "assertion_scope": {
-                "const": "abstract-nominal-topology-and-role-requirements"
-              },
-              "product_binding": {
-                "const": "not_evaluated"
-              },
-              "installation_safety": {
-                "const": "not_evaluated"
-              },
+              "status": { "enum": ["structurally_viable", "blocked", "unresolved"] },
+              "assertion_scope": { "const": "abstract-nominal-topology-and-role-requirements" },
+              "product_binding": { "const": "not_evaluated" },
+              "installation_safety": { "const": "not_evaluated" },
               "policy_lifecycle_status": {
                 "enum": ["draft", "reviewed", "approved", "deprecated"]
               },
               "unresolved_decision_ids": {
                 "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                }
+                "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 }
               },
               "blocked_decision_ids": {
                 "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                }
+                "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 }
               },
               "deferred_checks": {
                 "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 4096
-                }
+                "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
               }
             }
           },
@@ -1167,17 +1033,9 @@
               ],
               "additionalProperties": false,
               "properties": {
-                "id": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
-                  "maxLength": 512
-                },
-                "kind": {
-                  "const": "end_use_demand"
-                },
-                "product_binding": {
-                  "const": "not_required"
-                },
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 512 },
+                "kind": { "const": "end_use_demand" },
+                "product_binding": { "const": "not_required" },
                 "source_requirement_id": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -1197,14 +1055,8 @@
                         "required": ["kind", "pointer"],
                         "additionalProperties": false,
                         "properties": {
-                          "kind": {
-                            "const": "requirement"
-                          },
-                          "pointer": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 4096
-                          }
+                          "kind": { "const": "requirement" },
+                          "pointer": { "type": "string", "minLength": 1, "maxLength": 4096 }
                         }
                       },
                       {
@@ -1212,9 +1064,7 @@
                         "required": ["kind", "decision_id"],
                         "additionalProperties": false,
                         "properties": {
-                          "kind": {
-                            "const": "generation_decision"
-                          },
+                          "kind": { "const": "generation_decision" },
                           "decision_id": {
                             "type": "string",
                             "pattern": "^[a-z0-9][a-z0-9._-]*$",
@@ -1226,10 +1076,7 @@
                   },
                   "minItems": 1
                 },
-                "required_power_w": {
-                  "type": "number",
-                  "minimum": 0
-                },
+                "required_power_w": { "type": "number", "minimum": 0 },
                 "schedule": {
                   "type": "array",
                   "items": {
@@ -1237,24 +1084,14 @@
                     "required": ["state"],
                     "additionalProperties": false,
                     "properties": {
-                      "state": {
-                        "enum": ["active", "idle", "standby", "off"]
-                      },
-                      "duration_hours": {
-                        "type": "number",
-                        "minimum": 0
-                      },
-                      "power_w": {
-                        "type": "number",
-                        "minimum": 0
-                      }
+                      "state": { "enum": ["active", "idle", "standby", "off"] },
+                      "duration_hours": { "type": "number", "minimum": 0 },
+                      "power_w": { "type": "number", "minimum": 0 }
                     }
                   },
                   "maxItems": 64
                 },
-                "requires_isolation": {
-                  "type": "boolean"
-                }
+                "requires_isolation": { "type": "boolean" }
               }
             }
           }
@@ -1267,24 +1104,10 @@
       "required": ["explored", "deduplicated", "bound", "complete"],
       "additionalProperties": false,
       "properties": {
-        "explored": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 32
-        },
-        "deduplicated": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 32
-        },
-        "bound": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 32
-        },
-        "complete": {
-          "const": true
-        }
+        "explored": { "type": "integer", "minimum": 0, "maximum": 32 },
+        "deduplicated": { "type": "integer", "minimum": 0, "maximum": 32 },
+        "bound": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "complete": { "const": true }
       }
     },
     "filter_semantics": {
@@ -1295,38 +1118,55 @@
         "supported_outcomes": {
           "type": "array",
           "prefixItems": [
-            {
-              "const": "eligible"
-            },
-            {
-              "const": "blocked"
-            },
-            {
-              "const": "unresolved"
-            }
+            { "const": "eligible" },
+            { "const": "blocked" },
+            { "const": "unresolved" }
           ],
           "minItems": 3,
           "maxItems": 3
         },
-        "aggregation": {
-          "const": "any_blocked_else_any_unresolved_else_eligible"
-        },
-        "order_affects_authority": {
-          "const": false
-        }
+        "aggregation": { "const": "any_blocked_else_any_unresolved_else_eligible" },
+        "order_affects_authority": { "const": false }
       }
     },
     "warnings": {
       "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096
-      }
+      "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
     },
-    "result_digest": {
-      "type": "string",
-      "pattern": "^sha256:[a-f0-9]{64}$"
+    "result_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "operational_needs": { "type": "object" },
+    "standards_context": {
+      "type": "object",
+      "required": ["registry_version", "registry_digest", "circuits"],
+      "additionalProperties": false,
+      "properties": {
+        "registry_version": { "type": "string" },
+        "registry_digest": { "type": ["string", "null"] },
+        "circuits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "candidates"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "edition", "scope"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string" },
+                    "edition": { "type": "string" },
+                    "scope": { "enum": ["applicable", "unresolved"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

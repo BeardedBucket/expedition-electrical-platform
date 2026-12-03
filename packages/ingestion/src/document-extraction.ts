@@ -1027,7 +1027,14 @@ export const extractDocumentAsync = async (
   source: CapturedSource,
   limits: PdfDocumentExtractionLimits = {},
 ): Promise<ExtractedDocument> => {
-  if (source.media_type === 'application/pdf') return extractPdfDocument(source, limits);
+  // Dispatch does not authenticate a publisher or classify capture authority.
+  // Generic binary PDF attachments retain their real MIME type in evidence;
+  // signature dispatch also works when replay has no response-header metadata.
+  const binaryPdf =
+    source.media_type === 'application/octet-stream' &&
+    new TextDecoder().decode(source.body.bytes.subarray(0, 5)) === '%PDF-';
+  if (source.media_type === 'application/pdf' || binaryPdf)
+    return extractPdfDocument(source, limits);
   return extractDocument(source, limits);
 };
 

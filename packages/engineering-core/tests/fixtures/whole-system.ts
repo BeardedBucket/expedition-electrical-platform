@@ -1,5 +1,11 @@
 import type { ComponentLibraryRecord } from '../../src/component-library.js';
 import type { WholeSystemEvaluationInput } from '../../src/engineering-passport-contracts.js';
+import {
+  addFixtureTerminals,
+  fittedDcProtection,
+  fittedProtectionAssumption,
+  fixtureTerminalEquipment,
+} from './fitted-protection.js';
 
 /** Project-authored numerical fixtures only; verified means complete fixture evidence, never real products. */
 export const completeInstalledSystemFixture = (): {
@@ -213,3 +219,121 @@ export const completeInstalledSystemFixture = (): {
   };
   return { input, catalog };
 };
+
+/** Opt-in fully fitted control. The nominal fixture remains available to tests
+ * that edit routing or deliberately leave installed evidence unknown. */
+export function fittedWholeSystemFixture() {
+  const fixture = completeInstalledSystemFixture();
+  const { input, catalog } = fixture;
+  const { installation, power_topology: topology } = input.architecture;
+  const terminal = fixtureTerminalEquipment(24);
+  const vehicleSource = addFixtureTerminals(
+    {
+      id: 'fixture.vehicle-source',
+      manufacturer: 'Project-authored fixture',
+      model: 'Protected 12 V supply',
+      category: 'synthetic',
+      source_type: 'synthetic',
+      verification_status: 'verified',
+      electrical: { power_consumption_w: 0 },
+      capabilities: [{ id: 'generate', type: 'generation', port_ids: ['output'] }],
+      ports: [{ id: 'output', domain: 'dc', direction: 'output', voltage_v: 12, power_w: 250 }],
+    },
+    ['output'],
+  );
+  const edges = topology.edges.map((edge) =>
+    edge.id === 'vehicle-boost' ? { ...edge, from: 'vehicle.source' } : edge,
+  );
+  const bindings = [
+    ...topology.bindings,
+    {
+      id: 'vehicle.source',
+      instance_id: 'vehicle-source',
+      port_id: 'output',
+      domain_id: 'vehicle',
+    },
+  ];
+  const houseWires = [
+    'boost-house',
+    'house-reduce',
+    'battery-house',
+    'house-battery',
+    'house-load24',
+  ];
+  const fitted = fittedDcProtection(
+    edges.filter((edge) => edge.kind === 'wire'),
+    [
+      ...bindings.map((binding) => ({
+        endpoint: binding.id,
+        instance: binding.instance_id,
+        port: binding.port_id,
+        domain: binding.domain_id,
+      })),
+      {
+        endpoint: 'house',
+        instance: 'house-terminal',
+        port: 'post',
+        domain: 'house',
+        logical: true,
+      },
+    ],
+    [
+      { endpoint: 'vehicle.source', wires: ['vehicle-boost'], voltage: 12 },
+      { endpoint: 'boost.output', wires: houseWires, voltage: 24 },
+      { endpoint: 'battery.port', wires: houseWires, voltage: 24 },
+      { endpoint: 'reduce.output', wires: ['reduce-load'], voltage: 12 },
+    ],
+  );
+  return {
+    input: {
+      ...input,
+      assumptions: [...input.assumptions, fittedProtectionAssumption],
+      architecture: {
+        installation: {
+          ...installation,
+          component_instances: [
+            ...(installation.component_instances ?? []),
+            { id: 'vehicle-source', component_id: vehicleSource.id, status: 'selected' as const },
+            { id: 'house-terminal', component_id: terminal.id, status: 'selected' as const },
+          ],
+        },
+        power_topology: {
+          ...topology,
+          ...fitted,
+          edges,
+          bindings: [...bindings, ...fitted.bindings],
+        },
+      },
+      requirements: {
+        ...input.requirements,
+        load_states: [
+          ...input.requirements.load_states,
+          ...['vehicle.source', 'fitted.house'].map((binding_id) => ({
+            id: `service.${binding_id}`,
+            binding_id,
+            state: 'active' as const,
+            duration_hours: 10,
+            power: { kind: 'component' as const },
+          })),
+        ],
+        supplies: input.requirements.supplies.map((supply) =>
+          supply.id === 'vehicle-house' ? { ...supply, from: 'vehicle.source' } : supply,
+        ),
+      },
+    } satisfies WholeSystemEvaluationInput,
+    catalog: [
+      ...catalog.map((record) =>
+        addFixtureTerminals(
+          record,
+          record.product_role === 'dc_dc_converter'
+            ? ['output']
+            : record.product_role === 'battery'
+              ? ['battery']
+              : [],
+        ),
+      ),
+      vehicleSource,
+      terminal,
+    ],
+  };
+}

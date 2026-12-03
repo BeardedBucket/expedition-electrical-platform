@@ -1,3 +1,5 @@
+import { bindInstalledPvCircuit, type InstalledPvCircuit } from './installed-pv-circuit.js';
+import type { EngineeringEvaluationContext } from './evaluation-authority.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
@@ -7,7 +9,8 @@ import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 
 export interface InstalledPvScenario {
-  version: 'installed-pv-scenario.v2';
+  version: 'installed-pv-scenario.v2' | 'installed-pv-scenario.v3';
+  circuit?: InstalledPvCircuit;
   controller_instance_id: string;
   /** Ordered physical pieces, not SKUs. Omission/null is unknown inventory.
    * Catalog snapshots own manufacturer/model/revision; each piece owns its port.
@@ -23,7 +26,10 @@ export function bindInstalledPv(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledPvScenario,
+  evaluationContext?: EngineeringEvaluationContext,
 ) {
+  if (scenario.version === 'installed-pv-scenario.v3')
+    return bindInstalledPvCircuit(input, catalog, scenario, evaluationContext);
   if (
     scenario.version !== 'installed-pv-scenario.v2' ||
     Object.keys(scenario).some(
@@ -241,13 +247,20 @@ export function evaluateInstalledPv(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledPvScenario,
+  evaluationContext?: EngineeringEvaluationContext,
 ) {
-  const binding = bindInstalledPv(input, catalog, scenario);
-  return { binding, passport: evaluateInstalledSystem(binding.bound_input, catalog) };
+  const binding = bindInstalledPv(input, catalog, scenario, evaluationContext);
+  return {
+    binding,
+    passport: evaluateInstalledSystem(binding.bound_input, catalog, evaluationContext),
+  };
 }
-export function replayInstalledPv(raw: ReturnType<typeof evaluateInstalledPv>) {
+export function replayInstalledPv(
+  raw: ReturnType<typeof evaluateInstalledPv>,
+  evaluationContext?: EngineeringEvaluationContext,
+) {
   const b = raw.binding,
-    replayed = evaluateInstalledPv(b.input, b.catalog, b.scenario);
+    replayed = evaluateInstalledPv(b.input, b.catalog, b.scenario, evaluationContext);
   if (serializePassportValue(raw) !== serializePassportValue(replayed))
     throw new Error('Installed PV exact replay mismatch');
   return replayed;
