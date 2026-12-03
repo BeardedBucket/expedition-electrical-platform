@@ -22,6 +22,19 @@ import { parseProductSelection } from './product-selection.js';
 import { serializePassportValue } from './portable-json.js';
 import type { ArchitectureDemandEndpoint } from './architecture-generation-contracts.js';
 import type { FunctionalEngineeringContext } from './engineering-functions.js';
+import type { InstalledPowerTopology } from './installed-power-topology.js';
+
+/** Installation-owned evidence about the already selected graph. Exact records
+ * for terminal equipment go through normal evaluation authority. The caller
+ * cannot replace a route, a voltage domain or a selected witness here. */
+export interface FittedWiringHandoff extends Pick<
+  InstalledPowerTopology,
+  'source_protection' | 'fitted_conductors' | 'return_links'
+> {
+  readonly component_records?: readonly ComponentLibraryRecord[];
+  readonly component_instances?: WholeSystemEvaluationInput['architecture']['installation']['component_instances'];
+  readonly bindings?: InstalledPowerTopology['bindings'];
+}
 
 type ExactDemandSchedule = {
   readonly demand_id: string;
@@ -72,6 +85,7 @@ export const bindProductSelection = (
     readonly installed_pv?: InstalledPvScenario;
     readonly installed_operating?: InstalledOperatingScenario;
     readonly installed_source_drafts?: InstalledSourceDraftScenario;
+    readonly fitted_wiring?: FittedWiringHandoff;
     /** Solar source models are installation evidence, not new Phase 4 roles.
      * Each explicit module port is associated with an existing source endpoint;
      * no missing port, source capacity or manufacturer permission is inferred. */
@@ -407,6 +421,44 @@ export const bindProductSelection = (
         functional_engineering: options.functional_engineering,
       },
     };
+  if (options.fitted_wiring) {
+    const {
+      component_records,
+      component_instances,
+      bindings,
+      source_protection,
+      fitted_conductors,
+      return_links,
+    } = options.fitted_wiring;
+    for (const record of component_records ?? []) {
+      if (!component_instances?.some((instance) => instance.component_id === record.id))
+        throw new TypeError('Fitted wiring record requires an exact added instance.');
+      const existing = catalog.find((entry) => entry.id === record.id);
+      if (existing && serializePassportValue(existing) !== serializePassportValue(record))
+        throw new TypeError('Fitted wiring cannot replace an exact catalog record.');
+      if (!existing) catalog.push(record);
+    }
+    const { installation, power_topology: topology } = input.architecture;
+    input = {
+      ...input,
+      architecture: {
+        installation: {
+          ...installation,
+          component_instances: [
+            ...(installation.component_instances ?? []),
+            ...(component_instances ?? []),
+          ],
+        },
+        power_topology: {
+          ...topology,
+          bindings: [...topology.bindings, ...(bindings ?? [])],
+          ...(source_protection === undefined ? {} : { source_protection }),
+          ...(fitted_conductors === undefined ? {} : { fitted_conductors }),
+          ...(return_links === undefined ? {} : { return_links }),
+        },
+      },
+    };
+  }
   const pvBinding = options.installed_pv
     ? bindInstalledPv(input, catalog, options.installed_pv, options.evaluation_context)
     : undefined;

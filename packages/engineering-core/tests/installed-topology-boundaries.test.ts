@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { passportDigest, serializeEngineeringPassport } from '../src/engineering-passport.js';
 import { validateComponentLibraryRecord } from '../src/component-library.js';
 import { completeInstalledSystemFixture } from './fixtures/whole-system.js';
+import { expectNominalProofWithProtectionHold } from './fixtures/nominal-protection-hold.js';
 import {
   singleDeviceSystem,
   passiveDeviceFixture,
@@ -99,7 +100,7 @@ describe('installed topology trust boundaries', () => {
   it('preserves separate AC input, AC output and DC battery interfaces on one device', () => {
     const { input, record } = multifunctionDeviceFixture();
     const passport = evaluateInstalledSystem(input, [record]);
-    expect(passport.result.status).toBe('satisfied');
+    expectNominalProofWithProtectionHold(passport);
     expect(
       passport.decisions
         .filter((decision) => decision.id.startsWith('binding:'))
@@ -330,7 +331,7 @@ describe('installed topology trust boundaries', () => {
       requirements,
     );
     const passport = evaluateInstalledSystem(input, [battery]);
-    expect(passport.result.status).toBe('satisfied');
+    expectNominalProofWithProtectionHold(passport);
     expect(passport.result.energy.total_energy_wh).toBe(20);
     expect(
       passport.calculations.find((calculation) => calculation.id === 'bank:bank')?.output,

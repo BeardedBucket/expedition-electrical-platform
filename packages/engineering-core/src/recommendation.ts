@@ -67,7 +67,25 @@ export const evaluateRecommendation = (
       (n, s) =>
         n +
         (s.handoff.device_states?.length ?? 0) +
-        (s.handoff.project_demand_schedules?.reduce((m, d) => m + d.schedule.length, 0) ?? 0),
+        (s.handoff.project_demand_schedules?.reduce((m, d) => m + d.schedule.length, 0) ?? 0) +
+        (s.handoff.fitted_wiring?.component_records?.length ?? 0) +
+        (s.handoff.fitted_wiring?.component_instances?.length ?? 0) +
+        (s.handoff.fitted_wiring?.bindings?.length ?? 0) +
+        (s.handoff.fitted_wiring?.return_links?.length ?? 0) +
+        (s.handoff.fitted_wiring?.source_protection?.physical_endpoints?.length ?? 0) +
+        (s.handoff.fitted_wiring?.source_protection?.integral_uses?.reduce(
+          (count, use) => count + 1 + use.wire_edge_ids.length,
+          0,
+        ) ?? 0) +
+        (s.handoff.fitted_wiring?.fitted_conductors?.reduce(
+          (count, run) =>
+            count +
+            1 +
+            (run.terminations?.length ?? 0) +
+            (run.return_terminations?.length ?? 0) +
+            (run.return_link_ids?.length ?? 0),
+          0,
+        ) ?? 0),
       0,
     );
   if (observations > policy.bounds.max_observations)
@@ -307,6 +325,9 @@ export const evaluateRecommendation = (
         : ['recommendation_policy_requires_human_review']),
       ...(normalized.context.advisory ? [] : ['advisory_context_missing']),
       ...(construction.status === 'complete' ? [] : ['option_space_bound_exceeded']),
+      ...(normalized.sources.some((s) => s.handoff.fitted_wiring?.component_instances?.length)
+        ? ['tradeoffs_cover_selected_roles_only']
+        : []),
     ],
   };
   return { ...body, result_digest: passportDigest(body) };

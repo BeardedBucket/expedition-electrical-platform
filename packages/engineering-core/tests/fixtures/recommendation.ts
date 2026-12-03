@@ -7,17 +7,27 @@ import type { RecommendationInput, SelectionOptionSource } from '../../src/recom
 import { batteryProduct } from './selection.js';
 import type { ComponentLibraryRecord } from '../../src/component-library.js';
 import { verifySyntheticRecord } from './verification.js';
+import {
+  addFixtureTerminals,
+  fittedDcProtection,
+  fittedProtectionAssumption,
+  fixtureTerminalEquipment,
+} from './fitted-protection.js';
 
 /** Synthetic project-authored fixtures; no production facts, price or review repairs. */
-export const tradeoffProduct = (id = 'fixture.a'): ComponentLibraryRecord => ({
-  ...batteryProduct(),
-  id,
-  electrical: { nominal_voltage_v: 24, power_consumption_w: 2 },
-  battery: { ...batteryProduct().battery!, nominal_energy_wh: 2400 },
-  ports: batteryProduct().ports!.map((p) => ({ ...p, voltage_v: 24, current_a: 100 })),
-  weight_kg: 2,
-  dimensions_mm: { x: 10, y: 20, z: 30 },
-});
+export const tradeoffProduct = (id = 'fixture.a'): ComponentLibraryRecord =>
+  addFixtureTerminals(
+    {
+      ...batteryProduct(),
+      id,
+      electrical: { nominal_voltage_v: 24, power_consumption_w: 2 },
+      battery: { ...batteryProduct().battery!, nominal_energy_wh: 2400 },
+      ports: batteryProduct().ports!.map((p) => ({ ...p, voltage_v: 24, current_a: 100 })),
+      weight_kg: 2,
+      dimensions_mm: { x: 10, y: 20, z: 30 },
+    },
+    ['battery'],
+  );
 export const recommendationSource = (
   corpus: readonly ComponentLibraryRecord[] = [tradeoffProduct()],
   fixed = false,
@@ -25,7 +35,7 @@ export const recommendationSource = (
 ): SelectionOptionSource => {
   const input: ArchitectureGenerationInput = {
     schema_version: '2.0.0',
-    assumptions: [],
+    assumptions: [fittedProtectionAssumption],
     requirements: {
       id: 'fixture.recommendation',
       fixed_house_voltage_v: 24,
@@ -45,6 +55,34 @@ export const recommendationSource = (
   };
   const generation = generateArchitectures(input);
   const candidate = generation.candidates[0]!;
+  const storage = candidate.topology.bindings[0]!;
+  const terminal = verifySyntheticRecord(fixtureTerminalEquipment(24));
+  const logical = [
+    ...candidate.topology.domains.map((domain) => ({ endpoint: domain.id, domain: domain.id })),
+    ...candidate.demand_endpoints.map((demand) => ({
+      endpoint: demand.id,
+      domain: demand.domain_id,
+    })),
+  ].map((end) => ({
+    ...end,
+    logical: true,
+    port: 'post',
+    instance: `terminal.${end.endpoint}`,
+  }));
+  const wires = candidate.topology.edges.filter((edge) => edge.kind === 'wire');
+  const fitted = fittedDcProtection(
+    wires,
+    [
+      {
+        endpoint: storage.id,
+        instance: storage.role_id,
+        domain: storage.domain_id,
+        port: 'battery',
+      },
+      ...logical,
+    ],
+    [{ endpoint: storage.id, voltage: 24, wires: wires.map((wire) => wire.id) }],
+  );
   const selection = evaluateProductSelection({
     schema_version: '1.0.0',
     generation,
@@ -59,19 +97,37 @@ export const recommendationSource = (
     selection,
     handoff: {
       evaluation_hours: 1,
+      fitted_wiring: {
+        ...fitted,
+        component_records: [terminal],
+        component_instances: logical.map((end) => ({
+          id: end.instance,
+          component_id: terminal.id,
+          status: 'selected' as const,
+        })),
+      },
       project_demand_schedules: candidate.demand_endpoints.map((d) => ({
         demand_id: d.id,
         schedule: [{ state: 'active', duration_hours: 1 }],
       })),
-      device_states: candidate.required_roles.map((r, i) => ({
-        id: `device.${i}`,
-        binding_id: candidate.topology.bindings.find(
-          (b) => b.role_id === r.id && b.domain_id === 'house',
-        )!.id,
-        state: 'active' as const,
-        duration_hours: 1,
-        power: { kind: 'component' as const },
-      })),
+      device_states: [
+        ...candidate.required_roles.map((r, i) => ({
+          id: `device.${i}`,
+          binding_id: candidate.topology.bindings.find(
+            (b) => b.role_id === r.id && b.domain_id === 'house',
+          )!.id,
+          state: 'active' as const,
+          duration_hours: 1,
+          power: { kind: 'component' as const },
+        })),
+        ...fitted.bindings.map((binding) => ({
+          id: `service.${binding.id}`,
+          binding_id: binding.id,
+          state: 'active' as const,
+          duration_hours: 1,
+          power: { kind: 'component' as const },
+        })),
+      ],
     },
   };
 };

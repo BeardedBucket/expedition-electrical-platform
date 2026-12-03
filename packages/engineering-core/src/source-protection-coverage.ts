@@ -22,6 +22,12 @@ export interface IntegralSourceProtection {
 export interface SourceProtectionIntent {
   readonly inventory: 'partial' | 'complete';
   readonly assumption_id: string;
+  /** A logical bus or end-use endpoint may have one explicitly fitted terminal binding.
+   * This describes where its wires terminate without creating an extra conductive edge. */
+  readonly physical_endpoints?: readonly {
+    readonly endpoint_id: string;
+    readonly binding_id: string;
+  }[];
   readonly integral_uses?: readonly {
     readonly source_endpoint_id: string;
     readonly wire_edge_ids: readonly string[];
@@ -304,6 +310,7 @@ function integralCheck(
   source: Source,
   id: string,
   runs: ReadonlyMap<string, FittedRunEvidence>,
+  physicalEndpoints: ReadonlyMap<string, string>,
 ): PassportStatus | undefined {
   const claims =
     context.topology.source_protection?.integral_uses?.filter(
@@ -368,9 +375,17 @@ function integralCheck(
   if (
     !wire ||
     ![wire.from, wire.to].every((end) => {
-      const binding = context.bindings.get(end);
+      const binding = context.bindings.get(physicalEndpoints.get(end) ?? end);
       if (!binding) return false;
       const component = context.componentFor(binding.instance_id);
+      if (
+        physicalEndpoints.has(end) &&
+        (!component.ports?.some(
+          (port) => port.id === binding.port_id && port.direction !== 'output',
+        ) ||
+          !context.canUse(component, 'ports.' + binding.port_id))
+      )
+        return false;
       const group = component.physical_connection_model?.groups.find(
         (g) => g.port_id === binding.port_id,
       );
@@ -418,6 +433,29 @@ export function evaluateSourceProtectionCoverage(
   const complete = intent?.inventory === 'complete';
   const graph = hopIndex(context);
   const sources = discoverSources(context);
+  const physicalEndpoints = new Map<string, string>();
+  const occupiedBindings = new Set(sources.map((s) => s.endpoint));
+  for (const edge of edges.values()) {
+    occupiedBindings.add(edge.from);
+    occupiedBindings.add(edge.to);
+  }
+  for (const { endpoint_id, binding_id } of intent?.physical_endpoints ?? []) {
+    const binding = context.bindings.get(binding_id);
+    if (
+      physicalEndpoints.has(endpoint_id) ||
+      occupiedBindings.has(binding_id) ||
+      context.bindings.has(endpoint_id) ||
+      !graph.has(endpoint_id) ||
+      !binding ||
+      binding.binding_scope !== undefined ||
+      binding.domain_id !== context.endpointDomain(endpoint_id).id
+    )
+      throw new TypeError(
+        'Fitted endpoint requires one distinct, local, non-supplying port binding.',
+      );
+    physicalEndpoints.set(endpoint_id, binding_id);
+    occupiedBindings.add(binding_id);
+  }
   const reachableSources = sources.map((s) => ({
     source: s,
     ...reachable(graph, s.endpoint, new Set()),
@@ -497,7 +535,7 @@ export function evaluateSourceProtectionCoverage(
           );
         }),
       );
-      const integral = integralCheck(context, source, id, runs);
+      const integral = integralCheck(context, source, id, runs, physicalEndpoints);
       const coverage = !reachable(graph, source.endpoint, proven).traversed.has(id);
       const uncut = before.traversed.has(id);
       const conflicted = runs.get(id)?.conflict === true;

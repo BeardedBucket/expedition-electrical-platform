@@ -2,6 +2,24 @@
 
 Phase 4 describes the electrical architecture. Phase 5 binds the existing product roles and logical ports. A fitter adds exact devices, wire edges and branch evidence to the regular Phase 3 topology. The opt-in `installed_circuits` witness identifies one supply route and its exact internal conductive protection edge. It does not add a second product catalog or grant installation authority to the selector.
 
+## Fitted wiring for selected architectures
+
+`fitted_wiring` carries exact terminal equipment, conductor runs, return links and
+source protection into Phase 3 from the selection and recommendation handoff.
+The handoff retains the generated edges, domains, routes and selected product
+bindings. Fitted equipment uses the usual exact catalog and verification checks.
+Recommendation tradeoffs still describe the selected product roles. Separate fitted
+equipment participates in engineering evaluation and remains outside those totals.
+
+An integral protection application can use `source_protection.physical_endpoints`
+to identify the actual terminal for a logical bus or demand. The mapping must
+use a distinct, non-supplying binding in the same domain. It cannot reuse a port
+already represented elsewhere in the conductive graph. The mapping identifies
+a termination, while the wire and return evidence establish the connection.
+The evaluator still requires the reviewed source envelope, a complete source
+inventory, insulation and withstand, exact return continuity and a fitted
+termination at both ends. Discrete fitted branches continue through `installed_circuits`.
+
 ## Device and assembly roles
 
 A product can attach a source-owned `circuit_protection` specification to its existing external overcurrent instance and conductive relationship. A holder has its own record and no interrupting capacity. A fuse frame can have a documented form, and the holder publishes a qualified pairing for the exact fuse identity, including its assembly SCCR. Physical form agreement alone leaves the pairing unresolved. Mounting, occupied pole count, rated ambient, current, voltage and short-circuit test conditions apply independently.

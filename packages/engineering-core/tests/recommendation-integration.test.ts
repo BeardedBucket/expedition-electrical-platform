@@ -465,7 +465,7 @@ describe('late exact timing preserves requirement and Phase 4 authority', () => 
     );
     expect(demand.required_power_w).toBe(100);
     expect(demand.provenance).toMatchObject({ requirement_id: 'load' });
-    expect(bound.input.assumptions).toEqual([]);
+    expect(bound.input.assumptions).toEqual(source.selection.input.generation.input.assumptions);
     expect(source.selection.input.generation.input.requirements.loads[0]!.schedule).toBeUndefined();
   });
   it('upstream schedule interpretation remains unresolved despite complete exact accounting', () => {
