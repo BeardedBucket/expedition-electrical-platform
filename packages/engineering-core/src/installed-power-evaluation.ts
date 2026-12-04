@@ -1270,8 +1270,15 @@ export const evaluateInstalledPowerTopology = (
             (b) => context.bindings.get(s.from)?.instance_id === b.instance_id,
           ),
       );
+      // The instantaneous contract requires an exact list of coincident project
+      // loads. Its explicitly empty list supports a charge-only balance when
+      // a route actually declares delivery to this bank's bus. For any listed
+      // loads, an absent routed total remains unknown.
+      const chargeOnly =
+        request.requirements.operating_point.coincident_load_ids.length === 0 &&
+        incoming.length > 0;
       const complete =
-        outgoing.length > 0 &&
+        (outgoing.length > 0 || chargeOnly) &&
         outgoing.every((p) => p !== undefined) &&
         incoming.every((s) => s.required_power_w !== undefined);
       const required = complete

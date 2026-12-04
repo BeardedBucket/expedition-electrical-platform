@@ -46,6 +46,31 @@ certification. `result.status` is qualified by the machine-readable
 `assertion_scope: nominal-connectivity-and-device-demand` and
 `installation_safety: not_evaluated`.
 
+## E1 fitted reference subproofs
+
+Revision `installed-system-proof/1.5.1` includes two bounded changes. An
+instantaneous point with explicitly empty coincident demand and declared power
+into the bank's bus can establish a charge-only balance. A missing routed total
+with listed loads remains unknown. The equation compares the net power with the
+declared battery branch current at its terminal voltage. Charger capacity,
+battery acceptance, load-step response and BMS state remain separate checks.
+
+The opt-in PV circuit proof uses the lowest fitted conductor ampacity and
+voltage rating only when every conductor supplies a usable rating. Missing
+ratings leave the device coordination check unresolved and preserve the
+individual conductor decisions. Historical PV inventory bindings keep their
+original mandatory connection hold. Passport schema 2.0.0 is unchanged and
+the existing codec rejects evaluator revision mismatches.
+
+The E1 directional fixture exercises 24 V to 12 V with synthetic ratings,
+explicit separate integral source protection, fitted returns and exact
+recommendation replay. An external protective device inserted into a route
+requires an explicit topology change. Phase 5 fitted wiring currently adds
+evidence to existing wires and cannot replace a selected route segment.
+Recommendation also has a closed handoff schema that excludes explicit
+functional and PV circuit options accepted by Phase 5. Any expansion needs a
+coordinated contract review with exact route ownership, evidence and replay.
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted
