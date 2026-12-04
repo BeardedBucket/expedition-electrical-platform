@@ -68,6 +68,54 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "connection_verifications": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["binding_id", "verification"],
+                      "properties": {
+                        "binding_id": {
+                          "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/id"
+                        },
+                        "verification": {
+                          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/connection_verification"
+                        }
+                      }
+                    }
+                  },
+                  "pv_voltage_bases": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["edge_id", "basis"],
+                      "properties": {
+                        "edge_id": {
+                          "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/id"
+                        },
+                        "basis": {
+                          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/edge/oneOf/1/properties/pv_voltage_basis"
+                        }
+                      }
+                    }
+                  },
+                  "battery_bases": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["bank_id", "basis"],
+                      "properties": {
+                        "bank_id": {
+                          "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/id"
+                        },
+                        "basis": {
+                          "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/bank/properties/fitted_basis"
+                        }
+                      }
+                    }
+                  },
                   "route_refinement": {
                     "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/fittedRouteRefinement"
                   },

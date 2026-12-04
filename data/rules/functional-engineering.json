@@ -1,6 +1,6 @@
 {
   "id": "electrical.functional-engineering",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "status": "draft",
   "kind": "constraint",
   "description": "Project-authored conditional functional diagnostics over exact source-owned UNREVIEWED component proposals and explicit installed scenario inputs. Domain/direction, qualified operating limits, physical PV inventory, regulated conversion budgets, bank arithmetic, measurement transfer and switching/protection distinctions do not grant source approval, canonical authority or installation certification. Version 2 separates diagnostic truth from source authority; peak permission requires typed source-duty scope and PV totals require every group. Source-derived interface/contact premises require admission; typed peak ratings must cover the actual operating mode. Qualified operating-point consumers reuse source conditions, state-specific startup thresholds and explicit scoped simulation authority without changing source facts.",

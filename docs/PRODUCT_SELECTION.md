@@ -218,6 +218,23 @@ and exact terminal fit remain unresolved under the existing installed checks.
 `fitted_wiring.installed_circuits` is the existing Phase 3 circuit contract.
 Existing catalog records cannot be replaced by fitted records.
 
+For an admitted two-sided relationship, the selected pair can be named by its
+logical ports or by its authoritative physical connection groups. A single
+fuse or breaker pole may publish parallel AC and DC identities. A refinement
+selects exactly two same-domain physical sides and may not mix aliases. This
+establishes topology ownership. The installed evaluator still owns domain
+qualification, contact carry and fault interruption.
+
+Late `fitted_wiring` evidence can attach terminal assignments to an exact
+binding (`connection_verifications`), controller operating evidence to its
+exact selected power path and bindings (`pv_voltage_bases`), and battery
+duty to a selected bank (`battery_bases`). Battery units must be unique and
+match the selected component and required count. The adapter requires a
+project assumption and rejects duplicate owners, replacements and foreign
+references. These inputs preserve product authority and inherited conditions.
+They enter the same installed contracts and evaluator through direct Phase 5
+and recommendation.
+
 The post-selector audit found Phase 3 required a product port even for project-owned
 demand. The additive `project_demands` contract now owns endpoint/domain, exact W,
 schedule and direct requirement ID/JSON pointer provenance. Endpoints

@@ -21,6 +21,10 @@ import type {
 import { parseProductSelection } from './product-selection.js';
 import { serializePassportValue } from './portable-json.js';
 import { assertPassportSchema } from './passport-integrity.js';
+import {
+  attachFittedSelectionEvidence,
+  type FittedSelectionEvidence,
+} from './fitted-selection-evidence.js';
 import type { ArchitectureDemandEndpoint } from './architecture-generation-contracts.js';
 import type { FunctionalEngineeringContext } from './engineering-functions.js';
 import type { InstalledPowerTopology } from './installed-power-topology.js';
@@ -29,10 +33,13 @@ import { realizeFittedRoutes, type FittedRouteRefinement } from './fitted-route-
 /** Installation-owned evidence about the selected graph. An optional directed
  * refinement realizes an exact abstract wire, preserving route endpoints and
  * selected product witnesses. Fitted records use the usual evidence authority. */
-export interface FittedWiringHandoff extends Pick<
-  InstalledPowerTopology,
-  'source_protection' | 'fitted_conductors' | 'return_links' | 'installed_circuits'
-> {
+export interface FittedWiringHandoff
+  extends
+    Pick<
+      InstalledPowerTopology,
+      'source_protection' | 'fitted_conductors' | 'return_links' | 'installed_circuits'
+    >,
+    FittedSelectionEvidence {
   readonly route_refinement?: FittedRouteRefinement;
   readonly component_records?: readonly ComponentLibraryRecord[];
   readonly component_instances?: WholeSystemEvaluationInput['architecture']['installation']['component_instances'];
@@ -480,6 +487,11 @@ export const bindProductSelection = (
         },
       },
     };
+    const exactEvidence =
+      options.fitted_wiring.connection_verifications !== undefined ||
+      options.fitted_wiring.pv_voltage_bases !== undefined ||
+      options.fitted_wiring.battery_bases !== undefined;
+    if (exactEvidence) input = attachFittedSelectionEvidence(input, catalog, options.fitted_wiring);
     if (route_refinement !== undefined) {
       input = realizeFittedRoutes(
         input,
@@ -489,10 +501,10 @@ export const bindProductSelection = (
         new Set(component_instances?.map((instance) => instance.id)),
         new Set(bindings?.map((binding) => binding.id)),
       );
-      // Validate the portable graph at this Node handoff. The same pure
-      // topology helpers are also consumed by browser-safe circuit sizing.
-      assertPassportSchema(input, 'input');
     }
+    // Validate the portable graph at this Node handoff. The pure topology
+    // helpers are also consumed by browser-safe circuit sizing.
+    if (exactEvidence || route_refinement !== undefined) assertPassportSchema(input, 'input');
   }
   const pvBinding = options.installed_pv
     ? bindInstalledPv(input, catalog, options.installed_pv, options.evaluation_context)

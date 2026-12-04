@@ -30,7 +30,7 @@ import {
   validateEvidenceCollection,
 } from './advisory.js';
 
-export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.1.0' as const;
+export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.2.0' as const;
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -96,6 +96,9 @@ export const evaluateRecommendation = (
           s.handoff.pv_modules,
           s.handoff.fitted_wiring?.route_refinement,
           s.handoff.fitted_wiring?.installed_circuits,
+          s.handoff.fitted_wiring?.connection_verifications,
+          s.handoff.fitted_wiring?.pv_voltage_bases,
+          s.handoff.fitted_wiring?.battery_bases,
         ]
           .filter((entry) => entry !== undefined)
           .reduce<number>(

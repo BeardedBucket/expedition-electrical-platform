@@ -294,12 +294,37 @@ export function realizeFittedRoutes(
         a.port_id === b.port_id
       )
         fail(id, 'in-line device must own two distinct new fitted bindings');
-      // These are structure checks only, using an exact catalog relationship.
-      // Unverified or incomplete electrical qualifications remain visible to
-      // the installed evaluator. Unmodeled additional paths cannot be hidden.
+      // Structural ownership is evaluated within the declared logical domain.
+      // A fuse may expose alternate AC/DC interpretations of the same pole.
+      // A switch may name physical contact points rather than logical ports.
+      // Neither shape grants a rating or introduces another conducting path.
       const [relationship, ...others] = record!.conductive_relationships ?? [];
+      const portA = record!.ports!.find((port) => port.id === a!.port_id)!;
+      const portB = record!.ports!.find((port) => port.id === b!.port_id)!;
+      const portDomain = portA.domain;
+      const localPorts = record!.ports!.filter((port) => port.domain === portDomain);
+      const participants =
+        relationship?.participants.filter(
+          (participant) =>
+            participant.kind !== 'port' ||
+            record!.ports!.some((port) => port.id === participant.id && port.domain === portDomain),
+        ) ?? [];
+      const owns = (portId: string, participant: (typeof participants)[number]) =>
+        participant.kind === 'port'
+          ? participant.id === portId
+          : record!.connection_points?.some(
+              (point) =>
+                point.id === participant.id &&
+                (point.port_id === portId ||
+                  record!.physical_connection_model?.groups.some(
+                    (group) => group.port_id === portId && group.terminal_ids.includes(point.id),
+                  )),
+            ) === true;
       if (
-        record!.ports!.length !== 2 ||
+        portB.domain !== portDomain ||
+        localPorts.length !== 2 ||
+        (record!.ports!.length !== 2 &&
+          !['fuse', 'breaker'].includes(record!.product_role ?? '')) ||
         record!.power_paths?.length ||
         record!.product_role === 'battery' ||
         record!.capabilities?.some((cap) => ['energy_storage', 'generation'].includes(cap.type)) ||
@@ -307,11 +332,12 @@ export function realizeFittedRoutes(
         !relationship ||
         others.length ||
         relationship.id !== part.relationship_id ||
-        relationship.participants.length !== 2 ||
-        ![a!.port_id, b!.port_id].every((port) =>
-          relationship.participants.some(
-            (participant) => participant.kind === 'port' && participant.id === port,
-          ),
+        participants.length !== 2 ||
+        participants.some(
+          (participant) => owns(portA.id, participant) === owns(portB.id, participant),
+        ) ||
+        ![portA.id, portB.id].every((port) =>
+          participants.some((participant) => owns(port, participant)),
         )
       )
         fail(
