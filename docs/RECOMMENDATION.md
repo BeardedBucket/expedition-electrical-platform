@@ -10,7 +10,8 @@ Phase 6 compares explicit exact engineering options. Phase 4 owns requirements,
 roles and topology; Phase 5 owns retained witnesses and mandatory gate truth;
 Phase 3 owns exact system evaluation. Preference owns none of those decisions.
 Input/output/profile/policy contracts and policy revision are `1.0.0`; engine
-revision is `recommendation/1.0.0`. The project policy is draft. Evaluation does
+revision is `recommendation/1.1.0`. Earlier result revisions reject explicitly.
+The project policy is draft. Evaluation does
 not approve it, product facts, installed systems or advisory evidence.
 
 ## Exact option construction
@@ -57,6 +58,28 @@ when one exists, construction reasons and selected Phase 5 non-YES reasons.
 Symbolic candidates have no evaluated binding or invented count. These entries
 never enter an exact-system front and are retained even when another role or an
 option-space bound prevents complete construction.
+
+## Exact fitted inputs
+
+The closed recommendation handoff admits the existing Phase 5
+`functional_engineering`, `installed_operating`, `installed_pv`, and
+`pv_modules` inputs. It also passes the exact fitted refinement and circuit
+witnesses described in [Product selection](PRODUCT_SELECTION.md). The same
+Phase 5 adapter produces the installed request for both direct evaluation
+and recommendation. The normalized source retains its original snapshots and
+phase-specific input order. Recommendation checks that scoped function and
+operating uses name installed owners and that explicit paths and PV controller
+IDs match the exact selected options. Host evaluation authority and source
+drafts are outside the portable input.
+
+The observation budget counts nested values of the added handoff objects
+and adds a unit for each 1024 UTF-16 code units of text. This is a conservative
+operational block size to keep long notes and nested evidence from taking the
+same budget as an empty row. The whole budget limits work before option
+materialization. Measure supported workloads before raising it. Fitted and
+PV records participate in applicable advisory checks. Price, weight and role
+counts remain scoped to the selected roles and the result warns when fitted
+equipment lies outside that tradeoff scope.
 
 ## Late exact demand accounting
 

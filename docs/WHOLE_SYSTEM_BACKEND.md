@@ -62,14 +62,26 @@ individual conductor decisions. Historical PV inventory bindings keep their
 original mandatory connection hold. Passport schema 2.0.0 is unchanged and
 the existing codec rejects evaluator revision mismatches.
 
-The E1 directional fixture exercises 24 V to 12 V with synthetic ratings,
-explicit separate integral source protection, fitted returns and exact
-recommendation replay. An external protective device inserted into a route
-requires an explicit topology change. Phase 5 fitted wiring currently adds
-evidence to existing wires and cannot replace a selected route segment.
-Recommendation also has a closed handoff schema that excludes explicit
-functional and PV circuit options accepted by Phase 5. Any expansion needs a
-coordinated contract review with exact route ownership, evidence and replay.
+Revision `installed-system-proof/1.6.0` also evaluates the E1 installed
+realization of an abstract wire. The passport retains the abstract wire and
+replacement IDs in `fitted_route_realization`; only the concrete edges are
+electrically evaluated. The record is input provenance. Phase 3 verifies its
+graph and route references, and full selection and recommendation replay
+reconstruct the exact abstract owner. Installations without a refinement
+keep their original topology and evidence interpretation.
+
+The synthetic 24 V to 12 V fixtures cover integral protection and two
+separate externally protected zones. A fitted physical load terminal can
+supply its equipment envelope, termination and return identity without
+changing the requirement-owned endpoint. A unique exact directed storage
+approach can supply the upstream terminal for a route starting at its bus.
+Additional feeds are assessed independently by source protection. A breaker
+does not protect its line-side conductors, and a verified open isolation
+configuration is required to cut a declared alternate feed.
+
+The passport schema remains 2.0.0 and replay rejects incompatible evaluator
+revisions. These checks establish bounded fitted predicates with explicit
+test inputs. Installation safety remains `not_evaluated`.
 
 ## Ownership and existing-core composition
 

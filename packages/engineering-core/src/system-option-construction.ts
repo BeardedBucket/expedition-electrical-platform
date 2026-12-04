@@ -153,6 +153,37 @@ export const materializeSystemOption = (
   choice: SystemOptionChoice,
 ) => {
   const bound = bindProductSelection(source.selection, choice.bindings, source.handoff);
+  const { handoff } = source;
+  const { installation, power_topology: topology } = bound.input.architecture;
+  const instances = new Set(installation.component_instances?.map((instance) => instance.id));
+  const requireOwner = (id: string) => {
+    if (!instances.has(id))
+      throw new TypeError('Exact recommendation handoff has a foreign instance: ' + id);
+  };
+  for (const use of handoff.functional_engineering?.uses ?? []) {
+    requireOwner(use.instance_id);
+    if (
+      use.power_path_id !== undefined &&
+      !topology.edges.some(
+        (edge) =>
+          edge.kind === 'power_path' &&
+          edge.instance_id === use.instance_id &&
+          edge.power_path_id === use.power_path_id,
+      )
+    )
+      throw new TypeError(
+        'Exact recommendation handoff names a foreign selected power path: ' + use.power_path_id,
+      );
+  }
+  for (const use of handoff.installed_operating?.uses ?? []) requireOwner(use.instance_id);
+  if (handoff.installed_pv) {
+    requireOwner(handoff.installed_pv.controller_instance_id);
+    const controller = installation.component_instances?.find(
+      (instance) => instance.id === handoff.installed_pv?.controller_instance_id,
+    );
+    if (controller?.component_id !== handoff.installed_pv.pv.controller_id)
+      throw new TypeError('PV handoff controller conflicts with the exact selected record.');
+  }
   const passport = evaluateInstalledSystem(bound.input, bound.catalog);
   const identity = { choice, passport_digest: passport.passport_digest };
   return {

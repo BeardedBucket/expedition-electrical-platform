@@ -10,6 +10,7 @@ import { bindProductSelection, evaluateProductSelection } from '../src/product-s
 import {
   evaluateRecommendation,
   parseRecommendation,
+  recommendationPolicy,
   serializeRecommendation,
   type SelectionOptionSource,
 } from '../src/recommendation.js';
@@ -23,8 +24,12 @@ import { completeSyntheticEnergyFixture } from './fixtures/operational-products.
 import { recommendationRequest } from './fixtures/recommendation.js';
 import { batteryProduct, converterProduct } from './fixtures/selection.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
+import type { ComponentLibraryRecord } from '../src/component-library.js';
+import type { InstalledCircuitWitness, TerminalRating } from '../src/installed-circuit.js';
+import type { InstalledPowerBinding, InstalledPowerEdge } from '../src/installed-power-topology.js';
+import type { InstalledReturnLink } from '../src/installed-return-path.js';
 
-function directionalSource(): SelectionOptionSource {
+function directionalSource(external = false): SelectionOptionSource {
   const battery = batteryProduct();
   const converter = converterProduct();
   const generation = generateArchitectures({
@@ -57,7 +62,26 @@ function directionalSource(): SelectionOptionSource {
       },
       ['out'],
     ),
-  ].map(verifySyntheticRecord);
+  ].map((record) =>
+    verifySyntheticRecord(
+      external
+        ? fittedEquipment(
+            {
+              ...record,
+              ports: record.ports?.map((port) => ({
+                ...port,
+                circuit_operating_envelopes: [
+                  port.direction === 'input'
+                    ? envelope('demand', 'load', 24, 75)
+                    : envelope('available', 'source', port.voltage_v as number),
+                ],
+              })),
+            },
+            true,
+          )
+        : record,
+    ),
+  );
   const selection = evaluateProductSelection({
     schema_version: '1.0.0',
     generation,
@@ -77,12 +101,28 @@ function directionalSource(): SelectionOptionSource {
     ...candidate.topology.domains.map((domain) => ({ endpoint: domain.id, domain: domain.id })),
     { endpoint: load.id, domain: load.domain_id },
   ].map((end) => ({ ...end, logical: true, port: 'post', instance: 'terminal.' + end.endpoint }));
-  const records = candidate.topology.domains.map((domain) =>
-    verifySyntheticRecord({
+  const records = candidate.topology.domains.map((domain) => {
+    const record = {
       ...fixtureTerminalEquipment(domain.nominal_voltage_v!),
       id: 'fixture.e1.terminal.' + domain.id,
-    }),
-  );
+    };
+    return verifySyntheticRecord(
+      external
+        ? fittedEquipment(
+            {
+              ...record,
+              ports: record.ports?.map((port) => ({
+                ...port,
+                circuit_operating_envelopes: [
+                  envelope('demand', 'load', domain.nominal_voltage_v!, 60),
+                ],
+              })),
+            },
+            true,
+          )
+        : record,
+    );
+  });
   const wires = candidate.topology.edges.filter((edge) => edge.kind === 'wire');
   const all = [...bindings, ...endpoints];
   const source = (domain: string, port: string, voltage: number) => ({
@@ -117,7 +157,459 @@ function directionalSource(): SelectionOptionSource {
   };
 }
 
-function shoreSource(loadA: number, batteryA: number, dispatchedA: number): SelectionOptionSource {
+const faultAssumption = fittedProtectionAssumption.id;
+const range = (min: number, max: number) => ({ min, max });
+const fixtureSource = {
+  id: 'fixture.e1.fitted',
+  title: 'Project-authored synthetic device and terminal envelopes',
+  fact_ids: ['fixture.e1.terminals'],
+};
+const fixtureAmbient = range(10, 30);
+
+function fittedEquipment(
+  record: ComponentLibraryRecord,
+  withReturns: boolean,
+): ComponentLibraryRecord {
+  const terminalDomain = record.ports?.[0]?.domain === 'ac' ? 'ac' : 'dc';
+  const terminal: TerminalRating = {
+    source_ref_ids: [fixtureSource.id],
+    ambient_c: fixtureAmbient,
+    materials: ['copper'],
+    area_mm2: range(2, 6),
+    insulation_types: ['fixture insulation'],
+    torque_nm: range(1, 2),
+    rating_temperature_c: 60,
+    maximum_temperature_c: 75,
+    mating_family: 'fixture lug',
+    working_voltage_v: 60,
+    domain: terminalDomain,
+    continuous_a: 14,
+    withstand_a2s: 60,
+  };
+  const base = record.ports!;
+  const ports = withReturns
+    ? [
+        ...base,
+        ...base.map((port) => ({
+          id: port.id + '.return',
+          domain: 'dc' as const,
+          direction: 'input' as const,
+          voltage_v: port.voltage_v,
+        })),
+      ]
+    : base;
+  return {
+    ...record,
+    source_refs: [...(record.source_refs ?? []), fixtureSource],
+    ports,
+    connection_points: ports.map((port) => ({
+      id: port.id + '.terminal',
+      port_id: port.id,
+      termination_rating: terminal,
+    })),
+    physical_connection_model: {
+      version: 'physical-connection-model.v1',
+      terminals: ports.map((port) => ({
+        point_id: port.id + '.terminal',
+        conductor:
+          terminalDomain === 'ac'
+            ? 'ac_line'
+            : port.id.endsWith('.return')
+              ? 'negative'
+              : 'positive',
+        label: port.id,
+        source_fact_ids: ['fixture.e1.terminals'],
+      })),
+      groups: ports.map((port) => ({
+        id: port.id,
+        domain: terminalDomain,
+        port_id: port.id,
+        terminal_ids: [port.id + '.terminal'],
+        source_fact_ids: ['fixture.e1.terminals'],
+      })),
+    },
+  };
+}
+const envelope = (id: string, use: 'source' | 'load', voltage: number, watts?: number) => ({
+  id,
+  use,
+  source_ref_ids: [fixtureSource.id],
+  voltage_v: range(voltage - 1, voltage + 1),
+  ...(watts === undefined ? { continuous_a: 10 } : { continuous_w: watts }),
+});
+function breaker(
+  voltage: number,
+  variant: 'primary' | 'supplemental' | 'ac' | 'passive' | 'unverified',
+) {
+  const domain = variant === 'ac' ? 'ac' : 'dc';
+  const fault = {
+    prospective_a: range(30, 50),
+    voltage_v: range(voltage - 1, voltage + 1),
+    ...(domain === 'dc'
+      ? { dc_time_constant_ms: range(0, 2) }
+      : { ac_power_factor: range(0.8, 1) }),
+  };
+  return verifySyntheticRecord(
+    fittedEquipment(
+      {
+        id: 'fixture.e1.breaker.' + voltage,
+        manufacturer: 'Project-authored fixture',
+        model: 'Synthetic breaker ' + voltage,
+        verification_status: variant === 'unverified' ? 'unverified' : 'verified',
+        product_role: variant === 'passive' ? 'fuse_holder' : 'breaker',
+        ports: ['line', 'load'].map((id) => ({
+          id,
+          domain,
+          direction: 'bidirectional',
+          voltage_v: voltage,
+        })),
+        conductive_relationships: [
+          {
+            id: 'series',
+            participants: [
+              { kind: 'port', id: 'line' },
+              { kind: 'port', id: 'load' },
+            ],
+          },
+        ],
+        ...(variant === 'passive'
+          ? {}
+          : {
+              protection: {
+                instances: [
+                  {
+                    id: 'primary',
+                    function: 'overcurrent',
+                    application: 'external_circuit',
+                    target: { kind: 'conductive_relationship', id: 'series' },
+                  },
+                ],
+              },
+              circuit_protection: {
+                kind: 'breaker',
+                protection_id: 'primary',
+                applications: [
+                  {
+                    domain,
+                    source_ref_ids: [fixtureSource.id],
+                    ambient_c: fixtureAmbient,
+                    working_voltage_v: voltage + 1,
+                    continuous_a: 10,
+                    standard: 'Synthetic operating envelope',
+                    use: variant === 'supplemental' ? 'supplemental' : 'primary',
+                    interruption: fault,
+                    total_clearing: { ...fault, maximum_s: 0.01, maximum_a2s: 20 },
+                    overload_clearing: {
+                      ...fault,
+                      prospective_a: range(11, 30),
+                      maximum_s: 0.1,
+                      maximum_a2s: 45,
+                    },
+                    ride_through: { tested_current_a: range(5, 10), minimum_s: 0.04 },
+                    breaker: {
+                      poles_in_series: 1,
+                      direction: 'line_to_load',
+                      ...(domain === 'dc' ? { polarity: 'positive' as const } : {}),
+                      line_port_id: 'line',
+                    },
+                  },
+                ],
+              },
+            }),
+      },
+      false,
+    ),
+  );
+}
+
+function externalSource(
+  variant:
+    | 'primary'
+    | 'supplemental'
+    | 'ac'
+    | 'passive'
+    | 'unverified'
+    | 'missing-output'
+    | 'reverse'
+    | 'missing-fault' = 'primary',
+): SelectionOptionSource {
+  const source = directionalSource(true);
+  const { selection } = source;
+  const candidate = selection.input.generation.candidates[0]!;
+  const topology = candidate.topology;
+  const demand = candidate.demand_endpoints[0]!;
+  const converter = topology.bindings.find((b) => b.domain_id === demand.domain_id)!;
+  const input = topology.bindings.find(
+    (b) => b.role_id === converter.role_id && b.domain_id === 'house',
+  )!;
+  const battery = topology.bindings.find((b) => b.role_id === 'storage')!;
+  const end = (binding: typeof battery, port: string) => ({
+    endpoint: binding.id,
+    instance: binding.role_id,
+    port,
+    domain: binding.domain_id,
+  });
+  const logical = [
+    ...topology.domains.map((d) => ({ endpoint: d.id, domain: d.id })),
+    {
+      endpoint: demand.id,
+      domain: demand.domain_id,
+    },
+  ].map((entry) => ({
+    ...entry,
+    logical: true,
+    port: 'post',
+    instance: 'terminal.' + entry.endpoint,
+  }));
+  const circuitRoute = topology.routes.find((route) => route.to === demand.id)!;
+  const originalWires = topology.edges.filter((edge) => edge.kind === 'wire');
+  const zones = [
+    {
+      id: 'input',
+      voltage: 24,
+      domain_id: 'house',
+      source: end(battery, 'battery'),
+      sink: end(input, 'in'),
+      continuous: 3.2,
+    },
+    {
+      id: 'output',
+      voltage: 12,
+      domain_id: demand.domain_id,
+      source: end(converter, 'out'),
+      sink: logical.find((x) => x.endpoint === demand.id)!,
+      continuous: 5.1,
+    },
+  ];
+  const devices = zones
+    .filter((zone) => zone.id !== 'output' || variant !== 'missing-output')
+    .map((zone) => {
+      const orig = originalWires.find((w) => w.to === zone.sink.endpoint)!;
+      const record = breaker(
+        zone.voltage,
+        zone.id === 'input' || ['missing-output', 'reverse', 'missing-fault'].includes(variant)
+          ? 'primary'
+          : (variant as 'primary' | 'supplemental' | 'ac' | 'passive' | 'unverified'),
+      );
+      const instance = 'fitted.breaker.' + zone.id;
+      const reverse = variant === 'reverse' && zone.id === 'output';
+      const bindings = [reverse ? 'load' : 'line', reverse ? 'line' : 'load'].map((port) => ({
+        id: instance + '.' + port,
+        instance_id: instance,
+        port_id: port,
+        domain_id: zone.domain_id,
+      }));
+      const [line, load] = bindings;
+      const edges: Exclude<InstalledPowerEdge, { kind: 'power_path' }>[] = [
+        { id: instance + '.before', kind: 'wire', from: orig.from, to: line!.id },
+        {
+          id: instance + '.device',
+          kind: 'conductive',
+          from: line!.id,
+          to: load!.id,
+          instance_id: instance,
+          relationship_id: 'series',
+        },
+        { id: instance + '.after', kind: 'wire', from: load!.id, to: orig.to },
+      ];
+      return {
+        ...zone,
+        instance,
+        record,
+        bindings,
+        wire_edge_id: orig.id,
+        from: orig.from,
+        to: orig.to,
+        edges,
+      };
+    });
+  const baseEndpoints = [
+    end(battery, 'battery'),
+    end(input, 'in'),
+    end(converter, 'out'),
+    ...logical,
+  ];
+  const newPorts = devices.flatMap((device) =>
+    device.bindings.map((b) => ({
+      endpoint: b.id,
+      port: b.port_id,
+      instance: b.instance_id,
+      domain: b.domain_id,
+    })),
+  );
+  const wires = [
+    ...originalWires.filter((wire) => !devices.some((d) => d.wire_edge_id === wire.id)),
+    ...devices.flatMap((device) => device.edges.filter((edge) => edge.kind === 'wire')),
+  ];
+  const downstreamWireIds = new Set(devices.map((device) => device.edges[2]!.id));
+  const endpointDomain = (endpoint: string) =>
+    [...baseEndpoints, ...newPorts].find((e) => e.endpoint === endpoint)?.domain;
+  const fitted = fittedDcProtection(
+    wires,
+    [...baseEndpoints, ...newPorts],
+    zones
+      .map((zone) => ({
+        endpoint: zone.source.endpoint,
+        voltage: zone.voltage,
+        wires: wires
+          .filter(
+            (w) =>
+              endpointDomain(w.from) === zone.domain_id &&
+              !downstreamWireIds.has(w.id) &&
+              (variant !== 'missing-output' || zone.id === 'input'),
+          )
+          .map((w) => w.id),
+      }))
+      .filter((use) => use.wires.length),
+  );
+  const returnBindings: InstalledPowerBinding[] = [];
+  const downstreamReturns: InstalledReturnLink[] = [];
+  const circuits: InstalledCircuitWitness[] = devices.map((device) => {
+    const wireId = device.edges[2]!.id;
+    const run = fitted.fitted_conductors.find((item) => item.wire_edge_id === wireId)!;
+    const terminal = (
+      endpoint_id: string,
+      point_id: string,
+      conductor: 'positive' | 'negative',
+    ) => ({
+      endpoint_id,
+      point_id,
+      conductor,
+      torque_nm: 1.5,
+      mating_family: 'fixture lug',
+      mating_verified: true,
+    });
+    // The outgoing and return conductors in this hypothetical run have separate
+    // terminal points. Both use the same explicit material and ambient premise.
+    const returnEnds = [device.source, device.sink].map((end) => {
+      const port = end.port + '.return';
+      const id = 'return.' + end.endpoint;
+      returnBindings.push({ id, instance_id: end.instance, port_id: port, domain_id: end.domain });
+      return terminal(id, port + '.terminal', 'negative');
+    });
+    const link = 'pair.' + wireId;
+    downstreamReturns.push({
+      id: link,
+      from: returnEnds[0]!.endpoint_id,
+      to: returnEnds[1]!.endpoint_id,
+      potential: 'dc_negative',
+      kind: 'conductor',
+      assumption_id: faultAssumption,
+      continuity: 'confirmed',
+      conductor_run_id: wireId,
+    });
+    const leg = {
+      ...run.outgoing,
+      conductor_temperature_c: 30,
+      resistance: {
+        assumption_id: faultAssumption,
+        reference_temperature_c: 20,
+        resistivity_ohm_mm2_per_m: 0.018,
+        temperature_coefficient_per_c: 0.004,
+      },
+      thermal: { ...run.outgoing.thermal!, withstand_a2s: 60 },
+    };
+    return {
+      supply_id: circuitRoute.id,
+      protective_edge_id: device.edges[1]!.id,
+      assumption_id: faultAssumption,
+      working_voltage_v: range(device.voltage, device.voltage),
+      continuous_load_a: device.continuous,
+      maximum_drop_v: 0.2,
+      ambient_c: 20,
+      ...(variant === 'missing-fault' && device.id === 'output'
+        ? {}
+        : {
+            fault: {
+              prospective_a: range(35, 45),
+              dc_time_constant_ms: 1,
+              maximum_clearing_s: 0.02,
+              basis_id: faultAssumption,
+              feed_endpoints: [device.source.endpoint],
+            },
+          }),
+      overload: { current_a: range(12, 20), maximum_clearing_s: 0.2 },
+      inrush: { peak_a: 8, duration_s: 0.02 },
+      breaker: { poles_in_series: 1, polarity: 'positive' },
+      sizing: {
+        coverage_assumption_id: faultAssumption,
+        backfeed: 'excluded',
+        cases: [
+          {
+            id: 'steady',
+            direction: 'forward',
+            sources: [{ binding_id: device.source.endpoint, envelope_id: 'available' }],
+            loads: [
+              {
+                binding_id: ('logical' in device.sink ? 'fitted.' : '') + device.sink.endpoint,
+                envelope_id: 'demand',
+              },
+            ],
+          },
+        ],
+      },
+      runs: [
+        {
+          ...run,
+          outgoing: leg,
+          return_leg: leg,
+          return_basis_id: faultAssumption,
+          return_endpoints: returnEnds.map((t) => t.endpoint_id),
+          return_link_ids: [link],
+          return_terminations: returnEnds,
+          terminations: run.terminations?.map((t) =>
+            terminal(t.endpoint_id, t.point_id!, 'positive'),
+          ),
+        },
+      ],
+    };
+  });
+  return {
+    selection,
+    handoff: {
+      ...source.handoff,
+      fitted_wiring: {
+        ...source.handoff.fitted_wiring,
+        ...fitted,
+        bindings: [...fitted.bindings, ...devices.flatMap((d) => d.bindings), ...returnBindings],
+        component_records: [
+          ...source.handoff.fitted_wiring!.component_records!,
+          ...devices.map((d) => d.record),
+        ],
+        component_instances: [
+          ...source.handoff.fitted_wiring!.component_instances!,
+          ...devices.map((d) => ({
+            id: d.instance,
+            component_id: d.record.id,
+            status: 'installed' as const,
+          })),
+        ],
+        fitted_conductors: fitted.fitted_conductors.filter(
+          (run) => !downstreamWireIds.has(run.wire_edge_id),
+        ),
+        return_links: [
+          ...fitted.return_links.filter((link) => !downstreamWireIds.has(link.conductor_run_id!)),
+          ...downstreamReturns,
+        ],
+        installed_circuits: circuits,
+        route_refinement: {
+          version: 'fitted-route-refinement.v1',
+          selection_digest: selection.result_digest,
+          candidate_id: candidate.id,
+          segments: devices.map(({ wire_edge_id, from, to, domain_id, edges }) => ({
+            wire_edge_id,
+            from,
+            to,
+            domain_id,
+            edges,
+          })),
+        },
+      },
+    },
+  };
+}
+
+function shoreSource(loadA: number, batteryA: number, dispatchedA?: number): SelectionOptionSource {
   const fixture = completeSyntheticEnergyFixture(2, 60, 100, 12, {
     kind: 'shore',
     start_h: 0,
@@ -133,9 +625,12 @@ function shoreSource(loadA: number, batteryA: number, dispatchedA: number): Sele
     requirements: {
       ...pointRequirements,
       loads: loadA === 0 ? [] : [{ ...req.loads[0]!, required_power_w: 12 * loadA }],
-      charging_sources: [
-        { ...req.charging_sources[0]!, required_output_power_w: 12 * dispatchedA },
-      ],
+      charging_sources: req.charging_sources.map(
+        ({ required_output_power_w: _initial, ...source }) => ({
+          ...source,
+          ...(dispatchedA === undefined ? {} : { required_output_power_w: 12 * dispatchedA }),
+        }),
+      ),
       operating_point: {
         ...req.operating_point,
         coincident_load_ids: loadA === 0 ? [] : ['load'],
@@ -145,16 +640,21 @@ function shoreSource(loadA: number, batteryA: number, dispatchedA: number): Sele
   const upstream = fixture.selection.input.functional_engineering!;
   const functional = {
     ...upstream.context,
-    uses: upstream.context.uses.map((use) =>
-      use.id === 'battery-use'
-        ? { ...use, mode: 'charge', direction: 'reverse' as const, current_a: batteryA }
-        : {
-            ...use,
-            current_a: dispatchedA,
-            output_power_w: 12 * dispatchedA,
-            charger_input_a: (12 * dispatchedA) / (0.8 * 120),
-          },
-    ),
+    uses: upstream.context.uses.map((use) => {
+      if (use.id === 'battery-use')
+        return { ...use, mode: 'charge', direction: 'reverse' as const, current_a: batteryA };
+      const { current_a: _i, output_power_w: _p, charger_input_a: _ac, ...charger } = use;
+      return {
+        ...charger,
+        ...(dispatchedA === undefined
+          ? {}
+          : {
+              current_a: dispatchedA,
+              output_power_w: 12 * dispatchedA,
+              charger_input_a: (12 * dispatchedA) / (0.8 * 120),
+            }),
+      };
+    }),
   };
   const selection = evaluateProductSelection({
     ...fixture.selection.input,
@@ -162,7 +662,16 @@ function shoreSource(loadA: number, batteryA: number, dispatchedA: number): Sele
     candidate_id: generation.candidates[0]!.id,
     functional_engineering: { ...upstream, context: functional },
   });
-  return { selection, handoff: { functional_engineering: functional } };
+  return {
+    selection,
+    handoff: {
+      functional_engineering: functional,
+      installed_operating: {
+        version: 'installed-operating-scenario.v1',
+        uses: [{ instance_id: 'storage', battery: { operation: 'charge' } }],
+      },
+    },
+  };
 }
 
 describe('E1 fitted reference subproofs', () => {
@@ -205,6 +714,7 @@ describe('E1 fitted reference subproofs', () => {
     { load: 5, battery: 10, dispatched: 15, status: 'satisfied' },
     { load: 0, battery: 10, dispatched: 10, status: 'satisfied' },
     { load: 0, battery: 10, dispatched: 15, status: 'blocked' },
+    { load: 0, battery: 10, dispatched: undefined, status: 'unresolved' },
   ])('evaluates a $load A coincident load and $dispatched A shore delivery', (point) => {
     const source = shoreSource(point.load, point.battery, point.dispatched);
     const choices = source.selection.roles.map((role) => {
@@ -216,15 +726,438 @@ describe('E1 fitted reference subproofs', () => {
     });
     const { input, catalog } = bindProductSelection(source.selection, choices, source.handoff);
     const passport = evaluateInstalledSystem(input, catalog);
+    const recommendation = evaluateRecommendation({
+      ...recommendationRequest([source]),
+      construction: {
+        mode: 'explicit',
+        choices: [{ selection_digest: source.selection.result_digest, bindings: choices }],
+      },
+    });
+    expect(recommendation.options[0]?.passport).toEqual(passport);
+    expect(parseRecommendation(serializeRecommendation(recommendation))).toEqual(recommendation);
     expect(passport.decisions.find((d) => d.id === 'operating-bank-balance:storage')).toMatchObject(
       {
         status: point.status,
         inputs: {
-          net_required_w: 12 * (point.load - point.dispatched),
+          net_required_w:
+            point.dispatched === undefined ? null : 12 * (point.load - point.dispatched),
           declared_battery_w: -12 * point.battery,
         },
       },
     );
+  });
+
+  it('materializes a specific abstract conductor and removes the nominal shortcut', () => {
+    const { selection } = directionalSource();
+    const candidate = selection.input.generation.candidates.find(
+      (entry) => entry.id === selection.input.candidate_id,
+    )!;
+    const demand = candidate.demand_endpoints[0]!;
+    const wire = candidate.topology.edges.find(
+      (edge) => edge.kind === 'wire' && edge.to === demand.id,
+    )!;
+    const source: SelectionOptionSource = {
+      selection,
+      handoff: {
+        fitted_wiring: {
+          route_refinement: {
+            version: 'fitted-route-refinement.v1',
+            selection_digest: selection.result_digest,
+            candidate_id: candidate.id,
+            segments: [
+              {
+                wire_edge_id: wire.id,
+                from: wire.from,
+                to: wire.to,
+                domain_id: demand.domain_id,
+                edges: [{ id: 'fitted.load-wire', kind: 'wire', from: wire.from, to: wire.to }],
+              },
+            ],
+          },
+        },
+      },
+    };
+    const baseline = evaluateRecommendation(recommendationRequest([{ selection, handoff: {} }]));
+    const bound = bindProductSelection(
+      selection,
+      baseline.options[0]!.choice.bindings,
+      source.handoff,
+    );
+    expect(bound.input.architecture.power_topology.edges.map((edge) => edge.id)).toContain(
+      'fitted.load-wire',
+    );
+    expect(bound.input.architecture.power_topology.edges.map((edge) => edge.id)).not.toContain(
+      wire.id,
+    );
+    expect(
+      bound.input.requirements.supplies.some((route) =>
+        route.edge_ids.includes('fitted.load-wire'),
+      ),
+    ).toBe(true);
+  });
+
+  it('replays two independent external protection devices on the actual fitted route', () => {
+    const source = externalSource();
+    const rec = evaluateRecommendation(recommendationRequest([source]));
+    const option = rec.options[0]!;
+    const direct = bindProductSelection(source.selection, option.choice.bindings, source.handoff);
+    expect(option.passport).toEqual(evaluateInstalledSystem(direct.input, direct.catalog));
+    const graph = option.passport.input.architecture.power_topology;
+    expect(graph.fitted_route_realization?.segments).toHaveLength(2);
+    const coverage = option.passport.decisions.filter(
+      (decision) => decision.code === 'source_derived_protection',
+    );
+    for (const zone of ['input', 'output']) {
+      const protector = 'fitted.breaker.' + zone + '.device';
+      const wire = 'fitted.breaker.' + zone + '.after';
+      expect(
+        option.passport.decisions.find((d) => d.id === 'circuit:' + protector + ':clearing')
+          ?.status,
+      ).toBe('satisfied');
+      expect(
+        option.passport.decisions.find(
+          (d) => d.id === 'circuit:' + protector + ':' + wire + '-return-path',
+        )?.status,
+      ).toBe('satisfied');
+      const sizing = option.passport.decisions.find(
+        (d) => d.id === 'installed-sizing:' + protector,
+      );
+      expect(sizing, JSON.stringify(sizing?.output)).toMatchObject({ status: 'satisfied' });
+      expect(coverage.map((d) => d.inputs)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            coverage: expect.arrayContaining([
+              expect.objectContaining({
+                wire_edge_id: wire,
+                disposition: 'qualified_external',
+                qualified_protective_edges: [protector],
+              }),
+            ]),
+          }),
+        ]),
+      );
+    }
+    expect(parseRecommendation(serializeRecommendation(rec))).toEqual(rec);
+  });
+
+  it.each([
+    ['missing-output', undefined],
+    ['passive', 'clearing'],
+    ['supplemental', 'interruption'],
+    ['ac', 'domain'],
+    ['reverse', 'breaker'],
+    ['missing-fault', 'clearing'],
+    ['unverified', 'clearing'],
+  ] as const)('preserves a %s downstream protection result', (variant, check) => {
+    const source = externalSource(variant);
+    const { passport } = evaluateRecommendation(recommendationRequest([source])).options[0]!;
+    const coverage = passport.decisions.filter((d) => d.code === 'source_derived_protection');
+    expect(coverage.some((d) => d.status !== 'satisfied')).toBe(true);
+    if (check) {
+      const decision = passport.decisions.find(
+        (d) => d.id === 'circuit:fitted.breaker.output.device:' + check,
+      );
+      expect(decision?.status).toBe(
+        ['ac', 'supplemental', 'reverse'].includes(variant) ? 'blocked' : 'unresolved',
+      );
+    }
+  });
+
+  it('rewrites every route sharing an abstract wire and refuses a separately directed shortcut', () => {
+    const starting = directionalSource().selection.input;
+    const original = starting.generation.input;
+    const generation = generateArchitectures({
+      ...original,
+      requirements: {
+        ...original.requirements,
+        loads: [
+          ...original.requirements.loads,
+          { ...original.requirements.loads[0]!, id: 'other' },
+        ],
+      },
+    });
+    const candidate = generation.candidates[0]!;
+    const selection = evaluateProductSelection({
+      ...starting,
+      generation,
+      candidate_id: candidate.id,
+    });
+    const shared = candidate.topology.edges.find(
+      (edge) =>
+        edge.kind === 'wire' &&
+        candidate.topology.routes.filter((route) => route.edge_ids.includes(edge.id)).length === 2,
+    )!;
+    const refine = (wire: typeof shared): SelectionOptionSource => ({
+      selection,
+      handoff: {
+        fitted_wiring: {
+          route_refinement: {
+            version: 'fitted-route-refinement.v1',
+            selection_digest: selection.result_digest,
+            candidate_id: candidate.id,
+            segments: [
+              {
+                wire_edge_id: wire.id,
+                from: wire.from,
+                to: wire.to,
+                domain_id: 'house',
+                edges: [{ id: 'fitted.shared', kind: 'wire', from: wire.from, to: wire.to }],
+              },
+            ],
+          },
+        },
+      },
+    });
+    const result = evaluateRecommendation(recommendationRequest([refine(shared)]));
+    const routes = result.options[0]!.passport.input.requirements.supplies;
+    expect(routes.filter((route) => route.edge_ids.includes('fitted.shared'))).toHaveLength(2);
+    expect(routes.some((route) => route.edge_ids.includes(shared.id))).toBe(false);
+    const storageWire = candidate.topology.edges.find((edge) =>
+      candidate.topology.routes
+        .find((route) => route.id === 'storage.supply')
+        ?.edge_ids.includes(edge.id),
+    )!;
+    expect(() => evaluateRecommendation(recommendationRequest([refine(storageWire)]))).toThrow(
+      'reverse abstract wire',
+    );
+  });
+
+  it.each([
+    'stale',
+    'wrong-domain',
+    'existing-id',
+    'reverse-chain',
+    'repeated',
+    'removed-wire-reference',
+  ] as const)('rejects a %s refinement before evaluation', (variant) => {
+    const source = externalSource();
+    const fitted = source.handoff.fitted_wiring!;
+    const refinement = fitted.route_refinement!;
+    const first = refinement.segments[0]!;
+    const segments =
+      variant === 'repeated'
+        ? [...refinement.segments, first]
+        : [
+            {
+              ...first,
+              domain_id:
+                variant === 'wrong-domain' ? refinement.segments[1]!.domain_id : first.domain_id,
+              edges:
+                variant === 'reverse-chain'
+                  ? [...first.edges].reverse()
+                  : variant === 'existing-id'
+                    ? [{ ...first.edges[0]!, id: first.wire_edge_id }, ...first.edges.slice(1)]
+                    : first.edges,
+            },
+            ...refinement.segments.slice(1),
+          ];
+    const changed = {
+      ...source,
+      handoff: {
+        ...source.handoff,
+        fitted_wiring: {
+          ...fitted,
+          ...(variant === 'removed-wire-reference'
+            ? {
+                fitted_conductors: [
+                  { ...fitted.fitted_conductors![0]!, wire_edge_id: first.wire_edge_id },
+                ],
+              }
+            : {}),
+          route_refinement: {
+            ...refinement,
+            segments,
+            selection_digest:
+              variant === 'stale' ? 'sha256:' + '0'.repeat(64) : refinement.selection_digest,
+          },
+        },
+      },
+    };
+    expect(() => evaluateRecommendation(recommendationRequest([changed]))).toThrow(
+      /duplicate|stale|unique|preserve|concrete wire/,
+    );
+  });
+
+  it('keeps an unisolated peer feed adverse and only cuts it on an exact source-owned open switch', () => {
+    const source = externalSource();
+    const { passport } = evaluateRecommendation(recommendationRequest([source])).options[0]!;
+    const input = passport.input;
+    const graph = input.architecture.power_topology;
+    const components = passport.component_bindings.map((binding) => binding.record);
+    const storage = components.find((record) => record.id === 'fixture.battery')!;
+    const disconnect = verifySyntheticRecord(
+      fittedEquipment(
+        {
+          id: 'fixture.e1.peer-disconnect',
+          manufacturer: 'Project fixture',
+          model: 'Synthetic isolator',
+          product_role: 'disconnect',
+          verification_status: 'verified',
+          ports: ['line', 'load'].map((id) => ({
+            id,
+            domain: 'dc',
+            direction: 'bidirectional',
+            voltage_v: 24,
+          })),
+          conductive_relationships: [
+            {
+              id: 'contact',
+              participants: [
+                { kind: 'port', id: 'line' },
+                { kind: 'port', id: 'load' },
+              ],
+            },
+          ],
+          switching: {
+            controlled_relationship_ids: ['contact'],
+            configurations: [
+              { id: 'open', active_relationship_ids: [] },
+              { id: 'closed', active_relationship_ids: ['contact'] },
+            ],
+          },
+        },
+        false,
+      ),
+    );
+    const load = graph.edges.find((edge) => edge.id === 'fitted.breaker.input.after')!;
+    const wire = {
+      id: 'peer.before',
+      kind: 'wire' as const,
+      from: 'peer.out',
+      to: 'peer.switch.line',
+    };
+    const terminal = components.find((record) => record.id === 'fixture.e1.terminal.house')!;
+    const peerFitting = fittedDcProtection(
+      [wire],
+      [
+        { endpoint: wire.from, instance: 'peer', port: 'battery', domain: 'house' },
+        { endpoint: wire.to, instance: 'peer.switch', port: 'line', domain: 'house' },
+      ],
+      [{ endpoint: wire.from, wires: [wire.id], voltage: 24 }],
+    );
+    for (const config of ['open', 'closed', undefined] as const) {
+      const proof = evaluateInstalledSystem(
+        {
+          ...input,
+          architecture: {
+            installation: {
+              ...input.architecture.installation,
+              component_instances: [
+                ...input.architecture.installation.component_instances!,
+                { id: 'peer', status: 'installed', component_id: storage.id },
+                { id: 'peer.switch', status: 'installed', component_id: disconnect.id },
+                { id: 'peer.receiver', status: 'installed', component_id: terminal.id },
+              ],
+            },
+            power_topology: {
+              ...graph,
+              bindings: [
+                ...graph.bindings,
+                { id: 'peer.out', instance_id: 'peer', port_id: 'battery', domain_id: 'house' },
+                {
+                  id: 'peer.sink',
+                  instance_id: 'peer.receiver',
+                  port_id: 'post',
+                  domain_id: 'house',
+                },
+                ...['line', 'load'].map((port) => ({
+                  id: 'peer.switch.' + port,
+                  instance_id: 'peer.switch',
+                  port_id: port,
+                  domain_id: 'house',
+                })),
+              ],
+              edges: [
+                ...graph.edges,
+                wire,
+                {
+                  id: 'peer.switch.contact',
+                  kind: 'conductive',
+                  from: 'peer.switch.line',
+                  to: 'peer.switch.load',
+                  instance_id: 'peer.switch',
+                  relationship_id: 'contact',
+                  ...(config ? { switching_configuration_id: config } : {}),
+                },
+                { id: 'peer.after', kind: 'wire', from: 'peer.switch.load', to: load.to },
+                { id: 'peer.uncovered', kind: 'wire', from: 'peer.switch.load', to: 'peer.sink' },
+              ],
+              source_protection: {
+                ...graph.source_protection!,
+                integral_uses: [
+                  ...graph.source_protection!.integral_uses!,
+                  ...peerFitting.source_protection.integral_uses!,
+                ],
+              },
+              fitted_conductors: [...graph.fitted_conductors!, ...peerFitting.fitted_conductors],
+              return_links: [...graph.return_links!, ...peerFitting.return_links],
+            },
+          },
+        },
+        [...components, disconnect],
+      );
+      const peer = proof.decisions.find(
+        (decision) => decision.id === 'source-protection:peer.out',
+      )!;
+      expect(peer.inputs).toMatchObject({ source_authority: 'established' });
+      if (config === 'open') {
+        expect(peer.status).toBe('satisfied');
+        expect(peer.inputs).toMatchObject({
+          coverage: [
+            expect.objectContaining({
+              wire_edge_id: wire.id,
+              disposition: 'qualified_integral',
+            }),
+          ],
+        });
+      } else {
+        expect(peer.status, 'switch: ' + config).toBe('blocked');
+        expect(peer.inputs).toMatchObject({
+          coverage: expect.arrayContaining([
+            expect.objectContaining({ wire_edge_id: load.id, qualified_protective_edges: [] }),
+            expect.objectContaining({
+              wire_edge_id: 'peer.uncovered',
+              disposition: 'uncovered_fault_path',
+            }),
+          ]),
+        });
+      }
+    }
+  });
+
+  it('rejects foreign operating ownership, host authority payloads, and over-budget nested fitted inputs', () => {
+    const source = shoreSource(5, 10, 15);
+    const request = recommendationRequest([source]);
+    const foreign = {
+      ...source,
+      handoff: {
+        ...source.handoff,
+        installed_operating: {
+          version: 'installed-operating-scenario.v1' as const,
+          uses: [{ instance_id: 'foreign', battery: { operation: 'charge' as const } }],
+        },
+      },
+    };
+    expect(() => evaluateRecommendation({ ...request, sources: [foreign] })).toThrow(
+      'foreign instance',
+    );
+    expect(() =>
+      evaluateRecommendation({
+        ...request,
+        sources: [
+          {
+            ...source,
+            handoff: { ...source.handoff, evaluation_context: {} },
+          },
+        ],
+      } as typeof request),
+    ).toThrow('additional properties');
+    expect(() =>
+      evaluateRecommendation(request, {
+        ...recommendationPolicy,
+        bounds: { ...recommendationPolicy.bounds, max_observations: 8 },
+      }),
+    ).toThrow('observation bound');
   });
 
   it('allocates 70 A only when the 30 A DC demand and 40 A charge acceptance coexist', () => {

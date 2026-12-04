@@ -20,17 +20,20 @@ import type {
 } from './product-selection-contracts.js';
 import { parseProductSelection } from './product-selection.js';
 import { serializePassportValue } from './portable-json.js';
+import { assertPassportSchema } from './passport-integrity.js';
 import type { ArchitectureDemandEndpoint } from './architecture-generation-contracts.js';
 import type { FunctionalEngineeringContext } from './engineering-functions.js';
 import type { InstalledPowerTopology } from './installed-power-topology.js';
+import { realizeFittedRoutes, type FittedRouteRefinement } from './fitted-route-refinement.js';
 
-/** Installation-owned evidence about the already selected graph. Exact records
- * for terminal equipment go through normal evaluation authority. The caller
- * cannot replace a route, a voltage domain or a selected witness here. */
+/** Installation-owned evidence about the selected graph. An optional directed
+ * refinement realizes an exact abstract wire, preserving route endpoints and
+ * selected product witnesses. Fitted records use the usual evidence authority. */
 export interface FittedWiringHandoff extends Pick<
   InstalledPowerTopology,
-  'source_protection' | 'fitted_conductors' | 'return_links'
+  'source_protection' | 'fitted_conductors' | 'return_links' | 'installed_circuits'
 > {
+  readonly route_refinement?: FittedRouteRefinement;
   readonly component_records?: readonly ComponentLibraryRecord[];
   readonly component_instances?: WholeSystemEvaluationInput['architecture']['installation']['component_instances'];
   readonly bindings?: InstalledPowerTopology['bindings'];
@@ -368,6 +371,22 @@ export const bindProductSelection = (
         )
       )
         throw new Error('PV module must bind an existing solar source endpoint');
+      if (options.installed_pv?.version === 'installed-pv-scenario.v3') {
+        const scenario = options.installed_pv;
+        const string = scenario.pv.strings.find((s) =>
+          scenario.module_instances[s.id]?.some((member) => member.instance_id === m.instance_id),
+        );
+        if (
+          !string ||
+          !input.architecture.power_topology.bindings.some(
+            (binding) =>
+              binding.instance_id === scenario.controller_instance_id &&
+              binding.port_id === string.terminal_id &&
+              binding.domain_id === endpoint.id,
+          )
+        )
+          throw new TypeError('PV member must bind the exact selected controller terminal domain.');
+      }
       const ports = m.record.ports?.filter((p) => p.id === m.port_id) ?? [];
       const port = ports[0];
       if (ports.length !== 1 || !port || port.domain !== 'dc' || port.direction !== 'output')
@@ -429,6 +448,8 @@ export const bindProductSelection = (
       source_protection,
       fitted_conductors,
       return_links,
+      installed_circuits,
+      route_refinement,
     } = options.fitted_wiring;
     for (const record of component_records ?? []) {
       if (!component_instances?.some((instance) => instance.component_id === record.id))
@@ -455,9 +476,23 @@ export const bindProductSelection = (
           ...(source_protection === undefined ? {} : { source_protection }),
           ...(fitted_conductors === undefined ? {} : { fitted_conductors }),
           ...(return_links === undefined ? {} : { return_links }),
+          ...(installed_circuits === undefined ? {} : { installed_circuits }),
         },
       },
     };
+    if (route_refinement !== undefined) {
+      input = realizeFittedRoutes(
+        input,
+        catalog,
+        route_refinement,
+        { selection_digest: result.result_digest, candidate_id: candidate.id },
+        new Set(component_instances?.map((instance) => instance.id)),
+        new Set(bindings?.map((binding) => binding.id)),
+      );
+      // Validate the portable graph at this Node handoff. The same pure
+      // topology helpers are also consumed by browser-safe circuit sizing.
+      assertPassportSchema(input, 'input');
+    }
   }
   const pvBinding = options.installed_pv
     ? bindInstalledPv(input, catalog, options.installed_pv, options.evaluation_context)

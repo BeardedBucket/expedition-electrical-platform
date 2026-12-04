@@ -35,6 +35,13 @@ import {
   bindProductSelection,
 } from '../src/product-selection.js';
 import { qualifyEngineeringProperty } from '../src/qualified-engineering-properties.js';
+import {
+  evaluateRecommendation,
+  parseRecommendation,
+  serializeRecommendation,
+  type SystemHandoffOptions,
+} from '../src/recommendation.js';
+import { recommendationRequest } from './fixtures/recommendation.js';
 
 // Portable project-authored numeric fixtures. No manufacturer claim, source
 // acceptance or canonical verification event is fabricated by these tests.
@@ -1723,75 +1730,84 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
   ) => {
     const returnWire = wire('negative-return', cp, members[0]!, 60);
     const positiveWire = wire('positive-feed', members[1]!, cp, 60);
-    const bound = bindProductSelection(
-      selection,
-      [{ role_id: role.id, component_id: controller.id, binding_id: binding.id }],
-      {
-        functional_engineering: functional,
-        pv_modules: members.map((m) => ({
-          ...m,
-          record: module,
-          source_endpoint_id: 'domain.source.sun',
-        })),
-        fitted_wiring: {
-          component_instances: [{ id: 'protector', component_id: ocpd.id, status: 'selected' }],
-          component_records: [ocpd],
+    const choices = [{ role_id: role.id, component_id: controller.id, binding_id: binding.id }];
+    const handoff: SystemHandoffOptions = {
+      functional_engineering: functional,
+      pv_modules: members.map((m) => ({
+        ...m,
+        record: module,
+        source_endpoint_id: 'domain.source.sun',
+      })),
+      fitted_wiring: {
+        component_instances: [{ id: 'protector', component_id: ocpd.id, status: 'selected' }],
+        component_records: [ocpd],
+      },
+      installed_pv: {
+        version: 'installed-pv-scenario.v3',
+        controller_instance_id: role.id,
+        module_instances: { [string.id]: members },
+        pv: {
+          controller_id: controller.id,
+          strings: [
+            {
+              id: string.id,
+              tracker_id: string.tracker_id,
+              terminal_id: string.terminal_id,
+              module_id: module.id,
+              series_count: 2,
+            },
+          ],
+          cell_min_c: 25,
+          cell_max_c: 25,
+          irradiance_w_m2: array.irradiance_w_m2,
+          spectrum: array.spectrum,
+          current_upper_factors: array.current_upper_factors,
         },
-        installed_pv: {
-          version: 'installed-pv-scenario.v3',
-          controller_instance_id: role.id,
-          module_instances: { [string.id]: members },
-          pv: {
-            controller_id: controller.id,
-            strings: [
-              {
-                id: string.id,
-                tracker_id: string.tracker_id,
-                terminal_id: string.terminal_id,
-                module_id: module.id,
-                series_count: 2,
-              },
-            ],
-            cell_min_c: 25,
-            cell_max_c: 25,
-            irradiance_w_m2: array.irradiance_w_m2,
-            spectrum: array.spectrum,
-            current_upper_factors: array.current_upper_factors,
-          },
-          circuit: {
-            version: 'installed-pv-circuit.v1',
-            wires: [
-              ...(options.omitReturn
-                ? []
-                : [
-                    {
-                      ...returnWire,
-                      from: {
-                        ...returnWire.from,
-                        polarity: options.swapReturn
-                          ? ('positive' as const)
-                          : ('negative' as const),
-                      },
+        circuit: {
+          version: 'installed-pv-circuit.v1',
+          wires: [
+            ...(options.omitReturn
+              ? []
+              : [
+                  {
+                    ...returnWire,
+                    from: {
+                      ...returnWire.from,
+                      polarity: options.swapReturn ? ('positive' as const) : ('negative' as const),
                     },
-                  ]),
-              wire('series-link', members[0]!, members[1]!, options.voltage),
-              { ...positiveWire, to: { ...positiveWire.to, polarity: 'positive' } },
-            ],
-            maximum_string_drop_v: 1,
-            overcurrent_devices: [
-              {
-                string_id: string.id,
-                instance_id: 'protector',
-                relationship_id: 'branch',
-                protection_id: 'ocpd',
-                prospective_fault_a: 50,
-              },
-            ],
-          },
+                  },
+                ]),
+            wire('series-link', members[0]!, members[1]!, options.voltage),
+            { ...positiveWire, to: { ...positiveWire.to, polarity: 'positive' } },
+          ],
+          maximum_string_drop_v: 1,
+          overcurrent_devices: [
+            {
+              string_id: string.id,
+              instance_id: 'protector',
+              relationship_id: 'branch',
+              protection_id: 'ocpd',
+              prospective_fault_a: 50,
+            },
+          ],
         },
       },
-    );
-    return evaluateInstalledSystem(bound.input, bound.catalog);
+    };
+    const bound = bindProductSelection(selection, choices, handoff);
+    const passport = evaluateInstalledSystem(bound.input, bound.catalog);
+    const request = recommendationRequest([{ selection, handoff }]);
+    const result = evaluateRecommendation({
+      ...request,
+      construction: {
+        mode: 'explicit',
+        choices: [{ selection_digest: selection.result_digest, bindings: choices }],
+      },
+    });
+    expect(result.options[0]?.passport).toEqual(passport);
+    expect(result.warnings).toContain('tradeoffs_cover_selected_roles_only');
+    if (options.voltage === 60 && !options.omitReturn && !options.swapReturn)
+      expect(parseRecommendation(serializeRecommendation(result))).toEqual(result);
+    return passport;
   };
   const decision = (report: ReturnType<typeof evaluateInstalledSystem>, suffix: string) =>
     report.decisions.find((d) => d.id === 'pv-circuit:' + role.id + ':' + suffix);

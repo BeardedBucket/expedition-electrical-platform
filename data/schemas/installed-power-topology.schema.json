@@ -5,6 +5,56 @@
   "required": ["domains", "bindings", "edges"],
   "additionalProperties": false,
   "properties": {
+    "fitted_route_realization": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "fitted-route-refinement.v1"
+        },
+        "selection_digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "candidate_id": {
+          "$ref": "#/$defs/id"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "wire_edge_id": {
+                "$ref": "#/$defs/id"
+              },
+              "from": {
+                "$ref": "#/$defs/id"
+              },
+              "to": {
+                "$ref": "#/$defs/id"
+              },
+              "domain_id": {
+                "$ref": "#/$defs/id"
+              },
+              "edge_ids": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/id"
+                },
+                "minItems": 1,
+                "maxItems": 15,
+                "uniqueItems": true
+              }
+            },
+            "required": ["wire_edge_id", "from", "to", "domain_id", "edge_ids"]
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": ["version", "selection_digest", "candidate_id", "segments"]
+    },
     "domains": {
       "type": "array",
       "items": {
@@ -129,6 +179,66 @@
     }
   },
   "$defs": {
+    "fittedRouteRefinement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "fitted-route-refinement.v1"
+        },
+        "selection_digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "candidate_id": {
+          "$ref": "#/$defs/id"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "wire_edge_id": {
+                "$ref": "#/$defs/id"
+              },
+              "from": {
+                "$ref": "#/$defs/id"
+              },
+              "to": {
+                "$ref": "#/$defs/id"
+              },
+              "domain_id": {
+                "$ref": "#/$defs/id"
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/edge"
+                    },
+                    {
+                      "properties": {
+                        "kind": {
+                          "enum": ["wire", "conductive"]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 15
+              }
+            },
+            "required": ["wire_edge_id", "from", "to", "domain_id", "edges"]
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": ["version", "selection_digest", "candidate_id", "segments"]
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]*$"

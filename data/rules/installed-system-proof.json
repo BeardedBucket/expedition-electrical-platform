@@ -1,6 +1,6 @@
 {
   "id": "electrical.installed-system-proof",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "status": "draft",
   "kind": "constraint",
   "description": "Project-authored installed topology interpretation: exact directed canonical power paths, same-domain passive continuity, nominal port compatibility, evidence-qualified schedules, explicitly permitted battery banks and independent source-derived conductor protection coverage. No standards-derived numeric thresholds or installation certification.",

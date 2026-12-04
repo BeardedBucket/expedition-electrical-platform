@@ -192,10 +192,31 @@ partial artifact. No async/race/cancellation resource ownership is introduced.
 ## Exact Phase 3 handoff and corpus follow-up
 
 `bindProductSelection` requires an explicit exact witness for every mandatory role.
-It preserves Phase 4 domains/edges/routes and endpoint W/schedules, and uses only real
-selected product records. It cannot silently pick a better witness, merge roles or reuse
-one physical instance. Optional application device schedules/evaluation horizon are
-explicit inputs; no baseline schedule is inserted.
+It preserves Phase 4 domains, route ownership and endpoint W/schedules, and
+uses exact selected product snapshots. The caller supplies application device
+schedules and evaluation horizon explicitly.
+
+An optional `fitted_wiring.route_refinement` (`fitted-route-refinement.v1`)
+binds the selection digest and candidate ID. Each entry names the original
+directed wire, its endpoints and domain, and an ordered chain of new wires
+and exact in-line passive relationships. Only new fitted instance ports
+may be interior nodes. The adapter removes the original edge and replaces
+every occurrence in the selected routes. It preserves candidate identity
+and all outcomes inherited from upstream. No reverse edge is fabricated.
+A separate direct or reverse wire between the same endpoints is rejected
+because the current contract has no shared bidirectional conductor identity.
+An independently declared alternate feed elsewhere stays in the installed
+graph and retains its own fault obligations.
+
+The 64-segment and 15-edge-per-segment bounds limit Phase 5 materialization
+independently of recommendation. The chains support up to seven devices and
+eight intervening wires, a conservative operational limit for linear fitted
+paths. Revisit it when supported installations need larger linear chains.
+Evidence owners must use concrete wire and circuit IDs. Removed or shared
+conductor witnesses with ambiguous ownership reject. Missing ratings, returns,
+and exact terminal fit remain unresolved under the existing installed checks.
+`fitted_wiring.installed_circuits` is the existing Phase 3 circuit contract.
+Existing catalog records cannot be replaced by fitted records.
 
 The post-selector audit found Phase 3 required a product port even for project-owned
 demand. The additive `project_demands` contract now owns endpoint/domain, exact W,

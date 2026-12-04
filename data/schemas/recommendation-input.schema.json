@@ -21,6 +21,40 @@
             "type": "object",
             "required": [],
             "properties": {
+              "functional_engineering": {
+                "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/properties/requirements/properties/functional_engineering"
+              },
+              "installed_operating": {
+                "$ref": "urn:expedition:installed-operating-scenario:v1"
+              },
+              "installed_pv": {
+                "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/installedPvScenario"
+              },
+              "pv_modules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "instance_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "record": {
+                      "$ref": "urn:expedition-electrical-platform:schema:component"
+                    },
+                    "port_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source_endpoint_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["instance_id", "record", "port_id", "source_endpoint_id"]
+                }
+              },
               "evaluation_hours": {
                 "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/nonnegative"
               },
@@ -34,6 +68,12 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "route_refinement": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/fittedRouteRefinement"
+                  },
+                  "installed_circuits": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/installed_circuits"
+                  },
                   "component_records": {
                     "type": "array",
                     "items": { "$ref": "urn:expedition-electrical-platform:schema:component" }
