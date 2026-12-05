@@ -378,6 +378,7 @@
                     ]
                   },
                   "switching_under_load": { "type": "boolean" },
+                  "battery_source_protection_binding_id": { "type": "string", "minLength": 1 },
                   "circuit_protection": {
                     "type": "object",
                     "additionalProperties": false,

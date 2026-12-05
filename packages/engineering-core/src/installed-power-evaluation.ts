@@ -287,8 +287,20 @@ export const evaluateInstalledPowerTopology = (
         component.engineering_profile?.functional_model,
         factIds,
       );
+      // A reviewed terminal grouping on an admitted passive role establishes
+      // the conductor functions directly. It does not need an active-function
+      // profile that describes conversion or dispatch.
+      const passiveLayout =
+        !model &&
+        !!layout &&
+        ['fuse', 'breaker', 'disconnect', 'busbar', 'distribution_panel', 'fuse_holder'].includes(
+          consume(component, 'product_role', component.product_role, factIds) ?? '',
+        ) &&
+        component.physical_connection_model?.groups.some(
+          (group) => group.port_id === binding.port_id,
+        );
       const result =
-        layout && model
+        layout && (model || passiveLayout)
           ? evaluateInstalledConnection(component, binding.port_id, proof)
           : {
               status: 'unresolved' as const,
@@ -766,6 +778,32 @@ export const evaluateInstalledPowerTopology = (
     );
   }
 
+  const resolveExposures =
+    context.topology.source_protection?.resolve_exposed_zones === 'exact_source_coverage';
+  if (resolveExposures) {
+    const coverage = evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
+    for (const [id, proof] of installedCircuits) {
+      if (!proof.deferred_exposures) continue;
+      const checks = proof.deferred_exposures.flatMap((wire) =>
+        (
+          coverage.get(wire) ?? [
+            { status: 'unresolved' as const, decision_id: 'no_source_coverage:' + wire },
+          ]
+        ).map((check) => ({ wire_edge_id: wire, ...check })),
+      );
+      const status = statusOf(checks.map((check) => check.status));
+      installedCircuits.set(id, { ...proof, zone: status });
+      const index = context.decisions.findIndex(
+        (decision) => decision.id === 'installed-zone:' + id,
+      );
+      const original = context.decisions[index]!;
+      context.decisions[index] = {
+        ...original,
+        status,
+        output: { deferred_exposures: proof.deferred_exposures, source_coverage: checks },
+      };
+    }
+  }
   const sourcePowers = new Map<string, (number | undefined)[]>();
   const routedSources: RoutePower[] = [];
   const routedEdges = new Map<string, RoutePower[]>();
@@ -1520,6 +1558,6 @@ export const evaluateInstalledPowerTopology = (
       }
     }
   }
-  evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
+  if (!resolveExposures) evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
   return { bindingStates, routedSources };
 };

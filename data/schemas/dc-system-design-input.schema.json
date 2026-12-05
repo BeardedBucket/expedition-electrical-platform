@@ -1,0 +1,478 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:expedition-electrical-platform:schema:dc-system-design-input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "loads",
+    "house_voltages_v",
+    "operating_cases",
+    "storage",
+    "source",
+    "fixed_equipment",
+    "assumptions",
+    "installation",
+    "cables",
+    "catalog",
+    "preference",
+    "recommendation_context"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "dc-system-design.v1"
+    },
+    "id": {
+      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+    },
+    "loads": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "voltage_v", "running_power_w", "branch_length_m"],
+        "properties": {
+          "id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "voltage_v": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "running_power_w": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "branch_length_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "requires_isolation": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "house_voltages_v": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "uniqueItems": true
+    },
+    "operating_cases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "hours", "active_load_ids", "source_available_w", "requested_charge_a"],
+        "properties": {
+          "id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "hours": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "active_load_ids": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 24,
+            "items": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            },
+            "uniqueItems": true
+          },
+          "source_available_w": {
+            "type": "number",
+            "minimum": 0
+          },
+          "requested_charge_a": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minimum_nominal_energy_wh",
+        "initial_soc",
+        "minimum_soc",
+        "maximum_soc",
+        "usable_fraction",
+        "charge_efficiency",
+        "discharge_efficiency"
+      ],
+      "properties": {
+        "minimum_nominal_energy_wh": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "initial_soc": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_soc": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "acceptance": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lower_soc", "upper_soc", "max_current_a"],
+            "properties": {
+              "lower_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+              "upper_soc": { "type": "number", "minimum": 0, "maximum": 1 },
+              "max_current_a": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "usable_fraction": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "charge_efficiency": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "discharge_efficiency": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "operation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cell_temperature_c", "charge_enabled", "discharge_enabled"],
+          "properties": {
+            "cell_temperature_c": {
+              "type": "number"
+            },
+            "charge_enabled": {
+              "type": "boolean"
+            },
+            "discharge_enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "voltage_v", "maximum_current_a"],
+      "properties": {
+        "id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "voltage_v": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maximum_current_a": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "component_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        }
+      }
+    },
+    "charging_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "assumption_id",
+        "coordination",
+        "load_step_response",
+        "bms_response",
+        "reverse_current_blocking",
+        "equalization",
+        "temperature_compensation"
+      ],
+      "properties": {
+        "version": {
+          "const": "shared-charging-control.v1"
+        },
+        "assumption_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "coordination": {
+          "enum": ["battery_current_feedback", "independent_voltage", "fixed_output"]
+        },
+        "load_step_response": {
+          "enum": ["confirmed", "unresolved", "absent"]
+        },
+        "bms_response": {
+          "enum": ["confirmed", "unresolved", "absent"]
+        },
+        "reverse_current_blocking": {
+          "enum": ["confirmed", "unresolved"]
+        },
+        "equalization": {
+          "type": "boolean"
+        },
+        "temperature_compensation": {
+          "type": "boolean"
+        }
+      }
+    },
+    "max_design_attempts": { "type": "integer", "minimum": 1, "maximum": 16 },
+    "fixed_equipment": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 26,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component_id", "role"],
+        "properties": {
+          "component_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "role": {
+            "enum": ["storage", "charging", "conversion"]
+          },
+          "load_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/properties/assumptions"
+    },
+    "installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assumption_id",
+        "ambient_c",
+        "feeder_length_m",
+        "converter_lead_length_m",
+        "source_lead_length_m",
+        "maximum_drop_v",
+        "source_to_protector_length_m",
+        "startup"
+      ],
+      "properties": {
+        "assumption_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "ambient_c": {
+          "type": "number"
+        },
+        "feeder_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "converter_lead_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "source_lead_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maximum_drop_v": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "source_to_protector_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "operating_case_limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "assumption_id"],
+          "properties": {
+            "kind": { "const": "enforced_case_inventory" },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            }
+          }
+        },
+        "combined_fault_basis_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "fault": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prospective_a", "dc_time_constant_ms", "maximum_clearing_s"],
+          "properties": {
+            "prospective_a": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "dc_time_constant_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "maximum_clearing_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "overload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["current_a", "maximum_clearing_s"],
+          "properties": {
+            "current_a": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "maximum_clearing_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "startup": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind"],
+              "properties": {
+                "kind": {
+                  "const": "no_additional_duty"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "peak_a", "duration_s"],
+              "properties": {
+                "kind": {
+                  "const": "single_event"
+                },
+                "peak_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "duration_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "cables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "cable"],
+        "properties": {
+          "id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "cable": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["area_mm2", "material", "insulation_type"],
+            "properties": {
+              "size_awg": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/size_awg"
+              },
+              "material": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/material"
+              },
+              "area_mm2": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/area_mm2"
+              },
+              "insulation_type": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/insulation_type"
+              },
+              "insulation_voltage_v": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/insulation_voltage_v"
+              },
+              "parallel_count": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/parallel_count"
+              },
+              "conductor_temperature_c": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/conductor_temperature_c"
+              },
+              "resistance": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/resistance"
+              },
+              "thermal": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/thermal"
+              },
+              "table_installation": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/table_installation"
+              }
+            }
+          }
+        }
+      }
+    },
+    "catalog": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "$ref": "urn:expedition-electrical-platform:schema:component"
+      }
+    },
+    "preference": {
+      "$ref": "urn:expedition-electrical-platform:schema:recommendation-input#/properties/preference"
+    },
+    "recommendation_context": {
+      "$ref": "urn:expedition-electrical-platform:schema:recommendation-input#/properties/context"
+    }
+  }
+}

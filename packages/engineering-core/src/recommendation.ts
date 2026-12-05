@@ -30,7 +30,7 @@ import {
   validateEvidenceCollection,
 } from './advisory.js';
 
-export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.2.0' as const;
+export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.3.1' as const;
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -112,6 +112,7 @@ export const evaluateRecommendation = (
         (s.handoff.fitted_wiring?.bindings?.length ?? 0) +
         (s.handoff.fitted_wiring?.return_links?.length ?? 0) +
         (s.handoff.fitted_wiring?.source_protection?.physical_endpoints?.length ?? 0) +
+        (s.handoff.fitted_wiring?.source_protection?.external_source_bindings?.length ?? 0) +
         (s.handoff.fitted_wiring?.source_protection?.integral_uses?.reduce(
           (count, use) => count + 1 + use.wire_edge_ids.length,
           0,

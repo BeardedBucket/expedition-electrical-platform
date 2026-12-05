@@ -863,6 +863,14 @@ first published numeric representation converted to millimeters without rounding
 
 ## Domain profiles
 
+### Requirements-driven DC design
+
+The [DC system designer](DC_SYSTEM_DESIGN.md) produces bounded physical and
+operating proposals using the existing architecture, product selection,
+installed proof, and recommendation entries. Its versioned feeder option keeps
+storage, source, and aggregate distribution demand separate. The same case
+inventory owns the proposed circuit sizing and the independent energy trajectory.
+
 ### Product-independent architecture generation
 
 The implemented Phase 6 Node-only `@expedition/engineering-core/recommendation`

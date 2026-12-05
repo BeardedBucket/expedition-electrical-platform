@@ -248,7 +248,74 @@ export const evaluateInstalledSystem = (
     // A positive provisional diagnostic is visible but cannot remove any of the
     // existing source/product/installation authority predicates. Only an admitted
     // source or explicitly independent rule NO dominates unrelated UNKNOWNs.
-    for (const check of functional.checks)
+    for (const check of functional.checks) {
+      const use = request.requirements.functional_engineering?.uses.find(
+        (u) =>
+          check.id === u.id + '.bms_installation' &&
+          u.battery_source_protection_binding_id !== undefined,
+      );
+      if (use) {
+        const binding = context.bindings.get(use.battery_source_protection_binding_id!);
+        if (
+          !binding ||
+          binding.instance_id !== use.instance_id ||
+          use.circuit_protection ||
+          !request.requirements.battery_banks.some(
+            (bank) =>
+              bank.instance_id === binding.instance_id && bank.domain_id === binding.domain_id,
+          ) ||
+          context.getPort(binding)?.direction !== 'bidirectional'
+        )
+          throw new TypeError(
+            'Battery protection must name its exact evaluated bank power binding.',
+          );
+        const sourceDecision = decisions.find(
+          (d) =>
+            d.id === 'source-protection:' + binding.id && d.code === 'source_derived_protection',
+        );
+        const source = sourceDecision?.inputs as
+          | {
+              source_endpoint_id?: string;
+              source_instance_id?: string;
+              source_authority?: string;
+              origin?: string;
+              inventory?: string;
+              coverage?: { wire_edge_id: string; status: string }[];
+            }
+          | undefined;
+        const applicable =
+          source?.source_endpoint_id === binding.id &&
+          source.source_instance_id === use.instance_id &&
+          source.origin === 'storage_output' &&
+          source.source_authority === 'established' &&
+          source.inventory === 'complete' &&
+          source.coverage?.some((run) => {
+            const wire = context.edges.get(run.wire_edge_id);
+            return run.status === 'satisfied' && wire?.kind === 'wire' && wire.from === binding.id;
+          });
+        const enabled =
+          use.direction === 'reverse'
+            ? use.bms_state?.charge_enabled
+            : use.bms_state?.discharge_enabled;
+        decide(
+          `functional:${check.id}`,
+          sourceDecision?.status === 'blocked' || enabled === false || check.truth === 'NO'
+            ? 'blocked'
+            : applicable && sourceDecision?.status === 'satisfied' && enabled === true
+              ? 'satisfied'
+              : 'unresolved',
+          'source_derived_battery_installation',
+          'Exact BMS enable state and independently evaluated bank-source protection settle the deferred installation predicate.',
+          {
+            binding_id: binding.id,
+            enabled: enabled ?? null,
+            supporting_decision: sourceDecision?.id ?? null,
+          },
+          [],
+          sourceDecision?.assumption_ids ?? [],
+        );
+        continue;
+      }
       decide(
         `functional:${check.id}`,
         scopedFunctionalCheckStatus(check, functional.version, evaluationContext),
@@ -265,6 +332,7 @@ export const evaluateInstalledSystem = (
         },
         check.fact_ids.flatMap((id) => sourceTrace.get(id) ?? []),
       );
+    }
     for (let index = 0; index < decisions.length; index++)
       if (decisions[index]!.id.startsWith('functional:'))
         decisions[index] = {

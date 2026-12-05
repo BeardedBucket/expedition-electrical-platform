@@ -21,11 +21,18 @@ export interface IntegralSourceProtection {
 
 export interface SourceProtectionIntent {
   readonly inventory: 'partial' | 'complete';
+  readonly resolve_exposed_zones?: 'exact_source_coverage';
   readonly assumption_id: string;
   /** A logical bus or end-use endpoint may have one explicitly fitted terminal binding.
    * This describes where its wires terminate without creating an extra conductive edge. */
   readonly physical_endpoints?: readonly {
     readonly endpoint_id: string;
+    readonly binding_id: string;
+  }[];
+  /** A declared external DC source can own the bus boundary through one
+   * exact selected generating port. The binding is an alias, not a second feed. */
+  readonly external_source_bindings?: readonly {
+    readonly domain_id: string;
     readonly binding_id: string;
   }[];
   readonly integral_uses?: readonly {
@@ -81,6 +88,7 @@ interface Source {
   readonly endpoint: string;
   readonly origin: string;
   readonly instance?: string;
+  readonly published_binding?: string;
   readonly certain: boolean;
   readonly evidence: string[];
 }
@@ -105,13 +113,61 @@ function discoverSources(context: InstalledSystemContext) {
     const before = sources.get(source.endpoint);
     if (!before || (!before.certain && source.certain)) sources.set(source.endpoint, source);
   };
-  for (const ext of request.requirements.operating_point?.external_supplies ?? [])
+  const external = request.requirements.operating_point?.external_supplies ?? [];
+  const aliases = new Map<string, string>();
+  for (const alias of context.topology.source_protection?.external_source_bindings ?? []) {
+    const binding = bindings.get(alias.binding_id);
+    const record = binding && componentFor(binding.instance_id);
+    const port = record?.ports?.find((p) => p.id === binding?.port_id);
+    if (
+      !external.some((ext) => ext.domain_id === alias.domain_id) ||
+      !binding ||
+      binding.domain_id !== alias.domain_id ||
+      binding.binding_scope !== undefined ||
+      port?.domain !== 'dc' ||
+      port.direction !== 'output' ||
+      !record?.capabilities?.some(
+        (c) => c.type === 'generation' && c.port_ids?.includes(port.id),
+      ) ||
+      aliases.has(alias.domain_id) ||
+      [...aliases.values()].includes(binding.id) ||
+      [...edges.values()].some((e) => e.from === binding.id || e.to === binding.id)
+    )
+      throw new TypeError(
+        'External source alias requires a unique exact generating port at its declared DC boundary.',
+      );
+    aliases.set(alias.domain_id, binding.id);
+  }
+  for (const ext of external) {
+    const alias = aliases.get(ext.domain_id),
+      binding = alias && bindings.get(alias);
+    const record = binding ? componentFor(binding.instance_id) : undefined;
+    const facts: string[] = [];
+    const port = record?.ports?.find((p) => binding && p.id === binding.port_id);
+    const generation = record?.capabilities?.find(
+      (c) => c.type === 'generation' && port && c.port_ids?.includes(port.id),
+    );
+    const voltage = port?.voltage_v;
+    const matches =
+      typeof voltage === 'number'
+        ? voltage === ext.voltage_v
+        : !!voltage && voltage.min <= ext.voltage_v && voltage.max >= ext.voltage_v;
     add({
       endpoint: ext.domain_id,
       origin: 'explicit_external_boundary',
-      certain: true,
-      evidence: [],
+      ...(binding ? { instance: binding.instance_id, published_binding: binding.id } : {}),
+      certain:
+        !record ||
+        !!(
+          matches &&
+          port &&
+          generation &&
+          consume(record, 'ports.' + port.id, port, facts) &&
+          consume(record, 'capabilities.' + generation.id, generation, facts)
+        ),
+      evidence: facts,
     });
+  }
   for (const ext of request.requirements.source_availability ?? [])
     add({
       endpoint: ext.domain_id,
@@ -122,7 +178,8 @@ function discoverSources(context: InstalledSystemContext) {
   for (const binding of bindings.values()) {
     // Series members are evaluated by the exact installed PV circuit contract.
     // A membership binding is not a parallel feeder from each member to a bus.
-    if (binding.binding_scope === 'pv_series_member') continue;
+    if (binding.binding_scope === 'pv_series_member' || [...aliases.values()].includes(binding.id))
+      continue;
     const record = componentFor(binding.instance_id);
     const port = record.ports?.find((p) => p.id === binding.port_id);
     const bank =
@@ -322,7 +379,7 @@ function integralCheck(
   if (!source.certain || context.topology.source_protection?.inventory !== 'complete')
     return 'unresolved';
   const record = context.componentFor(source.instance),
-    port = context.bindings.get(source.endpoint);
+    port = context.bindings.get(source.published_binding ?? source.endpoint);
   const published = record.integral_source_protection?.find((p) => p.port_id === port?.port_id);
   if (
     !published ||
@@ -375,7 +432,11 @@ function integralCheck(
   if (
     !wire ||
     ![wire.from, wire.to].every((end) => {
-      const binding = context.bindings.get(physicalEndpoints.get(end) ?? end);
+      const binding = context.bindings.get(
+        (end === source.endpoint ? source.published_binding : undefined) ??
+          physicalEndpoints.get(end) ??
+          end,
+      );
       if (!binding) return false;
       const component = context.componentFor(binding.instance_id);
       if (
@@ -479,6 +540,7 @@ export function evaluateSourceProtectionCoverage(
     endpoint: r.source.endpoint,
     nodes: reachable(graph, r.source.endpoint, candidates).nodes,
   }));
+  const wireCoverage = new Map<string, { status: PassportStatus; decision_id: string }[]>();
   for (const item of reachableSources) {
     const { source, traversed } = item;
     const wires = [...traversed].filter((id) => edges.get(id)?.kind === 'wire').sort();
@@ -573,6 +635,11 @@ export function evaluateSourceProtectionCoverage(
         installed_return_link_ids: runs.get(id)?.run.return_link_ids ?? [],
       };
     });
+    const decision_id = 'source-protection:' + source.endpoint;
+    for (const row of rows) {
+      const prior = wireCoverage.get(row.wire_edge_id) ?? [];
+      wireCoverage.set(row.wire_edge_id, [...prior, { status: row.status, decision_id }]);
+    }
     const status = statusOf(rows.map((r) => r.status));
     decide(
       'source-protection:' + source.endpoint,
@@ -611,4 +678,5 @@ export function evaluateSourceProtectionCoverage(
       intent ? [intent.assumption_id] : [],
     );
   }
+  return wireCoverage;
 }

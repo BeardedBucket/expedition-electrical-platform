@@ -19,6 +19,7 @@ import { groupArchitectureDemands } from './architecture-demand-groups.js';
 import { passportDigest } from './portable-json.js';
 
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
+export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -238,6 +239,19 @@ export const buildArchitectureCandidate = (
     }
   };
   const house = domains[0]!;
+  const loadBus = req.central_dc_feeder ? { ...house, id: 'domain.distribution.house' } : house;
+  const feeder = req.central_dc_feeder ? [wire(house.id, loadBus.id)] : [];
+  if (req.central_dc_feeder) {
+    domains.push(loadBus);
+    decide(
+      'central-dc-feeder',
+      'central_dc_feeder',
+      'structurally_viable',
+      ['/requirements/central_dc_feeder'],
+      [house.id, loadBus.id],
+      'Every bounded load route crosses the same required house feeder. Source and storage connections retain their independent obligations.',
+    );
+  }
   decide(
     'house-voltage',
     'house_voltage_choice',
@@ -490,7 +504,7 @@ export const buildArchitectureCandidate = (
     let prefix: string[];
     let routeSource = house.id;
     if (!needsPath) {
-      prefix = [wire(house.id, domain.id)];
+      prefix = [...feeder, wire(loadBus.id, domain.id)];
     } else {
       const ac = domain.kind === 'ac';
       const combined = ac && choices.ac_function_arrangement === 'combined';
@@ -517,7 +531,7 @@ export const buildArchitectureCandidate = (
           [role.id],
           'Required conversion is explicitly disallowed by supplied generation policy.',
         );
-      let feed = house;
+      let feed = loadBus;
       const feedEdges: string[] = [];
       const intermediate = group.members[0]!.load.dc_supply;
       if (ac && intermediate && intermediate.voltage_v !== house.nominal_voltage_v) {
@@ -681,6 +695,7 @@ export const buildArchitectureCandidate = (
         );
       routeSource = transferDomain?.id ?? house.id;
       prefix = [
+        ...feeder,
         ...feedEdges,
         wire(transferDomain?.id ?? feed.id, `${role.id}.${transferDomain ? 'input' : 'dc'}`),
         edge,
@@ -890,7 +905,9 @@ export const buildArchitectureCandidate = (
   const body = {
     input_digest: inputDigest,
     policy_digest: policyDigest,
-    generator_revision: ARCHITECTURE_GENERATOR_REVISION,
+    generator_revision: req.central_dc_feeder
+      ? DC_FEEDER_GENERATOR_REVISION
+      : ARCHITECTURE_GENERATOR_REVISION,
     choices,
     required_roles: roles,
     demand_endpoints: demandEndpoints,
