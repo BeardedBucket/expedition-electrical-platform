@@ -46,6 +46,121 @@ certification. `result.status` is qualified by the machine-readable
 `assertion_scope: nominal-connectivity-and-device-demand` and
 `installation_safety: not_evaluated`.
 
+## E1 fitted reference subproofs
+
+Revision `installed-system-proof/1.5.1` includes two bounded changes. An
+instantaneous point with explicitly empty coincident demand and declared power
+into the bank's bus can establish a charge-only balance. A missing routed total
+with listed loads remains unknown. The equation compares the net power with the
+declared battery branch current at its terminal voltage. Charger capacity,
+battery acceptance, load-step response and BMS state remain separate checks.
+
+The opt-in PV circuit proof uses the lowest fitted conductor ampacity and
+voltage rating only when every conductor supplies a usable rating. Missing
+ratings leave the device coordination check unresolved and preserve the
+individual conductor decisions. Historical PV inventory bindings keep their
+original mandatory connection hold. Passport schema 2.0.0 is unchanged and
+the existing codec rejects evaluator revision mismatches.
+
+Revision `installed-system-proof/1.6.0` also evaluates the E1 installed
+realization of an abstract wire. The passport retains the abstract wire and
+replacement IDs in `fitted_route_realization`; only the concrete edges are
+electrically evaluated. The record is input provenance. Phase 3 verifies its
+graph and route references, and full selection and recommendation replay
+reconstruct the exact abstract owner. Installations without a refinement
+keep their original topology and evidence interpretation.
+
+The synthetic 24 V to 12 V fixtures cover integral protection and two
+separate externally protected zones. A fitted physical load terminal can
+supply its equipment envelope, termination and return identity without
+changing the requirement-owned endpoint. A unique exact directed storage
+approach can supply the upstream terminal for a route starting at its bus.
+Additional feeds are assessed independently by source protection. A breaker
+does not protect its line-side conductors, and a verified open isolation
+configuration is required to cut a declared alternate feed.
+
+The passport schema remains 2.0.0 and replay rejects incompatible evaluator
+revisions. These checks establish bounded fitted predicates with explicit
+test inputs. Installation safety remains `not_evaluated`.
+
+## E1 real-product process validation
+
+The [real-product acceptance regressions](../packages/engineering-core/tests/e1-real-product-acceptance.test.ts)
+use current canonical records and modeled installation inputs. Each positive
+configuration reconstructs the exact Phase 3 passport through direct Phase 5
+and Phase 6, including inherited mandatory conditions and record verification.
+The cases retain `installation_safety: not_evaluated`. Three modeled cases
+remain unresolved, and the adverse C configuration is blocked. The sealed
+historical cases are independent regressions.
+
+| Reference                                                                                 | Established in the model                                                                                                                                                                                                                             | Remaining qualification and minimum evidence                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A, BB10012 and EVO-2212 in inversion                                                      | 120 V AC, 60 W at power factor 0.8, 75 W and 6.25 A at the modeled 12 V input and 80% efficiency. Neutral and protective earth are separate. Swapping them blocks the terminal check.                                                                | Fitted conductor thermal and terminal evidence, the return and bonding arrangement for the modeled mode, and source-proximate protection with an applicable fault-current and clearing basis. The installed model supplies the load and operating point.                                                                                                                                     |
+| Solar, two NPA200S-12J in series with SCC075015060R and B24100A-C                         | An explicit two-pole series circuit and 48.68 V Voc / 41.48 V Vmp at STC. At the modeled 38 V PV and 26 V battery terminals the running requirement and 96 W of available output pass. A 30 V startup point at the same battery voltage blocks.      | Cold-design voltage, physical mating and termination, and tracker-specific capability where asserted. Supply the exact module coefficient with its applicable range or a source-backed cold-Voc bound, the actual connector and cable qualification, and the controller tracker assignment and limits.                                                                                       |
+| C, B24100A-C, 6006 and DDR-120B-12 using KLDR015.TXP in L60030C1C and a separate A9N61506 | Exact independent placements in the two domains. At the modeled 60 W load and 80% efficiency, the 24 V input draws 75 W / 3.125 A and the 12 V load draws 5 A. The Epoch discharge predicate passes. An M9F17116 AC breaker on the DC output blocks. | Prove both conductors and returns, the Blue Sea stud stack, torque and applicable carry rating, and protection on both sources. The input fuse needs clearing data for the exact DC application and source loop. The DC output breaker needs application recognition, applicable fault and clearing evidence at the converter's current-limited output, and terminal/polarity qualification. |
+
+The replayed result digests use SHA-256. The A and Solar tests also exercise
+separate negative inputs without changing these baseline cases.
+
+| Fixture           | Passport digest                                                    | Recommendation digest                                              |
+| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| A inversion       | `03264ea88b3a661b3f818768261e11e84bc005e0130cc855dc92f65061086953` | `aa5403fafc8b0164b7bbdd9a01f8d13e35c49060a62ad3c5887c402f67a068f0` |
+| Solar 2S          | `dc2c320d66847ebc29d77790be0c84a1db6c9b406884aba5ad5d1643786510b1` | `9492dce25659d6e84630daeab95b2571167cde21d1256c4b68da04758a945e16` |
+| C with DC breaker | `7720ef5310019e112f259ea431978ceaf05c696ce0df51306174571f001f0cc2` | `b3794116acc54e9368b81e479a02638b85628d713eae7a8151d513af8acd5f86` |
+| C with AC breaker | `d51a3578d5d2fc31361932e1ad08832fd4cb26a4aca77118cd82222bd095a379` | `4b06ad606f15403a5a13f62b9463832b706ed2867d9002fb2b04561e8544680e` |
+
+Revision `installed-system-proof/1.6.1` preserves the module arithmetic and
+physical series graph when an exact selected conditional PV path lacks the
+optional functional tracker profile. It reports `stc-array.controller_profile`
+as unresolved. Phase 3 separately applies the SmartSolar publication predicate
+at the modeled input and battery terminals. Inventory-only historical PV
+bindings retain their original holds. A foreign selection or mismatched path
+still rejects.
+
+The historical A cases primarily lacked the fitted operating function and
+nominal interface proof that the inversion model supplies. Shore pass-through
+with simultaneous charging requires a separate fitted operating point.
+Table 3.2 of the exact EVO-2212 manual separates 18 A pass-through and 15 A
+charger branch ratings from the 33 A total continuous input. The 30 A factory
+source setting is configurable. Sections 3.4 and 5.2 describe the resulting
+source-budget behavior. To qualify a fitted shared operating point, review the
+source facts separately and supply the actual selected source, setting and
+firmware, coincident loads and battery acceptance. A particular response to
+DC load removal remains outside the established modeled evidence.
+[Samlex EVO manual, pp. 55–56 and 88–89](https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf)
+
+The exact retained NPA200S-12J datasheet publishes a Voc coefficient of
+−0.36%/K. The accepted profile omits that coefficient, and the sheet does
+not qualify its cell-temperature validity range or publish a Vmp temperature
+coefficient. This is partly a source representation gap and partly an evidence
+limit. A neighboring bifacial model cannot establish either fact. The
+SmartSolar manual separately supports the running/startup differential and
+its exact PV terminal current and voltage limits.
+[Newpowa NPA200S-12J datasheet](https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download)
+[SmartSolar specifications](https://www.victronenergy.com/media/pg/Manual_SmartSolar_MPPT_75-10_up_to_100-20/en/technical-specifications.html)
+
+The C fixture's input prospective-current range is an explicit sensitivity
+input. The holder is separately paired with the exact fuse; an approved
+holder pairing supplies neither an interrupting function nor a DC clearing
+curve. The retained Littelfuse data publishes a DC interruption rating but
+does not establish clearing and let-through for the modeled voltage, current
+range and DC time constant. The accepted records retain the protection roles
+and nameplate facts. The installed circuit evaluator requires source-owned
+application rows to tie voltage, current, interruption and clearing to the
+chosen configuration. The unresolved `circuit:*:domain` results for the
+DC candidates indicate that missing projection. The same decision blocks
+when the verified breaker role excludes DC. A9N61506 is a DC candidate, but its nameplate and
+general listing do not establish clearing on the DDR-120B-12. Its protection
+mode and short-circuit envelope need source-specific minimum and maximum fault
+behavior, including the applicable current-limit mode, stored energy and return
+loop. The accepted 6006's published carry rating has a specified conductor and
+terminal configuration. Use that applicable configuration or provide a
+source-grounded rating for the actual hardware and conductor geometry.
+[Littelfuse KLDR data](https://www.littelfuse.com/assetdocs/kldr-datasheet?assetguid=8f8c3052-d0e1-411d-9a86-62bff0e1cf9a)
+[Schneider A9N61506](https://eshop.se.com/in/a9n61506.html)
+[MEAN WELL DDR-120 specification](https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF)
+[Blue Sea 6006 installation instructions](https://d2pyqmyd3fw2i.cloudfront.net/files/resources/instructions/990520240.pdf)
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted

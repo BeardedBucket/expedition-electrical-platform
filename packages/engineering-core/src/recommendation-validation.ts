@@ -1,3 +1,4 @@
+import installedOperating from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import operationalPlan from '../../../data/schemas/operational-plan.schema.json' with { type: 'json' };
 import standardsPlan from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
 import operationalReport from '../../../data/schemas/operational-adequacy.schema.json' with { type: 'json' };
@@ -33,6 +34,7 @@ const ajv = new Ctor({
   validateFormats: false,
 });
 for (const schema of [
+  installedOperating,
   operationalPlan,
   standardsPlan,
   operationalReport,

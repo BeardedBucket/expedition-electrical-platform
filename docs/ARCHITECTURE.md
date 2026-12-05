@@ -870,8 +870,11 @@ entry composes exact Phase 5 bindings with Phase 3 passports, then produces
 separate satisfied/unresolved preference fronts and retained excluded/deferred
 analysis. See [Recommendation and tradeoffs](RECOMMENDATION.md) for explicit
 commercial snapshots, structured facts, priority-tier semantics, complete bounded
-construction, late exact demand accounting and deterministic replay. No score,
-preference filter or builder signal changes engineering truth.
+construction, late exact demand accounting and deterministic replay. The
+closed fitted handoff uses the same Phase 5 adapter as direct installed
+evaluation. Phase 5 owns the replacement of a named abstract wire with
+exact installed edges. Phase 3 owns the resulting path, conductor, return,
+and protection checks. Preference filters do not change those results.
 
 Phase 3's generic optional `schedule_provenance` distinguishes requirement-owned
 timing from explicit evaluation input independently of endpoint identity/domain/W

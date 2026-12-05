@@ -760,16 +760,10 @@
         "pv_circuits": {
           "type": "array",
           "items": {
-            "type": "object",
-            "required": ["version", "controller_instance_id", "module_instances", "pv", "circuit"],
-            "properties": {
-              "version": { "const": "installed-pv-scenario.v3" },
-              "controller_instance_id": { "type": "string", "minLength": 1 },
-              "module_instances": { "type": "object" },
-              "pv": { "type": "object" },
-              "circuit": { "type": "object" }
-            },
-            "additionalProperties": false
+            "allOf": [
+              { "$ref": "#/$defs/installedPvScenario" },
+              { "properties": { "version": { "const": "installed-pv-scenario.v3" } } }
+            ]
           }
         },
         "operational_plan": {
@@ -788,6 +782,150 @@
     }
   },
   "$defs": {
+    "installedPvScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": { "enum": ["installed-pv-scenario.v2", "installed-pv-scenario.v3"] },
+        "controller_instance_id": { "type": "string", "minLength": 1 },
+        "module_instances": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "instance_id": { "type": "string", "minLength": 1 },
+                    "port_id": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["instance_id", "port_id"]
+                }
+              },
+              { "type": "null" }
+            ]
+          }
+        },
+        "pv": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "strings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "module_id": { "type": "string", "minLength": 1 },
+                  "series_count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                  "tracker_id": { "type": "string", "minLength": 1 },
+                  "terminal_id": { "type": "string", "minLength": 1 }
+                },
+                "required": ["id", "module_id", "series_count", "tracker_id", "terminal_id"]
+              }
+            },
+            "controller_id": { "type": "string", "minLength": 1 },
+            "cell_min_c": { "type": "number" },
+            "cell_max_c": { "type": "number" },
+            "start_cell_c": { "type": "number" },
+            "restart_cell_c": { "type": "number" },
+            "irradiance_w_m2": { "type": "number", "minimum": 0 },
+            "spectrum": { "type": "string", "minLength": 1 },
+            "battery_max_v": { "type": "number", "minimum": 0 },
+            "battery_nominal_v": { "type": "number", "minimum": 0 },
+            "current_upper_factors": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "isc": { "type": "number", "minimum": 0 },
+                "imp": { "type": "number", "minimum": 0 },
+                "rationale": { "type": "string", "minLength": 1 }
+              },
+              "required": ["isc", "imp", "rationale"]
+            },
+            "cell_temperature_rationale": { "type": "string", "minLength": 1 },
+            "protection_and_connector_evidence_ids": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          },
+          "required": ["strings", "controller_id"]
+        },
+        "circuit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": { "const": "installed-pv-circuit.v1" },
+            "wires": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "string_id": { "type": "string", "minLength": 1 },
+                  "from": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "instance_id": { "type": "string", "minLength": 1 },
+                      "port_id": { "type": "string", "minLength": 1 },
+                      "polarity": { "enum": ["positive", "negative"] }
+                    },
+                    "required": ["instance_id", "port_id", "polarity"]
+                  },
+                  "to": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "instance_id": { "type": "string", "minLength": 1 },
+                      "port_id": { "type": "string", "minLength": 1 },
+                      "polarity": { "enum": ["positive", "negative"] }
+                    },
+                    "required": ["instance_id", "port_id", "polarity"]
+                  },
+                  "ampacity_a": { "type": "number", "minimum": 0 },
+                  "voltage_rating_v": { "type": "number", "minimum": 0 },
+                  "resistance_ohm": { "type": "number", "minimum": 0 },
+                  "assumption_id": { "type": "string", "minLength": 1 }
+                },
+                "required": ["id", "string_id", "from", "to"]
+              }
+            },
+            "maximum_string_drop_v": { "type": "number", "minimum": 0 },
+            "overcurrent_devices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "string_id": { "type": "string", "minLength": 1 },
+                  "instance_id": { "type": "string", "minLength": 1 },
+                  "relationship_id": { "type": "string", "minLength": 1 },
+                  "protection_id": { "type": "string", "minLength": 1 },
+                  "prospective_fault_a": { "type": "number", "exclusiveMinimum": 0 }
+                },
+                "required": [
+                  "string_id",
+                  "instance_id",
+                  "relationship_id",
+                  "protection_id",
+                  "prospective_fault_a"
+                ]
+              }
+            }
+          },
+          "required": ["version", "wires"]
+        }
+      },
+      "required": ["version", "controller_instance_id", "module_instances", "pv"],
+      "if": { "properties": { "version": { "const": "installed-pv-scenario.v3" } } },
+      "then": { "required": ["circuit"] },
+      "else": { "not": { "required": ["circuit"] } }
+    },
     "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
     "nonnegative": { "type": "number", "minimum": 0 },
     "supply": {

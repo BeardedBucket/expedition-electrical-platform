@@ -3450,18 +3450,51 @@ function evaluateFunctionalArrays(
 ) {
   for (const array of context.arrays ?? []) {
     const controller = states.get(array.controller_use_id);
-    if (!controller || controller.fn.kind !== 'charge_controller')
+    const controllerUse = context.uses.find((use) => use.id === array.controller_use_id);
+    const record = controllerUse && owners.get(controllerUse.instance_id);
+    const rule = record?.conditional_engineering;
+    const path = record?.power_paths?.find((edge) => edge.id === controllerUse?.power_path_id);
+    // Some admitted production controllers have an exact conditional PV path
+    // but lack the optional authored functional profile. Keep module arithmetic
+    // and physical circuit checks available without inventing that profile or
+    // its tracker ratings. Phase 3 owns the separate conditional publication.
+    const conditionalPath =
+      !record?.engineering_profile?.functional_model &&
+      rule?.kind === 'pv_voltage' &&
+      path?.id === rule.path_id &&
+      path.from_port === rule.input_port_id &&
+      path.to_port === rule.battery_port_id &&
+      path.capability_id === controllerUse?.function_id &&
+      controllerUse.mode === 'charging' &&
+      controllerUse.direction === 'forward' &&
+      array.strings.every((string) => string.terminal_id === path.from_port);
+    if (
+      !controllerUse ||
+      !record ||
+      (controller ? controller.fn.kind !== 'charge_controller' : !conditionalPath)
+    )
       throw Error('PV array requires an exact charge-controller use');
+    if (!controller)
+      add(
+        array.id + '.controller_profile',
+        array.id,
+        undefined,
+        'The selected controller has a conditional PV path but no source-owned functional tracker profile',
+      );
+    const controllerRating = (quantities: string[]) =>
+      controller && functionalRating(controller.draft, controller.use, quantities, false);
     if (
       array.operating_input_voltage_v !== undefined &&
-      controller.use.input_voltage_v !== undefined &&
-      array.operating_input_voltage_v !== controller.use.input_voltage_v
+      controllerUse.input_voltage_v !== undefined &&
+      array.operating_input_voltage_v !== controllerUse.input_voltage_v
     )
       throw Error('Conflicting array/controller operating input voltage');
-    const operatingInputVoltage = array.operating_input_voltage_v ?? controller.use.input_voltage_v;
+    const operatingInputVoltage = array.operating_input_voltage_v ?? controllerUse.input_voltage_v;
     if (
       (context.arrays ?? []).filter(
-        (a) => states.get(a.controller_use_id)?.use.instance_id === controller.use.instance_id,
+        (a) =>
+          context.uses.find((use) => use.id === a.controller_use_id)?.instance_id ===
+          controllerUse.instance_id,
       ).length !== 1
     )
       throw Error(
@@ -3711,9 +3744,7 @@ function evaluateFunctionalArrays(
       const equalVoltage = strings.every(
         (s) => s.voc === strings[0]!.voc && s.vmp === strings[0]!.vmp,
       );
-      const trackerContract = controller.record.engineering_profile?.trackers?.find(
-        (t) => t.id === tracker,
-      );
+      const trackerContract = record.engineering_profile?.trackers?.find((t) => t.id === tracker);
       const declaredStrings = array.strings.filter((s) => s.tracker_id === tracker);
       const grouping =
         trackerContract?.grouping_status === 'source_supported' &&
@@ -3724,7 +3755,7 @@ function evaluateFunctionalArrays(
       if (!included) completeGroups = false;
       // Each established series-string Voc is independently comparable even if
       // parallel behavior is unresolved. No partial current/power bound is used.
-      const absolute = functionalRating(controller.draft, controller.use, ['max_input_voc'], false);
+      const absolute = controllerRating(['max_input_voc']);
       for (const [index, string] of strings.entries())
         add(
           array.id + '.' + tracker + '.string' + index + '.absolute_voc',
@@ -3775,14 +3806,14 @@ function evaluateFunctionalArrays(
         'W',
         ids,
       );
-      const fs = controller.draft.facts;
+      const fs = controller?.draft.facts ?? [];
       const qualify = (q: string) =>
         fs.filter(
           (f) =>
             f.quantity === q &&
             qualifyEngineeringProperty(f).typed &&
             f.conditions.every((c) =>
-              controller.use.conditions.some(
+              controllerUse.conditions.some(
                 (v) =>
                   v.key === c.key &&
                   v.unit === c.unit &&
@@ -3820,15 +3851,12 @@ function evaluateFunctionalArrays(
         trackerContract?.evidence_ids ?? [],
       );
       const mode = array.operating_mode;
-      const headroom = functionalRating(
-        controller.draft,
-        controller.use,
+      const headroom = controllerRating(
         mode === 'start'
           ? ['startup_delta_v', 'startup_headroom']
           : ['running_delta_v', 'running_headroom'],
-        false,
       );
-      const batteryVoltage = controller.use.output_voltage_v;
+      const batteryVoltage = controllerUse.output_voltage_v;
       add(
         array.id + '.' + tracker + '.headroom',
         array.id,
@@ -3861,7 +3889,7 @@ function evaluateFunctionalArrays(
         max?.evidence_ids ?? [],
       );
     }
-    const inputLimit = functionalRating(controller.draft, controller.use, ['max_input_isc'], false);
+    const inputLimit = controllerRating(['max_input_isc']);
     const upperIsc = array.current_upper_factors
       ? totalIsc * array.current_upper_factors.isc
       : undefined;
@@ -3900,7 +3928,7 @@ function evaluateFunctionalArrays(
         source_limit: inputLimit?.value ?? null,
       },
     );
-    const nominal = functionalRating(controller.draft, controller.use, ['nominal_pv_power'], false);
+    const nominal = controllerRating(['nominal_pv_power']);
     add(
       array.id + '.power_budget',
       array.id,
@@ -3915,8 +3943,8 @@ function evaluateFunctionalArrays(
         source_nominal_power_w: nominal?.value ?? null,
       },
     );
-    const output = controller.use.output_power_w,
-      efficiency = controller.use.efficiency_assumption;
+    const output = controllerUse.output_power_w,
+      efficiency = controllerUse.efficiency_assumption;
     if (output !== undefined) {
       if (
         efficiency &&

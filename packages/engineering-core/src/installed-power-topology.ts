@@ -4,6 +4,7 @@ import type { InstalledConnectionVerification } from './physical-connections.js'
 import type { SourceProtectionIntent } from './source-protection-coverage.js';
 import type { FittedConductorRun, InstalledCircuitWitness } from './installed-circuit.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
+import type { FittedRouteRealization } from './fitted-route-refinement.js';
 
 /** Installation owns domain assignments, wiring and enabled paths, never product capabilities. */
 export interface InstalledElectricalDomain {
@@ -55,6 +56,7 @@ export type InstalledPowerEdge =
     };
 
 export interface InstalledPowerTopology {
+  readonly fitted_route_realization?: FittedRouteRealization;
   readonly source_protection?: SourceProtectionIntent;
   readonly fitted_conductors?: readonly FittedConductorRun[];
   readonly return_links?: readonly InstalledReturnLink[];

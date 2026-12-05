@@ -35,6 +35,13 @@ import {
   bindProductSelection,
 } from '../src/product-selection.js';
 import { qualifyEngineeringProperty } from '../src/qualified-engineering-properties.js';
+import {
+  evaluateRecommendation,
+  parseRecommendation,
+  serializeRecommendation,
+  type SystemHandoffOptions,
+} from '../src/recommendation.js';
+import { recommendationRequest } from './fixtures/recommendation.js';
 
 // Portable project-authored numeric fixtures. No manufacturer claim, source
 // acceptance or canonical verification event is fabricated by these tests.
@@ -1584,4 +1591,241 @@ describe('residual premise and peak-mode applicability', () => {
       expect(r.passport.result.status).toBe('unresolved');
     },
   );
+});
+
+it('binds the fitted two-pole series circuit through Phase 5 and preserves incomplete wire ratings', () => {
+  const f = pvFixture(2, 1);
+  const [rawModule, rawController] = f.catalog as [ComponentLibraryRecord, ComponentLibraryRecord];
+  const module = verifySyntheticRecord({
+    ...rawModule,
+    verification_status: 'verified',
+    ports: [{ id: 'function.output', domain: 'dc', direction: 'output', voltage_v: 20 }],
+  } satisfies ComponentLibraryRecord);
+  rawController.engineering_profile!.evidence =
+    rawController.engineering_profile!.source_specification!.facts.map((fact) => ({
+      ...rawModule.engineering_profile!.evidence[0]!,
+      id: fact.id,
+      model: rawController.model!,
+    }));
+  const controller = verifySyntheticRecord({
+    ...rawController,
+    verification_status: 'verified',
+    capabilities: [{ id: 'pv', type: 'solar_energy_conversion' }],
+    ports: [
+      { id: 'function.input', domain: 'dc', direction: 'input', voltage_v: 40 },
+      { id: 'battery', domain: 'dc', direction: 'output', voltage_v: 24, power_w: 200 },
+    ],
+    power_paths: [
+      { id: 'pv', capability_id: 'pv', from_port: 'function.input', to_port: 'battery' },
+    ],
+  } satisfies ComponentLibraryRecord);
+  const ocpd = verifySyntheticRecord({
+    id: 'fixture.e1.pv-protector',
+    verification_status: 'verified',
+    manufacturer: 'Project fixture',
+    model: 'Synthetic PV protector',
+    ports: ['line', 'load'].map((id) => ({
+      id,
+      domain: 'dc' as const,
+      direction: 'bidirectional' as const,
+      voltage_v: 60,
+    })),
+    protection: {
+      instances: [
+        {
+          id: 'ocpd',
+          function: 'overcurrent',
+          application: 'external_circuit',
+          target: { kind: 'conductive_relationship', id: 'branch' },
+        },
+      ],
+    },
+    conductive_relationships: [
+      {
+        id: 'branch',
+        participants: [
+          { kind: 'port', id: 'line' },
+          { kind: 'port', id: 'load' },
+        ],
+        constraints: [
+          {
+            id: 'carry',
+            kind: 'continuous_rating',
+            quantity: 'current',
+            unit: 'A',
+            domain: 'dc',
+            value: 10,
+          },
+        ],
+        interruption_capabilities: [
+          {
+            id: 'fault',
+            kind: 'fault_current_interrupting',
+            domain: 'dc',
+            current: 100,
+            voltage: 60,
+          },
+        ],
+      },
+    ],
+  } satisfies ComponentLibraryRecord);
+  const generation = generateArchitectures({
+    schema_version: '2.0.0',
+    assumptions: [
+      {
+        id: 'wiring',
+        origin: 'project',
+        statement:
+          'Hypothetical separate PV conductors and fault budget for this controlled 25 degree C reference point.',
+      },
+    ],
+    requirements: {
+      id: 'fixture.e1.solar',
+      fixed_house_voltage_v: 24,
+      loads: [],
+      storage: { required: false },
+      charging_sources: [
+        {
+          id: 'sun',
+          kind: 'solar',
+          domain: { kind: 'pv_dc', nominal_voltage_v: 40 },
+          required_output_power_w: 100,
+        },
+      ],
+    },
+  });
+  const candidate = generation.candidates[0]!;
+  const selection = evaluateProductSelection({
+    schema_version: '1.0.0',
+    generation,
+    candidate_id: candidate.id,
+    corpus: [controller],
+    fixed_existing: [],
+    assemblies: [],
+  });
+  const { role, candidates } = selection.roles[0]!;
+  const binding = candidates[0]!.bindings.find((b) =>
+    Object.values(b.witness.paths).includes('pv'),
+  )!;
+  const array = f.context.arrays![0]!;
+  const string = array.strings[0]!;
+  const members = string.module_instance_ids.map((id) => ({
+    instance_id: id,
+    port_id: 'function.output',
+  }));
+  const functional = { ...f.context, uses: [{ ...f.context.uses[0]!, instance_id: role.id }] };
+  const cp = { instance_id: role.id, port_id: string.terminal_id };
+  const wire = (id: string, from: typeof cp, to: typeof cp, voltage?: number) => ({
+    id,
+    string_id: string.id,
+    from: { ...from, polarity: 'positive' as const },
+    to: { ...to, polarity: 'negative' as const },
+    ...(voltage === undefined ? {} : { voltage_rating_v: voltage }),
+    ampacity_a: 12,
+    resistance_ohm: 0.01,
+    assumption_id: 'wiring',
+  });
+  const evaluate = (
+    options: { voltage?: number; omitReturn?: boolean; swapReturn?: boolean } = {},
+  ) => {
+    const returnWire = wire('negative-return', cp, members[0]!, 60);
+    const positiveWire = wire('positive-feed', members[1]!, cp, 60);
+    const choices = [{ role_id: role.id, component_id: controller.id, binding_id: binding.id }];
+    const handoff: SystemHandoffOptions = {
+      functional_engineering: functional,
+      pv_modules: members.map((m) => ({
+        ...m,
+        record: module,
+        source_endpoint_id: 'domain.source.sun',
+      })),
+      fitted_wiring: {
+        component_instances: [{ id: 'protector', component_id: ocpd.id, status: 'selected' }],
+        component_records: [ocpd],
+      },
+      installed_pv: {
+        version: 'installed-pv-scenario.v3',
+        controller_instance_id: role.id,
+        module_instances: { [string.id]: members },
+        pv: {
+          controller_id: controller.id,
+          strings: [
+            {
+              id: string.id,
+              tracker_id: string.tracker_id,
+              terminal_id: string.terminal_id,
+              module_id: module.id,
+              series_count: 2,
+            },
+          ],
+          cell_min_c: 25,
+          cell_max_c: 25,
+          irradiance_w_m2: array.irradiance_w_m2,
+          spectrum: array.spectrum,
+          current_upper_factors: array.current_upper_factors,
+        },
+        circuit: {
+          version: 'installed-pv-circuit.v1',
+          wires: [
+            ...(options.omitReturn
+              ? []
+              : [
+                  {
+                    ...returnWire,
+                    from: {
+                      ...returnWire.from,
+                      polarity: options.swapReturn ? ('positive' as const) : ('negative' as const),
+                    },
+                  },
+                ]),
+            wire('series-link', members[0]!, members[1]!, options.voltage),
+            { ...positiveWire, to: { ...positiveWire.to, polarity: 'positive' } },
+          ],
+          maximum_string_drop_v: 1,
+          overcurrent_devices: [
+            {
+              string_id: string.id,
+              instance_id: 'protector',
+              relationship_id: 'branch',
+              protection_id: 'ocpd',
+              prospective_fault_a: 50,
+            },
+          ],
+        },
+      },
+    };
+    const bound = bindProductSelection(selection, choices, handoff);
+    const passport = evaluateInstalledSystem(bound.input, bound.catalog);
+    const request = recommendationRequest([{ selection, handoff }]);
+    const result = evaluateRecommendation({
+      ...request,
+      construction: {
+        mode: 'explicit',
+        choices: [{ selection_digest: selection.result_digest, bindings: choices }],
+      },
+    });
+    expect(result.options[0]?.passport).toEqual(passport);
+    expect(result.warnings).toContain('tradeoffs_cover_selected_roles_only');
+    if (options.voltage === 60 && !options.omitReturn && !options.swapReturn)
+      expect(parseRecommendation(serializeRecommendation(result))).toEqual(result);
+    return passport;
+  };
+  const decision = (report: ReturnType<typeof evaluateInstalledSystem>, suffix: string) =>
+    report.decisions.find((d) => d.id === 'pv-circuit:' + role.id + ':' + suffix);
+  const report = evaluate({ voltage: 60 });
+  expect(decision(report, 's0.two_pole_topology')?.status).toBe('satisfied');
+  expect(decision(report, 's0.voltage_drop')).toMatchObject({
+    status: 'satisfied',
+    inputs: { current_a: 6, resistance_ohm: 0.03 },
+  });
+  expect(decision(report, 's0.external_ocpd')?.status).toBe('satisfied');
+  expect(decision(evaluate(), 'series-link.voltage')?.status).toBe('unresolved');
+  expect(decision(evaluate(), 's0.external_ocpd')?.status).toBe('unresolved');
+  expect(decision(evaluate({ voltage: 47 }), 'series-link.voltage')?.status).toBe('blocked');
+  expect(
+    decision(evaluate({ voltage: 60, omitReturn: true }), 's0.two_pole_topology')?.status,
+  ).toBe('unresolved');
+  expect(
+    decision(evaluate({ voltage: 60, swapReturn: true }), 's0.two_pole_topology')?.status,
+  ).toBe('blocked');
+  expect(parseEngineeringPassport(serializeEngineeringPassport(report))).toEqual(report);
 });

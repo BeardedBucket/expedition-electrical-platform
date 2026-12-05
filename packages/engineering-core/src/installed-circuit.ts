@@ -1,4 +1,5 @@
 import type { ComponentLibraryRecord } from './component-library.js';
+import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
@@ -541,7 +542,10 @@ export function evaluateInstalledCircuits(
       throw new TypeError('Installed protection route references a missing edge');
     const before = pathEdges.slice(0, supply.edge_ids.indexOf(protective.id)).reverse();
     const lastConversion = before.findIndex((e) => e?.kind === 'power_path');
-    const sourceSide = before.slice(0, lastConversion === -1 ? before.length : lastConversion);
+    const sourceSide =
+      lastConversion === -1
+        ? [...before, ...fittedSupplyApproach(context, supply.from).reverse()]
+        : before.slice(0, lastConversion);
     const after = pathEdges.slice(supply.edge_ids.indexOf(protective.id) + 1);
     const nextBoundary = after.findIndex(
       (e) =>
@@ -1069,7 +1073,8 @@ export function evaluateInstalledCircuits(
           sharedReturn,
         );
         const ends = run.return_endpoints?.map((id) => bindings.get(id)?.instance_id) ?? [];
-        const downstreamInstance = bindings.get(wire.to)?.instance_id;
+        const downstreamInstance = (bindings.get(wire.to) ?? fittedDemandBinding(context, wire.to))
+          ?.instance_id;
         const sourceInstances = sourceSide
           .flatMap((s) => [bindings.get(s!.from)?.instance_id, bindings.get(s!.to)?.instance_id])
           .filter((id) => id && id !== protectiveInstanceId);
@@ -1159,7 +1164,8 @@ export function evaluateInstalledCircuits(
                 return 'blocked' as const;
               };
               if (t.conductor !== requested) return incompatible();
-              const binding = bindings.get(t.endpoint_id);
+              const binding =
+                bindings.get(t.endpoint_id) ?? fittedDemandBinding(context, t.endpoint_id);
               const model = binding ? componentFor(binding.instance_id) : undefined;
               const terminalDomain = binding && context.endpointDomain(binding.id);
               if (

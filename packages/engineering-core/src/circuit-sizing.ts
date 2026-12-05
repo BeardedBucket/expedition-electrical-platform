@@ -1,3 +1,4 @@
+import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { InstalledCircuitWitness, InterruptingApplication } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
@@ -401,7 +402,10 @@ export function sizeInstalledCircuit(
   const evidence: string[] = [];
   const upstream = new Set([supply.from, protect.from]);
   const downstream = new Set([protect.to]);
-  for (const p of path.slice(0, index).reverse()) {
+  const before = path.slice(0, index);
+  if (before.every((edge) => edge.kind !== 'power_path'))
+    for (const edge of fittedSupplyApproach(context, supply.from)) upstream.add(edge.from);
+  for (const p of before.reverse()) {
     if (p.kind === 'power_path') {
       upstream.add(p.to);
       break;
@@ -416,6 +420,12 @@ export function sizeInstalledCircuit(
     }
     downstream.add(p.from);
     downstream.add(p.to);
+  }
+  // A fitted load terminal supplies the equipment envelope, while the
+  // requirement-owned endpoint still supplies route demand and provenance.
+  for (const endpoint of [...downstream]) {
+    const fitted = fittedDemandBinding(context, endpoint);
+    if (fitted) downstream.add(fitted.id);
   }
   const contiguous =
     path.every((edge, i) => edge.from === (i === 0 ? supply.from : path[i - 1]!.to)) &&

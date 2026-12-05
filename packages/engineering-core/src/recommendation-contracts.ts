@@ -9,7 +9,10 @@ import type {
   ComponentAdvisoryEvaluation,
 } from './advisory.js';
 
-export type SystemHandoffOptions = NonNullable<Parameters<typeof bindProductSelection>[2]>;
+export type SystemHandoffOptions = Omit<
+  NonNullable<Parameters<typeof bindProductSelection>[2]>,
+  'evaluation_context' | 'installed_source_drafts'
+>;
 export interface SelectionOptionSource {
   readonly selection: ProductSelectionResult;
   readonly handoff: SystemHandoffOptions;
@@ -233,7 +236,7 @@ export interface PairwiseComparison {
 }
 export interface RecommendationResult {
   readonly schema_version: '1.0.0';
-  readonly engine_revision: 'recommendation/1.0.0';
+  readonly engine_revision: 'recommendation/1.2.0';
   readonly input: RecommendationInput;
   readonly input_digest: string;
   readonly policy: RecommendationPolicy;

@@ -339,13 +339,19 @@ export function evaluateInstalledPvCircuit(
     );
     const ocpd = circuit.overcurrent_devices?.find((d) => d.string_id === s.id);
     const r = ocpd ? recordFor(ocpd.instance_id) : undefined;
+    // Only construct a concrete protection budget when every wire rating is
+    // present and usable. The per-wire checks retain any explicit zero or
+    // undersized rating; omitted voltage is unknown, never a zero-volt rating.
+    const usableRatings = (ratings: readonly (number | undefined)[]): ratings is number[] =>
+      ratings.length > 0 && ratings.every((rating) => rating !== undefined && rating > 0);
     const ampacities = wires.map((w) => w.ampacity_a);
+    const voltageRatings = wires.map((w) => w.voltage_rating_v);
     const witness =
       ocpd &&
       topology === true &&
       complete &&
-      ampacities.length &&
-      ampacities.every((a) => a !== undefined) &&
+      usableRatings(ampacities) &&
+      usableRatings(voltageRatings) &&
       circuit.maximum_string_drop_v !== undefined
         ? {
             version: 'circuit-rating-witness.v1' as const,
@@ -354,8 +360,8 @@ export function evaluateInstalledPvCircuit(
             protection_id: ocpd.protection_id,
             domain: 'dc' as const,
             prospective_fault_a: ocpd.prospective_fault_a,
-            conductor_ampacity_a: Math.min(...(ampacities as number[])),
-            conductor_voltage_rating_v: Math.min(...wires.map((w) => w.voltage_rating_v ?? 0)),
+            conductor_ampacity_a: Math.min(...ampacities),
+            conductor_voltage_rating_v: Math.min(...voltageRatings),
             loop_resistance_ohm: resistance,
             maximum_drop_v: circuit.maximum_string_drop_v,
             assumption_id: wires[0]!.assumption_id!,

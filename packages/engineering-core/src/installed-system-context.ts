@@ -10,6 +10,7 @@ import {
 } from './project-policy-authority.js';
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
+import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import { validateReferenceSystem } from './reference-system.js';
 import ruleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import {
@@ -33,7 +34,7 @@ import type {
 
 // Version owns interpretation and composition, not manufacturer revision. Bump
 // alongside rule data whenever behavior changes; replay requires exact equality.
-export const WHOLE_SYSTEM_EVALUATOR_REVISION = 'installed-system-proof/1.5.0';
+export const WHOLE_SYSTEM_EVALUATOR_REVISION = 'installed-system-proof/1.6.1';
 const freezeRuleData = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freezeRuleData);
@@ -188,6 +189,11 @@ export const createInstalledSystemContext = (
     if (!domain) throw new TypeError(`Missing endpoint '${id}'.`);
     return domain;
   };
+  assertFittedRouteRealization(
+    topology,
+    request.requirements.supplies,
+    (id) => endpointDomain(id).id,
+  );
   const componentFor = (instanceId: string): ComponentLibraryRecord => {
     const component = components.get(instances.get(instanceId)?.component_id ?? '');
     if (!component) throw new TypeError(`Missing component instance '${instanceId}'.`);

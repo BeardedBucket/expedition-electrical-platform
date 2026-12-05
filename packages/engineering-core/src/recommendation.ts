@@ -30,7 +30,7 @@ import {
   validateEvidenceCollection,
 } from './advisory.js';
 
-export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.0.0' as const;
+export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.2.0' as const;
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -41,6 +41,29 @@ freeze(defaultPolicy);
 export const recommendationPolicy = defaultPolicy as RecommendationPolicy;
 const unique = (keys: readonly string[], label: string): void => {
   if (new Set(keys).size !== keys.length) throw new TypeError(`Duplicate ${label}.`);
+};
+
+// Opt-in handoffs can contain deeply nested engineering rows. Charge every
+// retained value against the existing observation budget, plus one unit per
+// 1024 UTF-16 code units in text to bound large notes. The unit is operational
+// accounting, not an engineering limit. Legacy accounting remains additive.
+const handoffWork = (value: unknown, budget: number): number => {
+  const pending = [value];
+  let count = 0;
+  while (pending.length) {
+    const item = pending.pop();
+    count += 1 + (typeof item === 'string' ? Math.floor(item.length / 1024) : 0);
+    if (count > budget)
+      throw new TypeError('Recommendation fitted handoff exceeds observation bound.');
+    if (item && typeof item === 'object') {
+      for (const child of Object.values(item)) {
+        if (count + pending.length >= budget)
+          throw new TypeError('Recommendation fitted handoff exceeds observation bound.');
+        pending.push(child);
+      }
+    }
+  }
+  return count;
 };
 
 export const evaluateRecommendation = (
@@ -66,6 +89,22 @@ export const evaluateRecommendation = (
     input.sources.reduce(
       (n, s) =>
         n +
+        [
+          s.handoff.functional_engineering,
+          s.handoff.installed_operating,
+          s.handoff.installed_pv,
+          s.handoff.pv_modules,
+          s.handoff.fitted_wiring?.route_refinement,
+          s.handoff.fitted_wiring?.installed_circuits,
+          s.handoff.fitted_wiring?.connection_verifications,
+          s.handoff.fitted_wiring?.pv_voltage_bases,
+          s.handoff.fitted_wiring?.battery_bases,
+        ]
+          .filter((entry) => entry !== undefined)
+          .reduce<number>(
+            (m, entry) => m + handoffWork(entry, policy.bounds.max_observations - n - m),
+            0,
+          ) +
         (s.handoff.device_states?.length ?? 0) +
         (s.handoff.project_demand_schedules?.reduce((m, d) => m + d.schedule.length, 0) ?? 0) +
         (s.handoff.fitted_wiring?.component_records?.length ?? 0) +
@@ -207,16 +246,24 @@ export const evaluateRecommendation = (
         .map((f) => f.id)
         .sort(stableCompare);
       const advisory = normalized.context.advisory
-        ? [...new Set(choice.bindings.map((b) => b.component_id))].sort(stableCompare).map((id) => {
-            const a = normalized.context.advisory!;
-            return evaluateComponentAdvisories(
-              id,
-              a.records,
-              a.evidence,
-              a.evaluated_at,
-              a.configuration,
-            );
-          })
+        ? [
+            ...new Set(
+              exact.passport.input.architecture.installation.component_instances?.map(
+                (instance) => instance.component_id,
+              ),
+            ),
+          ]
+            .sort(stableCompare)
+            .map((id) => {
+              const a = normalized.context.advisory!;
+              return evaluateComponentAdvisories(
+                id,
+                a.records,
+                a.evidence,
+                a.evaluated_at,
+                a.configuration,
+              );
+            })
         : [];
       facts.push({
         id: `fact.${passportDigest({ option_id: exact.id, kind: 'advisory_context', subject: { kind: 'system' } }).slice(7)}`,
@@ -325,7 +372,9 @@ export const evaluateRecommendation = (
         : ['recommendation_policy_requires_human_review']),
       ...(normalized.context.advisory ? [] : ['advisory_context_missing']),
       ...(construction.status === 'complete' ? [] : ['option_space_bound_exceeded']),
-      ...(normalized.sources.some((s) => s.handoff.fitted_wiring?.component_instances?.length)
+      ...(normalized.sources.some(
+        (s) => s.handoff.fitted_wiring?.component_instances?.length || s.handoff.pv_modules?.length,
+      )
         ? ['tradeoffs_cover_selected_roles_only']
         : []),
     ],
@@ -334,6 +383,12 @@ export const evaluateRecommendation = (
 };
 
 const reconstruct = (value: unknown): RecommendationResult => {
+  const revision =
+    value && typeof value === 'object'
+      ? Object.getOwnPropertyDescriptor(value, 'engine_revision')?.value
+      : undefined;
+  if (typeof revision === 'string' && revision !== RECOMMENDATION_ENGINE_REVISION)
+    throw new TypeError('Unsupported recommendation engine revision: ' + revision);
   assertRecommendationSchema(value, 'result');
   const result = value as RecommendationResult;
   const { result_digest: digest, ...body } = result;
