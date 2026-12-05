@@ -1,0 +1,270 @@
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import type {
+  DcDesignInput,
+  DcDesignOperatingCase,
+  DcDesignSource,
+  DcDesignSourceDispatch,
+} from './dc-system-design-contracts.js';
+import {
+  simulateEnergyTrajectory,
+  type EnergyStore,
+  type OperationalSlice,
+} from './operational-plan.js';
+
+export const designSources = (input: DcDesignInput) => [
+  input.source,
+  ...(input.additional_sources ?? []),
+];
+
+export const sourceAvailability = (
+  input: DcDesignInput,
+  source: DcDesignSource,
+  point: DcDesignOperatingCase,
+) =>
+  Math.min(
+    source.id === input.source.id
+      ? point.source_available_w
+      : (point.additional_source_available_w?.[source.id] ?? 0),
+    source.maximum_current_a * source.voltage_v,
+  );
+
+export type DcSourceEquipment = {
+  source: DcDesignSource;
+  efficiency: number;
+  output_max_w: number;
+  operating_status: 'satisfied' | 'unresolved' | 'blocked';
+};
+
+const limit = (value: number | { max: number } | null | undefined) =>
+  typeof value === 'number' ? value : value?.max;
+
+export function qualifyDcSource(
+  source: DcDesignSource,
+  record: ComponentLibraryRecord | undefined,
+  volts: number,
+): DcSourceEquipment | undefined {
+  const path = record?.power_paths?.length === 1 ? record.power_paths[0] : undefined;
+  const efficiency = record?.efficiency_fraction;
+  if (
+    !record ||
+    !path ||
+    !hasCurrentCanonicalVerification(record) ||
+    typeof efficiency !== 'number' ||
+    !(efficiency > 0 && efficiency <= 1)
+  )
+    return;
+  const input = record.ports?.find((port) => port.id === path.from_port);
+  const output = record.ports?.find((port) => port.id === path.to_port);
+  const inputA = limit(input?.current_a);
+  const inputW = limit(input?.power_w);
+  const outputA = limit(output?.current_a);
+  const outputW = limit(output?.power_w);
+  const range = source.voltage_range_v ?? { min: source.voltage_v, max: source.voltage_v };
+  const inputVoltage = input?.voltage_v;
+  const inputRange =
+    typeof inputVoltage === 'number' ? { min: inputVoltage, max: inputVoltage } : inputVoltage;
+  const sourceCurrentBoundW = source.maximum_current_a * range.min;
+  const mode = record.engineering_profile?.functional_model?.functions.find(
+    (fn) => fn.kind === 'charge_controller',
+  );
+  const output_max_w = Math.min(
+    outputW ?? Infinity,
+    (outputA ?? Infinity) * volts,
+    (inputW ?? Infinity) * efficiency,
+    (inputA ?? Infinity) * range.min * efficiency,
+    sourceCurrentBoundW * efficiency,
+  );
+  return {
+    source,
+    efficiency,
+    output_max_w,
+    operating_status:
+      (source.regulation && source.regulation.voltage_target_v !== volts) ||
+      (inputRange && (range.min < inputRange.min || range.max > inputRange.max))
+        ? 'blocked'
+        : !source.regulation ||
+            !mode ||
+            !inputRange ||
+            (inputA === undefined && inputW === undefined) ||
+            (outputA === undefined && outputW === undefined)
+          ? 'unresolved'
+          : 'satisfied',
+  };
+}
+
+/** These are declared demand/availability changes inside one requirement interval.
+ * The shared trajectory later adds exact SOC boundaries to this inventory. */
+function operatingWindows(input: DcDesignInput) {
+  let elapsed = 0;
+  return input.operating_cases.flatMap((point) => {
+    let state = {
+      ...point,
+      charge_enabled: input.storage.operation?.charge_enabled,
+      discharge_enabled: input.storage.operation?.discharge_enabled,
+    };
+    const changes = point.changes ?? [];
+    return [0, ...changes.map((change) => change.offset_h)].map((offset, i) => {
+      const start_h = elapsed + offset;
+      const end_h = elapsed + (changes[i]?.offset_h ?? point.hours);
+      if (i > 0) state = { ...state, ...changes[i - 1] };
+      if (i === changes.length) elapsed = end_h;
+      return { state, start_h, end_h, interval_id: point.id };
+    });
+  });
+}
+
+export function proposeDcDispatch(
+  input: DcDesignInput,
+  volts: number,
+  store: EnergyStore,
+  sources: readonly DcSourceEquipment[],
+  loadPower: (point: DcDesignOperatingCase) => number | undefined,
+) {
+  const windows = operatingWindows(input).map((window) => {
+    const { state } = window;
+    const load_bus_w = loadPower(state);
+    const capacity = sources.map(({ source, efficiency, output_max_w }) => {
+      const inputW = sourceAvailability(input, source, state);
+      return {
+        available_input_w: inputW,
+        available_output_w: Math.min(inputW * efficiency, output_max_w),
+      };
+    });
+    const available = capacity.reduce((sum, row) => sum + row.available_output_w, 0);
+    const chargeLimit = state.charge_enabled === false ? 0 : state.requested_charge_a;
+    const proposed =
+      load_bus_w === undefined ? undefined : Math.min(available, load_bus_w + chargeLimit * volts);
+    const slice: OperationalSlice = {
+      start_h: window.start_h,
+      end_h: window.end_h,
+      ...(load_bus_w === undefined ? {} : { load_bus_w }),
+      ...(proposed === undefined ? {} : { source_bus_w: proposed }),
+      charge_limit_a: chargeLimit,
+      ...(state.discharge_enabled === false ? { discharge_enabled: false } : {}),
+      mandatory: 'satisfied',
+      causes: [],
+      trace: window.interval_id,
+    };
+    return { ...window, capacity, available, slice };
+  });
+  const trajectory = simulateEnergyTrajectory(
+    windows.map((window) => window.slice),
+    store,
+  );
+  const usableWh =
+    store.nominal_wh === undefined || store.usable_fraction === undefined
+      ? undefined
+      : store.nominal_wh * store.usable_fraction;
+  const settings = input.charging_control;
+  const control: ChargingControlPlan | undefined = settings && {
+    version: settings.version,
+    bank_id: 'storage',
+    assumption_id: settings.assumption_id,
+    coordination: settings.coordination,
+    load_step_response: settings.load_step_response,
+    bms_response: settings.bms_response,
+    sources: sources.flatMap(({ source }) =>
+      source.regulation ? [{ source_id: source.id, ...source.regulation }] : [],
+    ),
+    intervals: [],
+  };
+
+  let windowIndex = 0;
+  return {
+    trajectory,
+    windows: trajectory.steps.map((step, index) => {
+      while (windows[windowIndex]!.end_h <= step.start_h && windowIndex + 1 < windows.length)
+        windowIndex++;
+      const window = windows[windowIndex]!;
+      const hours = step.end_h - step.start_h;
+      const load = window.slice.load_bus_w!;
+      const servedLoad = step.unserved_wh > 0 ? step.delivered_wh / hours : load;
+      // Dispatch generation actually consumed at this SOC, then allocate it
+      // to explicit controller priorities. Availability is never a command.
+      let remaining = Math.min(window.available, (step.generation_wh - step.curtailed_wh) / hours);
+      const dispatch: DcDesignSourceDispatch[] = sources.map(({ source, efficiency }, i) => {
+        const capacity = window.capacity[i]!;
+        const delivered_output_w = Math.min(capacity.available_output_w, remaining);
+        remaining -= delivered_output_w;
+        const delivered_input_w = delivered_output_w / efficiency;
+        return {
+          source_id: source.id,
+          ...capacity,
+          delivered_output_w,
+          delivered_input_w,
+          conversion_loss_w: delivered_input_w - delivered_output_w,
+          curtailed_output_w: capacity.available_output_w - delivered_output_w,
+        };
+      });
+      const output = dispatch.reduce((sum, source) => sum + source.delivered_output_w, 0);
+      const initialWh =
+        index === 0 && 'initial_wh' in trajectory
+          ? trajectory.initial_wh
+          : trajectory.steps[index - 1]?.ending_wh;
+      const band =
+        usableWh !== undefined && initialWh !== undefined
+          ? store.acceptance?.find(
+              (candidate) =>
+                initialWh >= usableWh * candidate.lower_soc &&
+                initialWh < usableWh * candidate.upper_soc,
+            )
+          : undefined;
+      const chargeAcceptance =
+        usableWh !== undefined &&
+        initialWh !== undefined &&
+        store.maximum_soc !== undefined &&
+        initialWh >= usableWh * store.maximum_soc
+          ? 0
+          : band
+            ? Math.min(window.slice.charge_limit_a!, band.max_current_a)
+            : undefined;
+      // Use the modeled acceptance as the independent limit. Its finite
+      // confirmation comes from the trajectory and must not be inferred from
+      // the commanded dispatch when sources cannot meet a charge objective.
+      const limit = chargeAcceptance ?? window.slice.charge_limit_a!;
+      const charge = evaluateChargingBus({
+        bus_voltage_v: volts,
+        source_available_w: window.available,
+        source_dispatched_w: output,
+        load_bus_w: servedLoad,
+        battery_current_limit_a: limit,
+        ...(window.state.charge_enabled === undefined
+          ? {}
+          : { charge_enabled: window.state.charge_enabled }),
+        ...(control ? { control } : {}),
+        active_source_ids: dispatch
+          .filter((row) => row.available_output_w > 0)
+          .map((row) => row.source_id),
+      });
+      return {
+        point: { ...window.state, id: 'operating-point-' + (index + 1), hours },
+        interval_id: window.interval_id,
+        start_h: step.start_h,
+        end_h: step.end_h,
+        dispatch,
+        charge,
+        chargeLimit: limit,
+        load,
+        servedLoad,
+        output,
+        unserved_wh: step.unserved_wh,
+        charge_shortfall:
+          window.available > 0 &&
+          chargeAcceptance !== undefined &&
+          window.available < load + chargeAcceptance * volts,
+        dispatch_status:
+          sources.some((source) => source.operating_status === 'blocked') ||
+          (window.state.discharge_enabled === false && load > output)
+            ? ('blocked' as const)
+            : sources.some((source) => source.operating_status === 'unresolved') ||
+                (control &&
+                  control.coordination !== 'battery_current_feedback' &&
+                  sources.length > 1)
+              ? ('unresolved' as const)
+              : ('satisfied' as const),
+      };
+    }),
+  };
+}

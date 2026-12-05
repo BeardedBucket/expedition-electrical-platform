@@ -9,10 +9,26 @@ import { conversionPowerToCurrent } from './calculations.js';
 import { evaluateChargingBus } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { DcDesignInput, DcDemandCase } from './dc-system-design-contracts.js';
-import { fitDcDesign } from './dc-system-design-fitting.js';
+import {
+  designSources,
+  proposeDcDispatch,
+  qualifyDcSource,
+  sourceAvailability,
+} from './dc-system-design-operating.js';
+import {
+  planDcStorageAssembly,
+  storageAlternatives,
+  storageAssemblyDuty,
+  storageUnit,
+} from './dc-system-design-storage.js';
+import { fitDcDesign, fitDcStorageInterconnections } from './dc-system-design-fitting.js';
 import { searchDcDesign, type ChooseDesignOption } from './dc-system-design-search.js';
 import type { FunctionalEngineeringContext } from './engineering-functions.js';
-import { simulateEnergyTrajectory, type OperationalSlice } from './operational-plan.js';
+import {
+  simulateEnergyTrajectory,
+  type EnergyStore,
+  type OperationalSlice,
+} from './operational-plan.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   bindProductSelection,
@@ -41,12 +57,59 @@ function unique(ids: readonly string[]) {
 
 function validate(input: DcDesignInput) {
   const basis = input.installation;
+  const sources = designSources(input);
+  const additional = sources.slice(1).map(({ id }) => id);
+  const version2 = input.schema_version === 'dc-system-design.v2';
+  const validAvailability = (values: Readonly<Record<string, number>> | undefined) =>
+    values !== undefined &&
+    Object.keys(values).length === additional.length &&
+    additional.every((id) => Object.hasOwn(values, id) && nonnegative(values[id]!));
   // Operational replay embeds one exact selection and proof per case. These
   // conservative work bounds cap that portable expansion independently of
   // Phase 4's architecture search and Phase 6's per-recommendation budget.
   if (
-    input.schema_version !== 'dc-system-design.v1' ||
-    !unique([input.id, input.source.id]) ||
+    !unique([input.id, ...sources.map(({ id }) => id)]) ||
+    (version2 &&
+      (additional.length < 1 ||
+        sources.some(
+          (source) =>
+            !positive(source.voltage_v) ||
+            !positive(source.maximum_current_a) ||
+            (source.voltage_range_v &&
+              (source.voltage_range_v.min > source.voltage_v ||
+                source.voltage_range_v.max < source.voltage_v)),
+        ) ||
+        !unique((basis.converter_faults ?? []).map((row) => row.load_id)) ||
+        basis.converter_faults?.some(
+          (row) => !input.loads.some((load) => load.id === row.load_id),
+        ) ||
+        !unique(
+          (input.storage.assembly?.sharing ?? []).map((row) => String(row.available_strings)),
+        ) ||
+        [
+          basis.storage_fault,
+          basis.combined_house_fault,
+          ...(basis.converter_faults ?? []).map((row) => row.output),
+          ...sources.flatMap((source) => [source.input_fault, source.output_fault]),
+        ].some(
+          (fault) =>
+            fault &&
+            (fault.prospective_a.min > fault.prospective_a.max ||
+              fault.working_voltage_v.min > fault.working_voltage_v.max),
+        ) ||
+        input.operating_cases.reduce((sum, row) => sum + 1 + (row.changes?.length ?? 0), 0) > 24 ||
+        input.operating_cases.some(
+          (row) =>
+            !validAvailability(row.additional_source_available_w) ||
+            row.changes?.some(
+              (change, i, list) =>
+                change.offset_h <= (list[i - 1]?.offset_h ?? 0) ||
+                change.offset_h >= row.hours ||
+                (change.additional_source_available_w !== undefined &&
+                  !validAvailability(change.additional_source_available_w)) ||
+                change.active_load_ids?.some((id) => !input.loads.some((load) => load.id === id)),
+            ),
+        ))) ||
     !input.house_voltages_v.length ||
     input.house_voltages_v.length > 8 ||
     new Set(input.house_voltages_v).size !== input.house_voltages_v.length ||
@@ -100,9 +163,28 @@ function validate(input: DcDesignInput) {
         row.active_load_ids.some((id) => !input.loads.some((load) => load.id === id)),
     ) ||
     input.loads.some(
-      (row) => !input.operating_cases.some((point) => point.active_load_ids.includes(row.id)),
+      (row) =>
+        !input.operating_cases.some(
+          (point) =>
+            point.active_load_ids.includes(row.id) ||
+            point.changes?.some((change) => change.active_load_ids?.includes(row.id)),
+        ),
     ) ||
-    !unique(input.fixed_equipment.map((row) => JSON.stringify([row.role, row.load_id ?? null]))) ||
+    !unique(
+      input.fixed_equipment.map((row) =>
+        JSON.stringify([
+          row.role,
+          row.load_id ?? null,
+          row.source_id ?? (row.role === 'charging' ? input.source.id : null),
+        ]),
+      ),
+    ) ||
+    input.fixed_equipment.some(
+      (row) =>
+        (row.source_id !== undefined &&
+          (row.role !== 'charging' || !sources.some((source) => source.id === row.source_id))) ||
+        (row.assembly !== undefined && row.role !== 'storage'),
+    ) ||
     input.fixed_equipment.some((row) =>
       row.role === 'conversion'
         ? !input.loads.some((l) => l.id === row.load_id)
@@ -120,7 +202,7 @@ function generate(
   input: DcDesignInput,
   volts: number,
   point: Case,
-  outputW: number,
+  outputW: number | ReadonlyMap<string, number>,
 ): ArchitectureGenerationResult {
   return generateArchitectures(
     {
@@ -142,31 +224,28 @@ function generate(
           required: true,
           minimum_nominal_energy_wh: input.storage.minimum_nominal_energy_wh,
         },
-        charging_sources: [
-          {
-            id: input.source.id,
-            kind: 'vehicle',
-            domain: dc(input.source.voltage_v),
-            required_output_power_w: outputW,
-          },
-        ],
+        charging_sources: designSources(input).map((source) => ({
+          id: source.id,
+          kind: 'vehicle' as const,
+          domain: dc(source.voltage_v),
+          required_output_power_w:
+            typeof outputW === 'number' ? outputW : (outputW.get(source.id) ?? 0),
+          ...(source.requires_isolation === undefined
+            ? {}
+            : { requires_isolation: source.requires_isolation }),
+        })),
         operating_point: {
           version: 'engineering-operating-point.v1',
           // Zero-watt routes preserve topology for inactive loads and have no
           // demand. Phase 4 and 5 still see the full physical inventory.
           coincident_load_ids: input.loads.map((l) => l.id),
-          external_supplies: [
-            {
-              domain_id: 'domain.source.' + input.source.id,
-              voltage_v: input.source.voltage_v,
-              current_limit_a: input.source.maximum_current_a,
-              power_limit_w: Math.min(
-                point.source_available_w,
-                input.source.maximum_current_a * input.source.voltage_v,
-              ),
-              assumption_id: input.installation.assumption_id,
-            },
-          ],
+          external_supplies: designSources(input).map((source) => ({
+            domain_id: 'domain.source.' + source.id,
+            voltage_v: source.voltage_v,
+            current_limit_a: source.maximum_current_a,
+            power_limit_w: sourceAvailability(input, source, point),
+            assumption_id: input.installation.assumption_id,
+          })),
         },
       },
     },
@@ -186,7 +265,7 @@ function fixedRoles(
       row.role === 'storage'
         ? 'storage'
         : row.role === 'charging'
-          ? 'charging.' + input.source.id
+          ? 'charging.' + (row.source_id ?? input.source.id)
           : candidate.required_roles.find(
               (r) =>
                 r.function === 'dc_conversion' &&
@@ -195,7 +274,19 @@ function fixedRoles(
                 ),
             )?.id;
     return role && candidate.required_roles.some((r) => r.id === role)
-      ? { role_id: role, component_id: row.component_id }
+      ? {
+          role_id: role,
+          component_id: row.component_id,
+          ...(row.assembly
+            ? {
+                assembly: {
+                  kind: 'homogeneous' as const,
+                  component_id: row.component_id,
+                  ...row.assembly,
+                },
+              }
+            : {}),
+        }
       : undefined;
   });
   if (fixed.some((row) => row === undefined)) return;
@@ -216,7 +307,13 @@ function select(input: DcDesignInput, generation: ArchitectureGenerationResult, 
     candidate_id: candidate.id,
     corpus: input.catalog,
     fixed_existing: fixed,
-    assemblies: [],
+    assemblies:
+      input.schema_version === 'dc-system-design.v2'
+        ? storageAlternatives(
+            input,
+            candidate.topology.domains.find((domain) => domain.id === 'house')!.nominal_voltage_v!,
+          )
+        : [],
   });
 }
 
@@ -231,12 +328,21 @@ function exactChoices(
     const prior = preferred?.choices.find((row) => row.role_id === role.id);
     const priorWitness = preferred?.selection.roles
       .find((r) => r.role.id === role.id)
-      ?.candidates.find((r) => r.component_id === prior?.component_id)
+      ?.candidates.find(
+        (r) =>
+          r.component_id === prior?.component_id &&
+          serializePassportValue(r.assembly ?? null) ===
+            serializePassportValue(prior?.assembly ?? null),
+      )
       ?.bindings.find((b) => b.id === prior?.binding_id)?.witness;
     const physical = (witness: NonNullable<typeof priorWitness>) =>
       serializePassportValue([witness.interfaces, witness.paths]);
     const exact = candidates.flatMap((item) =>
-      item.component_id && (!prior || item.component_id === prior.component_id)
+      item.component_id &&
+      (!prior ||
+        (item.component_id === prior.component_id &&
+          serializePassportValue(item.assembly ?? null) ===
+            serializePassportValue(prior.assembly ?? null)))
         ? item.bindings
             .filter(
               (b) =>
@@ -254,7 +360,12 @@ function exactChoices(
         ...peers.map((p) => {
           const candidate = p.roles
             .find((r) => r.role.id === role.id)
-            ?.candidates.find((r) => r.component_id === item.component_id)
+            ?.candidates.find(
+              (r) =>
+                r.component_id === item.component_id &&
+                serializePassportValue(r.assembly ?? null) ===
+                  serializePassportValue(item.assembly ?? null),
+            )
             ?.bindings.find((b) => physical(b.witness) === physical(binding.witness));
           return candidate ? rank[candidate.status] : rank.BLOCKED;
         }),
@@ -270,7 +381,11 @@ function exactChoices(
     const plausible = exact.filter((option) => worst(option) !== rank.BLOCKED);
     const selected = choose
       ? choose('role:' + role.id, plausible.length ? plausible : exact.slice(0, 1), (option) =>
-          JSON.stringify([option.item.component_id, option.binding.id]),
+          JSON.stringify([
+            option.item.component_id,
+            option.binding.id,
+            ...(option.item.assembly ? [option.item.assembly] : []),
+          ]),
         )
       : exact[0];
     if (!selected?.item.component_id) return;
@@ -364,7 +479,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
       issue: 'Fixed equipment does not bind a physical role in this architecture.',
     };
   const seedSelection = select(input, start, fixed);
-  const otherCases = input.operating_cases
+  const otherCases = (input.schema_version === 'dc-system-design.v1' ? input.operating_cases : [])
     .slice(1)
     .map((point) =>
       select(
@@ -430,8 +545,125 @@ function evaluateCombination(
     intervals: [],
   };
 
-  const demand = [];
-  for (const point of input.operating_cases) {
+  const assembly = choices.find((choice) => choice.role_id === 'storage')?.assembly;
+  const coordinated = input.schema_version === 'dc-system-design.v2';
+  const unit = coordinated ? storageUnit(bank) : undefined;
+  const storageProof = seedSelection.roles
+    .find(({ role }) => role.id === 'storage')
+    ?.candidates.find(
+      (candidate) =>
+        candidate.component_id === bank.id &&
+        serializePassportValue(candidate.assembly ?? null) ===
+          serializePassportValue(assembly ?? null),
+    )
+    ?.bindings.find(
+      (binding) =>
+        binding.id === choices.find((choice) => choice.role_id === 'storage')?.binding_id,
+    );
+  const storageProposal = coordinated
+    ? planDcStorageAssembly(input, bank, storageProof?.witness.interfaces.dc ?? undefined, assembly)
+    : undefined;
+  const nominal = hasCurrentCanonicalVerification(bank)
+    ? input.schema_version === 'dc-system-design.v1'
+      ? bank.battery?.nominal_energy_wh
+      : unit
+        ? unit.nominalEnergyWh * (assembly ? assembly.series_count * assembly.parallel_count : 1)
+        : undefined
+    : undefined;
+  const store: EnergyStore = {
+    ...(typeof nominal === 'number' ? { nominal_wh: nominal } : {}),
+    initial_soc: input.storage.initial_soc,
+    minimum_soc: input.storage.minimum_soc,
+    maximum_soc: input.storage.maximum_soc,
+    usable_fraction: input.storage.usable_fraction,
+    charge_efficiency: input.storage.charge_efficiency,
+    discharge_efficiency: input.storage.discharge_efficiency,
+    ...(input.storage.acceptance ? { acceptance: [...input.storage.acceptance] } : {}),
+    voltage_v: volts,
+  };
+  const equipment = coordinated
+    ? designSources(input).map((source) =>
+        qualifyDcSource(source, record(input, choices, 'charging.' + source.id), volts),
+      )
+    : [];
+  if (equipment.some((source) => source === undefined))
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'Each selected source needs its own verified conversion path and efficiency.',
+      selection: seedSelection,
+    };
+  const operating = coordinated
+    ? proposeDcDispatch(
+        input,
+        volts,
+        store,
+        equipment.filter((source) => source !== undefined),
+        (point) => loadBusPower(input, seedSelection, choices, point),
+      )
+    : undefined;
+  if (operating && (!operating.trajectory.complete || !operating.windows.length))
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'Ordered dispatch lacks a storage, acceptance or conversion basis.',
+      selection: seedSelection,
+      energy: operating.trajectory,
+      ...(storageProposal ? { storage_assembly: storageProposal } : {}),
+    };
+  const demand: {
+    row: DcDemandCase;
+    charge: ReturnType<typeof evaluateChargingBus>;
+    selection: ProductSelectionResult;
+    choices: SelectedRoleBinding[];
+    shortfall: boolean;
+    dispatch_status?: 'satisfied' | 'unresolved' | 'blocked';
+    point?: NonNullable<typeof operating>['windows'][number]['point'];
+  }[] = [];
+  for (const window of operating?.windows ?? []) {
+    const dispatch = window.dispatch;
+    const generation = generate(
+      input,
+      volts,
+      window.point,
+      new Map(dispatch.map((source) => [source.source_id, source.delivered_output_w])),
+    );
+    const selection = select(input, generation, fixed);
+    const exact = exactChoices(selection, [], { selection: seedSelection, choices });
+    if (!exact)
+      return {
+        house_voltage_v: volts,
+        status: missingExactStatus(selection),
+        issue: 'A required operating interval has no exact product choice.',
+        selection,
+      };
+    demand.push({
+      row: {
+        id: window.point.id,
+        interval_id: window.interval_id,
+        start_h: window.start_h,
+        end_h: window.end_h,
+        hours: window.point.hours,
+        active_load_ids: window.point.active_load_ids,
+        load_bus_w: window.load,
+        served_load_bus_w: window.servedLoad,
+        unserved_load_wh: window.unserved_wh,
+        source_available_w: dispatch.reduce((sum, row) => sum + row.available_input_w, 0),
+        requested_charge_a: window.chargeLimit,
+        charge_output_w: window.output,
+        charger_input_w: dispatch.reduce((sum, row) => sum + row.delivered_input_w, 0),
+        battery_current_a: (window.servedLoad - window.output) / volts,
+        source_dispatch: dispatch,
+      },
+      charge: window.charge,
+      selection,
+      choices: exact,
+      point: window.point,
+      shortfall: window.unserved_wh > 0 || window.charge_shortfall,
+      dispatch_status: window.dispatch_status,
+    });
+  }
+  for (const point of coordinated ? [] : input.operating_cases) {
     const watts = loadBusPower(input, seedSelection, choices, point);
     if (watts === undefined)
       return {
@@ -506,16 +738,30 @@ function evaluateCombination(
     demand.map(({ row }) => row),
     choose,
   );
-  if (!fitting.handoff)
+  if (!('handoff' in fitting))
     return {
       house_voltage_v: volts,
       status: fitting.status ?? ('unresolved' as const),
       issue: fitting.issue,
       selection: template.selection,
     };
+  const intermediateStorage =
+    storageProposal &&
+    fitDcStorageInterconnections(
+      input,
+      bank,
+      storageProposal,
+      demand.map((item) => ({
+        current_a: item.row.battery_current_a,
+        unavailable_strings: item.point?.unavailable_strings ?? [],
+      })),
+      choose,
+    );
   const { route_refinement, ...physicalHandoff } = fitting.handoff;
   const physical_configuration_digest = passportDigest({
     ...physicalHandoff,
+    ...(storageProposal ? { storage_assembly: storageProposal } : {}),
+    ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
     route_segments: route_refinement?.segments ?? [],
   });
   const scenarios = [];
@@ -537,59 +783,35 @@ function evaluateCombination(
     const batteryFn = bank.engineering_profile?.functional_model?.functions.find(
       (f) => f.kind === 'battery',
     );
-    const chargeRole = 'charging.' + input.source.id;
-    const chargeEdge = bound.input.architecture.power_topology.edges.find(
-      (edge) => edge.kind === 'power_path' && edge.instance_id === chargeRole,
-    );
-    const chargerFn = charger?.engineering_profile?.functional_model?.functions.find(
-      (f) => f.kind === 'charge_controller',
-    );
-    const discharge = item.row.battery_current_a >= 0;
-    const functional: FunctionalEngineeringContext | undefined = (batteryFn || chargerFn) && {
-      version: 'functional-engineering.v2',
-      operating_point: 'electrical-operating-point.v1',
-      uses: [
-        ...(batteryFn
+    const chargerUses: FunctionalEngineeringContext['uses'] = designSources(input).flatMap(
+      (source) => {
+        const chargeRole = 'charging.' + source.id;
+        const selectedCharger = record(input, choices, chargeRole);
+        const chargeEdge = bound.input.architecture.power_topology.edges.find(
+          (edge) => edge.kind === 'power_path' && edge.instance_id === chargeRole,
+        );
+        const chargerFn = selectedCharger?.engineering_profile?.functional_model?.functions.find(
+          (f) => f.kind === 'charge_controller',
+        );
+        const sourceOutput = (row: DcDemandCase) =>
+          row.source_dispatch?.find((entry) => entry.source_id === source.id)?.delivered_output_w ??
+          row.charge_output_w;
+        const outputW = sourceOutput(item.row);
+        return chargerFn && chargeEdge?.kind === 'power_path'
           ? [
               {
-                id: 'designed-storage-duty',
-                instance_id: 'storage',
-                function_id: batteryFn.id,
-                mode: discharge ? 'discharge' : 'charge',
-                direction: discharge ? ('forward' as const) : ('reverse' as const),
-                input_voltage_v: volts,
-                output_voltage_v: volts,
-                current_a: Math.abs(item.row.battery_current_a),
-                series_count: 1,
-                parallel_count: 1,
-                battery_source_protection_binding_id: 'storage.dc',
-                ...(input.storage.operation
-                  ? {
-                      temperature_c: input.storage.operation.cell_temperature_c,
-                      temperature_point: 'battery_cell' as const,
-                      bms_state: {
-                        charge_enabled: input.storage.operation.charge_enabled,
-                        discharge_enabled: input.storage.operation.discharge_enabled,
-                      },
-                    }
-                  : {}),
-                conditions: [],
-              },
-            ]
-          : []),
-        ...(chargerFn && chargeEdge?.kind === 'power_path'
-          ? [
-              {
-                id: 'designed-charge-operation',
+                id: coordinated
+                  ? 'designed-charge-operation.' + source.id
+                  : 'designed-charge-operation',
                 instance_id: chargeRole,
                 function_id: chargerFn.id,
                 power_path_id: chargeEdge.power_path_id,
                 mode: 'charge',
                 direction: 'forward' as const,
-                input_voltage_v: input.source.voltage_v,
+                input_voltage_v: source.voltage_v,
                 output_voltage_v: volts,
-                output_power_w: item.row.charge_output_w,
-                current_a: item.row.charge_output_w / volts,
+                output_power_w: outputW,
+                current_a: outputW / volts,
                 rating_basis: 'continuous' as const,
                 ...(controlInput && bank.battery?.chemistry
                   ? {
@@ -597,7 +819,7 @@ function evaluateCombination(
                         chemistry: bank.battery.chemistry,
                         max_voltage_v: volts,
                         max_current_a: Math.max(
-                          ...demand.map(({ row }) => row.charge_output_w / volts),
+                          ...demand.map(({ row }) => sourceOutput(row) / volts),
                         ),
                         equalization: controlInput.equalization,
                         temperature_compensation: controlInput.temperature_compensation,
@@ -606,7 +828,7 @@ function evaluateCombination(
                   : {}),
                 ...(() => {
                   const configured =
-                    charger?.engineering_profile?.source_specification?.facts.filter(
+                    selectedCharger?.engineering_profile?.source_specification?.facts.filter(
                       (fact) =>
                         fact.quantity === 'self_consumption' &&
                         fact.normalized.unit === 'W' &&
@@ -616,27 +838,94 @@ function evaluateCombination(
                     );
                   const watts =
                     configured?.length === 1 ? configured[0]!.normalized.value : undefined;
-                  return item.row.charge_output_w === 0 && typeof watts === 'number'
+                  return outputW === 0 && typeof watts === 'number'
                     ? { baseline_input_power_w: watts }
                     : {};
                 })(),
                 efficiency_assumption: {
-                  fraction: chargerEfficiency,
+                  fraction: efficiency(selectedCharger)!,
                   rationale: 'Verified selected single-path conversion efficiency',
                 },
                 conditions: [],
               },
             ]
-          : []),
-      ],
-    };
+          : [];
+      },
+    );
+    const discharge = item.row.battery_current_a >= 0;
+    const memberDuty = storageProposal
+      ? storageAssemblyDuty(
+          storageProposal,
+          input,
+          item.row.battery_current_a,
+          item.point?.unavailable_strings ?? [],
+        )
+      : undefined;
+    const operativeCurrent = memberDuty
+      ? memberDuty.maximum_member_current_a
+      : Math.abs(item.row.battery_current_a);
+    const operativeVoltage = storageProposal && unit ? unit.nominalVoltageV : volts;
+    const functional: FunctionalEngineeringContext | undefined =
+      batteryFn || chargerUses.length > 0
+        ? {
+            version: 'functional-engineering.v2',
+            operating_point: 'electrical-operating-point.v1',
+            uses: [
+              ...(batteryFn && (!coordinated || operativeCurrent !== 0)
+                ? [
+                    {
+                      id: 'designed-storage-duty',
+                      instance_id: 'storage',
+                      function_id: batteryFn.id,
+                      mode: discharge ? 'discharge' : 'charge',
+                      direction: discharge ? ('forward' as const) : ('reverse' as const),
+                      input_voltage_v: operativeVoltage,
+                      output_voltage_v: operativeVoltage,
+                      ...(operativeCurrent === null ? {} : { current_a: operativeCurrent }),
+                      series_count: 1,
+                      parallel_count: 1,
+                      battery_source_protection_binding_id: 'storage.dc',
+                      ...(input.storage.operation
+                        ? {
+                            temperature_c: input.storage.operation.cell_temperature_c,
+                            temperature_point: 'battery_cell' as const,
+                            bms_state: {
+                              charge_enabled:
+                                item.point?.charge_enabled ??
+                                input.storage.operation.charge_enabled,
+                              discharge_enabled:
+                                item.point?.discharge_enabled ??
+                                input.storage.operation.discharge_enabled,
+                            },
+                          }
+                        : {}),
+                      conditions: [],
+                    },
+                  ]
+                : []),
+              ...chargerUses,
+            ],
+          }
+        : undefined;
     const recommendation = evaluateRecommendation({
       schema_version: '1.0.0',
       sources: [
         {
           selection: item.selection,
           handoff: {
-            fitted_wiring: wiring,
+            fitted_wiring:
+              storageProposal &&
+              input.assumptions.some(
+                (a) =>
+                  a.id === storageProposal.basis.assumption_id &&
+                  a.origin === 'project' &&
+                  a.statement.trim(),
+              )
+                ? {
+                    ...wiring,
+                    battery_bases: [{ bank_id: 'storage', basis: storageProposal.basis }],
+                  }
+                : wiring,
             ...(functional ? { functional_engineering: functional } : {}),
           },
         },
@@ -667,10 +956,17 @@ function evaluateCombination(
     const unknownWire = fitting.proposed.some((wire) => wire.adequate === undefined);
     const physicalStatus =
       undersized ||
+      memberDuty?.status === 'blocked' ||
+      (coordinated && !storageProposal && Boolean(item.point?.unavailable_strings?.length)) ||
+      intermediateStorage?.status === 'blocked' ||
+      storageProposal?.permission === 'blocked' ||
+      storageProposal?.quantity_status === 'blocked' ||
       attachmentStates.includes('blocked') ||
       physical.some((d) => d.status === 'blocked')
         ? ('blocked' as const)
         : !fitting.envelope_declared ||
+            storageProposal?.internal_fit_status === 'unresolved' ||
+            (fitting.fault_findings?.some((finding) => finding.status === 'unresolved') ?? false) ||
             timedEnvelope === 'unresolved' ||
             unknownWire ||
             attachmentStates.includes('unresolved') ||
@@ -685,7 +981,10 @@ function evaluateCombination(
       physical_configuration_digest,
       charging: item.charge,
       shortfall: item.shortfall,
+      ...(item.dispatch_status === undefined ? {} : { dispatch_status: item.dispatch_status }),
       proposed: fitting.proposed,
+      ...(memberDuty ? { storage_member_duty: memberDuty } : {}),
+      ...(fitting.fault_findings ? { fault_findings: fitting.fault_findings } : {}),
       attachment_decisions: fitting.attachment_decisions,
       timed_envelope_status: timedEnvelope,
       operating_envelope_status: fitting.envelope_declared
@@ -704,6 +1003,7 @@ function evaluateCombination(
     const states = [
       electrical,
       scenario.charging.status,
+      ...(scenario.dispatch_status ? [scenario.dispatch_status] : []),
       ...(scenario.shortfall ? ['blocked' as const] : []),
     ];
     return {
@@ -721,20 +1021,7 @@ function evaluateCombination(
       trace: scenario.demand.id,
     };
   });
-  const nominal = hasCurrentCanonicalVerification(bank)
-    ? bank.battery?.nominal_energy_wh
-    : undefined;
-  const energy = simulateEnergyTrajectory(slices, {
-    ...(typeof nominal === 'number' ? { nominal_wh: nominal } : {}),
-    initial_soc: input.storage.initial_soc,
-    minimum_soc: input.storage.minimum_soc,
-    maximum_soc: input.storage.maximum_soc,
-    usable_fraction: input.storage.usable_fraction,
-    charge_efficiency: input.storage.charge_efficiency,
-    discharge_efficiency: input.storage.discharge_efficiency,
-    ...(input.storage.acceptance ? { acceptance: [...input.storage.acceptance] } : {}),
-    voltage_v: volts,
-  });
+  const energy = simulateEnergyTrajectory(slices, store);
   const status: 'blocked' | 'unresolved' | 'satisfied' =
     slices.some((s) => s.mandatory === 'blocked') || energy?.steps.some((s) => s.unserved_wh > 0)
       ? 'blocked'
@@ -743,7 +1030,17 @@ function evaluateCombination(
           slices.some((s) => s.mandatory !== 'satisfied')
         ? 'unresolved'
         : 'satisfied';
-  return { house_voltage_v: volts, status, physical_configuration_digest, scenarios, energy };
+  return {
+    house_voltage_v: volts,
+    status,
+    physical_configuration_digest,
+    scenarios,
+    energy,
+    ...(operating ? { proposed_trajectory: operating.trajectory } : {}),
+    ...(fitting.physical_circuits ? { physical_circuits: fitting.physical_circuits } : {}),
+    ...(storageProposal ? { storage_assembly: storageProposal } : {}),
+    ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
+  };
 }
 
 /** Portable producer for a proposed DC design. Phase 6 continues to own
@@ -756,7 +1053,10 @@ export function designDcSystems(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version: 'dc-system-design-result.v2' as const,
+    schema_version:
+      input.schema_version === 'dc-system-design.v2'
+        ? ('dc-system-design-result.v3' as const)
+        : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -774,7 +1074,10 @@ export function designDcSystems(request: DcDesignInput) {
 export type DcDesignResult = ReturnType<typeof designDcSystems>;
 
 export function serializeDcDesign(result: DcDesignResult): string {
-  if (result.schema_version !== 'dc-system-design-result.v2')
+  if (
+    result.schema_version !== 'dc-system-design-result.v2' &&
+    result.schema_version !== 'dc-system-design-result.v3'
+  )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = designDcSystems(result.input);
   if (serializePassportValue(result) !== serializePassportValue(reconstruction))
@@ -784,7 +1087,10 @@ export function serializeDcDesign(result: DcDesignResult): string {
 
 export function parseDcDesign(json: string): DcDesignResult {
   const result = JSON.parse(json) as DcDesignResult;
-  if (result?.schema_version !== 'dc-system-design-result.v2')
+  if (
+    result?.schema_version !== 'dc-system-design-result.v2' &&
+    result?.schema_version !== 'dc-system-design-result.v3'
+  )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
 }

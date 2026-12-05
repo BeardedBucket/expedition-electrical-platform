@@ -89,6 +89,8 @@ export interface OperationalSlice {
   source_bus_w?: number;
   /** Project control ceiling at this interval, independent of a source rating. */
   charge_limit_a?: number;
+  /** An explicit open battery branch cannot serve a load deficit. */
+  discharge_enabled?: boolean;
   mandatory: 'satisfied' | 'blocked' | 'unresolved';
   causes: OperationalCause[];
   trace: unknown;
@@ -538,7 +540,10 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
   if (
     slices.some(
       (s) =>
-        s.load_bus_w !== undefined && s.source_bus_w !== undefined && s.load_bus_w > s.source_bus_w,
+        s.discharge_enabled !== false &&
+        s.load_bus_w !== undefined &&
+        s.source_bus_w !== undefined &&
+        s.load_bus_w > s.source_bus_w,
     ) &&
     store.discharge_efficiency === undefined
   )
@@ -576,6 +581,8 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       if (s.mandatory === 'blocked') {
         delivered = 0;
         curtail = generation;
+      } else if (net < 0 && s.discharge_enabled === false) {
+        delivered = generation;
       } else if (net < 0) {
         const need = -net,
           available = Math.max(0, energy - floor),
@@ -641,6 +648,7 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       if (
         energy <= floor + Number.EPSILON * Math.max(1, capacity) &&
         firstReserve === undefined &&
+        s.discharge_enabled !== false &&
         net < 0
       )
         firstReserve = time + hours;

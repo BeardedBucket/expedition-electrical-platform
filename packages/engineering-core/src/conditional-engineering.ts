@@ -324,13 +324,10 @@ export function applicableContactCarry(
   return eligible ? rule.continuous_a : undefined;
 }
 
-export function batteryAssemblyBasis(
+export function batteryAssemblyPermission(
   rule: Extract<ConditionalEngineering, { kind: 'battery_bank' }>,
-  componentId: string,
-  instanceId: string,
   series: number,
   parallel: number,
-  basis?: InstalledBatteryBasis,
 ): ConditionalStatus {
   if (
     !count(series) ||
@@ -341,7 +338,19 @@ export function batteryAssemblyBasis(
     return 'blocked';
   if (series > 1 && parallel > 1 && rule.combined_supported !== true)
     return rule.combined_supported === false ? 'blocked' : 'unresolved';
-  if (series === 1 && parallel === 1) return 'satisfied';
+  return 'satisfied';
+}
+
+export function batteryAssemblyBasis(
+  rule: Extract<ConditionalEngineering, { kind: 'battery_bank' }>,
+  componentId: string,
+  instanceId: string,
+  series: number,
+  parallel: number,
+  basis?: InstalledBatteryBasis,
+): ConditionalStatus {
+  const permission = batteryAssemblyPermission(rule, series, parallel);
+  if (permission !== 'satisfied' || (series === 1 && parallel === 1)) return permission;
   if (
     basis?.instance_id !== instanceId ||
     basis.members.length !== series * parallel ||

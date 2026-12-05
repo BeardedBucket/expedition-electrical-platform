@@ -4,6 +4,31 @@ import type { ConductorLeg } from './installed-circuit.js';
 import type { ChargingControlPlan } from './charging-control.js';
 import type { PreferenceProfile, RecommendationContext } from './recommendation-contracts.js';
 
+export interface DcDesignFault {
+  readonly assumption_id: string;
+  readonly prospective_a: { readonly min: number; readonly max: number };
+  readonly working_voltage_v: { readonly min: number; readonly max: number };
+  readonly dc_time_constant_ms: number;
+  readonly maximum_clearing_s: number;
+}
+
+export interface DcDesignSource {
+  readonly id: string;
+  readonly voltage_v: number;
+  readonly maximum_current_a: number;
+  readonly voltage_range_v?: { readonly min: number; readonly max: number };
+  readonly requires_isolation?: boolean;
+  /** Fixed generating equipment at this independent DC input. */
+  readonly component_id?: string;
+  readonly input_fault?: DcDesignFault;
+  readonly output_fault?: DcDesignFault;
+  readonly regulation?: {
+    readonly voltage_target_v: number;
+    readonly stage: 'bulk' | 'absorption' | 'float';
+    readonly reverse_current_blocking: 'confirmed' | 'unresolved';
+  };
+}
+
 export interface DcDesignLoad {
   readonly id: string;
   readonly voltage_v: number;
@@ -21,6 +46,23 @@ export interface DcDesignOperatingCase {
   readonly source_available_w: number;
   /** Desired battery branch current when charging is available. */
   readonly requested_charge_a: number;
+  /** Actual input availability for every additional source, including zero when off. */
+  readonly additional_source_available_w?: Readonly<Record<string, number>>;
+  readonly changes?: readonly DcDesignOperatingChange[];
+  /** One-based string positions declared unavailable for normal operation. Fault
+   * credit requires independent evaluated isolation. */
+  readonly unavailable_strings?: readonly number[];
+}
+
+export interface DcDesignOperatingChange {
+  readonly offset_h: number;
+  readonly active_load_ids?: readonly string[];
+  readonly source_available_w?: number;
+  readonly additional_source_available_w?: Readonly<Record<string, number>>;
+  readonly requested_charge_a?: number;
+  readonly charge_enabled?: boolean;
+  readonly discharge_enabled?: boolean;
+  readonly unavailable_strings?: readonly number[];
 }
 
 export interface DcDesignCable {
@@ -33,6 +75,8 @@ export interface DcDesignFixedEquipment {
   readonly role: 'storage' | 'charging' | 'conversion';
   /** For conversion, fixes the converter for the group owning this load. */
   readonly load_id?: string;
+  readonly source_id?: string;
+  readonly assembly?: { readonly series_count: number; readonly parallel_count: number };
 }
 
 export interface DcDesignInstallationBasis {
@@ -64,15 +108,39 @@ export interface DcDesignInstallationBasis {
   };
   /** This bounded steady-load contract requires explicit exclusion of startup
    * duty or a qualified proposed service event. */
+  readonly storage_fault?: DcDesignFault;
+  readonly combined_house_fault?: DcDesignFault;
+  /** Group a converted domain by one of its downstream load requirements. */
+  readonly converter_faults?: readonly {
+    readonly load_id: string;
+    readonly output: DcDesignFault;
+  }[];
   readonly startup:
     | { readonly kind: 'no_additional_duty' }
     | { readonly kind: 'single_event'; readonly peak_a: number; readonly duration_s: number };
 }
 
+export interface DcDesignStorageAssemblyRequirements {
+  readonly assumption_id: string;
+  readonly maximum_units: number;
+  readonly matching: 'required' | 'unestablished';
+  readonly routing?: {
+    readonly end_lead_length_m: number;
+    readonly series_link_length_m: number;
+    readonly maximum_string_drop_v: number;
+  };
+  /** Independently established upper share for each applicable number of in-service strings. */
+  readonly sharing?: readonly {
+    readonly available_strings: number;
+    readonly maximum_charge_fraction: number;
+    readonly maximum_discharge_fraction: number;
+  }[];
+}
+
 /** Input owns needs and project premises. There are no selected terminals,
  * conductor sizes, protective devices, internal IDs or completed routes. */
 export interface DcDesignInput {
-  readonly schema_version: 'dc-system-design.v1';
+  readonly schema_version: 'dc-system-design.v1' | 'dc-system-design.v2';
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
   readonly house_voltages_v: readonly number[];
@@ -90,6 +158,7 @@ export interface DcDesignInput {
     readonly usable_fraction: number;
     readonly charge_efficiency: number;
     readonly discharge_efficiency: number;
+    readonly assembly?: DcDesignStorageAssemblyRequirements;
     /** Project operating envelope for the modeled battery, with independent
      * source publication required for applicable temperature/current. */
     readonly operation?: {
@@ -98,13 +167,9 @@ export interface DcDesignInput {
       readonly discharge_enabled: boolean;
     };
   };
-  readonly source: {
-    readonly id: string;
-    readonly voltage_v: number;
-    readonly maximum_current_a: number;
-    /** A fixed, independent source's actual product can be used where available. */
-    readonly component_id?: string;
-  };
+  readonly source: DcDesignSource;
+  /** Listed order is the proposed controller's dispatch priority after the primary source. */
+  readonly additional_sources?: readonly DcDesignSource[];
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;
@@ -126,9 +191,25 @@ export interface DcDemandCase {
   readonly hours: number;
   readonly active_load_ids: readonly string[];
   readonly load_bus_w: number;
+  readonly served_load_bus_w?: number;
+  readonly unserved_load_wh?: number;
   readonly source_available_w: number;
   readonly requested_charge_a: number;
   readonly charge_output_w: number;
   readonly charger_input_w: number;
   readonly battery_current_a: number;
+  readonly source_dispatch?: readonly DcDesignSourceDispatch[];
+  readonly interval_id?: string;
+  readonly start_h?: number;
+  readonly end_h?: number;
+}
+
+export interface DcDesignSourceDispatch {
+  readonly source_id: string;
+  readonly available_input_w: number;
+  readonly available_output_w: number;
+  readonly delivered_input_w: number;
+  readonly delivered_output_w: number;
+  readonly conversion_loss_w: number;
+  readonly curtailed_output_w: number;
 }
