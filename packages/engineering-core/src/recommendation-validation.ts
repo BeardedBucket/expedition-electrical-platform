@@ -5,6 +5,7 @@ import operationalReport from '../../../data/schemas/operational-adequacy.schema
 import operatingPoint from '../../../data/schemas/engineering-operating-point.schema.json' with { type: 'json' };
 import provenance from '../../../data/schemas/evaluation-provenance.schema.json' with { type: 'json' };
 import Ajv2020 from 'ajv/dist/2020.js';
+import designInput from '../../../data/schemas/dc-system-design-input.schema.json' with { type: 'json' };
 import component from '../../../data/schemas/component.schema.json' with { type: 'json' };
 import generationInput from '../../../data/schemas/architecture-generation-input.schema.json' with { type: 'json' };
 import generationPolicy from '../../../data/schemas/architecture-generation-policy.schema.json' with { type: 'json' };
@@ -58,6 +59,7 @@ const validators = {
   input: ajv.compile(input),
   policy: ajv.compile(policy),
   result: ajv.compile(result),
+  dcDesign: ajv.compile(designInput),
 };
 export const assertRecommendationSchema = (value: unknown, kind: keyof typeof validators): void => {
   serializePassportValue(value);

@@ -38,6 +38,10 @@
       "types": "./dist/engineering-passport.d.ts",
       "import": "./dist/engineering-passport.js"
     },
+    "./dc-system-design": {
+      "types": "./dist/dc-system-design.d.ts",
+      "import": "./dist/dc-system-design.js"
+    },
     "./circuit-sizing": {
       "types": "./dist/circuit-sizing.d.ts",
       "import": "./dist/circuit-sizing.js"

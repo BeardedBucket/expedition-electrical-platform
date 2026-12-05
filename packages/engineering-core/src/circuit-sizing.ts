@@ -68,7 +68,7 @@ export interface CircuitSizingIntent {
     readonly direction: 'forward' | 'reverse';
     /** Loads in one case coincide. Separate cases need installed exclusion evidence. */
     readonly sources: readonly OperatingEndpoint[];
-    readonly loads: readonly OperatingEndpoint[];
+    readonly loads: readonly (OperatingEndpoint & { readonly project_demand_id?: string })[];
   }[];
   readonly provisional_drop?: {
     readonly kind: 'volts' | 'percent';
@@ -435,7 +435,10 @@ export function sizeInstalledCircuit(
     // The directed input route is not evidence of an installed reverse route.
     const side = (use: 'source' | 'load') =>
       c.direction === 'forward' ? (use === 'source' ? upstream : downstream) : new Set<string>();
-    const resolve = (s: OperatingEndpoint, use: 'source' | 'load'): EndpointBound | undefined => {
+    const resolve = (
+      s: OperatingEndpoint & { readonly project_demand_id?: string },
+      use: 'source' | 'load',
+    ): EndpointBound | undefined => {
       const binding = context.bindings.get(s.binding_id);
       if (!binding || !side(use).has(s.binding_id)) return undefined;
       const record = context.componentFor(binding.instance_id);
@@ -545,6 +548,25 @@ export function sizeInstalledCircuit(
         factor,
         convertedOutput,
       );
+      if (s.project_demand_id !== undefined) {
+        // The design owns delivered W. The selected terminal owns voltage and
+        // current acceptance. Require the same route target, fitted port and
+        // demand value before translating that exact request into amperes.
+        const demand = context.projectDemands.get(s.project_demand_id);
+        if (
+          use !== 'load' ||
+          known.domain !== 'dc' ||
+          s.project_demand_id !== supply.to ||
+          fittedDemandBinding(context, supply.to)?.id !== binding.id ||
+          demand?.required_power_w === undefined ||
+          demand.required_power_w !== supply.required_power_w ||
+          env.maximum_acceptance_a === undefined ||
+          current !== undefined ||
+          s.setting
+        )
+          return undefined;
+        current = currentAtCircuitPort(undefined, demand.required_power_w, minV, 1);
+      }
       if (
         current === undefined ? env.maximum_acceptance_a === undefined : !Number.isFinite(current)
       )

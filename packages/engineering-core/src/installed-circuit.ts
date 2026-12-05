@@ -204,6 +204,7 @@ export interface InstalledCircuitWitness {
     readonly feed_endpoints?: readonly string[];
   };
   readonly inrush?: { readonly peak_a: number; readonly duration_s: number };
+  readonly startup_duty?: 'no_additional_demand';
   readonly ac?: { readonly phases: number; readonly minimum_load_pf: number };
   readonly holder?: {
     readonly instance_id: string;
@@ -478,6 +479,7 @@ export function evaluateInstalledCircuits(
       zone: PassportStatus;
       sizing: PassportStatus;
       circuit: InstalledCircuitWitness;
+      deferred_exposures?: readonly string[];
     }
   >();
   const counts = new Map<string, number>();
@@ -765,9 +767,21 @@ export function evaluateInstalledCircuits(
         const observed = layout?.terminals.filter(
           (t) => linePoints.has(t.point_id) && ['positive', 'negative'].includes(t.conductor),
         );
+        const mapping = line.connection_verification;
+        const applicable =
+          observed?.length === 1
+            ? observed
+            : mapping?.mapping_status === 'confirmed' &&
+                projectWitness(context, mapping.assumption_id)
+              ? observed?.filter((point) =>
+                  mapping.assignments.some(
+                    (a) => a.point_id === point.point_id && a.conductor === point.conductor,
+                  ),
+                )
+              : undefined;
         check(
           'breaker-line-polarity',
-          compare(observed?.length === 1 ? observed[0]!.conductor === b.polarity : undefined),
+          compare(applicable?.length === 1 ? applicable[0]!.conductor === b.polarity : undefined),
           'A polarized breaker requires the actual line binding to have the documented potential.',
         );
       }
@@ -841,15 +855,23 @@ export function evaluateInstalledCircuits(
     check(
       'inrush',
       compare(
-        circuit.inrush
-          ? (a?.ride_through &&
-              within(circuit.inrush.peak_a, a.ride_through.tested_current_a) &&
-              circuit.inrush.duration_s < a.ride_through.minimum_s) ||
+        circuit.startup_duty === 'no_additional_demand'
+          ? circuit.inrush
+            ? false
+            : projectWitness(context, circuit.assumption_id) || undefined
+          : circuit.inrush
+            ? (a?.ride_through &&
+                within(circuit.inrush.peak_a, a.ride_through.tested_current_a) &&
+                circuit.inrush.duration_s < a.ride_through.minimum_s) ||
               undefined
-          : undefined,
+            : undefined,
       ),
-      'Explicit inrush and an applicable minimum non-operation interval are required.',
-      circuit.inrush ?? null,
+      circuit.startup_duty === undefined
+        ? 'Explicit inrush and an applicable minimum non-operation interval are required.'
+        : 'The declared steady-load design must establish no additional startup duty in this circuit.',
+      circuit.startup_duty === undefined
+        ? (circuit.inrush ?? null)
+        : { duty: circuit.startup_duty, inrush: circuit.inrush ?? null },
     );
     if (spec?.kind === 'fuse') {
       const holder = circuit.holder;
@@ -1174,7 +1196,19 @@ export function evaluateInstalledCircuits(
                 ![
                   context.endpointDomain(wire.from).id,
                   context.endpointDomain(wire.to).id,
-                ].includes(terminalDomain.id)
+                ].includes(terminalDomain.id) &&
+                // Exact route association establishes continuity to a source
+                // behind a nominally equal upstream bus. Domain labels alone
+                // never authorize a cross-domain return.
+                !(
+                  domain === 'dc' &&
+                  terminalDomain.kind === 'dc' &&
+                  returnStatus === 'satisfied' &&
+                  run.return_endpoints?.includes(t.endpoint_id) &&
+                  terminalDomain.nominal_voltage_v ===
+                    context.endpointDomain(wire.from).nominal_voltage_v &&
+                  sourceInstances.includes(binding.instance_id)
+                )
               )
                 return incompatible();
               const claim =
@@ -1597,6 +1631,13 @@ export function evaluateInstalledCircuits(
       zone: zoneStatus,
       sizing: sizingStatus,
       circuit,
+      ...(upstreamExposures.length &&
+      !shared &&
+      downstream.every((e) => e?.kind !== 'conductive') &&
+      circuit.sizing?.backfeed === 'excluded' &&
+      statusOf(states) === 'satisfied'
+        ? { deferred_exposures: upstreamExposures }
+        : {}),
     });
   }
   return results;
