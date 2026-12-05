@@ -10,7 +10,7 @@ Phase 6 compares explicit exact engineering options. Phase 4 owns requirements,
 roles and topology; Phase 5 owns retained witnesses and mandatory gate truth;
 Phase 3 owns exact system evaluation. Preference owns none of those decisions.
 Input/output/profile/policy contracts and policy revision are `1.0.0`; engine
-revision is `recommendation/1.2.0`. Earlier result revisions reject explicitly.
+revision is `recommendation/1.3.0`. Earlier result revisions reject explicitly.
 The project policy is draft. Evaluation does
 not approve it, product facts, installed systems or advisory evidence.
 

@@ -1,0 +1,79 @@
+# Requirements-driven DC system design
+
+The Node engineering entry is `@expedition/engineering-core/dc-system-design`.
+The caller supplies a finite set of candidate house voltages, load voltages
+and running watts, their ordered operating cases, source limits, a storage
+and reserve objective, routing lengths, and available equipment and cables.
+The caller can fix equipment where its documented interfaces serve the
+required role. Output describes a proposed design. Installation safety remains
+`not_evaluated`.
+
+The design result separates electrical qualification from the retained
+installation and normative status of the exact recommendation passport. An
+unspecified normative plan is reported by its existing decision ID and does
+not supply any rating or engineering assumption. Binding, routing, conductor,
+return, and protection failures do affect physical qualification. The final
+applicable standards and physical installation remain owner review tasks.
+
+## Production call paths
+
+| Capability                               | Production execution and design dependency                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DC voltage and isolated conversion       | `generateArchitectures` makes nominal domains, compatible groups of loads, supply paths and typed role requirements. The proposer supplies each explicit case and retains its load topology, including inactive routes at zero requested watts. Phase 5 selects exact product ports and power paths.                                                                                                                          |
+| Fixed equipment and banks                | `evaluateProductSelection` applies independently evidenced gates and fixed role constraints. `bindProductSelection` retains their adverse or unresolved verdicts. The bounded design uses one battery unit per candidate. Existing Phase 5 can evaluate explicitly supported storage assemblies.                                                                                                                              |
+| Power and storage adequacy               | The proposer uses the existing conversion equations and charging bus evaluator for each ordered point. `simulateEnergyTrajectory` integrates those bus points with explicit usable storage, reserve and losses. The installed evaluator independently checks the proposed paths and bank. The broader operational-plan entry additionally owns time-window inputs, verified load/control behavior, and transient integration. |
+| Fed distributions and protection         | The proposer supplies directed branch placements, distribution and terminal anchors, exact rated wire pairs, and independent supply-side fault context to Phase 5. `evaluateInstalledCircuits` and `sizeInstalledCircuit` own limits, termination, voltage drop, inrush and clearing. `evaluateSourceProtectionCoverage` discovers alternate feeds from the exact graph and owns cut-set and source-side exposure.            |
+| Physical return and fit                  | A generated return is a named conductor between named physical endpoints. The selected fitting still requires an applicable terminal rating, the design cable material/area/temperature basis and matching termination. Phase 3 owns the continuity and installation-witness checks.                                                                                                                                          |
+| Recommendation and provenance            | Phase 6 retains exact Phase 5 handoff inputs. Its passport is independently reconstructed on load. The design codec additionally reconstructs the proposal and the ordered energy results from the original requirements.                                                                                                                                                                                                     |
+| Standards, policy and field confirmation | Existing consumers evaluate separately selected standards profiles and owner-authorized policies. The project draft is inactive. Design premises and generated connections are available for field confirmation.                                                                                                                                                                                                              |
+
+## Engineering-to-data requirements
+
+| Quantity or relationship                                                                  | Owner and conditions                                                                                                                                                                 | Existing representation and consumer                                                                                                             | Required tests and real coverage                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Explicit DC nominal V, minimum permitted terminal V, isolation and direction              | Product owns interface and path. Project owns modeled voltage and whether isolation is required.                                                                                     | Canonical port, directed power path and Phase 4/5 role gates.                                                                                    | Same-voltage and converted loads, missing port, known incompatible voltage. E1 verified examples have selected paths.                                                                |
+| Delivered load W, coincidence, operating hours, and limited source current A/W            | Project requirements and known source availability by ordered case. Current is derived at each electrical domain; W, Wh and A retain distinct meanings.                              | Architecture project endpoints, Phase 3 routes, and ordered energy model.                                                                        | Feasible concurrence changes feeder demand. Missing availability is unknown. Source and bank capacity failures remain adverse.                                                       |
+| Loaded conversion efficiency and input voltage/current/power, independent output envelope | Product-owned range/mode and exact path. Project effective loss premise only within a supported explicit model.                                                                      | Verified single-path `efficiency_fraction` and port bounds; functional model for richer modes. Existing conversion and Phase 3 supply consumers. | Separate input/output duty and lacking evidence. The E1 DDR-120 has source conditions that must be interpreted at the selected point.                                                |
+| Storage energy Wh, usable fraction, SOC, acceptance, discharge and BMS condition          | Source facts describe hardware limits and applicable cell measurement point. Project owns modeled operation and reserve.                                                             | Verified nominal bank, operating functional use, battery conditional publication, charging bus and energy trajectory.                            | Energy reserve failure, insufficient charge source, charge sharing and load changes. Current-corpus charging behaviors remain subject to the E1 holds.                               |
+| Rated conductor plus/return, Ω/m, ampacity A, V, layout and maximum drop                  | Product or explicit qualified conductor schedule owns material, routing, corrected thermal and fault evidence. Length is project routing.                                            | Conductor-leg resistance and thermal premises, existing circuit and return evaluators.                                                           | Rated alternative wins; inadequate conductor blocks; unavailable rating holds. Real designs need installation-specific conductors and lengths.                                       |
+| Terminal and distribution fit                                                             | Product owns exact groups, conductor material/area, temperature, voltage/current, connection geometry and torque. Proposed arrangement names specific points.                        | Physical connection model, terminal rating, fitted endpoint and exact return graph.                                                              | Unknown versus incompatible mating, wrong return and separate voltage boundaries. Blue Sea 6006 still needs its applicable installed basis.                                          |
+| Discrete primary OCPD, voltage, direction, clearing time s and let-through A²s            | Product owns qualified application and rating at exact DC voltage and time constant. Project owns prospective fault at minimum and maximum, plus simultaneous feed set and exposure. | Canonical circuit protection, exact conductive pole, Phase 3 circuit protection and independent source coverage.                                 | Suitable and unsuitable ratings, missing evidence and an uncovered alternate feed. E1 DC devices need fitted application and clearing evidence for their target fault ranges.        |
+| Change in charge acceptance and load removal                                              | Project owns the proposed control contract. Source hardware must support applicable source condition, charge control and BMS behavior.                                               | Shared charging control and independent bank branch balance.                                                                                     | Source delivery is load current plus the accepted battery branch current. Unsupported load-step remains unresolved. Samlex facts and proposals remain held for later reconciliation. |
+| Normative applicability and project preferences                                           | Installation jurisdiction and standards authority have separate provenance from physical criteria.                                                                                   | Existing standards plan, registry, and explicit policy activation.                                                                               | Missing applicable authority stays visible. Design does not promote the draft protection policy.                                                                                     |
+
+Synthetic canonical-shaped controls live under tests. Their fictional
+specifications and verification records are isolated from canonical data and
+runtime authority. Real evidence can be used where it supports the same generic
+meaning. E1's Samlex and Newpowa proposals remain separate from the corpus.
+
+## Reference outcomes
+
+The [requirements-only fictional witness](../packages/engineering-core/tests/dc-system-design.test.ts)
+starts with a 48 W, 24 V ventilation load and a 24 W, 12 V light. At 80%
+conversion efficiency the house feeder supplies 78 W or 3.25 A. Two amps of
+charging at 24 V adds 48 W to the requested charger output, making 126 W
+delivered and 157.5 W drawn on the source side. Separating the load schedules
+reduces peak feeder load to 48 W. At a charge-only point the charger delivers
+48 W. The 138 Wh house demand and 126 Wh charger output across the original
+three hours leave 264.53 Wh in a 480 Wh bank from 60% initial SOC with 90%
+charge and discharge efficiencies. Wire drop and the two voltage domains are
+independently checked by the fitted passport. The mathematical trajectory
+models conversion and storage losses with the stated efficiencies. The cable
+loss calculations describe their own wire pairs.
+
+The synthetic electrical and storage proposal qualifies under its exact
+fault and installation premises. The exact recommendation retains open
+normative decisions and field installation remains unconfirmed. The mixed
+Epoch witness retains source and fit holds. Fully real system acceptance
+remains the bounded historical E1 regression and a later reconciliation goal.
+
+## Extension order
+
+Broader storage assemblies and verified charging coordination precede
+bidirectional shared conductor synthesis and multi-source isolation. PV design
+needs cold/hot source envelopes, tracker assignment and connector and branch
+selection. AC follows with separately scoped shore, generator, inverter and
+transfer operation, then mode-dependent neutral bonding and grounding. These
+capabilities feed normative design checks, richer operational alternatives,
+bills of material and wiring diagram output. General-purpose simulation, full
+CAD and physical-installation certification are outside this milestone.

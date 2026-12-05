@@ -167,6 +167,8 @@ export interface FunctionalEngineeringUse {
   switching_under_load?: boolean;
   prospective_fault_a?: number;
   circuit_protection?: CircuitRatingWitness;
+  /** Exact battery terminal whose coordinated source protection is evaluated by Phase 3. */
+  battery_source_protection_binding_id?: string;
   branch_count?: number;
   branch_circuits?: {
     id: string;

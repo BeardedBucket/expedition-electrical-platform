@@ -97,6 +97,19 @@
           "type": "string",
           "minLength": 1
         },
+        "resolve_exposed_zones": { "const": "exact_source_coverage" },
+        "external_source_bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["domain_id", "binding_id"],
+            "properties": {
+              "domain_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+              "binding_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" }
+            }
+          }
+        },
         "physical_endpoints": {
           "type": "array",
           "items": {
@@ -1042,6 +1055,7 @@
             }
           }
         },
+        "startup_duty": { "const": "no_additional_demand" },
         "inrush": {
           "type": "object",
           "required": ["peak_a", "duration_s"],
@@ -1176,6 +1190,10 @@
                       "required": ["binding_id", "envelope_id"],
                       "additionalProperties": false,
                       "properties": {
+                        "project_demand_id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                        },
                         "binding_id": {
                           "type": "string",
                           "pattern": "^[a-z0-9][a-z0-9._-]*$"

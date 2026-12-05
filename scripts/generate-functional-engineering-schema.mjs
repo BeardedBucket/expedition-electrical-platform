@@ -357,6 +357,7 @@ const use = obj(
       ['control_voltage_v', 'sensed_voltage_v', 'steady_duration_s', 'control_mode'],
     ),
     switching_under_load: boolean,
+    battery_source_protection_binding_id: text,
     circuit_protection: obj(
       {
         version: { const: 'circuit-rating-witness.v1' },

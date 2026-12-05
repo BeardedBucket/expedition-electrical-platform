@@ -13,6 +13,12 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
         "fixed_house_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+        "central_dc_feeder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version"],
+          "properties": { "version": { "const": "central-dc-feeder.v1" } }
+        },
         "loads": {
           "type": "array",
           "items": {

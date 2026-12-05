@@ -1,6 +1,9 @@
 /** Node-only Phase 4 entry point. It accepts no product catalog or overlay. */
 export * from './architecture-generation-contracts.js';
-export { ARCHITECTURE_GENERATOR_REVISION } from './architecture-candidate-builder.js';
+export {
+  ARCHITECTURE_GENERATOR_REVISION,
+  DC_FEEDER_GENERATOR_REVISION,
+} from './architecture-candidate-builder.js';
 import { deriveOperationalNeeds } from './operational-plan.js';
 import defaultPolicy from '../../../data/rules/architecture-generation.json' with { type: 'json' };
 import type {
@@ -11,6 +14,7 @@ import type {
 import {
   buildArchitectureCandidate,
   ARCHITECTURE_GENERATOR_REVISION,
+  DC_FEEDER_GENERATOR_REVISION,
 } from './architecture-candidate-builder.js';
 import {
   assertArchitectureSchema,
@@ -42,6 +46,16 @@ export const generateArchitectures = (
   const policyDigest = passportDigest(policySnapshot);
   const req = snapshot.requirements;
   if (req.project_default_policy) validateProjectDefault(req.project_default_policy);
+  if (
+    req.central_dc_feeder &&
+    (req.loads.some((load) => load.domain.kind !== 'dc' || load.dc_supply) ||
+      req.charging_sources.some(
+        (source) => source.domain.kind !== 'dc' || source.kind !== 'vehicle',
+      ))
+  )
+    throw new TypeError(
+      'The bounded central DC feeder accepts DC loads and vehicle source boundaries only.',
+    );
   const voltages =
     req.fixed_house_voltage_v === undefined
       ? [...new Set(policySnapshot.candidate_house_voltages_v)].sort((a, b) => a - b)
@@ -73,7 +87,9 @@ export const generateArchitectures = (
     }
   const body = {
     schema_version: '2.0.0' as const,
-    generator_revision: ARCHITECTURE_GENERATOR_REVISION,
+    generator_revision: req.central_dc_feeder
+      ? DC_FEEDER_GENERATOR_REVISION
+      : ARCHITECTURE_GENERATOR_REVISION,
     input: snapshot,
     input_digest: inputDigest,
     policy: policySnapshot,
@@ -115,7 +131,12 @@ export const generateArchitectures = (
 const reconstruct = (value: unknown): ArchitectureGenerationResult => {
   assertArchitectureSchema(value, 'result');
   const result = value as ArchitectureGenerationResult;
-  if (result.generator_revision !== ARCHITECTURE_GENERATOR_REVISION)
+  if (
+    result.generator_revision !==
+    (result.input.requirements.central_dc_feeder
+      ? DC_FEEDER_GENERATOR_REVISION
+      : ARCHITECTURE_GENERATOR_REVISION)
+  )
     throw new TypeError('Unsupported architecture generator revision.');
   const { result_digest: digest, ...body } = result;
   if (passportDigest(body) !== digest)

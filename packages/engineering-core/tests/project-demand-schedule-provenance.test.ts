@@ -337,8 +337,8 @@ describe('generic project demand schedule provenance', () => {
       ok: false,
       code: 'evaluator_changed',
     });
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.6.1');
-    expect(passport.rule_data.version).toBe('1.6.1');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.7.0');
+    expect(passport.rule_data.version).toBe('1.7.0');
   });
   it.each([
     { origin: 'requirement' },
