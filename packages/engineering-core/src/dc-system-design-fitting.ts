@@ -1,6 +1,8 @@
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { calculateConductor, conversionPowerToCurrent } from './calculations.js';
 import type { ComponentLibraryRecord } from './component-library.js';
+import type { ChooseDesignOption } from './dc-system-design-search.js';
+import { checkDcAttachments } from './dc-system-design-attachments.js';
 import type { DcDesignInput, DcDemandCase, DcDesignCable } from './dc-system-design-contracts.js';
 import type {
   InstalledCircuitWitness,
@@ -23,6 +25,8 @@ type Lead = {
   wire: Wire;
   watts: number;
   current_a: number;
+  design_current_a: number;
+  design_drop_v: number | null;
   voltage_v: number;
   length_m: number;
   return_length_m: number;
@@ -48,8 +52,9 @@ function pair(endpoint: Endpoint, conductor: 'positive' | 'negative') {
     model?.terminals.filter(
       (r) => group?.terminal_ids.includes(r.point_id) && r.conductor === conductor,
     ) ?? [];
-  if (terminals.length === 1)
-    return endpoint.record.connection_points?.find((point) => point.id === terminals[0]!.point_id);
+  return endpoint.record.connection_points?.find((point) =>
+    terminals.some((terminal) => terminal.point_id === point.id),
+  );
 }
 
 function attachment(
@@ -104,6 +109,7 @@ function proposeLead(
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
   to: Endpoint | undefined,
+  choose: ChooseDesignOption,
   return_length_m = length_m,
 ): Lead {
   const candidates = cables.map((cable) => {
@@ -111,6 +117,7 @@ function proposeLead(
     const thermal = leg.thermal;
     const resistance = leg.resistance;
     const current_a = watts / volts;
+    const design_current_a = watts / (volts - basis.maximum_drop_v);
     const drop =
       resistance && leg.conductor_temperature_c !== undefined
         ? calculateConductor({
@@ -126,18 +133,26 @@ function proposeLead(
           })
         : undefined;
     const drop_v = drop?.ok ? drop.value.voltageDropV : null;
+    const design_drop_v = drop?.ok ? design_current_a * drop.value.resistanceOhm : null;
     const fit =
       from &&
       to &&
       [from, to].every(
         (side) =>
-          attachment(side, side.binding.id, 'positive', cable, volts, current_a, basis.ambient_c)
-            .mating_verified,
+          attachment(
+            side,
+            side.binding.id,
+            'positive',
+            cable,
+            volts,
+            design_current_a,
+            basis.ambient_c,
+          ).mating_verified,
       );
     const checks = [
-      thermal && thermal.ampacity_a >= Math.max(current_a, minimumProtectedCurrent),
+      thermal && thermal.ampacity_a >= Math.max(design_current_a, minimumProtectedCurrent),
       leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= volts,
-      drop_v === null ? undefined : drop_v <= basis.maximum_drop_v,
+      design_drop_v === null ? undefined : design_drop_v <= basis.maximum_drop_v,
     ];
     // An absent fault premise cannot hide a known deficiency or make an
     // undersized cable preferable to a candidate with adequate known limits.
@@ -150,6 +165,8 @@ function proposeLead(
       wire,
       watts,
       current_a,
+      design_current_a,
+      design_drop_v,
       voltage_v: volts,
       length_m,
       return_length_m,
@@ -159,12 +176,18 @@ function proposeLead(
     };
   });
   const rank = (fit: boolean | undefined) => (fit === true ? 0 : fit === undefined ? 1 : 2);
-  return candidates.sort(
+  candidates.sort(
     (a, b) =>
       rank(a.adequate) - rank(b.adequate) ||
       a.cable.cable.area_mm2 - b.cable.cable.area_mm2 ||
       order(a.cable.id, b.cable.id),
-  )[0]!;
+  );
+  const viable = candidates.filter((candidate) => candidate.adequate !== false);
+  return choose(
+    'cable:' + wire.id,
+    viable.length ? viable : candidates.slice(0, 1),
+    (candidate) => candidate.cable.id,
+  )!;
 }
 
 function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandCase[]) {
@@ -173,6 +196,7 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
   const instances = bound.input.architecture.installation.component_instances ?? [];
   const edges = new Map(graph.edges.map((e) => [e.id, e]));
   const peaks = new Map<string, number>();
+  const flows: Map<string, number>[] = [];
   for (const point of cases) {
     const totals = new Map<string, number>();
     for (const route of bound.input.requirements.supplies) {
@@ -182,7 +206,11 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
       if (route.id === 'storage.charge' || route.id === 'storage.supply') {
         // Both directed views share the same proposed physical battery pair.
         const bank = graph.domains.find((d) => d.id === 'house')!.nominal_voltage_v!;
-        watts = Math.abs(point.battery_current_a) * bank;
+        watts =
+          Math.max(
+            0,
+            route.id === 'storage.supply' ? point.battery_current_a : -point.battery_current_a,
+          ) * bank;
       }
       for (const id of [...route.edge_ids].reverse()) {
         const edge = edges.get(id)!;
@@ -207,8 +235,9 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
       }
     }
     for (const [id, watts] of totals) peaks.set(id, Math.max(peaks.get(id) ?? 0, watts));
+    flows.push(totals);
   }
-  return peaks;
+  return { peaks, flows };
 }
 
 function breakerOptions(
@@ -274,7 +303,7 @@ function emitRun(
             'positive',
             lead.cable,
             lead.voltage_v,
-            lead.current_a,
+            lead.design_current_a,
             basis.ambient_c,
           ),
         ]
@@ -298,14 +327,12 @@ function emitRun(
       'negative',
       lead.cable,
       lead.voltage_v,
-      lead.current_a,
+      lead.design_current_a,
       basis.ambient_c,
     ),
   );
-  if (
-    returnTerminations.some((terminal) => !terminal.point_id || terminal.mating_verified !== true)
-  )
-    return { run };
+  // Actual point fit is qualified by the attachment allocator after all
+  // conductors competing for the same positions are known.
   return {
     run: {
       ...run,
@@ -333,12 +360,26 @@ export function fitDcDesign(
   selection: ProductSelectionResult,
   bound: Bound,
   cases: readonly DcDemandCase[],
+  choose: ChooseDesignOption,
 ) {
   const graph = bound.input.architecture.power_topology;
   const requirements = bound.input.requirements;
-  const basis = input.installation;
-  const peaks = wirePeaks(input, bound, cases);
-  if (!peaks) return { issue: 'Circuit demand cannot be propagated through every selected path.' };
+  const { fault, ...installation } = input.installation;
+  const basis = {
+    ...installation,
+    ...(fault &&
+    input.assumptions.some(
+      (a) =>
+        a.id === installation.combined_fault_basis_id &&
+        a.origin === 'project' &&
+        a.statement.trim(),
+    )
+      ? { fault }
+      : {}),
+  };
+  const routed = wirePeaks(input, bound, cases);
+  if (!routed) return { issue: 'Circuit demand cannot be propagated through every selected path.' };
+  const { peaks, flows } = routed;
   const original = graph.edges.filter((e): e is Wire => e.kind === 'wire');
   const domainIds = new Map(graph.domains.map((d) => [d.id, d]));
   const baseBindings = new Map(graph.bindings.map((b) => [b.id, b]));
@@ -396,9 +437,9 @@ export function fitDcDesign(
   ];
   for (const id of domainsAndLoads) {
     const point = domain(id);
-    const record = [...input.catalog]
+    const panels = [...input.catalog]
       .sort((a, b) => order(a.id, b.id))
-      .find(
+      .filter(
         (r) =>
           r.product_role === 'distribution_panel' &&
           hasCurrentCanonicalVerification(r) &&
@@ -409,6 +450,7 @@ export function fitDcDesign(
               voltageFits(p.voltage_v, point.nominal_voltage_v!),
           ),
       );
+    const record = choose('distribution:' + id, panels, (panel) => panel.id);
     const port = record?.ports?.find(
       (p) =>
         p.domain === 'dc' &&
@@ -458,25 +500,46 @@ export function fitDcDesign(
     const value = r?.integral_source_protection?.find((p) => p.port_id === source.port_id);
     return value ? [{ source, value }] : [];
   });
-  const proposed: (Omit<Lead, 'cable'> & { cable_id: string })[] = [];
+  const proposed: (Omit<Lead, 'cable'> & {
+    cable_id: string;
+    physical_id: string;
+    case_currents_a: number[];
+  })[] = [];
+  const mirrored = original.filter(
+    (wire) => [wire.from, wire.to].includes('storage.dc') && [wire.from, wire.to].includes('house'),
+  );
+  const pairedCable = new Map<string, DcDesignCable>();
+  const wirePhysicalId = (wire: Wire) =>
+    mirrored.some((mirror) => mirror.id === wire.id) ? 'storage-pair' : wire.id;
   const addLead = (
     lead: Lead,
     from: Endpoint | undefined,
     to: Endpoint | undefined,
     returnFrom = from,
     returnTo = to,
+    demandWire = lead.wire,
   ) => {
     const { run, returnLink } = emitRun(lead, from, to, basis, returnFrom, returnTo);
     if (returnLink) return_links.push(returnLink);
     const { cable, ...parameters } = lead;
-    proposed.push({ ...parameters, cable_id: cable.id });
+    proposed.push({
+      ...parameters,
+      cable_id: cable.id,
+      physical_id: wirePhysicalId(lead.wire),
+      case_currents_a: flows.map(
+        (flow) => (flow.get(demandWire.id) ?? 0) / (lead.voltage_v - basis.maximum_drop_v),
+      ),
+    });
     return run;
   };
 
   for (const wire of original) {
     const d = domain(wire.from),
       volts = d.nominal_voltage_v!;
-    const watts = peaks.get(wire.id) ?? 0;
+    const mirroredWire = wirePhysicalId(wire) === 'storage-pair';
+    const watts = mirroredWire
+      ? Math.max(...mirrored.map((mirror) => peaks.get(mirror.id) ?? 0))
+      : (peaks.get(wire.id) ?? 0);
     const from = endpoints.get(wire.from),
       to = endpoints.get(wire.to);
     const load = input.loads.find((r) => wire.to === 'demand.' + r.id);
@@ -498,7 +561,10 @@ export function fitDcDesign(
     const available = load ? breakerOptions(input.catalog, volts, basis.ambient_c) : [];
     const receivingVoltage = volts - basis.maximum_drop_v;
     if (receivingVoltage <= 0)
-      return { issue: 'Voltage-drop budget leaves no positive receiving voltage.' };
+      return {
+        status: 'blocked' as const,
+        issue: 'Voltage-drop budget leaves no positive receiving voltage.',
+      };
     // At the far end a constant-power load draws more current as voltage
     // falls. Use the declared drop budget before choosing the protector.
     const current = watts / receivingVoltage;
@@ -529,15 +595,37 @@ export function fitDcDesign(
     // Screening proposes a part. Full fit, clearing and alternate feeds are
     // independently evaluated on the resulting exact graph. Preserve a known
     // adverse candidate for that evaluation if the inventory has no fit.
-    const device = screening.selected ? available[Number(screening.selected.id)] : available[0];
+    const viable = screening.options.filter((candidate) => candidate.status !== 'blocked');
+    const device = choose(
+      'protector:' + wire.id,
+      (viable.length ? viable : screening.options.slice(0, 1)).map(
+        (option) => available[Number(option.id)]!,
+      ),
+      (option) =>
+        JSON.stringify([
+          option.record.id,
+          option.line,
+          option.load,
+          option.relationship_id,
+          option.rating,
+        ]),
+    );
     if (!device || !load || length <= basis.source_to_protector_length_m) {
-      fitted_conductors.push(
-        addLead(
-          proposeLead(wire, watts, volts, length, input.cables, basis, integralFloor, from, to),
-          from,
-          to,
-        ),
+      const reused = mirroredWire ? pairedCable.get('storage-pair') : undefined;
+      const lead = proposeLead(
+        wire,
+        watts,
+        volts,
+        length,
+        reused ? [reused] : input.cables,
+        basis,
+        integralFloor,
+        from,
+        to,
+        choose,
       );
+      if (mirroredWire) pairedCable.set('storage-pair', lead.cable);
+      fitted_conductors.push(addLead(lead, from, to));
       continue;
     }
     const instance_id = 'branch-protector.' + load.id;
@@ -593,6 +681,7 @@ export function fitDcDesign(
       integralFloor,
       from,
       lineEnd,
+      choose,
       upstreamLength,
     );
     const afterLead = proposeLead(
@@ -605,6 +694,7 @@ export function fitDcDesign(
       device.rating.continuous_a,
       outputEnd,
       to,
+      choose,
       length + upstreamLength,
     );
     const linePoint = pair(lineEnd, 'positive');
@@ -625,8 +715,8 @@ export function fitDcDesign(
       });
     // A single-pole breaker has no negative field terminal. Its paired return
     // reaches the upstream equipment through the specified routing corridor.
-    fitted_conductors.push(addLead(beforeLead, from, lineEnd, upstream, from));
-    const run = addLead(afterLead, outputEnd, to, upstream, to);
+    fitted_conductors.push(addLead(beforeLead, from, lineEnd, upstream, from, wire));
+    const run = addLead(afterLead, outputEnd, to, upstream, to, wire);
     const sourceEnvelope = upstream?.record.ports
       ?.find((p) => p.id === upstream.binding.port_id)
       ?.circuit_operating_envelopes?.find(
@@ -650,7 +740,7 @@ export function fitDcDesign(
         ? {
             fault: {
               ...basis.fault,
-              basis_id: basis.assumption_id,
+              basis_id: basis.combined_fault_basis_id!,
               ...(feed_endpoints.length ? { feed_endpoints } : {}),
             },
           }
@@ -704,7 +794,7 @@ export function fitDcDesign(
           prospective_fault_a: basis.fault!.prospective_a.max,
           allowable_clearing_s: basis.fault!.maximum_clearing_s,
           dc_time_constant_ms: basis.fault!.dc_time_constant_ms,
-          assumption_id: basis.assumption_id,
+          assumption_id: basis.combined_fault_basis_id!,
         }))
         .filter((row) => row.wire_edge_ids.length > 0)
     : [];
@@ -741,5 +831,31 @@ export function fitDcDesign(
         : {}),
     },
   };
-  return { handoff, proposed };
+  const records = new Map(
+    [...instances, ...fittedInstances].map((i) => [
+      i.id,
+      input.catalog.find((r) => r.id === i.component_id)!,
+    ]),
+  );
+  const designCurrent = new Map(proposed.map((wire) => [wire.wire.id, wire]));
+  const allocated = checkDcAttachments(
+    handoff,
+    endpoints,
+    [...graph.bindings, ...bindings],
+    records,
+    designCurrent,
+    basis,
+    choose,
+  );
+  return {
+    handoff: allocated.handoff,
+    proposed,
+    attachment_decisions: allocated.decisions,
+    envelope_declared: input.assumptions.some(
+      (a) =>
+        a.origin === 'project' &&
+        a.id === basis.operating_case_limit?.assumption_id &&
+        a.statement.trim(),
+    ),
+  };
 }

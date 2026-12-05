@@ -30,7 +30,7 @@ import {
   validateEvidenceCollection,
 } from './advisory.js';
 
-export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.3.0' as const;
+export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.3.1' as const;
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);

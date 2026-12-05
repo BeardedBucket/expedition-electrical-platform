@@ -784,11 +784,12 @@ export const evaluateInstalledPowerTopology = (
     const coverage = evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
     for (const [id, proof] of installedCircuits) {
       if (!proof.deferred_exposures) continue;
-      const checks = proof.deferred_exposures.flatMap(
-        (wire) =>
+      const checks = proof.deferred_exposures.flatMap((wire) =>
+        (
           coverage.get(wire) ?? [
             { status: 'unresolved' as const, decision_id: 'no_source_coverage:' + wire },
-          ],
+          ]
+        ).map((check) => ({ wire_edge_id: wire, ...check })),
       );
       const status = statusOf(checks.map((check) => check.status));
       installedCircuits.set(id, { ...proof, zone: status });

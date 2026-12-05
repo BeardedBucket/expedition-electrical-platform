@@ -239,6 +239,7 @@
         }
       }
     },
+    "max_design_attempts": { "type": "integer", "minimum": 1, "maximum": 16 },
     "fixed_equipment": {
       "type": "array",
       "minItems": 0,
@@ -302,6 +303,20 @@
         "source_to_protector_length_m": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "operating_case_limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "assumption_id"],
+          "properties": {
+            "kind": { "const": "enforced_case_inventory" },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            }
+          }
+        },
+        "combined_fault_basis_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
         },
         "fault": {
           "type": "object",

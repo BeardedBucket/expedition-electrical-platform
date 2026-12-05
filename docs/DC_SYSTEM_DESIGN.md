@@ -15,6 +15,35 @@ not supply any rating or engineering assumption. Binding, routing, conductor,
 return, and protection failures do affect physical qualification. The final
 applicable standards and physical installation remain owner review tasks.
 
+## Search, equipment, and the common physical configuration
+
+For each voltage the producer tries alternatives in deterministic order.
+Role eligibility and discrete protection screening order the options before
+the fitted evaluator checks each complete proposal. Eight combinations per
+voltage are evaluated by default and callers may choose one to sixteen.
+These are workload bounds for replaying full passports across every case.
+The result records a qualified proposal, exhausted supported alternatives,
+or a pending frontier. Exhaustion reports a blocked architecture only when
+every considered combination has a known failure. Stable ordering determines
+which demonstrably qualified proposal is returned first.
+
+One fit owns equipment, conductors, connections, protective devices and
+returns across the ordered case inventory. Each recommendation binds that
+fit to its own Phase 5 owner and retains its operating-point calculations.
+The physical digest excludes the case-specific owner IDs. The two directed
+storage edges use one proposed cable position at each end. The mapping
+supplies no current-sharing credit for general bidirectional networks.
+
+The operating-case premise must identify a project-owned enforced inventory
+before its peaks qualify as the design envelope. Continuous design current
+uses the allowed drop to bound minimum receiving voltage. Nominal current
+and calculated drop remain separately visible. Return lengths belong to their
+actual paths and converter input reflects the selected losses. Explicit
+combined fault authority is required to apply a common bound to reachable
+feeds. Independent source coverage resolves an exposed zone only for its
+exact wires. The bank protection predicate also requires its established,
+complete source decision and an outgoing wire from that exact bank binding.
+
 ## Production call paths
 
 | Capability                               | Production execution and design dependency                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -46,6 +75,17 @@ specifications and verification records are isolated from canonical data and
 runtime authority. Real evidence can be used where it supports the same generic
 meaning. E1's Samlex and Newpowa proposals remain separate from the corpus.
 
+The terminal and distribution requirement includes the count of distinct
+rated field attachments by potential. One conductor can occupy each
+position in this bounded producer. Where positions share an electrical node,
+a reviewed conductive relationship must name their exact points and carry
+published current and voltage limits. Each case's directional boundary
+currents are combined for that rail, and each attachment is independently
+checked against its applicable geometry, ambient, voltage, current and
+fault rating. Internal-tie evidence can remain unavailable even when the
+available terminals fit individually. Multi-conductor stacks and arbitrary
+distribution networks remain outside this contract.
+
 ## Reference outcomes
 
 The [requirements-only fictional witness](../packages/engineering-core/tests/dc-system-design.test.ts)
@@ -66,6 +106,11 @@ fault and installation premises. The exact recommendation retains open
 normative decisions and field installation remains unconfirmed. The mixed
 Epoch witness retains source and fit holds. Fully real system acceptance
 remains the bounded historical E1 regression and a later reconciliation goal.
+
+The strict proposal codec emits `dc-system-design-result.v2`.
+`dc-system-design.v1` accepts optional search and envelope evidence. The
+installed evaluator and rule advance to `1.7.1` and recommendation to `1.3.1`.
+Older results retain their original versions.
 
 ## Extension order
 

@@ -273,6 +273,26 @@ export const evaluateInstalledSystem = (
           (d) =>
             d.id === 'source-protection:' + binding.id && d.code === 'source_derived_protection',
         );
+        const source = sourceDecision?.inputs as
+          | {
+              source_endpoint_id?: string;
+              source_instance_id?: string;
+              source_authority?: string;
+              origin?: string;
+              inventory?: string;
+              coverage?: { wire_edge_id: string; status: string }[];
+            }
+          | undefined;
+        const applicable =
+          source?.source_endpoint_id === binding.id &&
+          source.source_instance_id === use.instance_id &&
+          source.origin === 'storage_output' &&
+          source.source_authority === 'established' &&
+          source.inventory === 'complete' &&
+          source.coverage?.some((run) => {
+            const wire = context.edges.get(run.wire_edge_id);
+            return run.status === 'satisfied' && wire?.kind === 'wire' && wire.from === binding.id;
+          });
         const enabled =
           use.direction === 'reverse'
             ? use.bms_state?.charge_enabled
@@ -281,7 +301,7 @@ export const evaluateInstalledSystem = (
           `functional:${check.id}`,
           sourceDecision?.status === 'blocked' || enabled === false || check.truth === 'NO'
             ? 'blocked'
-            : sourceDecision?.status === 'satisfied' && enabled === true
+            : applicable && sourceDecision?.status === 'satisfied' && enabled === true
               ? 'satisfied'
               : 'unresolved',
           'source_derived_battery_installation',

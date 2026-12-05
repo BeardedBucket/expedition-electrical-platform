@@ -14,6 +14,7 @@ import { parseRecommendation, serializeRecommendation } from '../src/recommendat
 import {
   designBreaker,
   designConverter,
+  designPanel,
   designRequirements,
 } from './fixtures/dc-design-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
@@ -73,9 +74,30 @@ describe('requirements-driven DC design', () => {
     const topology = passport.input.architecture.power_topology;
     expect(topology.installed_circuits).toHaveLength(2);
     expect(topology.return_links!.length).toBeGreaterThan(4);
+    expect(system.physical_configuration_digest).toBe(driving!.physical_configuration_digest);
+    expect(parked!.physical_configuration_digest).toBe(driving!.physical_configuration_digest);
+    const parkedTopology =
+      parked!.recommendation.options[0]!.passport.input.architecture.power_topology;
+    const physical = ({ fitted_route_realization, ...rest }: typeof topology) => ({
+      ...rest,
+      segments: fitted_route_realization?.segments,
+    });
+    expect(physical(parkedTopology)).toEqual(physical(topology));
+    for (const allocation of driving!.attachment_decisions) {
+      const points = allocation.attachments.map((attachment) => attachment.point_id);
+      expect(new Set(points).size).toBe(points.length);
+      expect(allocation.status).toBe('satisfied');
+      if (points.length > 1) expect(allocation.relationship_id).toBeTruthy();
+    }
     const feeder = driving!.proposed.find((wire) => wire.wire.to === 'domain.distribution.house');
     expect(feeder).toMatchObject({ current_a: 78 / 24, watts: 78, cable_id: 'fictional-copper-4' });
     expect(feeder?.drop_v).toBeCloseTo((78 / 24) * 2 * 1 * (0.018 / 4));
+    expect(feeder?.design_current_a).toBeCloseTo(
+      78 / (24 - requirements.installation.maximum_drop_v),
+    );
+    expect(feeder?.case_currents_a).toEqual(
+      [78, 30].map((watts) => watts / (24 - requirements.installation.maximum_drop_v)),
+    );
     for (const id of ['light', 'ventilation']) {
       expect(passport.decisions).toContainEqual(
         expect.objectContaining({
@@ -196,6 +218,167 @@ describe('requirements-driven DC design', () => {
       }),
     );
   }, 60_000);
+
+  it('continues past role-eligible equipment whose fitted terminal rating is too low', () => {
+    const lower = designConverter(24, 12, 'dc_to_dc_conversion', {
+      id: 'aaa-low-terminal',
+      terminal_a: 1,
+    });
+    const request = {
+      ...requirements,
+      max_design_attempts: 4,
+      operating_cases: requirements.operating_cases.slice(0, 1),
+      cables: requirements.cables.slice(-1),
+      catalog: [...requirements.catalog, lower],
+    };
+    const design = designDcSystems(request).candidates[0]!;
+    expect(design.search?.attempts.map((attempt) => attempt.status)).toEqual([
+      'blocked',
+      'satisfied',
+    ]);
+    expect(design.search?.state).toBe('qualified');
+    const caseInput = proposed(design)[0]!.recommendation.input.sources[0]!;
+    const eligible = caseInput.selection.roles
+      .filter(({ role }) => role.function === 'dc_conversion')
+      .flatMap((row) => row.candidates)
+      .find((candidate) => candidate.component_id === lower.id);
+    expect(eligible?.bindings.some((binding) => binding.status === 'ELIGIBLE')).toBe(true);
+    expect(
+      proposed(design)[0]!.recommendation.options[0]!.choice.bindings.some(
+        (binding) => binding.component_id === lower.id,
+      ),
+    ).toBe(false);
+    const held = designDcSystems({ ...request, max_design_attempts: 1 }).candidates[0]!;
+    expect(held.status).toBe('unresolved');
+    expect(held.search).toMatchObject({ state: 'incomplete', limit: 1 });
+    expect(
+      held.search?.pending.some((pending) => pending.remaining[0]!.key.startsWith('role:')),
+    ).toBe(true);
+    const fixed = designDcSystems({
+      ...request,
+      fixed_equipment: [{ role: 'conversion', load_id: 'light', component_id: lower.id }],
+    }).candidates[0]!;
+    expect(fixed.status).toBe('blocked');
+    expect(fixed.search?.state).toBe('exhausted');
+  }, 150_000);
+
+  it('replaces a physically inadequate rail and rejects an exhausted low-capacity distribution inventory', () => {
+    const lowRail = designPanel(12, { id: 'aaa-low-rail', positions: 2, rail_a: 1 });
+    const request = {
+      ...requirements,
+      cables: requirements.cables.slice(-1),
+      max_design_attempts: 4,
+      operating_cases: requirements.operating_cases.slice(0, 1),
+      catalog: [...requirements.catalog, lowRail],
+    };
+    const result = designDcSystems(request).candidates[0]!;
+    expect(result.status).toBe('satisfied');
+    expect(result.search?.attempts[0]!.status).toBe('blocked');
+    expect(
+      proposed(result)[0]!.attachment_decisions.some(
+        (row) =>
+          row.binding_id.startsWith('anchor.domain.load-group') &&
+          row.component_id.endsWith('terminal-12'),
+      ),
+    ).toBe(true);
+    const noFit = designDcSystems({
+      ...request,
+      catalog: request.catalog.filter((record) => record.id !== 'fixture.aster.terminal-12'),
+    }).candidates[0]!;
+    expect(noFit.status).toBe('blocked');
+    expect(noFit.search?.state).toBe('exhausted');
+    expect(
+      proposed(noFit)[0]!.attachment_decisions.some(
+        (row) =>
+          row.component_id === lowRail.id &&
+          row.rating_a === 1 &&
+          row.aggregate_a > 1 &&
+          row.status === 'blocked',
+      ),
+    ).toBe(true);
+  }, 150_000);
+
+  it('requires adjacent fits, internal tie evidence, and a declared case and combined-fault envelope', () => {
+    const request = {
+      ...requirements,
+      cables: requirements.cables.slice(-1),
+      max_design_attempts: 2,
+      operating_cases: requirements.operating_cases.slice(0, 1),
+    };
+    const withoutTies = designPanel(12, { relationships: false });
+    const held = designDcSystems({
+      ...request,
+      catalog: request.catalog.map((record) =>
+        record.id === withoutTies.id ? withoutTies : record,
+      ),
+    }).candidates[0]!;
+    expect(held.status).toBe('unresolved');
+    expect(proposed(held)[0]!.attachment_decisions).toContainEqual(
+      expect.objectContaining({
+        component_id: withoutTies.id,
+        relationship_id: null,
+        status: 'unresolved',
+      }),
+    );
+    const {
+      operating_case_limit: _,
+      combined_fault_basis_id: __,
+      ...installation
+    } = request.installation;
+    const unsupported = designDcSystems({ ...request, installation }).candidates[0]!;
+    expect(unsupported.status).toBe('unresolved');
+    expect(proposed(unsupported)[0]!.operating_envelope_status).toBe('unresolved');
+    expect(proposed(unsupported)[0]!.recommendation.options[0]!.passport.decisions).toContainEqual(
+      expect.objectContaining({ code: 'source_derived_protection', status: 'unresolved' }),
+    );
+  }, 120_000);
+
+  it('rejects a rail that meets nominal feeder current but fails the receiving-voltage design envelope', () => {
+    const limit = 3.28;
+    const lightRail = designPanel(24, { rail_a: limit });
+    const design = designDcSystems({
+      ...requirements,
+      cables: requirements.cables.slice(-1),
+      operating_cases: requirements.operating_cases.slice(0, 1),
+      catalog: requirements.catalog.map((record) =>
+        record.id === lightRail.id ? lightRail : record,
+      ),
+    }).candidates[0]!;
+    const proposal = proposed(design)[0]!;
+    const feeder = proposal.proposed.find((wire) => wire.wire.to === 'domain.distribution.house')!;
+    expect(feeder.current_a).toBeLessThan(limit);
+    expect(feeder.design_current_a).toBeGreaterThan(limit);
+    expect(proposal.attachment_decisions).toContainEqual(
+      expect.objectContaining({
+        binding_id: 'anchor.domain.distribution.house',
+        conductor: 'positive',
+        aggregate_a: feeder.design_current_a,
+        rating_a: limit,
+        status: 'blocked',
+      }),
+    );
+    expect(design.status).toBe('blocked');
+  }, 90_000);
+
+  it('cannot use another supply to settle an over-limit bank fault obligation', () => {
+    const fault = { ...requirements.installation.fault!, prospective_a: { min: 35, max: 55 } };
+    const result = designDcSystems({
+      ...requirements,
+      cables: requirements.cables.slice(-1),
+      operating_cases: requirements.operating_cases.slice(0, 1),
+      installation: { ...requirements.installation, fault },
+    }).candidates[0]!;
+    expect(result.status).toBe('blocked');
+    expect(proposed(result)[0]!.recommendation.options[0]!.passport.decisions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'source-protection:storage.dc', status: 'blocked' }),
+        expect.objectContaining({
+          id: 'functional:designed-storage-duty.bms_installation',
+          status: 'blocked',
+        }),
+      ]),
+    );
+  }, 120_000);
 
   it('exercises exact real Epoch storage with synthetic supported surroundings and retains evidence limits', async () => {
     const path = resolve('data/components/epoch-batteries.b24100a-c.yaml');

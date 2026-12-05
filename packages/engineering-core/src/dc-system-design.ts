@@ -10,6 +10,7 @@ import { evaluateChargingBus } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { DcDesignInput, DcDemandCase } from './dc-system-design-contracts.js';
 import { fitDcDesign } from './dc-system-design-fitting.js';
+import { searchDcDesign, type ChooseDesignOption } from './dc-system-design-search.js';
 import type { FunctionalEngineeringContext } from './engineering-functions.js';
 import { simulateEnergyTrajectory, type OperationalSlice } from './operational-plan.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
@@ -223,6 +224,7 @@ function exactChoices(
   selection: ProductSelectionResult,
   peers: readonly ProductSelectionResult[] = [],
   preferred?: { selection: ProductSelectionResult; choices: readonly SelectedRoleBinding[] },
+  choose?: ChooseDesignOption,
 ) {
   const choices: SelectedRoleBinding[] = [];
   for (const { role, candidates } of selection.roles) {
@@ -263,7 +265,14 @@ function exactChoices(
         order(a.item.component_id!, b.item.component_id!) ||
         order(a.binding.id, b.binding.id),
     );
-    const selected = exact[0];
+    // Retain unresolved options as potential fits. A known mandatory role
+    // failure cannot be repaired by a later wire or breaker choice.
+    const plausible = exact.filter((option) => worst(option) !== rank.BLOCKED);
+    const selected = choose
+      ? choose('role:' + role.id, plausible.length ? plausible : exact.slice(0, 1), (option) =>
+          JSON.stringify([option.item.component_id, option.binding.id]),
+        )
+      : exact[0];
     if (!selected?.item.component_id) return;
     choices.push({
       role_id: role.id,
@@ -323,7 +332,12 @@ function loadBusPower(
       if (edge.kind !== 'required_power_path') continue;
       const eff = efficiency(record(input, choices, edge.role_id));
       if (eff === undefined) return;
-      const calculation = conversionPowerToCurrent({ powerW: watts, voltageV: 1, efficiency: eff });
+      const upstream = topology.bindings.find((binding) => binding.id === edge.from);
+      const voltageV = topology.domains.find(
+        (domain) => domain.id === upstream?.domain_id,
+      )?.nominal_voltage_v;
+      if (voltageV === undefined) return;
+      const calculation = conversionPowerToCurrent({ powerW: watts, voltageV, efficiency: eff });
       if (!calculation.ok) return;
       watts = calculation.value.inputPowerW;
     }
@@ -364,7 +378,22 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
         fixed,
       ),
     );
-  const choices = exactChoices(seedSelection, otherCases);
+  // Eight exact attempts bound default replay work. Callers can select up to
+  // sixteen, independently of the number of retained operating cases.
+  return searchDcDesign(input.max_design_attempts ?? 8, (choose) =>
+    evaluateCombination(input, volts, fixed, seedSelection, otherCases, choose),
+  );
+}
+
+function evaluateCombination(
+  input: DcDesignInput,
+  volts: number,
+  fixed: FixedRoles,
+  seedSelection: ProductSelectionResult,
+  otherCases: readonly ProductSelectionResult[],
+  choose: ChooseDesignOption,
+) {
+  const choices = exactChoices(seedSelection, otherCases, undefined, choose);
   if (!choices)
     return {
       house_voltage_v: volts,
@@ -469,22 +498,42 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     });
   }
 
+  const template = demand[0]!;
+  const fitting = fitDcDesign(
+    input,
+    template.selection,
+    bindProductSelection(template.selection, template.choices),
+    demand.map(({ row }) => row),
+    choose,
+  );
+  if (!fitting.handoff)
+    return {
+      house_voltage_v: volts,
+      status: fitting.status ?? ('unresolved' as const),
+      issue: fitting.issue,
+      selection: template.selection,
+    };
+  const { route_refinement, ...physicalHandoff } = fitting.handoff;
+  const physical_configuration_digest = passportDigest({
+    ...physicalHandoff,
+    route_segments: route_refinement?.segments ?? [],
+  });
   const scenarios = [];
   for (const item of demand) {
     const bound = bindProductSelection(item.selection, item.choices);
-    const fitting = fitDcDesign(
-      input,
-      item.selection,
-      bound,
-      demand.map(({ row }) => row),
-    );
-    if (!fitting.handoff)
-      return {
-        house_voltage_v: volts,
-        status: 'unresolved' as const,
-        issue: fitting.issue,
-        selection: item.selection,
-      };
+    const fitted = fitting.handoff;
+    // Only owner provenance changes. The selected equipment, attachment
+    // positions, wire pairs and protection are the actual same proposal.
+    const wiring = fitted.route_refinement
+      ? {
+          ...fitted,
+          route_refinement: {
+            ...fitted.route_refinement,
+            selection_digest: item.selection.result_digest,
+            candidate_id: item.selection.input.candidate_id,
+          },
+        }
+      : fitted;
     const batteryFn = bank.engineering_profile?.functional_model?.functions.find(
       (f) => f.kind === 'battery',
     );
@@ -587,7 +636,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
         {
           selection: item.selection,
           handoff: {
-            fitted_wiring: fitting.handoff,
+            fitted_wiring: wiring,
             ...(functional ? { functional_engineering: functional } : {}),
           },
         },
@@ -607,12 +656,25 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     const passport = recommendation.options[0]!.passport;
     const normative = passport.decisions.filter((d) => d.code === 'project_default_missing');
     const physical = passport.decisions.filter((d) => d.code !== 'project_default_missing');
+    const attachmentStates = fitting.attachment_decisions.map((row) => row.status);
+    // The branch event is evaluated by the existing circuit consumer. The
+    // common scalar event has no independent feeder/converter-side waveform.
+    const timedEnvelope =
+      input.installation.startup.kind === 'single_event'
+        ? ('unresolved' as const)
+        : ('steady_only' as const);
     const undersized = fitting.proposed.some((wire) => wire.adequate === false);
     const unknownWire = fitting.proposed.some((wire) => wire.adequate === undefined);
     const physicalStatus =
-      undersized || physical.some((d) => d.status === 'blocked')
+      undersized ||
+      attachmentStates.includes('blocked') ||
+      physical.some((d) => d.status === 'blocked')
         ? ('blocked' as const)
-        : unknownWire || physical.some((d) => d.status === 'unresolved')
+        : !fitting.envelope_declared ||
+            timedEnvelope === 'unresolved' ||
+            unknownWire ||
+            attachmentStates.includes('unresolved') ||
+            physical.some((d) => d.status === 'unresolved')
           ? ('unresolved' as const)
           : ('satisfied' as const);
     // Keep the broader installed passport and all unresolved decisions. The
@@ -620,9 +682,15 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     // engineering facts while jurisdiction/authority remains an open task.
     scenarios.push({
       demand: item.row,
+      physical_configuration_digest,
       charging: item.charge,
       shortfall: item.shortfall,
       proposed: fitting.proposed,
+      attachment_decisions: fitting.attachment_decisions,
+      timed_envelope_status: timedEnvelope,
+      operating_envelope_status: fitting.envelope_declared
+        ? ('established' as const)
+        : ('unresolved' as const),
       physical_status: physicalStatus,
       pending_normative_decision_ids: normative.map((d) => d.id),
       recommendation,
@@ -667,7 +735,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     ...(input.storage.acceptance ? { acceptance: [...input.storage.acceptance] } : {}),
     voltage_v: volts,
   });
-  const status =
+  const status: 'blocked' | 'unresolved' | 'satisfied' =
     slices.some((s) => s.mandatory === 'blocked') || energy?.steps.some((s) => s.unserved_wh > 0)
       ? 'blocked'
       : !energy.complete ||
@@ -675,7 +743,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
           slices.some((s) => s.mandatory !== 'satisfied')
         ? 'unresolved'
         : 'satisfied';
-  return { house_voltage_v: volts, status, scenarios, energy };
+  return { house_voltage_v: volts, status, physical_configuration_digest, scenarios, energy };
 }
 
 /** Portable producer for a proposed DC design. Phase 6 continues to own
@@ -688,7 +756,7 @@ export function designDcSystems(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version: 'dc-system-design-result.v1' as const,
+    schema_version: 'dc-system-design-result.v2' as const,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -706,6 +774,8 @@ export function designDcSystems(request: DcDesignInput) {
 export type DcDesignResult = ReturnType<typeof designDcSystems>;
 
 export function serializeDcDesign(result: DcDesignResult): string {
+  if (result.schema_version !== 'dc-system-design-result.v2')
+    throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = designDcSystems(result.input);
   if (serializePassportValue(result) !== serializePassportValue(reconstruction))
     throw new TypeError('DC system design does not reproduce from its exact input.');
@@ -714,5 +784,7 @@ export function serializeDcDesign(result: DcDesignResult): string {
 
 export function parseDcDesign(json: string): DcDesignResult {
   const result = JSON.parse(json) as DcDesignResult;
+  if (result?.schema_version !== 'dc-system-design-result.v2')
+    throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
 }

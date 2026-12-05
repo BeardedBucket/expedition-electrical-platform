@@ -74,39 +74,98 @@ const withTerminals = (
   record: ComponentLibraryRecord,
   ports: ComponentLogicalPort[],
   integral: readonly string[] = [],
+  specification: {
+    positions?: number;
+    rail_a?: number;
+    relationships?: boolean;
+    terminal_a?: number;
+  } = {},
 ) => {
   const poles =
     record.product_role === 'breaker'
       ? (['positive'] as const)
       : (['positive', 'negative'] as const);
+  const positions =
+    record.product_role === 'breaker'
+      ? 1
+      : (specification.positions ?? (record.product_role === 'distribution_panel' ? 4 : 1));
+  const pins = (portId: string, pole: 'positive' | 'negative') =>
+    Array.from({ length: positions }, (_, i) => portId + '.' + pole + (i ? '.' + i : ''));
+  const rails =
+    specification.relationships === false
+      ? []
+      : ports.flatMap((port) =>
+          poles.flatMap((pole) =>
+            positions < 2
+              ? []
+              : [
+                  {
+                    id: port.id + '.' + pole + '.rail',
+                    participants: pins(port.id, pole).map((id) => ({
+                      kind: 'connection_point' as const,
+                      id,
+                    })),
+                    constraints: [
+                      {
+                        id: 'carry',
+                        kind: 'continuous_rating' as const,
+                        quantity: 'current' as const,
+                        unit: 'A' as const,
+                        domain: 'dc' as const,
+                        value: specification.rail_a ?? 40,
+                      },
+                      {
+                        id: 'voltage',
+                        kind: 'absolute_maximum' as const,
+                        quantity: 'voltage' as const,
+                        unit: 'V' as const,
+                        domain: 'dc' as const,
+                        value: 60,
+                      },
+                    ],
+                  },
+                ],
+          ),
+        );
   return verifySyntheticRecord({
     ...record,
+    ...(rails.length
+      ? { conductive_relationships: [...(record.conductive_relationships ?? []), ...rails] }
+      : {}),
     source_type: 'synthetic' as const,
     verification_status: 'verified' as const,
     source_refs: [...(record.source_refs ?? []), ref],
     ports,
     connection_points: ports.flatMap((p) =>
-      poles.map((pole) => ({
-        id: p.id + '.' + pole,
-        port_id: p.id,
-        termination_rating: terminal,
-      })),
+      poles.flatMap((pole) =>
+        pins(p.id, pole).map((id) => ({
+          id,
+          port_id: p.id,
+          connection_kind: 'field_conductor_terminal' as const,
+          termination_rating: {
+            ...terminal,
+            continuous_a: specification.terminal_a ?? terminal.continuous_a,
+          },
+        })),
+      ),
     ),
     physical_connection_model: {
       version: 'physical-connection-model.v1' as const,
       terminals: ports.flatMap((p) =>
-        poles.map((conductor) => ({
-          point_id: p.id + '.' + conductor,
-          conductor,
-          label: conductor,
-          source_fact_ids: ['fictional.terminals'],
-        })),
+        poles.flatMap((conductor) =>
+          pins(p.id, conductor).map((point_id) => ({
+            point_id,
+            conductor,
+            label: conductor,
+            source_fact_ids: ['fictional.terminals'],
+          })),
+        ),
       ),
       groups: ports.map((p) => ({
         id: p.id,
         domain: 'dc' as const,
         port_id: p.id,
-        terminal_ids: poles.map((pole) => p.id + '.' + pole),
+        terminal_ids: poles.flatMap((pole) => pins(p.id, pole)),
         source_fact_ids: ['fictional.terminals'],
       })),
     },
@@ -131,10 +190,11 @@ export function designConverter(
   input: number,
   output: number,
   kind: 'charging' | 'dc_to_dc_conversion',
+  specification: { id?: string; terminal_a?: number } = {},
 ) {
   return withTerminals(
     {
-      ...base(kind + '-' + input + '-' + output),
+      ...base(specification.id ?? kind + '-' + input + '-' + output),
       efficiency_fraction: 0.8,
       capabilities: [
         { id: 'path', type: kind },
@@ -148,6 +208,7 @@ export function designConverter(
     },
     [port('in', input, 'input', 40), { ...port('out', output, 'output', 30), power_w: 300 }],
     ['out'],
+    { positions: 3, ...specification },
   );
 }
 
@@ -178,15 +239,27 @@ export function designBank(volts: number, ampHours = 20) {
     { ...record, battery: { ...record.battery!, chemistry: 'lifepo4' } },
     published.ports!.map((p) => ({ ...p, ...port(p.id, volts, 'bidirectional', 30) })),
     [published.ports![0]!.id],
+    { positions: 3 },
   );
 }
-export function designPanel(volts: number) {
+export function designPanel(
+  volts: number,
+  specification: {
+    id?: string;
+    positions?: number;
+    rail_a?: number;
+    relationships?: boolean;
+    terminal_a?: number;
+  } = {},
+) {
   return withTerminals(
     {
-      ...base('terminal-' + volts),
+      ...base(specification.id ?? 'terminal-' + volts),
       product_role: 'distribution_panel',
     },
     [port('bus', volts, 'input', 35)],
+    [],
+    specification,
   );
 }
 
@@ -317,6 +390,8 @@ export function designRequirements(): DcDesignInput {
     ],
     installation: {
       assumption_id,
+      operating_case_limit: { kind: 'enforced_case_inventory', assumption_id },
+      combined_fault_basis_id: assumption_id,
       ambient_c: 20,
       feeder_length_m: 1,
       converter_lead_length_m: 0.5,

@@ -1,0 +1,326 @@
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import type { ComponentConnectionPoint, ComponentLibraryRecord } from './component-library.js';
+import type { DcDesignInstallationBasis } from './dc-system-design-contracts.js';
+import {
+  circuitTerminationChecks,
+  type ConductorLeg,
+  type FittedConductorRun,
+  type Termination,
+} from './installed-circuit.js';
+import type { InstalledPowerBinding } from './installed-power-topology.js';
+import { statusOf } from './nominal-domain-semantics.js';
+import type { PassportStatus } from './engineering-passport-contracts.js';
+import type { FittedWiringHandoff } from './product-selection-handoff.js';
+import type { ChooseDesignOption } from './dc-system-design-search.js';
+
+type Endpoint = { binding: InstalledPowerBinding; record: ComponentLibraryRecord };
+type Lead = {
+  wire: { id: string; from: string; to: string };
+  voltage_v: number;
+  design_current_a: number;
+  case_currents_a: readonly number[];
+  physical_id: string;
+};
+type Attachment = { term: Termination; lead: Lead; entering: boolean; leg: ConductorLeg };
+type Decision = {
+  binding_id: string;
+  conductor: Termination['conductor'];
+  component_id: string;
+  status: PassportStatus;
+  attachments: {
+    physical_wire_id: string;
+    point_id: string | null;
+    current_a: number;
+    status: PassportStatus;
+  }[];
+  aggregate_a: number;
+  relationship_id: string | null;
+  rating_a: number | null;
+  reason: string;
+};
+
+function candidates(endpoint: Endpoint, conductor: Termination['conductor']) {
+  const model = endpoint.record.physical_connection_model;
+  const ids = model?.groups.find(
+    (group) => group.port_id === endpoint.binding.port_id,
+  )?.terminal_ids;
+  return (endpoint.record.connection_points ?? [])
+    .filter(
+      (point) =>
+        point.connection_kind !== 'cartridge_contact' &&
+        ids?.includes(point.id) &&
+        model?.terminals.some(
+          (terminal) => terminal.point_id === point.id && terminal.conductor === conductor,
+        ),
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function qualify(
+  point: ComponentConnectionPoint,
+  attachment: Attachment,
+  basis: DcDesignInstallationBasis,
+  verified: boolean,
+) {
+  const rating = verified ? point.termination_rating : undefined;
+  const { term, leg, lead } = attachment;
+  const termination: Termination = {
+    endpoint_id: term.endpoint_id,
+    point_id: point.id,
+    conductor: term.conductor,
+    ...(rating?.torque_nm ? { torque_nm: (rating.torque_nm.min + rating.torque_nm.max) / 2 } : {}),
+    ...(rating?.mating_family
+      ? { mating_family: rating.mating_family, mating_verified: true }
+      : {}),
+  };
+  const fault = basis.fault && basis.fault.prospective_a.max ** 2 * basis.fault.maximum_clearing_s;
+  const checks = circuitTerminationChecks(
+    leg,
+    termination,
+    rating,
+    lead.voltage_v,
+    'dc',
+    basis.ambient_c,
+    fault,
+    lead.design_current_a,
+  );
+  const status = statusOf([
+    ...Object.values(checks),
+    ...(rating?.additional_conditions?.length ? ['unresolved' as const] : []),
+  ]);
+  return { termination, status };
+}
+
+/** Each physical conductor consumes one distinct field attachment. The two
+ * directed views of the same storage cable consume the same attachment.
+ * Exact point membership and a rated internal conductive relationship are
+ * independent of sharing a logical port or nominal voltage. */
+export function checkDcAttachments(
+  handoff: FittedWiringHandoff,
+  endpoints: ReadonlyMap<string, Endpoint>,
+  bindings: readonly InstalledPowerBinding[],
+  records: ReadonlyMap<string, ComponentLibraryRecord>,
+  leads: ReadonlyMap<string, Lead>,
+  basis: DcDesignInstallationBasis,
+  choose: ChooseDesignOption,
+): { decisions: Decision[]; handoff: FittedWiringHandoff } {
+  const allRuns = [
+    ...(handoff.fitted_conductors ?? []),
+    ...(handoff.installed_circuits ?? []).flatMap((circuit) => circuit.runs),
+  ];
+  const groups = new Map<string, { endpoint: Endpoint; rows: Attachment[] }>();
+  for (const run of allRuns) {
+    const lead = leads.get(run.wire_edge_id)!;
+    for (const [terms, leg] of [
+      [run.terminations, run.outgoing],
+      [run.return_terminations, run.return_leg],
+    ] as const) {
+      for (const term of terms ?? []) {
+        const binding = bindings.find((b) => b.id === term.endpoint_id);
+        const record = binding && records.get(binding.instance_id);
+        const endpoint =
+          endpoints.get(term.endpoint_id) ?? (binding && record ? { binding, record } : undefined);
+        if (!endpoint || !leg) continue;
+        const key = JSON.stringify([
+          endpoint.binding.instance_id,
+          endpoint.binding.port_id,
+          term.conductor,
+        ]);
+        if (!groups.has(key)) groups.set(key, { endpoint, rows: [] });
+        const entering =
+          term.conductor === 'negative'
+            ? term.endpoint_id === run.return_endpoints?.[0]
+            : term.endpoint_id === lead.wire.to;
+        groups.get(key)!.rows.push({ term, lead, entering, leg });
+      }
+    }
+  }
+  const replacements = new Map<Termination, Termination>();
+  const decisions: Decision[] = [];
+  for (const { endpoint, rows } of groups.values()) {
+    const conductor = rows[0]!.term.conductor;
+    const verified = hasCurrentCanonicalVerification(endpoint.record);
+    const points = candidates(endpoint, conductor);
+    const physical = new Map<string, Attachment[]>();
+    for (const row of rows) {
+      const prior = physical.get(row.lead.physical_id) ?? [];
+      physical.set(row.lead.physical_id, [...prior, row]);
+    }
+    const attachments = [...physical.values()];
+    const ids = new Set(points.map((point) => point.id));
+    const rails =
+      endpoint.record.conductive_relationships?.filter(
+        (r) =>
+          r.participants.length >= 2 &&
+          r.participants.every((p) => p.kind === 'connection_point' && ids.has(p.id)),
+      ) ?? [];
+    const rail =
+      attachments.length > 1
+        ? choose('rail:' + endpoint.binding.id + ':' + conductor, rails, (r) => r.id)
+        : undefined;
+    const available = rail
+      ? points.filter((point) => rail.participants.some((p) => p.id === point.id))
+      : points;
+    const byCurrent = rail?.constraints?.filter(
+      (r) =>
+        r.kind === 'continuous_rating' &&
+        r.quantity === 'current' &&
+        r.unit === 'A' &&
+        r.domain === 'dc' &&
+        !r.conditions?.length &&
+        typeof r.value === 'number',
+    );
+    const rating = verified && byCurrent?.length === 1 ? byCurrent[0]!.value! : null;
+    const byVoltage = rail?.constraints?.filter(
+      (r) =>
+        r.kind === 'absolute_maximum' &&
+        r.quantity === 'voltage' &&
+        r.unit === 'V' &&
+        r.domain === 'dc' &&
+        !r.conditions?.length &&
+        typeof r.value === 'number',
+    );
+    const voltageRating = verified && byVoltage?.length === 1 ? byVoltage[0]!.value! : null;
+
+    const maxVoltage = Math.max(...rows.map((row) => row.lead.voltage_v));
+    const aggregate = Math.max(
+      0,
+      ...rows[0]!.lead.case_currents_a.map((_, index) =>
+        Math.max(
+          ...[true, false].map((entering) =>
+            rows
+              .filter((row) => row.entering === entering)
+              .reduce((sum, row) => sum + row.lead.case_currents_a[index]!, 0),
+          ),
+        ),
+      ),
+    );
+    // Augmenting paths make allocation independent of first-fit terminal order.
+    // Only published compatible placements are eligible for an affirmative match.
+    const limits = attachments.map((items) =>
+      available.map((point) => ({
+        point,
+        status: statusOf(items.map((item) => qualify(point, item, basis, verified).status)),
+      })),
+    );
+    const assignment = new Map<number, number>();
+    const place = (index: number, seen: Set<number>, optimistic: boolean): boolean => {
+      for (const [point, result] of limits[index]!.entries()) {
+        if (
+          seen.has(point) ||
+          (optimistic ? result.status === 'blocked' : result.status !== 'satisfied')
+        )
+          continue;
+        seen.add(point);
+        const other = assignment.get(point);
+        if (other === undefined || place(other, seen, optimistic)) {
+          assignment.set(point, index);
+          return true;
+        }
+      }
+      return false;
+    };
+    const complete = attachments.every((_, index) => place(index, new Set(), false));
+    let placement: PassportStatus = complete ? 'satisfied' : 'unresolved';
+    if (!complete && verified && (rail || available.length >= attachments.length)) {
+      assignment.clear();
+      if (!attachments.every((_, index) => place(index, new Set(), true))) placement = 'blocked';
+    }
+    const assignments = attachments.map((items, index) => {
+      const point = available[[...assignment].find(([, i]) => i === index)?.[0] ?? -1];
+      const qualifications = point
+        ? items.map((item) => qualify(point, item, basis, verified))
+        : [];
+      for (const [i, item] of items.entries()) {
+        const fitted = qualifications[i];
+        replacements.set(
+          item.term,
+          fitted?.status === 'satisfied'
+            ? fitted.termination
+            : {
+                endpoint_id: item.term.endpoint_id,
+                conductor: item.term.conductor,
+                ...(fitted?.termination.point_id ? { point_id: fitted.termination.point_id } : {}),
+              },
+        );
+      }
+      return {
+        physical_wire_id: items[0]!.lead.physical_id,
+        point_id: point?.id ?? null,
+        current_a: Math.max(...items.map(({ lead }) => lead.design_current_a)),
+        status: qualifications.length ? statusOf(qualifications.map((r) => r.status)) : placement,
+      };
+    });
+    const port = verified
+      ? endpoint.record.ports?.find((p) => p.id === endpoint.binding.port_id)
+      : undefined;
+    const absoluteCurrent =
+      typeof port?.current_a === 'number' ? port.current_a : port?.current_a?.max;
+    const portStatus =
+      absoluteCurrent !== undefined && aggregate > absoluteCurrent ? 'blocked' : 'satisfied';
+    const distribution =
+      attachments.length < 2
+        ? 'satisfied'
+        : (rating !== null && aggregate > rating) ||
+            (voltageRating !== null && maxVoltage > voltageRating)
+          ? 'blocked'
+          : rail && rating !== null && voltageRating !== null
+            ? 'satisfied'
+            : 'unresolved';
+    decisions.push({
+      binding_id: endpoint.binding.id,
+      conductor,
+      component_id: endpoint.record.id,
+      status: statusOf([placement, distribution, portStatus]),
+      attachments: assignments,
+      aggregate_a: aggregate,
+      relationship_id: rail?.id ?? null,
+      rating_a: rating,
+      reason:
+        'Independent rated terminals and, where shared, an exact rated internal conductive group.',
+    });
+  }
+  const allocate = (run: FittedConductorRun) => ({
+    ...run,
+    ...(run.terminations
+      ? { terminations: run.terminations.map((term) => replacements.get(term) ?? term) }
+      : {}),
+    ...(run.return_terminations
+      ? {
+          return_terminations: run.return_terminations.map(
+            (term) => replacements.get(term) ?? term,
+          ),
+        }
+      : {}),
+  });
+  const fitted_conductors = (handoff.fitted_conductors ?? []).map(allocate);
+  const installed_circuits = (handoff.installed_circuits ?? []).map((circuit) => ({
+    ...circuit,
+    runs: circuit.runs.map(allocate),
+  }));
+  const connection_verifications = (handoff.connection_verifications ?? []).flatMap((row) => {
+    const joined = fitted_conductors
+      .flatMap((run) => run.terminations ?? [])
+      .filter((term) => term.endpoint_id === row.binding_id);
+    const terminal = joined.length === 1 ? joined[0] : undefined;
+    if (!terminal?.point_id || !terminal.mating_verified) return [];
+    return [
+      {
+        binding_id: row.binding_id,
+        verification: {
+          ...row.verification,
+          assignments: [{ point_id: terminal.point_id, conductor: terminal.conductor }],
+        },
+      },
+    ];
+  });
+  return {
+    decisions,
+    handoff: {
+      ...handoff,
+      fitted_conductors,
+      installed_circuits,
+      connection_verifications,
+    },
+  };
+}

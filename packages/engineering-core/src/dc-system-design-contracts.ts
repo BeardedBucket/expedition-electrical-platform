@@ -43,10 +43,16 @@ export interface DcDesignInstallationBasis {
   readonly converter_lead_length_m: number;
   readonly source_lead_length_m: number;
   readonly maximum_drop_v: number;
+  /** Project evidence that the complete listed operating cases bound this installed design. */
+  readonly operating_case_limit?: {
+    readonly kind: 'enforced_case_inventory';
+    readonly assumption_id: string;
+  };
   /** Explicit source-proximate fixture/mounting allowance. */
   readonly source_to_protector_length_m: number;
   /** This project premise covers simultaneous available feeds within all
    * eligible zones. A bound for one source alone is insufficient. */
+  readonly combined_fault_basis_id?: string;
   readonly fault?: {
     readonly prospective_a: { readonly min: number; readonly max: number };
     readonly dc_time_constant_ms: number;
@@ -104,6 +110,8 @@ export interface DcDesignInput {
     readonly equalization: boolean;
     readonly temperature_compensation: boolean;
   };
+  /** Maximum evaluated complete combinations for each voltage candidate. */
+  readonly max_design_attempts?: number;
   readonly fixed_equipment: readonly DcDesignFixedEquipment[];
   readonly assumptions: readonly PassportAssumption[];
   readonly installation: DcDesignInstallationBasis;
