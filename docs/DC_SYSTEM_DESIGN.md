@@ -313,6 +313,60 @@ the PV maximum-voltage observation. E4 still requires the exact input and
 tracker map, applicable operating limits, fitted connection evidence and
 controller-wide limits. The qualifying E4 references use fictional products.
 
+## Exact PV protection and connection proof
+
+Design input `dc-system-design.v5` emits result v6 and an
+`installed-pv-array.v2` proof with installed evaluator revision 1.10.0.
+Architecture generation remains 2.3.0. Input v4, result v5, and the v1
+array continue to reconstruct the intermediate E4 checkpoint. Its narrow
+protector calculation applied interruption voltage and time constant to
+interruption only, while clearing was checked under its current range.
+The v2 calculation verifies each row independently before using its time
+or energy. A rating conditional on an unsupported installation remains
+unresolved. Appending a successful current point or interruption result
+supplies no clearing authority.
+
+The exact application index binds one published primary DC breaker row to
+the selected physical device, protected external overcurrent relationship,
+direction, polarity, pole count and switching states. The circuit must cover
+the credible working voltage and prospective current range at the declared
+DC time constant. Where reverse current can exceed the continuous module
+limit, this proof requires the independently applicable interruption and
+clearing interval to cover from that limit through the credible maximum.
+An unrepresented interval between the continuous limit and the lower
+prospective fault boundary stays open. The cable and point withstand check
+uses energy from the qualified clearing row. Credibly source-limited circuits
+may use the existing no-protector configuration if the module and circuit
+give independent continuous coverage and the project does not require
+string isolation.
+
+For each fitted controller input, the existing tracker calculation supplies
+absolute Voc and operating voltage and current envelopes. The port supplies
+its independent absolute voltage and short-circuit limits and its applicable
+operating ratings. The exact conversion path supplies the operating voltage,
+current and power ratings. The fitted loop drop applies to the lower
+operating and startup/restart bounds. Accepted power clipping is applied
+inside those electrical constraints. One representative source route still
+carries the bus delivery and independently checked battery-side limits.
+
+The bounded connector model binds one preterminated single-conductor cable
+assembly to two exact equipment points. Each end retains a published
+interface identity and an explicit reciprocal mate list. Conductor function,
+voltage, current, thermal conditions and applicable clearing energy are
+checked separately for both sides of each joint. An assembly owns its two
+distinct ends, length and conductor construction. The planner selects exact
+length variants from the offered cable inventory. Missing identity, mating
+or rating evidence retains the proposed conductor and unresolved connection.
+Arbitrary adapter chains, mixed connector-to-field assemblies and external
+combining remain outside this supported fitting model.
+
+| Requirement | Ownership and units | Representation and consumer | Acceptance |
+| --- | --- | --- | --- |
+| Separate interruption and total clearing | Manufacturer owns each applicable A, V, ms, s and A²s range and the exact primary application conditions. Project owns the DC loop premises. | `InterruptingApplication`, `dcFaultQualification`, installed PV string proof | Independent voltage, time-constant and current mismatch, missing data and unsupported conditions |
+| Sustained module reverse current | Module publication owns continuous A and time-limited A²s. Project owns the prospective bounds and the selected physical isolation circuit. | `PvReference`, fitted string protector and installed reverse-feed checks | Qualified reverse protection, a low-current coverage gap, and the source-limited exception |
+| Exact physical controller input limits | Port publication owns absolute Voc and Isc. Logical port and exact directional path own operating V, A, W and efficiency. | `pv_input_limits`, selected tracker and `exactPvInputChecks` | Restrictive non-representative path and terminal, with independent shared limits and power clipping |
+| Preterminated connector and cable identity | Publications own interface IDs, supported reciprocal mate IDs, conductor polarity, cable m and mm², V, A, A²s and °C. Project owns route selection and installed cable thermal premises. | `DcMatingInterface`, `PreterminatedDcCable`, `FittedDcCableAssembly` and installed PV proof | Generated keyed mating reference, incompatible mate, omitted compatibility/rating, and a lower current rating |
+
 ## Extension order
 
 AC design follows with separately scoped shore, generator, inverter and

@@ -953,6 +953,135 @@ export function designPvRequirements(independentTrackers = false): DcDesignInput
   };
 }
 
+/** Revision 2 fixtures bind distinct absolute limits and a complete reverse
+ * clearing envelope. The checkpoint fixture remains available for v4 replay. */
+export function designCorrectedPvRequirements(
+  independent = false,
+  connectors = false,
+): DcDesignInput {
+  const input = designPvRequirements(independent);
+  const qualified = (record: ComponentLibraryRecord, changes: Partial<ComponentLibraryRecord>) => {
+    const { engineering_verification_history: _, ...body } = record;
+    return verifySyntheticRecord({ ...body, ...changes });
+  };
+  const interfaceFor = (conductor: 'positive' | 'negative', end: 'equipment' | 'cable') => ({
+    source_ref_id: ref.id,
+    interface_id: 'aster-e4-keyed-' + conductor + '-' + end,
+    accepted_mate_interface_ids: [
+      'aster-e4-keyed-' + conductor + '-' + (end === 'cable' ? 'equipment' : 'cable'),
+    ],
+    conductor,
+    working_voltage_v: 150,
+    continuous_a: 20,
+    withstand_a2s: 25,
+    ambient_c: range(0, 40),
+    maximum_conductor_temperature_c: 90,
+  });
+  const matingPoints = (
+    record: ComponentLibraryRecord,
+    filters: (port: string | null | undefined) => boolean,
+  ) =>
+    record.connection_points?.map((point) => {
+      if (!connectors || !filters(point.port_id)) return point;
+      const conductor = point.id.endsWith('.positive') ? 'positive' : 'negative';
+      return {
+        ...point,
+        connection_kind: 'mating_connector' as const,
+        dc_mating: interfaceFor(conductor, 'equipment'),
+      };
+    });
+  const catalog = input.catalog.map((record) => {
+    if (record.id.endsWith('.e4-pv-module'))
+      return qualified(record, { connection_points: matingPoints(record, () => true) });
+    if (record.product_role === 'solar_charge_controller')
+      return qualified(record, {
+        connection_points: matingPoints(record, (port) => port?.startsWith('solar-') === true),
+        ports: record.ports?.map((port) =>
+          port.direction === 'input'
+            ? {
+                ...port,
+                pv_input_limits: {
+                  source_ref_id: ref.id,
+                  maximum_open_circuit_v: 110,
+                  maximum_short_circuit_a: 9,
+                },
+              }
+            : { ...port, voltage_v: range(23, 26) },
+        ),
+      });
+    if (
+      !record.id.includes('zz-string-protector-72') ||
+      record.circuit_protection?.kind !== 'breaker'
+    )
+      return record;
+    return qualified(record, {
+      circuit_protection: {
+        ...record.circuit_protection,
+        applications: record.circuit_protection.applications.map((row) => ({
+          ...row,
+          continuous_a: 7,
+          interruption: { ...row.interruption, prospective_a: range(8, 12) },
+          total_clearing: { ...row.total_clearing!, prospective_a: range(8, 12) },
+        })),
+      },
+    });
+  });
+  const fixtureCable = input.cables[0]!;
+  const variants = [
+    ['negative', 'negative', input.solar!.routing.string_home_run_length_m],
+    ['positive', 'negative', input.solar!.routing.intermodule_length_m],
+    ['positive', 'positive', input.solar!.routing.string_home_run_length_m],
+  ] as const;
+  const assemblies = connectors
+    ? variants.map(([from, to, length_m]) => {
+        const { material, area_mm2, insulation_type } = fixtureCable.cable;
+        return verifySyntheticRecord({
+          ...base('e4-keyed-cable-' + from + '-' + to),
+          source_refs: [ref],
+          preterminated_dc_cable: {
+            source_ref_id: ref.id,
+            end_point_ids: ['end-a', 'end-b'],
+            length_m,
+            area_mm2,
+            material,
+            insulation_type,
+          },
+          connection_points: [
+            {
+              id: 'end-a',
+              connection_kind: 'mating_connector',
+              dc_mating: interfaceFor(from, 'cable'),
+            },
+            {
+              id: 'end-b',
+              connection_kind: 'mating_connector',
+              dc_mating: interfaceFor(to, 'cable'),
+            },
+          ],
+        });
+      })
+    : [];
+  return {
+    ...input,
+    schema_version: 'dc-system-design.v5',
+    catalog: [...catalog, ...assemblies],
+    cables: [
+      ...input.cables,
+      ...assemblies.map((record) => ({
+        ...fixtureCable,
+        id: record.id,
+        assembly_component_id: record.id,
+      })),
+    ],
+    solar: {
+      ...input.solar!,
+      ...(input.solar!.string_fault
+        ? { string_fault: { ...input.solar!.string_fault, prospective_a: range(8, 12) } }
+        : {}),
+    },
+  };
+}
+
 export function designRequirements(): DcDesignInput {
   const assumption_id = 'fictional.proposed-installation';
   return {

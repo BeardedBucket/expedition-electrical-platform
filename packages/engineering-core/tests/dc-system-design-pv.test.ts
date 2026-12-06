@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
-import { designPvRequirements } from './fixtures/dc-design-products.js';
+import {
+  designCorrectedPvRequirements,
+  designPvRequirements,
+} from './fixtures/dc-design-products.js';
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import {
   evaluateSolarArray,
@@ -163,6 +166,8 @@ describe('requirements-driven integrated PV design', () => {
       expect.objectContaining({
         code: 'absolute_cold_voc',
         status: 'BLOCKED',
+        actual: 4 * 32 * 1.105,
+        limit: 110,
       }),
     );
   });
@@ -182,6 +187,20 @@ describe('requirements-driven integrated PV design', () => {
       result.solar?.fitted?.strings.map((row) => row.protector?.open_configuration_id),
     ).toEqual(['isolated', 'isolated']);
     const passport = result.scenarios![0]!.recommendation.options[0]!.passport;
+    // The checkpoint replay records the original omission. Revision 2 below
+    // evaluates this same mismatch as an independently inapplicable clearing row.
+    const legacyMismatch = revisePvRecord(
+      passport,
+      (row) => row.id.includes('zz-string-protector-72'),
+      (row) => {
+        const rating = row.circuit_protection!;
+        if (rating.kind !== 'breaker') throw new Error('Expected the fictional breaker.');
+        Object.assign(rating.applications[0]!.total_clearing!, { voltage_v: { min: 12, max: 24 } });
+      },
+    );
+    expect(pvString(evaluateInstalledSystem(passport.input, legacyMismatch))?.status).toBe(
+      'satisfied',
+    );
     const withoutFault = structuredClone(passport.input);
     const pv = withoutFault.architecture.power_topology.pv_array!;
     Reflect.deleteProperty(pv, 'fault');
@@ -275,5 +294,314 @@ describe('requirements-driven integrated PV design', () => {
       .candidates[0]!;
     expect(fixed.status).toBe('blocked');
     expect(fixed.search.state).toBe('exhausted');
+  });
+});
+
+const pvString = (passport: ReturnType<typeof evaluateInstalledSystem>, n = 1) =>
+  passport.decisions.find(({ id }) => id === 'installed-pv:charging.solar:pv-string-' + n);
+
+function revisePvRecord(
+  passport: ReturnType<typeof evaluateInstalledSystem>,
+  match: (record: ComponentLibraryRecord) => boolean,
+  change: (record: ComponentLibraryRecord) => void,
+) {
+  return passport.component_bindings.map(({ record }) => {
+    if (!match(record)) return record;
+    const { engineering_verification_history: _, ...copy } = structuredClone(record);
+    change(copy);
+    return verifySyntheticRecord(copy);
+  });
+}
+
+describe('exact E4 PV correction revision', () => {
+  it('independently applies clearing current, voltage, time constant and sustained reverse duty', () => {
+    const design = designDcSystems(designCorrectedPvRequirements(true)).candidates[0]!;
+    expect(
+      design.status,
+      JSON.stringify(design.search.attempts.map(({ status, issue }) => [status, issue])),
+    ).toBe('satisfied');
+    const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.10.0');
+    expect(pvString(passport)?.inputs).toMatchObject({
+      reverse_current_a: 12,
+      protection_checks: {
+        application: 'satisfied',
+        interruption: 'satisfied',
+        total_clearing: 'satisfied',
+        reverse_continuity: 'satisfied',
+        reverse_withstand: 'satisfied',
+      },
+    });
+    const variants = [
+      ['voltage_v', { min: 12, max: 24 }, 'blocked'],
+      ['dc_time_constant_ms', { min: 3, max: 4 }, 'blocked'],
+      ['prospective_a', { min: 10, max: 12 }, 'blocked'],
+      ['dc_time_constant_ms', undefined, 'unresolved'],
+    ] as const;
+    for (const [key, value, expected] of variants) {
+      const records = revisePvRecord(
+        passport,
+        (row) => row.id.includes('zz-string-protector-72'),
+        (row) => {
+          const rating = row.circuit_protection!;
+          if (rating.kind !== 'breaker') throw new Error('Expected the fictional breaker.');
+          const clearing = rating.applications[0]!.total_clearing!;
+          if (value === undefined) Reflect.deleteProperty(clearing, key);
+          else Object.assign(clearing, { [key]: value });
+        },
+      );
+      const decision = pvString(evaluateInstalledSystem(passport.input, records));
+      expect(decision?.status, key).toBe(expected);
+      expect(decision?.inputs).toMatchObject({
+        protection_checks: { interruption: 'satisfied', total_clearing: expected },
+      });
+    }
+    for (const [field, change] of [
+      ['time', { maximum_s: 0.02 }],
+      ['reverse_withstand', { maximum_a2s: 1.1 }],
+    ] as const) {
+      const records = revisePvRecord(
+        passport,
+        (row) => row.id.includes('zz-string-protector-72'),
+        (row) => {
+          const rating = row.circuit_protection!;
+          if (rating.kind !== 'breaker') throw new Error('Expected the fictional breaker.');
+          Object.assign(rating.applications[0]!.total_clearing!, change);
+        },
+      );
+      const excessive = pvString(evaluateInstalledSystem(passport.input, records));
+      expect(excessive?.status).toBe('blocked');
+      expect(excessive?.inputs).toMatchObject({
+        protection_checks: {
+          interruption: 'satisfied',
+          total_clearing: 'satisfied',
+          [field]: 'blocked',
+        },
+      });
+    }
+    const conditioned = revisePvRecord(
+      passport,
+      (row) => row.id.includes('zz-string-protector-72'),
+      (row) => {
+        const rating = row.circuit_protection!;
+        if (rating.kind !== 'breaker') throw new Error('Expected the fictional breaker.');
+        Object.assign(rating.applications[0]!, {
+          additional_conditions: ['requires fictional enclosed assembly'],
+        });
+      },
+    );
+    expect(pvString(evaluateInstalledSystem(passport.input, conditioned))?.status).toBe(
+      'unresolved',
+    );
+
+    const gap = structuredClone(passport.input);
+    Object.assign(gap.architecture.power_topology.pv_array!.fault!.prospective_a, { min: 10 });
+    const decision = pvString(
+      evaluateInstalledSystem(
+        gap,
+        passport.component_bindings.map(({ record }) => record),
+      ),
+    );
+    expect(decision?.status).toBe('unresolved');
+    expect(decision?.inputs).toMatchObject({
+      protection_checks: {
+        interruption: 'satisfied',
+        total_clearing: 'satisfied',
+        reverse_continuity: 'unresolved',
+      },
+    });
+  });
+
+  it('qualifies generated keyed cable assemblies and preserves known physical mate failures and unknowns', () => {
+    const result = designDcSystems(designCorrectedPvRequirements(false, true));
+    const design = result.candidates[0]!;
+    expect(
+      design.status,
+      JSON.stringify(design.search.attempts.map(({ status, issue }) => [status, issue])),
+    ).toBe('satisfied');
+    expect(result.schema_version).toBe('dc-system-design-result.v6');
+    expect(
+      design.solar?.fitted?.strings.map((s) =>
+        s.wires.map((w) => w.connector_assembly?.instance_id),
+      ),
+    ).toEqual([
+      ['pv-string-1.wire.1.assembly', 'pv-string-1.wire.2.assembly', 'pv-string-1.wire.3.assembly'],
+      ['pv-string-2.wire.1.assembly', 'pv-string-2.wire.2.assembly', 'pv-string-2.wire.3.assembly'],
+    ]);
+    expect(design.solar?.max_voc_v).toBeCloseTo(70.72);
+    expect(design.solar?.min_vmp_v).toBeCloseTo(43);
+    expect(design.solar?.electrical).toContainEqual(
+      expect.objectContaining({
+        code: 'aggregate_tracker_short_circuit_current',
+        actual: 11,
+        status: 'ELIGIBLE',
+      }),
+    );
+    expect(design.solar?.delivered_energy_wh).toBeCloseTo(48);
+    expect(design.energy?.ending_wh).toBeCloseTo(544.8);
+    expect(new Set(design.scenarios?.map((s) => s.physical_configuration_digest)).size).toBe(1);
+    expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
+
+    const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
+    const restrictive = revisePvRecord(
+      passport,
+      (row) => row.product_role === 'solar_charge_controller',
+      (row) => {
+        const exact = row.power_paths!.find((path) => path.from_port === 'solar-b')!;
+        Object.assign(exact.dc_conversion!, { input_voltage_v: { min: 20, max: 55 } });
+      },
+    );
+    const exactRecheck = pvString(evaluateInstalledSystem(passport.input, restrictive), 2);
+    expect(exactRecheck?.status).toBe('blocked');
+    expect(exactRecheck?.inputs).toMatchObject({
+      exact_input_checks: expect.arrayContaining([
+        expect.objectContaining({
+          code: 'exact_input_path_window',
+          subject: 'solar-b',
+          status: 'BLOCKED',
+        }),
+      ]),
+    });
+    for (const state of [
+      'incompatible',
+      'unknown-mating',
+      'unknown-rating',
+      'underrated',
+    ] as const) {
+      const records = revisePvRecord(
+        passport,
+        (record) => record.product_role === 'solar_charge_controller',
+        (record) => {
+          const point = record.connection_points!.find(({ id }) => id === 'solar-a.negative')!;
+          const joint = point.dc_mating!;
+          if (state === 'incompatible')
+            Object.assign(joint, { accepted_mate_interface_ids: ['other-key'] });
+          if (state === 'unknown-mating')
+            Reflect.deleteProperty(joint, 'accepted_mate_interface_ids');
+          if (state === 'unknown-rating') Reflect.deleteProperty(joint, 'continuous_a');
+          if (state === 'underrated') Object.assign(joint, { continuous_a: 4 });
+        },
+      );
+      const replay = evaluateInstalledSystem(passport.input, records);
+      expect(pvString(replay)?.status, state).toBe(
+        state.startsWith('unknown') ? 'unresolved' : 'blocked',
+      );
+      expect(
+        replay.input.architecture.power_topology.pv_array!.strings[0]!.wires[0]!.from.point_id,
+      ).toBe('solar-a.negative');
+    }
+  });
+
+  it('rejects restrictive exact limits on the non-representative physical input and conversion path', () => {
+    const base = designCorrectedPvRequirements(true);
+    const input = withController(base, (controller) => {
+      const port = controller.ports!.find((row) => row.id === 'solar-b')!;
+      Object.assign(port, {
+        current_a: 4,
+        pv_input_limits: {
+          ...port.pv_input_limits!,
+          maximum_open_circuit_v: 65,
+          maximum_short_circuit_a: 5,
+        },
+      });
+      const path = controller.power_paths!.find((row) => row.from_port === 'solar-b')!;
+      Object.assign(path.dc_conversion!, {
+        input_voltage_v: { min: 20, max: 55 },
+        maximum_input_a: 4,
+      });
+    });
+    const array = solarArrayChoices(input).choices.find((row) => row.series_count === 2)!;
+    const controller = input.catalog.find((row) => row.product_role === 'solar_charge_controller')!;
+    const placements = pvTerminalChoices(controller, array)[0]!;
+    const report = evaluateSolarArray(input, array, controller, placements, 24);
+    expect(report.status).toBe('blocked');
+    expect(
+      report.electrical
+        .filter((row) => row.status === 'BLOCKED')
+        .map(({ subject, code }) => [subject, code]),
+    ).toEqual([
+      ['solar-b', 'exact_input_path_window'],
+      ['solar-b', 'exact_input_absolute_voc'],
+      ['solar-b', 'exact_input_short_circuit'],
+      ['solar-b', 'exact_input_operating_current'],
+      ['solar-b', 'exact_path_operating_current'],
+    ]);
+  });
+
+  it('applies a second tracker path power limit only as authorized clipping', () => {
+    const base = designCorrectedPvRequirements(true);
+    const checked = (allow: boolean) => {
+      const input = withController(base, (controller) => {
+        const path = controller.power_paths!.find((row) => row.from_port === 'solar-b')!;
+        Object.assign(path.dc_conversion!, { maximum_input_w: 80 });
+        controller.engineering_profile!.trackers![1]!.power_limits![0]!.clipping = allow
+          ? 'permitted'
+          : 'prohibited';
+      });
+      const controller = input.catalog.find(
+        (row) => row.product_role === 'solar_charge_controller',
+      )!;
+      const array = solarArrayChoices(input).choices.find((row) => row.series_count === 2)!;
+      return evaluateSolarArray(
+        input,
+        array,
+        controller,
+        pvTerminalChoices(controller, array)[0]!,
+        24,
+      );
+    };
+    expect(checked(true)).toMatchObject({ status: 'satisfied', usable_input_w: 280 });
+    expect(checked(false)).toMatchObject({
+      status: 'blocked',
+      controller_operating_status: 'blocked',
+    });
+  });
+
+  it('retains fault coverage while dark and retains energy and coordination failures', () => {
+    const base = designCorrectedPvRequirements();
+    const point = base.operating_cases[0]!;
+    const input: DcDesignInput = {
+      ...base,
+      max_design_attempts: 2,
+      operating_cases: [
+        {
+          ...point,
+          changes: [{ ...point.changes![0]!, solar_available_fraction: 0, requested_charge_a: 0 }],
+        },
+      ],
+      solar: { ...base.solar!, minimum_delivered_energy_wh: 0 },
+    };
+    const dark = designDcSystems(input).candidates[0]!;
+    expect(dark.status).toBe('satisfied');
+    const later = dark.scenarios!.at(-1)!;
+    expect(
+      later.demand.source_dispatch!.find((s) => s.source_id === 'solar')?.delivered_output_w,
+    ).toBe(0);
+    expect(later.recommendation.options[0]!.passport.decisions).toContainEqual(
+      expect.objectContaining({
+        id: 'source-protection:charging.solar.dc',
+        status: 'satisfied',
+      }),
+    );
+    expect(new Set(dark.scenarios!.map((s) => s.physical_configuration_digest)).size).toBe(1);
+    const unmet = designDcSystems({
+      ...input,
+      solar: { ...input.solar!, minimum_delivered_energy_wh: 49 },
+    }).candidates[0]!;
+    expect(unmet.search.attempts).toContainEqual(
+      expect.objectContaining({
+        status: 'blocked',
+        issue: expect.stringContaining('solar-energy-goal'),
+      }),
+    );
+    const open = designDcSystems({
+      ...input,
+      max_design_attempts: 1,
+      solar: { ...input.solar!, minimum_reference_power_w: 200, fixed_module_count: 2 },
+      charging_control: { ...input.charging_control!, coordination: 'fixed_output' },
+    }).candidates[0]!;
+    expect(open.scenarios?.[0]?.charging.status).toBe('blocked');
+    expect(open.scenarios?.[0]?.dispatch_status).toBe('unresolved');
+    expect(open.status).not.toBe('satisfied');
   });
 });

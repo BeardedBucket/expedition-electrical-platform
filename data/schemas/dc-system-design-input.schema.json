@@ -25,7 +25,8 @@
         "dc-system-design.v1",
         "dc-system-design.v2",
         "dc-system-design.v3",
-        "dc-system-design.v4"
+        "dc-system-design.v4",
+        "dc-system-design.v5"
       ]
     },
     "id": {
@@ -686,6 +687,9 @@
                 "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/table_installation"
               }
             }
+          },
+          "assembly_component_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
           }
         }
       }
@@ -854,7 +858,9 @@
         "string_fault": {
           "$ref": "#/$defs/sourceFault"
         },
-        "require_string_isolation": { "type": "boolean" },
+        "require_string_isolation": {
+          "type": "boolean"
+        },
         "fixed_module_id": {
           "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
         },
@@ -921,7 +927,7 @@
         "if": {
           "properties": {
             "schema_version": {
-              "const": "dc-system-design.v4"
+              "enum": ["dc-system-design.v4", "dc-system-design.v5"]
             }
           }
         },
@@ -1125,6 +1131,28 @@
                     }
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "not": {
+              "const": "dc-system-design.v5"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cables": {
+            "items": {
+              "not": {
+                "required": ["assembly_component_id"]
               }
             }
           }

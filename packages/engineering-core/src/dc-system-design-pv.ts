@@ -7,7 +7,11 @@ import {
   type PvInstallation,
 } from './engineering-envelope.js';
 import type { PvTracker } from './engineering-profile.js';
-import { availablePvInputW, pvControllerOperating } from './pv-controller-operating.js';
+import {
+  availablePvInputW,
+  exactPvInputChecks,
+  pvControllerOperating,
+} from './pv-controller-operating.js';
 
 type Solar = NonNullable<DcDesignInput['solar']>;
 type ArrayChoice = {
@@ -246,14 +250,18 @@ export function evaluateSolarArray(
         }
       : {}),
   };
+  const exact = input.schema_version === 'dc-system-design.v5';
   const profiles = [array.module.engineering_profile, controller.engineering_profile];
   const envelope =
     profiles.every((p) => p !== undefined) && hasCurrentCanonicalVerification(controller)
-      ? evaluateEngineeringEnvelope({
-          schema_version: 'engineering-envelope-input.v1',
-          profiles: profiles.filter((p) => p !== undefined),
-          pv,
-        })
+      ? evaluateEngineeringEnvelope(
+          {
+            schema_version: 'engineering-envelope-input.v1',
+            profiles: profiles.filter((p) => p !== undefined),
+            pv,
+          },
+          exact,
+        )
       : undefined;
   // The separately installed physical proof owns this legacy open item.
   const checks =
@@ -277,8 +285,17 @@ export function evaluateSolarArray(
     pv,
     checks,
     volts,
+    exact,
   );
-  const electrical = [...checks, ...shared];
+  const electrical = [
+    ...checks,
+    ...shared,
+    ...(exact
+      ? pv.strings.flatMap((string) =>
+          exactPvInputChecks(controller, string, checks, envelope?.calculations ?? []),
+        )
+      : []),
+  ];
   const status =
     operating.status === 'blocked' || electrical.some((check) => check.status === 'BLOCKED')
       ? ('blocked' as const)

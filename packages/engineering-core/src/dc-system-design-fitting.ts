@@ -20,12 +20,20 @@ import type {
   FittedConductorRun,
   Termination,
 } from './installed-circuit.js';
+import { dcFaultQualification } from './installed-circuit.js';
 import type { InstalledPowerBinding, InstalledPowerEdge } from './installed-power-topology.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
 import type { FittedWiringHandoff, bindProductSelection } from './product-selection-handoff.js';
 import type { ProductSelectionResult } from './product-selection.js';
 import { rankDiscreteProtection } from './discrete-protection-selection.js';
+import {
+  matingPoint,
+  pvCableAssemblyFit,
+  pvMates,
+  type FittedDcCableAssembly,
+} from './pv-mating-assembly.js';
+import { statusOf } from './nominal-domain-semantics.js';
 
 type Wire = Extract<InstalledPowerEdge, { kind: 'wire' }>;
 type Bound = ReturnType<typeof bindProductSelection>;
@@ -1092,6 +1100,7 @@ export function fitDcPvArray(
   choose: ChooseDesignOption,
 ) {
   const solar = input.solar!;
+  const exact = input.schema_version === 'dc-system-design.v5';
   const domain_id = controllerBinding.domain_id;
   const routing = solar.routing;
   const volts = envelope.max_voc_v ?? choice.reference_vmp_v;
@@ -1112,6 +1121,14 @@ export function fitDcPvArray(
     }
   >();
   const fitted: FittedConductorRun[] = [];
+  const connectorRuns = new Map<
+    string,
+    { run: FittedConductorRun; assembly?: FittedDcCableAssembly }
+  >();
+  const ordinaryCables = exact
+    ? input.cables.filter((cable) => !cable.assembly_component_id)
+    : input.cables;
+  if (!ordinaryCables.length) return;
   const endpoint = (instance_id: string, port_id: string, record: ComponentLibraryRecord) => {
     const id = instance_id + ':' + port_id;
     const value = { binding: { id, instance_id, port_id, domain_id }, record };
@@ -1144,19 +1161,30 @@ export function fitDcPvArray(
         length: routing.intermodule_length_m,
       })),
     ];
+    const priority = (rating: import('./installed-circuit.js').InterruptingApplication) =>
+      rating.additional_conditions?.length ||
+      dcFaultQualification(rating.interruption, solar.string_fault) !== 'satisfied' ||
+      dcFaultQualification(rating.total_clearing, solar.string_fault) !== 'satisfied'
+        ? 1
+        : 0;
     const selected =
       solar.string_fault && routing.string_home_run_length_m > basis.source_to_protector_length_m
         ? choose(
             'pv-protector:' + string.id,
-            breakerOptions(input.catalog, volts, basis.ambient_c).filter(
-              (row) =>
-                row.rating.continuous_a >= current &&
-                row.rating.breaker?.direction === 'bidirectional' &&
-                row.record.switching?.controlled_relationship_ids.includes(row.relationship_id) &&
-                (choice.module.engineering_profile?.pv?.max_series_fuse_a?.value ?? Infinity) >=
-                  (row.rating.nominal_a ?? row.rating.continuous_a),
-            ),
-            ({ record }) => record.id,
+            breakerOptions(input.catalog, volts, basis.ambient_c)
+              .filter(
+                (row) =>
+                  row.rating.continuous_a >= current &&
+                  row.rating.breaker?.direction === 'bidirectional' &&
+                  row.record.switching?.controlled_relationship_ids.includes(row.relationship_id) &&
+                  (choice.module.engineering_profile?.pv?.max_series_fuse_a?.value ?? Infinity) >=
+                    (row.rating.nominal_a ?? row.rating.continuous_a),
+              )
+              .sort((a, b) => (exact ? priority(a.rating) - priority(b.rating) : 0)),
+            ({ record, rating }) =>
+              exact && record.circuit_protection?.kind === 'breaker'
+                ? record.id + ':' + record.circuit_protection.applications.indexOf(rating)
+                : record.id,
           )
         : undefined;
     let protector: InstalledPvArray['strings'][number]['protector'];
@@ -1176,6 +1204,9 @@ export function fitDcPvArray(
         relationship_id,
         line_port_id: line,
         load_port_id: load,
+        ...(exact && record.circuit_protection?.kind === 'breaker'
+          ? { application_index: record.circuit_protection.applications.indexOf(selected.rating) }
+          : {}),
         ...(closed ? { closed_configuration_id: closed.id } : {}),
         ...(open ? { open_configuration_id: open.id } : {}),
       };
@@ -1205,12 +1236,60 @@ export function fitDcPvArray(
     const wireIds = routes.map(({ from, to, poles, length }, index) => {
       const id = string.id + '.wire.' + (index + 1);
       const wire = { id, kind: 'wire' as const, from: from.binding.id, to: to.binding.id };
+      const points = [pair(from, poles[0]), pair(to, poles[1])] as const;
+      const mating = exact && points.some((point) => point?.connection_kind === 'mating_connector');
+      const ends = [matingPoint(from.record, points[0]), matingPoint(to.record, points[1])];
+      const options = mating
+        ? input.cables.flatMap((cable) => {
+            const record = input.catalog.find((row) => row.id === cable.assembly_component_id);
+            const published = record?.preterminated_dc_cable;
+            if (
+              !record ||
+              !hasCurrentCanonicalVerification(record) ||
+              !published ||
+              published.length_m !== length
+            )
+              return [];
+            const [first, second] = published.end_point_ids;
+            return [
+              [first, second],
+              [second, first],
+            ].map(([from_point_id, to_point_id]) => {
+              const joint = { from_point_id: from_point_id!, to_point_id: to_point_id! };
+              const cableEnds = [joint.from_point_id, joint.to_point_id].map((id) =>
+                matingPoint(
+                  record,
+                  record.connection_points?.find((point) => point.id === id),
+                ),
+              );
+              const state = statusOf([
+                pvCableAssemblyFit(record, joint, { ...cable.cable, length_m: length }),
+                pvMates(ends[0], cableEnds[0], poles[0]),
+                pvMates(ends[1], cableEnds[1], poles[1]),
+              ]);
+              return { record, cable, joint, state };
+            });
+          })
+        : [];
+      const rank = { satisfied: 0, unresolved: 1, blocked: 2 };
+      const joint = mating
+        ? choose(
+            'pv-mating:' + id,
+            options.sort(
+              (a, b) =>
+                rank[a.state] - rank[b.state] ||
+                order(a.cable.id, b.cable.id) ||
+                order(a.joint.from_point_id, b.joint.from_point_id),
+            ),
+            (option) => option.cable.id + ':' + option.joint.from_point_id,
+          )
+        : undefined;
       const lead = proposeLead(
         wire,
         current * volts,
         volts,
         length,
-        input.cables,
+        joint ? [joint.cable] : ordinaryCables,
         basis,
         selected?.rating.continuous_a ?? 0,
         from,
@@ -1220,6 +1299,24 @@ export function fitDcPvArray(
         poles,
       );
       designCurrent.set(id, { ...lead, physical_id: id, case_currents_a: [lead.design_current_a] });
+      if (mating) {
+        const instance_id = id + '.assembly';
+        if (joint)
+          instances.push({ id: instance_id, component_id: joint.record.id, status: 'selected' });
+        connectorRuns.set(id, {
+          run: {
+            wire_edge_id: id,
+            outgoing: { ...lead.cable.cable, length_m: length },
+            terminations: [from, to].map(({ binding }, i) => ({
+              endpoint_id: binding.id,
+              conductor: poles[i]!,
+              ...(points[i] ? { point_id: points[i]!.id } : {}),
+            })),
+          },
+          ...(joint ? { assembly: { instance_id, ...joint.joint } } : {}),
+        });
+        return id;
+      }
       fitted.push({
         wire_edge_id: id,
         outgoing: { ...lead.cable.cable, length_m: length },
@@ -1258,7 +1355,10 @@ export function fitDcPvArray(
     true,
   );
   const topology: InstalledPvArray = {
-    version: 'installed-pv-array.v1',
+    version:
+      input.schema_version === 'dc-system-design.v5'
+        ? 'installed-pv-array.v2'
+        : 'installed-pv-array.v1',
     source_domain_id: domain_id,
     input_binding_id: controllerBinding.id,
     controller_instance_id: controllerBinding.instance_id,
@@ -1274,7 +1374,10 @@ export function fitDcPvArray(
     strings: strings.map(({ wireIds, ...string }) => ({
       ...string,
       wires: wireIds.map((id) => {
-        const run = allocated.handoff.fitted_conductors!.find((row) => row.wire_edge_id === id)!;
+        const connectorRun = connectorRuns.get(id);
+        const run =
+          connectorRun?.run ??
+          allocated.handoff.fitted_conductors!.find((row) => row.wire_edge_id === id)!;
         const [from, to] = run.terminations!.map((term) => ({
           ...term,
           endpoint_id: endpoints.get(term.endpoint_id)!.binding.instance_id,
@@ -1285,6 +1388,7 @@ export function fitDcPvArray(
           leg: run.outgoing,
           from: from!,
           to: to!,
+          ...(connectorRun?.assembly ? { connector_assembly: connectorRun.assembly } : {}),
         };
       }),
     })),

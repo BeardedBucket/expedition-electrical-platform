@@ -168,6 +168,7 @@ const defined = (v: unknown): v is number => typeof v === 'number' && Number.isF
  * cell/current bounds are applied before comparison. See ENGINEERING_CORPUS_WAVE1. */
 export function evaluateEngineeringEnvelope(
   raw: EngineeringEnvelopeInput,
+  exactPvInputs = false,
 ): EngineeringEnvelopeResult {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.profiles))
     throw new Error('Invalid envelope input');
@@ -564,6 +565,14 @@ export function evaluateEngineeringEnvelope(
           'Operating maximum quantity is not source-qualified',
           tracker.operating_max_v?.evidence_ids,
         );
+      if (exactPvInputs) {
+        if (!basisSupported || tracker.operating_max_basis !== 'vmp_envelope') {
+          temperature('vmp', pv.cell_min_c, true, 'cold_vmp_upper');
+          temperature('vmp', pv.cell_max_c, true, 'hot_vmp_upper');
+        }
+        temperature('vmp', pv.start_cell_c, true, 'start_vmp_upper');
+        temperature('vmp', pv.restart_cell_c, true, 'restart_vmp_upper');
+      }
       bound('operating_lower_voltage', tracker.id, hotVmp, tracker.operating_min_v, 'min', vmpIds);
       for (const [tag, actual, headroom] of [
         ['run_headroom', hotVmp, tracker.run_headroom_v],

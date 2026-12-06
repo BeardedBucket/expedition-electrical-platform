@@ -128,6 +128,7 @@ export interface DcDesignOperatingChange {
 
 export interface DcDesignCable {
   readonly id: string;
+  readonly assembly_component_id?: string;
   readonly cable: Omit<ConductorLeg, 'length_m'>;
 }
 
@@ -204,7 +205,11 @@ export interface DcDesignStorageAssemblyRequirements {
  * conductor sizes, protective devices, internal IDs or completed routes. */
 export interface DcDesignInput {
   readonly schema_version:
-    'dc-system-design.v1' | 'dc-system-design.v2' | 'dc-system-design.v3' | 'dc-system-design.v4';
+    | 'dc-system-design.v1'
+    | 'dc-system-design.v2'
+    | 'dc-system-design.v3'
+    | 'dc-system-design.v4'
+    | 'dc-system-design.v5';
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
   readonly house_voltages_v: readonly number[];
@@ -252,7 +257,9 @@ export interface DcDesignInput {
 }
 
 export const isInstalledDesign = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v3' || input.schema_version === 'dc-system-design.v4';
+  input.schema_version === 'dc-system-design.v3' ||
+  input.schema_version === 'dc-system-design.v4' ||
+  input.schema_version === 'dc-system-design.v5';
 
 export interface DcDemandCase {
   readonly id: string;

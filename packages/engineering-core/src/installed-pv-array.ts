@@ -7,6 +7,7 @@ import {
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
   circuitLegResistance,
+  dcFaultQualification,
   circuitTerminationChecks,
   type ConductorLeg,
   type Termination,
@@ -14,11 +15,22 @@ import {
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import type { StorageFaultEnvelope } from './installed-storage-assembly.js';
-import { availablePvInputW, pvControllerOperating } from './pv-controller-operating.js';
+import {
+  availablePvInputW,
+  exactPvInputChecks,
+  pvControllerOperating,
+} from './pv-controller-operating.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  matingPoint,
+  pvCableAssemblyFit,
+  pvMates,
+  pvMatingDuty,
+  type FittedDcCableAssembly,
+} from './pv-mating-assembly.js';
 
 export interface InstalledPvArray {
-  readonly version: 'installed-pv-array.v1';
+  readonly version: 'installed-pv-array.v1' | 'installed-pv-array.v2';
   readonly source_domain_id: string;
   readonly input_binding_id: string;
   readonly controller_instance_id: string;
@@ -37,6 +49,7 @@ export interface InstalledPvArray {
       readonly instance_id: string;
       readonly relationship_id: string;
       readonly line_port_id: string;
+      readonly application_index?: number;
       readonly load_port_id: string;
       readonly closed_configuration_id?: string;
       readonly open_configuration_id?: string;
@@ -44,6 +57,7 @@ export interface InstalledPvArray {
     readonly wires: readonly {
       readonly id: string;
       readonly cable_id: string;
+      readonly connector_assembly?: FittedDcCableAssembly;
       readonly leg: ConductorLeg;
       readonly from: Termination;
       readonly to: Termination;
@@ -59,6 +73,7 @@ const within = (value: number, range: { min: number; max: number }) =>
 export function evaluateInstalledPvArray(context: InstalledSystemContext) {
   const array = context.topology.pv_array;
   if (!array) return;
+  const exact = array.version === 'installed-pv-array.v2';
   const { bindings, decide, consume, componentFor } = context;
   const binding = bindings.get(array.input_binding_id);
   const { controller_instance_id: owner, installation: pv } = array;
@@ -68,7 +83,14 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
   const protectors = array.strings.flatMap((row) =>
     row.protector ? [row.protector.instance_id] : [],
   );
-  const physicalIds = [...memberIds, ...wireIds, ...protectors];
+  const cableInstances = exact
+    ? array.strings.flatMap((row) =>
+        row.wires.flatMap((wire) =>
+          wire.connector_assembly ? [wire.connector_assembly.instance_id] : [],
+        ),
+      )
+    : [];
+  const physicalIds = [...memberIds, ...wireIds, ...protectors, ...cableInstances];
   const source = context.domains.get(array.source_domain_id);
   const logicalInput = [...context.edges.values()].filter(
     (edge) =>
@@ -121,11 +143,14 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
     !!array.cell_assumption_id && projectWitness(context, array.cell_assumption_id);
   const electrical =
     profile && cellAuthority
-      ? evaluateEngineeringEnvelope({
-          schema_version: 'engineering-envelope-input.v1',
-          profiles: [...moduleProfiles.values(), profile],
-          pv,
-        })
+      ? evaluateEngineeringEnvelope(
+          {
+            schema_version: 'engineering-envelope-input.v1',
+            profiles: [...moduleProfiles.values(), profile],
+            pv,
+          },
+          exact,
+        )
       : undefined;
   const selectedChecks =
     electrical?.checks.filter((row) => row.code !== 'installation_constraints') ?? [];
@@ -187,7 +212,7 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
   const operating =
     pv.battery_nominal_v === undefined
       ? undefined
-      : pvControllerOperating(controller, limits, pv, selectedChecks, pv.battery_nominal_v);
+      : pvControllerOperating(controller, limits, pv, selectedChecks, pv.battery_nominal_v, exact);
   const rawW = projectResource?.power_limit_w;
   const ratedInput =
     rawW !== undefined &&
@@ -314,18 +339,25 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
     const rating =
       protectorRecord &&
       consume(protectorRecord, 'circuit_protection', protectorRecord.circuit_protection, facts);
+    const fitsApplication = (row: import('./installed-circuit.js').InterruptingApplication) =>
+      row.use === 'primary' &&
+      row.domain === 'dc' &&
+      row.breaker?.direction === 'bidirectional' &&
+      row.breaker.poles_in_series === 1 &&
+      row.breaker.line_port_id === protector?.line_port_id &&
+      (row.breaker.polarity === undefined || row.breaker.polarity === 'positive') &&
+      within(array.ambient_c, row.ambient_c);
+    const selectedApplication =
+      rating?.kind === 'breaker' && protector?.application_index !== undefined
+        ? rating.applications[protector.application_index]
+        : undefined;
     const application =
       rating?.kind === 'breaker'
-        ? rating.applications.find(
-            (row) =>
-              row.use === 'primary' &&
-              row.domain === 'dc' &&
-              row.breaker?.direction === 'bidirectional' &&
-              row.breaker.poles_in_series === 1 &&
-              row.breaker.line_port_id === protector?.line_port_id &&
-              (row.breaker.polarity === undefined || row.breaker.polarity === 'positive') &&
-              within(array.ambient_c, row.ambient_c),
-          )
+        ? exact
+          ? selectedApplication && fitsApplication(selectedApplication)
+            ? selectedApplication
+            : undefined
+          : rating.applications.find(fitsApplication)
         : undefined;
     const interrupt = application?.interruption;
     const clearing = application?.total_clearing;
@@ -341,6 +373,7 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
       consume(protectorRecord, 'protection', protectorRecord.protection, facts)?.instances.some(
         (row) =>
           row.id === rating.protection_id &&
+          (!exact || (row.function === 'overcurrent' && row.application === 'external_circuit')) &&
           row.target?.kind === 'conductive_relationship' &&
           row.target.id === protector.relationship_id,
       ) &&
@@ -352,6 +385,8 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
       )?.some(
         (row) =>
           row.id === protector.relationship_id &&
+          (!exact || row.participants.length === 2) &&
+          (!exact || protector.line_port_id !== protector.load_port_id) &&
           [protector.line_port_id, protector.load_port_id].every((id) =>
             row.participants.some((entry) => entry.kind === 'port' && entry.id === id),
           ),
@@ -366,46 +401,101 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
           row.id === protector.open_configuration_id &&
           !row.active_relationship_ids.includes(protector.relationship_id),
       );
-    const protectedState = protector
-      ? statusOf([
-          verdict(deviceMapped),
-          verdict(rating && !application ? false : application ? true : undefined),
-          verdict(
-            reverseSafe === true
-              ? true
-              : clearing && member?.max_reverse_withstand_a2s
-                ? clearing.maximum_a2s <= member.max_reverse_withstand_a2s.value
+    const applicableFault = faultKnown ? fault : undefined;
+    const independentProtection =
+      exact && protector
+        ? {
+            application: verdict(
+              rating && !application
+                ? false
+                : application && !application.additional_conditions?.length
+                  ? true
+                  : undefined,
+            ),
+            relationship: verdict(deviceMapped),
+            working_voltage_and_current: verdict(
+              applicableFault && application && member?.max_series_fuse_a && own
+                ? applicableFault.working_voltage_v.max >= maximumV! &&
+                    application.working_voltage_v >= applicableFault.working_voltage_v.max &&
+                    applicableFault.prospective_a.max >= exposure! &&
+                    own.isc <= application.continuous_a &&
+                    (application.nominal_a ?? application.continuous_a) <=
+                      member.max_series_fuse_a.value
                 : undefined,
-          ),
-          verdict(
-            faultKnown &&
-              application &&
-              interrupt?.dc_time_constant_ms &&
-              clearing &&
-              member?.max_series_fuse_a &&
-              own
-              ? fault.working_voltage_v.max >= maximumV! &&
-                  application.working_voltage_v >= fault.working_voltage_v.max &&
-                  fault.prospective_a.max >= exposure! &&
-                  within(fault.working_voltage_v.min, interrupt.voltage_v) &&
-                  within(fault.working_voltage_v.max, interrupt.voltage_v) &&
-                  within(fault.prospective_a.min, interrupt.prospective_a) &&
-                  within(fault.prospective_a.max, interrupt.prospective_a) &&
-                  within(fault.prospective_a.min, clearing.prospective_a) &&
-                  within(fault.prospective_a.max, clearing.prospective_a) &&
-                  within(fault.dc_time_constant_ms, interrupt.dc_time_constant_ms) &&
-                  clearing.maximum_s <= fault.maximum_clearing_s &&
-                  own.isc <= application.continuous_a &&
-                  (application.nominal_a ?? application.continuous_a) <=
-                    member.max_series_fuse_a.value
-              : undefined,
-          ),
-        ])
-      : reverseSafe === false
-        ? ('blocked' as const)
-        : array.require_string_isolation
-          ? ('unresolved' as const)
-          : verdict(reverseSafe);
+            ),
+            interruption: dcFaultQualification(interrupt, applicableFault),
+            total_clearing: dcFaultQualification(clearing, applicableFault),
+            time: verdict(
+              applicableFault && clearing
+                ? clearing.maximum_s <= applicableFault.maximum_clearing_s &&
+                    clearing.maximum_a2s > 0 &&
+                    clearing.prospective_a.min > (application?.continuous_a ?? 0)
+                : undefined,
+            ),
+            reverse_continuity:
+              reverseSafe === true
+                ? ('satisfied' as const)
+                : verdict(
+                    reverse !== undefined &&
+                      member?.max_reverse_current_a &&
+                      applicableFault &&
+                      applicableFault.prospective_a.min <= member.max_reverse_current_a.value
+                      ? applicableFault.prospective_a.max >= reverse
+                      : undefined,
+                  ),
+            reverse_withstand: verdict(
+              reverseSafe === true
+                ? true
+                : clearing && member?.max_reverse_withstand_a2s
+                  ? clearing.maximum_a2s <= member.max_reverse_withstand_a2s.value
+                  : undefined,
+            ),
+          }
+        : undefined;
+    // A high-current fault clearing row cannot close an unrepresented band
+    // between the continuously tolerated current and the minimum fault.
+    const protectedState = independentProtection
+      ? statusOf(Object.values(independentProtection))
+      : protector
+        ? statusOf([
+            verdict(deviceMapped),
+            verdict(rating && !application ? false : application ? true : undefined),
+            verdict(
+              reverseSafe === true
+                ? true
+                : clearing && member?.max_reverse_withstand_a2s
+                  ? clearing.maximum_a2s <= member.max_reverse_withstand_a2s.value
+                  : undefined,
+            ),
+            verdict(
+              faultKnown &&
+                application &&
+                interrupt?.dc_time_constant_ms &&
+                clearing &&
+                member?.max_series_fuse_a &&
+                own
+                ? fault.working_voltage_v.max >= maximumV! &&
+                    application.working_voltage_v >= fault.working_voltage_v.max &&
+                    fault.prospective_a.max >= exposure! &&
+                    within(fault.working_voltage_v.min, interrupt.voltage_v) &&
+                    within(fault.working_voltage_v.max, interrupt.voltage_v) &&
+                    within(fault.prospective_a.min, interrupt.prospective_a) &&
+                    within(fault.prospective_a.max, interrupt.prospective_a) &&
+                    within(fault.prospective_a.min, clearing.prospective_a) &&
+                    within(fault.prospective_a.max, clearing.prospective_a) &&
+                    within(fault.dc_time_constant_ms, interrupt.dc_time_constant_ms) &&
+                    clearing.maximum_s <= fault.maximum_clearing_s &&
+                    own.isc <= application.continuous_a &&
+                    (application.nominal_a ?? application.continuous_a) <=
+                      member.max_series_fuse_a.value
+                : undefined,
+            ),
+          ])
+        : reverseSafe === false
+          ? ('blocked' as const)
+          : array.require_string_isolation
+            ? ('unresolved' as const)
+            : verdict(reverseSafe);
     const endpoint = (
       instance_id: string,
       port_id: string,
@@ -445,14 +535,39 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
       throw new TypeError(
         'The PV string must own a return, each series junction and the complete fitted outgoing path.',
       );
-    const normalA = exposure;
+    // A source-side section cannot borrow its series breaker's clearing
+    // ability. Rate the fitted legs and points for the maximum declared
+    // current even where an installed fault could bypass that breaker.
+    const normalA =
+      exact && exposure !== undefined && applicableFault
+        ? Math.max(exposure, applicableFault.prospective_a.max)
+        : exposure;
     const workingV =
       maximumV === undefined
         ? undefined
         : Math.max(maximumV, protector && fault ? fault.working_voltage_v.max : maximumV);
-    const faultEnergy = protector ? clearing?.maximum_a2s : undefined;
+    const qualifiedClearing =
+      !exact ||
+      (independentProtection?.application === 'satisfied' &&
+        independentProtection.relationship === 'satisfied' &&
+        independentProtection.working_voltage_and_current === 'satisfied' &&
+        independentProtection.interruption === 'satisfied' &&
+        independentProtection.total_clearing === 'satisfied' &&
+        independentProtection.time === 'satisfied')
+        ? clearing
+        : undefined;
+    const faultEnergy = protector ? qualifiedClearing?.maximum_a2s : undefined;
     const conductorStates = physical.wires.map((wire, i) => {
       const thermal = wire.leg.thermal;
+      const fitted = exact ? wire.connector_assembly : undefined;
+      const cable = fitted ? componentFor(fitted.instance_id) : undefined;
+      const publishedCable =
+        cable && consume(cable, 'preterminated_dc_cable', cable.preterminated_dc_cable, facts);
+      const assemblyState = fitted
+        ? publishedCable && cable
+          ? pvCableAssemblyFit(cable, fitted, wire.leg)
+          : ('unresolved' as const)
+        : undefined;
       const us = [wire.from, wire.to].map((term, j) => {
         const assigned = expected[i]![j]!;
         if (term.endpoint_id !== assigned.instance_id || term.conductor !== assigned.conductor)
@@ -488,6 +603,43 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
                 (row) => row.point_id === point.id && row.conductor === assigned.conductor,
               )
             : undefined;
+        if (exact && (fitted || point?.connection_kind === 'mating_connector')) {
+          const cablePointId = j === 0 ? fitted?.from_point_id : fitted?.to_point_id;
+          const cablePoint =
+            cable && cablePointId
+              ? consume(
+                  cable,
+                  'connection_points.' + cablePointId,
+                  cable.connection_points?.find((row) => row.id === cablePointId),
+                  facts,
+                )
+              : undefined;
+          const equipmentInterface =
+            point &&
+            consume(
+              record,
+              'connection_points.' + point.id + '.dc_mating',
+              matingPoint(record, point),
+              facts,
+            );
+          const cableInterface =
+            cable &&
+            cablePoint &&
+            consume(
+              cable,
+              'connection_points.' + cablePoint.id + '.dc_mating',
+              matingPoint(cable, cablePoint),
+              facts,
+            );
+          const duties = protector ? { energy_a2s: faultEnergy } : undefined;
+          return statusOf([
+            verdict(mapped),
+            assemblyState ?? 'unresolved',
+            pvMates(equipmentInterface, cableInterface, assigned.conductor),
+            pvMatingDuty(equipmentInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
+            pvMatingDuty(cableInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
+          ]);
+        }
         const ratings =
           workingV === undefined
             ? undefined
@@ -527,12 +679,15 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
             projectWitness(context, thermal.assumption_id) &&
             thermal.ambient_c === array.ambient_c &&
             normalA !== undefined
-            ? thermal.ampacity_a >= Math.max(normalA, application?.continuous_a ?? 0) &&
-                (!protector ||
+            ? thermal.ampacity_a < Math.max(normalA, application?.continuous_a ?? 0)
+              ? false
+              : exact && protector && (faultEnergy === undefined || !qualifiedClearing)
+                ? undefined
+                : !protector ||
                   (faultEnergy !== undefined &&
-                    !!clearing &&
+                    !!qualifiedClearing &&
                     thermal.withstand_a2s >= faultEnergy &&
-                    thermal.maximum_clearing_s >= clearing.maximum_s))
+                    thermal.maximum_clearing_s >= qualifiedClearing.maximum_s)
             : undefined,
         ),
       ]);
@@ -565,8 +720,24 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
             ),
           )
         : 'unresolved';
+    const inputChecks = exact
+      ? exactPvInputChecks(
+          controller,
+          string,
+          selectedChecks,
+          electrical?.calculations ?? [],
+          drop ?? 0,
+        )
+      : undefined;
     const state = statusOf([
       verdict(projectWitness(context, array.assumption_id) || undefined),
+      ...(inputChecks?.map(({ status }) =>
+        status === 'ELIGIBLE'
+          ? ('satisfied' as const)
+          : status === 'BLOCKED'
+            ? ('blocked' as const)
+            : ('unresolved' as const),
+      ) ?? []),
       headroom,
       permitted,
       protectedState,
@@ -587,7 +758,9 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
         conductor_states: conductorStates,
         drop_v: drop ?? null,
         terminal_headroom: headroom,
+        ...(inputChecks ? { exact_input_checks: inputChecks } : {}),
         protection: protectedState,
+        ...(independentProtection ? { protection_checks: independentProtection } : {}),
         fault: array.fault ?? null,
         path: path?.id ?? null,
       },

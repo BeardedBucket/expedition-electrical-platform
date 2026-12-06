@@ -503,7 +503,7 @@
       ],
       "properties": {
         "version": {
-          "const": "installed-pv-array.v1"
+          "enum": ["installed-pv-array.v1", "installed-pv-array.v2"]
         },
         "source_domain_id": {
           "$ref": "#/$defs/id"
@@ -630,7 +630,9 @@
         "fault": {
           "$ref": "#/$defs/storageFaultEnvelope"
         },
-        "require_string_isolation": { "type": "boolean" },
+        "require_string_isolation": {
+          "type": "boolean"
+        },
         "strings": {
           "type": "array",
           "minItems": 1,
@@ -677,6 +679,10 @@
                   },
                   "open_configuration_id": {
                     "$ref": "#/$defs/id"
+                  },
+                  "application_index": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 }
               },
@@ -703,6 +709,22 @@
                     },
                     "to": {
                       "$ref": "#/$defs/circuit_termination"
+                    },
+                    "connector_assembly": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["instance_id", "from_point_id", "to_point_id"],
+                      "properties": {
+                        "instance_id": {
+                          "$ref": "#/$defs/id"
+                        },
+                        "from_point_id": {
+                          "$ref": "#/$defs/id"
+                        },
+                        "to_point_id": {
+                          "$ref": "#/$defs/id"
+                        }
+                      }
                     }
                   }
                 }
@@ -710,7 +732,62 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-pv-array.v1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "strings": {
+                "items": {
+                  "properties": {
+                    "protector": {
+                      "not": {
+                        "required": ["application_index"]
+                      }
+                    },
+                    "wires": {
+                      "items": {
+                        "not": {
+                          "required": ["connector_assembly"]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-pv-array.v2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "strings": {
+                "items": {
+                  "properties": {
+                    "protector": {
+                      "required": ["application_index"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {

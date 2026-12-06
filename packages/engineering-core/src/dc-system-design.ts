@@ -889,16 +889,28 @@ function evaluateCombination(
   }
 
   const template = demand[0]!;
+  // Preterminated PV assemblies are exact equipment, not general stock wire.
+  const ordinaryInput =
+    input.schema_version === 'dc-system-design.v5'
+      ? { ...input, cables: input.cables.filter((cable) => !cable.assembly_component_id) }
+      : input;
+  if (!ordinaryInput.cables.length)
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'The DC house system needs ordinary field conductor alternatives.',
+      selection: template.selection,
+    };
   const storageCases = demand.map((item) => ({
     current_a: item.row.battery_current_a,
     unavailable_strings: item.point?.unavailable_strings ?? [],
   }));
   const realizedStorage =
     installedDispatch && storageProposal
-      ? fitDcStorageInterconnections(input, bank, storageProposal, storageCases, choose)
+      ? fitDcStorageInterconnections(ordinaryInput, bank, storageProposal, storageCases, choose)
       : undefined;
   const fitting = fitDcDesign(
-    input,
+    ordinaryInput,
     template.selection,
     bindProductSelection(template.selection, template.choices),
     demand.map(({ row }) => row),
@@ -1406,13 +1418,15 @@ export function designDcSystems(request: DcDesignInput) {
     .map((v) => evaluateVoltage(input, v));
   const body = {
     schema_version:
-      input.schema_version === 'dc-system-design.v4'
-        ? ('dc-system-design-result.v5' as const)
-        : input.schema_version === 'dc-system-design.v3'
-          ? ('dc-system-design-result.v4' as const)
-          : input.schema_version === 'dc-system-design.v2'
-            ? ('dc-system-design-result.v3' as const)
-            : ('dc-system-design-result.v2' as const),
+      input.schema_version === 'dc-system-design.v5'
+        ? ('dc-system-design-result.v6' as const)
+        : input.schema_version === 'dc-system-design.v4'
+          ? ('dc-system-design-result.v5' as const)
+          : input.schema_version === 'dc-system-design.v3'
+            ? ('dc-system-design-result.v4' as const)
+            : input.schema_version === 'dc-system-design.v2'
+              ? ('dc-system-design-result.v3' as const)
+              : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -1436,7 +1450,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v2' &&
     result.schema_version !== 'dc-system-design-result.v3' &&
     result.schema_version !== 'dc-system-design-result.v4' &&
-    result.schema_version !== 'dc-system-design-result.v5'
+    result.schema_version !== 'dc-system-design-result.v5' &&
+    result.schema_version !== 'dc-system-design-result.v6'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = designDcSystems(result.input);
@@ -1451,7 +1466,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result?.schema_version !== 'dc-system-design-result.v2' &&
     result?.schema_version !== 'dc-system-design-result.v3' &&
     result?.schema_version !== 'dc-system-design-result.v4' &&
-    result?.schema_version !== 'dc-system-design-result.v5'
+    result?.schema_version !== 'dc-system-design-result.v5' &&
+    result?.schema_version !== 'dc-system-design-result.v6'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
