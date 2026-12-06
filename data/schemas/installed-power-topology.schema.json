@@ -97,7 +97,9 @@
           "type": "string",
           "minLength": 1
         },
-        "resolve_exposed_zones": { "const": "exact_source_coverage" },
+        "resolve_exposed_zones": {
+          "const": "exact_source_coverage"
+        },
         "external_source_bindings": {
           "type": "array",
           "items": {
@@ -105,8 +107,14 @@
             "additionalProperties": false,
             "required": ["domain_id", "binding_id"],
             "properties": {
-              "domain_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
-              "binding_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" }
+              "domain_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "binding_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              }
             }
           }
         },
@@ -117,8 +125,14 @@
             "additionalProperties": false,
             "required": ["endpoint_id", "binding_id"],
             "properties": {
-              "endpoint_id": { "type": "string", "minLength": 1 },
-              "binding_id": { "type": "string", "minLength": 1 }
+              "endpoint_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "binding_id": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -189,6 +203,289 @@
         "$ref": "#/$defs/installed_return_link"
       },
       "minItems": 0
+    },
+    "storage_assembly": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "bank_binding_id",
+        "rail_binding_id",
+        "assumption_id",
+        "maximum_string_drop_v",
+        "ambient_c",
+        "strings",
+        "point",
+        "matching"
+      ],
+      "properties": {
+        "version": {
+          "const": "installed-storage-assembly.v1"
+        },
+        "bank_binding_id": {
+          "$ref": "#/$defs/id"
+        },
+        "rail_binding_id": {
+          "$ref": "#/$defs/id"
+        },
+        "assumption_id": {
+          "$ref": "#/$defs/id"
+        },
+        "maximum_string_drop_v": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "ambient_c": {
+          "type": "number"
+        },
+        "member_fault": {
+          "$ref": "#/$defs/storageFaultEnvelope"
+        },
+        "string_fault": {
+          "$ref": "#/$defs/storageFaultEnvelope"
+        },
+        "combined_fault": {
+          "$ref": "#/$defs/storageFaultEnvelope"
+        },
+        "strings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "members", "wires"],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "members": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["instance_id", "port_id"],
+                  "properties": {
+                    "instance_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "port_id": {
+                      "$ref": "#/$defs/id"
+                    }
+                  }
+                }
+              },
+              "protector": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["instance_id", "relationship_id", "line_port_id", "load_port_id"],
+                "properties": {
+                  "instance_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "relationship_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "line_port_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "load_port_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "closed_configuration_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "open_configuration_id": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              },
+              "wires": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 18,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "cable_id", "leg", "from", "to"],
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "cable_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "leg": {
+                      "$ref": "#/$defs/conductor_leg"
+                    },
+                    "from": {
+                      "$ref": "#/$defs/circuit_termination"
+                    },
+                    "to": {
+                      "$ref": "#/$defs/circuit_termination"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "point": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["active_string_ids", "open_string_ids", "terminal_voltage_v", "current_a"],
+          "properties": {
+            "active_string_ids": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "uniqueItems": true
+            },
+            "open_string_ids": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "uniqueItems": true
+            },
+            "terminal_voltage_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "current_a": {
+              "type": "number"
+            },
+            "maximum_string_fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "matching": {
+          "enum": ["required", "unestablished"]
+        },
+        "overload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["current_a", "maximum_clearing_s"],
+          "properties": {
+            "current_a": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "maximum_clearing_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      }
+    },
+    "directional_dc_conversion": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["edge_id", "assumption_id", "mode", "enabled", "source_separation"],
+        "properties": {
+          "edge_id": {
+            "$ref": "#/$defs/id"
+          },
+          "assumption_id": {
+            "$ref": "#/$defs/id"
+          },
+          "mode": {
+            "enum": ["charge", "supply"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "source_separation": {
+            "enum": ["confirmed", "unresolved"]
+          },
+          "external_source_domain_id": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      }
+    },
+    "dc_dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "assumption_id",
+        "requested_load_w",
+        "delivered_load_w",
+        "storage_current_a"
+      ],
+      "properties": {
+        "version": {
+          "const": "installed-dc-dispatch.v1"
+        },
+        "assumption_id": {
+          "$ref": "#/$defs/id"
+        },
+        "requested_load_w": {
+          "type": "number",
+          "minimum": 0
+        },
+        "delivered_load_w": {
+          "type": "number",
+          "minimum": 0
+        },
+        "storage_current_a": {
+          "type": "number"
+        },
+        "discharge_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "shared_dc_cables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "wire_edge_ids"],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "wire_edge_ids": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -371,17 +668,30 @@
                 "regime": {
                   "enum": ["startup", "running", "overvoltage_recovery"]
                 },
-                "fault_present": { "type": "boolean" },
-                "output_enabled": { "type": "boolean" },
-                "recovery_to": { "enum": ["startup", "running"] },
-                "ambient_temperature_c": { "type": "number" },
-                "altitude_m": { "type": "number" },
+                "fault_present": {
+                  "type": "boolean"
+                },
+                "output_enabled": {
+                  "type": "boolean"
+                },
+                "recovery_to": {
+                  "enum": ["startup", "running"]
+                },
+                "ambient_temperature_c": {
+                  "type": "number"
+                },
+                "altitude_m": {
+                  "type": "number"
+                },
                 "conversion_efficiency_fraction": {
                   "type": "number",
                   "exclusiveMinimum": 0,
                   "maximum": 1
                 },
-                "configured_output_limit_a": { "type": "number", "minimum": 0 },
+                "configured_output_limit_a": {
+                  "type": "number",
+                  "minimum": 0
+                },
                 "terminal_pv_v": {
                   "type": "number",
                   "minimum": 0
@@ -713,7 +1023,10 @@
       "required": ["material", "area_mm2", "length_m", "insulation_type"],
       "additionalProperties": false,
       "properties": {
-        "size_awg": { "type": "string", "pattern": "^[1-9][0-9]*(/0)?$" },
+        "size_awg": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(/0)?$"
+        },
         "material": {
           "type": "string",
           "minLength": 1
@@ -897,7 +1210,10 @@
         "terminal_stack": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "endpoint_id": {
           "type": "string",
@@ -1008,7 +1324,9 @@
         "runs": {
           "type": "array",
           "minItems": 0,
-          "items": { "$ref": "#/$defs/fitted_conductor_run" }
+          "items": {
+            "$ref": "#/$defs/fitted_conductor_run"
+          }
         },
         "fault": {
           "type": "object",
@@ -1018,7 +1336,10 @@
             "feed_endpoints": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1 },
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "uniqueItems": true
             },
             "prospective_a": {
@@ -1055,7 +1376,9 @@
             }
           }
         },
-        "startup_duty": { "const": "no_additional_demand" },
+        "startup_duty": {
+          "const": "no_additional_demand"
+        },
         "inrush": {
           "type": "object",
           "required": ["peak_a", "duration_s"],
@@ -1420,6 +1743,60 @@
         "withstand_a2s": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "maximum_clearing_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "storageFaultEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assumption_id",
+        "prospective_a",
+        "working_voltage_v",
+        "dc_time_constant_ms",
+        "maximum_clearing_s"
+      ],
+      "properties": {
+        "assumption_id": {
+          "$ref": "#/$defs/id"
+        },
+        "prospective_a": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "working_voltage_v": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "dc_time_constant_ms": {
+          "type": "number",
+          "minimum": 0
         },
         "maximum_clearing_s": {
           "type": "number",

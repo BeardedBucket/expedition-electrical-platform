@@ -1,3 +1,4 @@
+import { directionalDcRating } from './directional-dc-conversion.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -23,12 +24,14 @@ export const sourceAvailability = (
   source: DcDesignSource,
   point: DcDesignOperatingCase,
 ) =>
-  Math.min(
-    source.id === input.source.id
-      ? point.source_available_w
-      : (point.additional_source_available_w?.[source.id] ?? 0),
-    source.maximum_current_a * source.voltage_v,
-  );
+  source.reversible && point.active_load_ids.includes(source.reversible.load_id)
+    ? 0
+    : Math.min(
+        source.id === input.source.id
+          ? point.source_available_w
+          : (point.additional_source_available_w?.[source.id] ?? 0),
+        source.maximum_current_a * source.voltage_v,
+      );
 
 export type DcSourceEquipment = {
   source: DcDesignSource;
@@ -44,9 +47,17 @@ export function qualifyDcSource(
   source: DcDesignSource,
   record: ComponentLibraryRecord | undefined,
   volts: number,
+  forwardPathId?: string,
 ): DcSourceEquipment | undefined {
-  const path = record?.power_paths?.length === 1 ? record.power_paths[0] : undefined;
-  const efficiency = record?.efficiency_fraction;
+  const path = forwardPathId
+    ? record?.power_paths?.find((candidate) => candidate.id === forwardPathId)
+    : record?.power_paths?.length === 1
+      ? record.power_paths[0]
+      : undefined;
+  const directional = directionalDcRating(record, path);
+  const efficiency =
+    directional?.efficiency_fraction ??
+    (source.reversible ? undefined : record?.efficiency_fraction);
   if (
     !record ||
     !path ||
@@ -64,7 +75,8 @@ export function qualifyDcSource(
   const range = source.voltage_range_v ?? { min: source.voltage_v, max: source.voltage_v };
   const inputVoltage = input?.voltage_v;
   const inputRange =
-    typeof inputVoltage === 'number' ? { min: inputVoltage, max: inputVoltage } : inputVoltage;
+    directional?.input_voltage_v ??
+    (typeof inputVoltage === 'number' ? { min: inputVoltage, max: inputVoltage } : inputVoltage);
   const sourceCurrentBoundW = source.maximum_current_a * range.min;
   const mode = record.engineering_profile?.functional_model?.functions.find(
     (fn) => fn.kind === 'charge_controller',
@@ -75,17 +87,30 @@ export function qualifyDcSource(
     (inputW ?? Infinity) * efficiency,
     (inputA ?? Infinity) * range.min * efficiency,
     sourceCurrentBoundW * efficiency,
+    directional
+      ? Math.min(
+          directional.maximum_output_w,
+          directional.maximum_output_a * volts,
+          directional.maximum_input_w * efficiency,
+          directional.maximum_input_a * range.min * efficiency,
+        )
+      : Infinity,
   );
   return {
     source,
     efficiency,
     output_max_w,
     operating_status:
+      (directional &&
+        (directional.mode !== 'charge' ||
+          volts < directional.output_voltage_v.min ||
+          volts > directional.output_voltage_v.max)) ||
       (source.regulation && source.regulation.voltage_target_v !== volts) ||
       (inputRange && (range.min < inputRange.min || range.max > inputRange.max))
         ? 'blocked'
         : !source.regulation ||
-            !mode ||
+            (!mode && !directional) ||
+            (source.reversible && source.reversible.source_separation !== 'confirmed') ||
             !inputRange ||
             (inputA === undefined && inputW === undefined) ||
             (outputA === undefined && outputW === undefined)
@@ -121,6 +146,7 @@ export function proposeDcDispatch(
   store: EnergyStore,
   sources: readonly DcSourceEquipment[],
   loadPower: (point: DcDesignOperatingCase) => number | undefined,
+  storageStrings?: number,
 ) {
   const windows = operatingWindows(input).map((window) => {
     const { state } = window;
@@ -133,7 +159,13 @@ export function proposeDcDispatch(
       };
     });
     const available = capacity.reduce((sum, row) => sum + row.available_output_w, 0);
-    const chargeLimit = state.charge_enabled === false ? 0 : state.requested_charge_a;
+    const availableStorage =
+      storageStrings === undefined
+        ? undefined
+        : (storageStrings - Math.min(storageStrings, state.unavailable_strings?.length ?? 0)) /
+          storageStrings;
+    const chargeLimit =
+      state.charge_enabled === false || availableStorage === 0 ? 0 : state.requested_charge_a;
     const proposed =
       load_bus_w === undefined ? undefined : Math.min(available, load_bus_w + chargeLimit * volts);
     const slice: OperationalSlice = {
@@ -142,7 +174,10 @@ export function proposeDcDispatch(
       ...(load_bus_w === undefined ? {} : { load_bus_w }),
       ...(proposed === undefined ? {} : { source_bus_w: proposed }),
       charge_limit_a: chargeLimit,
-      ...(state.discharge_enabled === false ? { discharge_enabled: false } : {}),
+      ...(state.discharge_enabled === false || availableStorage === 0
+        ? { discharge_enabled: false }
+        : {}),
+      ...(availableStorage === undefined ? {} : { available_storage_fraction: availableStorage }),
       mandatory: 'satisfied',
       causes: [],
       trace: window.interval_id,
@@ -200,22 +235,24 @@ export function proposeDcDispatch(
       });
       const output = dispatch.reduce((sum, source) => sum + source.delivered_output_w, 0);
       const initialWh =
-        index === 0 && 'initial_wh' in trajectory
+        step.starting_wh ??
+        (index === 0 && 'initial_wh' in trajectory
           ? trajectory.initial_wh
-          : trajectory.steps[index - 1]?.ending_wh;
+          : trajectory.steps[index - 1]?.ending_wh);
+      const accessibleWh = step.accessible_capacity_wh ?? usableWh;
       const band =
-        usableWh !== undefined && initialWh !== undefined
+        accessibleWh !== undefined && initialWh !== undefined
           ? store.acceptance?.find(
               (candidate) =>
-                initialWh >= usableWh * candidate.lower_soc &&
-                initialWh < usableWh * candidate.upper_soc,
+                initialWh >= accessibleWh * candidate.lower_soc &&
+                initialWh < accessibleWh * candidate.upper_soc,
             )
           : undefined;
       const chargeAcceptance =
-        usableWh !== undefined &&
+        accessibleWh !== undefined &&
         initialWh !== undefined &&
         store.maximum_soc !== undefined &&
-        initialWh >= usableWh * store.maximum_soc
+        initialWh >= accessibleWh * store.maximum_soc
           ? 0
           : band
             ? Math.min(window.slice.charge_limit_a!, band.max_current_a)
@@ -250,6 +287,8 @@ export function proposeDcDispatch(
         servedLoad,
         output,
         unserved_wh: step.unserved_wh,
+        available_storage_fraction: window.slice.available_storage_fraction,
+        discharge_enabled: window.slice.discharge_enabled,
         charge_shortfall:
           window.available > 0 &&
           chargeAcceptance !== undefined &&

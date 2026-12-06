@@ -13,7 +13,11 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 
-type Endpoint = { binding: InstalledPowerBinding; record: ComponentLibraryRecord };
+type Endpoint = {
+  binding: InstalledPowerBinding;
+  record: ComponentLibraryRecord;
+  occupied_points?: ReadonlySet<string>;
+};
 type Lead = {
   wire: { id: string; from: string; to: string };
   voltage_v: number;
@@ -161,8 +165,12 @@ export function checkDcAttachments(
         ? choose('rail:' + endpoint.binding.id + ':' + conductor, rails, (r) => r.id)
         : undefined;
     const available = rail
-      ? points.filter((point) => rail.participants.some((p) => p.id === point.id))
-      : points;
+      ? points.filter(
+          (point) =>
+            rail.participants.some((p) => p.id === point.id) &&
+            !endpoint.occupied_points?.has(point.id),
+        )
+      : points.filter((point) => !endpoint.occupied_points?.has(point.id));
     const byCurrent = rail?.constraints?.filter(
       (r) =>
         r.kind === 'continuous_rating' &&

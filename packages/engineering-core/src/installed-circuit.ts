@@ -1,4 +1,5 @@
 import type { ComponentLibraryRecord } from './component-library.js';
+import { storagePhysicalBinding } from './installed-storage-assembly.js';
 import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
@@ -1094,11 +1095,15 @@ export function evaluateInstalledCircuits(
             : undefined,
           sharedReturn,
         );
-        const ends = run.return_endpoints?.map((id) => bindings.get(id)?.instance_id) ?? [];
+        const ends =
+          run.return_endpoints?.map((id) => storagePhysicalBinding(context, id)?.instance_id) ?? [];
         const downstreamInstance = (bindings.get(wire.to) ?? fittedDemandBinding(context, wire.to))
           ?.instance_id;
         const sourceInstances = sourceSide
-          .flatMap((s) => [bindings.get(s!.from)?.instance_id, bindings.get(s!.to)?.instance_id])
+          .flatMap((s) => [
+            storagePhysicalBinding(context, s!.from)?.instance_id,
+            storagePhysicalBinding(context, s!.to)?.instance_id,
+          ])
           .filter((id) => id && id !== protectiveInstanceId);
         const associated =
           !!downstreamInstance &&
@@ -1187,7 +1192,8 @@ export function evaluateInstalledCircuits(
               };
               if (t.conductor !== requested) return incompatible();
               const binding =
-                bindings.get(t.endpoint_id) ?? fittedDemandBinding(context, t.endpoint_id);
+                storagePhysicalBinding(context, t.endpoint_id) ??
+                fittedDemandBinding(context, t.endpoint_id);
               const model = binding ? componentFor(binding.instance_id) : undefined;
               const terminalDomain = binding && context.endpointDomain(binding.id);
               if (

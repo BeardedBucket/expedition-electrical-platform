@@ -18,6 +18,14 @@ export interface DcDesignSource {
   readonly maximum_current_a: number;
   readonly voltage_range_v?: { readonly min: number; readonly max: number };
   readonly requires_isolation?: boolean;
+  /** This one secondary load uses the opposite directed path of the same converter. */
+  readonly reversible?: {
+    readonly load_id: string;
+    readonly assumption_id: string;
+    readonly reverse_fault: DcDesignFault;
+    readonly combined_fault: DcDesignFault;
+    readonly source_separation: 'confirmed' | 'unresolved';
+  };
   /** Fixed generating equipment at this independent DC input. */
   readonly component_id?: string;
   readonly input_fault?: DcDesignFault;
@@ -52,6 +60,8 @@ export interface DcDesignOperatingCase {
   /** One-based string positions declared unavailable for normal operation. Fault
    * credit requires independent evaluated isolation. */
   readonly unavailable_strings?: readonly number[];
+  /** Only these unavailable strings have an explicit open-device command. */
+  readonly isolated_strings?: readonly number[];
 }
 
 export interface DcDesignOperatingChange {
@@ -63,6 +73,7 @@ export interface DcDesignOperatingChange {
   readonly charge_enabled?: boolean;
   readonly discharge_enabled?: boolean;
   readonly unavailable_strings?: readonly number[];
+  readonly isolated_strings?: readonly number[];
 }
 
 export interface DcDesignCable {
@@ -124,6 +135,8 @@ export interface DcDesignStorageAssemblyRequirements {
   readonly assumption_id: string;
   readonly maximum_units: number;
   readonly matching: 'required' | 'unestablished';
+  readonly member_fault?: DcDesignFault;
+  readonly string_fault?: DcDesignFault;
   readonly routing?: {
     readonly end_lead_length_m: number;
     readonly series_link_length_m: number;
@@ -140,7 +153,7 @@ export interface DcDesignStorageAssemblyRequirements {
 /** Input owns needs and project premises. There are no selected terminals,
  * conductor sizes, protective devices, internal IDs or completed routes. */
 export interface DcDesignInput {
-  readonly schema_version: 'dc-system-design.v1' | 'dc-system-design.v2';
+  readonly schema_version: 'dc-system-design.v1' | 'dc-system-design.v2' | 'dc-system-design.v3';
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
   readonly house_voltages_v: readonly number[];

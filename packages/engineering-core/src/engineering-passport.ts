@@ -39,11 +39,8 @@ import {
   passportDigest,
   serializePassportValue,
 } from './passport-integrity.js';
-import {
-  evaluateInstalledSystem,
-  installedSystemRuleData,
-  WHOLE_SYSTEM_EVALUATOR_REVISION,
-} from './whole-system-evaluator.js';
+import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { installedProofRevision, installedProofRuleData } from './installed-system-context.js';
 
 const assertReproducible = (
   value: unknown,
@@ -61,9 +58,9 @@ const assertReproducible = (
   );
   const { passport_digest: digest, ...body } = passport;
   if (passportDigest(body) !== digest) throw new TypeError('Passport integrity mismatch.');
-  if (passport.evaluator_revision !== WHOLE_SYSTEM_EVALUATOR_REVISION)
+  if (passport.evaluator_revision !== installedProofRevision(passport.input))
     throw new TypeError('Unsupported evaluator revision.');
-  if (passport.rule_data_digest !== passportDigest(installedSystemRuleData))
+  if (passport.rule_data_digest !== passportDigest(installedProofRuleData(passport.input)))
     throw new TypeError('Unsupported rule data snapshot.');
   const reproduced = evaluateInstalledSystem(
     passport.input,
@@ -109,14 +106,17 @@ export type PassportReplayResult =
 export const replayEngineeringPassport = (
   passport: EngineeringPassport,
   catalog: readonly ComponentLibraryRecord[],
-  currentRuleData: PassportRuleData = installedSystemRuleData,
+  currentRuleData?: PassportRuleData,
   projectPolicyAuthority?: ProjectPolicyAuthority,
 ): PassportReplayResult => {
   // External corpus comparison is authoritative for replay. Embedded snapshots
   // support offline inspection, not permission to ignore changed live records.
-  if (passport.evaluator_revision !== WHOLE_SYSTEM_EVALUATOR_REVISION)
+  if (passport.evaluator_revision !== installedProofRevision(passport.input))
     return { ok: false, code: 'evaluator_changed', message: 'Evaluator revision changed.' };
-  if (passport.rule_data_digest !== passportDigest(currentRuleData))
+  if (
+    passport.rule_data_digest !==
+    passportDigest(currentRuleData ?? installedProofRuleData(passport.input))
+  )
     return { ok: false, code: 'rule_data_changed', message: 'Rule data identity/content changed.' };
   const records = new Map<string, ComponentLibraryRecord>();
   for (const record of catalog) {

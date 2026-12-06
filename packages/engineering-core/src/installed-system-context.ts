@@ -12,7 +12,7 @@ import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-l
 import { validateComponentLibraryRecord } from './component-library.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import { validateReferenceSystem } from './reference-system.js';
-import ruleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
+import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import {
   assertPassportSchema,
   passportDigest,
@@ -41,8 +41,29 @@ const freezeRuleData = (value: unknown): void => {
     Object.freeze(value);
   }
 };
-freezeRuleData(ruleData);
-export const installedSystemRuleData: PassportRuleData = ruleData;
+freezeRuleData(baselineRuleData);
+export const installedSystemRuleData: PassportRuleData = baselineRuleData;
+export const INSTALLED_STORAGE_EVALUATOR_REVISION = 'installed-system-proof/1.8.0';
+const storageRuleData = {
+  ...baselineRuleData,
+  version: '1.8.0',
+  assumptions: [
+    ...baselineRuleData.assumptions,
+    'Installed storage assembly v1 owns the physical series and parallel graph, fitted protection and external bank terminal.',
+  ],
+};
+freezeRuleData(storageRuleData);
+export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.storage_assembly ||
+  input.architecture.power_topology.directional_dc_conversion ||
+  input.architecture.power_topology.dc_dispatch ||
+  input.architecture.power_topology.shared_dc_cables
+    ? INSTALLED_STORAGE_EVALUATOR_REVISION
+    : WHOLE_SYSTEM_EVALUATOR_REVISION;
+export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
+  installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
+    ? storageRuleData
+    : installedSystemRuleData;
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>
@@ -100,6 +121,7 @@ export const createInstalledSystemContext = (
   if (request.requirements.operating_point && request.requirements.functional_engineering)
     request.requirements.functional_engineering.operating_point = 'electrical-operating-point.v1';
   const topology = request.architecture.power_topology;
+  const ruleData = installedProofRuleData(request);
   const installation = request.architecture.installation;
   const instances = unique(installation.component_instances ?? [], 'instance');
   const catalogById = unique(catalog, 'catalog component');
@@ -121,6 +143,91 @@ export const createInstalledSystemContext = (
   const domains = unique(topology.domains, 'domain');
   const bindings = unique(topology.bindings, 'binding');
   const edges = unique(topology.edges, 'edge');
+  const conversionPoints = unique(
+    (topology.directional_dc_conversion ?? []).map((point) => ({ ...point, id: point.edge_id })),
+    'directional DC operating point',
+  );
+  if (conversionPoints.size && !request.requirements.operating_point)
+    throw TypeError('Directional DC operation requires the exact installed operating point.');
+  for (const id of conversionPoints.keys())
+    if (edges.get(id)?.kind !== 'power_path')
+      throw TypeError('Directional DC operating point requires its exact path edge.');
+  for (const point of conversionPoints.values()) {
+    if (!point.external_source_domain_id) continue;
+    const edge = edges.get(point.edge_id)!;
+    if (edge.kind !== 'power_path') continue;
+    const reverse = [...conversionPoints.values()].find((other) => {
+      const opposite = edges.get(other.edge_id);
+      return (
+        other.mode !== point.mode &&
+        other.external_source_domain_id === point.external_source_domain_id &&
+        other.assumption_id === point.assumption_id &&
+        opposite?.kind === 'power_path' &&
+        opposite.instance_id === edge.instance_id &&
+        opposite.from === edge.to &&
+        opposite.to === edge.from
+      );
+    });
+    const remote = point.mode === 'charge' ? edge.from : edge.to;
+    if (
+      !reverse ||
+      (reverse.enabled && point.enabled) ||
+      bindings.get(remote)?.domain_id !== point.external_source_domain_id
+    )
+      throw TypeError(
+        'Reversible DC operation requires reciprocal exact paths and mutually exclusive modes.',
+      );
+  }
+  const shared = unique(topology.shared_dc_cables ?? [], 'shared DC cable');
+  const runs = [
+    ...(topology.fitted_conductors ?? []),
+    ...(topology.installed_circuits ?? []).flatMap((circuit) => circuit.runs),
+  ];
+  const seen = new Set<string>();
+  const terms = (rows: readonly import('./installed-circuit.js').Termination[] | undefined) =>
+    [...(rows ?? [])].map((row) => serializePassportValue(row)).sort();
+  for (const group of shared.values()) {
+    const [a, b] = group.wire_edge_ids.map((id) => edges.get(id));
+    if (
+      group.wire_edge_ids.length !== 2 ||
+      a?.kind !== 'wire' ||
+      b?.kind !== 'wire' ||
+      a.id === b.id ||
+      a.from !== b.to ||
+      a.to !== b.from ||
+      seen.has(a.id) ||
+      seen.has(b.id)
+    )
+      throw TypeError('A shared DC cable must own two exact reciprocal wire views once.');
+    const [first, second] = [a, b].map((edge) =>
+      runs.filter((row) => row.wire_edge_id === edge.id),
+    );
+    const forward = first?.[0],
+      reverse = second?.[0];
+    const physical = (run: NonNullable<typeof forward>) => {
+      const { outgoing, return_leg, terminations, return_terminations, return_basis_id } = run;
+      return serializePassportValue([
+        outgoing,
+        return_leg ?? null,
+        terms(terminations),
+        terms(return_terminations),
+        return_basis_id ?? null,
+        [...(run.return_endpoints ?? [])].sort(),
+      ]);
+    };
+    if (
+      first?.length !== 1 ||
+      second?.length !== 1 ||
+      !forward ||
+      !reverse ||
+      physical(forward) !== physical(reverse)
+    )
+      throw TypeError(
+        'Reciprocal directions require the same conductors, terminations and fitted return endpoints.',
+      );
+    seen.add(a.id);
+    seen.add(b.id);
+  }
   const assumptions = unique(request.assumptions, 'assumption');
   const projectDemands = unique(request.requirements.project_demands ?? [], 'project demand');
   const point = request.requirements.operating_point;
@@ -317,6 +424,7 @@ export const createInstalledSystemContext = (
     domains,
     bindings,
     edges,
+    conversionPoints,
     assumptions,
     projectDemands,
     decisions,

@@ -3,6 +3,7 @@ import { calculateConductor, conversionPowerToCurrent } from './calculations.js'
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
+import { directionalDcRating } from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
 import { type planDcStorageAssembly, storageAssemblyDuty } from './dc-system-design-storage.js';
 import type {
@@ -17,6 +18,7 @@ import type {
   Termination,
 } from './installed-circuit.js';
 import type { InstalledPowerBinding, InstalledPowerEdge } from './installed-power-topology.js';
+import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
 import type { FittedWiringHandoff, bindProductSelection } from './product-selection-handoff.js';
 import type { ProductSelectionResult } from './product-selection.js';
@@ -27,6 +29,7 @@ type Bound = ReturnType<typeof bindProductSelection>;
 type Endpoint = {
   binding: InstalledPowerBinding;
   record: ComponentLibraryRecord;
+  occupied_points?: ReadonlySet<string>;
 };
 type Lead = {
   wire: Wire;
@@ -234,7 +237,9 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
           const record = bound.catalog.find(
             (r) => r.id === instances.find((i) => i.id === edge.instance_id)?.component_id,
           );
-          const efficiency = record?.efficiency_fraction;
+          const path = record?.power_paths?.find((row) => row.id === edge.power_path_id);
+          const efficiency =
+            directionalDcRating(record, path)?.efficiency_fraction ?? record?.efficiency_fraction;
           const volts = graph.domains.find(
             (d) => d.id === binding.get(edge.from)?.domain_id,
           )?.nominal_voltage_v;
@@ -376,6 +381,7 @@ export function fitDcDesign(
   bound: Bound,
   cases: readonly DcDemandCase[],
   choose: ChooseDesignOption,
+  installedStorage?: NonNullable<ReturnType<typeof fitDcStorageInterconnections>>['installed'],
 ) {
   const graph = bound.input.architecture.power_topology;
   const requirements = bound.input.requirements;
@@ -392,7 +398,7 @@ export function fitDcDesign(
       ? { fault }
       : {}),
   };
-  const coordinated = input.schema_version === 'dc-system-design.v2';
+  const coordinated = input.schema_version !== 'dc-system-design.v1';
   const sourceDesigns = designSources(input);
   const applicableFault = (fault: DcDesignFault | undefined, volts: number) =>
     fault &&
@@ -424,6 +430,26 @@ export function fitDcDesign(
   }
   const bindings: InstalledPowerBinding[] = [];
   const fittedInstances: NonNullable<FittedWiringHandoff['component_instances']>[number][] = [];
+  if (installedStorage) {
+    const bank = baseBindings.get('storage.dc')!;
+    const binding = { ...installedStorage.rail, domain_id: bank.domain_id };
+    bindings.push(binding);
+    fittedInstances.push(...installedStorage.instances);
+    const occupied_points = new Set(
+      installedStorage.topology.strings.flatMap((string) =>
+        string.wires.flatMap((wire) =>
+          [wire.from, wire.to].flatMap((term) =>
+            term.endpoint_id === binding.instance_id && term.point_id ? [term.point_id] : [],
+          ),
+        ),
+      ),
+    );
+    endpoints.set(bank.id, {
+      binding: { ...binding, id: bank.id },
+      record: input.catalog.find((row) => row.id === installedStorage.rail_component_id)!,
+      occupied_points,
+    });
+  }
   const physical_endpoints: { endpoint_id: string; binding_id: string }[] = [];
   const externalSources = new Map<string, Endpoint>();
   for (const source of sourceDesigns) {
@@ -481,8 +507,10 @@ export function fitDcDesign(
     physical_endpoints.push({ endpoint_id: id, binding_id: binding.id });
   }
 
-  const sources = graph.bindings.filter((b) =>
-    endpoints.get(b.id)?.record.ports?.some((p) => p.id === b.port_id && p.direction !== 'input'),
+  const sources = graph.bindings.filter(
+    (b) =>
+      (installedStorage && b.id === 'storage.dc') ||
+      endpoints.get(b.id)?.record.ports?.some((p) => p.id === b.port_id && p.direction !== 'input'),
   );
   const segments: NonNullable<FittedWiringHandoff['route_refinement']>['segments'][number][] = [];
   const fitted_conductors: FittedConductorRun[] = [],
@@ -510,7 +538,14 @@ export function fitDcDesign(
     ...sources,
     ...Array.from(externalSources, ([id, endpoint]) => ({ ...endpoint.binding, id })),
   ].flatMap((source) => {
-    const r = endpoints.get(source.id)?.record;
+    const r =
+      installedStorage && source.id === 'storage.dc'
+        ? input.catalog.find(
+            (row) =>
+              row.id ===
+              instances.find((instance) => instance.id === source.instance_id)?.component_id,
+          )
+        : endpoints.get(source.id)?.record;
     const value = r?.integral_source_protection?.find((p) => p.port_id === source.port_id);
     return value ? [{ source, value }] : [];
   });
@@ -525,6 +560,8 @@ export function fitDcDesign(
     for (const source of sourceDesigns) {
       ownFault('domain.source.' + source.id, source.input_fault);
       ownFault('charging.' + source.id + '.dc', source.output_fault);
+      if (source.reversible)
+        ownFault('charging.' + source.id + '.input', source.reversible.reverse_fault);
     }
     for (const entry of basis.converter_faults ?? []) {
       const supply = requirements.supplies.find((route) => route.to === 'demand.' + entry.load_id);
@@ -553,8 +590,16 @@ export function fitDcDesign(
   );
   const pairedCable = new Map<string, DcDesignCable>();
   const wireFaults = new Map<string, DcDesignFault>();
+  const reversePair = (wire: Wire) =>
+    input.schema_version === 'dc-system-design.v3'
+      ? original.find((other) => wire.from === other.to && wire.to === other.from)
+      : undefined;
   const wirePhysicalId = (wire: Wire) =>
-    mirrored.some((mirror) => mirror.id === wire.id) ? 'storage-pair' : wire.id;
+    mirrored.some((mirror) => mirror.id === wire.id)
+      ? 'storage-pair'
+      : reversePair(wire)
+        ? [wire.id, reversePair(wire)!.id].sort().join('.')
+        : wire.id;
   const addLead = (
     lead: Lead,
     from: Endpoint | undefined,
@@ -582,10 +627,10 @@ export function fitDcDesign(
   for (const wire of original) {
     const d = domain(wire.from),
       volts = d.nominal_voltage_v!;
-    const mirroredWire = wirePhysicalId(wire) === 'storage-pair';
-    const watts = mirroredWire
-      ? Math.max(...mirrored.map((mirror) => peaks.get(mirror.id) ?? 0))
-      : (peaks.get(wire.id) ?? 0);
+    const physicalId = wirePhysicalId(wire);
+    const mirroredWire = physicalId === 'storage-pair' || reversePair(wire) !== undefined;
+    const paired = original.filter((other) => wirePhysicalId(other) === physicalId);
+    const watts = Math.max(...paired.map((other) => peaks.get(other.id) ?? 0));
     const from = endpoints.get(wire.from),
       to = endpoints.get(wire.to);
     const load = input.loads.find((r) => wire.to === 'demand.' + r.id);
@@ -593,7 +638,11 @@ export function fitDcDesign(
       load?.branch_length_m ??
       (wire.to === 'domain.distribution.house'
         ? basis.feeder_length_m
-        : sourceDesigns.some((source) => wire.from === 'domain.source.' + source.id)
+        : sourceDesigns.some(
+              (source) =>
+                wire.from === 'domain.source.' + source.id ||
+                (source.reversible && wire.to === 'domain.source.' + source.id),
+            )
           ? basis.source_lead_length_m
           : wire.from === 'storage.dc' || wire.to === 'storage.dc'
             ? basis.feeder_length_m
@@ -602,13 +651,29 @@ export function fitDcDesign(
       0,
       ...publishedIntegral
         .filter((p) => connected(p.source.id, wire.from))
-        .map(({ value }) => value.protected_conductor_minimum_a),
+        .map(({ source, value }) =>
+          source.id === 'storage.dc' && installedStorage
+            ? Math.max(
+                value.protected_conductor_minimum_a,
+                installedStorage.series_protection_floor_a,
+              )
+            : value.protected_conductor_minimum_a,
+        ),
     );
-    const feed_endpoints = sources.filter((s) => connected(s.id, wire.from)).map((s) => s.id);
     const reachableFeeds = physicalSources.filter((endpoint) => connected(endpoint, wire.from));
+    const feed_endpoints =
+      input.schema_version === 'dc-system-design.v3'
+        ? reachableFeeds
+        : sources.filter((s) => connected(s.id, wire.from)).map((s) => s.id);
+    const reversibleDomain = sourceDesigns.find(
+      (source) => source.reversible && d.id === 'domain.source.' + source.id,
+    );
     const localFault = coordinated
       ? reachableFeeds.length > 1
-        ? applicableFault(basis.combined_house_fault, volts)
+        ? applicableFault(
+            reversibleDomain?.reversible?.combined_fault ?? basis.combined_house_fault,
+            volts,
+          )
         : sourceFaults.get(reachableFeeds[0] ?? '')
       : undefined;
     if (localFault) wireFaults.set(wire.id, localFault);
@@ -667,7 +732,7 @@ export function fitDcDesign(
         ]),
     );
     if (!device || !load || length <= basis.source_to_protector_length_m) {
-      const reused = mirroredWire ? pairedCable.get('storage-pair') : undefined;
+      const reused = mirroredWire ? pairedCable.get(physicalId) : undefined;
       const lead = proposeLead(
         wire,
         watts,
@@ -680,7 +745,7 @@ export function fitDcDesign(
         to,
         choose,
       );
-      if (mirroredWire) pairedCable.set('storage-pair', lead.cable);
+      if (mirroredWire) pairedCable.set(physicalId, lead.cable);
       fitted_conductors.push(addLead(lead, from, to));
       continue;
     }
@@ -826,7 +891,15 @@ export function fitDcDesign(
                   direction: 'forward',
                   sources:
                     upstream && sourceEnvelope
-                      ? [{ binding_id: upstream.binding.id, envelope_id: sourceEnvelope.id }]
+                      ? [
+                          {
+                            binding_id:
+                              installedStorage && upstream.binding.id === 'storage.dc'
+                                ? installedStorage.rail.id
+                                : upstream.binding.id,
+                            envelope_id: sourceEnvelope.id,
+                          },
+                        ]
                       : [],
                   loads: [
                     {
@@ -964,8 +1037,26 @@ export function fitDcDesign(
         };
       })
     : undefined;
+  const shared =
+    input.schema_version === 'dc-system-design.v3'
+      ? physical_circuits?.flatMap((circuit) =>
+          circuit.directions.length === 2
+            ? [
+                {
+                  id: circuit.id,
+                  wire_edge_ids: [
+                    circuit.directions[0]!.wire_edge_id,
+                    circuit.directions[1]!.wire_edge_id,
+                  ] as const,
+                },
+              ]
+            : [],
+        )
+      : undefined;
   return {
-    handoff: allocated.handoff,
+    handoff: shared?.length
+      ? { ...allocated.handoff, shared_dc_cables: shared }
+      : allocated.handoff,
     proposed,
     ...(physical_circuits ? { physical_circuits } : {}),
     ...(fault_findings ? { fault_findings } : {}),
@@ -993,6 +1084,10 @@ export function fitDcStorageInterconnections(
   const volts = proposal.nominal_voltage_v;
   if (!routing || volts === null || volts <= routing.maximum_string_drop_v) return;
   const domain_id = 'storage.assembly';
+  const installed = input.schema_version === 'dc-system-design.v3';
+  const memberFault = input.storage.assembly?.member_fault;
+  const stringFault = input.storage.assembly?.string_fault;
+  const combinedFault = input.installation.combined_house_fault;
   const endpoints = new Map<string, Endpoint>();
   for (const member of proposal.strings.flatMap((entry) => entry.members)) {
     if (!member.port_id) return;
@@ -1009,7 +1104,7 @@ export function fitDcStorageInterconnections(
       const port = record.ports?.find(
         (entry) =>
           entry.domain === 'dc' &&
-          entry.direction === 'input' &&
+          (entry.direction === 'input' || (installed && entry.direction === 'bidirectional')) &&
           voltageFits(entry.voltage_v, volts),
       );
       return port ? [{ record, port }] : [];
@@ -1023,7 +1118,27 @@ export function fitDcStorageInterconnections(
     record: selected.record,
   };
   endpoints.set(hub, terminal);
-  const basis = { ...input.installation, maximum_drop_v: routing.maximum_string_drop_v };
+  const basis = {
+    ...input.installation,
+    maximum_drop_v: routing.maximum_string_drop_v,
+    ...(installed && combinedFault ? { fault: combinedFault } : {}),
+  };
+  const devices = new Map<
+    string,
+    NonNullable<InstalledStorageAssembly['strings'][number]['protector']>
+  >();
+  let series_protection_floor_a = 0;
+  const paths = new Map<string, string[]>();
+  const addedInstances: NonNullable<FittedWiringHandoff['component_instances']>[number][] = [
+    { id: hub, component_id: terminal.record.id, status: 'selected' },
+    ...proposal.strings.flatMap((string) =>
+      string.members.map((member) => ({
+        id: member.unit_id,
+        component_id: member.component_id,
+        status: 'selected' as const,
+      })),
+    ),
+  ];
   const duties = cases.map((row) =>
     storageAssemblyDuty(proposal, input, row.current_a, row.unavailable_strings),
   );
@@ -1040,11 +1155,61 @@ export function fitDcStorageInterconnections(
     const currents = duties.map((row) =>
       row.available_string_ids.includes(string.id) ? row.maximum_member_current_a : 0,
     );
-    for (const conductor of string.proposed_conductors) {
+    const peak = Math.max(0, ...currents.map((current) => current ?? 0));
+    const options = installed ? breakerOptions(input.catalog, volts, basis.ambient_c) : [];
+    const eligible = options.filter(
+      (row) =>
+        row.rating.breaker?.direction === 'bidirectional' &&
+        row.rating.continuous_a >= peak &&
+        row.record.switching?.controlled_relationship_ids.includes(row.relationship_id),
+    );
+    const selectedProtection =
+      installed && routing.end_lead_length_m > basis.source_to_protector_length_m
+        ? choose(
+            'storage:protector:' + string.id,
+            eligible.length ? eligible : options.slice(0, 1),
+            (row) => row.record.id,
+          )
+        : undefined;
+    const designPath = [...string.proposed_conductors];
+    if (selectedProtection) {
+      const instance_id = string.id + '.protector';
+      const { record, line, load, relationship_id } = selectedProtection;
+      series_protection_floor_a += selectedProtection.rating.continuous_a;
+      const lineup = record.switching?.configurations;
+      const closed = lineup?.find((row) => row.active_relationship_ids.includes(relationship_id));
+      const opened = lineup?.find((row) => !row.active_relationship_ids.includes(relationship_id));
+      const lineId = instance_id + '.line',
+        loadId = instance_id + '.load';
+      for (const [id, port_id] of [
+        [lineId, line],
+        [loadId, load],
+      ] as const)
+        endpoints.set(id, { binding: { id, instance_id, port_id, domain_id }, record });
+      addedInstances.push({ id: instance_id, component_id: record.id, status: 'selected' });
+      const outgoing = designPath.pop()!;
+      designPath.push(
+        { ...outgoing, id: outgoing.id + '.before', to: { owner_id: lineId, point_id: null } },
+        { ...outgoing, id: outgoing.id + '.after', from: { owner_id: loadId, point_id: null } },
+      );
+      devices.set(string.id, {
+        instance_id,
+        relationship_id,
+        line_port_id: line,
+        load_port_id: load,
+        ...(closed ? { closed_configuration_id: closed.id } : {}),
+        ...(opened ? { open_configuration_id: opened.id } : {}),
+      });
+    }
+    paths.set(
+      string.id,
+      designPath.map((wire) => wire.id),
+    );
+    for (const conductor of designPath) {
       const endpoint = (ownerId: string) => endpoints.get(ownerId) ?? terminal;
       const from = endpoint(conductor.from.owner_id);
       const to = endpoint(conductor.to.owner_id);
-      const endLead = from === terminal || to === terminal;
+      const endLead = from === terminal || to === terminal || conductor.id.includes('.outgoing.');
       const returnLead = conductor.id.endsWith('.return');
       const poles = returnLead
         ? (['negative', 'negative'] as const)
@@ -1059,12 +1224,18 @@ export function fitDcStorageInterconnections(
       };
       const lead = proposeLead(
         wire,
-        Math.max(0, ...currents.map((current) => current ?? 0)) * volts,
+        peak * volts,
         volts,
-        endLead ? routing.end_lead_length_m : routing.series_link_length_m,
+        conductor.id.endsWith('.before')
+          ? basis.source_to_protector_length_m
+          : conductor.id.endsWith('.after')
+            ? routing.end_lead_length_m - basis.source_to_protector_length_m
+            : endLead
+              ? routing.end_lead_length_m
+              : routing.series_link_length_m,
         input.cables,
         basis,
-        0,
+        selectedProtection?.rating.continuous_a ?? 0,
         from,
         to,
         choose,
@@ -1107,9 +1278,7 @@ export function fitDcStorageInterconnections(
     choose,
   );
   const drops = proposal.strings.map((string) => {
-    const values = string.proposed_conductors.map(
-      (wire) => leads.get(wire.id)?.design_drop_v ?? null,
-    );
+    const values = paths.get(string.id)!.map((id) => leads.get(id)?.design_drop_v ?? null);
     return {
       string_id: string.id,
       maximum_drop_v: values.includes(null)
@@ -1117,7 +1286,60 @@ export function fitDcStorageInterconnections(
         : values.reduce<number>((sum, value) => sum + (value ?? 0), 0),
     };
   });
+  const topology: Omit<InstalledStorageAssembly, 'point'> | undefined = installed
+    ? {
+        version: 'installed-storage-assembly.v1',
+        bank_binding_id: 'storage.dc',
+        rail_binding_id: hub,
+        assumption_id: proposal.basis.assumption_id,
+        maximum_string_drop_v: routing.maximum_string_drop_v,
+        ambient_c: basis.ambient_c,
+        matching: proposal.matching,
+        ...(memberFault ? { member_fault: memberFault } : {}),
+        ...(stringFault ? { string_fault: stringFault } : {}),
+        ...(combinedFault ? { combined_fault: combinedFault } : {}),
+        ...(basis.overload ? { overload: basis.overload } : {}),
+        strings: proposal.strings.map((string) => {
+          const protector = devices.get(string.id);
+          return {
+            id: string.id,
+            members: string.members.map((member) => ({
+              instance_id: member.unit_id,
+              port_id: member.port_id!,
+            })),
+            ...(protector ? { protector } : {}),
+            wires: paths.get(string.id)!.map((id) => {
+              const fitted = allocated.handoff.fitted_conductors!.find(
+                (row) => row.wire_edge_id === id,
+              )!;
+              const [from, to] = fitted.terminations!.map((term) => ({
+                ...term,
+                endpoint_id: endpoints.get(term.endpoint_id)!.binding.instance_id,
+              }));
+              return {
+                id,
+                leg: fitted.outgoing,
+                cable_id: leads.get(id)!.cable_id,
+                from: from!,
+                to: to!,
+              };
+            }),
+          };
+        }),
+      }
+    : undefined;
   return {
+    ...(topology
+      ? {
+          installed: {
+            topology,
+            rail: terminal.binding,
+            rail_component_id: terminal.record.id,
+            instances: addedInstances,
+            series_protection_floor_a,
+          },
+        }
+      : {}),
     distribution: { instance_id: hub, component_id: selected.record.id, port_id: selected.port.id },
     conductors: allocated.handoff.fitted_conductors!.map((run) => ({
       ...run,

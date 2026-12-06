@@ -3,6 +3,8 @@ import {
   batteryAssemblyBasis,
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
+import { directionalDcRating } from './directional-dc-conversion.js';
+import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
@@ -35,6 +37,7 @@ import {
 export const evaluateInstalledPowerTopology = (
   context: InstalledSystemContext,
   functional?: FunctionalEngineeringResult,
+  assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
 ) => {
   const {
     request,
@@ -342,27 +345,33 @@ export const evaluateInstalledPowerTopology = (
               component.conditional_engineering,
               factIds,
             );
+      const physicalAssembly =
+        context.topology.storage_assembly?.bank_binding_id === binding.id
+          ? context.decisions.find((d) => d.id === 'storage-layout:' + binding.id)
+          : undefined;
       if (
-        component.conditional_engineering?.kind === 'battery_bank'
-          ? condition?.kind !== 'battery_bank' ||
-            batteryAssemblyBasis(
-              condition,
-              component.id,
-              bank.instance_id,
-              bank.series_count,
-              bank.parallel_count,
-              request.assumptions.some(
-                (a) => a.id === bank.fitted_basis?.assumption_id && a.statement.trim(),
-              )
-                ? bank.fitted_basis
-                : undefined,
-            ) !== 'satisfied'
-          : !series ||
-            !parallel ||
-            bank.series_count < series.min ||
-            bank.series_count > series.max ||
-            bank.parallel_count < parallel.min ||
-            bank.parallel_count > parallel.max
+        physicalAssembly
+          ? physicalAssembly.status !== 'satisfied'
+          : component.conditional_engineering?.kind === 'battery_bank'
+            ? condition?.kind !== 'battery_bank' ||
+              batteryAssemblyBasis(
+                condition,
+                component.id,
+                bank.instance_id,
+                bank.series_count,
+                bank.parallel_count,
+                request.assumptions.some(
+                  (a) => a.id === bank.fitted_basis?.assumption_id && a.statement.trim(),
+                )
+                  ? bank.fitted_basis
+                  : undefined,
+              ) !== 'satisfied'
+            : !series ||
+              !parallel ||
+              bank.series_count < series.min ||
+              bank.series_count > series.max ||
+              bank.parallel_count < parallel.min ||
+              bank.parallel_count > parallel.max
       )
         portVoltage = undefined;
       else if (typeof portVoltage === 'number') {
@@ -616,7 +625,13 @@ export const evaluateInstalledPowerTopology = (
             component,
             edge.power_path_id,
           );
-          const mode = selectedUse.length === 1 ? selectedUse[0]!.mode : undefined;
+          const directional = context.conversionPoints.get(edge.id);
+          const observedDirection = directional && directionalDcRating(component, observed);
+          const mode = observedDirection
+            ? directional.mode
+            : selectedUse.length === 1
+              ? selectedUse[0]!.mode
+              : undefined;
           const match =
             mode === undefined
               ? undefined
@@ -781,7 +796,12 @@ export const evaluateInstalledPowerTopology = (
   const resolveExposures =
     context.topology.source_protection?.resolve_exposed_zones === 'exact_source_coverage';
   if (resolveExposures) {
-    const coverage = evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
+    const coverage = evaluateSourceProtectionCoverage(
+      context,
+      installedCircuits,
+      fittedRuns,
+      assembly,
+    );
     for (const [id, proof] of installedCircuits) {
       if (!proof.deferred_exposures) continue;
       const checks = proof.deferred_exposures.flatMap((wire) =>
@@ -995,17 +1015,100 @@ export const evaluateInstalledPowerTopology = (
         requiredPower = undefined;
         continue;
       }
+      const direction = context.conversionPoints.get(edge.id);
+      const exactPath = component.power_paths?.find(
+        (path) =>
+          path.id === edge.power_path_id &&
+          path.from_port === inputBinding.port_id &&
+          path.to_port === outputBinding.port_id,
+      );
+      const pathRating =
+        direction &&
+        directionalDcRating(component, exactPath) &&
+        consume(component, 'power_paths.' + edge.power_path_id, exactPath, factIds)?.dc_conversion;
+      const inputV = inputDomain.nominal_voltage_v,
+        outputV = outputDomain.nominal_voltage_v;
+      if (direction) {
+        const project = context.assumptions.get(direction.assumption_id);
+        const sourceDomain = direction.external_source_domain_id;
+        const alias = context.topology.source_protection?.external_source_bindings?.find(
+          (row) => row.domain_id === sourceDomain,
+        );
+        const sourceBinding = alias && context.bindings.get(alias.binding_id);
+        const sourceRecord = sourceBinding && componentFor(sourceBinding.instance_id);
+        const blocking =
+          sourceBinding &&
+          sourceRecord &&
+          consume(sourceRecord, 'ports.' + sourceBinding.port_id, getPort(sourceBinding), factIds)
+            ?.reverse_input_blocking;
+        const isolationKnown =
+          !sourceDomain ||
+          (sourceBinding?.domain_id === sourceDomain &&
+            blocking &&
+            sourceRecord?.source_refs?.some(
+              (source) =>
+                source.id === blocking.source_ref_id &&
+                typeof source.content_hash === 'string' &&
+                /^sha256:[a-f0-9]{64}$/.test(source.content_hash),
+            ));
+        const remoteV = direction.mode === 'supply' ? outputV : inputV;
+        const known =
+          pathRating &&
+          inputV !== undefined &&
+          outputV !== undefined &&
+          project?.origin === 'project' &&
+          project.statement.trim() &&
+          direction.source_separation === 'confirmed' &&
+          isolationKnown;
+        const actualW = pathRating ? requiredPower / pathRating.efficiency_fraction : undefined;
+        const state = !known
+          ? 'unresolved'
+          : pathRating.mode !== direction.mode ||
+              (sourceDomain !== undefined &&
+                (!blocking || remoteV! > blocking.maximum_voltage_v)) ||
+              (requiredPower > 0 && !direction.enabled) ||
+              inputV! < pathRating.input_voltage_v.min ||
+              inputV! > pathRating.input_voltage_v.max ||
+              outputV! < pathRating.output_voltage_v.min ||
+              outputV! > pathRating.output_voltage_v.max ||
+              actualW! > pathRating.maximum_input_w ||
+              actualW! / inputV! > pathRating.maximum_input_a ||
+              requiredPower > pathRating.maximum_output_w ||
+              requiredPower / outputV! > pathRating.maximum_output_a
+            ? 'blocked'
+            : 'satisfied';
+        states.push(
+          decide(
+            'directional-dc:' + supply.id + ':' + edge.id,
+            state,
+            'independent_directional_dc_conversion',
+            'The exact directed publication and selected operating mode independently govern both voltage and power domains.',
+            {
+              direction,
+              input_voltage_v: inputV ?? null,
+              output_voltage_v: outputV ?? null,
+              input_power_w: actualW ?? null,
+              output_power_w: requiredPower,
+              rating: pathRating ?? null,
+            },
+            factIds,
+            [direction.assumption_id],
+          ),
+        );
+      }
       const loadedEfficiency =
         explicitUse?.length === 1 ? explicitUse[0]!.efficiency_assumption : undefined;
-      const efficiency = loadedEfficiency?.rationale.trim()
-        ? loadedEfficiency.fraction
-        : consume(
-            component,
-            'efficiency_fraction',
-            component.efficiency_fraction,
-            factIds,
-            'fraction',
-          );
+      const efficiency = pathRating
+        ? pathRating.efficiency_fraction
+        : loadedEfficiency?.rationale.trim()
+          ? loadedEfficiency.fraction
+          : consume(
+              component,
+              'efficiency_fraction',
+              component.efficiency_fraction,
+              factIds,
+              'fraction',
+            );
       const activeUse = explicitUse?.length === 1 ? explicitUse[0] : undefined;
       const acCharging =
         request.requirements.operating_point &&
@@ -1041,6 +1144,7 @@ export const evaluateInstalledPowerTopology = (
               ))
           )) ||
         (component.power_paths?.length !== 1 &&
+          !pathRating &&
           !(request.requirements.operating_point && explicitUse?.length === 1)) ||
         efficiency === undefined ||
         inputDomain.nominal_voltage_v === undefined
@@ -1167,7 +1271,37 @@ export const evaluateInstalledPowerTopology = (
     // Isolation records are preserved in snapshots, but a complete installed
     // isolation assertion also requires separation across all parallel routes.
     // This nominal route proof deliberately leaves that assertion unresolved.
-    if (supply.requires_isolation === true) states.push('unresolved');
+    if (supply.requires_isolation === true) {
+      const paths = supply.edge_ids
+        .map((id) => edges.get(id))
+        .filter((edge) => edge?.kind === 'power_path');
+      const exact = paths.length === 1 ? paths[0] : undefined;
+      const point = exact && context.conversionPoints.get(exact.id);
+      if (exact?.kind === 'power_path' && point?.external_source_domain_id) {
+        const record = componentFor(exact.instance_id);
+        const path = record.power_paths?.find((row) => row.id === exact.power_path_id);
+        const isolated = consume(
+          record,
+          'power_paths.' + exact.power_path_id,
+          path,
+          factIds,
+        )?.isolated;
+        states.push(
+          decide(
+            'directional-isolation:' + supply.id,
+            isolated === undefined ? 'unresolved' : isolated ? 'satisfied' : 'blocked',
+            'bounded_directional_dc_isolation',
+            'The isolated exact directed converter is the only cross-domain path in this fitted route.',
+            {
+              path_id: exact.power_path_id,
+              instance_id: exact.instance_id,
+              isolated: isolated ?? null,
+            },
+            factIds,
+          ),
+        );
+      } else states.push('unresolved');
+    }
     decide(
       `supply:${supply.id}`,
       statusOf(states),
@@ -1329,10 +1463,20 @@ export const evaluateInstalledPowerTopology = (
         ) ?? [];
       const use = uses.length === 1 ? uses[0] : undefined;
       const voltage = use?.direction === 'reverse' ? use.input_voltage_v : use?.output_voltage_v;
-      const actual =
-        use?.current_a === undefined || voltage === undefined
-          ? undefined
-          : voltage * use.current_a * (use.direction === 'reverse' ? -1 : 1);
+      const physical = context.topology.storage_assembly;
+      const aggregate =
+        physical && context.bindings.get(physical.bank_binding_id)?.instance_id === bank.instance_id
+          ? physical.point
+          : undefined;
+      const dispatch = context.topology.dc_dispatch;
+      const bankVolts = endpointDomain(bank.domain_id).nominal_voltage_v;
+      const actual = aggregate
+        ? aggregate.current_a * aggregate.terminal_voltage_v
+        : dispatch && bankVolts !== undefined
+          ? dispatch.storage_current_a * bankVolts
+          : use?.current_a === undefined || voltage === undefined
+            ? undefined
+            : voltage * use.current_a * (use.direction === 'reverse' ? -1 : 1);
       const tolerance =
         required === undefined || actual === undefined
           ? undefined
@@ -1343,13 +1487,31 @@ export const evaluateInstalledPowerTopology = (
               Math.abs(actual),
               ...outgoing.filter((p): p is number => p !== undefined),
             );
+      const deficit = dispatch ? dispatch.requested_load_w - dispatch.delivered_load_w : 0;
+      const deliveryAssumption = dispatch
+        ? context.assumptions.get(dispatch.assumption_id)
+        : undefined;
+      const deliveryValid =
+        !dispatch ||
+        (deliveryAssumption?.origin === 'project' && deliveryAssumption.statement.trim());
+      const declaredLoads = complete
+        ? (outgoing as number[]).reduce((total, value) => total + value, 0)
+        : undefined;
+      const mismatchedDelivery =
+        !!dispatch &&
+        declaredLoads !== undefined &&
+        (Math.abs(declaredLoads - dispatch.requested_load_w) > (tolerance ?? 0) ||
+          (aggregate !== undefined && aggregate.current_a !== dispatch.storage_current_a) ||
+          (dispatch.discharge_enabled === false && dispatch.storage_current_a > 0));
       decide(
         'operating-bank-balance:' + bank.id,
-        required === undefined || actual === undefined
+        !deliveryValid || required === undefined || actual === undefined
           ? 'unresolved'
-          : Math.abs(required - actual) <= tolerance!
-            ? 'satisfied'
-            : 'blocked',
+          : mismatchedDelivery ||
+              deficit !== 0 ||
+              Math.abs(required - deficit - actual) > tolerance!
+            ? 'blocked'
+            : 'satisfied',
         'explicit_operating_bank_balance',
         'Net declared charging power and all coincident load/loss demands must match the explicitly declared battery direction/current/terminal voltage. This project-plan equation grants no BMS, source or autonomy authority.',
         {
@@ -1359,7 +1521,21 @@ export const evaluateInstalledPowerTopology = (
           outgoing_w: outgoing.map((p) => p ?? null),
           incoming_w: incoming.map((s) => s.required_power_w ?? null),
           rounding_unit_w: tolerance ?? null,
+          ...(dispatch
+            ? {
+                requested_load_w: dispatch.requested_load_w,
+                delivered_load_w: dispatch.delivered_load_w,
+                unserved_load_w: deficit,
+                balance_residual_w:
+                  required === undefined || actual === undefined
+                    ? null
+                    : required - deficit - actual,
+                discharge_enabled: dispatch.discharge_enabled ?? null,
+              }
+            : {}),
         },
+        [],
+        dispatch ? [dispatch.assumption_id] : [],
       );
     }
     for (const supply of request.requirements.supplies) {
@@ -1558,6 +1734,7 @@ export const evaluateInstalledPowerTopology = (
       }
     }
   }
-  if (!resolveExposures) evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns);
+  if (!resolveExposures)
+    evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns, assembly);
   return { bindingStates, routedSources };
 };

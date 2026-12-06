@@ -14,9 +14,10 @@ import {
   createInstalledSystemContext,
   statusOf,
   severityOf,
-  installedSystemRuleData as ruleData,
-  WHOLE_SYSTEM_EVALUATOR_REVISION,
+  installedProofRuleData,
+  installedProofRevision,
 } from './installed-system-context.js';
+import { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
@@ -68,6 +69,7 @@ export const evaluateInstalledSystem = (
     componentFor,
     endpointDomain,
   } = context;
+  const ruleData = installedProofRuleData(request);
   // Rule status is existing lifecycle metadata, not an execution/approval gate.
   // Keep it visible beside the scoped result; executing a draft never promotes it.
   if (ruleData.status !== 'approved')
@@ -205,7 +207,12 @@ export const evaluateInstalledSystem = (
         evaluationContext,
       )
     : undefined;
-  const { bindingStates, routedSources } = evaluateInstalledPowerTopology(context, functional);
+  const assembly = evaluateInstalledStorageAssembly(context);
+  const { bindingStates, routedSources } = evaluateInstalledPowerTopology(
+    context,
+    functional,
+    assembly,
+  );
   const instantaneous = !!request.requirements.operating_point;
   const energy: EngineeringPassport['result']['energy'] = instantaneous
     ? {
@@ -255,6 +262,50 @@ export const evaluateInstalledSystem = (
           u.battery_source_protection_binding_id !== undefined,
       );
       if (use) {
+        const installed = topology.storage_assembly;
+        const string = installed?.strings.find((row) =>
+          row.members.some((member) => member.instance_id === use.instance_id),
+        );
+        if (installed && string) {
+          if (
+            use.battery_source_protection_binding_id !== installed.bank_binding_id ||
+            !installed.point.active_string_ids.includes(string.id) ||
+            use.circuit_protection
+          )
+            throw TypeError('Battery operating use must match the exact active installed string.');
+          const member = decisions.find((row) => row.id === 'storage-member:' + use.instance_id);
+          const protection = decisions.find((row) => row.id === 'storage-string:' + string.id);
+          const enabled =
+            use.direction === 'reverse'
+              ? use.bms_state?.charge_enabled
+              : use.bms_state?.discharge_enabled;
+          const current = (member?.inputs as { current_a?: number | null } | undefined)?.current_a;
+          decide(
+            'functional:' + check.id,
+            statusOf([
+              member?.status ?? 'unresolved',
+              protection?.status ?? 'unresolved',
+              enabled === true ? 'satisfied' : enabled === false ? 'blocked' : 'unresolved',
+              typeof current === 'number' && use.current_a !== undefined
+                ? use.current_a >= current
+                  ? 'satisfied'
+                  : 'blocked'
+                : 'unresolved',
+              check.truth === 'NO' ? 'blocked' : 'satisfied',
+            ]),
+            'source_derived_storage_member_installation',
+            'The exact physical member uses its qualified string protection and applicable directional BMS state.',
+            {
+              member_id: use.instance_id,
+              string_id: string.id,
+              enabled: enabled ?? null,
+              protected_current_a: current ?? null,
+            },
+            [],
+            protection?.assumption_ids ?? [],
+          );
+          continue;
+        }
         const binding = context.bindings.get(use.battery_source_protection_binding_id!);
         if (
           !binding ||
@@ -423,7 +474,7 @@ export const evaluateInstalledSystem = (
   const body = {
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '2.0.0' as const,
-    evaluator_revision: WHOLE_SYSTEM_EVALUATOR_REVISION,
+    evaluator_revision: installedProofRevision(request),
     input: request,
     input_digest: passportDigest(request),
     component_bindings: componentBindings,

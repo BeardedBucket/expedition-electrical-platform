@@ -5,9 +5,18 @@ import {
   serializeDcDesign,
   type DcDesignInput,
 } from '../src/dc-system-design.js';
+import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import { proposeDcDispatch, type DcSourceEquipment } from '../src/dc-system-design-operating.js';
 import { planDcStorageAssembly, storageAssemblyDuty } from '../src/dc-system-design-storage.js';
-import { designBank, designRequirements } from './fixtures/dc-design-products.js';
+import {
+  designBank,
+  designBidirectionalConverter,
+  designExternalDcSource,
+  designHighDutyRequirements,
+  designRequirements,
+  designStorageRail,
+  designStringProtector,
+} from './fixtures/dc-design-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 
 function coordinatedRequirements(): DcDesignInput {
@@ -60,6 +69,526 @@ function coordinatedRequirements(): DcDesignInput {
 }
 
 describe('coordinated requirements-driven DC design', () => {
+  it('qualifies 70 A, 50 A and 20 A through a generated parallel bank and two installed sources', () => {
+    const result = designDcSystems(designHighDutyRequirements());
+    const system = result.candidates[0]!;
+    const steps = system.scenarios;
+    expect(steps, system.issue).toHaveLength(3);
+    expect(system.storage_assembly).toMatchObject({
+      series_count: 1,
+      parallel_count: 2,
+      nominal_energy_wh: 2400,
+    });
+    expect(steps?.map((scenario) => scenario.charging.source_output_a)).toEqual([70, 50, 20]);
+    expect(
+      steps?.map((scenario) =>
+        scenario.demand.source_dispatch?.map((row) => row.delivered_output_w),
+      ),
+    ).toEqual([
+      [960, 720],
+      [960, 240],
+      [480, 0],
+    ]);
+    expect(
+      steps?.map((scenario) => scenario.storage_member_duty?.maximum_member_current_a),
+    ).toEqual([26, 13, 13]);
+    expect(system.energy).toMatchObject({
+      complete: true,
+      ending_wh: 1128,
+      generation_bus_wh: 1260,
+      demand_bus_wh: 540,
+      delivered_wh: 540,
+      storage_loss_wh: 72,
+      unserved_wh: 0,
+    });
+    const sourceLossWh = steps!.reduce(
+      (total, scenario) =>
+        total +
+        scenario.demand.hours *
+          scenario.demand.source_dispatch!.reduce((loss, row) => loss + row.conversion_loss_w, 0),
+      0,
+    );
+    expect(sourceLossWh).toBeCloseTo(770 / 3, 10);
+    expect(parseDcDesign(JSON.stringify(result)).result_digest).toEqual(result.result_digest);
+    expect(new Set(steps?.map((scenario) => scenario.physical_configuration_digest)).size).toBe(1);
+    expect(
+      system.status,
+      JSON.stringify({
+        energy:
+          system.energy && 'curtailed_wh' in system.energy ? system.energy.curtailed_wh : null,
+        cases: steps?.map((scenario) => ({
+          physical: scenario.physical_status,
+          dispatch: scenario.dispatch_status,
+          short: scenario.shortfall,
+          charging: scenario.charging.checks.filter((check) => check.status !== 'satisfied'),
+          unknownWire: scenario.proposed
+            .filter((wire) => wire.adequate !== true)
+            .map((wire) => wire.wire.id),
+          attachment: scenario.attachment_decisions
+            .filter((row) => row.status !== 'satisfied')
+            .map((row) => row.binding_id),
+          held: scenario.recommendation.options[0]?.passport.decisions
+            .filter((row) => row.status !== 'satisfied' && row.code !== 'project_default_missing')
+            .map(({ id, status }) => ({ id, status })),
+        })),
+      }),
+    ).toBe('satisfied');
+  });
+
+  it('blocks a remaining member overload and a one-way breaker in a reversible storage string', () => {
+    const base = designHighDutyRequirements();
+    const wrong = base.catalog.find((row) => row.switching)!;
+    const { engineering_verification_history: _, ...rest } = wrong;
+    const spec = wrong.circuit_protection!;
+    if (spec.kind !== 'breaker') throw Error('Expected the selected fictional string breaker');
+    const oneWay = verifySyntheticRecord({
+      ...rest,
+      circuit_protection: {
+        ...spec,
+        applications: spec.applications.map((rating) => ({
+          ...rating,
+          breaker: { ...rating.breaker!, direction: 'line_to_load' as const },
+        })),
+      },
+    });
+    const { changes: _events, ...first } = base.operating_cases[0]!;
+    const candidate = designDcSystems({
+      ...base,
+      operating_cases: [
+        { ...first, hours: 0.125, unavailable_strings: [2], isolated_strings: [2] },
+      ],
+      catalog: base.catalog
+        .filter(
+          (row) =>
+            row.id !== wrong.id &&
+            !(
+              row.circuit_protection?.kind === 'breaker' &&
+              row.ports?.some((port) => port.voltage_v === 24)
+            ),
+        )
+        .concat(oneWay),
+    }).candidates[0]!;
+    const point = candidate.scenarios?.[0];
+    expect(point?.storage_member_duty).toMatchObject({ maximum_member_current_a: 40 });
+    expect(candidate.energy?.steps[0]).toMatchObject({ accessible_capacity_wh: 1200 });
+    const proof = point?.recommendation.options[0]?.passport;
+    expect(
+      proof?.decisions.find((d) => d.id === 'storage-member:storage.string-1.unit-1')?.status,
+    ).toBe('blocked');
+    expect(proof?.decisions.find((d) => d.id === 'storage-string:storage.string-1')).toMatchObject({
+      status: 'blocked',
+      inputs: { protection: 'blocked' },
+    });
+  });
+
+  it('retains actual delivered and unserved energy through design when the battery discharge branch is disabled', () => {
+    const base = coordinatedRequirements();
+    const result = designDcSystems({
+      ...base,
+      schema_version: 'dc-system-design.v3',
+      max_design_attempts: 1,
+      loads: [base.loads[0]!],
+      installation: { ...base.installation, converter_faults: [] },
+      storage: {
+        ...base.storage,
+        operation: { ...base.storage.operation!, discharge_enabled: false },
+      },
+      operating_cases: [
+        {
+          id: 'disabled',
+          hours: 1,
+          active_load_ids: ['ventilation'],
+          source_available_w: 30,
+          additional_source_available_w: { auxiliary: 0 },
+          requested_charge_a: 0,
+        },
+      ],
+    });
+    const system = result.candidates[0]!;
+    expect(system.energy).toMatchObject({
+      complete: true,
+      demand_bus_wh: 48,
+      delivered_wh: 24,
+      unserved_wh: 24,
+      initial_wh: 288,
+      ending_wh: 288,
+      storage_loss_wh: 0,
+    });
+    expect(system.energy?.steps[0]?.battery_delta_wh).toBe(0);
+    const scenario = system.scenarios?.[0];
+    expect(scenario?.demand.battery_current_a).toBe(0);
+    expect(scenario?.physical_status).toBe('blocked');
+    const balance = scenario?.recommendation.options[0]?.passport.decisions.find(
+      (row) => row.id === 'operating-bank-balance:storage',
+    );
+    expect(balance).toMatchObject({
+      status: 'blocked',
+      inputs: {
+        requested_load_w: 48,
+        delivered_load_w: 24,
+        unserved_load_w: 24,
+        declared_battery_w: 0,
+        balance_residual_w: 0,
+        discharge_enabled: false,
+      },
+    });
+    const reserve = designDcSystems({
+      ...result.input,
+      storage: {
+        ...result.input.storage,
+        initial_soc: result.input.storage.minimum_soc,
+        operation: { ...result.input.storage.operation!, discharge_enabled: true },
+      },
+    }).candidates[0]!;
+    expect(reserve.energy).toMatchObject({
+      complete: true,
+      first_reserve_h: 0,
+      delivered_wh: 24,
+      unserved_wh: 24,
+    });
+    expect(reserve.scenarios?.[0]?.demand.battery_current_a).toBe(0);
+
+    const satisfied = designDcSystems({
+      ...result.input,
+      storage: {
+        ...result.input.storage,
+        initial_soc: 0.75,
+        operation: { ...result.input.storage.operation!, discharge_enabled: true },
+      },
+      operating_cases: [
+        {
+          ...result.input.operating_cases[0]!,
+          source_available_w: 120,
+          requested_charge_a: 2,
+          changes: [
+            { offset_h: 0.25, charge_enabled: false },
+            { offset_h: 0.5, charge_enabled: true },
+          ],
+        },
+      ],
+    }).candidates[0]!;
+    expect(satisfied.energy).toMatchObject({
+      complete: true,
+      ending_wh: 384,
+      demand_bus_wh: 48,
+      unserved_wh: 0,
+    });
+    expect(satisfied.scenarios?.map((scenario) => scenario.charging.battery_charge_a)).toEqual([
+      2, 0, 2, 0,
+    ]);
+    expect(satisfied.status).toBe('satisfied');
+  });
+
+  it('fits, protects and operates a published series-parallel bank with one explicitly opened string', () => {
+    const base = coordinatedRequirements();
+    const { engineering_verification_history: _, ...record } = designBank(12);
+    const battery = verifySyntheticRecord({
+      ...record,
+      product_role: 'battery' as const,
+      conditional_engineering: {
+        kind: 'battery_bank' as const,
+        source_ref_id: 'fictional.specification',
+        model: record.model!,
+        locator: 'Fictional tested assembly chapter',
+        dc_class_v: 12,
+        continuous_discharge_a: 30,
+        peak_discharge_a: 60,
+        peak_duration_s: 5,
+        recommended_charge_a: 30,
+        max_series: 2,
+        max_parallel: 2,
+        combined_supported: true,
+        observations: ['Exact matching and separately protected strings.'],
+      },
+    });
+    const { changes: _changes, ...first } = base.operating_cases[0]!;
+    const storageFault = base.installation.storage_fault!;
+    const system = designDcSystems({
+      ...base,
+      schema_version: 'dc-system-design.v3',
+      max_design_attempts: 1,
+      operating_cases: [
+        { ...first, hours: 0.5 },
+        {
+          ...first,
+          id: 'isolated',
+          hours: 0.25,
+          requested_charge_a: 0,
+          active_load_ids: ['light'],
+          source_available_w: 0,
+          additional_source_available_w: { auxiliary: 0 },
+          unavailable_strings: [2],
+          isolated_strings: [2],
+        },
+      ],
+      storage: {
+        ...base.storage,
+        initial_soc: 0.75,
+        minimum_nominal_energy_wh: 700,
+        assembly: {
+          assumption_id: base.installation.assumption_id,
+          maximum_units: 4,
+          matching: 'required',
+          member_fault: { ...storageFault, working_voltage_v: { min: 12, max: 12 } },
+          string_fault: storageFault,
+          routing: {
+            end_lead_length_m: 0.25,
+            series_link_length_m: 0.15,
+            maximum_string_drop_v: 0.2,
+          },
+          sharing: [
+            {
+              available_strings: 2,
+              maximum_charge_fraction: 0.65,
+              maximum_discharge_fraction: 0.6,
+            },
+          ],
+        },
+      },
+      catalog: [
+        ...base.catalog.filter((row) => !row.battery),
+        battery,
+        designStorageRail(24, 60),
+        designStringProtector(24, 10),
+      ],
+    }).candidates[0]!;
+    expect(
+      system.storage_assembly,
+      JSON.stringify({
+        issue: system.issue,
+        energy: system.energy,
+        choices: system.selection?.roles
+          .find((row) => row.role.id === 'storage')
+          ?.candidates.filter((row) => row.component_id === battery.id)
+          .map(({ assembly, status, reasons, bindings }) => ({
+            assembly,
+            status,
+            reasons,
+            gates: bindings.map(({ gates, assembly_gates }) => ({
+              gates: gates.map(({ constraint, truth, reason }) => [constraint.kind, truth, reason]),
+              assembly_gates,
+            })),
+          })),
+      }),
+    ).toMatchObject({ series_count: 2, parallel_count: 2, nominal_energy_wh: 960 });
+    const parked = system.scenarios?.at(-1);
+    const decisions = parked?.recommendation.options[0]?.passport.decisions;
+    const details = JSON.stringify(
+      decisions
+        ?.filter((row) => row.status !== 'satisfied' && row.code !== 'project_default_missing')
+        .map(({ id, status }) => ({ id, status })),
+    );
+    expect(
+      decisions?.find((row) => row.id === 'storage-string:storage.string-2'),
+      details,
+    ).toMatchObject({
+      status: 'satisfied',
+      inputs: { active: false, open: true, isolation: 'satisfied' },
+    });
+    expect(parked?.storage_member_duty).toMatchObject({
+      maximum_member_current_a: 1.25,
+      status: 'satisfied',
+    });
+    expect(system.energy?.steps.at(-1)).toMatchObject({
+      accessible_capacity_wh: 480,
+      excluded_storage_wh: 480,
+    });
+    expect(system.status, details).toBe('satisfied');
+    const passport = parked!.recommendation.options[0]!.passport;
+    const records = passport.component_bindings.map((binding) => binding.record);
+    const topology = passport.input.architecture.power_topology;
+    const storage = topology.storage_assembly!;
+    const reprove = (storage_assembly: typeof storage) =>
+      evaluateInstalledSystem(
+        {
+          ...passport.input,
+          architecture: {
+            ...passport.input.architecture,
+            power_topology: { ...topology, storage_assembly },
+          },
+        },
+        records,
+      );
+    const unconfirmed = reprove({ ...storage, point: { ...storage.point, open_string_ids: [] } });
+    expect(
+      unconfirmed.decisions.find((row) => row.id === 'storage-string:storage.string-2')?.status,
+    ).toBe('unresolved');
+    const [string, ...peers] = storage.strings;
+    const [firstWire, ...wires] = string!.wires;
+    const wrongTerminal = reprove({
+      ...storage,
+      strings: [
+        {
+          ...string!,
+          wires: [
+            {
+              ...firstWire!,
+              from: {
+                ...firstWire!.from,
+                point_id: string!.wires[1]!.from.point_id!,
+              },
+            },
+            ...wires,
+          ],
+        },
+        ...peers,
+      ],
+    });
+    expect(
+      wrongTerminal.decisions.find((row) => row.id === 'storage-wire:' + firstWire!.id)?.status,
+    ).toBe('blocked');
+  });
+
+  it('fits and evaluates a physical series bank through the installed recommendation', () => {
+    const base = coordinatedRequirements();
+    const { engineering_verification_history: _, ...record } = designBank(12);
+    const battery = verifySyntheticRecord({
+      ...record,
+      battery: {
+        ...record.battery!,
+        allowed_series_count: { min: 1, max: 2 },
+        allowed_parallel_count: { min: 1, max: 1 },
+      },
+    });
+    const { changes: _events, ...first } = base.operating_cases[0]!;
+    const mainFault = base.installation.storage_fault!;
+    const result = designDcSystems({
+      ...base,
+      schema_version: 'dc-system-design.v3',
+      max_design_attempts: 1,
+      operating_cases: [first],
+      storage: {
+        ...base.storage,
+        assembly: {
+          assumption_id: base.installation.assumption_id,
+          maximum_units: 2,
+          matching: 'required',
+          member_fault: { ...mainFault, working_voltage_v: { min: 12, max: 12 } },
+          string_fault: mainFault,
+          routing: {
+            end_lead_length_m: 0.25,
+            series_link_length_m: 0.15,
+            maximum_string_drop_v: 0.1,
+          },
+        },
+      },
+      catalog: [
+        ...base.catalog.filter((row) => !row.battery),
+        battery,
+        designStorageRail(24, 60),
+        designStringProtector(24, 10),
+      ],
+    });
+    const candidate = result.candidates[0]!;
+    const passport = candidate.scenarios?.[0]?.recommendation.options[0]?.passport;
+    const proof = passport?.input.architecture.power_topology.storage_assembly;
+    expect(proof?.strings.map((row) => [row.members.length, row.wires.length])).toEqual([[2, 4]]);
+    expect(
+      passport?.decisions.find((row) => row.id === 'storage-string:storage.string-1')?.status,
+    ).toBe('satisfied');
+    expect(
+      candidate.status,
+      JSON.stringify(
+        passport?.decisions
+          .filter((row) => row.status !== 'satisfied' && row.code !== 'project_default_missing')
+          .map(({ id, status, inputs }) => ({ id, status, inputs })),
+      ),
+    ).toBe('satisfied');
+  });
+
+  it('selects one reversible converter and sizes its shared wires from separately rated paths', () => {
+    const base = coordinatedRequirements();
+    const bidirectional = designBidirectionalConverter();
+    const generator = designExternalDcSource(12, 20, 'reverse-test-source');
+    const { changes: _events, ...first } = base.operating_cases[0]!;
+    const result = designDcSystems({
+      ...base,
+      schema_version: 'dc-system-design.v3',
+      max_design_attempts: 1,
+      loads: [
+        ...base.loads,
+        {
+          id: 'remote-radio',
+          voltage_v: 12,
+          running_power_w: 24,
+          branch_length_m: 1,
+          requires_isolation: true,
+        },
+      ],
+      source: {
+        ...base.source,
+        component_id: generator.id,
+        requires_isolation: true,
+        reversible: {
+          load_id: 'remote-radio',
+          assumption_id: base.installation.assumption_id,
+          reverse_fault: base.source.input_fault!,
+          combined_fault: base.source.input_fault!,
+          source_separation: 'confirmed',
+        },
+      },
+      fixed_equipment: [
+        { role: 'charging', component_id: bidirectional.id },
+        {
+          role: 'charging',
+          source_id: 'auxiliary',
+          component_id: base.catalog.find((row) =>
+            row.engineering_profile?.functional_model?.functions.some(
+              (fn) => fn.kind === 'charge_controller',
+            ),
+          )!.id,
+        },
+      ],
+      catalog: [...base.catalog, bidirectional, generator],
+      operating_cases: [
+        first,
+        {
+          ...first,
+          id: 'reverse',
+          active_load_ids: ['remote-radio'],
+          source_available_w: 0,
+          additional_source_available_w: { auxiliary: 0 },
+          requested_charge_a: 0,
+        },
+      ],
+    });
+    const candidate = result.candidates[0]!;
+    const passports = candidate.scenarios?.map(
+      (point) => point.recommendation.options[0]!.passport,
+    );
+    expect(passports, candidate.issue).toHaveLength(2);
+    expect(
+      passports?.[1]?.calculations.find((row) =>
+        row.id.startsWith('conversion:supply.remote-radio:'),
+      )?.output,
+    ).toMatchObject({ inputPowerW: 32, currentA: 32 / 24 });
+    expect(candidate.physical_circuits?.filter((row) => row.directions.length === 2)).toHaveLength(
+      3,
+    );
+    expect(new Set(candidate.scenarios?.map((row) => row.physical_configuration_digest)).size).toBe(
+      1,
+    );
+    expect(
+      candidate.status,
+      JSON.stringify(
+        passports?.map((passport) =>
+          passport.decisions
+            .filter((row) => row.status !== 'satisfied' && row.code !== 'project_default_missing')
+            .map(({ id, status, inputs }) => ({
+              id,
+              status,
+              inputs:
+                id === 'inherited:architecture' ||
+                id.startsWith('installed-zone:') ||
+                id.startsWith('source-protection:')
+                  ? inputs
+                  : null,
+            })),
+        ),
+      ),
+    ).toBe('satisfied');
+  });
+
   it('proposes distinct source interfaces and redispatches real load and source changes on one fit', () => {
     const result = designDcSystems(coordinatedRequirements());
     const candidate = result.candidates[0]!;

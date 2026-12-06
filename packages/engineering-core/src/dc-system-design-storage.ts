@@ -187,6 +187,7 @@ export function storageAssemblyDuty(
   input: DcDesignInput,
   currentA: number,
   unavailable: readonly number[],
+  isolated: readonly number[] = [],
 ) {
   const active = proposal.strings.filter((string) => !unavailable.includes(string.ordinal));
   const count = active.length;
@@ -204,7 +205,8 @@ export function storageAssemblyDuty(
     (count === 0 && currentA !== 0) ||
     (fraction !== undefined && fraction * count < 1)
       ? ('blocked' as const)
-      : unavailable.length > 0 || (fraction === undefined && currentA !== 0)
+      : unavailable.some((ordinal) => !isolated.includes(ordinal)) ||
+          (fraction === undefined && currentA !== 0)
         ? ('unresolved' as const)
         : ('satisfied' as const);
   return {

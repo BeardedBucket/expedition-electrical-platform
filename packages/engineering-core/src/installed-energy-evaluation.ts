@@ -351,15 +351,24 @@ export const evaluateInstalledBatteryBanks = (
     )
       ? bank.fitted_basis
       : undefined;
+    const physicalAssembly =
+      context.topology.storage_assembly?.bank_binding_id &&
+      context.bindings.get(context.topology.storage_assembly.bank_binding_id)?.instance_id ===
+        bank.instance_id
+        ? context.decisions.find(
+            (d) => d.id === 'storage-layout:' + context.topology.storage_assembly!.bank_binding_id,
+          )
+        : undefined;
     const assembly = governed
-      ? batteryAssemblyBasis(
+      ? (physicalAssembly?.status ??
+        batteryAssemblyBasis(
           governed,
           component.id,
           bank.instance_id,
           bank.series_count,
           bank.parallel_count,
           fittedBasis,
-        )
+        ))
       : component.conditional_engineering?.kind === 'battery_bank'
         ? 'unresolved'
         : undefined;
@@ -372,7 +381,7 @@ export const evaluateInstalledBatteryBanks = (
         bank,
         factIds,
       );
-      if (bank.fitted_basis?.duty || governed) {
+      if (!physicalAssembly && (bank.fitted_basis?.duty || governed)) {
         const duty = fittedBasis?.duty;
         const routed = batteryRouteCurrent(context, bank, routedSources);
         const lower = routed.amps ?? routed.known_individual_max_a;

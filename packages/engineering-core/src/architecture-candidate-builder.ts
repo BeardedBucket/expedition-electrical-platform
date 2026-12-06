@@ -7,6 +7,7 @@ import type {
   ArchitectureGenerationInput,
   ArchitectureGenerationPolicy,
   ArchitectureProvenance,
+  ArchitectureRequirements,
   ArchitectureStructuralStatus,
   RequiredProductRole,
   RequiredRoleConstraint,
@@ -20,6 +21,12 @@ import { passportDigest } from './portable-json.js';
 
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
+export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
+  requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
+    ? 'architecture-generation/2.2.0'
+    : requirements.central_dc_feeder
+      ? DC_FEEDER_GENERATOR_REVISION
+      : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -228,13 +235,18 @@ export const buildArchitectureCandidate = (
         { kind: 'isolation', path_id: path, required: true },
         provenance(pointer, decision),
       );
+      const reversible = req.charging_sources.some(
+        (source) => source.reverse_load_id && role.id === 'charging.' + source.id,
+      );
       decide(
-        `isolation.${role.id}`,
-        'isolation_architecture_unmodeled',
-        'unresolved',
+        reversible ? `isolation.${role.id}.${path}` : `isolation.${role.id}`,
+        reversible ? 'reversible_isolation_boundary_required' : 'isolation_architecture_unmodeled',
+        reversible ? 'structurally_viable' : 'unresolved',
         [pointer],
         [role.id],
-        'The product gate is retained; complete installed isolation across parallel paths requires later engineering interpretation.',
+        reversible
+          ? 'The bounded topology owns a single conversion boundary. Exact selected and fitted paths still have to establish isolation.'
+          : 'The product gate is retained; complete installed isolation across parallel paths requires later engineering interpretation.',
       );
     }
   };
@@ -422,7 +434,17 @@ export const buildArchitectureCandidate = (
   // the same supply edges; load endpoints retain their own exact requirements.
   // Neither endpoint count nor an unasserted schedule creates product capacity.
   let combinedRole: Role | undefined;
-  for (const group of groupArchitectureDemands(req.loads)) {
+  const reverseLoads = new Set(
+    req.charging_sources.flatMap((source) =>
+      source.reverse_load_id ? [source.reverse_load_id] : [],
+    ),
+  );
+  for (const demandGroup of groupArchitectureDemands(req.loads)) {
+    const group = {
+      ...demandGroup,
+      members: demandGroup.members.filter(({ load }) => !reverseLoads.has(load.id)),
+    };
+    if (!group.members.length) continue;
     const domain: InstalledElectricalDomain = {
       id: `domain.load-group.${group.id}`,
       ...group.domain,
@@ -764,9 +786,9 @@ export const buildArchitectureCandidate = (
           );
     const combined = role === combinedRole;
     if (!bindings.some((b) => b.role_id === role.id && b.interface_id === 'input'))
-      addInterface(role, 'input', domain, 'input', refs);
+      addInterface(role, 'input', domain, source.reverse_load_id ? 'bidirectional' : 'input', refs);
     if (!combined)
-      addInterface(role, 'dc', house, 'output', [
+      addInterface(role, 'dc', house, source.reverse_load_id ? 'bidirectional' : 'output', [
         ...refs,
         { kind: 'generation_decision', decision_id: 'house-voltage' },
       ]);
@@ -816,6 +838,61 @@ export const buildArchitectureCandidate = (
       edge_ids: [wire(domain.id, `${role.id}.input`), edge, wire(`${role.id}.dc`, house.id)],
       provenance: refs,
     });
+    if (source.reverse_load_id) {
+      const index = req.loads.findIndex((load) => load.id === source.reverse_load_id);
+      const load = req.loads[index]!;
+      const loadPointer = '/requirements/loads/' + index;
+      const loadDecision = 'load.' + load.id;
+      const loadRefs = provenance(loadPointer, loadDecision);
+      const endpoint = 'demand.' + load.id;
+      decide(
+        loadDecision,
+        'reverse_dc_conversion_required',
+        'structurally_viable',
+        [loadPointer, pointer],
+        [domain.id, endpoint],
+        'One exact reversible converter is required, with the separate opposite directed path and physical interface ownership.',
+      );
+      demandEndpoints.push({
+        id: endpoint,
+        kind: 'end_use_demand',
+        product_binding: 'not_required',
+        source_requirement_id: load.id,
+        domain_id: domain.id,
+        ...(load.required_power_w === undefined ? {} : { required_power_w: load.required_power_w }),
+        ...(load.requires_isolation === undefined
+          ? {}
+          : { requires_isolation: load.requires_isolation }),
+        provenance: loadRefs,
+      });
+      const reverse = internalPath(role, 'reverse', 'dc', 'input', 'dc_to_dc_conversion', loadRefs);
+      isolation(
+        role,
+        'reverse',
+        load.requires_isolation,
+        loadPointer + '/requires_isolation',
+        loadDecision,
+      );
+      outputDemand(
+        role,
+        'input',
+        load.required_power_w,
+        loadPointer + '/required_power_w',
+        loadDecision,
+      );
+      routes.push({
+        id: 'supply.' + load.id,
+        from: house.id,
+        to: endpoint,
+        edge_ids: [
+          wire(house.id, role.id + '.dc'),
+          reverse,
+          wire(role.id + '.input', domain.id),
+          wire(domain.id, endpoint),
+        ],
+        provenance: loadRefs,
+      });
+    }
   }
   for (const [index, item] of (req.functional_requirements?.roles ?? []).entries()) {
     const pointer = `/requirements/functional_requirements/roles/${index}`;
@@ -905,9 +982,7 @@ export const buildArchitectureCandidate = (
   const body = {
     input_digest: inputDigest,
     policy_digest: policyDigest,
-    generator_revision: req.central_dc_feeder
-      ? DC_FEEDER_GENERATOR_REVISION
-      : ARCHITECTURE_GENERATOR_REVISION,
+    generator_revision: architectureGeneratorRevision(req),
     choices,
     required_roles: roles,
     demand_endpoints: demandEndpoints,

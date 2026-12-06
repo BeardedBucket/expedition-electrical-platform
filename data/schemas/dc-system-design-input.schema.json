@@ -21,7 +21,7 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["dc-system-design.v1", "dc-system-design.v2"]
+      "enum": ["dc-system-design.v1", "dc-system-design.v2", "dc-system-design.v3"]
     },
     "id": {
       "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
@@ -161,11 +161,31 @@
                     "minimum": 1,
                     "maximum": 16
                   }
+                },
+                "isolated_strings": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  }
                 }
               }
             }
           },
           "unavailable_strings": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          },
+          "isolated_strings": {
             "type": "array",
             "maxItems": 16,
             "uniqueItems": true,
@@ -331,6 +351,12 @@
                   "exclusiveMinimum": 0
                 }
               }
+            },
+            "member_fault": {
+              "$ref": "#/$defs/sourceFault"
+            },
+            "string_fault": {
+              "$ref": "#/$defs/sourceFault"
             }
           }
         }
@@ -677,7 +703,7 @@
       "if": {
         "properties": {
           "schema_version": {
-            "const": "dc-system-design.v2"
+            "enum": ["dc-system-design.v2", "dc-system-design.v3"]
           }
         }
       },
@@ -733,6 +759,9 @@
                     },
                     {
                       "required": ["requires_isolation"]
+                    },
+                    {
+                      "required": ["reversible"]
                     }
                   ]
                 }
@@ -749,6 +778,9 @@
                       },
                       {
                         "required": ["unavailable_strings"]
+                      },
+                      {
+                        "required": ["isolated_strings"]
                       }
                     ]
                   }
@@ -791,6 +823,63 @@
             }
           }
         ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "dc-system-design.v2"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "assembly": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": ["member_fault"]
+                    },
+                    {
+                      "required": ["string_fault"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "operating_cases": {
+            "items": {
+              "not": {
+                "required": ["isolated_strings"]
+              },
+              "properties": {
+                "changes": {
+                  "items": {
+                    "not": {
+                      "required": ["isolated_strings"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "source": {
+            "not": {
+              "required": ["reversible"]
+            }
+          },
+          "additional_sources": {
+            "items": {
+              "not": {
+                "required": ["reversible"]
+              }
+            }
+          }
+        }
       }
     }
   ],
@@ -842,6 +931,34 @@
         },
         "requires_isolation": {
           "type": "boolean"
+        },
+        "reversible": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "load_id",
+            "assumption_id",
+            "reverse_fault",
+            "combined_fault",
+            "source_separation"
+          ],
+          "properties": {
+            "load_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            },
+            "reverse_fault": {
+              "$ref": "#/$defs/sourceFault"
+            },
+            "combined_fault": {
+              "$ref": "#/$defs/sourceFault"
+            },
+            "source_separation": {
+              "enum": ["confirmed", "unresolved"]
+            }
+          }
         }
       }
     },

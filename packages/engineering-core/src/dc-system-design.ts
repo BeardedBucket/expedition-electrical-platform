@@ -6,6 +6,10 @@ import {
 } from './architecture-generation.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { conversionPowerToCurrent } from './calculations.js';
+import {
+  directionalDcRating,
+  type InstalledDcConversionPoint,
+} from './directional-dc-conversion.js';
 import { evaluateChargingBus } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { DcDesignInput, DcDemandCase } from './dc-system-design-contracts.js';
@@ -29,6 +33,7 @@ import {
   type EnergyStore,
   type OperationalSlice,
 } from './operational-plan.js';
+import { statusOf } from './nominal-domain-semantics.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   bindProductSelection,
@@ -59,7 +64,7 @@ function validate(input: DcDesignInput) {
   const basis = input.installation;
   const sources = designSources(input);
   const additional = sources.slice(1).map(({ id }) => id);
-  const version2 = input.schema_version === 'dc-system-design.v2';
+  const version2 = input.schema_version !== 'dc-system-design.v1';
   const validAvailability = (values: Readonly<Record<string, number>> | undefined) =>
     values !== undefined &&
     Object.keys(values).length === additional.length &&
@@ -233,6 +238,7 @@ function generate(
           ...(source.requires_isolation === undefined
             ? {}
             : { requires_isolation: source.requires_isolation }),
+          ...(source.reversible ? { reverse_load_id: source.reversible.load_id } : {}),
         })),
         operating_point: {
           version: 'engineering-operating-point.v1',
@@ -308,7 +314,7 @@ function select(input: DcDesignInput, generation: ArchitectureGenerationResult, 
     corpus: input.catalog,
     fixed_existing: fixed,
     assemblies:
-      input.schema_version === 'dc-system-design.v2'
+      input.schema_version !== 'dc-system-design.v1'
         ? storageAlternatives(
             input,
             candidate.topology.domains.find((domain) => domain.id === 'house')!.nominal_voltage_v!,
@@ -322,6 +328,7 @@ function exactChoices(
   peers: readonly ProductSelectionResult[] = [],
   preferred?: { selection: ProductSelectionResult; choices: readonly SelectedRoleBinding[] },
   choose?: ChooseDesignOption,
+  installedStorage = false,
 ) {
   const choices: SelectedRoleBinding[] = [];
   for (const { role, candidates } of selection.roles) {
@@ -373,6 +380,10 @@ function exactChoices(
     exact.sort(
       (a, b) =>
         worst(a) - worst(b) ||
+        (installedStorage && role.function === 'storage'
+          ? b.binding.gates.filter((gate) => gate.truth === 'YES').length -
+            a.binding.gates.filter((gate) => gate.truth === 'YES').length
+          : 0) ||
         order(a.item.component_id!, b.item.component_id!) ||
         order(a.binding.id, b.binding.id),
     );
@@ -419,6 +430,22 @@ function record(input: DcDesignInput, choices: readonly SelectedRoleBinding[], r
   );
 }
 
+function selectedPathId(
+  selection: ProductSelectionResult,
+  choices: readonly SelectedRoleBinding[],
+  role: string,
+  path: string,
+) {
+  const selected = choices.find((choice) => choice.role_id === role);
+  return (
+    selection.roles
+      .find((entry) => entry.role.id === role)
+      ?.candidates.filter((entry) => entry.component_id === selected?.component_id)
+      .flatMap((entry) => entry.bindings)
+      .find((row) => row.id === selected?.binding_id)?.witness.paths[path] ?? undefined
+  );
+}
+
 function efficiency(record: ComponentLibraryRecord | undefined) {
   return record &&
     hasCurrentCanonicalVerification(record) &&
@@ -445,7 +472,15 @@ function loadBusPower(
     for (const edgeId of [...route.edge_ids].reverse()) {
       const edge = topology.edges.find((row) => row.id === edgeId)!;
       if (edge.kind !== 'required_power_path') continue;
-      const eff = efficiency(record(input, choices, edge.role_id));
+      const selected = record(input, choices, edge.role_id);
+      const path = selectedPathId(selection, choices, edge.role_id, edge.path_id);
+      const eff =
+        (selected && hasCurrentCanonicalVerification(selected)
+          ? directionalDcRating(
+              selected,
+              selected?.power_paths?.find((row) => row.id === path),
+            )?.efficiency_fraction
+          : undefined) ?? efficiency(selected);
       if (eff === undefined) return;
       const upstream = topology.bindings.find((binding) => binding.id === edge.from);
       const voltageV = topology.domains.find(
@@ -508,7 +543,13 @@ function evaluateCombination(
   otherCases: readonly ProductSelectionResult[],
   choose: ChooseDesignOption,
 ) {
-  const choices = exactChoices(seedSelection, otherCases, undefined, choose);
+  const choices = exactChoices(
+    seedSelection,
+    otherCases,
+    undefined,
+    choose,
+    input.schema_version === 'dc-system-design.v3',
+  );
   if (!choices)
     return {
       house_voltage_v: volts,
@@ -519,7 +560,7 @@ function evaluateCombination(
   const bank = record(input, choices, 'storage');
   const charger = record(input, choices, 'charging.' + input.source.id);
   const chargerEfficiency = efficiency(charger);
-  if (!bank || chargerEfficiency === undefined)
+  if (!bank || (input.schema_version === 'dc-system-design.v1' && chargerEfficiency === undefined))
     return {
       house_voltage_v: volts,
       status: 'unresolved' as const,
@@ -546,7 +587,8 @@ function evaluateCombination(
   };
 
   const assembly = choices.find((choice) => choice.role_id === 'storage')?.assembly;
-  const coordinated = input.schema_version === 'dc-system-design.v2';
+  const coordinated = input.schema_version !== 'dc-system-design.v1';
+  const installedDispatch = input.schema_version === 'dc-system-design.v3';
   const unit = coordinated ? storageUnit(bank) : undefined;
   const storageProof = seedSelection.roles
     .find(({ role }) => role.id === 'storage')
@@ -583,7 +625,14 @@ function evaluateCombination(
   };
   const equipment = coordinated
     ? designSources(input).map((source) =>
-        qualifyDcSource(source, record(input, choices, 'charging.' + source.id), volts),
+        qualifyDcSource(
+          source,
+          record(input, choices, 'charging.' + source.id),
+          volts,
+          source.reversible
+            ? selectedPathId(seedSelection, choices, 'charging.' + source.id, 'charge')
+            : undefined,
+        ),
       )
     : [];
   if (equipment.some((source) => source === undefined))
@@ -600,6 +649,7 @@ function evaluateCombination(
         store,
         equipment.filter((source) => source !== undefined),
         (point) => loadBusPower(input, seedSelection, choices, point),
+        installedDispatch ? (storageProposal?.parallel_count ?? 1) : undefined,
       )
     : undefined;
   if (operating && (!operating.trajectory.complete || !operating.windows.length))
@@ -687,10 +737,10 @@ function evaluateCombination(
       maximum(chargePort?.power_w) ?? Infinity,
       outputA === undefined ? Infinity : outputA * volts,
     );
-    const chargeOutput = Math.min(desired, sourceAvailable * chargerEfficiency, capacityW);
+    const chargeOutput = Math.min(desired, sourceAvailable * chargerEfficiency!, capacityW);
     const charge = evaluateChargingBus({
       bus_voltage_v: volts,
-      source_available_w: sourceAvailable * chargerEfficiency,
+      source_available_w: sourceAvailable * chargerEfficiency!,
       source_dispatched_w: chargeOutput,
       load_bus_w: watts,
       battery_current_limit_a: point.requested_charge_a,
@@ -708,7 +758,7 @@ function evaluateCombination(
       source_available_w: sourceAvailable,
       requested_charge_a: point.requested_charge_a,
       charge_output_w: chargeOutput,
-      charger_input_w: chargeOutput / chargerEfficiency,
+      charger_input_w: chargeOutput / chargerEfficiency!,
       battery_current_a: (watts - chargeOutput) / volts,
     };
     const generation = generate(input, volts, point, chargeOutput);
@@ -731,12 +781,21 @@ function evaluateCombination(
   }
 
   const template = demand[0]!;
+  const storageCases = demand.map((item) => ({
+    current_a: item.row.battery_current_a,
+    unavailable_strings: item.point?.unavailable_strings ?? [],
+  }));
+  const realizedStorage =
+    installedDispatch && storageProposal
+      ? fitDcStorageInterconnections(input, bank, storageProposal, storageCases, choose)
+      : undefined;
   const fitting = fitDcDesign(
     input,
     template.selection,
     bindProductSelection(template.selection, template.choices),
     demand.map(({ row }) => row),
     choose,
+    realizedStorage?.installed,
   );
   if (!('handoff' in fitting))
     return {
@@ -745,18 +804,10 @@ function evaluateCombination(
       issue: fitting.issue,
       selection: template.selection,
     };
-  const intermediateStorage =
-    storageProposal &&
-    fitDcStorageInterconnections(
-      input,
-      bank,
-      storageProposal,
-      demand.map((item) => ({
-        current_a: item.row.battery_current_a,
-        unavailable_strings: item.point?.unavailable_strings ?? [],
-      })),
-      choose,
-    );
+  const intermediateStorage = installedDispatch
+    ? realizedStorage
+    : storageProposal &&
+      fitDcStorageInterconnections(input, bank, storageProposal, storageCases, choose);
   const { route_refinement, ...physicalHandoff } = fitting.handoff;
   const physical_configuration_digest = passportDigest({
     ...physicalHandoff,
@@ -852,6 +903,34 @@ function evaluateCombination(
           : [];
       },
     );
+    const directionalPoints: InstalledDcConversionPoint[] = designSources(input).flatMap(
+      (source) => {
+        const plan = source.reversible;
+        const selected = record(input, choices, 'charging.' + source.id);
+        const assumption = plan?.assumption_id ?? input.charging_control?.assumption_id;
+        if (!assumption || !installedDispatch) return [];
+        const reverse = !!plan && item.row.active_load_ids.includes(plan.load_id);
+        return bound.input.architecture.power_topology.edges.flatMap((edge) => {
+          if (edge.kind !== 'power_path' || edge.instance_id !== 'charging.' + source.id) return [];
+          const path = selected?.power_paths?.find((row) => row.id === edge.power_path_id);
+          if (!plan && !path?.dc_conversion) return [];
+          const charging = edge.from === 'charging.' + source.id + '.input';
+          return [
+            {
+              edge_id: edge.id,
+              mode: charging ? ('charge' as const) : ('supply' as const),
+              enabled: charging ? !reverse : reverse,
+              assumption_id: assumption,
+              source_separation:
+                plan?.source_separation ??
+                source.regulation?.reverse_current_blocking ??
+                'unresolved',
+              ...(plan ? { external_source_domain_id: 'domain.source.' + source.id } : {}),
+            },
+          ];
+        });
+      },
+    );
     const discharge = item.row.battery_current_a >= 0;
     const memberDuty = storageProposal
       ? storageAssemblyDuty(
@@ -859,12 +938,33 @@ function evaluateCombination(
           input,
           item.row.battery_current_a,
           item.point?.unavailable_strings ?? [],
+          installedDispatch ? (item.point?.isolated_strings ?? []) : [],
         )
       : undefined;
     const operativeCurrent = memberDuty
       ? memberDuty.maximum_member_current_a
       : Math.abs(item.row.battery_current_a);
     const operativeVoltage = storageProposal && unit ? unit.nominalVoltageV : volts;
+    const installedAssembly = realizedStorage?.installed?.topology;
+    const fittedAssembly = installedAssembly && {
+      ...installedAssembly,
+      point: {
+        current_a: item.row.battery_current_a,
+        terminal_voltage_v: volts,
+        active_string_ids: memberDuty?.available_string_ids ?? [],
+        open_string_ids: storageProposal!.strings
+          .filter((string) => item.point?.isolated_strings?.includes(string.ordinal))
+          .map((string) => string.id),
+        ...(memberDuty?.maximum_branch_fraction == null
+          ? {}
+          : { maximum_string_fraction: memberDuty.maximum_branch_fraction }),
+      },
+    };
+    const memberInstances = fittedAssembly
+      ? fittedAssembly.strings
+          .filter((string) => fittedAssembly.point.active_string_ids.includes(string.id))
+          .flatMap((string) => string.members.map((member) => member.instance_id))
+      : ['storage'];
     const functional: FunctionalEngineeringContext | undefined =
       batteryFn || chargerUses.length > 0
         ? {
@@ -872,36 +972,35 @@ function evaluateCombination(
             operating_point: 'electrical-operating-point.v1',
             uses: [
               ...(batteryFn && (!coordinated || operativeCurrent !== 0)
-                ? [
-                    {
-                      id: 'designed-storage-duty',
-                      instance_id: 'storage',
-                      function_id: batteryFn.id,
-                      mode: discharge ? 'discharge' : 'charge',
-                      direction: discharge ? ('forward' as const) : ('reverse' as const),
-                      input_voltage_v: operativeVoltage,
-                      output_voltage_v: operativeVoltage,
-                      ...(operativeCurrent === null ? {} : { current_a: operativeCurrent }),
-                      series_count: 1,
-                      parallel_count: 1,
-                      battery_source_protection_binding_id: 'storage.dc',
-                      ...(input.storage.operation
-                        ? {
-                            temperature_c: input.storage.operation.cell_temperature_c,
-                            temperature_point: 'battery_cell' as const,
-                            bms_state: {
-                              charge_enabled:
-                                item.point?.charge_enabled ??
-                                input.storage.operation.charge_enabled,
-                              discharge_enabled:
-                                item.point?.discharge_enabled ??
-                                input.storage.operation.discharge_enabled,
-                            },
-                          }
-                        : {}),
-                      conditions: [],
-                    },
-                  ]
+                ? memberInstances.map((instance_id) => ({
+                    id: installedAssembly
+                      ? 'designed-storage-duty.' + instance_id
+                      : 'designed-storage-duty',
+                    instance_id,
+                    function_id: batteryFn.id,
+                    mode: discharge ? 'discharge' : 'charge',
+                    direction: discharge ? ('forward' as const) : ('reverse' as const),
+                    input_voltage_v: operativeVoltage,
+                    output_voltage_v: operativeVoltage,
+                    ...(operativeCurrent === null ? {} : { current_a: operativeCurrent }),
+                    series_count: 1,
+                    parallel_count: 1,
+                    battery_source_protection_binding_id: 'storage.dc',
+                    ...(input.storage.operation
+                      ? {
+                          temperature_c: input.storage.operation.cell_temperature_c,
+                          temperature_point: 'battery_cell' as const,
+                          bms_state: {
+                            charge_enabled:
+                              item.point?.charge_enabled ?? input.storage.operation.charge_enabled,
+                            discharge_enabled:
+                              item.point?.discharge_enabled ??
+                              input.storage.operation.discharge_enabled,
+                          },
+                        }
+                      : {}),
+                    conditions: [],
+                  }))
                 : []),
               ...chargerUses,
             ],
@@ -913,19 +1012,34 @@ function evaluateCombination(
         {
           selection: item.selection,
           handoff: {
-            fitted_wiring:
-              storageProposal &&
+            fitted_wiring: {
+              ...wiring,
+              ...(storageProposal &&
               input.assumptions.some(
                 (a) =>
                   a.id === storageProposal.basis.assumption_id &&
                   a.origin === 'project' &&
                   a.statement.trim(),
               )
+                ? { battery_bases: [{ bank_id: 'storage', basis: storageProposal.basis }] }
+                : {}),
+              ...(fittedAssembly ? { storage_assembly: fittedAssembly } : {}),
+              ...(directionalPoints.length ? { directional_dc_conversion: directionalPoints } : {}),
+              ...(installedDispatch
                 ? {
-                    ...wiring,
-                    battery_bases: [{ bank_id: 'storage', basis: storageProposal.basis }],
+                    dc_dispatch: {
+                      version: 'installed-dc-dispatch.v1' as const,
+                      assumption_id: input.installation.assumption_id,
+                      requested_load_w: item.row.load_bus_w,
+                      delivered_load_w: item.row.served_load_bus_w!,
+                      storage_current_a: item.row.battery_current_a,
+                      ...(item.point?.discharge_enabled === undefined
+                        ? {}
+                        : { discharge_enabled: item.point.discharge_enabled }),
+                    },
                   }
-                : wiring,
+                : {}),
+            },
             ...(functional ? { functional_engineering: functional } : {}),
           },
         },
@@ -965,7 +1079,11 @@ function evaluateCombination(
       physical.some((d) => d.status === 'blocked')
         ? ('blocked' as const)
         : !fitting.envelope_declared ||
-            storageProposal?.internal_fit_status === 'unresolved' ||
+            (storageProposal?.internal_fit_status === 'unresolved' && !fittedAssembly) ||
+            (installedDispatch &&
+              (memberDuty?.status === 'unresolved' ||
+                storageProposal?.quantity_status === 'unresolved' ||
+                (storageProposal && (!batteryFn || storageProposal.matching !== 'required')))) ||
             (fitting.fault_findings?.some((finding) => finding.status === 'unresolved') ?? false) ||
             timedEnvelope === 'unresolved' ||
             unknownWire ||
@@ -1021,7 +1139,24 @@ function evaluateCombination(
       trace: scenario.demand.id,
     };
   });
-  const energy = simulateEnergyTrajectory(slices, store);
+  // Qualification identifies whether the design meets its objectives. Its
+  // blocked status does not turn power already delivered by a source into
+  // curtailed generation. Replay the actual dispatch independently in v4.
+  const energy = installedDispatch
+    ? simulateEnergyTrajectory(
+        slices.map((slice, i) => ({
+          ...slice,
+          mandatory: 'satisfied',
+          ...(operating?.windows[i]?.discharge_enabled === false
+            ? { discharge_enabled: false }
+            : {}),
+          ...(operating?.windows[i]?.available_storage_fraction === undefined
+            ? {}
+            : { available_storage_fraction: operating.windows[i]!.available_storage_fraction }),
+        })),
+        store,
+      )
+    : simulateEnergyTrajectory(slices, store);
   const status: 'blocked' | 'unresolved' | 'satisfied' =
     slices.some((s) => s.mandatory === 'blocked') || energy?.steps.some((s) => s.unserved_wh > 0)
       ? 'blocked'
@@ -1030,6 +1165,17 @@ function evaluateCombination(
           slices.some((s) => s.mandatory !== 'satisfied')
         ? 'unresolved'
         : 'satisfied';
+  const physicalStorage =
+    realizedStorage?.installed &&
+    statusOf(
+      scenarios.flatMap((scenario) =>
+        scenario.recommendation.options[0]!.passport.decisions.filter(
+          (decision) =>
+            decision.code.startsWith('installed_storage_') ||
+            decision.id.startsWith('functional:designed-storage-duty.'),
+        ).map((decision) => decision.status),
+      ),
+    );
   return {
     house_voltage_v: volts,
     status,
@@ -1038,8 +1184,25 @@ function evaluateCombination(
     energy,
     ...(operating ? { proposed_trajectory: operating.trajectory } : {}),
     ...(fitting.physical_circuits ? { physical_circuits: fitting.physical_circuits } : {}),
-    ...(storageProposal ? { storage_assembly: storageProposal } : {}),
-    ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
+    ...(storageProposal
+      ? {
+          storage_assembly: physicalStorage
+            ? { ...storageProposal, internal_fit_status: physicalStorage }
+            : storageProposal,
+        }
+      : {}),
+    ...(intermediateStorage
+      ? {
+          storage_interconnections: physicalStorage
+            ? {
+                ...intermediateStorage,
+                status: physicalStorage,
+                open_decisions:
+                  physicalStorage === 'satisfied' ? [] : intermediateStorage.open_decisions,
+              }
+            : intermediateStorage,
+        }
+      : {}),
   };
 }
 
@@ -1054,9 +1217,11 @@ export function designDcSystems(request: DcDesignInput) {
     .map((v) => evaluateVoltage(input, v));
   const body = {
     schema_version:
-      input.schema_version === 'dc-system-design.v2'
-        ? ('dc-system-design-result.v3' as const)
-        : ('dc-system-design-result.v2' as const),
+      input.schema_version === 'dc-system-design.v3'
+        ? ('dc-system-design-result.v4' as const)
+        : input.schema_version === 'dc-system-design.v2'
+          ? ('dc-system-design-result.v3' as const)
+          : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -1076,7 +1241,8 @@ export type DcDesignResult = ReturnType<typeof designDcSystems>;
 export function serializeDcDesign(result: DcDesignResult): string {
   if (
     result.schema_version !== 'dc-system-design-result.v2' &&
-    result.schema_version !== 'dc-system-design-result.v3'
+    result.schema_version !== 'dc-system-design-result.v3' &&
+    result.schema_version !== 'dc-system-design-result.v4'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = designDcSystems(result.input);
@@ -1089,7 +1255,8 @@ export function parseDcDesign(json: string): DcDesignResult {
   const result = JSON.parse(json) as DcDesignResult;
   if (
     result?.schema_version !== 'dc-system-design-result.v2' &&
-    result?.schema_version !== 'dc-system-design-result.v3'
+    result?.schema_version !== 'dc-system-design-result.v3' &&
+    result?.schema_version !== 'dc-system-design-result.v4'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
