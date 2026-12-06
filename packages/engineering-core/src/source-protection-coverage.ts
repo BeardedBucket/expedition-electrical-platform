@@ -1,3 +1,7 @@
+import {
+  storagePhysicalBinding,
+  type evaluateInstalledStorageAssembly,
+} from './installed-storage-assembly.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { evaluateInstalledCircuits } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
@@ -106,7 +110,10 @@ const conversions = new Set([
   'solar_energy_conversion',
 ]);
 const autonomous = new Set(['energy_storage', 'generation']);
-function discoverSources(context: InstalledSystemContext) {
+function discoverSources(
+  context: InstalledSystemContext,
+  assembly: ReturnType<typeof evaluateInstalledStorageAssembly>,
+) {
   const { request, bindings, edges, componentFor, consume, canUse } = context;
   const sources = new Map<string, Source>();
   const add = (source: Source) => {
@@ -180,6 +187,19 @@ function discoverSources(context: InstalledSystemContext) {
     // A membership binding is not a parallel feeder from each member to a bus.
     if (binding.binding_scope === 'pv_series_member' || [...aliases.values()].includes(binding.id))
       continue;
+    if (binding.id === context.topology.storage_assembly?.bank_binding_id) {
+      if (assembly?.open_string_ids.length === context.topology.storage_assembly.strings.length)
+        continue;
+      add({
+        endpoint: binding.id,
+        origin: 'storage_assembled_output',
+        instance: binding.instance_id,
+        certain: assembly?.status === 'satisfied',
+        evidence: assembly?.evidence ?? [],
+      });
+      continue;
+    }
+    if (binding.id === context.topology.storage_assembly?.rail_binding_id) continue;
     const record = componentFor(binding.instance_id);
     const port = record.ports?.find((p) => p.id === binding.port_id);
     const bank =
@@ -368,6 +388,7 @@ function integralCheck(
   id: string,
   runs: ReadonlyMap<string, FittedRunEvidence>,
   physicalEndpoints: ReadonlyMap<string, string>,
+  assembly: ReturnType<typeof evaluateInstalledStorageAssembly>,
 ): PassportStatus | undefined {
   const claims =
     context.topology.source_protection?.integral_uses?.filter(
@@ -380,10 +401,24 @@ function integralCheck(
     return 'unresolved';
   const record = context.componentFor(source.instance),
     port = context.bindings.get(source.published_binding ?? source.endpoint);
-  const published = record.integral_source_protection?.find((p) => p.port_id === port?.port_id);
+  const assemblySource = source.origin === 'storage_assembled_output';
+  const published = assemblySource
+    ? assembly?.fault &&
+      assembly.maximum_clearing_s !== undefined &&
+      assembly.protected_conductor_minimum_a !== undefined
+      ? {
+          domain: 'dc' as const,
+          working_voltage_v: assembly.fault.working_voltage_v.max,
+          maximum_clearing_s: assembly.maximum_clearing_s,
+          maximum_fault_a: assembly.fault.prospective_a.max,
+          dc_time_constant_max_ms: assembly.fault.dc_time_constant_ms,
+          protected_conductor_minimum_a: assembly.protected_conductor_minimum_a,
+        }
+      : undefined
+    : record.integral_source_protection?.find((p) => p.port_id === port?.port_id);
   if (
     !published ||
-    !context.canUse(record, 'integral_source_protection') ||
+    (!assemblySource && !context.canUse(record, 'integral_source_protection')) ||
     !projectWitness(context, claim.assumption_id)
   )
     return 'unresolved';
@@ -432,9 +467,15 @@ function integralCheck(
   if (
     !wire ||
     ![wire.from, wire.to].every((end) => {
-      const binding = context.bindings.get(
+      const binding = storagePhysicalBinding(
+        context,
         (end === source.endpoint ? source.published_binding : undefined) ??
           physicalEndpoints.get(end) ??
+          (context.topology.directional_dc_conversion
+            ? context.topology.source_protection?.external_source_bindings?.find(
+                (row) => row.domain_id === end,
+              )?.binding_id
+            : undefined) ??
           end,
       );
       if (!binding) return false;
@@ -486,6 +527,7 @@ export function evaluateSourceProtectionCoverage(
   context: InstalledSystemContext,
   fitted: ReturnType<typeof evaluateInstalledCircuits>,
   runs: ReadonlyMap<string, FittedRunEvidence>,
+  assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
 ) {
   const { topology, edges, request, decide } = context;
   const intent = topology.source_protection;
@@ -493,7 +535,7 @@ export function evaluateSourceProtectionCoverage(
     throw new TypeError('Source inventory requires an exact project witness');
   const complete = intent?.inventory === 'complete';
   const graph = hopIndex(context);
-  const sources = discoverSources(context);
+  const sources = discoverSources(context, assembly);
   const physicalEndpoints = new Map<string, string>();
   const occupiedBindings = new Set(sources.map((s) => s.endpoint));
   for (const edge of edges.values()) {
@@ -597,7 +639,7 @@ export function evaluateSourceProtectionCoverage(
           );
         }),
       );
-      const integral = integralCheck(context, source, id, runs, physicalEndpoints);
+      const integral = integralCheck(context, source, id, runs, physicalEndpoints, assembly);
       const coverage = !reachable(graph, source.endpoint, proven).traversed.has(id);
       const uncut = before.traversed.has(id);
       const conflicted = runs.get(id)?.conflict === true;
@@ -650,6 +692,15 @@ export function evaluateSourceProtectionCoverage(
         source_endpoint_id: source.endpoint,
         source_instance_id: source.instance ?? null,
         origin: source.origin,
+        ...(source.origin === 'storage_assembled_output'
+          ? {
+              constituent_string_ids: context.topology
+                .storage_assembly!.strings.filter(
+                  ({ id }) => !assembly?.open_string_ids.includes(id),
+                )
+                .map((row) => row.id),
+            }
+          : {}),
         source_authority: source.certain ? 'established' : 'potential',
         domain_id: context.endpointDomain(source.endpoint).id,
         inventory: complete ? 'complete' : 'partial',

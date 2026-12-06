@@ -326,6 +326,368 @@ export function designBreaker(volts: number, amps: number) {
   );
 }
 
+export function designExternalDcSource(volts: number, amps: number, id: string) {
+  return withTerminals(
+    {
+      ...base(id),
+      capabilities: [{ id: 'source', type: 'generation', port_ids: ['feed'] }],
+    },
+    [
+      {
+        ...port('feed', volts, 'output', amps),
+        reverse_input_blocking: { source_ref_id: ref.id, maximum_voltage_v: volts + 1 },
+      },
+    ],
+    ['feed'],
+    { positions: 3, rail_a: amps, terminal_a: amps },
+  );
+}
+
+export function designBidirectionalConverter(inputV = 12, houseV = 24) {
+  const rating = (
+    input: number,
+    output: number,
+    mode: 'charge' | 'supply',
+    efficiency_fraction: number,
+  ) => ({
+    source_ref_id: ref.id,
+    mode,
+    input_voltage_v: range(input - 1, input + 1),
+    output_voltage_v: range(output - 1, output + 1),
+    maximum_input_a: mode === 'charge' ? 20 : 8,
+    maximum_input_w: mode === 'charge' ? 240 : 120,
+    maximum_output_a: mode === 'charge' ? 12 : 8,
+    maximum_output_w: mode === 'charge' ? 192 : 80,
+    efficiency_fraction,
+  });
+  return withTerminals(
+    {
+      ...base('reversible-' + inputV + '-' + houseV),
+      capabilities: [
+        { id: 'forward', type: 'charging' },
+        { id: 'reverse', type: 'dc_to_dc_conversion' },
+      ],
+      power_paths: [
+        {
+          id: 'forward',
+          capability_id: 'forward',
+          from_port: 'remote',
+          to_port: 'house',
+          isolated: true,
+          dc_conversion: rating(inputV, houseV, 'charge', 0.8),
+        },
+        {
+          id: 'reverse',
+          capability_id: 'reverse',
+          from_port: 'house',
+          to_port: 'remote',
+          isolated: true,
+          dc_conversion: rating(houseV, inputV, 'supply', 0.75),
+        },
+      ],
+    },
+    [
+      { ...port('remote', inputV, 'bidirectional', 20), power_w: 240 },
+      { ...port('house', houseV, 'bidirectional', 20), power_w: 240 },
+    ],
+    ['remote', 'house'],
+    { positions: 3 },
+  );
+}
+
+export function designStorageRail(volts: number, amps: number) {
+  return withTerminals(
+    { ...base('00-storage-rail-' + volts), product_role: 'distribution_panel' },
+    [port('bank', volts, 'bidirectional', amps)],
+    [],
+    { positions: 8, rail_a: amps, terminal_a: amps },
+  );
+}
+
+export function designStringProtector(volts: number, amps: number) {
+  const { engineering_verification_history: _, ...record } = designBreaker(volts, amps);
+  const protection = record.circuit_protection!;
+  if (protection.kind !== 'breaker') throw Error('Expected a fictional breaker');
+  return verifySyntheticRecord({
+    ...record,
+    id: 'fixture.aster.zz-string-protector-' + volts + '-' + amps,
+    switching: {
+      controlled_relationship_ids: ['series'],
+      configurations: [
+        { id: 'in-service', active_relationship_ids: ['series'] },
+        { id: 'isolated', active_relationship_ids: [] },
+      ],
+    },
+    circuit_protection: {
+      ...protection,
+      applications: protection.applications.map((row) => ({
+        ...row,
+        breaker: { ...row.breaker!, direction: 'bidirectional' as const },
+      })),
+    },
+  });
+}
+
+/** These fictional bounds apply to this exact high-current loop only. The
+ * harness clears below the test terminal and cable withstand envelopes. */
+export function designHighDutyRequirements(): DcDesignInput {
+  const baseDesign = designRequirements();
+  const assumption_id = baseDesign.installation.assumption_id;
+  const fault = (volts: number, minimum: number, maximum: number) => ({
+    assumption_id,
+    working_voltage_v: range(volts, volts),
+    prospective_a: range(minimum, maximum),
+    dc_time_constant_ms: 1,
+    maximum_clearing_s: 0.008,
+  });
+  const high = (record: ComponentLibraryRecord, ampacity: number): ComponentLibraryRecord => {
+    const { engineering_verification_history: _, ...rest } = record;
+    return verifySyntheticRecord({
+      ...rest,
+      connection_points: record.connection_points?.map((point) => ({
+        ...point,
+        ...(point.termination_rating
+          ? {
+              termination_rating: {
+                ...point.termination_rating,
+                area_mm2: range(1, 25),
+                continuous_a: ampacity,
+                withstand_a2s: 900,
+              },
+            }
+          : {}),
+      })),
+      ...(record.integral_source_protection
+        ? {
+            integral_source_protection: record.integral_source_protection.map((entry) => ({
+              ...entry,
+              working_voltage_v: 60,
+              maximum_clearing_s: 0.002,
+              maximum_fault_a: 250,
+            })),
+          }
+        : {}),
+    });
+  };
+  const charger = (
+    name: string,
+    efficiency: number,
+    watts: number,
+    inputV: number,
+    inputA: number,
+  ) =>
+    high(
+      withTerminals(
+        {
+          ...base(name),
+          efficiency_fraction: efficiency,
+          capabilities: [
+            { id: 'charge', type: 'charging' },
+            { id: 'voltage-change', type: 'dc_to_dc_conversion' },
+          ],
+          power_paths: [
+            {
+              id: 'charge',
+              capability_id: 'charge',
+              from_port: 'in',
+              to_port: 'out',
+              isolated: true,
+              dc_conversion: {
+                source_ref_id: ref.id,
+                mode: 'charge',
+                input_voltage_v: range(inputV - 1, inputV + 1),
+                output_voltage_v: range(23, 25),
+                maximum_input_a: inputA,
+                maximum_input_w: 1200,
+                maximum_output_a: watts / 24,
+                maximum_output_w: watts,
+                efficiency_fraction: efficiency,
+              },
+            },
+          ],
+        },
+        [
+          { ...port('in', inputV, 'input', inputA + 1), power_w: 1200 },
+          { ...port('out', 24, 'output', 45), power_w: watts },
+        ],
+        ['out'],
+      ),
+      90,
+    );
+  const main = charger('00-charger-960-w', 0.8, 960, 48, 25);
+  const aux = charger('01-charger-840-w', 0.9, 840, 36, 34);
+  const source = high(designExternalDcSource(48, 26, '48-v-feed'), 45);
+  const auxiliary = high(designExternalDcSource(36, 35, '36-v-feed'), 45);
+  const { engineering_verification_history: _, ...unit } = high(designBank(24, 50), 50);
+  const battery = verifySyntheticRecord({
+    ...unit,
+    battery: {
+      ...unit.battery!,
+      allowed_series_count: range(1, 1),
+      allowed_parallel_count: range(1, 2),
+    },
+  });
+  const protector = (volts: number, amps: number, string: boolean) => {
+    const device = high(
+      string ? designStringProtector(volts, amps) : designBreaker(volts, amps),
+      80,
+    );
+    const { engineering_verification_history: _, ...rest } = device;
+    const spec = device.circuit_protection!;
+    if (spec.kind !== 'breaker') throw Error('Fictional high-duty circuit requires a breaker.');
+    return verifySyntheticRecord({
+      ...rest,
+      circuit_protection: {
+        ...spec,
+        applications: spec.applications.map((rating) => ({
+          ...rating,
+          interruption: { ...rating.interruption, prospective_a: range(100, 250) },
+          total_clearing: {
+            ...rating.total_clearing!,
+            prospective_a: range(100, 250),
+            maximum_s: 0.002,
+            maximum_a2s: 180,
+          },
+          overload_clearing: {
+            ...rating.overload_clearing!,
+            prospective_a: range(34, 80),
+            maximum_s: 0.1,
+            maximum_a2s: 250,
+          },
+        })),
+      },
+    }) as ComponentLibraryRecord;
+  };
+  const panel = (volts: number) =>
+    high(
+      withTerminals(
+        {
+          ...base('main-rail-' + volts),
+          product_role: 'distribution_panel',
+        },
+        [port('bus', volts, 'input', 120)],
+        [],
+        { positions: 9, rail_a: 120, terminal_a: 120 },
+      ),
+      120,
+    );
+  const {
+    fault: _fault,
+    combined_fault_basis_id: _combined,
+    ...installation
+  } = baseDesign.installation;
+  const mainSource = {
+    id: 'main',
+    voltage_v: 48,
+    maximum_current_a: 25,
+    component_id: source.id,
+    input_fault: fault(48, 135, 150),
+    output_fault: fault(24, 125, 150),
+    regulation: {
+      voltage_target_v: 24,
+      stage: 'bulk' as const,
+      reverse_current_blocking: 'confirmed' as const,
+    },
+  };
+  return {
+    ...baseDesign,
+    id: 'fictional-high-duty-vehicle',
+    schema_version: 'dc-system-design.v3',
+    loads: [
+      { id: 'auxiliary-drive', voltage_v: 24, running_power_w: 600, branch_length_m: 1 },
+      { id: 'controls', voltage_v: 12, running_power_w: 96, branch_length_m: 1 },
+    ],
+    operating_cases: [
+      {
+        id: 'shift',
+        hours: 1,
+        active_load_ids: ['auxiliary-drive', 'controls'],
+        source_available_w: 1200,
+        additional_source_available_w: { auxiliary: 1200 },
+        requested_charge_a: 40,
+        changes: [{ offset_h: 0.75, active_load_ids: [] }],
+      },
+    ],
+    storage: {
+      ...baseDesign.storage,
+      minimum_nominal_energy_wh: 2000,
+      initial_soc: 0.2,
+      minimum_soc: 0.1,
+      acceptance: [
+        { lower_soc: 0.1, upper_soc: 0.38, max_current_a: 40 },
+        { lower_soc: 0.38, upper_soc: 0.8, max_current_a: 20 },
+      ],
+      assembly: {
+        assumption_id,
+        maximum_units: 2,
+        matching: 'required',
+        member_fault: fault(24, 115, 135),
+        string_fault: fault(24, 115, 180),
+        routing: { end_lead_length_m: 0.25, series_link_length_m: 0.2, maximum_string_drop_v: 0.3 },
+        sharing: [
+          { available_strings: 2, maximum_charge_fraction: 0.65, maximum_discharge_fraction: 0.6 },
+        ],
+      },
+    },
+    source: mainSource,
+    additional_sources: [
+      {
+        ...mainSource,
+        id: 'auxiliary',
+        voltage_v: 36,
+        maximum_current_a: 1200 / 36,
+        component_id: auxiliary.id,
+        input_fault: fault(36, 145, 165),
+        output_fault: fault(24, 140, 155),
+      },
+    ],
+    fixed_equipment: [],
+    installation: {
+      ...installation,
+      storage_fault: fault(24, 115, 180),
+      combined_house_fault: fault(24, 150, 225),
+      converter_faults: [{ load_id: 'controls', output: fault(12, 135, 150) }],
+      overload: { current_a: range(35, 52), maximum_clearing_s: 0.2 },
+    },
+    cables: [
+      {
+        ...baseDesign.cables[1]!,
+        cable: {
+          ...baseDesign.cables[1]!.cable,
+          thermal: { ...baseDesign.cables[1]!.cable.thermal!, withstand_a2s: 900 },
+        },
+      },
+      ...[16, 25].map((area_mm2) => ({
+        id: 'fictional-high-duty-copper-' + area_mm2,
+        cable: {
+          ...baseDesign.cables[1]!.cable,
+          area_mm2,
+          thermal: {
+            ...baseDesign.cables[1]!.cable.thermal!,
+            ampacity_a: area_mm2 === 16 ? 65 : 95,
+            withstand_a2s: 900,
+          },
+        },
+      })),
+    ],
+    catalog: [
+      battery,
+      main,
+      aux,
+      source,
+      auxiliary,
+      panel(24),
+      panel(12),
+      high(designStorageRail(24, 100), 100),
+      high(designConverter(24, 12, 'dc_to_dc_conversion'), 40),
+      protector(24, 27, false),
+      protector(12, 12, false),
+      protector(24, 30, true),
+    ],
+    max_design_attempts: 1,
+  };
+}
+
 export function designRequirements(): DcDesignInput {
   const assumption_id = 'fictional.proposed-installation';
   return {

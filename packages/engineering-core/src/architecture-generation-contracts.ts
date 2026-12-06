@@ -51,6 +51,7 @@ export interface ArchitectureRequirements {
     /** House-side delivered charge power, never inferred alternator/PV/shore capacity. */
     readonly required_output_power_w?: number;
     readonly requires_isolation?: boolean;
+    readonly reverse_load_id?: string;
   }[];
   readonly storage?: {
     readonly required: boolean;

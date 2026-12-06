@@ -1,3 +1,4 @@
+import { storagePhysicalBinding } from './installed-storage-assembly.js';
 import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { InstalledCircuitWitness, InterruptingApplication } from './installed-circuit.js';
@@ -412,6 +413,10 @@ export function sizeInstalledCircuit(
     }
     upstream.add(p.from);
     upstream.add(p.to);
+  }
+  for (const id of [...upstream]) {
+    const physical = storagePhysicalBinding(context, id);
+    if (physical) upstream.add(physical.id);
   }
   for (const p of path.slice(index + 1)) {
     if (p.kind === 'power_path') {

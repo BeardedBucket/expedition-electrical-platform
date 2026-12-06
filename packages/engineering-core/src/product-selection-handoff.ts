@@ -37,7 +37,14 @@ export interface FittedWiringHandoff
   extends
     Pick<
       InstalledPowerTopology,
-      'source_protection' | 'fitted_conductors' | 'return_links' | 'installed_circuits'
+      | 'source_protection'
+      | 'fitted_conductors'
+      | 'return_links'
+      | 'installed_circuits'
+      | 'storage_assembly'
+      | 'directional_dc_conversion'
+      | 'dc_dispatch'
+      | 'shared_dc_cables'
     >,
     FittedSelectionEvidence {
   readonly route_refinement?: FittedRouteRefinement;
@@ -158,7 +165,33 @@ export const bindProductSelection = (
   const mandatoryConditions: NonNullable<
     InstalledSystemRequirements['mandatory_conditions']
   >[number][] = selected
-    .filter((s) => s.binding.status !== 'ELIGIBLE')
+    .filter((s) => {
+      if (s.binding.status === 'ELIGIBLE') return false;
+      const assembly = options.fitted_wiring?.storage_assembly;
+      const exact =
+        assembly &&
+        candidate.topology.bindings.find(
+          (binding) =>
+            binding.id === assembly.bank_binding_id && binding.role_id === s.role.role.id,
+        );
+      // Phase 5 deliberately withholds member-dependent permission. Its only
+      // deferred gates may transfer to the mandatory, exact installed layout
+      // evaluation. Missing fixtures, other unknowns and all NOs remain.
+      const deferred =
+        s.binding.status === 'UNRESOLVED' &&
+        exact &&
+        s.product.assembly &&
+        !s.binding.functional_diagnostic &&
+        !s.role.upstream_unresolved.length &&
+        s.binding.gates.every((gate) => gate.truth === 'YES') &&
+        s.binding.assembly_gates.some((gate) => gate.truth === 'UNKNOWN') &&
+        s.binding.assembly_gates.every(
+          (gate) =>
+            gate.truth === 'YES' ||
+            (gate.truth === 'UNKNOWN' && gate.reason === 'assembly_permission_unknown'),
+        );
+      return !deferred;
+    })
     .map((s) => ({
       id: s.role.role.id,
       subject_id: s.binding.id,
@@ -456,6 +489,10 @@ export const bindProductSelection = (
       fitted_conductors,
       return_links,
       installed_circuits,
+      storage_assembly,
+      directional_dc_conversion,
+      dc_dispatch,
+      shared_dc_cables,
       route_refinement,
     } = options.fitted_wiring;
     for (const record of component_records ?? []) {
@@ -484,6 +521,10 @@ export const bindProductSelection = (
           ...(fitted_conductors === undefined ? {} : { fitted_conductors }),
           ...(return_links === undefined ? {} : { return_links }),
           ...(installed_circuits === undefined ? {} : { installed_circuits }),
+          ...(storage_assembly === undefined ? {} : { storage_assembly }),
+          ...(directional_dc_conversion === undefined ? {} : { directional_dc_conversion }),
+          ...(dc_dispatch === undefined ? {} : { dc_dispatch }),
+          ...(shared_dc_cables === undefined ? {} : { shared_dc_cables }),
         },
       },
     };
@@ -504,7 +545,15 @@ export const bindProductSelection = (
     }
     // Validate the portable graph at this Node handoff. The pure topology
     // helpers are also consumed by browser-safe circuit sizing.
-    if (exactEvidence || route_refinement !== undefined) assertPassportSchema(input, 'input');
+    if (
+      exactEvidence ||
+      route_refinement !== undefined ||
+      storage_assembly !== undefined ||
+      directional_dc_conversion !== undefined ||
+      dc_dispatch !== undefined ||
+      shared_dc_cables !== undefined
+    )
+      assertPassportSchema(input, 'input');
   }
   const pvBinding = options.installed_pv
     ? bindInstalledPv(input, catalog, options.installed_pv, options.evaluation_context)

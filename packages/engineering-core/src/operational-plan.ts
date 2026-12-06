@@ -89,6 +89,10 @@ export interface OperationalSlice {
   source_bus_w?: number;
   /** Project control ceiling at this interval, independent of a source rating. */
   charge_limit_a?: number;
+  /** An explicit open battery branch cannot serve a load deficit. */
+  discharge_enabled?: boolean;
+  /** Fraction of known physical storage connected for dispatch in this window. */
+  available_storage_fraction?: number;
   mandatory: 'satisfied' | 'blocked' | 'unresolved';
   causes: OperationalCause[];
   trace: unknown;
@@ -114,6 +118,10 @@ export interface EnergyStep {
   curtailed_wh: number;
   storage_loss_wh: number;
   battery_delta_wh: number;
+  /** Isolated capacity can withhold energy without consuming it. */
+  excluded_storage_wh?: number;
+  accessible_capacity_wh?: number;
+  starting_wh?: number;
   ending_wh: number;
   conservation_error_wh: number;
   first_reserve_h?: number;
@@ -484,6 +492,10 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
   for (const s of slices)
     if (
       !(s.end_h > s.start_h) ||
+      (s.available_storage_fraction !== undefined &&
+        (!Number.isFinite(s.available_storage_fraction) ||
+          s.available_storage_fraction < 0 ||
+          s.available_storage_fraction > 1)) ||
       [s.load_bus_w, s.source_bus_w, s.charge_limit_a].some(
         (w) => w !== undefined && (!Number.isFinite(w) || w < 0),
       )
@@ -538,7 +550,10 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
   if (
     slices.some(
       (s) =>
-        s.load_bus_w !== undefined && s.source_bus_w !== undefined && s.load_bus_w > s.source_bus_w,
+        s.discharge_enabled !== false &&
+        s.load_bus_w !== undefined &&
+        s.source_bus_w !== undefined &&
+        s.load_bus_w > s.source_bus_w,
     ) &&
     store.discharge_efficiency === undefined
   )
@@ -552,15 +567,23 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
   )
     missing('charge_efficiency_and_acceptance');
   if (causes.length) return { complete: false as const, causes, steps: [] as EnergyStep[] };
-  const capacity = store.nominal_wh! * store.usable_fraction!,
-    floor = capacity * store.minimum_soc!,
-    ceiling = capacity * store.maximum_soc!;
+  const totalCapacity = store.nominal_wh! * store.usable_fraction!;
+  let capacity = totalCapacity * (slices[0]?.available_storage_fraction ?? 1);
   let energy = capacity * store.initial_soc!,
     minEnergy = energy;
   const initial = energy,
     steps: EnergyStep[] = [];
   let firstReserve: number | undefined;
   for (const s of slices) {
+    const nextCapacity = totalCapacity * (s.available_storage_fraction ?? 1);
+    // A reduced inventory can strand up to the full lost nameplate capacity.
+    // Reconnection without per-string SOC evidence grants no new energy.
+    const previous = energy;
+    if (nextCapacity < capacity) energy = Math.max(0, energy - (capacity - nextCapacity));
+    capacity = nextCapacity;
+    let excluded = previous - energy;
+    const floor = capacity * store.minimum_soc!;
+    const ceiling = capacity * store.maximum_soc!;
     let time = s.start_h;
     while (time < s.end_h) {
       const remaining = s.end_h - time;
@@ -576,6 +599,8 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       if (s.mandatory === 'blocked') {
         delivered = 0;
         curtail = generation;
+      } else if (net < 0 && s.discharge_enabled === false) {
+        delivered = generation;
       } else if (net < 0) {
         const need = -net,
           available = Math.max(0, energy - floor),
@@ -627,7 +652,10 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
         throw Error('Nonprogressing operational SOC boundary');
       const start = energy,
         delta = (accepted - withdraw) * hours;
-      energy = Math.max(floor, Math.min(ceiling, energy + delta));
+      energy = Math.max(
+        s.available_storage_fraction === undefined ? floor : 0,
+        Math.min(ceiling, energy + delta),
+      );
       minEnergy = Math.min(minEnergy, energy);
       // Error allowance scales only with binary64 arithmetic and table length;
       // it is an audit tolerance, never additional capacity or an electrical margin.
@@ -641,6 +669,7 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       if (
         energy <= floor + Number.EPSILON * Math.max(1, capacity) &&
         firstReserve === undefined &&
+        s.discharge_enabled !== false &&
         net < 0
       )
         firstReserve = time + hours;
@@ -654,11 +683,19 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
         curtailed_wh: curtail * hours,
         storage_loss_wh: loss * hours,
         battery_delta_wh: energy - start,
+        ...(s.available_storage_fraction === undefined
+          ? {}
+          : {
+              starting_wh: start,
+              accessible_capacity_wh: capacity,
+              excluded_storage_wh: excluded,
+            }),
         ending_wh: energy,
         conservation_error_wh: error,
         ...(firstReserve === undefined ? {} : { first_reserve_h: firstReserve }),
       };
       steps.push(step);
+      excluded = 0;
       if (steps.length > OPERATIONAL_EVENT_BOUND * OPERATIONAL_EVENT_BOUND)
         throw Error('SOC trace budget exceeded');
       time += hours;
@@ -680,8 +717,8 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
     initial_wh: initial,
     ending_wh: energy,
     minimum_wh: minEnergy,
-    reserve_wh: floor,
-    ending_soc: energy / capacity,
+    reserve_wh: capacity * store.minimum_soc!,
+    ...(capacity === 0 ? {} : { ending_soc: energy / capacity }),
     ...(firstReserve === undefined ? {} : { first_reserve_h: firstReserve }),
     demand_bus_wh: sum('demand_wh'),
     generation_bus_wh: sum('generation_wh'),

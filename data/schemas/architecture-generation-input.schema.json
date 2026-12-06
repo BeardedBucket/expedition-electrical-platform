@@ -88,7 +88,12 @@
               },
               "required_output_power_w": { "type": "number", "minimum": 0 },
               "requires_isolation": { "type": "boolean" },
-              "purpose": { "enum": ["charging", "supply_only"] }
+              "purpose": { "enum": ["charging", "supply_only"] },
+              "reverse_load_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "maxLength": 128
+              }
             }
           },
           "maxItems": 16

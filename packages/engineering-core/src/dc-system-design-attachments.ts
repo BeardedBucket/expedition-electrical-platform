@@ -1,6 +1,6 @@
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentConnectionPoint, ComponentLibraryRecord } from './component-library.js';
-import type { DcDesignInstallationBasis } from './dc-system-design-contracts.js';
+import type { DcDesignFault, DcDesignInstallationBasis } from './dc-system-design-contracts.js';
 import {
   circuitTerminationChecks,
   type ConductorLeg,
@@ -13,13 +13,18 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 
-type Endpoint = { binding: InstalledPowerBinding; record: ComponentLibraryRecord };
+type Endpoint = {
+  binding: InstalledPowerBinding;
+  record: ComponentLibraryRecord;
+  occupied_points?: ReadonlySet<string>;
+};
 type Lead = {
   wire: { id: string; from: string; to: string };
   voltage_v: number;
   design_current_a: number;
   case_currents_a: readonly number[];
   physical_id: string;
+  fault?: DcDesignFault;
 };
 type Attachment = { term: Termination; lead: Lead; entering: boolean; leg: ConductorLeg };
 type Decision = {
@@ -73,12 +78,13 @@ function qualify(
       ? { mating_family: rating.mating_family, mating_verified: true }
       : {}),
   };
-  const fault = basis.fault && basis.fault.prospective_a.max ** 2 * basis.fault.maximum_clearing_s;
+  const envelope = lead.fault ?? basis.fault;
+  const fault = envelope && envelope.prospective_a.max ** 2 * envelope.maximum_clearing_s;
   const checks = circuitTerminationChecks(
     leg,
     termination,
     rating,
-    lead.voltage_v,
+    lead.fault?.working_voltage_v.max ?? lead.voltage_v,
     'dc',
     basis.ambient_c,
     fault,
@@ -159,8 +165,12 @@ export function checkDcAttachments(
         ? choose('rail:' + endpoint.binding.id + ':' + conductor, rails, (r) => r.id)
         : undefined;
     const available = rail
-      ? points.filter((point) => rail.participants.some((p) => p.id === point.id))
-      : points;
+      ? points.filter(
+          (point) =>
+            rail.participants.some((p) => p.id === point.id) &&
+            !endpoint.occupied_points?.has(point.id),
+        )
+      : points.filter((point) => !endpoint.occupied_points?.has(point.id));
     const byCurrent = rail?.constraints?.filter(
       (r) =>
         r.kind === 'continuous_rating' &&
@@ -182,7 +192,9 @@ export function checkDcAttachments(
     );
     const voltageRating = verified && byVoltage?.length === 1 ? byVoltage[0]!.value! : null;
 
-    const maxVoltage = Math.max(...rows.map((row) => row.lead.voltage_v));
+    const maxVoltage = Math.max(
+      ...rows.map(({ lead }) => lead.fault?.working_voltage_v.max ?? lead.voltage_v),
+    );
     const aggregate = Math.max(
       0,
       ...rows[0]!.lead.case_currents_a.map((_, index) =>

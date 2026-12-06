@@ -4,6 +4,8 @@ import type { InstalledConnectionVerification } from './physical-connections.js'
 import type { SourceProtectionIntent } from './source-protection-coverage.js';
 import type { FittedConductorRun, InstalledCircuitWitness } from './installed-circuit.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
+import type { InstalledDcConversionPoint } from './directional-dc-conversion.js';
+import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { FittedRouteRealization } from './fitted-route-refinement.js';
 
 /** Installation owns domain assignments, wiring and enabled paths, never product capabilities. */
@@ -57,6 +59,20 @@ export type InstalledPowerEdge =
 
 export interface InstalledPowerTopology {
   readonly fitted_route_realization?: FittedRouteRealization;
+  readonly storage_assembly?: InstalledStorageAssembly;
+  readonly directional_dc_conversion?: readonly InstalledDcConversionPoint[];
+  readonly shared_dc_cables?: readonly {
+    readonly id: string;
+    readonly wire_edge_ids: readonly string[];
+  }[];
+  readonly dc_dispatch?: {
+    readonly version: 'installed-dc-dispatch.v1';
+    readonly assumption_id: string;
+    readonly requested_load_w: number;
+    readonly delivered_load_w: number;
+    readonly storage_current_a: number;
+    readonly discharge_enabled?: boolean;
+  };
   readonly source_protection?: SourceProtectionIntent;
   readonly fitted_conductors?: readonly FittedConductorRun[];
   readonly return_links?: readonly InstalledReturnLink[];

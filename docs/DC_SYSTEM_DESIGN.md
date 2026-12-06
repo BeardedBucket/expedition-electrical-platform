@@ -112,13 +112,137 @@ The strict proposal codec emits `dc-system-design-result.v2`.
 installed evaluator and rule advance to `1.7.1` and recommendation to `1.3.1`.
 Older results retain their original versions.
 
+## Historical coordinated DC source and storage proposals
+
+The opt-in `dc-system-design.v2` input and `dc-system-design-result.v3`
+artifact add separately constrained charging sources and a changing operating
+inventory. The original input and result versions retain the E2 interpretation.
+The v3 codec reconstructs the input, exact candidate and fit, dispatch windows,
+and installed recommendations before accepting the artifact.
+
+Each charger retains its own input boundary, converter path, input efficiency,
+output port, voltage target, stage, and available source power. The designer
+uses the lower input-voltage bound for current-limited power. It walks the
+declared source ordering to propose dispatcher setpoints. A verified charge
+controller interface and the project's feedback, reverse-blocking, and load
+step/BMS response evidence determine whether that proposal can be credited.
+Independent voltage regulation supplies no authority for the designer's
+priority allocation.
+
+The case list owns explicit changes in load, source availability, charge
+acceptance request, and BMS enables. The existing trajectory solver adds exact
+SOC-band, ceiling, and reserve boundaries. The design rebinds the same fit and
+exact equipment at every resulting operating point. Each point retains source
+input and output W, conversion loss W, and unused source capacity W. The
+trajectory tracks storage efficiency, curtailed energy, and unmet demand. A
+reserve-limited or disabled storage branch contributes zero current. Its
+unserved load remains explicit alongside the physical demand to be designed.
+Cable losses stay in the fitted circuit calculations. They are separate from
+the trajectory's conversion and storage losses.
+
+A v3 result lists each fitted physical route once and records its permitted
+logical directions and the continuous current in each case. The shared bank
+pair keeps both views on the same cable and allocated terminal points. The
+design retains its exact positive and negative connections. Existing
+protection consumers continue to evaluate each potential source independently,
+including when its normal dispatch is zero. The design uses the named source
+fault premise for separate domains and an explicit combined house premise for
+reachable coincident feeds.
+
+### Engineering-to-data additions
+
+| Quantity or relationship                                                                  | Evidence and owner                                                                                                                            | Representation and consumer                                                                                                                                      | Coverage                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Independent source V range, sustained A, available W and efficiency                       | Project owns the boundary and availability. Verified equipment owns the exact input and output interfaces and path efficiency.                | `DcDesignSource`, canonical ports and paths, `qualifyDcSource`, Phase 4, Phase 5, and installed point proof.                                                     | Two independent source inputs, independent allocations, zero availability, different output fault premises, and exact replay.                                                      |
+| Charging target V, stage, blocking, load-step and BMS response                            | Product interface and project-supported control model. Current delivery depends on actual demand and acceptance.                              | `DcDesignSource.regulation`, existing `ChargingControlPlan`, and `evaluateChargingBus`.                                                                          | 70 A, 50 A and 20 A after the SOC boundary and load removal. Each source's charged W and conversion loss remain separate.                                                          |
+| Ordered change time in hours and SOC-dependent maximum charge A                           | Project owns operating scenarios and acceptance windows. Product authority still constrains individual duty and controls.                     | `DcDesignOperatingChange`, `proposeDcDispatch`, and `simulateEnergyTrajectory`.                                                                                  | Analytical SOC crossing within an interval, timed load removal, and source-off discharge.                                                                                          |
+| Source and coincident fault range A, working V, clearing s, and time constant ms          | Project owns the bounded prospective loop and simultaneous feed premise. The separate applicable product rating owns interruption.            | `DcDesignFault`, existing branch circuit witness and per-source integral uses, `evaluateInstalledCircuits`, and `evaluateSourceProtectionCoverage`.              | Independent charger input, output and converted domain, distinct combined-house evidence, and explicit missing-evidence status.                                                    |
+| Homogeneous string and unit counts, matching and maximum individual share                 | Verified storage publications own stack permissions. Project owns proposed matching, routing, and directional maximum-current-share premises. | `DcDesignStorageAssemblyRequirements`, `storageAlternatives`, Phase 5 assembly selection, exact proposed interconnects, and functional per-unit duty evaluation. | Series, parallel, unestablished combined permission, prohibited counts, unsupported sharing, and unavailable strings.                                                              |
+| String connection points, interconnect length m, corrected ampacity A and feasible drop V | Project routing establishes lengths. Product and qualified cable data establish configuration and termination limits.                         | `fitDcStorageInterconnections` uses the common cable and attachment selectors.                                                                                   | The member graph retains the first negative return, series midpoints, and last positive lead with named physical units.                                                            |
+| Independently rated conversion direction, isolation and fault state                       | Each selected exact path and installed device need applicable authority for the direction and condition.                                      | Existing installed power path, switching, and source protection contracts.                                                                                       | Reverse converter synthesis and compound-storage isolation remain open. The producer retains unresolved cases when an unavailable string has no independently qualified isolation. |
+
+The v3 designer admits one primary and up to three additional charging
+sources. The operating list and its declared changes share a budget of 24
+windows before SOC splitting. The requested explicit assembly search admits
+up to 16 units. These bounds limit portable proposal and proof expansion.
+Reconsider them with measured replay cost or a larger supported physical
+inventory. They supply no equipment rating or safety margin.
+
+The earlier v3 result preserves the exact unit, string, and
+interconnect proposal and its duty and attachment findings. Internal
+member/string protective coverage, an independently verified bank terminal
+application, and the isolation path remain open. A satisfied scenario
+passport cannot settle those design-level decisions. The reference suite
+contains a requirements-driven multi-source single-unit fit and separately
+checks the synthetic compound-bank arrangement and dispatch arithmetic.
+An installation remains `not_evaluated`.
+
+## Installed compound storage and reversible DC
+
+The continuation selects `dc-system-design.v3` and emits
+`dc-system-design-result.v4`. Prior result versions reconstruct using their
+original input semantics. Installed storage, directional conversion and the
+explicit installed dispatch record select installed proof revision 1.8.0.
+A reversible DC requirement additionally selects architecture generation
+revision 2.2.0. These options retain independent canonical product authority
+and leave installation safety `not_evaluated`.
+
+The physical assembly owns its members, ordered series links, return
+conductors, bank rail terminals and string protectors. A logical bank port
+represents the common external boundary of its constituent strings. It adds
+no battery or extra fault feed. Member terminal voltage is local to its
+own positive/negative pair. A series midpoint connects adjacent opposite
+terminals without turning either terminal into a separate bank bus. Parallel
+current uses the declared upper bound on one energized string's share.
+A physically supported open configuration removes that string's positive
+feed. Its internal member-side fault and conductor duties are still assessed.
+Availability and isolation are separate inputs.
+
+The string proof requires an independently applicable bidirectional primary
+breaker, exact open and closed switching configurations, member integral
+source interruption, separate string and combined prospective loop
+envelopes, and terminal and conductor withstand. Its overload evidence must
+cover the declared overload interval. String settings can impose a
+protective ampacity floor on a shared unsectioned conductor. Feasible
+coincident operating power still determines normal feeder current. The
+switching witness describes the established configurations, with live
+switching sequences and operator procedures outside this bounded proof.
+
+A reversible DC converter owns two independent directed product paths over
+the same two logical ports and two physical cable pairs. The optional
+canonical path rating binds separate voltage, current, power, mode and
+efficiency limits to a retained publication. The source port's published
+reverse-input blocking and the explicit project mode establish source-side
+compatibility in either direction. Fault coverage retains potentially
+connected outputs even when their normal dispatch is zero. The producer
+supports one reversible DC boundary and mutually exclusive operating modes.
+Full arbitrary switched-network or parallel-converter simulation is outside
+this contract.
+
+The final trajectory replays dispatched source power and explicit discharge
+enablement through the shared energy solver. Requested load remains the
+input to physical design. Delivered load and unserved Wh are retained
+separately in the operating proof. An unavailable string removes access to
+its storage. At a loss event the conservative remaining-energy bound deducts
+up to that string's full modeled capacity. Reconnecting a string grants no
+unobserved stored energy. The trace identifies excluded capacity/energy,
+and a closed or unresolved isolation condition remains an engineering
+finding. Wire losses stay in fitted circuit accounting.
+
+| Requirement                                                                                  | Owner and units                                                                                                                                                         | Consumer and coverage                                                                                                |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Exact physical bank alias, member ports, series junctions, rail points and return conductors | Project fitted inventory, source-owned allowed counts and connection ratings                                                                                            | `InstalledStorageAssembly`, `evaluateInstalledStorageAssembly`, shared fitting and installed source coverage         |
+| String maximum share and bank operating state                                                | Project A fraction per energized-string inventory, physical member voltage V, directional BMS state and temperature                                                     | Storage producer, individual functional uses and exact aggregate bus balance                                         |
+| Member, string, bank and reverse-side fault duties                                           | Project independent prospective current A, voltage V, time constant ms and allowable clearing s. Protective product owns exact interrupting and overload qualification. | Terminal proof, string and source coverage, isolated-member and alternate-feed cases                                 |
+| Independent DC conversion path rating and source reverse-input blocking                      | Canonical exact path/source port, source reference, voltage V, input/output A and W, efficiency fraction                                                                | Directional architecture requirements, selected physical paths, installed directional operating and protection proof |
+| Requested, supplied and unserved energy                                                      | Project operating changes, requested and delivered W, discharge permission and conservative accessible capacity Wh                                                      | Installed DC dispatch and shared trajectory solver, disabled discharge and reserve cases                             |
+
 ## Extension order
 
-Broader storage assemblies and verified charging coordination precede
-bidirectional shared conductor synthesis and multi-source isolation. PV design
-needs cold/hot source envelopes, tracker assignment and connector and branch
-selection. AC follows with separately scoped shore, generator, inverter and
-transfer operation, then mode-dependent neutral bonding and grounding. These
+PV design is the next proposed engineering extension. It needs cold/hot
+source envelopes, tracker assignment and connector and branch selection. AC
+follows with separately scoped shore, generator, inverter and transfer
+operation, then mode-dependent neutral bonding and grounding. These
 capabilities feed normative design checks, richer operational alternatives,
 bills of material and wiring diagram output. General-purpose simulation, full
 CAD and physical-installation certification are outside this milestone.

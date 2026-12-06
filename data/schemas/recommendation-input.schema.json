@@ -124,7 +124,9 @@
                   },
                   "component_records": {
                     "type": "array",
-                    "items": { "$ref": "urn:expedition-electrical-platform:schema:component" }
+                    "items": {
+                      "$ref": "urn:expedition-electrical-platform:schema:component"
+                    }
                   },
                   "component_instances": {
                     "$ref": "urn:expedition-electrical-platform:schema:reference-system#/properties/component_instances"
@@ -140,6 +142,18 @@
                   },
                   "return_links": {
                     "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/return_links"
+                  },
+                  "storage_assembly": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/storage_assembly"
+                  },
+                  "directional_dc_conversion": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/directional_dc_conversion"
+                  },
+                  "dc_dispatch": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/dc_dispatch"
+                  },
+                  "shared_dc_cables": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/shared_dc_cables"
                   }
                 }
               },

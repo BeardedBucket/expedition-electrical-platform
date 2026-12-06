@@ -277,6 +277,11 @@ export interface ComponentCapability {
 }
 
 export interface ComponentLogicalPort {
+  /** Verified port remains non-sinking under bounded externally applied DC voltage. */
+  readonly reverse_input_blocking?: {
+    readonly source_ref_id: string;
+    readonly maximum_voltage_v: number;
+  };
   readonly circuit_operating_envelopes?: readonly CircuitPortEnvelope[];
   readonly id: string;
   readonly domain: LogicalPortDomain;
@@ -291,11 +296,25 @@ export interface ComponentLogicalPort {
   readonly [key: string]: unknown;
 }
 
+/** Qualified publication for one directed DC conversion path. */
+export interface DcConversionPathRating {
+  readonly source_ref_id: string;
+  readonly mode: 'charge' | 'supply';
+  readonly input_voltage_v: ComponentLibraryRange;
+  readonly output_voltage_v: ComponentLibraryRange;
+  readonly maximum_input_a: number;
+  readonly maximum_input_w: number;
+  readonly maximum_output_a: number;
+  readonly maximum_output_w: number;
+  readonly efficiency_fraction: number;
+}
+
 export interface ComponentPowerPath {
   readonly id: string;
   readonly capability_id: string;
   readonly from_port: string;
   readonly to_port: string;
+  readonly dc_conversion?: DcConversionPathRating;
   /** Explicit source assertion; omission is unknown, never non-isolated. */
   readonly isolated?: boolean;
 }

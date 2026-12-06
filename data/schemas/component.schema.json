@@ -436,6 +436,21 @@
               }
             },
             "minItems": 1
+          },
+          "reverse_input_blocking": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_ref_id", "maximum_voltage_v"],
+            "properties": {
+              "source_ref_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maximum_voltage_v": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -466,6 +481,81 @@
           "to_port": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9._-]+$"
+          },
+          "dc_conversion": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source_ref_id",
+              "mode",
+              "input_voltage_v",
+              "output_voltage_v",
+              "maximum_input_a",
+              "maximum_input_w",
+              "maximum_output_a",
+              "maximum_output_w",
+              "efficiency_fraction"
+            ],
+            "properties": {
+              "source_ref_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mode": {
+                "enum": ["charge", "supply"]
+              },
+              "input_voltage_v": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "output_voltage_v": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "maximum_input_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_input_w": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_output_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_output_w": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "efficiency_fraction": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -1729,7 +1819,10 @@
             "publication_notes": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "publication_revision": {
               "type": "string",
@@ -1850,7 +1943,10 @@
             "publication_notes": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "publication_revision": {
               "type": "string",
@@ -1939,7 +2035,10 @@
             "publication_notes": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             },
             "publication_revision": {
               "type": "string",
@@ -1980,11 +2079,23 @@
                 "full_output_max_altitude_m"
               ],
               "properties": {
-                "operating_min_c": { "type": "number" },
-                "operating_max_c": { "type": "number" },
-                "operating_max_altitude_m": { "type": "number", "exclusiveMinimum": 0 },
-                "full_output_max_c": { "type": "number" },
-                "full_output_max_altitude_m": { "type": "number", "exclusiveMinimum": 0 }
+                "operating_min_c": {
+                  "type": "number"
+                },
+                "operating_max_c": {
+                  "type": "number"
+                },
+                "operating_max_altitude_m": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "full_output_max_c": {
+                  "type": "number"
+                },
+                "full_output_max_altitude_m": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             },
             "startup_offset_v": {
