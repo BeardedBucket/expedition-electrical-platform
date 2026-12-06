@@ -21,7 +21,12 @@
   ],
   "properties": {
     "schema_version": {
-      "enum": ["dc-system-design.v1", "dc-system-design.v2", "dc-system-design.v3"]
+      "enum": [
+        "dc-system-design.v1",
+        "dc-system-design.v2",
+        "dc-system-design.v3",
+        "dc-system-design.v4"
+      ]
     },
     "id": {
       "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
@@ -171,6 +176,11 @@
                     "minimum": 1,
                     "maximum": 16
                   }
+                },
+                "solar_available_fraction": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
                 }
               }
             }
@@ -194,6 +204,11 @@
               "minimum": 1,
               "maximum": 16
             }
+          },
+          "solar_available_fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           }
         }
       }
@@ -696,6 +711,179 @@
       "items": {
         "$ref": "#/$defs/independentSource"
       }
+    },
+    "solar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "minimum_reference_power_w", "mounting", "routing"],
+      "properties": {
+        "id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "minimum_reference_power_w": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "minimum_delivered_energy_wh": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mounting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "usable_width_m",
+            "usable_height_m",
+            "module_gap_m",
+            "maximum_modules",
+            "assumption_id"
+          ],
+          "properties": {
+            "usable_width_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "usable_height_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "module_gap_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "maximum_modules": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            }
+          }
+        },
+        "cell_conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cold_c",
+            "hot_c",
+            "startup_c",
+            "restart_c",
+            "basis",
+            "irradiance_w_m2",
+            "spectrum",
+            "isc_upper_factor",
+            "imp_upper_factor",
+            "battery_max_v",
+            "assumption_id"
+          ],
+          "properties": {
+            "cold_c": {
+              "type": "number"
+            },
+            "hot_c": {
+              "type": "number"
+            },
+            "startup_c": {
+              "type": "number"
+            },
+            "restart_c": {
+              "type": "number"
+            },
+            "basis": {
+              "enum": ["measured_cell", "modeled_cell"]
+            },
+            "irradiance_w_m2": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "spectrum": {
+              "type": "string",
+              "minLength": 1
+            },
+            "isc_upper_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "imp_upper_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "battery_max_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            }
+          }
+        },
+        "routing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "intermodule_length_m",
+            "string_home_run_length_m",
+            "maximum_string_drop_v",
+            "assumption_id"
+          ],
+          "properties": {
+            "intermodule_length_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "string_home_run_length_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maximum_string_drop_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "assumption_id": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+            }
+          }
+        },
+        "resource_assumption_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "output_fault": {
+          "$ref": "#/$defs/sourceFault"
+        },
+        "string_fault": {
+          "$ref": "#/$defs/sourceFault"
+        },
+        "require_string_isolation": { "type": "boolean" },
+        "fixed_module_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "fixed_module_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "fixed_controller_id": {
+          "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+        },
+        "regulation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["voltage_target_v", "stage", "reverse_current_blocking"],
+          "properties": {
+            "voltage_target_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "stage": {
+              "enum": ["bulk", "absorption", "float"]
+            },
+            "reverse_current_blocking": {
+              "enum": ["confirmed", "unresolved"]
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -730,99 +918,128 @@
         }
       },
       "else": {
-        "allOf": [
-          {
-            "not": {
-              "anyOf": [
-                {
-                  "required": ["additional_sources"]
-                }
-              ]
+        "if": {
+          "properties": {
+            "schema_version": {
+              "const": "dc-system-design.v4"
             }
-          },
-          {
-            "properties": {
-              "source": {
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": ["input_fault"]
-                    },
-                    {
-                      "required": ["output_fault"]
-                    },
-                    {
-                      "required": ["regulation"]
-                    },
-                    {
-                      "required": ["voltage_range_v"]
-                    },
-                    {
-                      "required": ["requires_isolation"]
-                    },
-                    {
-                      "required": ["reversible"]
-                    }
-                  ]
-                }
-              },
-              "operating_cases": {
-                "items": {
-                  "not": {
-                    "anyOf": [
-                      {
-                        "required": ["additional_source_available_w"]
-                      },
-                      {
-                        "required": ["changes"]
-                      },
-                      {
-                        "required": ["unavailable_strings"]
-                      },
-                      {
-                        "required": ["isolated_strings"]
-                      }
-                    ]
+          }
+        },
+        "then": {
+          "required": ["solar"],
+          "properties": {
+            "additional_sources": {
+              "maxItems": 2
+            },
+            "installation": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["fault"]
+                  },
+                  {
+                    "required": ["combined_fault_basis_id"]
                   }
-                }
-              },
-              "fixed_equipment": {
-                "items": {
-                  "not": {
-                    "anyOf": [
-                      {
-                        "required": ["source_id"]
-                      },
-                      {
-                        "required": ["assembly"]
-                      }
-                    ]
-                  }
-                }
-              },
-              "installation": {
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": ["storage_fault"]
-                    },
-                    {
-                      "required": ["combined_house_fault"]
-                    },
-                    {
-                      "required": ["converter_faults"]
-                    }
-                  ]
-                }
-              },
-              "storage": {
-                "not": {
-                  "required": ["assembly"]
-                }
+                ]
               }
             }
           }
-        ]
+        },
+        "else": {
+          "allOf": [
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["additional_sources"]
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "source": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": ["input_fault"]
+                      },
+                      {
+                        "required": ["output_fault"]
+                      },
+                      {
+                        "required": ["regulation"]
+                      },
+                      {
+                        "required": ["voltage_range_v"]
+                      },
+                      {
+                        "required": ["requires_isolation"]
+                      },
+                      {
+                        "required": ["reversible"]
+                      }
+                    ]
+                  }
+                },
+                "operating_cases": {
+                  "items": {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": ["additional_source_available_w"]
+                        },
+                        {
+                          "required": ["changes"]
+                        },
+                        {
+                          "required": ["unavailable_strings"]
+                        },
+                        {
+                          "required": ["isolated_strings"]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "fixed_equipment": {
+                  "items": {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": ["source_id"]
+                        },
+                        {
+                          "required": ["assembly"]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "installation": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": ["storage_fault"]
+                      },
+                      {
+                        "required": ["combined_house_fault"]
+                      },
+                      {
+                        "required": ["converter_faults"]
+                      }
+                    ]
+                  }
+                },
+                "storage": {
+                  "not": {
+                    "required": ["assembly"]
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     {
@@ -876,6 +1093,38 @@
             "items": {
               "not": {
                 "required": ["reversible"]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "enum": ["dc-system-design.v1", "dc-system-design.v2", "dc-system-design.v3"]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": ["solar"]
+        },
+        "properties": {
+          "operating_cases": {
+            "items": {
+              "not": {
+                "required": ["solar_available_fraction"]
+              },
+              "properties": {
+                "changes": {
+                  "items": {
+                    "not": {
+                      "required": ["solar_available_fraction"]
+                    }
+                  }
+                }
               }
             }
           }

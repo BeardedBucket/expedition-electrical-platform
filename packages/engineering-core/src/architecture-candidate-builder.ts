@@ -22,11 +22,13 @@ import { passportDigest } from './portable-json.js';
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
-  requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
-    ? 'architecture-generation/2.2.0'
-    : requirements.central_dc_feeder
-      ? DC_FEEDER_GENERATOR_REVISION
-      : ARCHITECTURE_GENERATOR_REVISION;
+  requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
+    ? 'architecture-generation/2.3.0'
+    : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
+      ? 'architecture-generation/2.2.0'
+      : requirements.central_dc_feeder
+        ? DC_FEEDER_GENERATOR_REVISION
+        : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (

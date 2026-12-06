@@ -5,6 +5,9 @@ import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
+import { isInstalledDesign } from './dc-system-design-contracts.js';
+import type { DcSolarArrayChoice, evaluateSolarArray } from './dc-system-design-pv.js';
+import type { InstalledPvArray } from './installed-pv-array.js';
 import { type planDcStorageAssembly, storageAssemblyDuty } from './dc-system-design-storage.js';
 import type {
   DcDesignFault,
@@ -411,7 +414,12 @@ export function fitDcDesign(
   const routed = wirePeaks(input, bound, cases);
   if (!routed) return { issue: 'Circuit demand cannot be propagated through every selected path.' };
   const { peaks, flows } = routed;
-  const original = graph.edges.filter((e): e is Wire => e.kind === 'wire');
+  // The selected solar supply retains the logical source route. Its input
+  // segment is realized by the installed PV array's two-pole string network.
+  const solarDomain = input.solar && 'domain.source.' + input.solar.id;
+  const original = graph.edges.filter(
+    (edge): edge is Wire => edge.kind === 'wire' && edge.from !== solarDomain,
+  );
   const domainIds = new Map(graph.domains.map((d) => [d.id, d]));
   const baseBindings = new Map(graph.bindings.map((b) => [b.id, b]));
   const domain = (id: string) =>
@@ -472,7 +480,9 @@ export function fitDcDesign(
     endpoints.set(domain_id, endpoint);
   }
   const domainsAndLoads = [
-    ...graph.domains.filter((d) => !externalSources.has(d.id)).map((d) => d.id),
+    ...graph.domains
+      .filter((d) => d.id !== solarDomain && !externalSources.has(d.id))
+      .map((d) => d.id),
     ...(requirements.project_demands ?? []).map((d) => d.id),
   ];
   for (const id of domainsAndLoads) {
@@ -574,7 +584,9 @@ export function fitDcDesign(
   }
   const physicalSources = [
     ...sources.map(({ id }) => id),
-    ...sourceDesigns.map(({ id }) => 'domain.source.' + id),
+    ...sourceDesigns
+      .filter(({ id }) => id !== input.solar?.id)
+      .map(({ id }) => 'domain.source.' + id),
   ];
   const completeFaults = coordinated
     ? physicalSources.every((id) => sourceFaults.has(id))
@@ -591,7 +603,7 @@ export function fitDcDesign(
   const pairedCable = new Map<string, DcDesignCable>();
   const wireFaults = new Map<string, DcDesignFault>();
   const reversePair = (wire: Wire) =>
-    input.schema_version === 'dc-system-design.v3'
+    isInstalledDesign(input)
       ? original.find((other) => wire.from === other.to && wire.to === other.from)
       : undefined;
   const wirePhysicalId = (wire: Wire) =>
@@ -661,10 +673,9 @@ export function fitDcDesign(
         ),
     );
     const reachableFeeds = physicalSources.filter((endpoint) => connected(endpoint, wire.from));
-    const feed_endpoints =
-      input.schema_version === 'dc-system-design.v3'
-        ? reachableFeeds
-        : sources.filter((s) => connected(s.id, wire.from)).map((s) => s.id);
+    const feed_endpoints = isInstalledDesign(input)
+      ? reachableFeeds
+      : sources.filter((s) => connected(s.id, wire.from)).map((s) => s.id);
     const reversibleDomain = sourceDesigns.find(
       (source) => source.reversible && d.id === 'domain.source.' + source.id,
     );
@@ -1037,22 +1048,21 @@ export function fitDcDesign(
         };
       })
     : undefined;
-  const shared =
-    input.schema_version === 'dc-system-design.v3'
-      ? physical_circuits?.flatMap((circuit) =>
-          circuit.directions.length === 2
-            ? [
-                {
-                  id: circuit.id,
-                  wire_edge_ids: [
-                    circuit.directions[0]!.wire_edge_id,
-                    circuit.directions[1]!.wire_edge_id,
-                  ] as const,
-                },
-              ]
-            : [],
-        )
-      : undefined;
+  const shared = isInstalledDesign(input)
+    ? physical_circuits?.flatMap((circuit) =>
+        circuit.directions.length === 2
+          ? [
+              {
+                id: circuit.id,
+                wire_edge_ids: [
+                  circuit.directions[0]!.wire_edge_id,
+                  circuit.directions[1]!.wire_edge_id,
+                ] as const,
+              },
+            ]
+          : [],
+      )
+    : undefined;
   return {
     handoff: shared?.length
       ? { ...allocated.handoff, shared_dc_cables: shared }
@@ -1070,6 +1080,218 @@ export function fitDcDesign(
   };
 }
 
+/** PV input strings have different potentials within the same source domain.
+ * Use the common conductor and field attachment selectors while keeping the
+ * emitted sections on their exact physical poles. */
+export function fitDcPvArray(
+  input: DcDesignInput,
+  choice: DcSolarArrayChoice,
+  envelope: ReturnType<typeof evaluateSolarArray>,
+  controller: ComponentLibraryRecord,
+  controllerBinding: InstalledPowerBinding,
+  choose: ChooseDesignOption,
+) {
+  const solar = input.solar!;
+  const domain_id = controllerBinding.domain_id;
+  const routing = solar.routing;
+  const volts = envelope.max_voc_v ?? choice.reference_vmp_v;
+  const current = envelope.per_string_isc_a ?? choice.reference_imp_a / choice.parallel_count;
+  if (volts <= routing.maximum_string_drop_v) return;
+  const basis = {
+    ...input.installation,
+    assumption_id: routing.assumption_id,
+    maximum_drop_v: routing.maximum_string_drop_v,
+  };
+  const instances: NonNullable<FittedWiringHandoff['component_instances']>[number][] = [];
+  const endpoints = new Map<string, Endpoint>();
+  const designCurrent = new Map<
+    string,
+    ReturnType<typeof proposeLead> & {
+      physical_id: string;
+      case_currents_a: readonly number[];
+    }
+  >();
+  const fitted: FittedConductorRun[] = [];
+  const endpoint = (instance_id: string, port_id: string, record: ComponentLibraryRecord) => {
+    const id = instance_id + ':' + port_id;
+    const value = { binding: { id, instance_id, port_id, domain_id }, record };
+    endpoints.set(id, value);
+    return value;
+  };
+  const strings = envelope.installation.strings.map((string) => {
+    const controllerEnd = endpoint(controllerBinding.instance_id, string.terminal_id, controller);
+    const members = Array.from({ length: string.series_count }, (_, index) => {
+      const id = string.id + '.module.' + (index + 1);
+      instances.push({ id, component_id: choice.module.id, status: 'selected' });
+      return endpoint(id, choice.port_id, choice.module);
+    });
+    const routes: {
+      from: Endpoint;
+      to: Endpoint;
+      poles: readonly ['positive' | 'negative', 'positive' | 'negative'];
+      length: number;
+    }[] = [
+      {
+        from: controllerEnd,
+        to: members[0]!,
+        poles: ['negative', 'negative'],
+        length: routing.string_home_run_length_m,
+      },
+      ...members.slice(1).map((member, j) => ({
+        from: members[j]!,
+        to: member,
+        poles: ['positive', 'negative'] as const,
+        length: routing.intermodule_length_m,
+      })),
+    ];
+    const selected =
+      solar.string_fault && routing.string_home_run_length_m > basis.source_to_protector_length_m
+        ? choose(
+            'pv-protector:' + string.id,
+            breakerOptions(input.catalog, volts, basis.ambient_c).filter(
+              (row) =>
+                row.rating.continuous_a >= current &&
+                row.rating.breaker?.direction === 'bidirectional' &&
+                row.record.switching?.controlled_relationship_ids.includes(row.relationship_id) &&
+                (choice.module.engineering_profile?.pv?.max_series_fuse_a?.value ?? Infinity) >=
+                  (row.rating.nominal_a ?? row.rating.continuous_a),
+            ),
+            ({ record }) => record.id,
+          )
+        : undefined;
+    let protector: InstalledPvArray['strings'][number]['protector'];
+    if (selected) {
+      const id = string.id + '.protector';
+      const { line, load, record, relationship_id } = selected;
+      const lineEnd = endpoint(id, line, record);
+      const loadEnd = endpoint(id, load, record);
+      const closed = record.switching?.configurations.find((row) =>
+        row.active_relationship_ids.includes(relationship_id),
+      );
+      const open = record.switching?.configurations.find(
+        (row) => !row.active_relationship_ids.includes(relationship_id),
+      );
+      protector = {
+        instance_id: id,
+        relationship_id,
+        line_port_id: line,
+        load_port_id: load,
+        ...(closed ? { closed_configuration_id: closed.id } : {}),
+        ...(open ? { open_configuration_id: open.id } : {}),
+      };
+      instances.push({ id, component_id: record.id, status: 'selected' });
+      routes.push(
+        {
+          from: members.at(-1)!,
+          to: lineEnd,
+          poles: ['positive', 'positive'],
+          length: basis.source_to_protector_length_m,
+        },
+        {
+          from: loadEnd,
+          to: controllerEnd,
+          poles: ['positive', 'positive'],
+          length: routing.string_home_run_length_m - basis.source_to_protector_length_m,
+        },
+      );
+    } else {
+      routes.push({
+        from: members.at(-1)!,
+        to: controllerEnd,
+        poles: ['positive', 'positive'],
+        length: routing.string_home_run_length_m,
+      });
+    }
+    const wireIds = routes.map(({ from, to, poles, length }, index) => {
+      const id = string.id + '.wire.' + (index + 1);
+      const wire = { id, kind: 'wire' as const, from: from.binding.id, to: to.binding.id };
+      const lead = proposeLead(
+        wire,
+        current * volts,
+        volts,
+        length,
+        input.cables,
+        basis,
+        selected?.rating.continuous_a ?? 0,
+        from,
+        to,
+        choose,
+        0,
+        poles,
+      );
+      designCurrent.set(id, { ...lead, physical_id: id, case_currents_a: [lead.design_current_a] });
+      fitted.push({
+        wire_edge_id: id,
+        outgoing: { ...lead.cable.cable, length_m: length },
+        terminations: [from, to].map((point, i) =>
+          attachment(
+            point,
+            point.binding.id,
+            poles[i]!,
+            lead.cable,
+            volts,
+            lead.design_current_a,
+            basis.ambient_c,
+          ),
+        ),
+      });
+      return id;
+    });
+    return {
+      id: string.id,
+      module_port_id: choice.port_id,
+      module_instance_ids: members.map((member) => member.binding.instance_id),
+      ...(protector ? { protector } : {}),
+      wireIds,
+    };
+  });
+  const allocated = checkDcAttachments(
+    { fitted_conductors: fitted },
+    endpoints,
+    Array.from(endpoints.values(), ({ binding }) => binding),
+    new Map(Array.from(endpoints, ([id, row]) => [id, row.record])),
+    designCurrent,
+    basis,
+    choose,
+    // The installed string proof owns the applicable current-limited or
+    // protective-device withstand basis for each physical leg.
+    true,
+  );
+  const topology: InstalledPvArray = {
+    version: 'installed-pv-array.v1',
+    source_domain_id: domain_id,
+    input_binding_id: controllerBinding.id,
+    controller_instance_id: controllerBinding.instance_id,
+    installation: envelope.installation,
+    assumption_id: routing.assumption_id,
+    ...(solar.cell_conditions ? { cell_assumption_id: solar.cell_conditions.assumption_id } : {}),
+    ambient_c: basis.ambient_c,
+    maximum_string_drop_v: routing.maximum_string_drop_v,
+    ...(solar.string_fault ? { fault: solar.string_fault } : {}),
+    ...(solar.require_string_isolation === undefined
+      ? {}
+      : { require_string_isolation: solar.require_string_isolation }),
+    strings: strings.map(({ wireIds, ...string }) => ({
+      ...string,
+      wires: wireIds.map((id) => {
+        const run = allocated.handoff.fitted_conductors!.find((row) => row.wire_edge_id === id)!;
+        const [from, to] = run.terminations!.map((term) => ({
+          ...term,
+          endpoint_id: endpoints.get(term.endpoint_id)!.binding.instance_id,
+        }));
+        return {
+          id,
+          cable_id: designCurrent.get(id)!.cable.id,
+          leg: run.outgoing,
+          from: from!,
+          to: to!,
+        };
+      }),
+    })),
+  };
+  return { topology, instances, attachment_decisions: allocated.decisions };
+}
+
 /** Internal interconnects are actual individual conductors. A series midpoint
  * joins opposite terminal polarities at one physical connection. It is not a
  * second full-bank DC domain or a parallel return cable. */
@@ -1084,7 +1306,7 @@ export function fitDcStorageInterconnections(
   const volts = proposal.nominal_voltage_v;
   if (!routing || volts === null || volts <= routing.maximum_string_drop_v) return;
   const domain_id = 'storage.assembly';
-  const installed = input.schema_version === 'dc-system-design.v3';
+  const installed = isInstalledDesign(input);
   const memberFault = input.storage.assembly?.member_fault;
   const stringFault = input.storage.assembly?.string_fault;
   const combinedFault = input.installation.combined_house_fault;
@@ -1161,6 +1383,9 @@ export function fitDcStorageInterconnections(
       (row) =>
         row.rating.breaker?.direction === 'bidirectional' &&
         row.rating.continuous_a >= peak &&
+        // A PV-rated protector can coexist in the E4 catalog. Its high
+        // working voltage alone cannot rate interruption in the house loop.
+        (!input.solar || voltageFits(row.rating.interruption?.voltage_v, volts)) &&
         row.record.switching?.controlled_relationship_ids.includes(row.relationship_id),
     );
     const selectedProtection =

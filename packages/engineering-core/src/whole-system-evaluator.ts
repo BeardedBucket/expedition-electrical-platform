@@ -1,5 +1,6 @@
 import { evaluateOperationalInstalledSystem } from './installed-operational-adequacy.js';
 import { evaluateInstalledPvCircuit } from './installed-pv-circuit.js';
+import { evaluateInstalledPvArray } from './installed-pv-array.js';
 import { type EngineeringEvaluationContext } from './evaluation-authority.js';
 import type { ProjectPolicyAuthority } from './project-policy-authority.js';
 import { scopedFunctionalCheckStatus } from './functional-engineering-evaluation.js';
@@ -207,11 +208,13 @@ export const evaluateInstalledSystem = (
         evaluationContext,
       )
     : undefined;
+  const pvArray = evaluateInstalledPvArray(context);
   const assembly = evaluateInstalledStorageAssembly(context);
   const { bindingStates, routedSources } = evaluateInstalledPowerTopology(
     context,
     functional,
     assembly,
+    pvArray,
   );
   const instantaneous = !!request.requirements.operating_point;
   const energy: EngineeringPassport['result']['energy'] = instantaneous

@@ -1,4 +1,5 @@
 import { directionalDcRating } from './directional-dc-conversion.js';
+import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -24,19 +25,23 @@ export const sourceAvailability = (
   source: DcDesignSource,
   point: DcDesignOperatingCase,
 ) =>
-  source.reversible && point.active_load_ids.includes(source.reversible.load_id)
-    ? 0
-    : Math.min(
-        source.id === input.source.id
-          ? point.source_available_w
-          : (point.additional_source_available_w?.[source.id] ?? 0),
-        source.maximum_current_a * source.voltage_v,
-      );
+  source.id === input.solar?.id
+    ? (point.additional_source_available_w?.[source.id] ?? 0)
+    : source.reversible && point.active_load_ids.includes(source.reversible.load_id)
+      ? 0
+      : Math.min(
+          source.id === input.source.id
+            ? point.source_available_w
+            : (point.additional_source_available_w?.[source.id] ?? 0),
+          source.maximum_current_a * source.voltage_v,
+        );
 
 export type DcSourceEquipment = {
   source: DcDesignSource;
   efficiency: number;
   output_max_w: number;
+  solar_input_limit_w?: number;
+  solar_trackers?: readonly { reference_w: number; maximum_w: number }[];
   operating_status: 'satisfied' | 'unresolved' | 'blocked';
 };
 
@@ -48,6 +53,11 @@ export function qualifyDcSource(
   record: ComponentLibraryRecord | undefined,
   volts: number,
   forwardPathId?: string,
+  solarInput?: {
+    maximum_w: number | null;
+    trackers: NonNullable<DcSourceEquipment['solar_trackers']>;
+    status: DcSourceEquipment['operating_status'];
+  },
 ): DcSourceEquipment | undefined {
   const path = forwardPathId
     ? record?.power_paths?.find((candidate) => candidate.id === forwardPathId)
@@ -100,7 +110,14 @@ export function qualifyDcSource(
     source,
     efficiency,
     output_max_w,
+    ...(solarInput
+      ? {
+          solar_input_limit_w: solarInput.maximum_w ?? 0,
+          solar_trackers: solarInput.trackers,
+        }
+      : {}),
     operating_status:
+      solarInput?.status === 'blocked' ||
       (directional &&
         (directional.mode !== 'charge' ||
           volts < directional.output_voltage_v.min ||
@@ -109,7 +126,8 @@ export function qualifyDcSource(
       (inputRange && (range.min < inputRange.min || range.max > inputRange.max))
         ? 'blocked'
         : !source.regulation ||
-            (!mode && !directional) ||
+            solarInput?.status === 'unresolved' ||
+            (!mode && !directional && !solarInput) ||
             (source.reversible && source.reversible.source_separation !== 'confirmed') ||
             !inputRange ||
             (inputA === undefined && inputW === undefined) ||
@@ -151,13 +169,29 @@ export function proposeDcDispatch(
   const windows = operatingWindows(input).map((window) => {
     const { state } = window;
     const load_bus_w = loadPower(state);
-    const capacity = sources.map(({ source, efficiency, output_max_w }) => {
-      const inputW = sourceAvailability(input, source, state);
-      return {
-        available_input_w: inputW,
-        available_output_w: Math.min(inputW * efficiency, output_max_w),
-      };
-    });
+    const capacity = sources.map(
+      ({ source, efficiency, output_max_w, solar_input_limit_w, solar_trackers }) => {
+        const resource = sourceAvailability(input, source, state);
+        const inputW =
+          solar_input_limit_w === undefined
+            ? resource
+            : availablePvInputW(
+                resource,
+                Math.min(solar_input_limit_w, output_max_w / efficiency),
+                solar_trackers ?? [],
+              );
+        return {
+          available_input_w: inputW,
+          available_output_w: Math.min(inputW * efficiency, output_max_w),
+          ...(solar_input_limit_w === undefined
+            ? {}
+            : {
+                resource_input_w: resource,
+                clipped_input_w: resource - inputW,
+              }),
+        };
+      },
+    );
     const available = capacity.reduce((sum, row) => sum + row.available_output_w, 0);
     const availableStorage =
       storageStrings === undefined
