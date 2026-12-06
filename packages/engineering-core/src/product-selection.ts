@@ -410,8 +410,46 @@ export const evaluateProductSelection = (
     warnings: policy.status === 'approved' ? [] : ['selection_policy_requires_human_review'],
     ...(functional ? { functional_engineering: functional } : {}),
   };
-  return { ...body, result_digest: passportDigest(body) };
+  const result = { ...body, result_digest: passportDigest(body) };
+  producedSelections.set(result, { digest: result.result_digest, evaluationContext });
+  return result;
 };
+
+const producedSelections = new WeakMap<
+  ProductSelectionResult,
+  {
+    digest: string;
+    evaluationContext?: EngineeringEvaluationContext;
+  }
+>();
+
+/** Repeated point and recommendation handoffs can reuse a selection that this
+ * process already evaluated. Identity confers no authority after edits.
+ * Recompute the full portable digest and compare the private original before
+ * reuse. Deserialized or changed selections go through complete replay. */
+export function validateSelectionForHandoff(
+  selection: ProductSelectionResult,
+  evaluationContext?: EngineeringEvaluationContext,
+): ProductSelectionResult {
+  const produced = producedSelections.get(selection);
+  if (
+    produced?.digest === selection.result_digest &&
+    produced.evaluationContext === evaluationContext
+  ) {
+    const { result_digest, ...body } = selection;
+    if (passportDigest(body) === result_digest) {
+      assertEvaluationContext(
+        evaluationContext,
+        selection.input.corpus,
+        selection.evaluation_provenance,
+      );
+      const snapshot = JSON.parse(serializePassportValue(selection)) as ProductSelectionResult;
+      producedSelections.set(snapshot, produced);
+      return snapshot;
+    }
+  }
+  return parseProductSelection(serializePassportValue(selection), evaluationContext);
+}
 
 const reconstruct = (
   value: unknown,

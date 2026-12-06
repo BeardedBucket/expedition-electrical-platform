@@ -2,6 +2,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import type { InstalledPowerEdge, InstalledPowerTopology } from './installed-power-topology.js';
+import { storagePhysicalBinding } from './installed-storage-assembly.js';
 
 type PassiveEdge = Exclude<InstalledPowerEdge, { kind: 'power_path' }>;
 
@@ -50,15 +51,26 @@ export function fittedDemandBinding(context: InstalledSystemContext, endpoint: s
 
 /** A Phase 4 load route can start at a bus while its storage feed is a
  * separate directed route. An exact, unique passive approach to that bus can
- * establish source and return ownership. Multiple approaches stay separate
- * fault-feed obligations and cannot imply a selected operating source. */
-export function fittedSupplyApproach(context: InstalledSystemContext, bus: string) {
+ * establish source and return ownership. The integrated AC proof can use the
+ * exact source binding retained by circuit sizing to identify its physical
+ * return approach. Other approaches remain independent fault-feed obligations. */
+export function fittedSupplyApproach(
+  context: InstalledSystemContext,
+  bus: string,
+  sizingSources?: readonly string[],
+) {
   if (!context.topology.fitted_route_realization || !context.domains.has(bus)) return [];
   const approaches = context.request.requirements.supplies.filter(
     (route) => route.to === bus && context.bindings.has(route.from) && route.edge_ids.length,
   );
-  if (approaches.length !== 1) return [];
-  const route = approaches[0]!;
+  const selected =
+    context.topology.ac_system && sizingSources?.length
+      ? approaches.filter((route) =>
+          sizingSources.includes(storagePhysicalBinding(context, route.from)?.id ?? route.from),
+        )
+      : approaches;
+  if (selected.length !== 1) return [];
+  const route = selected[0]!;
   let cursor = route.from;
   const visited = new Set([cursor]);
   const edges = [];

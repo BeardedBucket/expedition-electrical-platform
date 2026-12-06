@@ -91,9 +91,11 @@ export const generateArchitectures = (
       1 && req.charging_sources.filter((source) => source.kind === 'shore').length === 1;
   // One AC functional domain can combine with one shore function, regardless
   // of endpoint count. Different domains or shore sources have no pairing search.
-  const arrangements = canCombine
-    ? [...new Set(policySnapshot.ac_function_arrangements)].sort()
-    : (['separate'] as const);
+  const arrangements = req.ac_feeder
+    ? [req.ac_feeder.arrangement]
+    : canCombine
+      ? [...new Set(policySnapshot.ac_function_arrangements)].sort()
+      : (['separate'] as const);
   const explored = voltages.length * arrangements.length;
   // Reject before allocating candidate topologies; truncation would silently hide
   // legitimate alternatives. 16 voltage choices x 2 arrangements is schema-bound.

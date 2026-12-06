@@ -40,6 +40,7 @@ export type DcSourceEquipment = {
   source: DcDesignSource;
   efficiency: number;
   output_max_w: number;
+  available_input_w?: (point: DcDesignOperatingCase) => number;
   solar_input_limit_w?: number;
   solar_trackers?: readonly { reference_w: number; maximum_w: number }[];
   operating_status: 'satisfied' | 'unresolved' | 'blocked';
@@ -170,8 +171,15 @@ export function proposeDcDispatch(
     const { state } = window;
     const load_bus_w = loadPower(state);
     const capacity = sources.map(
-      ({ source, efficiency, output_max_w, solar_input_limit_w, solar_trackers }) => {
-        const resource = sourceAvailability(input, source, state);
+      ({
+        source,
+        efficiency,
+        output_max_w,
+        solar_input_limit_w,
+        solar_trackers,
+        available_input_w,
+      }) => {
+        const resource = available_input_w?.(state) ?? sourceAvailability(input, source, state);
         const inputW =
           solar_input_limit_w === undefined
             ? resource
@@ -250,24 +258,6 @@ export function proposeDcDispatch(
       const hours = step.end_h - step.start_h;
       const load = window.slice.load_bus_w!;
       const servedLoad = step.unserved_wh > 0 ? step.delivered_wh / hours : load;
-      // Dispatch generation actually consumed at this SOC, then allocate it
-      // to explicit controller priorities. Availability is never a command.
-      let remaining = Math.min(window.available, (step.generation_wh - step.curtailed_wh) / hours);
-      const dispatch: DcDesignSourceDispatch[] = sources.map(({ source, efficiency }, i) => {
-        const capacity = window.capacity[i]!;
-        const delivered_output_w = Math.min(capacity.available_output_w, remaining);
-        remaining -= delivered_output_w;
-        const delivered_input_w = delivered_output_w / efficiency;
-        return {
-          source_id: source.id,
-          ...capacity,
-          delivered_output_w,
-          delivered_input_w,
-          conversion_loss_w: delivered_input_w - delivered_output_w,
-          curtailed_output_w: capacity.available_output_w - delivered_output_w,
-        };
-      });
-      const output = dispatch.reduce((sum, source) => sum + source.delivered_output_w, 0);
       const initialWh =
         step.starting_wh ??
         (index === 0 && 'initial_wh' in trajectory
@@ -295,12 +285,42 @@ export function proposeDcDispatch(
       // confirmation comes from the trajectory and must not be inferred from
       // the commanded dispatch when sources cannot meet a charge objective.
       const limit = chargeAcceptance ?? window.slice.charge_limit_a!;
+      // Dispatch generation actually consumed at this SOC, then allocate it
+      // to explicit controller priorities. Availability is never a command.
+      // Reprojecting energy to power after an SOC split can round above
+      // the exact bus setpoint. Retain the independently authorized load
+      // plus acceptance ceiling for the integrated dispatcher.
+      const busCeiling = input.ac ? servedLoad + volts * limit : Number.POSITIVE_INFINITY;
+      let remaining = Math.min(
+        window.available,
+        (step.generation_wh - step.curtailed_wh) / hours,
+        busCeiling,
+      );
+      const dispatch: DcDesignSourceDispatch[] = sources.map(({ source, efficiency }, i) => {
+        const capacity = window.capacity[i]!;
+        const delivered_output_w = Math.min(capacity.available_output_w, remaining);
+        remaining -= delivered_output_w;
+        const delivered_input_w = delivered_output_w / efficiency;
+        return {
+          source_id: source.id,
+          ...capacity,
+          delivered_output_w,
+          delivered_input_w,
+          conversion_loss_w: delivered_input_w - delivered_output_w,
+          curtailed_output_w: capacity.available_output_w - delivered_output_w,
+        };
+      });
+      const output = Math.min(
+        busCeiling,
+        dispatch.reduce((sum, source) => sum + source.delivered_output_w, 0),
+      );
       const charge = evaluateChargingBus({
         bus_voltage_v: volts,
         source_available_w: window.available,
         source_dispatched_w: output,
         load_bus_w: servedLoad,
         battery_current_limit_a: limit,
+        ...(input.ac ? { computed_bus_setpoint: true } : {}),
         ...(window.state.charge_enabled === undefined
           ? {}
           : { charge_enabled: window.state.charge_enabled }),
@@ -326,6 +346,10 @@ export function proposeDcDispatch(
         charge_shortfall:
           window.available > 0 &&
           chargeAcceptance !== undefined &&
+          // In an AC outage a partially available DC source can offset
+          // inverter duty while the battery supplies the remaining load.
+          // A zero requested charge current makes no charging claim.
+          (input.ac === undefined || chargeAcceptance > 0) &&
           window.available < load + chargeAcceptance * volts,
         dispatch_status:
           sources.some((source) => source.operating_status === 'blocked') ||

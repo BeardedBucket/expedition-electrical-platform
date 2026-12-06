@@ -13,6 +13,26 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
         "fixed_house_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+        "ac_feeder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "arrangement",
+            "voltage_v",
+            "frequency_hz",
+            "inverter_input_w",
+            "charger_output_w"
+          ],
+          "properties": {
+            "version": { "const": "single-phase-ac-feeder.v1" },
+            "arrangement": { "enum": ["combined", "separate"] },
+            "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+            "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+            "inverter_input_w": { "type": "number", "minimum": 0 },
+            "charger_output_w": { "type": "number", "minimum": 0 }
+          }
+        },
         "central_dc_feeder": {
           "type": "object",
           "additionalProperties": false,

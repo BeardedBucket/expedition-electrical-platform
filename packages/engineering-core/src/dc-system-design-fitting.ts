@@ -5,7 +5,7 @@ import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
-import { isInstalledDesign } from './dc-system-design-contracts.js';
+import { isInstalledDesign, usesExactPv } from './dc-system-design-contracts.js';
 import type { DcSolarArrayChoice, evaluateSolarArray } from './dc-system-design-pv.js';
 import type { InstalledPvArray } from './installed-pv-array.js';
 import { type planDcStorageAssembly, storageAssemblyDuty } from './dc-system-design-storage.js';
@@ -227,6 +227,8 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
     for (const route of bound.input.requirements.supplies) {
       const load = input.loads.find((r) => route.to === 'demand.' + r.id);
       let watts = load && point.active_load_ids.includes(load.id) ? load.running_power_w : 0;
+      if (route.id === 'ac.coupling.inversion') watts = point.ac?.inverter_input_w ?? 0;
+      if (route.id === 'ac.coupling.charge') watts = point.ac?.charger_output_w ?? 0;
       const supply = point.source_dispatch?.find(
         (source) => route.id === 'charge.' + source.source_id,
       );
@@ -489,7 +491,7 @@ export function fitDcDesign(
   }
   const domainsAndLoads = [
     ...graph.domains
-      .filter((d) => d.id !== solarDomain && !externalSources.has(d.id))
+      .filter((d) => d.kind !== 'ac' && d.id !== solarDomain && !externalSources.has(d.id))
       .map((d) => d.id),
     ...(requirements.project_demands ?? []).map((d) => d.id),
   ];
@@ -528,7 +530,11 @@ export function fitDcDesign(
   const sources = graph.bindings.filter(
     (b) =>
       (installedStorage && b.id === 'storage.dc') ||
-      endpoints.get(b.id)?.record.ports?.some((p) => p.id === b.port_id && p.direction !== 'input'),
+      endpoints
+        .get(b.id)
+        ?.record.ports?.some(
+          (p) => p.id === b.port_id && p.domain !== 'ac' && p.direction !== 'input',
+        ),
   );
   const segments: NonNullable<FittedWiringHandoff['route_refinement']>['segments'][number][] = [];
   const fitted_conductors: FittedConductorRun[] = [],
@@ -575,6 +581,10 @@ export function fitDcDesign(
   };
   if (coordinated) {
     ownFault('storage.dc', basis.storage_fault);
+    if (input.ac)
+      for (const id of ['ac.combined.dc', 'ac.charger.dc']) {
+        if (baseBindings.has(id)) ownFault(id, input.ac.charger_dc_fault);
+      }
     for (const source of sourceDesigns) {
       ownFault('domain.source.' + source.id, source.input_fault);
       ownFault('charging.' + source.id + '.dc', source.output_fault);
@@ -1100,7 +1110,7 @@ export function fitDcPvArray(
   choose: ChooseDesignOption,
 ) {
   const solar = input.solar!;
-  const exact = input.schema_version === 'dc-system-design.v5';
+  const exact = usesExactPv(input);
   const domain_id = controllerBinding.domain_id;
   const routing = solar.routing;
   const volts = envelope.max_voc_v ?? choice.reference_vmp_v;
@@ -1355,10 +1365,7 @@ export function fitDcPvArray(
     true,
   );
   const topology: InstalledPvArray = {
-    version:
-      input.schema_version === 'dc-system-design.v5'
-        ? 'installed-pv-array.v2'
-        : 'installed-pv-array.v1',
+    version: usesExactPv(input) ? 'installed-pv-array.v2' : 'installed-pv-array.v1',
     source_domain_id: domain_id,
     input_binding_id: controllerBinding.id,
     controller_instance_id: controllerBinding.instance_id,

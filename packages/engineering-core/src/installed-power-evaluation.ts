@@ -1554,7 +1554,16 @@ export const evaluateInstalledPowerTopology = (
             ),
           ),
       );
+      const acCharge =
+        context.topology.ac_system &&
+        supply.id === 'ac.coupling.charge' &&
+        supply.to === request.requirements.house_domain_id &&
+        supply.from ===
+          (context.topology.ac_system.arrangement === 'combined'
+            ? 'ac.combined.dc'
+            : 'ac.charger.dc');
       const supplied =
+        acCharge ||
         pvSource ||
         request.requirements.operating_point.external_supplies.some(
           (s) => s.domain_id === supply.from,

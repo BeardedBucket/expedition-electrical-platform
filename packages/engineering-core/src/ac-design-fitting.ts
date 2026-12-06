@@ -1,0 +1,314 @@
+import type {
+  AcArrangement,
+  AcDesignRequirements,
+  AcEquipmentRole,
+  FittedAcEquipment,
+  FittedAcLead,
+  InstalledAcSystem,
+} from './ac-design-contracts.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import type { DcDesignInput } from './dc-system-design-contracts.js';
+import type { ChooseDesignOption } from './dc-system-design-search.js';
+import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
+import { circuitTerminationChecks } from './installed-circuit.js';
+import { logicalElectricalConnections } from './physical-connections.js';
+
+export const acConductors = ['ac_line', 'ac_neutral', 'protective_earth'] as const;
+
+type End = { instance: string; port: string };
+type Segment = {
+  id: string;
+  from: End;
+  to: End;
+  length: number;
+  duty:
+    'shore' | 'generator' | 'inverter' | 'charger' | 'external' | 'service' | { branch: string };
+  source_exposure: boolean;
+};
+type Role = { id: string; kind: AcEquipmentRole };
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export function acInstallationInventory(design: AcDesignRequirements, arrangement: AcArrangement) {
+  const roles: Role[] = [];
+  const segments: Segment[] = [];
+  const { installation: basis } = design;
+  const add = (name: string, kind: AcEquipmentRole) => {
+    const id = 'ac.' + name;
+    roles.push({ id, kind });
+    return (port: string): End => ({ instance: id, port });
+  };
+  const lead = (
+    id: string,
+    from: End,
+    to: End,
+    length: number,
+    duty: Segment['duty'],
+    source_exposure = false,
+  ) => segments.push({ id: 'ac.' + id, from, to, length, duty, source_exposure });
+  const selector = add('selector', 'selector');
+  for (const source of ['shore', 'generator'] as const) {
+    const input = add(source, source);
+    const breaker = add(source + '-protection', 'protection');
+    lead(
+      source + '.exposure',
+      input('source'),
+      breaker('input'),
+      basis.source_to_protector_m,
+      source,
+      true,
+    );
+    lead(source + '.selected', breaker('output'), selector(source), basis.source_lead_m, source);
+  }
+  const main = add('main-protection', 'protection');
+  if (arrangement === 'combined') {
+    const combined = add('combined', 'combined');
+    lead('external', selector('output'), combined('input'), basis.equipment_lead_m, 'external');
+    lead(
+      'service.exposure',
+      combined('output'),
+      main('input'),
+      basis.source_to_protector_m,
+      'service',
+      true,
+    );
+  } else {
+    const inverter = add('inverter', 'inverter');
+    const inverterBreaker = add('inverter-protection', 'protection');
+    const charger = add('charger', 'charger');
+    const chargerBreaker = add('charger-protection', 'protection');
+    const transfer = add('transfer', 'transfer');
+    const inputPanel = add('input-panel', 'panel');
+    lead('external', selector('output'), inputPanel('input'), basis.equipment_lead_m, 'external');
+    lead(
+      'external.transfer',
+      inputPanel('branch.1'),
+      transfer('external'),
+      basis.equipment_lead_m,
+      'service',
+    );
+    lead(
+      'charger.feed',
+      inputPanel('branch.2'),
+      chargerBreaker('input'),
+      basis.equipment_lead_m,
+      'charger',
+    );
+    lead(
+      'charger.input',
+      chargerBreaker('output'),
+      charger('input'),
+      basis.equipment_lead_m,
+      'charger',
+    );
+    lead(
+      'inverter.exposure',
+      inverter('output'),
+      inverterBreaker('input'),
+      basis.source_to_protector_m,
+      'inverter',
+      true,
+    );
+    lead(
+      'inverter.output',
+      inverterBreaker('output'),
+      transfer('inverter'),
+      basis.equipment_lead_m,
+      'inverter',
+    );
+    lead('transfer.output', transfer('output'), main('input'), basis.equipment_lead_m, 'service');
+  }
+  const panel = add('panel', 'panel');
+  lead('main-feeder', main('output'), panel('input'), basis.feeder_m, 'service');
+  for (const [index, load] of design.loads.entries()) {
+    const breaker = add('branch-protection.' + load.id, 'protection');
+    const outlet = add('outlet.' + load.id, 'outlet');
+    const duty = { branch: load.id };
+    lead(
+      'branch.' + load.id + '.input',
+      panel('branch.' + String(index + 1)),
+      breaker('input'),
+      basis.source_to_protector_m,
+      duty,
+    );
+    lead(
+      'branch.' + load.id + '.output',
+      breaker('output'),
+      outlet('input'),
+      load.lead_length_m,
+      duty,
+    );
+  }
+  return { roles, segments };
+}
+
+export function qualifiedAcProfile(record: ComponentLibraryRecord | undefined) {
+  const profile = record?.ac_equipment;
+  return record &&
+    profile &&
+    hasCurrentCanonicalVerification(record) &&
+    profile.source_ref_ids.length > 0 &&
+    profile.source_ref_ids.every((id) => record.source_refs?.some((source) => source.id === id))
+    ? profile
+    : undefined;
+}
+
+export function acTerminal(
+  record: ComponentLibraryRecord,
+  port: string,
+  conductor: (typeof acConductors)[number],
+) {
+  const view = logicalElectricalConnections(record).find(
+    (entry) => entry.port_id === port && entry.domain === 'ac',
+  );
+  const pointId = view?.conductors.find(
+    (entry) => entry.conductor === conductor,
+  )?.physical_point_id;
+  return record.connection_points?.find(
+    (entry) => entry.id === pointId && entry.connection_kind === 'field_conductor_terminal',
+  );
+}
+
+export function acTerminalRating(
+  record: ComponentLibraryRecord,
+  point?: ReturnType<typeof acTerminal>,
+) {
+  const rating = point?.termination_rating;
+  const owns = (ids: readonly string[]) =>
+    ids.length > 0 && ids.every((id) => record.source_refs?.some((ref) => ref.id === id));
+  return rating &&
+    !rating.additional_conditions?.length &&
+    owns(rating.source_ref_ids) &&
+    Object.values(rating.attribute_source_ref_ids ?? {}).every(owns)
+    ? rating
+    : undefined;
+}
+
+export function fittedAcTermination(
+  record: ComponentLibraryRecord,
+  endpoint: End,
+  lead: FittedAcLead['conductor'],
+) {
+  const port = record.ac_equipment?.ports[endpoint.port];
+  const point = port === undefined ? undefined : acTerminal(record, port, lead);
+  const rating = point && acTerminalRating(record, point);
+  if (!point) return;
+  return {
+    endpoint_id: endpoint.instance,
+    point_id: point.id,
+    conductor: lead,
+    ...(rating?.torque_nm === undefined ? {} : { torque_nm: rating.torque_nm.min }),
+    // The field proposal binds the published termination family. The
+    // independent wire/rating checks establish whether that proposal fits.
+    ...(rating?.mating_family
+      ? { mating_family: rating.mating_family, mating_verified: true }
+      : {}),
+  };
+}
+
+export function fitAcSystem(
+  input: DcDesignInput,
+  arrangement: AcArrangement,
+  converters: ReadonlyMap<string, ComponentLibraryRecord>,
+  choose: ChooseDesignOption,
+): Omit<InstalledAcSystem, 'point' | 'flow' | 'hours'> | undefined {
+  const requirements = input.ac!;
+  const inventory = acInstallationInventory(requirements, arrangement);
+  const fitted = new Map<string, ComponentLibraryRecord>();
+  const equipment: FittedAcEquipment[] = [];
+  for (const role of inventory.roles) {
+    const fixed = requirements.fixed_equipment?.[role.kind];
+    const minimumPorts = inventory.segments.flatMap((segment) =>
+      [segment.from, segment.to].filter((end) => end.instance === role.id).map((end) => end.port),
+    );
+    const options = input.catalog
+      .filter(
+        (record) => (!fixed || fixed === record.id) && record.ac_equipment?.role === role.kind,
+      )
+      .sort(byId)
+      .map((record) => ({
+        record,
+        score:
+          qualifiedAcProfile(record) &&
+          acEnvironmentalStatus(requirements, record.ac_equipment) === 'satisfied' &&
+          minimumPorts.every((port) =>
+            acConductors.every((conductor) =>
+              fittedAcTermination(record, { instance: role.id, port }, conductor),
+            ),
+          )
+            ? 0
+            : 1,
+      }))
+      .sort((a, b) => a.score - b.score);
+    const converter = converters.get(role.id);
+    const record =
+      converter ?? choose('ac:equipment:' + role.id, options, (entry) => entry.record.id)?.record;
+    if (!record) return;
+    fitted.set(role.id, record);
+    equipment.push({ instance_id: role.id, component_id: record.id });
+  }
+  const leads: FittedAcLead[] = [];
+  const stock = input.cables.filter((wire) => !wire.assembly_component_id).sort(byId);
+  for (const segment of inventory.segments) {
+    const from = fitted.get(segment.from.instance)!;
+    const to = fitted.get(segment.to.instance)!;
+    const mapped = acConductors.map((conductor) => ({
+      conductor,
+      from: fittedAcTermination(from, segment.from, conductor),
+      to: fittedAcTermination(to, segment.to, conductor),
+    }));
+    if (mapped.some((pair) => !pair.from || !pair.to)) return;
+    const compatible = stock.filter(
+      (wire) =>
+        wire.cable.ac_impedance_ohm_per_m !== undefined &&
+        wire.cable.insulation_voltage_v !== undefined &&
+        wire.cable.insulation_voltage_v >= requirements.voltage_v &&
+        mapped.every((pair) =>
+          [
+            { record: from, term: pair.from! },
+            { record: to, term: pair.to! },
+          ].every(({ record, term }) => {
+            const rating = acTerminalRating(
+              record,
+              record.connection_points?.find((row) => row.id === term.point_id),
+            );
+            const { conductor_function: _function, ...checks } = circuitTerminationChecks(
+              { ...wire.cable, length_m: segment.length },
+              term,
+              rating,
+              requirements.voltage_v,
+              'ac',
+              requirements.installation.ambient_c,
+            );
+            return !Object.values(checks).includes('blocked');
+          }),
+        ),
+    );
+    // Keep one candidate for the installed evaluator when a known adverse
+    // cable fails the screen. A wrong terminal or ampacity stays diagnosable.
+    const cable = choose(
+      'ac:cable:' + segment.id,
+      compatible.length ? compatible : stock.slice(0, 1),
+      (entry) => entry.id,
+    );
+    if (!cable) return;
+    leads.push(
+      ...mapped.map(({ conductor, from, to }) => ({
+        id: segment.id + '.' + conductor,
+        cable_id: cable.id,
+        conductor,
+        from: from!,
+        to: to!,
+        leg: { ...cable.cable, length_m: segment.length },
+      })),
+    );
+  }
+  return {
+    version: 'installed-ac-system.v1',
+    arrangement,
+    requirements,
+    equipment,
+    leads,
+    points: acPointInventory(input),
+  };
+}

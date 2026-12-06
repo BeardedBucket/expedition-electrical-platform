@@ -1,3 +1,4 @@
+import type { InstalledAcSystem } from './ac-design-contracts.js';
 import type { InstalledContactBasis, InstalledPvVoltage } from './conditional-engineering.js';
 import type { ReferenceSystem } from './reference-system.js';
 import type { InstalledConnectionVerification } from './physical-connections.js';
@@ -67,6 +68,7 @@ export interface InstalledPowerTopology {
     readonly id: string;
     readonly wire_edge_ids: readonly string[];
   }[];
+  readonly ac_system?: InstalledAcSystem;
   readonly dc_dispatch?: {
     readonly version: 'installed-dc-dispatch.v1';
     readonly assumption_id: string;

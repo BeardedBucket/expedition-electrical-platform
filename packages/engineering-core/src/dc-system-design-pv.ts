@@ -1,6 +1,10 @@
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentLibraryRecord } from './component-library.js';
-import type { DcDesignInput, DcDesignSource } from './dc-system-design-contracts.js';
+import {
+  usesExactPv,
+  type DcDesignInput,
+  type DcDesignSource,
+} from './dc-system-design-contracts.js';
 import {
   evaluateEngineeringEnvelope,
   evaluatePvControllerCapacity,
@@ -250,7 +254,7 @@ export function evaluateSolarArray(
         }
       : {}),
   };
-  const exact = input.schema_version === 'dc-system-design.v5';
+  const exact = usesExactPv(input);
   const profiles = [array.module.engineering_profile, controller.engineering_profile];
   const envelope =
     profiles.every((p) => p !== undefined) && hasCurrentCanonicalVerification(controller)

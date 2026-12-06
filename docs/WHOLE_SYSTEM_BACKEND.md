@@ -161,6 +161,22 @@ source-grounded rating for the actual hardware and conductor geometry.
 [MEAN WELL DDR-120 specification](https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF)
 [Blue Sea 6006 installation instructions](https://d2pyqmyd3fw2i.cloudfront.net/files/resources/instructions/990520240.pdf)
 
+## E5 installed single-phase AC proof
+
+Revision `installed-system-proof/1.11.0` admits the fitted AC subgraph and its
+per-passport static state. The existing component-instance register owns every
+selected device. Conversion paths bind to the same exact DC ports used by the
+common installed power graph. Source-protection discovery retains the qualified
+charger DC output as a possible feed while the installed AC proof owns its AC
+ports. The exact selection handoff holds qualification when a required
+fitted AC system is absent. The AC proof independently checks the applied source premise, continuous
+and timed loads, terminal connections, mode contacts, neutral and PE continuity,
+and source-specific interruption and total clearing. Within the same process,
+a freshly evaluated selection can be reattached after checking its complete
+portable digest against the producer's original digest and authority context.
+Detached or modified artifacts still replay from their full input. See the
+[requirements and data matrix](DC_SYSTEM_DESIGN.md#integrated-single-phase-ac-design).
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted

@@ -28,6 +28,9 @@ export interface ChargingBusPoint {
   source_dispatched_w?: number;
   load_bus_w?: number;
   battery_current_limit_a?: number;
+  /** The integrated dispatcher projected the independent A ceiling on the
+   * exact bus W setpoint. Reuse that comparison through SOC arithmetic. */
+  computed_bus_setpoint?: boolean;
   charge_enabled?: boolean;
   control?: ChargingControlPlan;
   active_source_ids: readonly string[];
@@ -108,7 +111,10 @@ export function evaluateChargingBus(point: ChargingBusPoint): ChargingBusResult 
         ? true
         : point.battery_current_limit_a === undefined
           ? undefined
-          : result.battery_charge_a <= point.battery_current_limit_a,
+          : point.computed_bus_setpoint
+            ? point.source_dispatched_w! <=
+              point.load_bus_w! + voltage * point.battery_current_limit_a
+            : result.battery_charge_a <= point.battery_current_limit_a,
       'Compare the actual battery branch current with its declared control ceiling. Manufacturer/BMS limits remain separate production checks.',
     );
     add(

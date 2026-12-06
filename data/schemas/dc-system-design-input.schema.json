@@ -26,7 +26,8 @@
         "dc-system-design.v2",
         "dc-system-design.v3",
         "dc-system-design.v4",
-        "dc-system-design.v5"
+        "dc-system-design.v5",
+        "dc-system-design.v6"
       ]
     },
     "id": {
@@ -72,6 +73,9 @@
       },
       "uniqueItems": true
     },
+    "ac": {
+      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/ac_requirements"
+    },
     "operating_cases": {
       "type": "array",
       "minItems": 1,
@@ -114,6 +118,9 @@
               "minimum": 0
             }
           },
+          "ac": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/ac_point"
+          },
           "changes": {
             "type": "array",
             "maxItems": 23,
@@ -122,6 +129,9 @@
               "additionalProperties": false,
               "required": ["offset_h"],
               "properties": {
+                "ac": {
+                  "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/ac_point"
+                },
                 "offset_h": {
                   "type": "number",
                   "exclusiveMinimum": 0
@@ -668,6 +678,9 @@
               "insulation_type": {
                 "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/insulation_type"
               },
+              "ac_impedance_ohm_per_m": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/ac_impedance_ohm_per_m"
+              },
               "insulation_voltage_v": {
                 "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/conductor_leg/properties/insulation_voltage_v"
               },
@@ -927,12 +940,17 @@
         "if": {
           "properties": {
             "schema_version": {
-              "enum": ["dc-system-design.v4", "dc-system-design.v5"]
+              "enum": ["dc-system-design.v4", "dc-system-design.v5", "dc-system-design.v6"]
             }
           }
         },
         "then": {
-          "required": ["solar"],
+          "if": { "properties": { "schema_version": { "const": "dc-system-design.v6" } } },
+          "then": {
+            "required": ["ac"],
+            "properties": { "operating_cases": { "items": { "required": ["ac"] } } }
+          },
+          "else": { "required": ["solar"] },
           "properties": {
             "additional_sources": {
               "maxItems": 2
@@ -1080,6 +1098,9 @@
                 "required": ["isolated_strings"]
               },
               "properties": {
+                "ac": {
+                  "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/ac_point"
+                },
                 "changes": {
                   "items": {
                     "not": {
@@ -1124,6 +1145,9 @@
                 "required": ["solar_available_fraction"]
               },
               "properties": {
+                "ac": {
+                  "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/ac_point"
+                },
                 "changes": {
                   "items": {
                     "not": {
@@ -1142,7 +1166,7 @@
         "properties": {
           "schema_version": {
             "not": {
-              "const": "dc-system-design.v5"
+              "enum": ["dc-system-design.v5", "dc-system-design.v6"]
             }
           }
         }

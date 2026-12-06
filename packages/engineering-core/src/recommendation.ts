@@ -9,7 +9,7 @@ import type {
   PairwiseComparison,
 } from './recommendation-contracts.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
-import { parseProductSelection } from './product-selection.js';
+import { validateSelectionForHandoff } from './product-selection.js';
 import { assertExactDemandSchedules } from './product-selection-handoff.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
@@ -178,9 +178,9 @@ export const evaluateRecommendation = (
   const snapshot = JSON.parse(serializePassportValue(input)) as RecommendationInput;
   const policySnapshot = JSON.parse(serializePassportValue(policy)) as RecommendationPolicy;
   const sources = snapshot.sources
-    .map((source) => ({
+    .map((source, index) => ({
       ...source,
-      selection: parseProductSelection(serializePassportValue(source.selection)),
+      selection: validateSelectionForHandoff(input.sources[index]!.selection),
     }))
     .sort((a, b) => stableCompare(a.selection.result_digest, b.selection.result_digest));
   unique(

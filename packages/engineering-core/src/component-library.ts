@@ -565,6 +565,7 @@ export interface ComponentLibraryRecord {
   readonly power_paths?: readonly ComponentPowerPath[];
   readonly connection_points?: readonly ComponentConnectionPoint[];
   readonly physical_connection_model?: PhysicalConnectionModel;
+  readonly ac_equipment?: import('./ac-design-contracts.js').AcEquipmentProfile;
   readonly conductive_relationships?: readonly ComponentConductiveRelationship[];
   readonly switching?: ComponentSwitching | null;
   readonly protection?: ComponentProtection | null;

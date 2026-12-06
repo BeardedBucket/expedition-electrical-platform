@@ -12,6 +12,14 @@ export interface ArchitectureRequirements {
   readonly central_dc_feeder?: {
     readonly version: 'central-dc-feeder.v1' | 'central-dc-feeder.v2';
   };
+  readonly ac_feeder?: {
+    readonly version: 'single-phase-ac-feeder.v1';
+    readonly arrangement: 'combined' | 'separate';
+    readonly voltage_v: number;
+    readonly frequency_hz: number;
+    readonly inverter_input_w: number;
+    readonly charger_output_w: number;
+  };
   readonly standards_plan?: StandardsPlan;
   readonly operational_plan?: OperationalPlan;
   readonly operating_point?: OperatingPointIntent;

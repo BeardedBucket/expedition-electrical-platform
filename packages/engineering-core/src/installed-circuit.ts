@@ -279,6 +279,27 @@ export function dcFaultQualification(
   );
 }
 
+/** AC interruption and clearing each own their prospective-current,
+ * working-voltage and fault-PF applicability. */
+export function acFaultQualification(
+  qualification: FaultQualification | undefined,
+  fault: import('./ac-design-contracts.js').AcFaultBasis | undefined,
+): PassportStatus {
+  if (!qualification || !fault) return 'unresolved';
+  if (
+    fault.working_voltage_v.min > fault.working_voltage_v.max ||
+    fault.prospective_a.min > fault.prospective_a.max ||
+    !spans(qualification.voltage_v, fault.working_voltage_v) ||
+    !spans(qualification.prospective_a, fault.prospective_a)
+  )
+    return 'blocked';
+  return compare(
+    qualification.ac_power_factor
+      ? within(fault.power_factor, qualification.ac_power_factor)
+      : undefined,
+  );
+}
+
 /** AJV owns the wire shape. Canonical validation also rejects inverted source
  * intervals and evidence references owned by a different record. */
 export function circuitProtectionErrors(record: ComponentLibraryRecord): string[] {
@@ -582,7 +603,16 @@ export function evaluateInstalledCircuits(
     const lastConversion = before.findIndex((e) => e?.kind === 'power_path');
     const sourceSide =
       lastConversion === -1
-        ? [...before, ...fittedSupplyApproach(context, supply.from).reverse()]
+        ? [
+            ...before,
+            ...fittedSupplyApproach(
+              context,
+              supply.from,
+              circuit.sizing?.cases.flatMap((point) =>
+                point.sources.map((binding) => binding.binding_id),
+              ),
+            ).reverse(),
+          ]
         : before.slice(0, lastConversion);
     const after = pathEdges.slice(supply.edge_ids.indexOf(protective.id) + 1);
     const nextBoundary = after.findIndex(

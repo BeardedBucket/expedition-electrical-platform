@@ -405,7 +405,12 @@ export function sizeInstalledCircuit(
   const downstream = new Set([protect.to]);
   const before = path.slice(0, index);
   if (before.every((edge) => edge.kind !== 'power_path'))
-    for (const edge of fittedSupplyApproach(context, supply.from)) upstream.add(edge.from);
+    for (const edge of fittedSupplyApproach(
+      context,
+      supply.from,
+      intent.cases.flatMap((point) => point.sources.map((binding) => binding.binding_id)),
+    ))
+      upstream.add(edge.from);
   for (const p of before.reverse()) {
     if (p.kind === 'power_path') {
       upstream.add(p.to);

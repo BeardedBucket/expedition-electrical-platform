@@ -19,6 +19,7 @@ import {
   installedProofRevision,
 } from './installed-system-context.js';
 import { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
+import { evaluateInstalledAcSystem } from './installed-ac-system.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
@@ -208,6 +209,7 @@ export const evaluateInstalledSystem = (
         evaluationContext,
       )
     : undefined;
+  evaluateInstalledAcSystem(context);
   const pvArray = evaluateInstalledPvArray(context);
   const assembly = evaluateInstalledStorageAssembly(context);
   const { bindingStates, routedSources } = evaluateInstalledPowerTopology(
