@@ -277,6 +277,11 @@ export interface ComponentCapability {
 }
 
 export interface ComponentLogicalPort {
+  readonly pv_input_limits?: {
+    readonly source_ref_id: string;
+    readonly maximum_open_circuit_v: number;
+    readonly maximum_short_circuit_a: number;
+  };
   /** Verified port remains non-sinking under bounded externally applied DC voltage. */
   readonly reverse_input_blocking?: {
     readonly source_ref_id: string;
@@ -330,7 +335,8 @@ export const capabilityAllowsPathParticipants = (
   (capability.port_ids.includes(path.from_port) && capability.port_ids.includes(path.to_port));
 
 export interface ComponentConnectionPoint {
-  readonly connection_kind?: 'cartridge_contact' | 'field_conductor_terminal';
+  readonly dc_mating?: import('./pv-mating-assembly.js').DcMatingInterface;
+  readonly connection_kind?: 'cartridge_contact' | 'field_conductor_terminal' | 'mating_connector';
   readonly termination_rating?: TerminalRating;
   readonly id: string;
   readonly port_id?: string | null;
@@ -583,6 +589,7 @@ export interface ComponentLibraryRecord {
   readonly interfaces?: readonly string[];
   readonly interaction_endpoints?: readonly ComponentInteractionEndpoint[];
   readonly physical_connectors?: readonly ComponentPhysicalConnector[];
+  readonly preterminated_dc_cable?: import('./pv-mating-assembly.js').PreterminatedDcCable;
   readonly physical_connector_associations?: readonly ComponentPhysicalConnectorAssociation[];
   readonly required_accessories?: ReadonlyArray<string | ComponentRequirementRef>;
   readonly required_converters?: ReadonlyArray<string | ComponentRequirementRef>;

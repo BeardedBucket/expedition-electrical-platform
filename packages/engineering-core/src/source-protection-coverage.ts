@@ -322,6 +322,17 @@ function primaryCandidate(context: InstalledSystemContext, edge: InstalledPowerE
 function hopIndex(context: InstalledSystemContext) {
   const adjacency = new Map<string, Hop[]>();
   for (const edge of context.edges.values()) {
+    const pv = context.topology.pv_array;
+    // The PV array expands this particular aggregate route into independently
+    // evaluated module, return and protection obligations. It owns no extra
+    // physical feeder, so the generic wire walker must not count one.
+    if (
+      pv &&
+      edge.kind === 'wire' &&
+      edge.from === pv.source_domain_id &&
+      edge.to === pv.input_binding_id
+    )
+      continue;
     let uncertain = false;
     if (edge.kind !== 'wire') {
       const record = context.componentFor(edge.instance_id);

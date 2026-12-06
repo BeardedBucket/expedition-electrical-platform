@@ -5,6 +5,7 @@ import type { SourceProtectionIntent } from './source-protection-coverage.js';
 import type { FittedConductorRun, InstalledCircuitWitness } from './installed-circuit.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
 import type { InstalledDcConversionPoint } from './directional-dc-conversion.js';
+import type { InstalledPvArray } from './installed-pv-array.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { FittedRouteRealization } from './fitted-route-refinement.js';
 
@@ -60,6 +61,7 @@ export type InstalledPowerEdge =
 export interface InstalledPowerTopology {
   readonly fitted_route_realization?: FittedRouteRealization;
   readonly storage_assembly?: InstalledStorageAssembly;
+  readonly pv_array?: InstalledPvArray;
   readonly directional_dc_conversion?: readonly InstalledDcConversionPoint[];
   readonly shared_dc_cables?: readonly {
     readonly id: string;

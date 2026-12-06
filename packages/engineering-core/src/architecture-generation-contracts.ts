@@ -9,7 +9,9 @@ import type { InstalledElectricalDomain } from './installed-power-topology.js';
 export interface ArchitectureRequirements {
   readonly project_default_policy?: ProjectDefaultPolicy;
   /** Explicit same-voltage main feeder serving the bounded DC load network. */
-  readonly central_dc_feeder?: { readonly version: 'central-dc-feeder.v1' };
+  readonly central_dc_feeder?: {
+    readonly version: 'central-dc-feeder.v1' | 'central-dc-feeder.v2';
+  };
   readonly standards_plan?: StandardsPlan;
   readonly operational_plan?: OperationalPlan;
   readonly operating_point?: OperatingPointIntent;

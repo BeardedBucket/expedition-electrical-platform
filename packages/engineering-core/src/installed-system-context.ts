@@ -53,17 +53,45 @@ const storageRuleData = {
   ],
 };
 freezeRuleData(storageRuleData);
+const pvRuleData = {
+  ...storageRuleData,
+  version: '1.9.0',
+  assumptions: [
+    ...storageRuleData.assumptions,
+    'An installed PV array binds exact two-pole strings to the selected controller and its qualified solar operating envelope.',
+  ],
+};
+freezeRuleData(pvRuleData);
+const INSTALLED_PV_EVALUATOR_REVISION = 'installed-system-proof/1.9.0';
+const PV_EXACT_EVALUATOR_REVISION = 'installed-system-proof/1.10.0';
+const pvExactRuleData = {
+  ...pvRuleData,
+  version: '1.10.0',
+  assumptions: [
+    ...pvRuleData.assumptions,
+    'Exact PV string proof independently applies clearing and sustained reverse-current bounds and verifies the installed input and connector ratings.',
+  ],
+};
+freezeRuleData(pvExactRuleData);
 export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.storage_assembly ||
-  input.architecture.power_topology.directional_dc_conversion ||
-  input.architecture.power_topology.dc_dispatch ||
-  input.architecture.power_topology.shared_dc_cables
-    ? INSTALLED_STORAGE_EVALUATOR_REVISION
-    : WHOLE_SYSTEM_EVALUATOR_REVISION;
+  input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+    ? PV_EXACT_EVALUATOR_REVISION
+    : input.architecture.power_topology.pv_array
+      ? INSTALLED_PV_EVALUATOR_REVISION
+      : input.architecture.power_topology.storage_assembly ||
+          input.architecture.power_topology.directional_dc_conversion ||
+          input.architecture.power_topology.dc_dispatch ||
+          input.architecture.power_topology.shared_dc_cables
+        ? INSTALLED_STORAGE_EVALUATOR_REVISION
+        : WHOLE_SYSTEM_EVALUATOR_REVISION;
 export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
-  installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
-    ? storageRuleData
-    : installedSystemRuleData;
+  input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+    ? pvExactRuleData
+    : input.architecture.power_topology.pv_array
+      ? pvRuleData
+      : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
+        ? storageRuleData
+        : installedSystemRuleData;
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>

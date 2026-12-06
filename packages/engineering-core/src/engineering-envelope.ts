@@ -4,6 +4,7 @@ import {
   type EngineeringProfile,
   type EngineeringStatus,
   type EngineeringValue,
+  type PvControllerLimits,
   type PvQuantity,
 } from './engineering-profile.js';
 
@@ -98,6 +99,61 @@ export interface EngineeringEnvelopeResult {
   calculations: EngineeringCalculation[];
 }
 
+/** Tracker permissions cannot rate a shared controller. Add the independent
+ * device-wide envelope to any complete tracker evaluation. Input clipping
+ * does not relax either absolute current limit. */
+export function evaluatePvControllerCapacity(
+  controllerId: string,
+  limits: PvControllerLimits | undefined,
+  values: { referenceW?: number; imp?: number; isc?: number },
+): EngineeringCheck[] {
+  const check = (
+    code: string,
+    explanation: string,
+    actual: number | undefined,
+    rating: EngineeringValue | undefined,
+    allowClipping = false,
+  ): EngineeringCheck => ({
+    code,
+    subject: controllerId,
+    status:
+      actual === undefined || !rating
+        ? 'UNRESOLVED'
+        : actual <= rating.value || allowClipping
+          ? 'ELIGIBLE'
+          : 'BLOCKED',
+    explanation,
+    evidence_ids: [
+      ...(rating?.evidence_ids ?? []),
+      ...(allowClipping ? limits!.output_clipping.evidence_ids : []),
+    ],
+    assumptions: [],
+    ...(actual === undefined ? {} : { actual }),
+    ...(rating ? { limit: rating.value, unit: rating.unit } : {}),
+  });
+  return [
+    check(
+      'aggregate_tracker_operating_current',
+      'Combined operating current across assigned inputs.',
+      values.imp,
+      limits?.maximum_total_operating_a,
+    ),
+    check(
+      'aggregate_tracker_short_circuit_current',
+      'Combined short-circuit current across assigned inputs.',
+      values.isc,
+      limits?.maximum_total_isc_a,
+    ),
+    check(
+      'aggregate_controller_input_power',
+      'Combined reference power requires shared capacity or explicit clipping authority.',
+      values.referenceW,
+      limits?.maximum_total_input_w,
+      limits?.output_clipping.value,
+    ),
+  ];
+}
+
 const aggregate = (checks: EngineeringCheck[]): EngineeringStatus =>
   checks.some((c) => c.status === 'BLOCKED')
     ? 'BLOCKED'
@@ -112,6 +168,7 @@ const defined = (v: unknown): v is number => typeof v === 'number' && Number.isF
  * cell/current bounds are applied before comparison. See ENGINEERING_CORPUS_WAVE1. */
 export function evaluateEngineeringEnvelope(
   raw: EngineeringEnvelopeInput,
+  exactPvInputs = false,
 ): EngineeringEnvelopeResult {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.profiles))
     throw new Error('Invalid envelope input');
@@ -508,6 +565,14 @@ export function evaluateEngineeringEnvelope(
           'Operating maximum quantity is not source-qualified',
           tracker.operating_max_v?.evidence_ids,
         );
+      if (exactPvInputs) {
+        if (!basisSupported || tracker.operating_max_basis !== 'vmp_envelope') {
+          temperature('vmp', pv.cell_min_c, true, 'cold_vmp_upper');
+          temperature('vmp', pv.cell_max_c, true, 'hot_vmp_upper');
+        }
+        temperature('vmp', pv.start_cell_c, true, 'start_vmp_upper');
+        temperature('vmp', pv.restart_cell_c, true, 'restart_vmp_upper');
+      }
       bound('operating_lower_voltage', tracker.id, hotVmp, tracker.operating_min_v, 'min', vmpIds);
       for (const [tag, actual, headroom] of [
         ['run_headroom', hotVmp, tracker.run_headroom_v],

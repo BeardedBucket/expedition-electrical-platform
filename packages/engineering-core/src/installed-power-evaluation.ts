@@ -8,6 +8,7 @@ import type { evaluateInstalledStorageAssembly } from './installed-storage-assem
 import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
+import type { evaluateInstalledPvArray } from './installed-pv-array.js';
 import { pathPvInputs, reconcilePvPoint } from './installed-pv-reconciliation.js';
 import { routedCurrent, type RoutePower } from './routed-current.js';
 import type { FunctionalEngineeringResult } from './engineering-functions.js';
@@ -38,6 +39,7 @@ export const evaluateInstalledPowerTopology = (
   context: InstalledSystemContext,
   functional?: FunctionalEngineeringResult,
   assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
+  pvArray?: ReturnType<typeof evaluateInstalledPvArray>,
 ) => {
   const {
     request,
@@ -554,7 +556,7 @@ export const evaluateInstalledPowerTopology = (
             from.port_id === rule.input_port_id &&
             to.port_id === rule.battery_port_id
           ) {
-            const established = pathPvInputs(context, edge, functional);
+            const established = pathPvInputs(context, edge, functional, pvArray);
             const { point, conflict } = reconcilePvPoint(context, edge, established);
             const proof = evaluatePvVoltageBasis(rule, point, {
               instance_id: edge.instance_id,
@@ -1703,7 +1705,11 @@ export const evaluateInstalledPowerTopology = (
         rule.path_id === edge.power_path_id &&
         context.canUse(component, 'conditional_engineering')
       ) {
-        const { point } = reconcilePvPoint(context, edge, pathPvInputs(context, edge, functional));
+        const { point } = reconcilePvPoint(
+          context,
+          edge,
+          pathPvInputs(context, edge, functional, pvArray),
+        );
         const demand = routedCurrent(
           rows,
           !!request.requirements.operating_point,

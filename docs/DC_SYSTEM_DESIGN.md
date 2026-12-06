@@ -237,12 +237,141 @@ finding. Wire losses stay in fitted circuit accounting.
 | Independent DC conversion path rating and source reverse-input blocking                      | Canonical exact path/source port, source reference, voltage V, input/output A and W, efficiency fraction                                                                | Directional architecture requirements, selected physical paths, installed directional operating and protection proof |
 | Requested, supplied and unserved energy                                                      | Project operating changes, requested and delivered W, discharge permission and conservative accessible capacity Wh                                                      | Installed DC dispatch and shared trajectory solver, disabled discharge and reserve cases                             |
 
+## Requirements-driven photovoltaic design
+
+The opt-in `dc-system-design.v4` input generates
+`dc-system-design-result.v5`. The bounded PV and DC feeder uses architecture
+revision 2.3.0, and installed arrays select proof revision 1.9.0.
+Earlier design and installed contracts reconstruct with their existing semantics.
+
+E4 generates a homogeneous module inventory for one controller with an explicit
+non-PV charging source. It enumerates series and parallel counts from required
+reference W and the project's mounting rectangle. Fixed module quantity, exact
+module model and exact controller constrain the search. A two-orientation grid
+checks the usable rectangle and explicit module-to-module gap. A usable rectangle
+is a project premise for clearance and obstruction removal. Mixed-orientation
+packing, detailed mounts and roof serviceability require separate confirmation.
+
+A maximum of twelve modules bounds the size of the embedded physical inventory.
+Up to eight source-supported input pairs keep tracker assignment within 256
+subsets before the existing whole-design attempt budget applies. These limits are
+replay bounds. A device outside the supported inventory withholds an assignment.
+One independently rated pair serves each string. Separately published paths tie
+the assigned inputs to one controller output, and the shared device limits apply
+to all enabled trackers. Input labels alone give no tracker membership or
+isolation credit.
+
+The existing `evaluateEngineeringEnvelope` owns reference-condition electrical
+values, signed coefficient application, cell-temperature domains, cold Voc, hot
+Vmp and distinct startup and restart headroom. The fitted loop reduces available
+voltage at each tracker terminal. Exact terminal groups, field conductor
+termination ratings and project cable premises own the physical installation
+proposal. The array input has its own two-pole network within the installed
+topology. The source-domain route is a logical aggregate and contributes no extra
+module, connector or length. Each series link and return has one wire identity.
+
+An unprotected string requires an established continuously bounded reverse feed
+and conductors and terminations rated for the applicable source-limited current.
+The reverse feed includes the controller's published battery-side backfeed and
+all contributing parallel strings. An independently established tracker
+isolation boundary excludes the other trackers from that sum. Where a series
+breaker is applicable, its exact installed poles, open and closed configurations,
+direction, minimum and maximum prospective loop current, interruption and
+clearing apply. A module series-fuse limit caps the protective device rating,
+while separate reverse withstand evidence applies before clearing. The controller
+output uses the same source-derived fault coverage as other DC sources. A dark
+resource scenario changes output power. The physical fault premises remain in
+force.
+
+The operating model uses an explicit fraction of installed reference W for each
+project resource window. That premise represents available array power before
+clipping. It supplies no inferred relationship between irradiance and power.
+Under the homogeneous bounded model, each tracker receives its proportional
+reference share of the resource premise and applies its own ceiling before the
+shared controller and battery-output ceilings. The proof retains available
+resource W, clipping W, actual input/output W, unused available output and
+conversion loss separately. Existing DC dispatch and storage trajectory checks
+apply charge acceptance, reserve, other charging sources, served load and unserved
+energy. Wire losses remain in fitted circuit accounting.
+
+| Requirement | Engineering authority and units | Representation and consumer | Reference coverage |
+| --- | --- | --- | --- |
+| Exact module reference Voc/Vmp, Isc/Imp and rated power | Module publication owns V, A, W, cell °C, irradiance W/m² and spectrum | `EngineeringProfile.pv`, array synthesis and `evaluateEngineeringEnvelope` | Synthetic reference and Newpowa retained evidence. Missing applicability withholds a result. |
+| Signed temperature coefficients and upper current premises | Publication owns percent/K, fraction/K or absolute units per K and valid domain. Project owns cell conditions and justified current upper bounds. | `PvInstallation` and the shared envelope evaluator | Cold Voc, hot Vmp, startup and restart. Missing temperature/evidence remains an open decision. |
+| Permitted arrangement and module reverse exposure | Module publication owns series/parallel counts, maximum working V, reverse A and A²s, and series-fuse A | PV profile, installed PV array and circuit rating consumers | Synthetic series, parallel and bounded alternate feeds. Newpowa real-model gaps stay deferred. |
+| Physical module and tracker input connections | Project owns mounted positions, length m and exact routes. Publication owns applicable ports, polarity, terminal fit and tracker grouping. | Installed PV array and common attachment, circuit and return calculations | Matched terminals, independent tracker inputs, and explicit unresolved unknown fit. |
+| Independent tracker and controller-wide limits | Controller publication owns tracking and startup/headroom V, input A/W, clipping, independent output A/W and efficiency | `PvTracker`, `PvControllerLimits`, exact conversion paths, and shared PV envelope and dispatch | Synthetic electrical and resource bounds. Existing Victron evidence is subject to its retained applicability limits. |
+| Fault, clearing and isolation | Project owns loop V/A/ms/s and required isolation. Product owns rated switching, reverse-feed and interruption limits. | Installed string topology and controller-output source-protection coverage | Feed preserved during zero production. Missing fault or switching evidence is visible. |
+| Time-dependent resource and delivery | Project owns modeled resource fraction and h; electrical authority supplies supported efficiencies and capacity | DC operating cases, source dispatch and shared energy trajectory | Changing solar and non-solar availability and battery acceptance. Missing resource receives no energy credit. |
+
+The [Newpowa retained review](REAL_PRODUCT_READINESS_WAVE2.md) identifies
+reference-condition proposals and separate Voc/Isc/power coefficients.
+Coefficient applicability and a voltage-at-maximum-power coefficient still
+need evidence. The [Victron 75/15 review](reviews/smartsolar-scc075015060r-review.md)
+establishes the approved battery classes and rated output current and retains
+the PV maximum-voltage observation. E4 still requires the exact input and
+tracker map, applicable operating limits, fitted connection evidence and
+controller-wide limits. The qualifying E4 references use fictional products.
+
+## Exact PV protection and connection proof
+
+Design input `dc-system-design.v5` emits result v6 and an
+`installed-pv-array.v2` proof with installed evaluator revision 1.10.0.
+Architecture generation remains 2.3.0. Input v4, result v5, and the v1
+array continue to reconstruct the intermediate E4 checkpoint. Its narrow
+protector calculation applied interruption voltage and time constant to
+interruption only, while clearing was checked under its current range.
+The v2 calculation verifies each row independently before using its time
+or energy. A rating conditional on an unsupported installation remains
+unresolved. Appending a successful current point or interruption result
+supplies no clearing authority.
+
+The exact application index binds one published primary DC breaker row to
+the selected physical device, protected external overcurrent relationship,
+direction, polarity, pole count and switching states. The circuit must cover
+the credible working voltage and prospective current range at the declared
+DC time constant. Where reverse current can exceed the continuous module
+limit, this proof requires the independently applicable interruption and
+clearing interval to cover from that limit through the credible maximum.
+An unrepresented interval between the continuous limit and the lower
+prospective fault boundary stays open. The cable and point withstand check
+uses energy from the qualified clearing row. Credibly source-limited circuits
+may use the existing no-protector configuration if the module and circuit
+give independent continuous coverage and the project does not require
+string isolation.
+
+For each fitted controller input, the existing tracker calculation supplies
+absolute Voc and operating voltage and current envelopes. The port supplies
+its independent absolute voltage and short-circuit limits and its applicable
+operating ratings. The exact conversion path supplies the operating voltage,
+current and power ratings. The fitted loop drop applies to the lower
+operating and startup/restart bounds. Accepted power clipping is applied
+inside those electrical constraints. One representative source route still
+carries the bus delivery and independently checked battery-side limits.
+
+The bounded connector model binds one preterminated single-conductor cable
+assembly to two exact equipment points. Each end retains a published
+interface identity and an explicit reciprocal mate list. Conductor function,
+voltage, current, thermal conditions and applicable clearing energy are
+checked separately for both sides of each joint. An assembly owns its two
+distinct ends, length and conductor construction. The planner selects exact
+length variants from the offered cable inventory. Missing identity, mating
+or rating evidence retains the proposed conductor and unresolved connection.
+Arbitrary adapter chains, mixed connector-to-field assemblies and external
+combining remain outside this supported fitting model.
+
+| Requirement | Ownership and units | Representation and consumer | Acceptance |
+| --- | --- | --- | --- |
+| Separate interruption and total clearing | Manufacturer owns each applicable A, V, ms, s and A²s range and the exact primary application conditions. Project owns the DC loop premises. | `InterruptingApplication`, `dcFaultQualification`, installed PV string proof | Independent voltage, time-constant and current mismatch, missing data and unsupported conditions |
+| Sustained module reverse current | Module publication owns continuous A and time-limited A²s. Project owns the prospective bounds and the selected physical isolation circuit. | `PvReference`, fitted string protector and installed reverse-feed checks | Qualified reverse protection, a low-current coverage gap, and the source-limited exception |
+| Exact physical controller input limits | Port publication owns absolute Voc and Isc. Logical port and exact directional path own operating V, A, W and efficiency. | `pv_input_limits`, selected tracker and `exactPvInputChecks` | Restrictive non-representative path and terminal, with independent shared limits and power clipping |
+| Preterminated connector and cable identity | Publications own interface IDs, supported reciprocal mate IDs, conductor polarity, cable m and mm², V, A, A²s and °C. Project owns route selection and installed cable thermal premises. | `DcMatingInterface`, `PreterminatedDcCable`, `FittedDcCableAssembly` and installed PV proof | Generated keyed mating reference, incompatible mate, omitted compatibility/rating, and a lower current rating |
+
 ## Extension order
 
-PV design is the next proposed engineering extension. It needs cold/hot
-source envelopes, tracker assignment and connector and branch selection. AC
-follows with separately scoped shore, generator, inverter and transfer
-operation, then mode-dependent neutral bonding and grounding. These
-capabilities feed normative design checks, richer operational alternatives,
-bills of material and wiring diagram output. General-purpose simulation, full
-CAD and physical-installation certification are outside this milestone.
+AC design follows with separately scoped shore, generator, inverter and
+transfer operation, then mode-dependent neutral bonding and grounding.
+Detailed PV mismatch/shading, arbitrary roof geometry, PWM, AC-coupled PV,
+automatic fault-loop simulation, full CAD and installation certification are
+outside the bounded proof. Proposed protection policy stays inactive and
+installation safety remains `not_evaluated`.

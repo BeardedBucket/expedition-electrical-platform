@@ -61,6 +61,21 @@ export interface PvReference {
   uncertainty_fraction?: Partial<Record<PvQuantity, EngineeringValue<'fraction'>>>;
   max_system_v?: EngineeringValue<'V'>;
   max_series_fuse_a?: EngineeringValue<'A'>;
+  max_reverse_current_a?: EngineeringValue<'A'>;
+  max_reverse_withstand_a2s?: EngineeringValue<'A2s'>;
+  maximum_series_modules?: EngineeringValue<'count'>;
+  maximum_parallel_strings?: EngineeringValue<'count'>;
+}
+
+/** Installation-qualified controller-wide limits apply across every active
+ * tracker. Grouping alone conveys neither electrical isolation nor limits. */
+export interface PvControllerLimits {
+  maximum_total_input_w: EngineeringValue<'W'>;
+  maximum_total_operating_a: EngineeringValue<'A'>;
+  maximum_total_isc_a: EngineeringValue<'A'>;
+  maximum_battery_backfeed_a: EngineeringValue<'A'>;
+  tracker_inputs_isolated: { value: boolean; evidence_ids: string[] };
+  output_clipping: { value: boolean; evidence_ids: string[] };
 }
 export interface PvTracker {
   id: string;
@@ -136,6 +151,7 @@ export interface EngineeringProfile {
   evidence: EngineeringEvidence[];
   pv?: PvReference;
   trackers?: PvTracker[];
+  pv_controller_limits?: PvControllerLimits;
   shared_capacity?: SharedCapacity[];
   shared_capacity_inventory?: { mode: string; group_ids: string[]; evidence_ids: string[] }[];
   ac_modes?: AcMode[];

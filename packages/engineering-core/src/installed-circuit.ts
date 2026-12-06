@@ -257,6 +257,28 @@ function usable(record: ComponentLibraryRecord, row: PublishedBasis) {
   );
 }
 
+/** Complete context for one independently published DC interruption or
+ * clearing rating. Missing DC time-constant evidence stays unknown. */
+export function dcFaultQualification(
+  qualification: FaultQualification | undefined,
+  fault:
+    { prospective_a: Range; working_voltage_v: Range; dc_time_constant_ms: number } | undefined,
+): PassportStatus {
+  if (!qualification || !fault) return 'unresolved';
+  if (
+    fault.working_voltage_v.min > fault.working_voltage_v.max ||
+    fault.prospective_a.min > fault.prospective_a.max ||
+    !spans(qualification.voltage_v, fault.working_voltage_v) ||
+    !spans(qualification.prospective_a, fault.prospective_a)
+  )
+    return 'blocked';
+  return compare(
+    qualification.dc_time_constant_ms
+      ? within(fault.dc_time_constant_ms, qualification.dc_time_constant_ms)
+      : undefined,
+  );
+}
+
 /** AJV owns the wire shape. Canonical validation also rejects inverted source
  * intervals and evidence references owned by a different record. */
 export function circuitProtectionErrors(record: ComponentLibraryRecord): string[] {
@@ -461,6 +483,19 @@ export function circuitTerminationChecks(
         : undefined,
     ),
   };
+}
+
+/** Resistance of one physical DC conductor at its installed temperature.
+ * The caller owns qualification of the project resistance premise. */
+export function circuitLegResistance(
+  leg: ConductorLeg,
+  hasProjectBasis: (id: string) => boolean,
+): number | undefined {
+  const r = leg.resistance;
+  if (!r || leg.conductor_temperature_c === undefined || !hasProjectBasis(r.assumption_id)) return;
+  const factor =
+    1 + r.temperature_coefficient_per_c * (leg.conductor_temperature_c - r.reference_temperature_c);
+  if (factor > 0) return (r.resistivity_ohm_mm2_per_m * factor * leg.length_m) / leg.area_mm2;
 }
 
 /** Series section of the ordinary Phase 3 graph. No rating on a different
