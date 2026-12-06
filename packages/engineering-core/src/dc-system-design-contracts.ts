@@ -37,6 +37,53 @@ export interface DcDesignSource {
   };
 }
 
+/** Conditions are project premises for applying the published module model.
+ * Array power is supplied explicitly per interval. Irradiance here owns only
+ * the electrical envelope's coefficient applicability. */
+export interface DcDesignSolar {
+  readonly id: string;
+  readonly minimum_reference_power_w: number;
+  readonly minimum_delivered_energy_wh?: number;
+  readonly mounting: {
+    readonly usable_width_m: number;
+    readonly usable_height_m: number;
+    readonly module_gap_m: number;
+    readonly maximum_modules: number;
+    readonly assumption_id: string;
+  };
+  readonly cell_conditions?: {
+    readonly cold_c: number;
+    readonly hot_c: number;
+    readonly startup_c: number;
+    readonly restart_c: number;
+    readonly basis: 'measured_cell' | 'modeled_cell';
+    readonly irradiance_w_m2: number;
+    readonly spectrum: string;
+    readonly isc_upper_factor: number;
+    readonly imp_upper_factor: number;
+    readonly battery_max_v: number;
+    readonly assumption_id: string;
+  };
+  readonly routing: {
+    readonly intermodule_length_m: number;
+    readonly string_home_run_length_m: number;
+    readonly maximum_string_drop_v: number;
+    readonly assumption_id: string;
+  };
+  readonly resource_assumption_id?: string;
+  readonly output_fault?: DcDesignFault;
+  readonly string_fault?: DcDesignFault;
+  readonly require_string_isolation?: boolean;
+  readonly fixed_module_id?: string;
+  readonly fixed_module_count?: number;
+  readonly fixed_controller_id?: string;
+  readonly regulation?: {
+    readonly voltage_target_v: number;
+    readonly stage: 'bulk' | 'absorption' | 'float';
+    readonly reverse_current_blocking: 'confirmed' | 'unresolved';
+  };
+}
+
 export interface DcDesignLoad {
   readonly id: string;
   readonly voltage_v: number;
@@ -56,6 +103,8 @@ export interface DcDesignOperatingCase {
   readonly requested_charge_a: number;
   /** Actual input availability for every additional source, including zero when off. */
   readonly additional_source_available_w?: Readonly<Record<string, number>>;
+  /** Project-modeled fraction of array reference power available before clipping. */
+  readonly solar_available_fraction?: number;
   readonly changes?: readonly DcDesignOperatingChange[];
   /** One-based string positions declared unavailable for normal operation. Fault
    * credit requires independent evaluated isolation. */
@@ -69,6 +118,7 @@ export interface DcDesignOperatingChange {
   readonly active_load_ids?: readonly string[];
   readonly source_available_w?: number;
   readonly additional_source_available_w?: Readonly<Record<string, number>>;
+  readonly solar_available_fraction?: number;
   readonly requested_charge_a?: number;
   readonly charge_enabled?: boolean;
   readonly discharge_enabled?: boolean;
@@ -153,7 +203,8 @@ export interface DcDesignStorageAssemblyRequirements {
 /** Input owns needs and project premises. There are no selected terminals,
  * conductor sizes, protective devices, internal IDs or completed routes. */
 export interface DcDesignInput {
-  readonly schema_version: 'dc-system-design.v1' | 'dc-system-design.v2' | 'dc-system-design.v3';
+  readonly schema_version:
+    'dc-system-design.v1' | 'dc-system-design.v2' | 'dc-system-design.v3' | 'dc-system-design.v4';
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
   readonly house_voltages_v: readonly number[];
@@ -183,6 +234,7 @@ export interface DcDesignInput {
   readonly source: DcDesignSource;
   /** Listed order is the proposed controller's dispatch priority after the primary source. */
   readonly additional_sources?: readonly DcDesignSource[];
+  readonly solar?: DcDesignSolar;
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;
@@ -198,6 +250,9 @@ export interface DcDesignInput {
   readonly preference: PreferenceProfile;
   readonly recommendation_context: RecommendationContext;
 }
+
+export const isInstalledDesign = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v3' || input.schema_version === 'dc-system-design.v4';
 
 export interface DcDemandCase {
   readonly id: string;
@@ -225,4 +280,7 @@ export interface DcDesignSourceDispatch {
   readonly delivered_output_w: number;
   readonly conversion_loss_w: number;
   readonly curtailed_output_w: number;
+  /** The production premise and device clipping stay visible before dispatch. */
+  readonly resource_input_w?: number;
+  readonly clipped_input_w?: number;
 }

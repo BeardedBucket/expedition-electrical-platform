@@ -463,6 +463,19 @@ export function circuitTerminationChecks(
   };
 }
 
+/** Resistance of one physical DC conductor at its installed temperature.
+ * The caller owns qualification of the project resistance premise. */
+export function circuitLegResistance(
+  leg: ConductorLeg,
+  hasProjectBasis: (id: string) => boolean,
+): number | undefined {
+  const r = leg.resistance;
+  if (!r || leg.conductor_temperature_c === undefined || !hasProjectBasis(r.assumption_id)) return;
+  const factor =
+    1 + r.temperature_coefficient_per_c * (leg.conductor_temperature_c - r.reference_temperature_c);
+  if (factor > 0) return (r.resistivity_ohm_mm2_per_m * factor * leg.length_m) / leg.area_mm2;
+}
+
 /** Series section of the ordinary Phase 3 graph. No rating on a different
  * instance or supply can prove a fitted edge here. */
 export function evaluateInstalledCircuits(

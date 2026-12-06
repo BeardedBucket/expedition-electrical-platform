@@ -4,6 +4,7 @@ import {
   type EngineeringProfile,
   type EngineeringStatus,
   type EngineeringValue,
+  type PvControllerLimits,
   type PvQuantity,
 } from './engineering-profile.js';
 
@@ -96,6 +97,61 @@ export interface EngineeringEnvelopeResult {
   unmodeled_constraints: string[];
   checks: EngineeringCheck[];
   calculations: EngineeringCalculation[];
+}
+
+/** Tracker permissions cannot rate a shared controller. Add the independent
+ * device-wide envelope to any complete tracker evaluation. Input clipping
+ * does not relax either absolute current limit. */
+export function evaluatePvControllerCapacity(
+  controllerId: string,
+  limits: PvControllerLimits | undefined,
+  values: { referenceW?: number; imp?: number; isc?: number },
+): EngineeringCheck[] {
+  const check = (
+    code: string,
+    explanation: string,
+    actual: number | undefined,
+    rating: EngineeringValue | undefined,
+    allowClipping = false,
+  ): EngineeringCheck => ({
+    code,
+    subject: controllerId,
+    status:
+      actual === undefined || !rating
+        ? 'UNRESOLVED'
+        : actual <= rating.value || allowClipping
+          ? 'ELIGIBLE'
+          : 'BLOCKED',
+    explanation,
+    evidence_ids: [
+      ...(rating?.evidence_ids ?? []),
+      ...(allowClipping ? limits!.output_clipping.evidence_ids : []),
+    ],
+    assumptions: [],
+    ...(actual === undefined ? {} : { actual }),
+    ...(rating ? { limit: rating.value, unit: rating.unit } : {}),
+  });
+  return [
+    check(
+      'aggregate_tracker_operating_current',
+      'Combined operating current across assigned inputs.',
+      values.imp,
+      limits?.maximum_total_operating_a,
+    ),
+    check(
+      'aggregate_tracker_short_circuit_current',
+      'Combined short-circuit current across assigned inputs.',
+      values.isc,
+      limits?.maximum_total_isc_a,
+    ),
+    check(
+      'aggregate_controller_input_power',
+      'Combined reference power requires shared capacity or explicit clipping authority.',
+      values.referenceW,
+      limits?.maximum_total_input_w,
+      limits?.output_clipping.value,
+    ),
+  ];
 }
 
 const aggregate = (checks: EngineeringCheck[]): EngineeringStatus =>

@@ -3,6 +3,7 @@ import type { DcDesignInput } from '../../src/dc-system-design.js';
 import type { TerminalRating } from '../../src/installed-circuit.js';
 import { completeSyntheticEnergyFixture } from './operational-products.js';
 import { verifySyntheticRecord } from './verification.js';
+import { syntheticProfile, value } from './engineering-envelope.js';
 
 const ref = {
   id: 'fictional.specification',
@@ -685,6 +686,270 @@ export function designHighDutyRequirements(): DcDesignInput {
       protector(24, 30, true),
     ],
     max_design_attempts: 1,
+  };
+}
+
+/** E4 reference data are invented and remain in the fixture catalog. Cell
+ * temperature and an available-power fraction are independent project premises. */
+export function designPvRequirements(independentTrackers = false): DcDesignInput {
+  const design = designHighDutyRequirements();
+  const assumption_id = design.installation.assumption_id;
+  const { id: moduleId } = base('e4-pv-module');
+  const moduleProfile = syntheticProfile(moduleId);
+  moduleProfile.model = 'e4-pv-module';
+  moduleProfile.evidence[0]!.model = moduleProfile.model;
+  moduleProfile.pv = {
+    voc_v: value(moduleId, 32, 'V'),
+    vmp_v: value(moduleId, 25, 'V'),
+    isc_a: value(moduleId, 5, 'A'),
+    imp_a: value(moduleId, 4, 'A'),
+    pmax_w: value(moduleId, 100, 'W'),
+    reference_cell_c: value(moduleId, 25, 'degC'),
+    irradiance_w_m2: value(moduleId, 1000, 'W/m2'),
+    spectrum: { value: 'fictional reference spectrum', evidence_ids: [moduleId + '.e'] },
+    coefficients: {
+      voc: {
+        value: -0.3,
+        unit: 'percent/K',
+        cell_domain_c: range(-40, 85),
+        evidence_ids: [moduleId + '.e'],
+      },
+      vmp: {
+        value: -0.004,
+        unit: 'fraction/K',
+        cell_domain_c: range(-40, 85),
+        evidence_ids: [moduleId + '.e'],
+      },
+    },
+    uncertainty_fraction: {
+      voc: value(moduleId, 0, 'fraction'),
+      vmp: value(moduleId, 0, 'fraction'),
+      pmax: value(moduleId, 0, 'fraction'),
+    },
+    max_system_v: value(moduleId, 150, 'V'),
+    max_series_fuse_a: value(moduleId, 12, 'A'),
+    max_reverse_current_a: value(moduleId, 8, 'A'),
+    max_reverse_withstand_a2s: value(moduleId, 1, 'A2s'),
+    maximum_series_modules: value(moduleId, 6, 'count'),
+    maximum_parallel_strings: value(moduleId, 4, 'count'),
+  };
+  const updateVoltage = (record: ComponentLibraryRecord) => {
+    const { engineering_verification_history: _, ...rest } = record;
+    return verifySyntheticRecord({
+      ...rest,
+      connection_points: record.connection_points?.map((point) => ({
+        ...point,
+        termination_rating: {
+          ...point.termination_rating!,
+          working_voltage_v: 150,
+          area_mm2: range(1, 25),
+          withstand_a2s: 900,
+        },
+      })),
+      ...(record.integral_source_protection
+        ? {
+            integral_source_protection: record.integral_source_protection.map((entry) => ({
+              ...entry,
+              maximum_fault_a: 250,
+              maximum_clearing_s: 0.002,
+            })),
+          }
+        : {}),
+    });
+  };
+  const module = updateVoltage(
+    withTerminals(
+      {
+        ...base('e4-pv-module'),
+        manufacturer_revision: moduleProfile.manufacturer_revision,
+        dimensions_mm: { x: 700, y: 600, z: 25 },
+        engineering_profile: moduleProfile,
+      },
+      [{ ...port('module', 25, 'output', 8), power_w: 100 }],
+    ),
+  );
+  const { id: controllerId } = base('e4-solar-controller');
+  const controllerProfile = syntheticProfile(controllerId);
+  controllerProfile.model = 'e4-solar-controller';
+  controllerProfile.evidence[0]!.model = controllerProfile.model;
+  controllerProfile.evidence[0]!.statement +=
+    ' Synthetic assumption: operating maximum voltage applies to Vmp envelope.';
+  const v = <U extends string>(n: number, unit: U) => value(controllerId, n, unit);
+  const evidence = [controllerId + '.e'];
+  const inputIds = ['solar-a', 'solar-b'];
+  controllerProfile.trackers = (independentTrackers ? inputIds.map((id) => [id]) : [inputIds]).map(
+    (ids, index) => ({
+      id: 'mppt-' + (index + 1),
+      terminal_ids: ids,
+      evidence_ids: evidence,
+      grouping_status: 'source_supported',
+      input_sharing: 'permitted',
+      absolute_voc_v: v(110, 'V'),
+      operating_max_v: v(108, 'V'),
+      operating_max_basis: 'vmp_envelope',
+      operating_min_v: v(30, 'V'),
+      start_headroom_v: v(5, 'V'),
+      run_headroom_v: v(3, 'V'),
+      restart_headroom_v: v(5, 'V'),
+      max_isc_a: v(14, 'A'),
+      max_imp_a: v(12, 'A'),
+      terminal_limits: ids.map((id) => ({ id, max_isc_a: v(9, 'A'), max_imp_a: v(8, 'A') })),
+      power_limits: [
+        {
+          battery_nominal_v: v(24, 'V'),
+          max_pmax_w: v(independentTrackers ? 225 : 350, 'W'),
+          clipping: 'permitted',
+          evidence_ids: evidence,
+        },
+      ],
+    }),
+  );
+  controllerProfile.pv_controller_limits = {
+    maximum_total_input_w: v(300, 'W'),
+    maximum_total_operating_a: v(12, 'A'),
+    maximum_total_isc_a: v(14, 'A'),
+    maximum_battery_backfeed_a: v(independentTrackers ? 12 : 0, 'A'),
+    tracker_inputs_isolated: { value: independentTrackers, evidence_ids: evidence },
+    output_clipping: { value: true, evidence_ids: evidence },
+  };
+  const controller = updateVoltage(
+    withTerminals(
+      {
+        ...base('e4-solar-controller'),
+        manufacturer_revision: controllerProfile.manufacturer_revision,
+        engineering_profile: controllerProfile,
+        efficiency_fraction: 0.8,
+        product_role: 'solar_charge_controller',
+        capabilities: [{ id: 'solar', type: 'solar_energy_conversion' }],
+        power_paths: inputIds.map((from_port) => ({
+          id: 'mppt.' + from_port,
+          capability_id: 'solar',
+          from_port,
+          to_port: 'battery',
+          isolated: true,
+          dc_conversion: {
+            source_ref_id: ref.id,
+            mode: 'charge',
+            input_voltage_v: range(20, 110),
+            output_voltage_v: range(23, 26),
+            maximum_input_a: 20,
+            maximum_input_w: 300,
+            maximum_output_a: 15,
+            maximum_output_w: 250,
+            efficiency_fraction: 0.8,
+          },
+        })),
+      },
+      [
+        ...inputIds.map((id) => ({
+          ...port(id, 50, 'input', 20),
+          voltage_v: range(20, 110),
+          power_w: 300,
+        })),
+        { ...port('battery', 24, 'output', 15), power_w: 250 },
+      ],
+      ['battery'],
+    ),
+  );
+  const { engineering_verification_history: _protectorHistory, ...pvBreaker } =
+    designStringProtector(72, 8);
+  const publishedBreaker = pvBreaker.circuit_protection!;
+  if (publishedBreaker.kind !== 'breaker') throw new Error('Expected the fictional PV breaker.');
+  const pvProtector = updateVoltage({
+    ...pvBreaker,
+    circuit_protection: {
+      ...publishedBreaker,
+      applications: publishedBreaker.applications.map((rating) => ({
+        ...rating,
+        interruption: { ...rating.interruption!, prospective_a: range(10, 12) },
+        total_clearing: {
+          ...rating.total_clearing!,
+          prospective_a: range(10, 12),
+          maximum_s: 0.006,
+          maximum_a2s: 0.9,
+        },
+      })),
+    },
+  });
+  const { additional_sources: _extra, ...baseline } = design;
+  return {
+    ...baseline,
+    id: 'fictional-integrated-pv',
+    schema_version: 'dc-system-design.v4',
+    max_design_attempts: 4,
+    loads: [
+      { ...design.loads[0]!, running_power_w: 24 },
+      { ...design.loads[1]!, running_power_w: 19.2 },
+    ],
+    operating_cases: [
+      {
+        id: 'solar-and-source',
+        hours: 1,
+        active_load_ids: design.loads.map(({ id }) => id),
+        source_available_w: 120,
+        requested_charge_a: 4,
+        solar_available_fraction: 1,
+        changes: [{ offset_h: 0.5, source_available_w: 60, solar_available_fraction: 0.25 }],
+      },
+    ],
+    solar: {
+      id: 'solar',
+      minimum_reference_power_w: 400,
+      minimum_delivered_energy_wh: 40,
+      mounting: {
+        usable_width_m: 1.5,
+        usable_height_m: 1.3,
+        module_gap_m: 0.05,
+        maximum_modules: 4,
+        assumption_id,
+      },
+      cell_conditions: {
+        cold_c: -10,
+        hot_c: 60,
+        startup_c: 55,
+        restart_c: 55,
+        basis: 'modeled_cell',
+        irradiance_w_m2: 1000,
+        spectrum: 'fictional reference spectrum',
+        isc_upper_factor: 1.1,
+        imp_upper_factor: 1.1,
+        battery_max_v: 26,
+        assumption_id,
+      },
+      routing: {
+        intermodule_length_m: 0.3,
+        string_home_run_length_m: 2,
+        maximum_string_drop_v: 0.25,
+        assumption_id,
+      },
+      resource_assumption_id: assumption_id,
+      regulation: { voltage_target_v: 24, stage: 'bulk', reverse_current_blocking: 'confirmed' },
+      output_fault: design.source.output_fault,
+      ...(independentTrackers
+        ? {
+            require_string_isolation: true,
+            string_fault: {
+              assumption_id,
+              prospective_a: range(10, 12),
+              working_voltage_v: range(72, 72),
+              dc_time_constant_ms: 1,
+              maximum_clearing_s: 0.01,
+            },
+          }
+        : {}),
+    },
+    storage: {
+      ...design.storage,
+      acceptance: [
+        { lower_soc: 0.1, upper_soc: 0.218, max_current_a: 4 },
+        { lower_soc: 0.218, upper_soc: 0.8, max_current_a: 2 },
+      ],
+    },
+    cables: design.cables.map((cable) => ({
+      ...cable,
+      cable: { ...cable.cable, insulation_voltage_v: 150 },
+    })),
+    catalog: [...design.catalog, module, controller, ...(independentTrackers ? [pvProtector] : [])],
   };
 }
 

@@ -1,6 +1,7 @@
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
+  circuitLegResistance,
   circuitTerminationChecks,
   type ConductorLeg,
   type Termination,
@@ -587,19 +588,9 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
       );
       return state;
     });
-    const resistances = string.wires.map(({ leg }) => {
-      const r = leg.resistance;
-      if (
-        !r ||
-        leg.conductor_temperature_c === undefined ||
-        !projectWitness(context, r.assumption_id)
-      )
-        return;
-      const factor =
-        1 +
-        r.temperature_coefficient_per_c * (leg.conductor_temperature_c - r.reference_temperature_c);
-      if (factor > 0) return (r.resistivity_ohm_mm2_per_m * factor * leg.length_m) / leg.area_mm2;
-    });
+    const resistances = string.wires.map(({ leg }) =>
+      circuitLegResistance(leg, (id) => Boolean(projectWitness(context, id))),
+    );
     const voltageDrop =
       appliedA !== undefined && resistances.every((value) => value !== undefined)
         ? appliedA * resistances.reduce<number>((total, value) => total + value!, 0)

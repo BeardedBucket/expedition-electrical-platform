@@ -45,15 +45,21 @@ export const generateArchitectures = (
   const policyDigest = passportDigest(policySnapshot);
   const req = snapshot.requirements;
   if (req.project_default_policy) validateProjectDefault(req.project_default_policy);
+  const pvFeeder = req.central_dc_feeder?.version === 'central-dc-feeder.v2';
   if (
     req.central_dc_feeder &&
     (req.loads.some((load) => load.domain.kind !== 'dc' || load.dc_supply) ||
-      req.charging_sources.some(
-        (source) => source.domain.kind !== 'dc' || source.kind !== 'vehicle',
-      ))
+      req.charging_sources.some((source) =>
+        source.kind === 'vehicle'
+          ? source.domain.kind !== 'dc'
+          : !pvFeeder || source.kind !== 'solar' || source.domain.kind !== 'pv_dc',
+      ) ||
+      (pvFeeder &&
+        (req.charging_sources.filter((source) => source.kind === 'solar').length !== 1 ||
+          !req.charging_sources.some((source) => source.kind === 'vehicle'))))
   )
     throw new TypeError(
-      'The bounded central DC feeder accepts DC loads and vehicle source boundaries only.',
+      'The bounded central DC feeder requires DC loads and vehicle boundaries, with one explicit PV source in v2.',
     );
   const reversed = req.charging_sources.filter((source) => source.reverse_load_id !== undefined);
   if (

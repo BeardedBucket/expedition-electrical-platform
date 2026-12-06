@@ -66,6 +66,7 @@ function qualify(
   attachment: Attachment,
   basis: DcDesignInstallationBasis,
   verified: boolean,
+  independentlyCheckedFault: boolean,
 ) {
   const rating = verified ? point.termination_rating : undefined;
   const { term, leg, lead } = attachment;
@@ -91,7 +92,9 @@ function qualify(
     lead.design_current_a,
   );
   const status = statusOf([
-    ...Object.values(checks),
+    ...Object.entries(checks).flatMap(([kind, state]) =>
+      independentlyCheckedFault && kind === 'fault_withstand' ? [] : [state],
+    ),
     ...(rating?.additional_conditions?.length ? ['unresolved' as const] : []),
   ]);
   return { termination, status };
@@ -109,6 +112,7 @@ export function checkDcAttachments(
   leads: ReadonlyMap<string, Lead>,
   basis: DcDesignInstallationBasis,
   choose: ChooseDesignOption,
+  independentlyCheckedFault = false,
 ): { decisions: Decision[]; handoff: FittedWiringHandoff } {
   const allRuns = [
     ...(handoff.fitted_conductors ?? []),
@@ -212,7 +216,11 @@ export function checkDcAttachments(
     const limits = attachments.map((items) =>
       available.map((point) => ({
         point,
-        status: statusOf(items.map((item) => qualify(point, item, basis, verified).status)),
+        status: statusOf(
+          items.map(
+            (item) => qualify(point, item, basis, verified, independentlyCheckedFault).status,
+          ),
+        ),
       })),
     );
     const assignment = new Map<number, number>();
@@ -241,7 +249,7 @@ export function checkDcAttachments(
     const assignments = attachments.map((items, index) => {
       const point = available[[...assignment].find(([, i]) => i === index)?.[0] ?? -1];
       const qualifications = point
-        ? items.map((item) => qualify(point, item, basis, verified))
+        ? items.map((item) => qualify(point, item, basis, verified, independentlyCheckedFault))
         : [];
       for (const [i, item] of items.entries()) {
         const fitted = qualifications[i];

@@ -17,7 +17,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["version"],
-          "properties": { "version": { "const": "central-dc-feeder.v1" } }
+          "properties": { "version": { "enum": ["central-dc-feeder.v1", "central-dc-feeder.v2"] } }
         },
         "loads": {
           "type": "array",
