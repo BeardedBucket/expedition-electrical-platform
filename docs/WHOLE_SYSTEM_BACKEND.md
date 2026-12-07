@@ -187,6 +187,23 @@ bounded battery-member and circuit service demand and a separate hypothetical
 reserve calculation. The current architecture handoff requires AC system v2. Version 1.11.0
 remains replayable for the intermediate portable artifact. See the [continuation data requirements](DC_SYSTEM_DESIGN.md#continuation-data-requirements).
 
+## E6A installed mission dispatch
+
+Proof revision `installed-system-proof/1.13.0` interprets installed DC dispatch
+v2 and single-phase AC installation v3. An optional conversion inventory is
+bound to the exact architecture. An omitted device has no connection or
+operating duty. A connected source with zero dispatched power retains its
+applicable fault coverage.
+
+The mission dispatch witness retains the requested and delivered power, the
+battery current, and the applicable storage and availability premises. The
+installed evaluator independently recomputes the selected member's
+continuous discharge bound and checks the power balance. It uses the
+existing exact topology, filtered verified evidence, and physical storage
+assembly. The complementary chronological result uses the same facility
+with a capped delivered-power trajectory and distinct engineering and energy
+findings. Historical proof versions remain replayable.
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted

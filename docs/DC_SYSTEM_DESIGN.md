@@ -369,7 +369,7 @@ combining remain outside this supported fitting model.
 
 ## Integrated single-phase AC design
 
-Current design input `dc-system-design.v7` uses portable result v8 and
+At the E5 checkpoint, design input `dc-system-design.v7` uses portable result v8 and
 installed AC system v2. The intermediate v6 input, result v7 and installed
 AC system v1 remain available for exact historical replay. Current
 qualification requires the corrected scoped proof. Architecture revision 2.5.0
@@ -473,6 +473,68 @@ authority for this reference.
 | Independent static AC feed | Project owns known availability and source fault premises. Verified contact relationships own electrical isolation. | `AcOperatingState.available_sources`, `evaluateInstalledAcSystem`, exact interruption and clearing applications | Live unselected source, prospective unknown feed, confirmed unavailable input, open transfer and upstream source tie |
 | Residual sensing and operation | Project owns mA, trip seconds and waveform. Source owns monitored line and neutral terminals, protected and neutral relationships, V/Hz/A and tested mA/s. | `AcEquipmentProfile.residual.application` and installed residual proof | Paired line and neutral sensing, separate PE, unsuitable time and threshold-only evidence |
 | Complete operating range | Source owns available V/Hz and converter output. Published contact, port, conversion, protector and load data own applicable ranges. Project owns routing and load envelope where applicable. | Exact fitted range propagation and independent fault working-voltage check | Restrictive contacts or protectors that pass nominal values, full fitted drop and known or missing load range |
+
+## Mission adequacy and optional architecture
+
+Input `dc-system-design.v8` and result `dc-system-design-result.v9` define
+the required mission in hours. The recorded operating cases cover a finite
+inventory unless an explicit project premise declares that they may recur.
+A repeated profile is replayed from its first case and preserves all declared
+changes, simultaneous demands, generation and charge acceptance. The cycle
+bound is a replay workload limit. When the supported inventory ends first,
+the result exposes the modeled duration and retains unresolved coverage for
+any longer required mission. The bound of sixteen cycles accommodates
+multi-day comparisons while limiting expansion of the installed case proofs.
+
+The proposed house node can contain storage and DC distribution alone, or
+add independently selected vehicle, photovoltaic and AC charging. The
+explicit AC conversion inventory owns whether to fit an inverter or charger.
+Each declared shore or generator interface retains its own possible fault
+feed and conductor graph. A one-source service can use the protected incoming
+circuit directly. Two external sources use the exact selector. A separate
+load transfer is required where external supply and inverter both reach the
+service. The earlier mandatory inventory remains available to its historical
+version. The current feeder contracts are central DC v3 and single-phase AC
+v3. Their architecture generator is revision 2.6.0.
+
+The existing analytic trajectory receives a continuous discharge cap from
+the selected member's exact reviewed port, BMS state, temperature, loaded
+voltage and SOC range. Where parallel strings exist, the project bounds
+maximum member share for the available string count. The minimum loaded
+bank voltage and the declared fitted drop allowance set the delivered power
+bound. The installed proof separately checks the actual conductors, return,
+terminations and fault protection. It reports requested and delivered duty
+through installed DC dispatch v2 and proof revision 1.13.0. The trajectory
+withdraws stored energy only for the power that actually reaches the bus.
+The modeled AC and DC loads retain their explicit unserved demand. Fitted
+cable loss remains outside the storage trajectory.
+
+Mission findings and the portable design recommendation report electrical
+capability, required-duration adequacy, recurring sustainability and source
+dependency separately. Negative recurring battery balance can produce a
+nonblocking advisory on a suitable finite mission. A required sustainable
+profile needs a reproducible served cycle with equal state at successive
+profile boundaries. A known subsequent shortage blocks that requirement,
+while incomplete projected coverage stays unresolved.
+
+Counterfactuals turn off normal charging dispatch on the same fitted
+installation. The no-charging trace preserves storage, loads, environment
+and elapsed time. Useful-runtime comparisons are confined to battery
+discharge power already covered by the fitted mission. A replay that would
+increase battery duty beyond the fitted proof retains an unresolved runtime
+claim. The no-charging trace remains diagnostic. Dependencies use source
+removal under the same schedule and expose unknown availability separately.
+
+| Added meaning | Ownership and applicability | Representation and consumer | Acceptance coverage |
+| --- | --- | --- | --- |
+| Required chronological coverage and recurrence | Project owns elapsed h, explicit recurring resource basis and whether sustainability is required. | `DcDesignMission`, `proposeDcDispatch`, `assessDesignMission` | Three-day and four-day trips, a longer unmet trip and a bounded recurring autonomy requirement. |
+| Continuous delivered battery capability | Source owns the exact member port, A, V, °C and SOC envelope, and BMS applicability. Project owns available members, sharing and route assumptions. | `BatteryDischargeService`, `missionBatteryLimit`, installed dispatch v2 and `simulateEnergyTrajectory` | Concurrent solar changes battery duty. A fixed insufficient bank blocks and delivers only permitted power. |
+| Independent potential and dispatched energy | Project owns scheduled resource availability. Product owns clipping, conversion and acceptance limits. Feasible dispatch owns actual W and derived Wh. | Operating source conditions, source dispatch metrics and mission trajectory | Early overnight failure and later curtailed PV despite an adequate daily potential. |
+| External source dependency | Project owns the usable source schedule and established available sources. Exact selected ports, protection and ratings own electrical applicability. | AC operating state, installed AC v3, and mission source counterfactuals | Always-connected shore use, disconnected use, generator assistance and unknown source availability. |
+| Runtime comparison | Same physical design, operating horizon and starting state. Remove normal charger dispatch and preserve fitted source connections. | Bounded mission replay and first-reserve and first-unserved trace fields | Explicit chronological runtime extension and a modeled lower bound when depletion is outside the supported horizon. |
+
+See the [E6A capability assessment](E6A_CAPABILITY_ASSESSMENT.md) and
+[reproducible mission regression](../packages/engineering-core/tests/dc-design-mission.test.ts).
 
 ## Extension order
 

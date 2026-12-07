@@ -116,7 +116,9 @@ function duties(
       ? design.sources[point.source]
       : undefined;
   const voltage = ac?.voltage_v.min ?? design.voltage_v;
-  const charger = plan.available_charger_input_w / (plan.charge.input_power_factor * voltage);
+  const charger = plan.charge
+    ? plan.available_charger_input_w / (plan.charge.input_power_factor * voltage)
+    : 0;
   const startup = design.loads.find((load) => load.id === point.startup_load_id)?.startup;
   const startLoad = design.loads.find((load) => load.id === point.startup_load_id);
   const extra =
@@ -146,7 +148,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     context;
   const system = topology.ac_system;
   if (!system) return;
-  const exact = system.version === 'installed-ac-system.v2';
+  const exact = system.version !== 'installed-ac-system.v1';
+  const flexible = system.version === 'installed-ac-system.v3';
   const { arrangement, requirements: design, point, flow } = system;
   const basis = design.installation;
   const project = (id: string | undefined) => {
@@ -227,7 +230,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     compare(
       system.points.some((p) => equals(p, point)) &&
         (!design.autonomous_required || system.points.some((p) => p.source === 'inverter')) &&
-        ['shore', 'generator'].every((mode) => system.points.some((p) => p.source === mode)) &&
+        (flexible ||
+          ['shore', 'generator'].every((mode) => system.points.some((p) => p.source === mode))) &&
         design.loads.every((load) =>
           system.points.some((p) =>
             load.startup?.kind === 'event'
@@ -247,12 +251,53 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const charger = qualifiedAcProfile(chargerRecord);
   const inverterDc = topology.bindings.find((b) => b.id === inverterId + '.dc');
   const chargerDc = topology.bindings.find((b) => b.id === chargerId + '.dc');
-  const volts = topology.domains.find((d) => d.id === inverterDc?.domain_id)?.nominal_voltage_v;
+  const volts = topology.domains.find(
+    (d) => d.id === (flexible ? request.requirements.house_domain_id : inverterDc?.domain_id),
+  )?.nominal_voltage_v;
+  const exactCoupling = (mode: 'inversion' | 'charging') => {
+    const inverting = mode === 'inversion';
+    const instance = inverting ? inverterId : chargerId;
+    const binding = inverting ? inverterDc : chargerDc;
+    const equipment = inverting ? inverter : charger;
+    const path = inverting ? equipment?.inversion?.path_id : equipment?.charging?.path_id;
+    if (!binding || !equipment) return undefined;
+    const house = request.requirements.house_domain_id;
+    return (
+      binding.port_id === equipment.ports.dc &&
+      binding.domain_id === house &&
+      ownedPath(
+        records.get(instance),
+        path,
+        mode,
+        equipment.ports[inverting ? 'dc' : 'input'],
+        equipment.ports[inverting ? 'output' : 'dc'],
+      ) &&
+      request.requirements.supplies.some(
+        (route) =>
+          route.id === (inverting ? 'ac.coupling.inversion' : 'ac.coupling.charge') &&
+          route.from === (inverting ? house : binding.id) &&
+          route.to === (inverting ? binding.id : house) &&
+          route.required_power_w === (inverting ? flow.inverter_input_w : flow.charger_output_w),
+      )
+    );
+  };
   check(
     'coupling',
     compare(
-      inverter && charger && inverterDc && chargerDc
-        ? inverterDc.port_id === inverter.ports.dc &&
+      flexible
+        ? design.conversion &&
+            (!design.conversion.inverter || exactCoupling('inversion')) &&
+            (!design.conversion.charger || exactCoupling('charging')) &&
+            (arrangement !== 'combined' ||
+              ownedPath(
+                inverterRecord,
+                inverter?.passthrough?.path_id,
+                'ac_transfer',
+                inverter?.ports.input,
+                inverter?.ports.output,
+              ))
+        : inverter && charger && inverterDc && chargerDc
+          ? inverterDc.port_id === inverter.ports.dc &&
             chargerDc.port_id === charger.ports.dc &&
             inverterDc.domain_id === chargerDc.domain_id &&
             ownedPath(
@@ -292,7 +337,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 s.to === chargerDc.domain_id &&
                 s.required_power_w === flow.charger_output_w,
             )
-        : undefined,
+          : undefined,
     ),
     'Conversion paths must own the exact selected ports and the common DC dispatch must retain their powers.',
     { flow },
@@ -318,29 +363,44 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     Math.abs(a - b) <= Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b)) * 4;
   // The equality audit allows four relative binary64 rounding units for
   // round-trip conversion and summing the independently computed flows.
-  const efficiency = plan.charge.efficiency;
+  const expectedChargedW = plan.charge ? flow.charger_input_w * plan.charge.efficiency : 0;
+  const expectedChargedVa = plan.charge ? flow.charger_input_w / plan.charge.input_power_factor : 0;
   check(
     'dispatch',
     compare(
-      flow.unserved_wh === 0 &&
-        near(flow.delivered_w, plan.demand.real_w) &&
+      (flexible || flow.unserved_wh === 0) &&
+        (flexible
+          ? flow.delivered_w >= 0 &&
+            flow.delivered_w <= plan.demand.real_w &&
+            near(flow.unserved_wh, (plan.demand.real_w - flow.delivered_w) * system.hours) &&
+            (!plan.standby || flow.delivered_w === 0)
+          : near(flow.delivered_w, plan.demand.real_w)) &&
         near(flow.requested_w, plan.demand.real_w) &&
         near(flow.requested_va, plan.demand.apparent_va) &&
         near(flow.load_a, plan.demand.rms_a) &&
         near(flow.inverter_input_a, plan.inverter_input_a) &&
         near(flow.inverter_input_w, plan.inverter_input_w) &&
-        near(flow.delivered_inverter_input_w, plan.inverter_input_w) &&
+        (flexible
+          ? flow.delivered_inverter_input_w >= 0 &&
+            flow.delivered_inverter_input_w <= plan.inverter_input_w &&
+            (!plan.inversion ||
+              near(
+                flow.delivered_w,
+                flow.delivered_inverter_input_w * (inverter?.inversion?.efficiency ?? 0),
+              ))
+          : near(flow.delivered_inverter_input_w, plan.inverter_input_w)) &&
         near(
           flow.inverter_loss_w,
-          plan.inverter_input_w - (plan.inversion ? flow.delivered_w : 0),
+          (flexible ? flow.delivered_inverter_input_w : plan.inverter_input_w) -
+            (plan.inversion ? flow.delivered_w : 0),
         ) &&
         near(flow.available_charger_input_w, plan.available_charger_input_w) &&
         near(flow.available_charger_output_w, plan.available_charger_output_w) &&
         (flow.charger_input_w <= plan.available_charger_input_w ||
           near(flow.charger_input_w, plan.available_charger_input_w)) &&
-        near(flow.charger_output_w, flow.charger_input_w * efficiency) &&
+        near(flow.charger_output_w, expectedChargedW) &&
         near(flow.charger_loss_w, flow.charger_input_w - flow.charger_output_w) &&
-        near(flow.charger_input_va, flow.charger_input_w / plan.charge.input_power_factor) &&
+        near(flow.charger_input_va, expectedChargedVa) &&
         near(
           flow.external_input_w,
           plan.inversion || plan.standby ? 0 : flow.delivered_w + flow.charger_input_w,
@@ -377,7 +437,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   derive(
     'installed-ac:inversion-input',
     'AC real watts / inverter path efficiency',
-    { point, inverter },
+    { point, inverter: inverter ?? null },
     plan.inverter_input_w,
     'W',
     [],
@@ -670,13 +730,16 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   }
   const graph = wires.concat(contacts);
   const service = (conductor: (typeof acConductors)[number]) =>
-    endpoint('ac.panel', 'input', conductor);
+    endpoint(flexible && !design.loads.length ? chargerId : 'ac.panel', 'input', conductor);
   const sourceEndpoints = [
     { mode: 'shore', id: 'ac.shore', port: 'source' },
     { mode: 'generator', id: 'ac.generator', port: 'source' },
     { mode: 'inverter', id: inverterId, port: 'output' },
   ] as const;
-  const source = sourceEndpoints.find((entry) => entry.mode === point.source);
+  const activeInventory = flexible
+    ? sourceEndpoints.filter((entry) => records.has(entry.id))
+    : sourceEndpoints;
+  const source = activeInventory.find((entry) => entry.mode === point.source);
   if (exact) {
     const supplemental = [...records].flatMap(([instance, record]) => {
       const profile = qualifiedAcProfile(record);
@@ -705,7 +768,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const isExternal = point.source === 'shore' || point.source === 'generator';
   // In bypass, the combined device's output is a conductive continuation
   // of the selected external feed, not an independent energizing port.
-  const independentInputs = sourceEndpoints.filter(
+  const independentInputs = activeInventory.filter(
     (entry) =>
       !(
         arrangement === 'combined' &&
@@ -754,7 +817,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     expectedReach(
       isFaultPoint
         ? energizingPorts.length === 1 && energizingPorts[0]?.mode === point.source
-        : energizingPorts.length === 0,
+        : energizingPorts.length === 0 ||
+            (flexible &&
+              point.available_sources !== undefined &&
+              energizingPorts.every(
+                (entry) =>
+                  entry.mode !== 'inverter' && !point.available_sources!.includes(entry.mode),
+              )),
     ),
     'The service line has one selected source and no static reverse feed to an inactive source.',
     { point, energizingPorts },
@@ -882,9 +951,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const fault = mode === 'inverter' ? design.inverter_fault : design.sources[mode]?.fault;
     const state = inactive
       ? 'unavailable'
-      : point.source === mode || (external && point.available_sources?.includes(mode))
-        ? 'available'
-        : 'potential';
+      : flexible && external && point.available_sources === undefined
+        ? 'potential'
+        : point.source === mode || (external && point.available_sources?.includes(mode))
+          ? 'available'
+          : 'potential';
     return [{ ...entry, root, fault, state }];
   });
   if (exact)

@@ -233,7 +233,7 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
         (source) => route.id === 'charge.' + source.source_id,
       );
       if (supply) watts = supply.delivered_output_w;
-      else if (route.id === 'charge.' + input.source.id) watts = point.charge_output_w;
+      else if (route.id === 'charge.' + input.source?.id) watts = point.charge_output_w;
       if (route.id === 'storage.charge' || route.id === 'storage.supply') {
         // Both directed views share the same proposed physical battery pair.
         const bank = graph.domains.find((d) => d.id === 'house')!.nominal_voltage_v!;

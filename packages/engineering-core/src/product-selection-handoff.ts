@@ -237,9 +237,13 @@ export const bindProductSelection = (
   if (
     installedAc &&
     (!acFeeder ||
-      (acFeeder.version === 'single-phase-ac-feeder.v2'
-        ? 'installed-ac-system.v2'
-        : 'installed-ac-system.v1') !== installedAc.version ||
+      (acFeeder.version === 'single-phase-ac-feeder.v3'
+        ? 'installed-ac-system.v3'
+        : acFeeder.version === 'single-phase-ac-feeder.v2'
+          ? 'installed-ac-system.v2'
+          : 'installed-ac-system.v1') !== installedAc.version ||
+      serializePassportValue(acFeeder.conversion ?? null) !==
+        serializePassportValue(installedAc.requirements.conversion ?? null) ||
       acFeeder.arrangement !== installedAc.arrangement ||
       acFeeder.voltage_v !== installedAc.requirements.voltage_v ||
       acFeeder.frequency_hz !== installedAc.requirements.frequency_hz)

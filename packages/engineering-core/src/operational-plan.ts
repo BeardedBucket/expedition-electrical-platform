@@ -91,6 +91,8 @@ export interface OperationalSlice {
   charge_limit_a?: number;
   /** An explicit open battery branch cannot serve a load deficit. */
   discharge_enabled?: boolean;
+  /** Independently qualified discharge power delivered to the modeled bus. */
+  maximum_discharge_bus_w?: number;
   /** Fraction of known physical storage connected for dispatch in this window. */
   available_storage_fraction?: number;
   mandatory: 'satisfied' | 'blocked' | 'unresolved';
@@ -496,7 +498,7 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
         (!Number.isFinite(s.available_storage_fraction) ||
           s.available_storage_fraction < 0 ||
           s.available_storage_fraction > 1)) ||
-      [s.load_bus_w, s.source_bus_w, s.charge_limit_a].some(
+      [s.load_bus_w, s.source_bus_w, s.charge_limit_a, s.maximum_discharge_bus_w].some(
         (w) => w !== undefined && (!Number.isFinite(w) || w < 0),
       )
     )
@@ -604,14 +606,18 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       } else if (net < 0) {
         const need = -net,
           available = Math.max(0, energy - floor),
-          requested = need / store.discharge_efficiency!;
-        if (available > 0) {
-          hours = Math.min(hours, available / requested);
-          withdraw = requested;
-          loss = withdraw - need;
-        } else {
+          allowed = Math.min(need, s.maximum_discharge_bus_w ?? need),
+          requested = allowed / store.discharge_efficiency!;
+        if (available <= 0) {
           delivered = Math.min(load, generation);
           if (firstReserve === undefined) firstReserve = time;
+        } else if (allowed === 0) {
+          delivered = generation;
+        } else {
+          hours = Math.min(hours, available / requested);
+          withdraw = requested;
+          loss = withdraw - allowed;
+          if (allowed < need) delivered = generation + allowed;
         }
       } else if (net > 0) {
         const soc = energy / capacity,

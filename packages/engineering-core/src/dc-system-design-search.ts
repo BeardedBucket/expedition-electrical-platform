@@ -12,7 +12,11 @@ type Attempt = { choices: DesignChoices; remaining: RemainingChoice[] };
 
 export function searchDcDesign<
   T extends { status: 'satisfied' | 'unresolved' | 'blocked'; issue?: string },
->(limit: number, evaluate: (choose: ChooseDesignOption) => T) {
+>(
+  limit: number,
+  evaluate: (choose: ChooseDesignOption) => T,
+  reportPriority?: (result: T) => number,
+) {
   const pending: Attempt[] = [{ choices: {}, remaining: [] }];
   const tried: { choices: DesignChoices; status: T['status']; issue?: string }[] = [];
   const encountered = new Set<string>();
@@ -51,7 +55,10 @@ export function searchDcDesign<
     if (
       !best ||
       result.status === 'satisfied' ||
-      (best.status === 'blocked' && result.status === 'unresolved')
+      (reportPriority?.(result) ?? 0) > (reportPriority?.(best) ?? 0) ||
+      ((reportPriority?.(result) ?? 0) === (reportPriority?.(best) ?? 0) &&
+        best.status === 'blocked' &&
+        result.status === 'unresolved')
     ) {
       best = result;
       winningChoices = selected;
@@ -63,7 +70,13 @@ export function searchDcDesign<
     best.status === 'satisfied' ? 'qualified' : pending.length ? 'incomplete' : 'exhausted';
   return {
     ...best,
-    status: state === 'incomplete' ? ('unresolved' as const) : best.status,
+    status:
+      state === 'incomplete' ||
+      (reportPriority &&
+        best.status === 'blocked' &&
+        tried.some((attempt) => attempt.status === 'unresolved'))
+        ? ('unresolved' as const)
+        : best.status,
     search: {
       state,
       limit,

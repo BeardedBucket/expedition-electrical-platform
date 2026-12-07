@@ -91,33 +91,49 @@ const exactAcRuleData = {
   ],
 };
 freezeRuleData(exactAcRuleData);
+const missionRuleData = {
+  ...exactAcRuleData,
+  version: '1.13.0',
+  assumptions: [
+    ...exactAcRuleData.assumptions,
+    'Optional AC source and conversion inventory retains the independently fitted source and service obligations.',
+    'Mission dispatch independently applies the selected bank member continuous discharge envelope and distinguishes unresolved availability from delivered power.',
+  ],
+};
+freezeRuleData(missionRuleData);
 export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
-    ? 'installed-system-proof/1.12.0'
-    : input.architecture.power_topology.ac_system
-      ? 'installed-system-proof/1.11.0'
-      : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
-        ? PV_EXACT_EVALUATOR_REVISION
-        : input.architecture.power_topology.pv_array
-          ? INSTALLED_PV_EVALUATOR_REVISION
-          : input.architecture.power_topology.storage_assembly ||
-              input.architecture.power_topology.directional_dc_conversion ||
-              input.architecture.power_topology.dc_dispatch ||
-              input.architecture.power_topology.shared_dc_cables
-            ? INSTALLED_STORAGE_EVALUATOR_REVISION
-            : WHOLE_SYSTEM_EVALUATOR_REVISION;
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
+  input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v2'
+    ? 'installed-system-proof/1.13.0'
+    : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
+      ? 'installed-system-proof/1.12.0'
+      : input.architecture.power_topology.ac_system
+        ? 'installed-system-proof/1.11.0'
+        : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+          ? PV_EXACT_EVALUATOR_REVISION
+          : input.architecture.power_topology.pv_array
+            ? INSTALLED_PV_EVALUATOR_REVISION
+            : input.architecture.power_topology.storage_assembly ||
+                input.architecture.power_topology.directional_dc_conversion ||
+                input.architecture.power_topology.dc_dispatch ||
+                input.architecture.power_topology.shared_dc_cables
+              ? INSTALLED_STORAGE_EVALUATOR_REVISION
+              : WHOLE_SYSTEM_EVALUATOR_REVISION;
 export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
-    ? exactAcRuleData
-    : input.architecture.power_topology.ac_system
-      ? acRuleData
-      : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
-        ? pvExactRuleData
-        : input.architecture.power_topology.pv_array
-          ? pvRuleData
-          : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
-            ? storageRuleData
-            : installedSystemRuleData;
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
+  input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v2'
+    ? missionRuleData
+    : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
+      ? exactAcRuleData
+      : input.architecture.power_topology.ac_system
+        ? acRuleData
+        : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+          ? pvExactRuleData
+          : input.architecture.power_topology.pv_array
+            ? pvRuleData
+            : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
+              ? storageRuleData
+              : installedSystemRuleData;
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>

@@ -10,7 +10,6 @@
     "house_voltages_v",
     "operating_cases",
     "storage",
-    "source",
     "fixed_equipment",
     "assumptions",
     "installation",
@@ -28,7 +27,8 @@
         "dc-system-design.v4",
         "dc-system-design.v5",
         "dc-system-design.v6",
-        "dc-system-design.v7"
+        "dc-system-design.v7",
+        "dc-system-design.v8"
       ]
     },
     "id": {
@@ -36,7 +36,6 @@
     },
     "loads": {
       "type": "array",
-      "minItems": 1,
       "maxItems": 24,
       "items": {
         "type": "object",
@@ -84,7 +83,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "hours", "active_load_ids", "source_available_w", "requested_charge_a"],
+        "required": ["id", "hours", "active_load_ids", "requested_charge_a"],
         "properties": {
           "id": {
             "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
@@ -904,6 +903,37 @@
           }
         }
       }
+    },
+    "mission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["horizon_h"],
+      "properties": {
+        "horizon_h": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "repeat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assumption_id", "maximum_cycles", "sustainable_required"],
+          "properties": {
+            "assumption_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "maximum_cycles": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "sustainable_required": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -945,7 +975,8 @@
                 "dc-system-design.v4",
                 "dc-system-design.v5",
                 "dc-system-design.v6",
-                "dc-system-design.v7"
+                "dc-system-design.v7",
+                "dc-system-design.v8"
               ]
             }
           }
@@ -969,7 +1000,18 @@
             }
           },
           "else": {
-            "required": ["solar"]
+            "if": {
+              "not": {
+                "properties": {
+                  "schema_version": {
+                    "const": "dc-system-design.v8"
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": ["solar"]
+            }
           },
           "properties": {
             "additional_sources": {
@@ -1186,7 +1228,12 @@
         "properties": {
           "schema_version": {
             "not": {
-              "enum": ["dc-system-design.v5", "dc-system-design.v6", "dc-system-design.v7"]
+              "enum": [
+                "dc-system-design.v5",
+                "dc-system-design.v6",
+                "dc-system-design.v7",
+                "dc-system-design.v8"
+              ]
             }
           }
         }
@@ -1198,6 +1245,34 @@
               "not": {
                 "required": ["assembly_component_id"]
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "dc-system-design.v8"
+          }
+        }
+      },
+      "then": {
+        "required": ["mission"]
+      },
+      "else": {
+        "required": ["source"],
+        "not": {
+          "required": ["mission"]
+        },
+        "properties": {
+          "loads": {
+            "minItems": 1
+          },
+          "operating_cases": {
+            "items": {
+              "required": ["source_available_w"]
             }
           }
         }

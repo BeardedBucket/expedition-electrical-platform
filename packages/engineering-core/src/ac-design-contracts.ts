@@ -100,6 +100,8 @@ export interface AcDesignRequirements {
   /** A missing source premise is an open engineering input for that mode. */
   readonly sources: Readonly<Partial<Record<'shore' | 'generator', AcSupplyPremise>>>;
   readonly arrangements?: readonly AcArrangement[];
+  /** Explicit physical conversion inventory on mission designs. Omitted by E5 artifacts. */
+  readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
   readonly fixed_equipment?: Partial<Readonly<Record<AcEquipmentRole, string>>>;
   readonly autonomous_required: boolean;
   readonly maximum_input_a: number;
@@ -285,7 +287,7 @@ export interface FittedAcLead {
   readonly leg: ConductorLeg;
 }
 export interface InstalledAcSystem {
-  readonly version: 'installed-ac-system.v1' | 'installed-ac-system.v2';
+  readonly version: 'installed-ac-system.v1' | 'installed-ac-system.v2' | 'installed-ac-system.v3';
   readonly arrangement: AcArrangement;
   readonly requirements: AcDesignRequirements;
   readonly equipment: readonly FittedAcEquipment[];

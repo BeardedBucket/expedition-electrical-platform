@@ -70,7 +70,14 @@ export interface InstalledPowerTopology {
   }[];
   readonly ac_system?: InstalledAcSystem;
   readonly dc_dispatch?: {
-    readonly version: 'installed-dc-dispatch.v1';
+    readonly version: 'installed-dc-dispatch.v1' | 'installed-dc-dispatch.v2';
+    readonly mission_basis?: {
+      readonly minimum_soc: number;
+      readonly maximum_soc: number;
+      readonly cell_temperature_c?: number;
+      readonly maximum_feeder_drop_v: number;
+      readonly unestablished_source_ids: readonly string[];
+    };
     readonly assumption_id: string;
     readonly requested_load_w: number;
     readonly delivered_load_w: number;

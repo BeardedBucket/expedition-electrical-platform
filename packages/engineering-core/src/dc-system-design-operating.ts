@@ -2,6 +2,7 @@ import { usesCurrentAc } from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import type { missionBatteryLimit } from './mission-storage.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type {
@@ -17,7 +18,7 @@ import {
 } from './operational-plan.js';
 
 export const designSources = (input: DcDesignInput) => [
-  input.source,
+  ...(input.source ? [input.source] : []),
   ...(input.additional_sources ?? []),
 ];
 
@@ -31,8 +32,8 @@ export const sourceAvailability = (
     : source.reversible && point.active_load_ids.includes(source.reversible.load_id)
       ? 0
       : Math.min(
-          source.id === input.source.id
-            ? point.source_available_w
+          source.id === input.source?.id
+            ? (point.source_available_w ?? 0)
             : (point.additional_source_available_w?.[source.id] ?? 0),
           source.maximum_current_a * source.voltage_v,
         );
@@ -141,9 +142,9 @@ export function qualifyDcSource(
 
 /** These are declared demand/availability changes inside one requirement interval.
  * The shared trajectory later adds exact SOC boundaries to this inventory. */
-function operatingWindows(input: DcDesignInput) {
+function operatingWindows(input: DcDesignInput, horizon?: number) {
   let elapsed = 0;
-  return input.operating_cases.flatMap((point) => {
+  const profile = input.operating_cases.flatMap((point) => {
     let state = {
       ...point,
       charge_enabled: input.storage.operation?.charge_enabled,
@@ -158,6 +159,31 @@ function operatingWindows(input: DcDesignInput) {
       return { state, start_h, end_h, interval_id: point.id };
     });
   });
+  if (!input.mission) return profile;
+  const repeat = input.mission.repeat;
+  const covered = Math.min(
+    horizon ?? input.mission.horizon_h,
+    elapsed * (repeat?.maximum_cycles ?? 1),
+  );
+  // Every cycle reuses the declared chronological profile. Neither an
+  // incomplete profile nor a bounded comparison implies further generation.
+  return Array.from({ length: Math.ceil(covered / elapsed) }, (_, cycle) =>
+    profile.flatMap((window, index) => {
+      const start_h = cycle * elapsed + window.start_h;
+      const end_h = Math.min(
+        covered,
+        index === profile.length - 1 ? (cycle + 1) * elapsed : cycle * elapsed + window.end_h,
+      );
+      return end_h > start_h ? [{ ...window, start_h, end_h }] : [];
+    }),
+  ).flat();
+}
+
+export interface MissionDispatchOptions {
+  readonly horizon_h?: number;
+  readonly disable_charging?: boolean;
+  readonly exclude_source?: (sourceId: string, point: DcDesignOperatingCase) => boolean;
+  readonly battery_limit: (point: DcDesignOperatingCase) => ReturnType<typeof missionBatteryLimit>;
 }
 
 export function proposeDcDispatch(
@@ -167,8 +193,9 @@ export function proposeDcDispatch(
   sources: readonly DcSourceEquipment[],
   loadPower: (point: DcDesignOperatingCase) => number | undefined,
   storageStrings?: number,
+  mission?: MissionDispatchOptions,
 ) {
-  const windows = operatingWindows(input).map((window) => {
+  const windows = operatingWindows(input, mission?.horizon_h).map((window) => {
     const { state } = window;
     const load_bus_w = loadPower(state);
     const capacity = sources.map(
@@ -180,7 +207,10 @@ export function proposeDcDispatch(
         solar_trackers,
         available_input_w,
       }) => {
-        const resource = available_input_w?.(state) ?? sourceAvailability(input, source, state);
+        const resource =
+          mission?.disable_charging || mission?.exclude_source?.(source.id, state)
+            ? 0
+            : (available_input_w?.(state) ?? sourceAvailability(input, source, state));
         const inputW =
           solar_input_limit_w === undefined
             ? resource
@@ -202,6 +232,7 @@ export function proposeDcDispatch(
       },
     );
     const available = capacity.reduce((sum, row) => sum + row.available_output_w, 0);
+    const batteryLimit = mission?.battery_limit(state);
     const availableStorage =
       storageStrings === undefined
         ? undefined
@@ -221,11 +252,12 @@ export function proposeDcDispatch(
         ? { discharge_enabled: false }
         : {}),
       ...(availableStorage === undefined ? {} : { available_storage_fraction: availableStorage }),
+      ...(batteryLimit ? { maximum_discharge_bus_w: batteryLimit.maximum_bus_w } : {}),
       mandatory: 'satisfied',
       causes: [],
       trace: window.interval_id,
     };
-    return { ...window, capacity, available, slice };
+    return { ...window, capacity, available, slice, batteryLimit };
   });
   const trajectory = simulateEnergyTrajectory(
     windows.map((window) => window.slice),
@@ -361,7 +393,9 @@ export function proposeDcDispatch(
         unserved_wh: step.unserved_wh,
         available_storage_fraction: window.slice.available_storage_fraction,
         discharge_enabled: window.slice.discharge_enabled,
+        ...(window.batteryLimit ? { battery_limit: window.batteryLimit } : {}),
         charge_shortfall:
+          !mission &&
           window.available > 0 &&
           chargeAcceptance !== undefined &&
           // In an AC outage a partially available DC source can offset
@@ -371,9 +405,14 @@ export function proposeDcDispatch(
           window.available < load + chargeAcceptance * volts,
         dispatch_status:
           sources.some((source) => source.operating_status === 'blocked') ||
-          (window.state.discharge_enabled === false && load > output)
+          (window.state.discharge_enabled === false && load > output) ||
+          (window.batteryLimit?.status === 'blocked' && load > output) ||
+          (window.batteryLimit?.status === 'satisfied' &&
+            load - window.available > window.batteryLimit.maximum_bus_w &&
+            step.unserved_wh > 0)
             ? ('blocked' as const)
-            : sources.some((source) => source.operating_status === 'unresolved') ||
+            : (window.batteryLimit?.status === 'unresolved' && load > output) ||
+                sources.some((source) => source.operating_status === 'unresolved') ||
                 (control &&
                   control.coordination !== 'battery_current_feedback' &&
                   sources.length > 1)

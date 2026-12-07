@@ -10,10 +10,12 @@ export interface ArchitectureRequirements {
   readonly project_default_policy?: ProjectDefaultPolicy;
   /** Explicit same-voltage main feeder serving the bounded DC load network. */
   readonly central_dc_feeder?: {
-    readonly version: 'central-dc-feeder.v1' | 'central-dc-feeder.v2';
+    readonly version: 'central-dc-feeder.v1' | 'central-dc-feeder.v2' | 'central-dc-feeder.v3';
   };
   readonly ac_feeder?: {
-    readonly version: 'single-phase-ac-feeder.v1' | 'single-phase-ac-feeder.v2';
+    readonly version:
+      'single-phase-ac-feeder.v1' | 'single-phase-ac-feeder.v2' | 'single-phase-ac-feeder.v3';
+    readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
     readonly arrangement: 'combined' | 'separate';
     readonly voltage_v: number;
     readonly frequency_hz: number;

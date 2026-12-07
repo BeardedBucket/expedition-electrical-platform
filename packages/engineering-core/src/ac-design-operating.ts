@@ -9,6 +9,7 @@ import type {
 } from './ac-design-contracts.js';
 import {
   usesCurrentAc,
+  usesMissionDesign,
   type DcDesignInput,
   type DcDesignOperatingCase,
   type DcDesignSourceDispatch,
@@ -117,7 +118,9 @@ export function planAcPoint(
   const demand = acDemand(design, point);
   const invert = inverter?.inversion;
   const charge = charger?.charging;
-  if (!demand || !invert || !charge) return;
+  const flexible = design.conversion !== undefined;
+  const needs = design.conversion ?? { inverter: true, charger: true };
+  if (!demand || (needs.inverter && !invert) || (needs.charger && !charge)) return;
   const checks: Record<string, PassportStatus> = {};
   const source =
     point.source === 'shore' || point.source === 'generator'
@@ -128,17 +131,19 @@ export function planAcPoint(
   const availableVoltage = source?.voltage_v.min ?? design.voltage_v;
   const loadCurrent = demand.apparent_va / availableVoltage;
   const duty = { ...demand, rms_a: loadCurrent };
+  const external = point.source === 'shore' || point.source === 'generator';
+  const unknownSource = flexible && external && point.available_sources === undefined;
   const sourceLost =
-    (point.source === 'shore' || point.source === 'generator') &&
+    external &&
     point.available_sources !== undefined &&
     !point.available_sources.includes(point.source);
-  const standby = point.source === 'off' || sourceLost;
+  const standby = point.source === 'off' || sourceLost || unknownSource;
   const pass = inverter?.passthrough;
   const shared = charger?.shared_input;
-  checks.inverter_environment = acEnvironmentalStatus(design, inverter);
-  checks.charger_environment = acEnvironmentalStatus(design, charger, source);
-  checks.inverter_dc_voltage = compare(contains(invert.dc_voltage_v, volts));
-  checks.charger_dc_voltage = compare(contains(charge.dc_voltage_v, volts));
+  if (invert) checks.inverter_environment = acEnvironmentalStatus(design, inverter);
+  if (charge) checks.charger_environment = acEnvironmentalStatus(design, charger, source);
+  if (invert) checks.inverter_dc_voltage = compare(contains(invert.dc_voltage_v, volts));
+  if (charge) checks.charger_dc_voltage = compare(contains(charge.dc_voltage_v, volts));
   checks.source_nominal = source
     ? compare(
         source.waveform === design.waveform &&
@@ -146,9 +151,10 @@ export function planAcPoint(
           contains(source.frequency_hz, design.frequency_hz),
       )
     : 'satisfied';
-  if (sourceLost) checks.source_availability = 'blocked';
+  if (sourceLost || unknownSource)
+    checks.source_availability = unknownSource ? 'unresolved' : 'blocked';
   checks.supply = inversion
-    ? compare(within(duty, invert))
+    ? compare(invert ? within(duty, invert) : false)
     : source
       ? compare(within(duty, source) && loadCurrent <= design.maximum_input_a)
       : compare(demand.real_w === 0);
@@ -156,25 +162,28 @@ export function planAcPoint(
     checks.pass_through = compare(pass ? within(duty, pass) : undefined);
     checks.shared_input = compare(shared ? within(duty, shared) : undefined);
   }
-  const power = conversionPowerToCurrent({
-    powerW: inversion ? demand.real_w : 0,
-    voltageV: volts,
-    efficiency: invert.efficiency,
-  });
-  if (!power.ok) return;
-  checks.inverter_dc_duty = compare(power.value.currentA <= invert.maximum_dc_a);
-  if (point.charge_enabled && !source) checks.charge_source = 'blocked';
+  const power =
+    invert &&
+    conversionPowerToCurrent({
+      powerW: inversion ? demand.real_w : 0,
+      voltageV: volts,
+      efficiency: invert.efficiency,
+    });
+  if (power && !power.ok) return;
+  if (power && invert)
+    checks.inverter_dc_duty = compare(power.value.currentA <= invert.maximum_dc_a);
+  if (point.charge_enabled && (!source || !charge)) checks.charge_source = 'blocked';
   for (const load of design.loads.filter((load) => point.active_load_ids.includes(load.id)))
     checks['startup_basis.' + load.id] = load.startup ? 'satisfied' : 'unresolved';
   const startup = point.startup_load_id && design.loads.find((l) => l.id === point.startup_load_id);
   if (startup) {
     checks.startup = statusOf([
-      serviceStatus(duty, availableVoltage, startup, inversion ? invert.timed : source?.timed),
+      serviceStatus(duty, availableVoltage, startup, inversion ? invert?.timed : source?.timed),
       ...(source && inverter?.role === 'combined'
         ? [serviceStatus(duty, availableVoltage, startup, pass?.timed)]
         : []),
     ]);
-    if (inversion && startup.startup?.kind === 'event') {
+    if (inversion && invert && power && startup.startup?.kind === 'event') {
       const additionalDcW =
         Math.max(0, startup.startup.real_w - startup.running_w) / invert.efficiency;
       if (!exact)
@@ -186,34 +195,37 @@ export function planAcPoint(
       if (!exact && additionalDcW > 0) checks.startup_dc_supply = 'unresolved';
     }
   }
-  const baseInput = Math.min(
-    charge.input.real_w,
-    limit(charge.input, availableVoltage) * charge.input_power_factor,
-    charge.maximum_output_w / charge.efficiency,
-    (Math.min(charge.maximum_output_a, design.maximum_charging_a) * volts) / charge.efficiency,
-  );
-  const inputBounds = source ? [source, ...(shared ? [shared] : [])] : [];
-  const budget = source
-    ? Math.max(
-        0,
-        Math.min(
-          (availableVoltage * design.maximum_input_a - duty.apparent_va) *
-            charge.input_power_factor,
-          ...inputBounds.flatMap((bound) => [
-            bound.real_w - duty.real_w,
-            (limit(bound, availableVoltage) - duty.apparent_va) * charge.input_power_factor,
-          ]),
-        ),
+  const baseInput = charge
+    ? Math.min(
+        charge.input.real_w,
+        limit(charge.input, availableVoltage) * charge.input_power_factor,
+        charge.maximum_output_w / charge.efficiency,
+        (Math.min(charge.maximum_output_a, design.maximum_charging_a) * volts) / charge.efficiency,
       )
     : 0;
-  const charging = !!source && !sourceLost && point.charge_enabled;
+  const inputBounds = source ? [source, ...(shared ? [shared] : [])] : [];
+  const budget =
+    source && charge
+      ? Math.max(
+          0,
+          Math.min(
+            (availableVoltage * design.maximum_input_a - duty.apparent_va) *
+              charge.input_power_factor,
+            ...inputBounds.flatMap((bound) => [
+              bound.real_w - duty.real_w,
+              (limit(bound, availableVoltage) - duty.apparent_va) * charge.input_power_factor,
+            ]),
+          ),
+        )
+      : 0;
+  const charging = !!source && !standby && point.charge_enabled;
   const limited = charging && budget < baseInput;
   if (limited)
     checks.charge_reduction = compare(
-      charge.shared_input_response === 'reduce_charge' ? true : undefined,
+      charge?.shared_input_response === 'reduce_charge' ? true : undefined,
     );
   const availableChargerW = charging ? Math.min(baseInput, budget) : 0;
-  if (source && startup && startup.startup?.kind === 'event' && availableChargerW > 0) {
+  if (source && charge && startup && startup.startup?.kind === 'event' && availableChargerW > 0) {
     const event = startup.startup;
     const real_w = duty.real_w + Math.max(0, event.real_w - startup.running_w) + availableChargerW;
     const apparent_va =
@@ -237,10 +249,10 @@ export function planAcPoint(
     charge,
     inversion,
     standby,
-    inverter_input_w: power.value.inputPowerW,
-    inverter_input_a: power.value.currentA,
+    inverter_input_w: power?.value.inputPowerW ?? 0,
+    inverter_input_a: power?.value.currentA ?? 0,
     available_charger_input_w: availableChargerW,
-    available_charger_output_w: availableChargerW * charge.efficiency,
+    available_charger_output_w: charge ? availableChargerW * charge.efficiency : 0,
   };
 }
 
@@ -260,7 +272,7 @@ export function acOperatingFlow(
       ? (point.demand.real_w * inverterInput) / point.inverter_input_w
       : point.demand.real_w;
   const chargerW = dispatch?.delivered_input_w ?? 0;
-  const chargerVa = chargerW / point.charge.input_power_factor;
+  const chargerVa = point.charge ? chargerW / point.charge.input_power_factor : 0;
   const externalW = point.inversion || point.standby ? 0 : delivered + chargerW;
   const externalVa = point.inversion || point.standby ? 0 : point.demand.apparent_va + chargerVa;
   return {
@@ -288,18 +300,35 @@ export function acOperatingFlow(
 
 export function validateAcRequirements(input: DcDesignInput) {
   const design = input.ac;
-  if ((usesCurrentAc(input) || input.schema_version === 'dc-system-design.v6') !== Boolean(design))
+  if (
+    !usesMissionDesign(input) &&
+    (usesCurrentAc(input) || input.schema_version === 'dc-system-design.v6') !== Boolean(design)
+  )
     throw new TypeError('The integrated AC requirements require a versioned AC design input.');
   if (!design) return;
   const points = acPointInventory(input);
   const ids = new Set(design.loads.map((load) => load.id));
   if (
     design.phases !== 1 ||
+    usesMissionDesign(input) !== (design.conversion !== undefined) ||
+    (design.conversion !== undefined &&
+      ((design.autonomous_required && !design.conversion.inverter) ||
+        (!design.loads.length && !design.conversion.charger) ||
+        (design.conversion.charger && !Object.keys(design.sources).length) ||
+        points.some(
+          (p) =>
+            (p.source === 'inverter' && !design.conversion!.inverter) ||
+            (p.charge_enabled && !design.conversion!.charger) ||
+            ((p.source === 'shore' || p.source === 'generator') && !design.sources[p.source]) ||
+            p.available_sources?.some((kind) => !design.sources[kind]),
+        ))) ||
     ids.size !== design.loads.length ||
     !input.operating_cases.every((point: DcDesignOperatingCase) => point.ac) ||
-    [...(input.additional_sources ?? []), input.source, ...(input.solar ? [input.solar] : [])].some(
-      (source) => source.id === acChargerSource,
-    ) ||
+    [
+      ...(input.additional_sources ?? []),
+      ...(input.source ? [input.source] : []),
+      ...(input.solar ? [input.solar] : []),
+    ].some((source) => source.id === acChargerSource) ||
     points.some(
       (point) =>
         new Set(point.active_load_ids).size !== point.active_load_ids.length ||

@@ -4,6 +4,7 @@ import {
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
+import { missionBatteryLimit } from './mission-storage.js';
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
@@ -1450,7 +1451,8 @@ export const evaluateInstalledPowerTopology = (
       // loads, an absent routed total remains unknown.
       const chargeOnly =
         request.requirements.operating_point.coincident_load_ids.length === 0 &&
-        incoming.length > 0;
+        (incoming.length > 0 ||
+          context.topology.dc_dispatch?.version === 'installed-dc-dispatch.v2');
       const complete =
         (outgoing.length > 0 || chargeOnly) &&
         outgoing.every((p) => p !== undefined) &&
@@ -1472,6 +1474,66 @@ export const evaluateInstalledPowerTopology = (
           : undefined;
       const dispatch = context.topology.dc_dispatch;
       const bankVolts = endpointDomain(bank.domain_id).nominal_voltage_v;
+      const basis =
+        dispatch?.version === 'installed-dc-dispatch.v2' ? dispatch.mission_basis : undefined;
+      if (basis) {
+        const record = componentFor(bank.instance_id);
+        const port = [...bindings.values()].find(
+          (entry) => entry.instance_id === bank.instance_id && entry.domain_id === bank.domain_id,
+        );
+        const facts: string[] = [];
+        consume(record, 'battery_discharge_service', record.battery_discharge_service, facts);
+        const limit =
+          bankVolts === undefined || !port
+            ? undefined
+            : missionBatteryLimit(record, {
+                port_id: port.port_id,
+                ...(basis.cell_temperature_c === undefined
+                  ? {}
+                  : { cell_temperature_c: basis.cell_temperature_c }),
+                soc: { min: basis.minimum_soc, max: basis.maximum_soc },
+                nominal_bank_voltage_v: bankVolts,
+                maximum_feeder_drop_v: basis.maximum_feeder_drop_v,
+                series_count: bank.series_count,
+                active_strings: aggregate?.active_string_ids.length ?? 1,
+                ...(aggregate?.maximum_string_fraction === undefined
+                  ? {}
+                  : {
+                      maximum_string_fraction: aggregate.maximum_string_fraction,
+                    }),
+              });
+        const delivered = dispatch!.storage_current_a * (bankVolts ?? 0);
+        const needed = required === undefined ? undefined : Math.max(0, required);
+        const unit = Number.EPSILON * Math.max(1, Math.abs(delivered), needed ?? 0);
+        const status =
+          needed === 0 || dispatch!.discharge_enabled === false
+            ? 'satisfied'
+            : needed === undefined || !limit
+              ? 'unresolved'
+              : delivered > limit.maximum_bus_w + unit
+                ? 'blocked'
+                : limit.status === 'unresolved'
+                  ? 'unresolved'
+                  : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
+                    ? 'unresolved'
+                    : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
+                      ? 'blocked'
+                      : 'satisfied';
+        decide(
+          'mission-battery-discharge:' + bank.id,
+          status,
+          'mission_battery_continuous_discharge',
+          'The declared DC demand and delivered battery power are checked against the applicable exact member and fitted assembly discharge limit.',
+          {
+            limit: limit ?? null,
+            requested_bus_w: needed ?? null,
+            delivered_bus_w: Math.max(0, delivered),
+            basis,
+          },
+          facts,
+          [dispatch!.assumption_id],
+        );
+      }
       const actual = aggregate
         ? aggregate.current_a * aggregate.terminal_voltage_v
         : dispatch && bankVolts !== undefined
@@ -1509,11 +1571,11 @@ export const evaluateInstalledPowerTopology = (
         'operating-bank-balance:' + bank.id,
         !deliveryValid || required === undefined || actual === undefined
           ? 'unresolved'
-          : mismatchedDelivery ||
-              deficit !== 0 ||
-              Math.abs(required - deficit - actual) > tolerance!
+          : mismatchedDelivery || Math.abs(required - deficit - actual) > tolerance!
             ? 'blocked'
-            : 'satisfied',
+            : deficit !== 0 && !basis
+              ? 'blocked'
+              : 'satisfied',
         'explicit_operating_bank_balance',
         'Net declared charging power and all coincident load/loss demands must match the explicitly declared battery direction/current/terminal voltage. This project-plan equation grants no BMS, source or autonomy authority.',
         {
@@ -1539,6 +1601,25 @@ export const evaluateInstalledPowerTopology = (
         [],
         dispatch ? [dispatch.assumption_id] : [],
       );
+      if (basis) {
+        decide(
+          'mission-delivery:' + bank.id,
+          deficit === 0
+            ? 'satisfied'
+            : basis.unestablished_source_ids.length
+              ? 'unresolved'
+              : 'blocked',
+          'explicit_mission_delivery',
+          'Delivered and requested load are distinct. A shortfall remains adverse or unresolved according to the applicable availability premise.',
+          {
+            bank: bank.id,
+            unserved_load_w: deficit,
+            unestablished_source_ids: basis.unestablished_source_ids,
+          },
+          [],
+          [dispatch!.assumption_id],
+        );
+      }
     }
     for (const supply of request.requirements.supplies) {
       if (!context.domains.has(supply.from)) continue;
