@@ -1476,6 +1476,7 @@ export const evaluateInstalledPowerTopology = (
       const bankVolts = endpointDomain(bank.domain_id).nominal_voltage_v;
       const basis =
         dispatch?.version === 'installed-dc-dispatch.v2' ? dispatch.mission_basis : undefined;
+      let missionDischargeStatus: PassportStatus | undefined;
       if (basis) {
         const record = componentFor(bank.instance_id);
         const port = [...bindings.values()].find(
@@ -1519,6 +1520,7 @@ export const evaluateInstalledPowerTopology = (
                     : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
                       ? 'blocked'
                       : 'satisfied';
+        missionDischargeStatus = status;
         decide(
           'mission-battery-discharge:' + bank.id,
           status,
@@ -1606,7 +1608,7 @@ export const evaluateInstalledPowerTopology = (
           'mission-delivery:' + bank.id,
           deficit === 0
             ? 'satisfied'
-            : basis.unestablished_source_ids.length
+            : basis.unestablished_source_ids.length || missionDischargeStatus === 'unresolved'
               ? 'unresolved'
               : 'blocked',
           'explicit_mission_delivery',

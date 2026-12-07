@@ -219,6 +219,12 @@ describe('E6A fitted mission adequacy', () => {
       output.mission.finite_duration.complete && output.mission.finite_duration.delivered_wh,
     ).toBe(0);
     expect(output.mission.runtime.with_charging.kind).toBe('unresolved');
+    expect(output.candidate.scenarios[0]?.recommendation.options[0]?.passport.decisions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'mission-battery-discharge:storage', status: 'unresolved' }),
+        expect.objectContaining({ id: 'mission-delivery:storage', status: 'unresolved' }),
+      ]),
+    );
   }, 300_000);
 
   it('limits a mission without declared recurrence to the supplied schedule', () => {
