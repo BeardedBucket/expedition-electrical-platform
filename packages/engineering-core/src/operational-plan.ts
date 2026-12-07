@@ -91,6 +91,8 @@ export interface OperationalSlice {
   charge_limit_a?: number;
   /** An explicit open battery branch cannot serve a load deficit. */
   discharge_enabled?: boolean;
+  /** Independently qualified discharge power delivered to the modeled bus. */
+  maximum_discharge_bus_w?: number;
   /** Fraction of known physical storage connected for dispatch in this window. */
   available_storage_fraction?: number;
   mandatory: 'satisfied' | 'blocked' | 'unresolved';
@@ -106,6 +108,8 @@ export interface EnergyStore {
   charge_efficiency?: number;
   discharge_efficiency?: number;
   voltage_v?: number;
+  /** Hold the configured absolute reserve across accessible-inventory changes. */
+  reserve_basis?: 'full_usable_storage';
   acceptance?: NonNullable<OperationalPlan['battery']>['acceptance'];
 }
 export interface EnergyStep {
@@ -125,6 +129,8 @@ export interface EnergyStep {
   ending_wh: number;
   conservation_error_wh: number;
   first_reserve_h?: number;
+  /** Absolute project reserve shortfall introduced by this inventory state. */
+  reserve_shortfall_wh?: number;
 }
 export interface OperationalAdequacy {
   version: 'operational-adequacy.v1';
@@ -496,7 +502,7 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
         (!Number.isFinite(s.available_storage_fraction) ||
           s.available_storage_fraction < 0 ||
           s.available_storage_fraction > 1)) ||
-      [s.load_bus_w, s.source_bus_w, s.charge_limit_a].some(
+      [s.load_bus_w, s.source_bus_w, s.charge_limit_a, s.maximum_discharge_bus_w].some(
         (w) => w !== undefined && (!Number.isFinite(w) || w < 0),
       )
     )
@@ -574,6 +580,11 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
   const initial = energy,
     steps: EnergyStep[] = [];
   let firstReserve: number | undefined;
+  let firstReserveViolation: number | undefined;
+  const absoluteReserve =
+    store.reserve_basis === 'full_usable_storage' ? totalCapacity * store.minimum_soc! : undefined;
+  // Binary64 comparison at exact reserve boundaries. This grants no energy.
+  const reserveUnit = Number.EPSILON * Math.max(1, totalCapacity);
   for (const s of slices) {
     const nextCapacity = totalCapacity * (s.available_storage_fraction ?? 1);
     // A reduced inventory can strand up to the full lost nameplate capacity.
@@ -582,9 +593,13 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
     if (nextCapacity < capacity) energy = Math.max(0, energy - (capacity - nextCapacity));
     capacity = nextCapacity;
     let excluded = previous - energy;
-    const floor = capacity * store.minimum_soc!;
+    const floor = absoluteReserve ?? capacity * store.minimum_soc!;
     const ceiling = capacity * store.maximum_soc!;
     let time = s.start_h;
+    if (absoluteReserve !== undefined) {
+      if (energy <= floor + reserveUnit) firstReserve ??= time;
+      if (energy < floor - reserveUnit) firstReserveViolation ??= time;
+    }
     while (time < s.end_h) {
       const remaining = s.end_h - time;
       const load = s.load_bus_w!,
@@ -604,14 +619,18 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       } else if (net < 0) {
         const need = -net,
           available = Math.max(0, energy - floor),
-          requested = need / store.discharge_efficiency!;
-        if (available > 0) {
-          hours = Math.min(hours, available / requested);
-          withdraw = requested;
-          loss = withdraw - need;
-        } else {
+          allowed = Math.min(need, s.maximum_discharge_bus_w ?? need),
+          requested = allowed / store.discharge_efficiency!;
+        if (available <= 0) {
           delivered = Math.min(load, generation);
           if (firstReserve === undefined) firstReserve = time;
+        } else if (allowed === 0) {
+          delivered = generation;
+        } else {
+          hours = Math.min(hours, available / requested);
+          withdraw = requested;
+          loss = withdraw - allowed;
+          if (allowed < need) delivered = generation + allowed;
         }
       } else if (net > 0) {
         const soc = energy / capacity,
@@ -653,7 +672,7 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
       const start = energy,
         delta = (accepted - withdraw) * hours;
       energy = Math.max(
-        s.available_storage_fraction === undefined ? floor : 0,
+        s.available_storage_fraction === undefined && absoluteReserve === undefined ? floor : 0,
         Math.min(ceiling, energy + delta),
       );
       minEnergy = Math.min(minEnergy, energy);
@@ -693,6 +712,11 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
         ending_wh: energy,
         conservation_error_wh: error,
         ...(firstReserve === undefined ? {} : { first_reserve_h: firstReserve }),
+        ...(absoluteReserve === undefined
+          ? {}
+          : {
+              reserve_shortfall_wh: Math.max(0, absoluteReserve - Math.min(start, energy)),
+            }),
       };
       steps.push(step);
       excluded = 0;
@@ -717,7 +741,10 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
     initial_wh: initial,
     ending_wh: energy,
     minimum_wh: minEnergy,
-    reserve_wh: capacity * store.minimum_soc!,
+    reserve_wh: absoluteReserve ?? capacity * store.minimum_soc!,
+    ...(firstReserveViolation === undefined
+      ? {}
+      : { first_reserve_violation_h: firstReserveViolation }),
     ...(capacity === 0 ? {} : { ending_soc: energy / capacity }),
     ...(firstReserve === undefined ? {} : { first_reserve_h: firstReserve }),
     demand_bus_wh: sum('demand_wh'),

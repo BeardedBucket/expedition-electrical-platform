@@ -46,6 +46,133 @@ export function acInstallationInventory(design: AcDesignRequirements, arrangemen
     duty: Segment['duty'],
     source_exposure = false,
   ) => segments.push({ id: 'ac.' + id, from, to, length, duty, source_exposure });
+  const addBranches = (supply: End) => {
+    const panel = add('panel', 'panel');
+    lead('main-feeder', supply, panel('input'), basis.feeder_m, 'service');
+    for (const [index, load] of design.loads.entries()) {
+      const breaker = add('branch-protection.' + load.id, 'protection');
+      const outlet = add('outlet.' + load.id, 'outlet');
+      const duty = { branch: load.id };
+      lead(
+        'branch.' + load.id + '.input',
+        panel('branch.' + String(index + 1)),
+        breaker('input'),
+        basis.source_to_protector_m,
+        duty,
+      );
+      lead(
+        'branch.' + load.id + '.output',
+        breaker('output'),
+        outlet('input'),
+        load.lead_length_m,
+        duty,
+      );
+    }
+  };
+  if (design.conversion) {
+    const { inverter: inversion, charger: charging } = design.conversion;
+    const sources = (['shore', 'generator'] as const).filter((source) => design.sources[source]);
+    const selector = sources.length === 2 ? add('selector', 'selector') : undefined;
+    let external = selector?.('output');
+    for (const source of sources) {
+      const input = add(source, source);
+      const breaker = add(source + '-protection', 'protection');
+      lead(
+        source + '.exposure',
+        input('source'),
+        breaker('input'),
+        basis.source_to_protector_m,
+        source,
+        true,
+      );
+      if (selector)
+        lead(
+          source + '.selected',
+          breaker('output'),
+          selector(source),
+          basis.source_lead_m,
+          source,
+        );
+      else external = breaker('output');
+    }
+    if (arrangement === 'combined' && external) {
+      const combined = add('combined', 'combined');
+      const main = add('main-protection', 'protection');
+      lead('external', external, combined('input'), basis.equipment_lead_m, 'external');
+      lead(
+        'service.exposure',
+        combined('output'),
+        main('input'),
+        basis.source_to_protector_m,
+        'service',
+        true,
+      );
+      addBranches(main('output'));
+      return { roles, segments };
+    }
+    if (charging && external) {
+      const charger = add('charger', 'charger');
+      if (design.loads.length) {
+        const panel = add('input-panel', 'panel');
+        const breaker = add('charger-protection', 'protection');
+        lead('external', external, panel('input'), basis.equipment_lead_m, 'external');
+        lead(
+          'charger.feed',
+          panel('branch.2'),
+          breaker('input'),
+          basis.equipment_lead_m,
+          'charger',
+        );
+        lead(
+          'charger.input',
+          breaker('output'),
+          charger('input'),
+          basis.equipment_lead_m,
+          'charger',
+        );
+        external = panel('branch.1');
+      } else {
+        lead('charger.input', external, charger('input'), basis.equipment_lead_m, 'charger');
+        external = undefined;
+      }
+    }
+    let service = external;
+    if (inversion) {
+      const inverter = add('inverter', 'inverter');
+      const breaker = add('inverter-protection', 'protection');
+      lead(
+        'inverter.exposure',
+        inverter('output'),
+        breaker('input'),
+        basis.source_to_protector_m,
+        'inverter',
+        true,
+      );
+      service = breaker('output');
+      if (external) {
+        const transfer = add('transfer', 'transfer');
+        const main = add('main-protection', 'protection');
+        lead(
+          'external.transfer',
+          external,
+          transfer('external'),
+          basis.equipment_lead_m,
+          'service',
+        );
+        lead('inverter.output', service, transfer('inverter'), basis.equipment_lead_m, 'inverter');
+        lead(
+          'transfer.output',
+          transfer('output'),
+          main('input'),
+          basis.equipment_lead_m,
+          'service',
+        );
+        service = main('output');
+      }
+    }
+    if (service && design.loads.length) addBranches(service);
+    return { roles, segments };
+  }
   const selector = add('selector', 'selector');
   for (const source of ['shore', 'generator'] as const) {
     const input = add(source, source);
@@ -118,27 +245,7 @@ export function acInstallationInventory(design: AcDesignRequirements, arrangemen
     );
     lead('transfer.output', transfer('output'), main('input'), basis.equipment_lead_m, 'service');
   }
-  const panel = add('panel', 'panel');
-  lead('main-feeder', main('output'), panel('input'), basis.feeder_m, 'service');
-  for (const [index, load] of design.loads.entries()) {
-    const breaker = add('branch-protection.' + load.id, 'protection');
-    const outlet = add('outlet.' + load.id, 'outlet');
-    const duty = { branch: load.id };
-    lead(
-      'branch.' + load.id + '.input',
-      panel('branch.' + String(index + 1)),
-      breaker('input'),
-      basis.source_to_protector_m,
-      duty,
-    );
-    lead(
-      'branch.' + load.id + '.output',
-      breaker('output'),
-      outlet('input'),
-      load.lead_length_m,
-      duty,
-    );
-  }
+  addBranches(main('output'));
   return { roles, segments };
 }
 
@@ -304,7 +411,11 @@ export function fitAcSystem(
     );
   }
   return {
-    version: usesCurrentAc(input) ? 'installed-ac-system.v2' : 'installed-ac-system.v1',
+    version: requirements.conversion
+      ? 'installed-ac-system.v3'
+      : usesCurrentAc(input)
+        ? 'installed-ac-system.v2'
+        : 'installed-ac-system.v1',
     arrangement,
     requirements,
     equipment,

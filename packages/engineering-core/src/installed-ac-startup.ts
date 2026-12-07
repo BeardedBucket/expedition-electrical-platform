@@ -29,7 +29,7 @@ export function evaluateInstalledAcStartup(
 ) {
   const { topology, request, decide, derive, componentFor, consume, edges } = context;
   const ac = topology.ac_system;
-  if (ac?.version !== 'installed-ac-system.v2' || ac.point.source !== 'inverter') return;
+  if (!ac || ac.version === 'installed-ac-system.v1' || ac.point.source !== 'inverter') return;
   const load = ac.requirements.loads.find((entry) => entry.id === ac.point.startup_load_id);
   const startup = load?.startup;
   if (!load || startup?.kind !== 'event' || startup.real_w <= load.running_w) return;

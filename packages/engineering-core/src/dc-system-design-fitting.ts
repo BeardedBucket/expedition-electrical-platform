@@ -215,7 +215,7 @@ function proposeLead(
   )!;
 }
 
-function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandCase[]) {
+export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandCase[]) {
   const graph = bound.input.architecture.power_topology;
   const binding = new Map(graph.bindings.map((b) => [b.id, b]));
   const instances = bound.input.architecture.installation.component_instances ?? [];
@@ -233,7 +233,7 @@ function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandC
         (source) => route.id === 'charge.' + source.source_id,
       );
       if (supply) watts = supply.delivered_output_w;
-      else if (route.id === 'charge.' + input.source.id) watts = point.charge_output_w;
+      else if (route.id === 'charge.' + input.source?.id) watts = point.charge_output_w;
       if (route.id === 'storage.charge' || route.id === 'storage.supply') {
         // Both directed views share the same proposed physical battery pair.
         const bank = graph.domains.find((d) => d.id === 'house')!.nominal_voltage_v!;
@@ -660,10 +660,16 @@ export function fitDcDesign(
     const physicalId = wirePhysicalId(wire);
     const mirroredWire = physicalId === 'storage-pair' || reversePair(wire) !== undefined;
     const paired = original.filter((other) => wirePhysicalId(other) === physicalId);
-    const watts = Math.max(...paired.map((other) => peaks.get(other.id) ?? 0));
     const from = endpoints.get(wire.from),
       to = endpoints.get(wire.to);
     const load = input.loads.find((r) => wire.to === 'demand.' + r.id);
+    // A declared load owns its branch duty even if its first scheduled use
+    // falls after the finite mission. This sizes the physical branch only
+    // and gives no operating credit to the untested upstream route.
+    const watts = Math.max(
+      ...paired.map((other) => peaks.get(other.id) ?? 0),
+      input.schema_version === 'dc-system-design.v9' ? (load?.running_power_w ?? 0) : 0,
+    );
     const length =
       load?.branch_length_m ??
       (wire.to === 'domain.distribution.house'

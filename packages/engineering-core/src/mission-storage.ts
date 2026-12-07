@@ -1,0 +1,74 @@
+import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-library.js';
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import type { PassportStatus } from './engineering-passport-contracts.js';
+
+export interface MissionBatteryPoint {
+  readonly port_id: string;
+  readonly cell_temperature_c?: number;
+  readonly soc: ComponentLibraryRange;
+  readonly nominal_bank_voltage_v: number;
+  readonly maximum_feeder_drop_v: number;
+  readonly series_count: number;
+  readonly active_strings: number;
+  readonly maximum_string_fraction?: number;
+}
+
+const covers = (published: ComponentLibraryRange, actual: ComponentLibraryRange) =>
+  published.min <= actual.min && published.max >= actual.max;
+
+/** The declared operating SOC range and member temperature must be covered by
+ * the exact published member rating. Series members carry string current.
+ * A parallel bank credits only the independently bounded largest string share. */
+export function missionBatteryLimit(record: ComponentLibraryRecord, point: MissionBatteryPoint) {
+  const noCredit = (status: PassportStatus, reason: string) => ({
+    status,
+    reason,
+    maximum_bus_w: 0,
+    maximum_bank_a: null,
+    member_a: null,
+  });
+  if (point.active_strings === 0) return noCredit('satisfied', 'no_active_storage_strings');
+  const service = record.battery_discharge_service;
+  if (
+    !hasCurrentCanonicalVerification(record) ||
+    !service ||
+    service.port_id !== point.port_id ||
+    service.additional_conditions?.length ||
+    !service.source_ref_ids.length ||
+    service.source_ref_ids.some((id) => !record.source_refs?.some((ref) => ref.id === id)) ||
+    point.cell_temperature_c === undefined
+  )
+    return noCredit('unresolved', 'applicable_member_discharge_evidence_missing');
+  const fraction = point.active_strings === 1 ? 1 : point.maximum_string_fraction;
+  if (fraction === undefined) return noCredit('unresolved', 'member_current_sharing_missing');
+  const nominalMemberV = point.nominal_bank_voltage_v / point.series_count;
+  const receivingV =
+    service.terminal_voltage_v.min * point.series_count - point.maximum_feeder_drop_v;
+  if (
+    !covers(service.terminal_voltage_v, { min: nominalMemberV, max: nominalMemberV }) ||
+    !covers(service.soc, point.soc) ||
+    !covers(service.cell_temperature_c, {
+      min: point.cell_temperature_c,
+      max: point.cell_temperature_c,
+    }) ||
+    service.bms !== 'permits_discharge' ||
+    fraction <= 0 ||
+    fraction > 1 ||
+    !(receivingV > 0) ||
+    point.active_strings * fraction < 1 - Number.EPSILON
+  )
+    return noCredit('blocked', 'incompatible_member_discharge_conditions');
+
+  const maximum_bank_a = service.continuous_a / fraction;
+  // Energy dispatch credits the receiving side at the published minimum loaded
+  // member voltage, less the project's fitted feeder drop allowance. Terminal
+  // limits and the realized pair's drop still require the exact circuit proof.
+  return {
+    status: 'satisfied' as const,
+    reason: 'reviewed_continuous_member_discharge',
+    maximum_bus_w: maximum_bank_a * receivingV,
+    maximum_bank_a,
+    member_a: service.continuous_a,
+    receiving_floor_v: receivingV,
+  };
+}

@@ -61,7 +61,8 @@ export const validateGenerationBoundary = (
   const requirements = input.requirements;
   if (
     requirements.ac_feeder &&
-    (!requirements.central_dc_feeder ||
+    ((!requirements.central_dc_feeder &&
+      requirements.ac_feeder.version !== 'single-phase-ac-feeder.v3') ||
       !requirements.operating_point ||
       requirements.operational_plan ||
       requirements.loads.some((load) => load.domain.kind !== 'dc'))

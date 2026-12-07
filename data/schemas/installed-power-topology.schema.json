@@ -442,7 +442,11 @@
       ],
       "properties": {
         "version": {
-          "const": "installed-dc-dispatch.v1"
+          "enum": [
+            "installed-dc-dispatch.v1",
+            "installed-dc-dispatch.v2",
+            "installed-dc-dispatch.v3"
+          ]
         },
         "assumption_id": {
           "$ref": "#/$defs/id"
@@ -460,8 +464,85 @@
         },
         "discharge_enabled": {
           "type": "boolean"
+        },
+        "mission_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minimum_soc",
+            "maximum_soc",
+            "maximum_feeder_drop_v",
+            "unestablished_source_ids"
+          ],
+          "properties": {
+            "minimum_soc": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "maximum_soc": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "cell_temperature_c": {
+              "type": "number"
+            },
+            "maximum_feeder_drop_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "unestablished_source_ids": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "normal_ac_dispatch": {
+          "enum": ["charging_disabled", "selected_supply_disabled"]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "enum": ["installed-dc-dispatch.v2", "installed-dc-dispatch.v3"]
+              }
+            }
+          },
+          "then": {
+            "required": ["mission_basis"]
+          },
+          "else": {
+            "not": {
+              "required": ["mission_basis"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "not": {
+                  "const": "installed-dc-dispatch.v3"
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": ["normal_ac_dispatch"]
+            }
+          }
+        }
+      ]
     },
     "ac_system": {
       "$ref": "#/$defs/ac_system"
@@ -1016,8 +1097,7 @@
               }
             }
           },
-          "maxItems": 12,
-          "minItems": 1
+          "maxItems": 12
         },
         "sources": {
           "type": "object",
@@ -1699,6 +1779,19 @@
               }
             }
           }
+        },
+        "conversion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inverter", "charger"],
+          "properties": {
+            "inverter": {
+              "type": "boolean"
+            },
+            "charger": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -1718,7 +1811,7 @@
       ],
       "properties": {
         "version": {
-          "enum": ["installed-ac-system.v1", "installed-ac-system.v2"]
+          "enum": ["installed-ac-system.v1", "installed-ac-system.v2", "installed-ac-system.v3"]
         },
         "arrangement": {
           "enum": ["combined", "separate"]
@@ -1944,13 +2037,29 @@
           "if": {
             "properties": {
               "version": {
-                "const": "installed-ac-system.v1"
+                "const": "installed-ac-system.v3"
               }
             }
           },
           "then": {
-            "not": {
-              "required": ["startup_storage"]
+            "properties": {
+              "requirements": {
+                "required": ["conversion"]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "requirements": {
+                "not": {
+                  "required": ["conversion"]
+                },
+                "properties": {
+                  "loads": {
+                    "minItems": 1
+                  }
+                }
+              }
             }
           }
         }

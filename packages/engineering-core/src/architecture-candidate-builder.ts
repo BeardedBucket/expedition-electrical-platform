@@ -22,17 +22,20 @@ import { passportDigest } from './portable-json.js';
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
-  requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
-    ? 'architecture-generation/2.5.0'
-    : requirements.ac_feeder
-      ? 'architecture-generation/2.4.0'
-      : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
-        ? 'architecture-generation/2.3.0'
-        : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
-          ? 'architecture-generation/2.2.0'
-          : requirements.central_dc_feeder
-            ? DC_FEEDER_GENERATOR_REVISION
-            : ARCHITECTURE_GENERATOR_REVISION;
+  requirements.ac_feeder?.version === 'single-phase-ac-feeder.v3' ||
+  requirements.central_dc_feeder?.version === 'central-dc-feeder.v3'
+    ? 'architecture-generation/2.6.0'
+    : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
+      ? 'architecture-generation/2.5.0'
+      : requirements.ac_feeder
+        ? 'architecture-generation/2.4.0'
+        : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
+          ? 'architecture-generation/2.3.0'
+          : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
+            ? 'architecture-generation/2.2.0'
+            : requirements.central_dc_feeder
+              ? DC_FEEDER_GENERATOR_REVISION
+              : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -312,7 +315,7 @@ export const buildArchitectureCandidate = (
       [],
       'Only combined functions were permitted but multiple AC functional domains/sources exceed the supported one-domain/one-shore combination rule. Separate topology is retained for diagnostic inspection, not asserted to satisfy that policy.',
     );
-  if (req.loads.length === 0)
+  if (req.loads.length === 0 && req.ac_feeder?.version !== 'single-phase-ac-feeder.v3')
     decide(
       'loads-missing',
       'load_requirements_missing',
@@ -924,16 +927,27 @@ export const buildArchitectureCandidate = (
       'Exact conversion paths couple the single-phase installation to the house bus. Fitted AC conductors and static transfer states independently establish selection and protection.',
     );
     const combined = ac.arrangement === 'combined';
-    const inverter = addRole(
-      combined ? 'ac.combined' : 'ac.inverter',
-      combined ? 'inverter_charger' : 'inverter',
-    );
-    const charger = combined ? inverter : addRole('ac.charger', 'charger');
-    addInterface(inverter, 'dc', house, combined ? 'bidirectional' : 'input', refs);
-    addInterface(inverter, 'output', service, 'output', refs);
-    addInterface(charger, 'input', supply, 'input', refs);
-    if (!combined) addInterface(charger, 'dc', house, 'output', refs);
-    for (const role of new Set([inverter, charger]))
+    const inverter =
+      ac.conversion?.inverter === false
+        ? undefined
+        : addRole(
+            combined ? 'ac.combined' : 'ac.inverter',
+            combined ? 'inverter_charger' : 'inverter',
+          );
+    const charger = combined
+      ? inverter
+      : ac.conversion?.charger === false
+        ? undefined
+        : addRole('ac.charger', 'charger');
+    if (inverter) {
+      addInterface(inverter, 'dc', house, combined ? 'bidirectional' : 'input', refs);
+      addInterface(inverter, 'output', service, 'output', refs);
+    }
+    if (charger) {
+      addInterface(charger, 'input', supply, 'input', refs);
+      if (!combined) addInterface(charger, 'dc', house, 'output', refs);
+    }
+    for (const role of new Set([inverter, charger].filter((item) => item !== undefined)))
       constrain(
         role,
         {
@@ -948,27 +962,30 @@ export const buildArchitectureCandidate = (
       );
     // Mode-dependent AC paths are evaluated in the physical AC proof. Their
     // Phase 5 witnesses still bind the exact ports for the shared DC circuits.
-    internalPath(inverter, 'invert', 'dc', 'output', 'inversion', refs, false);
-    internalPath(charger, 'charge', 'input', 'dc', 'charging', refs, false);
-    if (combined) internalPath(inverter, 'bypass', 'input', 'output', 'ac_transfer', refs, false);
-    const invertDc = inverter.id + '.dc';
-    const chargeDc = charger.id + '.dc';
-    routes.push(
-      {
+    if (inverter) internalPath(inverter, 'invert', 'dc', 'output', 'inversion', refs, false);
+    if (charger) internalPath(charger, 'charge', 'input', 'dc', 'charging', refs, false);
+    if (combined && inverter)
+      internalPath(inverter, 'bypass', 'input', 'output', 'ac_transfer', refs, false);
+    if (inverter) {
+      const invertDc = inverter.id + '.dc';
+      routes.push({
         id: 'ac.coupling.inversion',
         from: house.id,
         to: invertDc,
         edge_ids: [wire(house.id, invertDc)],
         provenance: refs,
-      },
-      {
+      });
+    }
+    if (charger) {
+      const chargeDc = charger.id + '.dc';
+      routes.push({
         id: 'ac.coupling.charge',
         from: chargeDc,
         to: house.id,
         edge_ids: [wire(chargeDc, house.id)],
         provenance: refs,
-      },
-    );
+      });
+    }
   }
   for (const [index, item] of (req.functional_requirements?.roles ?? []).entries()) {
     const pointer = `/requirements/functional_requirements/roles/${index}`;

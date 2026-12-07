@@ -104,7 +104,7 @@ export interface DcDesignOperatingCase {
   /** Every named load operates concurrently for this interval. */
   readonly active_load_ids: readonly string[];
   /** External source availability for this case, in input watts. */
-  readonly source_available_w: number;
+  readonly source_available_w?: number;
   /** Desired battery branch current when charging is available. */
   readonly requested_charge_a: number;
   /** Actual input availability for every additional source, including zero when off. */
@@ -208,6 +208,19 @@ export interface DcDesignStorageAssemblyRequirements {
   }[];
 }
 
+export interface DcDesignMission {
+  /** Exact chronological time required by the user, in hours. */
+  readonly horizon_h: number;
+  readonly repeat?: {
+    /** Project evidence that the declared resource and load profile can recur. */
+    readonly assumption_id: string;
+    /** Maximum number of complete declared cycles to model for comparison. */
+    readonly maximum_cycles: number;
+    /** A finite mission may still qualify when the recurring profile depletes storage. */
+    readonly sustainable_required: boolean;
+  };
+}
+
 /** Input owns needs and project premises. There are no selected terminals,
  * conductor sizes, protective devices, internal IDs or completed routes. */
 export interface DcDesignInput {
@@ -218,7 +231,10 @@ export interface DcDesignInput {
     | 'dc-system-design.v4'
     | 'dc-system-design.v5'
     | 'dc-system-design.v6'
-    | 'dc-system-design.v7';
+    | 'dc-system-design.v7'
+    | 'dc-system-design.v8'
+    | 'dc-system-design.v9';
+  readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
@@ -246,7 +262,7 @@ export interface DcDesignInput {
       readonly discharge_enabled: boolean;
     };
   };
-  readonly source: DcDesignSource;
+  readonly source?: DcDesignSource;
   /** Listed order is the proposed controller's dispatch priority after the primary source. */
   readonly additional_sources?: readonly DcDesignSource[];
   readonly solar?: DcDesignSolar;
@@ -274,10 +290,18 @@ export const isInstalledDesign = (input: DcDesignInput) =>
 export const usesExactPv = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v5' ||
   input.schema_version === 'dc-system-design.v6' ||
-  usesCurrentAc(input);
+  usesCurrentAc(input) ||
+  usesMissionDesign(input);
 
 export const usesCurrentAc = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v7';
+  input.schema_version === 'dc-system-design.v7' ||
+  (usesMissionDesign(input) && input.ac !== undefined);
+
+export const usesMissionDesign = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v8' || usesProjectedMission(input);
+
+export const usesProjectedMission = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v9';
 
 export interface DcDemandCase {
   readonly id: string;

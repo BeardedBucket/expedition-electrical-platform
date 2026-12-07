@@ -25,19 +25,42 @@
             "charger_output_w"
           ],
           "properties": {
-            "version": { "enum": ["single-phase-ac-feeder.v1", "single-phase-ac-feeder.v2"] },
+            "version": {
+              "enum": [
+                "single-phase-ac-feeder.v1",
+                "single-phase-ac-feeder.v2",
+                "single-phase-ac-feeder.v3"
+              ]
+            },
             "arrangement": { "enum": ["combined", "separate"] },
             "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
             "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
             "inverter_input_w": { "type": "number", "minimum": 0 },
-            "charger_output_w": { "type": "number", "minimum": 0 }
-          }
+            "charger_output_w": { "type": "number", "minimum": 0 },
+            "conversion": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["inverter", "charger"],
+              "properties": { "inverter": { "type": "boolean" }, "charger": { "type": "boolean" } }
+            }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "version": { "const": "single-phase-ac-feeder.v3" } } },
+              "then": { "required": ["conversion"] },
+              "else": { "not": { "required": ["conversion"] } }
+            }
+          ]
         },
         "central_dc_feeder": {
           "type": "object",
           "additionalProperties": false,
           "required": ["version"],
-          "properties": { "version": { "enum": ["central-dc-feeder.v1", "central-dc-feeder.v2"] } }
+          "properties": {
+            "version": {
+              "enum": ["central-dc-feeder.v1", "central-dc-feeder.v2", "central-dc-feeder.v3"]
+            }
+          }
         },
         "loads": {
           "type": "array",

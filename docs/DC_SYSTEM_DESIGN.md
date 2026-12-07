@@ -369,7 +369,7 @@ combining remain outside this supported fitting model.
 
 ## Integrated single-phase AC design
 
-Current design input `dc-system-design.v7` uses portable result v8 and
+At the E5 checkpoint, design input `dc-system-design.v7` uses portable result v8 and
 installed AC system v2. The intermediate v6 input, result v7 and installed
 AC system v1 remain available for exact historical replay. Current
 qualification requires the corrected scoped proof. Architecture revision 2.5.0
@@ -473,6 +473,94 @@ authority for this reference.
 | Independent static AC feed | Project owns known availability and source fault premises. Verified contact relationships own electrical isolation. | `AcOperatingState.available_sources`, `evaluateInstalledAcSystem`, exact interruption and clearing applications | Live unselected source, prospective unknown feed, confirmed unavailable input, open transfer and upstream source tie |
 | Residual sensing and operation | Project owns mA, trip seconds and waveform. Source owns monitored line and neutral terminals, protected and neutral relationships, V/Hz/A and tested mA/s. | `AcEquipmentProfile.residual.application` and installed residual proof | Paired line and neutral sensing, separate PE, unsuitable time and threshold-only evidence |
 | Complete operating range | Source owns available V/Hz and converter output. Published contact, port, conversion, protector and load data own applicable ranges. Project owns routing and load envelope where applicable. | Exact fitted range propagation and independent fault working-voltage check | Restrictive contacts or protectors that pass nominal values, full fitted drop and known or missing load range |
+
+## Mission adequacy and optional architecture
+
+Current qualification uses input `dc-system-design.v9`, result
+`dc-system-design-result.v10` and mission result `dc-design-mission.v2`.
+The required mission is given in hours. Input v8 and result v9 retain their
+original interpretation in portable artifact replay. The recorded operating cases cover a finite
+inventory unless an explicit project premise declares that they may recur.
+A repeated profile is replayed from its first case and preserves all declared
+changes, simultaneous demands, generation and charge acceptance. The cycle
+bound is a replay workload limit. When the supported inventory ends first,
+the result exposes the modeled duration and retains unresolved coverage for
+any longer required mission. The bound of sixteen cycles accommodates
+multi-day comparisons while limiting expansion of the installed case proofs.
+
+The proposed house node can contain storage and DC distribution alone, or
+add independently selected vehicle, photovoltaic and AC charging. The
+explicit AC conversion inventory owns whether to fit an inverter or charger.
+Each declared shore or generator interface retains its own possible fault
+feed and conductor graph. A one-source service can use the protected incoming
+circuit directly. Two external sources use the exact selector. A separate
+load transfer is required where external supply and inverter both reach the
+service. The earlier mandatory inventory remains available to its historical
+version. The current feeder contracts are central DC v3 and single-phase AC
+v3. Their architecture generator is revision 2.6.0.
+
+The existing analytic trajectory receives a continuous discharge cap from
+the selected member's exact reviewed port, BMS state, temperature, loaded
+voltage and SOC range. Where parallel strings exist, the project bounds
+maximum member share for the available string count. The minimum loaded
+bank voltage and the declared fitted drop allowance set the delivered power
+bound. The installed proof separately checks the actual conductors, return,
+terminations and fault protection. It reports requested and delivered duty
+through installed DC dispatch v3 and proof revision 1.14.0. The trajectory
+accounts for energy using the modeled receiving-side supply. Intervals with
+unserved demand identify delivered energy as a diagnostic partial supply
+bound. The battery rating limits the allocation. Actual part-load service
+would require independent evidence of regulation and load response. Fitted
+cable loss remains outside the storage trajectory.
+
+Mission findings and the portable design recommendation report electrical
+capability, required-duration adequacy, recurring sustainability and source
+dependency separately. Negative recurring battery balance can produce a
+nonblocking advisory on a suitable finite mission. A required sustainable
+profile needs electrical qualification across the complete declared profile,
+known availability, stable storage inventory, reserve throughout and equal
+stored energy at successive cycle boundaries. The result describes a modeled
+repeatable state under those premises. A known subsequent shortage blocks
+required recurrence. Missing operating evidence can leave recurrence
+unresolved while a shorter finite mission still qualifies.
+
+Projections reuse exact products, port bindings, physical topology, conductor
+pairs and protection. Every projected window re-evaluates the installed
+Passport using its actual dispatch and operating premises. For the fitted DC
+path envelope, every directed flow and shared rail sum must lie within one
+coincident qualified required-mission witness with the same active storage
+inventory. A newly exercised direction or a different simultaneous load can
+remain unresolved even if the storage arithmetic balances. Projection results
+bind to the physical fit digest and retain window boundaries, the installed
+Passport digest, the covering case when one exists and unresolved findings.
+
+Individual source comparisons, removal of all normal charging and removal
+of all external supply use the same fitted hardware and elapsed schedule.
+Removing charging preserves direct AC service. Removing a selected external
+AC feed suppresses its normal output without commanding transfer to another
+feed. Installed connections keep their fault obligations. Source
+independence requires qualified remaining service. A known shortage even
+under the declared supply bounds can establish dependency.
+
+Reserve runtime and first-unserved runtime are reported independently, with
+exact modeled events when established, a modeled lower bound for the
+supported prefix, or unresolved coverage. Reserve uses the full configured
+usable storage reference. Isolation can bring accessible energy below that
+absolute floor, and reconnection grants no stored-energy credit. A reserve
+violation is adverse even if all scheduled load is served.
+
+| Added meaning                                  | Ownership and applicability                                                                                                                            | Representation and consumer                                                                            | Acceptance coverage                                                                                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Required chronological coverage and recurrence | Project owns elapsed h, explicit recurring resource basis and whether sustainability is required.                                                      | `DcDesignMission`, `proposeDcDispatch`, `assessProjectedDesignMission`                                 | Three-day and four-day trips, a longer unmet trip, a qualified modeled cycle and an equal-energy cycle with a held later source state.                    |
+| Continuous delivered battery capability        | Source owns the exact member port, A, V, °C and SOC envelope, and BMS applicability. Project owns available members, sharing and route assumptions.    | `BatteryDischargeService`, `missionBatteryLimit`, installed dispatch v3 and `simulateEnergyTrajectory` | Concurrent solar changes battery duty. An insufficient bank caps the diagnostic allocation. Isolation can violate absolute reserve without unserved load. |
+| Independent potential and dispatched energy    | Project owns scheduled resource availability. Product owns clipping, conversion and acceptance limits. Feasible dispatch owns actual W and derived Wh. | Operating source conditions, source dispatch metrics and mission trajectory                            | Early overnight failure and later curtailed PV despite an adequate daily potential.                                                                       |
+| External source dependency                     | Project owns the usable source schedule and established available sources. Exact selected ports, protection and ratings own electrical applicability.  | AC operating state, installed AC v3, and mission source counterfactuals                                | Shore and generator service, a removal with unsupported battery direction, and individual redundancy with group dependency.                               |
+| Runtime comparison                             | Same physical design, operating horizon and starting state. Remove normal charger dispatch and preserve fitted source connections.                     | Bounded mission replay and first-reserve and first-unserved trace fields                               | Explicit chronological runtime extension and a modeled lower bound when depletion is outside the supported horizon.                                       |
+
+See the [E6A capability assessment](E6A_CAPABILITY_ASSESSMENT.md) and
+[reproducible mission regressions](../packages/engineering-core/tests/dc-design-mission.test.ts).
+The [projected-operation cases](../packages/engineering-core/tests/dc-design-projections.test.ts)
+exercise the exact fitted evidence and its limits.
 
 ## Extension order
 
