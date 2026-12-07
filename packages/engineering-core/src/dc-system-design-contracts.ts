@@ -232,7 +232,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v5'
     | 'dc-system-design.v6'
     | 'dc-system-design.v7'
-    | 'dc-system-design.v8';
+    | 'dc-system-design.v8'
+    | 'dc-system-design.v9';
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
   readonly id: string;
@@ -297,7 +298,10 @@ export const usesCurrentAc = (input: DcDesignInput) =>
   (usesMissionDesign(input) && input.ac !== undefined);
 
 export const usesMissionDesign = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v8';
+  input.schema_version === 'dc-system-design.v8' || usesProjectedMission(input);
+
+export const usesProjectedMission = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v9';
 
 export interface DcDemandCase {
   readonly id: string;

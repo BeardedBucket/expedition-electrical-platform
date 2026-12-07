@@ -476,8 +476,10 @@ authority for this reference.
 
 ## Mission adequacy and optional architecture
 
-Input `dc-system-design.v8` and result `dc-system-design-result.v9` define
-the required mission in hours. The recorded operating cases cover a finite
+Current qualification uses input `dc-system-design.v9`, result
+`dc-system-design-result.v10` and mission result `dc-design-mission.v2`.
+The required mission is given in hours. Input v8 and result v9 retain their
+original interpretation in portable artifact replay. The recorded operating cases cover a finite
 inventory unless an explicit project premise declares that they may recur.
 A repeated profile is replayed from its first case and preserves all declared
 changes, simultaneous demands, generation and charge acceptance. The cycle
@@ -504,37 +506,61 @@ maximum member share for the available string count. The minimum loaded
 bank voltage and the declared fitted drop allowance set the delivered power
 bound. The installed proof separately checks the actual conductors, return,
 terminations and fault protection. It reports requested and delivered duty
-through installed DC dispatch v2 and proof revision 1.13.0. The trajectory
-withdraws stored energy only for the power that actually reaches the bus.
-The modeled AC and DC loads retain their explicit unserved demand. Fitted
+through installed DC dispatch v3 and proof revision 1.14.0. The trajectory
+accounts for energy using the modeled receiving-side supply. Intervals with
+unserved demand identify delivered energy as a diagnostic partial supply
+bound. The battery rating limits the allocation. Actual part-load service
+would require independent evidence of regulation and load response. Fitted
 cable loss remains outside the storage trajectory.
 
 Mission findings and the portable design recommendation report electrical
 capability, required-duration adequacy, recurring sustainability and source
 dependency separately. Negative recurring battery balance can produce a
 nonblocking advisory on a suitable finite mission. A required sustainable
-profile needs a reproducible served cycle with equal state at successive
-profile boundaries. A known subsequent shortage blocks that requirement,
-while incomplete projected coverage stays unresolved.
+profile needs electrical qualification across the complete declared profile,
+known availability, stable storage inventory, reserve throughout and equal
+stored energy at successive cycle boundaries. The result describes a modeled
+repeatable state under those premises. A known subsequent shortage blocks
+required recurrence. Missing operating evidence can leave recurrence
+unresolved while a shorter finite mission still qualifies.
 
-Counterfactuals turn off normal charging dispatch on the same fitted
-installation. The no-charging trace preserves storage, loads, environment
-and elapsed time. Useful-runtime comparisons are confined to battery
-discharge power already covered by the fitted mission. A replay that would
-increase battery duty beyond the fitted proof retains an unresolved runtime
-claim. The no-charging trace remains diagnostic. Dependencies use source
-removal under the same schedule and expose unknown availability separately.
+Projections reuse exact products, port bindings, physical topology, conductor
+pairs and protection. Every projected window re-evaluates the installed
+Passport using its actual dispatch and operating premises. For the fitted DC
+path envelope, every directed flow and shared rail sum must lie within one
+coincident qualified required-mission witness with the same active storage
+inventory. A newly exercised direction or a different simultaneous load can
+remain unresolved even if the storage arithmetic balances. Projection results
+bind to the physical fit digest and retain window boundaries, the installed
+Passport digest, the covering case when one exists and unresolved findings.
 
-| Added meaning | Ownership and applicability | Representation and consumer | Acceptance coverage |
-| --- | --- | --- | --- |
-| Required chronological coverage and recurrence | Project owns elapsed h, explicit recurring resource basis and whether sustainability is required. | `DcDesignMission`, `proposeDcDispatch`, `assessDesignMission` | Three-day and four-day trips, a longer unmet trip and a bounded recurring autonomy requirement. |
-| Continuous delivered battery capability | Source owns the exact member port, A, V, °C and SOC envelope, and BMS applicability. Project owns available members, sharing and route assumptions. | `BatteryDischargeService`, `missionBatteryLimit`, installed dispatch v2 and `simulateEnergyTrajectory` | Concurrent solar changes battery duty. A fixed insufficient bank blocks and delivers only permitted power. |
-| Independent potential and dispatched energy | Project owns scheduled resource availability. Product owns clipping, conversion and acceptance limits. Feasible dispatch owns actual W and derived Wh. | Operating source conditions, source dispatch metrics and mission trajectory | Early overnight failure and later curtailed PV despite an adequate daily potential. |
-| External source dependency | Project owns the usable source schedule and established available sources. Exact selected ports, protection and ratings own electrical applicability. | AC operating state, installed AC v3, and mission source counterfactuals | Always-connected shore use, disconnected use, generator assistance and unknown source availability. |
-| Runtime comparison | Same physical design, operating horizon and starting state. Remove normal charger dispatch and preserve fitted source connections. | Bounded mission replay and first-reserve and first-unserved trace fields | Explicit chronological runtime extension and a modeled lower bound when depletion is outside the supported horizon. |
+Individual source comparisons, removal of all normal charging and removal
+of all external supply use the same fitted hardware and elapsed schedule.
+Removing charging preserves direct AC service. Removing a selected external
+AC feed suppresses its normal output without commanding transfer to another
+feed. Installed connections keep their fault obligations. Source
+independence requires qualified remaining service. A known shortage even
+under the declared supply bounds can establish dependency.
+
+Reserve runtime and first-unserved runtime are reported independently, with
+exact modeled events when established, a modeled lower bound for the
+supported prefix, or unresolved coverage. Reserve uses the full configured
+usable storage reference. Isolation can bring accessible energy below that
+absolute floor, and reconnection grants no stored-energy credit. A reserve
+violation is adverse even if all scheduled load is served.
+
+| Added meaning                                  | Ownership and applicability                                                                                                                            | Representation and consumer                                                                            | Acceptance coverage                                                                                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Required chronological coverage and recurrence | Project owns elapsed h, explicit recurring resource basis and whether sustainability is required.                                                      | `DcDesignMission`, `proposeDcDispatch`, `assessProjectedDesignMission`                                 | Three-day and four-day trips, a longer unmet trip, a qualified modeled cycle and an equal-energy cycle with a held later source state.                    |
+| Continuous delivered battery capability        | Source owns the exact member port, A, V, °C and SOC envelope, and BMS applicability. Project owns available members, sharing and route assumptions.    | `BatteryDischargeService`, `missionBatteryLimit`, installed dispatch v3 and `simulateEnergyTrajectory` | Concurrent solar changes battery duty. An insufficient bank caps the diagnostic allocation. Isolation can violate absolute reserve without unserved load. |
+| Independent potential and dispatched energy    | Project owns scheduled resource availability. Product owns clipping, conversion and acceptance limits. Feasible dispatch owns actual W and derived Wh. | Operating source conditions, source dispatch metrics and mission trajectory                            | Early overnight failure and later curtailed PV despite an adequate daily potential.                                                                       |
+| External source dependency                     | Project owns the usable source schedule and established available sources. Exact selected ports, protection and ratings own electrical applicability.  | AC operating state, installed AC v3, and mission source counterfactuals                                | Shore and generator service, a removal with unsupported battery direction, and individual redundancy with group dependency.                               |
+| Runtime comparison                             | Same physical design, operating horizon and starting state. Remove normal charger dispatch and preserve fitted source connections.                     | Bounded mission replay and first-reserve and first-unserved trace fields                               | Explicit chronological runtime extension and a modeled lower bound when depletion is outside the supported horizon.                                       |
 
 See the [E6A capability assessment](E6A_CAPABILITY_ASSESSMENT.md) and
-[reproducible mission regression](../packages/engineering-core/tests/dc-design-mission.test.ts).
+[reproducible mission regressions](../packages/engineering-core/tests/dc-design-mission.test.ts).
+The [projected-operation cases](../packages/engineering-core/tests/dc-design-projections.test.ts)
+exercise the exact fitted evidence and its limits.
 
 ## Extension order
 

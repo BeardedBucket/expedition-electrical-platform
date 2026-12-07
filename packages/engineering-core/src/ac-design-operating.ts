@@ -114,6 +114,7 @@ export function planAcPoint(
   inverter: AcEquipmentProfile | undefined,
   charger: AcEquipmentProfile | undefined,
   exact = false,
+  normalDispatch?: 'charging_disabled' | 'selected_supply_disabled',
 ) {
   const demand = acDemand(design, point);
   const invert = inverter?.inversion;
@@ -137,7 +138,11 @@ export function planAcPoint(
     external &&
     point.available_sources !== undefined &&
     !point.available_sources.includes(point.source);
-  const standby = point.source === 'off' || sourceLost || unknownSource;
+  const standby =
+    point.source === 'off' ||
+    sourceLost ||
+    unknownSource ||
+    (external && normalDispatch === 'selected_supply_disabled');
   const pass = inverter?.passthrough;
   const shared = charger?.shared_input;
   if (invert) checks.inverter_environment = acEnvironmentalStatus(design, inverter);
@@ -218,7 +223,8 @@ export function planAcPoint(
           ),
         )
       : 0;
-  const charging = !!source && !standby && point.charge_enabled;
+  const charging =
+    !!source && !standby && point.charge_enabled && normalDispatch !== 'charging_disabled';
   const limited = charging && budget < baseInput;
   if (limited)
     checks.charge_reduction = compare(

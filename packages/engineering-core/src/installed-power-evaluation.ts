@@ -1451,8 +1451,7 @@ export const evaluateInstalledPowerTopology = (
       // loads, an absent routed total remains unknown.
       const chargeOnly =
         request.requirements.operating_point.coincident_load_ids.length === 0 &&
-        (incoming.length > 0 ||
-          context.topology.dc_dispatch?.version === 'installed-dc-dispatch.v2');
+        (incoming.length > 0 || context.topology.dc_dispatch?.mission_basis !== undefined);
       const complete =
         (outgoing.length > 0 || chargeOnly) &&
         outgoing.every((p) => p !== undefined) &&
@@ -1475,7 +1474,7 @@ export const evaluateInstalledPowerTopology = (
       const dispatch = context.topology.dc_dispatch;
       const bankVolts = endpointDomain(bank.domain_id).nominal_voltage_v;
       const basis =
-        dispatch?.version === 'installed-dc-dispatch.v2' ? dispatch.mission_basis : undefined;
+        dispatch?.version === 'installed-dc-dispatch.v1' ? undefined : dispatch?.mission_basis;
       let missionDischargeStatus: PassportStatus | undefined;
       if (basis) {
         const record = componentFor(bank.instance_id);
@@ -1617,6 +1616,12 @@ export const evaluateInstalledPowerTopology = (
             bank: bank.id,
             unserved_load_w: deficit,
             unestablished_source_ids: basis.unestablished_source_ids,
+            ...(dispatch?.version === 'installed-dc-dispatch.v3'
+              ? {
+                  delivery_basis:
+                    deficit > 0 ? 'diagnostic_partial_supply_bound' : 'modeled_full_demand',
+                }
+              : {}),
           },
           [],
           [dispatch!.assumption_id],

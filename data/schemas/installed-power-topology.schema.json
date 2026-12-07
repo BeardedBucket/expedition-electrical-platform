@@ -442,7 +442,11 @@
       ],
       "properties": {
         "version": {
-          "enum": ["installed-dc-dispatch.v1", "installed-dc-dispatch.v2"]
+          "enum": [
+            "installed-dc-dispatch.v1",
+            "installed-dc-dispatch.v2",
+            "installed-dc-dispatch.v3"
+          ]
         },
         "assumption_id": {
           "$ref": "#/$defs/id"
@@ -499,6 +503,9 @@
               }
             }
           }
+        },
+        "normal_ac_dispatch": {
+          "enum": ["charging_disabled", "selected_supply_disabled"]
         }
       },
       "allOf": [
@@ -506,7 +513,7 @@
           "if": {
             "properties": {
               "version": {
-                "const": "installed-dc-dispatch.v2"
+                "enum": ["installed-dc-dispatch.v2", "installed-dc-dispatch.v3"]
               }
             }
           },
@@ -516,6 +523,22 @@
           "else": {
             "not": {
               "required": ["mission_basis"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "not": {
+                  "const": "installed-dc-dispatch.v3"
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": ["normal_ac_dispatch"]
             }
           }
         }

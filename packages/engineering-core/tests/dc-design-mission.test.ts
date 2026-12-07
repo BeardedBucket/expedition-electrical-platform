@@ -7,7 +7,11 @@ import { missionAcReference, missionReference } from './fixtures/mission-design-
 const fitted = (input: DcDesignInput) => {
   const artifact = designDcSystems(input);
   const candidate = artifact.candidates[0]!;
-  if (!('mission' in candidate) || !candidate.mission || !('scenarios' in candidate))
+  if (
+    !('mission' in candidate) ||
+    candidate.mission?.version !== 'dc-design-mission.v2' ||
+    !('scenarios' in candidate)
+  )
     throw Error(
       JSON.stringify({
         status: candidate.status,
@@ -75,11 +79,16 @@ describe('E6A fitted mission adequacy', () => {
     expect(three.mission.finite_duration.ending_above_reserve_wh).toBeCloseTo(1200);
     expect(four.mission.finite_duration.ending_above_reserve_wh).toBeCloseTo(600);
     expect(three.mission.advisories).toContain('recurring_generation_does_not_replenish_storage');
-    expect(three.mission.runtime.with_charging.kind).toBe('established');
-    expect(three.mission.runtime.with_charging.hours).toBeCloseTo(108);
-    expect(three.mission.runtime.no_charging.kind).toBe('established');
-    expect(three.mission.runtime.no_charging.hours).toBeCloseTo(60);
-    expect(three.mission.runtime.extension_h).toBeCloseTo(48);
+    expect(three.mission.runtime.reserve.with_charging.kind).toBe('established');
+    expect(three.mission.runtime.reserve.with_charging.hours).toBeCloseTo(108);
+    expect(three.mission.runtime.reserve.no_charging.kind).toBe('established');
+    expect(three.mission.runtime.reserve.no_charging.hours).toBeCloseTo(60);
+    expect(three.mission.runtime.reserve.extension_h).toBeCloseTo(48);
+    expect(three.mission.runtime.first_unserved.with_charging.hours).toBeCloseTo(120);
+    expect(three.mission.runtime.first_unserved.no_charging.hours).toBeCloseTo(60);
+    expect(three.mission.runtime.first_unserved.extension_h).toBeCloseTo(60);
+    expect(three.mission.runtime.with_charging_qualification.status).toBe('satisfied');
+    expect(three.mission.runtime.no_charging_qualification.status).toBe('satisfied');
     expect(
       [three, four, extended, recurring].map(
         (entry) => entry.candidate.physical_configuration_digest,
@@ -126,6 +135,7 @@ describe('E6A fitted mission adequacy', () => {
     expect(interval.battery_discharge?.delivered_bus_w).toBeCloseTo(47);
     expect(interval.unserved_wh).toBeCloseTo(12);
     expect(interval.battery_delta_wh).toBeCloseTo(-188);
+    expect(interval.delivery_basis).toBe('diagnostic_partial_supply_bound');
     expect(tooSmall.mission.finite_duration.sources[0]?.available_bus_wh).toBeCloseTo(1800);
     expect(supportedDay.candidate.status, JSON.stringify(findings(supportedDay.candidate))).toBe(
       'satisfied',
@@ -189,7 +199,10 @@ describe('E6A fitted mission adequacy', () => {
     );
     expect(candidate.status, JSON.stringify(findings(candidate))).toBe('satisfied');
     expect(mission.repeated_cycle.status).toBe('not_requested');
-    expect(mission.runtime.with_charging).toEqual({ kind: 'modeled_lower_bound', hours: 18 });
+    expect(mission.runtime.reserve.with_charging).toEqual({
+      kind: 'modeled_lower_bound',
+      hours: 18,
+    });
     expect(mission.external_source_dependencies).toContainEqual(
       expect.objectContaining({ source_id: 'main', status: 'required' }),
     );
@@ -218,7 +231,7 @@ describe('E6A fitted mission adequacy', () => {
     expect(
       output.mission.finite_duration.complete && output.mission.finite_duration.delivered_wh,
     ).toBe(0);
-    expect(output.mission.runtime.with_charging.kind).toBe('unresolved');
+    expect(output.mission.runtime.reserve.with_charging.kind).toBe('unresolved');
     expect(output.candidate.scenarios[0]?.recommendation.options[0]?.passport.decisions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: 'mission-battery-discharge:storage', status: 'unresolved' }),
@@ -237,7 +250,7 @@ describe('E6A fitted mission adequacy', () => {
     );
     expect(result.mission.finite_duration.status).toBe('unresolved');
     expect(result.mission.finite_duration.horizon_h).toBe(24);
-    expect(result.mission.runtime.with_charging).toEqual({
+    expect(result.mission.runtime.reserve.with_charging).toEqual({
       kind: 'modeled_lower_bound',
       hours: 24,
     });
@@ -289,6 +302,24 @@ describe('E6A fitted mission adequacy', () => {
       expect(roles?.includes('ac.inverter')).toBe(mode === 'inverter');
       expect(roles?.includes('ac.charger')).toBe(mode === 'generator-assisted');
       expect(roles?.includes('ac.generator')).toBe(mode === 'generator-assisted');
+      if (mode === 'shore-service') {
+        expect(output.mission.all_charging_sources).toMatchObject({
+          status: 'not_required',
+          qualification: { status: 'satisfied' },
+        });
+        expect(output.mission.all_external_sources).toMatchObject({
+          status: 'required',
+          first_unserved_without_source_h: 0,
+        });
+        expect(output.mission.runtime.first_unserved.no_charging).toEqual({
+          kind: 'modeled_lower_bound',
+          hours: 4,
+        });
+      }
+      if (mode === 'generator-assisted')
+        expect(output.mission.external_source_dependencies).toContainEqual(
+          expect.objectContaining({ source_id: 'generator', status: 'required' }),
+        );
     },
     300_000,
   );

@@ -343,7 +343,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     { flow },
   );
   const plan =
-    volts === undefined ? undefined : planAcPoint(design, point, volts, inverter, charger, exact);
+    volts === undefined
+      ? undefined
+      : planAcPoint(
+          design,
+          point,
+          volts,
+          inverter,
+          charger,
+          exact,
+          topology.dc_dispatch?.normal_ac_dispatch,
+        );
   if (!plan || volts === undefined) {
     check(
       'operating',

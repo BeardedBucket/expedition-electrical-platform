@@ -183,6 +183,9 @@ export interface MissionDispatchOptions {
   readonly horizon_h?: number;
   readonly disable_charging?: boolean;
   readonly exclude_source?: (sourceId: string, point: DcDesignOperatingCase) => boolean;
+  readonly normal_state?: (
+    point: ReturnType<typeof operatingWindows>[number]['state'],
+  ) => ReturnType<typeof operatingWindows>[number]['state'];
   readonly battery_limit: (point: DcDesignOperatingCase) => ReturnType<typeof missionBatteryLimit>;
 }
 
@@ -196,7 +199,7 @@ export function proposeDcDispatch(
   mission?: MissionDispatchOptions,
 ) {
   const windows = operatingWindows(input, mission?.horizon_h).map((window) => {
-    const { state } = window;
+    const state = mission?.normal_state?.(window.state) ?? window.state;
     const load_bus_w = loadPower(state);
     const capacity = sources.map(
       ({
@@ -257,7 +260,7 @@ export function proposeDcDispatch(
       causes: [],
       trace: window.interval_id,
     };
-    return { ...window, capacity, available, slice, batteryLimit };
+    return { ...window, state, capacity, available, slice, batteryLimit };
   });
   const trajectory = simulateEnergyTrajectory(
     windows.map((window) => window.slice),
@@ -375,7 +378,10 @@ export function proposeDcDispatch(
                 starting_wh: initialWh,
                 ending_wh: step.ending_wh,
                 accessible_capacity_wh: accessibleWh,
-                reserve_wh: accessibleWh * input.storage.minimum_soc,
+                reserve_wh:
+                  trajectory.complete && store.reserve_basis === 'full_usable_storage'
+                    ? trajectory.reserve_wh
+                    : accessibleWh * input.storage.minimum_soc,
                 discharge_efficiency: input.storage.discharge_efficiency,
                 cell_temperature_c: input.storage.operation.cell_temperature_c,
               },

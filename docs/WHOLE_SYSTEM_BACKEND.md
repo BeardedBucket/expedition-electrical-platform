@@ -189,20 +189,23 @@ remains replayable for the intermediate portable artifact. See the [continuation
 
 ## E6A installed mission dispatch
 
-Proof revision `installed-system-proof/1.13.0` interprets installed DC dispatch
-v2 and single-phase AC installation v3. An optional conversion inventory is
+Proof revision `installed-system-proof/1.14.0` interprets installed DC dispatch
+v3 with single-phase AC installation v3. An optional conversion inventory is
 bound to the exact architecture. An omitted device has no connection or
 operating duty. A connected source with zero dispatched power retains its
-applicable fault coverage.
+applicable fault coverage. The v3 dispatch marker suppresses normal AC
+charging or normal supply from the selected external source while preserving
+the selected switch states, static feed facts and physical fault duties.
 
 The mission dispatch witness retains the requested and delivered power, the
 battery current, and the applicable storage and availability premises. The
 installed evaluator independently recomputes the selected member's
 continuous discharge bound and checks the power balance. It uses the
 existing exact topology, filtered verified evidence, and physical storage
-assembly. The complementary chronological result uses the same facility
-with a capped delivered-power trajectory and distinct engineering and energy
-findings. Historical proof versions remain replayable.
+assembly. The complementary chronological result reuses the same evaluation
+for projected windows. Capped delivery under unserved demand is identified
+as a diagnostic partial supply bound. Proof 1.13.0 with dispatch v2 and
+earlier revisions retain their historical interpretations in replay.
 
 ## Ownership and existing-core composition
 

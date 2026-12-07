@@ -49,7 +49,7 @@ export function missionReference(options: {
   const availability = options.vehicle ? { source_available_w: 120 } : {};
   return {
     ...fixture,
-    schema_version: 'dc-system-design.v8',
+    schema_version: 'dc-system-design.v9',
     id: options.id,
     mission: {
       horizon_h: options.horizon_h,

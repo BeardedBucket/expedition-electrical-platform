@@ -35,6 +35,7 @@ function trace(
   input: DcDesignInput,
   dispatch: Dispatch,
   acFlow: (window: Window) => AcOperatingFlow | undefined,
+  excluded: (id: string) => boolean = () => false,
 ) {
   const { trajectory } = dispatch;
   const sourceTotals = new Map<
@@ -60,7 +61,7 @@ function trace(
   const intervals = dispatch.windows.map((window, i) => {
     const flow = acFlow(window);
     const { hours } = window.point;
-    const unknown = unestablishedSources(input, window.point);
+    const unknown = unestablishedSources(input, window.point).filter((id) => !excluded(id));
     unknown.forEach((id) => unknownSources.add(id));
     acDemandWh += (flow?.requested_w ?? 0) * hours;
     acDeliveredWh += (flow?.delivered_w ?? 0) * hours;
@@ -274,6 +275,243 @@ export function assessDesignMission(
       !repeat.sustainable_required &&
       !canRepeat &&
       modeled.unestablished_source_ids.length === 0
+        ? ['recurring_generation_does_not_replenish_storage']
+        : [],
+  };
+}
+
+export interface MissionProjection {
+  readonly horizon_h: number;
+  readonly disable_charging?: boolean;
+  readonly exclude_source_id?: string;
+  readonly exclude_all_sources?: boolean;
+}
+
+type ProjectedElectricalPoint = {
+  status: PassportStatus;
+  path_witness_h: number | null;
+  passport_digest: string | null;
+  findings: { id: string; status: PassportStatus }[];
+};
+
+export function assessProjectedDesignMission(
+  input: DcDesignInput,
+  operating: Dispatch,
+  replay: (options: MissionProjection) => Dispatch,
+  acFlow: (window: Window, options?: MissionProjection) => AcOperatingFlow | undefined,
+  sourceIds: readonly string[],
+  storageNominalWh: number | undefined,
+  electrical: PassportStatus,
+  fittedDigest: string,
+  qualify: (window: Window, options?: MissionProjection) => ProjectedElectricalPoint,
+) {
+  const mission = input.mission!;
+  const profileHours = missionProfileHours(input);
+  const repeat = mission.repeat;
+  const projectionHours = repeat ? profileHours * repeat.maximum_cycles : mission.horizon_h;
+  const excluded = (id: string, opts?: MissionProjection) =>
+    opts?.exclude_all_sources === true || opts?.exclude_source_id === id;
+  const readTrace = (dispatch: Dispatch, opts?: MissionProjection) => {
+    const { useful_runtime: _legacyRuntime, ...diagnostic } = trace(
+      input,
+      dispatch,
+      (window) => acFlow(window, opts),
+      (id) => excluded(id, opts),
+    );
+    const unknownBeforeShortage =
+      diagnostic.first_unserved_h !== null &&
+      diagnostic.intervals.some(
+        (row) =>
+          row.start_h <= diagnostic.first_unserved_h! && row.unestablished_source_ids.length > 0,
+      );
+    return {
+      ...diagnostic,
+      known_shortage: diagnostic.known_shortage && !unknownBeforeShortage,
+      unknown_shortage: diagnostic.unknown_shortage || unknownBeforeShortage,
+      nominal_storage_wh: storageNominalWh ?? null,
+      intervals: diagnostic.intervals.map((interval) => ({
+        ...interval,
+        delivery_basis:
+          interval.unserved_wh > 0 || (interval.ac?.unserved_wh ?? 0) > 0
+            ? ('diagnostic_partial_supply_bound' as const)
+            : ('modeled_full_demand' as const),
+      })),
+    };
+  };
+  const actual = readTrace(operating);
+  const adequacy = (row: ReturnType<typeof readTrace>, required: number): PassportStatus =>
+    row.known_shortage || (row.complete && row.first_reserve_violation_h !== undefined)
+      ? 'blocked'
+      : row.unknown_shortage || !row.complete || row.horizon_h < required
+        ? 'unresolved'
+        : 'satisfied';
+  const finiteStatus = adequacy(actual, mission.horizon_h);
+  const evaluate = (dispatch: Dispatch, opts: MissionProjection) => {
+    const energy = readTrace(dispatch, opts);
+    // A complete electrical witness for every modeled window is independent of
+    // the reserve and service outcomes in the chronological calculation.
+    const points = dispatch.windows.map((window) => ({
+      start_h: window.start_h,
+      end_h: window.end_h,
+      interval_id: window.interval_id,
+      ...qualify(window, opts),
+    }));
+    const status: PassportStatus = points.some((point) => point.status === 'blocked')
+      ? 'blocked'
+      : !energy.complete || !points.length || points.some((point) => point.status === 'unresolved')
+        ? 'unresolved'
+        : 'satisfied';
+    return {
+      energy,
+      qualification: { physical_configuration_digest: fittedDigest, status, points },
+    };
+  };
+  const repeated = evaluate(
+    projectionHours === mission.horizon_h ? operating : replay({ horizon_h: projectionHours }),
+    { horizon_h: projectionHours },
+  );
+  const withoutCharge = { horizon_h: projectionHours, disable_charging: true };
+  const noCharging = evaluate(replay(withoutCharge), withoutCharge);
+
+  const cycleEnds = new Set(
+    Array.from({ length: repeat?.maximum_cycles ?? 0 }, (_, index) => (index + 1) * profileHours),
+  );
+  const endpoints =
+    repeat && repeated.energy.complete
+      ? [
+          repeated.energy.initial_wh,
+          ...repeated.energy.intervals.flatMap((row) =>
+            cycleEnds.has(row.end_h) ? [row.ending_wh] : [],
+          ),
+        ]
+      : [];
+  const stableInventory = !input.operating_cases.some(
+    (point) =>
+      point.unavailable_strings?.length ||
+      point.changes?.some((change) => change.unavailable_strings?.length),
+  );
+  const canRepeat =
+    repeat &&
+    repeated.qualification.status === 'satisfied' &&
+    adequacy(repeated.energy, projectionHours) === 'satisfied' &&
+    repeated.energy.unestablished_source_ids.length === 0 &&
+    stableInventory &&
+    endpoints.some((end, i) => i > 0 && end === endpoints[i - 1]);
+  const declines = endpoints.some((end, i) => i > 0 && end < endpoints[i - 1]!);
+  const repeatStatus: PassportStatus = canRepeat
+    ? 'satisfied'
+    : repeated.qualification.status === 'blocked' ||
+        adequacy(repeated.energy, projectionHours) === 'blocked'
+      ? 'blocked'
+      : 'unresolved';
+
+  const removal = (opts: MissionProjection) => {
+    const comparison = evaluate(replay(opts), opts);
+    const modeled = adequacy(comparison.energy, mission.horizon_h);
+    // A modeled shortage is adverse within the declared schedule. Giving the
+    // surviving sources and storage their modeled supply bounds cannot hide
+    // that shortage. A positive comparison needs the full fitted proof.
+    const status =
+      finiteStatus !== 'satisfied' || electrical !== 'satisfied'
+        ? ('unresolved' as const)
+        : modeled === 'blocked' &&
+            comparison.energy.complete &&
+            !comparison.energy.unknown_shortage &&
+            !comparison.energy.intervals.some((row) => (row.excluded_storage_wh ?? 0) > 0)
+          ? ('required' as const)
+          : modeled === 'satisfied' && comparison.qualification.status === 'satisfied'
+            ? ('not_required' as const)
+            : ('unresolved' as const);
+    return {
+      status,
+      first_unserved_without_source_h: comparison.energy.first_unserved_h,
+      basis:
+        status === 'required'
+          ? ('shortfall_even_at_declared_supply_bound' as const)
+          : status === 'not_required'
+            ? ('qualified_fitted_operation' as const)
+            : ('unestablished' as const),
+      qualification: comparison.qualification,
+    };
+  };
+  const dependency = [...new Set(sourceIds)].map((id) => ({
+    source_id: id,
+    ...removal({ horizon_h: mission.horizon_h, exclude_source_id: id }),
+  }));
+  const allCharging = removal({ horizon_h: mission.horizon_h, disable_charging: true });
+  const allExternal = removal({ horizon_h: mission.horizon_h, exclude_all_sources: true });
+
+  const runtime = (
+    projection: ReturnType<typeof evaluate>,
+    event: 'first_reserve_h' | 'first_unserved_h',
+  ) => {
+    const { energy, qualification } = projection;
+    const projectedBoundary = energy[event];
+    const unsupported = qualification.points.find((point) => point.status !== 'satisfied')?.start_h;
+    const unknown = energy.intervals.find(
+      (point) =>
+        point.unestablished_source_ids.length ||
+        (point.unserved_wh > 0 && point.battery_discharge?.status === 'unresolved'),
+    )?.start_h;
+    const verified = Math.min(energy.horizon_h, unsupported ?? Infinity, unknown ?? Infinity);
+    if (
+      energy.complete &&
+      projectedBoundary !== null &&
+      projectedBoundary <= verified &&
+      (unsupported === undefined || projectedBoundary < unsupported) &&
+      (unknown === undefined || projectedBoundary < unknown)
+    )
+      return { kind: 'established' as const, hours: projectedBoundary };
+    return verified > 0
+      ? { kind: 'modeled_lower_bound' as const, hours: verified }
+      : { kind: 'unresolved' as const, hours: null };
+  };
+  const compareRuntime = (event: 'first_reserve_h' | 'first_unserved_h') => {
+    const with_charging = runtime(repeated, event);
+    const no_charging = runtime(noCharging, event);
+    return {
+      with_charging,
+      no_charging,
+      extension_h:
+        with_charging.kind === 'established' && no_charging.kind === 'established'
+          ? with_charging.hours - no_charging.hours
+          : null,
+    };
+  };
+  return {
+    version: 'dc-design-mission.v2' as const,
+    electrical_capability: electrical,
+    finite_duration: { required_h: mission.horizon_h, status: finiteStatus, ...actual },
+    repeated_cycle: {
+      required: repeat?.sustainable_required ?? false,
+      status: repeat ? repeatStatus : ('not_requested' as const),
+      finding: !repeat
+        ? ('profile_not_declared' as const)
+        : canRepeat
+          ? ('repeatable_state_witnessed' as const)
+          : declines
+            ? ('storage_depletion' as const)
+            : ('inconclusive' as const),
+      storage_cycle_endpoints_wh: endpoints,
+      ...(repeat ? { qualification: repeated.qualification } : {}),
+    },
+    external_source_dependencies: dependency,
+    all_charging_sources: allCharging,
+    all_external_sources: allExternal,
+    runtime: {
+      reserve: compareRuntime('first_reserve_h'),
+      first_unserved: compareRuntime('first_unserved_h'),
+      modeled_profile_h: projectionHours,
+      with_charging_qualification: repeated.qualification,
+      no_charging_qualification: noCharging.qualification,
+      no_charging_trajectory: noCharging.energy,
+    },
+    advisories:
+      repeat &&
+      declines &&
+      !repeat.sustainable_required &&
+      !canRepeat &&
+      repeated.energy.unestablished_source_ids.length === 0
         ? ['recurring_generation_does_not_replenish_storage']
         : [],
   };
