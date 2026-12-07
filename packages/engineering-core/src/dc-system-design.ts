@@ -4,6 +4,15 @@ import {
   type ArchitectureCandidate,
   type ArchitectureGenerationResult,
 } from './architecture-generation.js';
+import type { AcArrangement, AcOperatingFlow } from './ac-design-contracts.js';
+import {
+  acChargerSource,
+  acOperatingFlow,
+  acPointInventory,
+  planAcPoint,
+  validateAcRequirements,
+} from './ac-design-operating.js';
+import { fitAcSystem, qualifiedAcProfile } from './ac-design-fitting.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { conversionPowerToCurrent } from './calculations.js';
 import {
@@ -14,6 +23,8 @@ import { evaluateChargingBus } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
   isInstalledDesign,
+  usesExactPv,
+  usesCurrentAc,
   type DcDesignInput,
   type DcDemandCase,
 } from './dc-system-design-contracts.js';
@@ -60,6 +71,7 @@ import { evaluateRecommendation } from './recommendation.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
 
 export type * from './dc-system-design-contracts.js';
+export type * from './ac-design-contracts.js';
 
 type Case = DcDesignInput['operating_cases'][number];
 type FixedRoles = NonNullable<Parameters<typeof evaluateProductSelection>[0]['fixed_existing']>;
@@ -76,12 +88,14 @@ function unique(ids: readonly string[]) {
 }
 
 function validate(input: DcDesignInput) {
+  validateAcRequirements(input);
   const basis = input.installation;
   const sources = designSources(input);
   const additional = sources.slice(1).map(({ id }) => id);
   const version2 = input.schema_version !== 'dc-system-design.v1';
   const validAvailability = (values: Readonly<Record<string, number>> | undefined) =>
-    (values !== undefined || (input.solar !== undefined && additional.length === 0)) &&
+    (values !== undefined ||
+      ((input.solar !== undefined || input.ac !== undefined) && additional.length === 0)) &&
     Object.keys(values ?? {}).length === additional.length &&
     additional.every(
       (id) => values !== undefined && Object.hasOwn(values, id) && nonnegative(values[id]!),
@@ -98,7 +112,7 @@ function validate(input: DcDesignInput) {
         input.solar.string_fault.working_voltage_v.min >
           input.solar.string_fault.working_voltage_v.max)) ||
     (version2 &&
-      ((!input.solar && additional.length < 1) ||
+      ((!input.solar && !input.ac && additional.length < 1) ||
         sources.some(
           (source) =>
             !positive(source.voltage_v) ||
@@ -231,6 +245,7 @@ function generate(
   volts: number,
   point: Case,
   outputW: number | ReadonlyMap<string, number>,
+  ac?: { arrangement: AcArrangement; flow?: AcOperatingFlow },
 ): ArchitectureGenerationResult {
   return generateArchitectures(
     {
@@ -242,6 +257,20 @@ function generate(
         central_dc_feeder: {
           version: input.solar ? 'central-dc-feeder.v2' : 'central-dc-feeder.v1',
         },
+        ...(ac && input.ac
+          ? {
+              ac_feeder: {
+                version: usesCurrentAc(input)
+                  ? ('single-phase-ac-feeder.v2' as const)
+                  : ('single-phase-ac-feeder.v1' as const),
+                arrangement: ac.arrangement,
+                voltage_v: input.ac.voltage_v,
+                frequency_hz: input.ac.frequency_hz,
+                inverter_input_w: ac.flow?.inverter_input_w ?? 0,
+                charger_output_w: ac.flow?.charger_output_w ?? 0,
+              },
+            }
+          : {}),
         loads: input.loads.map((load) => ({
           id: load.id,
           domain: dc(load.voltage_v),
@@ -340,6 +369,12 @@ function fixedRoles(
     if (owned.has(row.role_id) && owned.get(row.role_id)!.component_id !== row.component_id) return;
     owned.set(row.role_id, row);
   }
+  for (const role of ['combined', 'inverter', 'charger'] as const) {
+    const component_id = input.ac?.fixed_equipment?.[role];
+    const role_id = 'ac.' + role;
+    if (component_id && candidate.required_roles.some((entry) => entry.id === role_id))
+      owned.set(role_id, { role_id, component_id });
+  }
   return [...owned.values()];
 }
 
@@ -382,8 +417,15 @@ function exactChoices(
       ?.bindings.find((b) => b.id === prior?.binding_id)?.witness;
     const physical = (witness: NonNullable<typeof priorWitness>) =>
       serializePassportValue([witness.interfaces, witness.paths]);
+    const acRole =
+      role.id === 'ac.combined' || role.id === 'ac.inverter' || role.id === 'ac.charger'
+        ? role.id.slice(3)
+        : undefined;
+    const acProfile = (id: string | null) =>
+      acRole ? selection.input.corpus.find((r) => r.id === id)?.ac_equipment : undefined;
     const exact = candidates.flatMap((item) =>
       item.component_id &&
+      (!acRole || !acProfile(item.component_id) || acProfile(item.component_id)?.role === acRole) &&
       (!prior ||
         (item.component_id === prior.component_id &&
           serializePassportValue(item.assembly ?? null) ===
@@ -418,6 +460,9 @@ function exactChoices(
     exact.sort(
       (a, b) =>
         worst(a) - worst(b) ||
+        (acRole
+          ? Number(!acProfile(a.item.component_id)) - Number(!acProfile(b.item.component_id))
+          : 0) ||
         (installedStorage && role.function === 'storage'
           ? b.binding.gates.filter((gate) => gate.truth === 'YES').length -
             a.binding.gates.filter((gate) => gate.truth === 'YES').length
@@ -535,6 +580,71 @@ function loadBusPower(
 }
 
 function evaluateVoltage(input: DcDesignInput, volts: number) {
+  if (input.ac) {
+    const design = input.ac;
+    const arrays = input.solar ? solarArrayChoices(input) : undefined;
+    // Rank known fit before exact Phase 5 replay. The controller and array
+    // still require independently selected exact ports and tracker bindings.
+    const rankedArrays = arrays?.choices
+      .map((array) => ({
+        array,
+        fit: input.catalog.some(
+          (controller) =>
+            controller.engineering_profile?.trackers?.length &&
+            pvTerminalChoices(controller, array).some(
+              (placement) =>
+                evaluateSolarArray(input, array, controller, placement, volts).status ===
+                'satisfied',
+            ),
+        ),
+      }))
+      .sort((a, b) => Number(b.fit) - Number(a.fit))
+      .map(({ array }) => array);
+    return searchDcDesign(input.max_design_attempts ?? 8, (choose) => {
+      const fixed = design.fixed_equipment;
+      const arrangements = (design.arrangements ?? (['combined', 'separate'] as const)).filter(
+        (kind) =>
+          kind === 'combined'
+            ? !fixed?.inverter && !fixed?.charger && !fixed?.transfer
+            : !fixed?.combined,
+      );
+      const arrangement = choose('ac:arrangement', arrangements, (kind) => kind);
+      if (!arrangement)
+        return {
+          house_voltage_v: volts,
+          status: 'blocked' as const,
+          issue: 'Fixed AC equipment prevents any permitted arrangement.',
+        };
+      const array = rankedArrays && choose('pv:array', rankedArrays, (entry) => entry.id);
+      if (arrays && !array)
+        return {
+          house_voltage_v: volts,
+          status: arrays.missing ? ('unresolved' as const) : ('blocked' as const),
+          issue: 'No supported PV module inventory fits the reference power and mounting area.',
+        };
+      const materialized = array ? withSolarSource(input, array) : input;
+      const generation = generate(materialized, volts, materialized.operating_cases[0]!, 0, {
+        arrangement,
+      });
+      const roles = fixedRoles(materialized, generation.candidates[0]!);
+      if (!roles)
+        return {
+          house_voltage_v: volts,
+          status: 'blocked' as const,
+          issue: 'Fixed equipment does not bind the generated architecture.',
+        };
+      return evaluateCombination(
+        materialized,
+        volts,
+        roles,
+        select(materialized, generation, roles),
+        [],
+        choose,
+        array,
+        arrangement,
+      );
+    });
+  }
   if (input.solar) {
     const arrays = solarArrayChoices(input);
     return searchDcDesign(input.max_design_attempts ?? 8, (choose) => {
@@ -613,6 +723,7 @@ function evaluateCombination(
   otherCases: readonly ProductSelectionResult[],
   choose: ChooseDesignOption,
   solarArray?: DcSolarArrayChoice,
+  acArrangement?: AcArrangement,
 ) {
   const choices = exactChoices(
     seedSelection,
@@ -724,6 +835,36 @@ function evaluateCombination(
     ...(input.storage.acceptance ? { acceptance: [...input.storage.acceptance] } : {}),
     voltage_v: volts,
   };
+  const inverterRole = acArrangement === 'combined' ? 'ac.combined' : 'ac.inverter';
+  const chargerRole = acArrangement === 'combined' ? 'ac.combined' : 'ac.charger';
+  const acInverterRecord = input.ac && record(input, choices, inverterRole);
+  const acChargerRecord = input.ac && record(input, choices, chargerRole);
+  const acInverter = qualifiedAcProfile(acInverterRecord);
+  const acCharger = qualifiedAcProfile(acChargerRecord);
+  const acPlan = (point: Case) =>
+    point.ac && input.ac
+      ? planAcPoint(input.ac, point.ac, volts, acInverter, acCharger, usesCurrentAc(input))
+      : undefined;
+  if (
+    input.ac &&
+    (acInverter?.inversion?.path_id !==
+      selectedPathId(seedSelection, choices, inverterRole, 'invert') ||
+      acCharger?.charging?.path_id !==
+        selectedPathId(seedSelection, choices, chargerRole, 'charge') ||
+      (acArrangement === 'combined' &&
+        acInverter?.passthrough?.path_id !==
+          selectedPathId(seedSelection, choices, inverterRole, 'bypass')) ||
+      acPointInventory(input).some(
+        (point) =>
+          !planAcPoint(input.ac!, point, volts, acInverter, acCharger, usesCurrentAc(input)),
+      ))
+  )
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'AC demand or exact conversion evidence is incomplete.',
+      selection: seedSelection,
+    };
   const equipment = coordinated
     ? designSources(input).map((source) =>
         qualifyDcSource(
@@ -750,13 +891,29 @@ function evaluateCombination(
       issue: 'Each selected source needs its own verified conversion path and efficiency.',
       selection: seedSelection,
     };
+  const acCharging = input.ac && acCharger?.charging;
+  const acSupply = acCharging && {
+    source: {
+      id: acChargerSource,
+      voltage_v: input.ac!.voltage_v,
+      maximum_current_a: input.ac!.maximum_input_a,
+      regulation: acCharging.regulation,
+    },
+    efficiency: acCharging.efficiency,
+    output_max_w: acCharging.maximum_output_w,
+    operating_status: 'satisfied' as const,
+    available_input_w: (point: Case) => acPlan(point)?.available_charger_input_w ?? 0,
+  };
   const operating = coordinated
     ? proposeDcDispatch(
         input,
         volts,
         store,
-        equipment.filter((source) => source !== undefined),
-        (point) => loadBusPower(input, seedSelection, choices, point),
+        [...(acSupply ? [acSupply] : []), ...equipment.filter((source) => source !== undefined)],
+        (point) => {
+          const dcLoad = loadBusPower(input, seedSelection, choices, point);
+          return dcLoad === undefined ? undefined : dcLoad + (acPlan(point)?.inverter_input_w ?? 0);
+        },
         installedDispatch ? (storageProposal?.parallel_count ?? 1) : undefined,
       )
     : undefined;
@@ -777,14 +934,25 @@ function evaluateCombination(
     shortfall: boolean;
     dispatch_status?: 'satisfied' | 'unresolved' | 'blocked';
     point?: NonNullable<typeof operating>['windows'][number]['point'];
+    startupStorage?: NonNullable<typeof operating>['windows'][number]['startupStorage'];
   }[] = [];
   for (const window of operating?.windows ?? []) {
     const dispatch = window.dispatch;
+    const proposedAc = acPlan(window.point);
+    const flow =
+      proposedAc &&
+      acOperatingFlow(
+        proposedAc,
+        dispatch.find((entry) => entry.source_id === acChargerSource),
+        window.load - window.servedLoad,
+        window.point.hours,
+      );
     const generation = generate(
       input,
       volts,
       window.point,
       new Map(dispatch.map((source) => [source.source_id, source.delivered_output_w])),
+      acArrangement ? { arrangement: acArrangement, ...(flow ? { flow } : {}) } : undefined,
     );
     const selection = select(input, generation, fixed);
     const exact = exactChoices(selection, [], { selection: seedSelection, choices });
@@ -812,11 +980,13 @@ function evaluateCombination(
         charger_input_w: dispatch.reduce((sum, row) => sum + row.delivered_input_w, 0),
         battery_current_a: (window.servedLoad - window.output) / volts,
         source_dispatch: dispatch,
+        ...(flow ? { ac: flow } : {}),
       },
       charge: window.charge,
       selection,
       choices: exact,
       point: window.point,
+      ...(window.startupStorage ? { startupStorage: window.startupStorage } : {}),
       shortfall: window.unserved_wh > 0 || window.charge_shortfall,
       dispatch_status: window.dispatch_status,
     });
@@ -890,10 +1060,9 @@ function evaluateCombination(
 
   const template = demand[0]!;
   // Preterminated PV assemblies are exact equipment, not general stock wire.
-  const ordinaryInput =
-    input.schema_version === 'dc-system-design.v5'
-      ? { ...input, cables: input.cables.filter((cable) => !cable.assembly_component_id) }
-      : input;
+  const ordinaryInput = usesExactPv(input)
+    ? { ...input, cables: input.cables.filter((cable) => !cable.assembly_component_id) }
+    : input;
   if (!ordinaryInput.cables.length)
     return {
       house_voltage_v: volts,
@@ -940,9 +1109,29 @@ function evaluateCombination(
     ? realizedStorage
     : storageProposal &&
       fitDcStorageInterconnections(input, bank, storageProposal, storageCases, choose);
+  const fittedAc =
+    acArrangement && acInverterRecord && acChargerRecord
+      ? fitAcSystem(
+          input,
+          acArrangement,
+          new Map([
+            [inverterRole, acInverterRecord],
+            [chargerRole, acChargerRecord],
+          ]),
+          choose,
+        )
+      : undefined;
+  if (input.ac && !fittedAc)
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'AC distribution cannot be fitted with the exact equipment and cable inventory.',
+      selection: template.selection,
+    };
   const { route_refinement, ...physicalHandoff } = fitting.handoff;
   const physical_configuration_digest = passportDigest({
     ...physicalHandoff,
+    ...(fittedAc ? { ac: fittedAc } : {}),
     ...(fittedSolar ? { pv_array: fittedSolar.topology } : {}),
     ...(storageProposal ? { storage_assembly: storageProposal } : {}),
     ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
@@ -950,7 +1139,10 @@ function evaluateCombination(
   });
   const scenarios = [];
   for (const item of demand) {
-    const bound = bindProductSelection(item.selection, item.choices);
+    // E5 dispatch changes operating power but retains the exact role ports
+    // and paths. The recommendation still replays each interval's selection.
+    const bound =
+      input.ac && seedBinding ? seedBinding : bindProductSelection(item.selection, item.choices);
     const fitted = fitting.handoff;
     // Only owner provenance changes. The selected equipment, attachment
     // positions, wire pairs and protection are the actual same proposal.
@@ -1147,13 +1339,20 @@ function evaluateCombination(
           handoff: {
             fitted_wiring: {
               ...wiring,
+              ...(fittedAc && item.point?.ac && item.row.ac
+                ? {
+                    ac_system: {
+                      ...fittedAc,
+                      point: item.point.ac,
+                      flow: item.row.ac,
+                      hours: item.row.hours,
+                      ...(item.startupStorage ? { startup_storage: item.startupStorage } : {}),
+                    },
+                  }
+                : {}),
               ...(fittedSolar
                 ? {
                     pv_array: fittedSolar.topology,
-                    component_instances: [
-                      ...(wiring.component_instances ?? []),
-                      ...fittedSolar.instances,
-                    ],
                   }
                 : {}),
               ...(storageProposal &&
@@ -1164,6 +1363,24 @@ function evaluateCombination(
                   a.statement.trim(),
               )
                 ? { battery_bases: [{ bank_id: 'storage', basis: storageProposal.basis }] }
+                : {}),
+              ...(fittedSolar || fittedAc
+                ? {
+                    component_instances: [
+                      ...(wiring.component_instances ?? []),
+                      ...(fittedSolar?.instances ?? []),
+                      ...(fittedAc?.equipment
+                        .filter(
+                          ({ instance_id }) =>
+                            instance_id !== inverterRole && instance_id !== chargerRole,
+                        )
+                        .map(({ instance_id, component_id }) => ({
+                          id: instance_id,
+                          component_id,
+                          status: 'selected' as const,
+                        })) ?? []),
+                    ],
+                  }
                 : {}),
               ...(fittedAssembly ? { storage_assembly: fittedAssembly } : {}),
               ...(directionalPoints.length ? { directional_dc_conversion: directionalPoints } : {}),
@@ -1303,6 +1520,36 @@ function evaluateCombination(
         store,
       )
     : simulateEnergyTrajectory(slices, store);
+  const acEnergy = fittedAc
+    ? scenarios.reduce(
+        (sum, scenario) => {
+          const ac = scenario.demand.ac!;
+          const hours = scenario.demand.hours;
+          return {
+            requested_ac_wh: sum.requested_ac_wh + ac.requested_w * hours,
+            delivered_ac_wh: sum.delivered_ac_wh + ac.delivered_w * hours,
+            unserved_ac_wh: sum.unserved_ac_wh + ac.unserved_wh,
+            external_input_wh: sum.external_input_wh + ac.external_input_w * hours,
+            inverter_input_wh: sum.inverter_input_wh + ac.delivered_inverter_input_w * hours,
+            inverter_loss_wh: sum.inverter_loss_wh + ac.inverter_loss_w * hours,
+            charger_input_wh: sum.charger_input_wh + ac.charger_input_w * hours,
+            charger_output_wh: sum.charger_output_wh + ac.charger_output_w * hours,
+            charger_loss_wh: sum.charger_loss_wh + ac.charger_loss_w * hours,
+          };
+        },
+        {
+          requested_ac_wh: 0,
+          delivered_ac_wh: 0,
+          unserved_ac_wh: 0,
+          external_input_wh: 0,
+          inverter_input_wh: 0,
+          inverter_loss_wh: 0,
+          charger_input_wh: 0,
+          charger_output_wh: 0,
+          charger_loss_wh: 0,
+        },
+      )
+    : undefined;
   const solarEnergy =
     solar && input.solar
       ? scenarios.reduce(
@@ -1315,6 +1562,15 @@ function evaluateCombination(
         )
       : undefined;
   const solarGoal = input.solar?.minimum_delivered_energy_wh;
+  // Replaying the SOC-split schedule can leave one binary64 rounding unit
+  // of apparent curtailed energy per interval. Preserve the exact trace
+  // and apply this audit allowance only to the aggregate verdict.
+  const energyRoundingWh =
+    input.ac && energy.complete
+      ? Number.EPSILON *
+        Math.max(1, energy.generation_bus_wh, energy.demand_bus_wh) *
+        energy.steps.length
+      : 0;
   const status: 'blocked' | 'unresolved' | 'satisfied' =
     (solarGoal !== undefined &&
       solarEnergy !== undefined &&
@@ -1324,7 +1580,7 @@ function evaluateCombination(
     energy?.steps.some((s) => s.unserved_wh > 0)
       ? 'blocked'
       : !energy.complete ||
-          energy.curtailed_wh > 0 ||
+          energy.curtailed_wh > energyRoundingWh ||
           slices.some((s) => s.mandatory !== 'satisfied')
         ? 'unresolved'
         : 'satisfied';
@@ -1384,6 +1640,7 @@ function evaluateCombination(
         }
       : {}),
     ...(operating ? { proposed_trajectory: operating.trajectory } : {}),
+    ...(fittedAc && acEnergy ? { ac: fittedAc, ac_energy: acEnergy } : {}),
     ...(fitting.physical_circuits ? { physical_circuits: fitting.physical_circuits } : {}),
     ...(storageProposal
       ? {
@@ -1410,6 +1667,14 @@ function evaluateCombination(
 /** Portable producer for a proposed DC design. Phase 6 continues to own
  * recommendation, and its passports independently evaluate the emitted graph. */
 export function designDcSystems(request: DcDesignInput) {
+  if (request.schema_version === 'dc-system-design.v6')
+    throw new TypeError(
+      'AC design v6 is available through historical artifact replay. Current AC qualification requires v7.',
+    );
+  return buildDcDesign(request);
+}
+
+function buildDcDesign(request: DcDesignInput) {
   assertRecommendationSchema(request, 'dcDesign');
   const input = JSON.parse(serializePassportValue(request)) as DcDesignInput;
   validate(input);
@@ -1417,25 +1682,32 @@ export function designDcSystems(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version:
-      input.schema_version === 'dc-system-design.v5'
-        ? ('dc-system-design-result.v6' as const)
-        : input.schema_version === 'dc-system-design.v4'
-          ? ('dc-system-design-result.v5' as const)
-          : input.schema_version === 'dc-system-design.v3'
-            ? ('dc-system-design-result.v4' as const)
-            : input.schema_version === 'dc-system-design.v2'
-              ? ('dc-system-design-result.v3' as const)
-              : ('dc-system-design-result.v2' as const),
+    schema_version: usesCurrentAc(input)
+      ? ('dc-system-design-result.v8' as const)
+      : input.schema_version === 'dc-system-design.v6'
+        ? ('dc-system-design-result.v7' as const)
+        : input.schema_version === 'dc-system-design.v5'
+          ? ('dc-system-design-result.v6' as const)
+          : input.schema_version === 'dc-system-design.v4'
+            ? ('dc-system-design-result.v5' as const)
+            : input.schema_version === 'dc-system-design.v3'
+              ? ('dc-system-design-result.v4' as const)
+              : input.schema_version === 'dc-system-design.v2'
+                ? ('dc-system-design-result.v3' as const)
+                : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
       : input.catalog.some((record) => record.source_type === 'synthetic')
         ? ('mixed_catalog' as const)
         : ('canonical_catalog' as const),
-    assertion_scope: input.solar
-      ? ('dc-electrical-storage-and-pv-design' as const)
-      : ('dc-electrical-and-storage-design' as const),
+    assertion_scope: input.ac
+      ? input.solar
+        ? ('single-phase-ac-dc-electrical-storage-and-pv-design' as const)
+        : ('single-phase-ac-dc-electrical-storage-design' as const)
+      : input.solar
+        ? ('dc-electrical-storage-and-pv-design' as const)
+        : ('dc-electrical-and-storage-design' as const),
     installation_safety: 'not_evaluated' as const,
     input,
     candidates,
@@ -1451,10 +1723,12 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v3' &&
     result.schema_version !== 'dc-system-design-result.v4' &&
     result.schema_version !== 'dc-system-design-result.v5' &&
-    result.schema_version !== 'dc-system-design-result.v6'
+    result.schema_version !== 'dc-system-design-result.v6' &&
+    result.schema_version !== 'dc-system-design-result.v7' &&
+    result.schema_version !== 'dc-system-design-result.v8'
   )
     throw new TypeError('Unsupported DC design result schema version.');
-  const reconstruction = designDcSystems(result.input);
+  const reconstruction = buildDcDesign(result.input);
   if (serializePassportValue(result) !== serializePassportValue(reconstruction))
     throw new TypeError('DC system design does not reproduce from its exact input.');
   return serializePassportValue(reconstruction);
@@ -1467,7 +1741,9 @@ export function parseDcDesign(json: string): DcDesignResult {
     result?.schema_version !== 'dc-system-design-result.v3' &&
     result?.schema_version !== 'dc-system-design-result.v4' &&
     result?.schema_version !== 'dc-system-design-result.v5' &&
-    result?.schema_version !== 'dc-system-design-result.v6'
+    result?.schema_version !== 'dc-system-design-result.v6' &&
+    result?.schema_version !== 'dc-system-design-result.v7' &&
+    result?.schema_version !== 'dc-system-design-result.v8'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

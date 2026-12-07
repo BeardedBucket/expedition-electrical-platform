@@ -19,6 +19,8 @@ import {
   installedProofRevision,
 } from './installed-system-context.js';
 import { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
+import { evaluateInstalledAcSystem } from './installed-ac-system.js';
+import { evaluateInstalledAcStartup } from './installed-ac-startup.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
@@ -208,6 +210,7 @@ export const evaluateInstalledSystem = (
         evaluationContext,
       )
     : undefined;
+  evaluateInstalledAcSystem(context);
   const pvArray = evaluateInstalledPvArray(context);
   const assembly = evaluateInstalledStorageAssembly(context);
   const { bindingStates, routedSources } = evaluateInstalledPowerTopology(
@@ -216,6 +219,7 @@ export const evaluateInstalledSystem = (
     assembly,
     pvArray,
   );
+  evaluateInstalledAcStartup(context, assembly, routedSources);
   const instantaneous = !!request.requirements.operating_point;
   const energy: EngineeringPassport['result']['energy'] = instantaneous
     ? {

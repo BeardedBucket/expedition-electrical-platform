@@ -22,13 +22,17 @@ import { passportDigest } from './portable-json.js';
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
-  requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
-    ? 'architecture-generation/2.3.0'
-    : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
-      ? 'architecture-generation/2.2.0'
-      : requirements.central_dc_feeder
-        ? DC_FEEDER_GENERATOR_REVISION
-        : ARCHITECTURE_GENERATOR_REVISION;
+  requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
+    ? 'architecture-generation/2.5.0'
+    : requirements.ac_feeder
+      ? 'architecture-generation/2.4.0'
+      : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
+        ? 'architecture-generation/2.3.0'
+        : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
+          ? 'architecture-generation/2.2.0'
+          : requirements.central_dc_feeder
+            ? DC_FEEDER_GENERATOR_REVISION
+            : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -159,6 +163,7 @@ export const buildArchitectureCandidate = (
     toName: string,
     capability: CapabilityType,
     refs: readonly ArchitectureProvenance[],
+    materialize = true,
   ): string => {
     if (
       !role.constraints.some(
@@ -177,6 +182,7 @@ export const buildArchitectureCandidate = (
       },
       refs,
     );
+    if (!materialize) return name;
     const id = `e${edges.length}`;
     edges.push({
       id,
@@ -895,6 +901,74 @@ export const buildArchitectureCandidate = (
         provenance: loadRefs,
       });
     }
+  }
+  if (req.ac_feeder) {
+    const ac = req.ac_feeder;
+    const pointer = '/requirements/ac_feeder';
+    const decision = 'single-phase-ac-feeder';
+    const refs = provenance(pointer, decision);
+    const supply = {
+      id: 'domain.ac.supply',
+      kind: 'ac' as const,
+      nominal_voltage_v: ac.voltage_v,
+      frequency_hz: ac.frequency_hz,
+    };
+    const service = { ...supply, id: 'domain.ac.service' };
+    domains.push(supply, service);
+    decide(
+      decision,
+      'single_phase_ac_feeder',
+      policy.ac_function_arrangements.includes(ac.arrangement) ? 'structurally_viable' : 'blocked',
+      [pointer],
+      [house.id, supply.id, service.id],
+      'Exact conversion paths couple the single-phase installation to the house bus. Fitted AC conductors and static transfer states independently establish selection and protection.',
+    );
+    const combined = ac.arrangement === 'combined';
+    const inverter = addRole(
+      combined ? 'ac.combined' : 'ac.inverter',
+      combined ? 'inverter_charger' : 'inverter',
+    );
+    const charger = combined ? inverter : addRole('ac.charger', 'charger');
+    addInterface(inverter, 'dc', house, combined ? 'bidirectional' : 'input', refs);
+    addInterface(inverter, 'output', service, 'output', refs);
+    addInterface(charger, 'input', supply, 'input', refs);
+    if (!combined) addInterface(charger, 'dc', house, 'output', refs);
+    for (const role of new Set([inverter, charger]))
+      constrain(
+        role,
+        {
+          kind: 'distinct_interfaces',
+          interface_ids: combined
+            ? ['dc', 'input', 'output']
+            : role === inverter
+              ? ['dc', 'output']
+              : ['input', 'dc'],
+        },
+        refs,
+      );
+    // Mode-dependent AC paths are evaluated in the physical AC proof. Their
+    // Phase 5 witnesses still bind the exact ports for the shared DC circuits.
+    internalPath(inverter, 'invert', 'dc', 'output', 'inversion', refs, false);
+    internalPath(charger, 'charge', 'input', 'dc', 'charging', refs, false);
+    if (combined) internalPath(inverter, 'bypass', 'input', 'output', 'ac_transfer', refs, false);
+    const invertDc = inverter.id + '.dc';
+    const chargeDc = charger.id + '.dc';
+    routes.push(
+      {
+        id: 'ac.coupling.inversion',
+        from: house.id,
+        to: invertDc,
+        edge_ids: [wire(house.id, invertDc)],
+        provenance: refs,
+      },
+      {
+        id: 'ac.coupling.charge',
+        from: chargeDc,
+        to: house.id,
+        edge_ids: [wire(chargeDc, house.id)],
+        provenance: refs,
+      },
+    );
   }
   for (const [index, item] of (req.functional_requirements?.roles ?? []).entries()) {
     const pointer = `/requirements/functional_requirements/roles/${index}`;

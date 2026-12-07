@@ -152,6 +152,9 @@
                   "dc_dispatch": {
                     "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/dc_dispatch"
                   },
+                  "ac_system": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/ac_system"
+                  },
                   "shared_dc_cables": {
                     "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/shared_dc_cables"
                   },

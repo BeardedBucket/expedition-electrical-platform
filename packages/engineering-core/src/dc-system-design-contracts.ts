@@ -1,3 +1,8 @@
+import type {
+  AcDesignRequirements,
+  AcOperatingFlow,
+  AcOperatingState,
+} from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { ConductorLeg } from './installed-circuit.js';
@@ -95,6 +100,7 @@ export interface DcDesignLoad {
 export interface DcDesignOperatingCase {
   readonly id: string;
   readonly hours: number;
+  readonly ac?: AcOperatingState;
   /** Every named load operates concurrently for this interval. */
   readonly active_load_ids: readonly string[];
   /** External source availability for this case, in input watts. */
@@ -115,6 +121,7 @@ export interface DcDesignOperatingCase {
 
 export interface DcDesignOperatingChange {
   readonly offset_h: number;
+  readonly ac?: AcOperatingState;
   readonly active_load_ids?: readonly string[];
   readonly source_available_w?: number;
   readonly additional_source_available_w?: Readonly<Record<string, number>>;
@@ -209,7 +216,10 @@ export interface DcDesignInput {
     | 'dc-system-design.v2'
     | 'dc-system-design.v3'
     | 'dc-system-design.v4'
-    | 'dc-system-design.v5';
+    | 'dc-system-design.v5'
+    | 'dc-system-design.v6'
+    | 'dc-system-design.v7';
+  readonly ac?: AcDesignRequirements;
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
   readonly house_voltages_v: readonly number[];
@@ -259,13 +269,22 @@ export interface DcDesignInput {
 export const isInstalledDesign = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v3' ||
   input.schema_version === 'dc-system-design.v4' ||
-  input.schema_version === 'dc-system-design.v5';
+  usesExactPv(input);
+
+export const usesExactPv = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v5' ||
+  input.schema_version === 'dc-system-design.v6' ||
+  usesCurrentAc(input);
+
+export const usesCurrentAc = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v7';
 
 export interface DcDemandCase {
   readonly id: string;
   readonly hours: number;
   readonly active_load_ids: readonly string[];
   readonly load_bus_w: number;
+  readonly ac?: AcOperatingFlow;
   readonly served_load_bus_w?: number;
   readonly unserved_load_wh?: number;
   readonly source_available_w: number;

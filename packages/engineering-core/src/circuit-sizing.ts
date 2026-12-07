@@ -94,7 +94,7 @@ export interface ServiceTransientLimit {
   readonly minimum_repeat_interval_s?: number;
 }
 
-interface ServiceEvent {
+export interface ServiceEvent {
   readonly current_a: number;
   readonly duration_s: number;
   readonly kind?: CircuitPortEnvelope['timed_kind'];
@@ -140,6 +140,57 @@ export function evaluateCircuitServiceEvent(
     status:
       protectorCovered && equipment.length && equipment.every((item) => item.covered)
         ? ('satisfied' as const)
+        : ('unresolved' as const),
+  };
+}
+
+/** This verdict distinguishes a documented service-envelope violation from
+ * missing evidence. The legacy service consumer keeps its historical result. */
+export function qualifyCircuitServiceEvent(
+  event: ServiceEvent,
+  limits: readonly CircuitLimit[],
+  protection?: { readonly application?: InterruptingApplication },
+) {
+  const result = evaluateCircuitServiceEvent(event, limits, protection?.application);
+  const rate = (timed: ServiceTransientLimit | undefined): PassportStatus => {
+    if (!timed) return 'unresolved';
+    if (event.current_a > timed.maximum_a || event.duration_s > timed.maximum_s) return 'blocked';
+    if (event.kind === 'single_event') return 'satisfied';
+    if (event.minimum_interval_s === undefined || timed.minimum_repeat_interval_s === undefined)
+      return 'unresolved';
+    return event.minimum_interval_s >= timed.minimum_repeat_interval_s ? 'satisfied' : 'blocked';
+  };
+  const equipment = limits.map((limit, i) => ({
+    ...result.equipment[i]!,
+    status: result.equipment[i]!.covered ? ('satisfied' as const) : rate(limit.service_transient),
+  }));
+  const nonoperation = protection?.application?.ride_through;
+  const protectiveStatus = !protection
+    ? 'satisfied'
+    : result.protector === 'satisfied'
+      ? 'satisfied'
+      : nonoperation &&
+          (event.current_a < nonoperation.tested_current_a.min ||
+            event.duration_s >= nonoperation.minimum_s)
+        ? 'blocked'
+        : rate(
+            nonoperation && {
+              maximum_a: nonoperation.tested_current_a.max,
+              maximum_s: nonoperation.minimum_s,
+              ...(nonoperation.minimum_repeat_interval_s === undefined
+                ? {}
+                : {
+                    minimum_repeat_interval_s: nonoperation.minimum_repeat_interval_s,
+                  }),
+            },
+          );
+  return {
+    event,
+    equipment,
+    protector: protectiveStatus,
+    status:
+      limits.length || protection
+        ? statusOf([...equipment.map((row) => row.status), protectiveStatus])
         : ('unresolved' as const),
   };
 }
@@ -405,7 +456,12 @@ export function sizeInstalledCircuit(
   const downstream = new Set([protect.to]);
   const before = path.slice(0, index);
   if (before.every((edge) => edge.kind !== 'power_path'))
-    for (const edge of fittedSupplyApproach(context, supply.from)) upstream.add(edge.from);
+    for (const edge of fittedSupplyApproach(
+      context,
+      supply.from,
+      intent.cases.flatMap((point) => point.sources.map((binding) => binding.binding_id)),
+    ))
+      upstream.add(edge.from);
   for (const p of before.reverse()) {
     if (p.kind === 'power_path') {
       upstream.add(p.to);

@@ -59,6 +59,17 @@ export const validateGenerationBoundary = (
   assertArchitectureSchema(input, 'input');
   assertArchitectureSchema(policy, 'policy');
   const requirements = input.requirements;
+  if (
+    requirements.ac_feeder &&
+    (!requirements.central_dc_feeder ||
+      !requirements.operating_point ||
+      requirements.operational_plan ||
+      requirements.loads.some((load) => load.domain.kind !== 'dc'))
+  ) {
+    throw new TypeError(
+      'Single-phase AC coupling requires the explicit central DC operating feeder.',
+    );
+  }
   if (requirements.operational_plan) {
     validateOperationalPlan(requirements.operational_plan);
     const ids = requirements.operational_plan.loads.map((l) => l.load_id).sort();

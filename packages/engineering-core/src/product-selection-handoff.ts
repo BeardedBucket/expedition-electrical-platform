@@ -18,7 +18,7 @@ import type {
   ProductSelectionResult,
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
-import { parseProductSelection } from './product-selection.js';
+import { validateSelectionForHandoff } from './product-selection.js';
 import { serializePassportValue } from './portable-json.js';
 import { assertPassportSchema } from './passport-integrity.js';
 import {
@@ -46,6 +46,7 @@ export interface FittedWiringHandoff
       | 'directional_dc_conversion'
       | 'dc_dispatch'
       | 'shared_dc_cables'
+      | 'ac_system'
     >,
     FittedSelectionEvidence {
   readonly route_refinement?: FittedRouteRefinement;
@@ -129,10 +130,7 @@ export const bindProductSelection = (
   operating_binding?: ReturnType<typeof bindInstalledOperating>;
   source_draft_binding?: ReturnType<typeof bindInstalledSourceDrafts>;
 } => {
-  const result = parseProductSelection(
-    serializePassportValue(selection),
-    options.evaluation_context,
-  );
+  const result = validateSelectionForHandoff(selection, options.evaluation_context);
   const candidate = result.input.generation.candidates.find(
     (c) => c.id === result.input.candidate_id,
   )!;
@@ -226,6 +224,29 @@ export const bindProductSelection = (
         ...candidate.structural_evaluation.blocked_decision_ids,
       ],
     });
+  const acFeeder = result.input.generation.input.requirements.ac_feeder;
+  const installedAc = options.fitted_wiring?.ac_system;
+  if (acFeeder && !installedAc)
+    mandatoryConditions.push({
+      id: 'ac-installation',
+      subject_id: candidate.id,
+      artifact_digest: candidate.candidate_digest,
+      status: 'unresolved',
+      reason_codes: ['exact_installed_ac_system_required'],
+    });
+  if (
+    installedAc &&
+    (!acFeeder ||
+      (acFeeder.version === 'single-phase-ac-feeder.v2'
+        ? 'installed-ac-system.v2'
+        : 'installed-ac-system.v1') !== installedAc.version ||
+      acFeeder.arrangement !== installedAc.arrangement ||
+      acFeeder.voltage_v !== installedAc.requirements.voltage_v ||
+      acFeeder.frequency_hz !== installedAc.requirements.frequency_hz)
+  )
+    throw new TypeError(
+      'The installed single-phase AC system must match its exact selected architecture.',
+    );
   const assumptions = [...result.input.generation.input.assumptions];
   const schedules = options.project_demand_schedules ?? [];
   assertExactDemandSchedules(candidate.demand_endpoints, schedules);
@@ -340,7 +361,14 @@ export const bindProductSelection = (
               (s) => route.id === `charge.${s.id}` && s.purpose !== 'supply_only',
             )
           : undefined;
-        const power = endpoint?.required_power_w ?? charging?.required_output_power_w;
+        const ac = result.input.generation.input.requirements.ac_feeder;
+        const coupling =
+          route.id === 'ac.coupling.inversion'
+            ? ac?.inverter_input_w
+            : route.id === 'ac.coupling.charge'
+              ? ac?.charger_output_w
+              : undefined;
+        const power = endpoint?.required_power_w ?? charging?.required_output_power_w ?? coupling;
         return {
           id: route.id,
           from: route.from,
@@ -494,6 +522,7 @@ export const bindProductSelection = (
       pv_array,
       directional_dc_conversion,
       dc_dispatch,
+      ac_system,
       shared_dc_cables,
       route_refinement,
     } = options.fitted_wiring;
@@ -527,6 +556,7 @@ export const bindProductSelection = (
           ...(pv_array === undefined ? {} : { pv_array }),
           ...(directional_dc_conversion === undefined ? {} : { directional_dc_conversion }),
           ...(dc_dispatch === undefined ? {} : { dc_dispatch }),
+          ...(ac_system === undefined ? {} : { ac_system }),
           ...(shared_dc_cables === undefined ? {} : { shared_dc_cables }),
         },
       },
@@ -555,6 +585,7 @@ export const bindProductSelection = (
       pv_array !== undefined ||
       directional_dc_conversion !== undefined ||
       dc_dispatch !== undefined ||
+      ac_system !== undefined ||
       shared_dc_cables !== undefined
     )
       assertPassportSchema(input, 'input');

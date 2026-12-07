@@ -202,6 +202,39 @@ function discoverSources(
     if (binding.id === context.topology.storage_assembly?.rail_binding_id) continue;
     const record = componentFor(binding.instance_id);
     const port = record.ports?.find((p) => p.id === binding.port_id);
+    const acSystem = context.topology.ac_system;
+    const acOwner = acSystem?.equipment.some(
+      (entry) => entry.instance_id === binding.instance_id && entry.component_id === record.id,
+    );
+    if (acOwner && port?.domain === 'ac') continue;
+    const acProfile = acOwner && record.ac_equipment;
+    const acPath =
+      acProfile &&
+      record.power_paths?.find(
+        (path) =>
+          path.id === acProfile.charging?.path_id &&
+          path.from_port === acProfile.ports.input &&
+          path.to_port === binding.port_id &&
+          path.to_port === acProfile.ports.dc &&
+          record.capabilities?.some(
+            (cap) => cap.id === path.capability_id && cap.type === 'charging',
+          ),
+      );
+    if (acPath && port?.domain === 'dc' && port.direction !== 'input') {
+      const evidence: string[] = [];
+      const certain =
+        !!consume(record, 'ac_equipment', record.ac_equipment, evidence) &&
+        !!consume(record, 'power_paths.' + acPath.id, acPath, evidence) &&
+        !!consume(record, 'ports.' + port.id, port, evidence);
+      add({
+        endpoint: binding.id,
+        origin: 'conversion_output',
+        instance: binding.instance_id,
+        certain,
+        evidence,
+      });
+      continue;
+    }
     const bank =
       context.banksByInstance.has(binding.instance_id) || record.product_role === 'battery';
     const membership =
