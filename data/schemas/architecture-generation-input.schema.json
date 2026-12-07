@@ -25,7 +25,7 @@
             "charger_output_w"
           ],
           "properties": {
-            "version": { "const": "single-phase-ac-feeder.v1" },
+            "version": { "enum": ["single-phase-ac-feeder.v1", "single-phase-ac-feeder.v2"] },
             "arrangement": { "enum": ["combined", "separate"] },
             "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
             "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },

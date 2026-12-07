@@ -7,10 +7,11 @@ import type {
   AcServiceRating,
   AcSupplyPremise,
 } from './ac-design-contracts.js';
-import type {
-  DcDesignInput,
-  DcDesignOperatingCase,
-  DcDesignSourceDispatch,
+import {
+  usesCurrentAc,
+  type DcDesignInput,
+  type DcDesignOperatingCase,
+  type DcDesignSourceDispatch,
 } from './dc-system-design-contracts.js';
 import { currentAtCircuitPort } from './circuit-sizing.js';
 import { conversionPowerToCurrent } from './calculations.js';
@@ -111,6 +112,7 @@ export function planAcPoint(
   volts: number,
   inverter: AcEquipmentProfile | undefined,
   charger: AcEquipmentProfile | undefined,
+  exact = false,
 ) {
   const demand = acDemand(design, point);
   const invert = inverter?.inversion;
@@ -175,12 +177,13 @@ export function planAcPoint(
     if (inversion && startup.startup?.kind === 'event') {
       const additionalDcW =
         Math.max(0, startup.startup.real_w - startup.running_w) / invert.efficiency;
-      checks.startup_dc = compare(
-        power.value.currentA + additionalDcW / volts <= invert.maximum_dc_a,
-      );
+      if (!exact)
+        checks.startup_dc = compare(
+          power.value.currentA + additionalDcW / volts <= invert.maximum_dc_a,
+        );
       // The installed DC proof witnesses the steady bus point. An elevated
       // real input needs a separately established battery and feeder event.
-      if (additionalDcW > 0) checks.startup_dc_supply = 'unresolved';
+      if (!exact && additionalDcW > 0) checks.startup_dc_supply = 'unresolved';
     }
   }
   const baseInput = Math.min(
@@ -285,8 +288,8 @@ export function acOperatingFlow(
 
 export function validateAcRequirements(input: DcDesignInput) {
   const design = input.ac;
-  if ((input.schema_version === 'dc-system-design.v6') !== Boolean(design))
-    throw new TypeError('The integrated AC requirements require DC design v6.');
+  if ((usesCurrentAc(input) || input.schema_version === 'dc-system-design.v6') !== Boolean(design))
+    throw new TypeError('The integrated AC requirements require a versioned AC design input.');
   if (!design) return;
   const points = acPointInventory(input);
   const ids = new Set(design.loads.map((load) => load.id));

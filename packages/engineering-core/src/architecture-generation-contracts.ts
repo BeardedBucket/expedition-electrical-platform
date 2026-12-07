@@ -13,7 +13,7 @@ export interface ArchitectureRequirements {
     readonly version: 'central-dc-feeder.v1' | 'central-dc-feeder.v2';
   };
   readonly ac_feeder?: {
-    readonly version: 'single-phase-ac-feeder.v1';
+    readonly version: 'single-phase-ac-feeder.v1' | 'single-phase-ac-feeder.v2';
     readonly arrangement: 'combined' | 'separate';
     readonly voltage_v: number;
     readonly frequency_hz: number;

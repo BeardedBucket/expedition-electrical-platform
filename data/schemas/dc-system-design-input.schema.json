@@ -27,7 +27,8 @@
         "dc-system-design.v3",
         "dc-system-design.v4",
         "dc-system-design.v5",
-        "dc-system-design.v6"
+        "dc-system-design.v6",
+        "dc-system-design.v7"
       ]
     },
     "id": {
@@ -940,17 +941,36 @@
         "if": {
           "properties": {
             "schema_version": {
-              "enum": ["dc-system-design.v4", "dc-system-design.v5", "dc-system-design.v6"]
+              "enum": [
+                "dc-system-design.v4",
+                "dc-system-design.v5",
+                "dc-system-design.v6",
+                "dc-system-design.v7"
+              ]
             }
           }
         },
         "then": {
-          "if": { "properties": { "schema_version": { "const": "dc-system-design.v6" } } },
+          "if": {
+            "properties": {
+              "schema_version": {
+                "enum": ["dc-system-design.v6", "dc-system-design.v7"]
+              }
+            }
+          },
           "then": {
             "required": ["ac"],
-            "properties": { "operating_cases": { "items": { "required": ["ac"] } } }
+            "properties": {
+              "operating_cases": {
+                "items": {
+                  "required": ["ac"]
+                }
+              }
+            }
           },
-          "else": { "required": ["solar"] },
+          "else": {
+            "required": ["solar"]
+          },
           "properties": {
             "additional_sources": {
               "maxItems": 2
@@ -1166,7 +1186,7 @@
         "properties": {
           "schema_version": {
             "not": {
-              "enum": ["dc-system-design.v5", "dc-system-design.v6"]
+              "enum": ["dc-system-design.v5", "dc-system-design.v6", "dc-system-design.v7"]
             }
           }
         }

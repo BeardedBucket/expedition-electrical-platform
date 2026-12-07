@@ -217,7 +217,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v3'
     | 'dc-system-design.v4'
     | 'dc-system-design.v5'
-    | 'dc-system-design.v6';
+    | 'dc-system-design.v6'
+    | 'dc-system-design.v7';
   readonly ac?: AcDesignRequirements;
   readonly id: string;
   readonly loads: readonly DcDesignLoad[];
@@ -271,7 +272,12 @@ export const isInstalledDesign = (input: DcDesignInput) =>
   usesExactPv(input);
 
 export const usesExactPv = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v5' || input.schema_version === 'dc-system-design.v6';
+  input.schema_version === 'dc-system-design.v5' ||
+  input.schema_version === 'dc-system-design.v6' ||
+  usesCurrentAc(input);
+
+export const usesCurrentAc = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v7';
 
 export interface DcDemandCase {
   readonly id: string;

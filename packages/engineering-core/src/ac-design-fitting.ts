@@ -8,7 +8,7 @@ import type {
 } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
-import type { DcDesignInput } from './dc-system-design-contracts.js';
+import { usesCurrentAc, type DcDesignInput } from './dc-system-design-contracts.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
 import { circuitTerminationChecks } from './installed-circuit.js';
@@ -304,7 +304,7 @@ export function fitAcSystem(
     );
   }
   return {
-    version: 'installed-ac-system.v1',
+    version: usesCurrentAc(input) ? 'installed-ac-system.v2' : 'installed-ac-system.v1',
     arrangement,
     requirements,
     equipment,

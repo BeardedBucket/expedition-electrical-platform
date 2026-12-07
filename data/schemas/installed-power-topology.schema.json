@@ -463,7 +463,9 @@
         }
       }
     },
-    "ac_system": { "$ref": "#/$defs/ac_system" },
+    "ac_system": {
+      "$ref": "#/$defs/ac_system"
+    },
     "shared_dc_cables": {
       "type": "array",
       "minItems": 1,
@@ -797,20 +799,30 @@
       "additionalProperties": false,
       "required": ["source", "active_load_ids", "charge_enabled"],
       "properties": {
-        "source": { "enum": ["shore", "generator", "inverter", "off"] },
+        "source": {
+          "enum": ["shore", "generator", "inverter", "off"]
+        },
         "available_sources": {
           "type": "array",
           "maxItems": 2,
           "uniqueItems": true,
-          "items": { "enum": ["shore", "generator"] }
+          "items": {
+            "enum": ["shore", "generator"]
+          }
         },
         "active_load_ids": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+            "maxLength": 128
+          },
           "maxItems": 12,
           "minItems": 0
         },
-        "charge_enabled": { "type": "boolean" },
+        "charge_enabled": {
+          "type": "boolean"
+        },
         "startup_load_id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -834,10 +846,20 @@
         "installation"
       ],
       "properties": {
-        "phases": { "const": 1 },
-        "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
-        "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
-        "waveform": { "const": "sinusoidal" },
+        "phases": {
+          "const": 1
+        },
+        "voltage_v": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "frequency_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "waveform": {
+          "const": "sinusoidal"
+        },
         "loads": {
           "type": "array",
           "items": {
@@ -845,31 +867,152 @@
             "additionalProperties": false,
             "required": ["id", "running_w", "lead_length_m"],
             "properties": {
-              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
-              "running_w": { "type": "number", "exclusiveMinimum": 0 },
-              "lead_length_m": { "type": "number", "exclusiveMinimum": 0 },
-              "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "running_w": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "lead_length_m": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "power_factor": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
               "startup": {
                 "oneOf": [
                   {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["kind"],
-                    "properties": { "kind": { "const": "steady_only" } }
+                    "properties": {
+                      "kind": {
+                        "const": "steady_only"
+                      }
+                    }
                   },
                   {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["kind", "real_w", "apparent_va", "duration_s"],
                     "properties": {
-                      "kind": { "const": "event" },
-                      "real_w": { "type": "number", "exclusiveMinimum": 0 },
-                      "apparent_va": { "type": "number", "exclusiveMinimum": 0 },
-                      "duration_s": { "type": "number", "exclusiveMinimum": 0 },
-                      "minimum_repeat_interval_s": { "type": "number", "exclusiveMinimum": 0 }
+                      "kind": {
+                        "const": "event"
+                      },
+                      "real_w": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "apparent_va": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "duration_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "minimum_repeat_interval_s": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "dc_supply": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["assumption_id", "contribution", "accounting"],
+                        "properties": {
+                          "assumption_id": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                            "maxLength": 128
+                          },
+                          "contribution": {
+                            "enum": ["battery_only", "source_assistance_unestablished"]
+                          },
+                          "accounting": {
+                            "const": "envelope_only"
+                          },
+                          "current_sharing": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["available_strings", "maximum_string_fraction"],
+                            "properties": {
+                              "available_strings": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 16
+                              },
+                              "maximum_string_fraction": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 1
+                              }
+                            }
+                          },
+                          "dc_load_voltage_v": {
+                            "type": "object",
+                            "maxProperties": 24,
+                            "propertyNames": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                              "maxLength": 128
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["min", "max"],
+                              "properties": {
+                                "min": {
+                                  "type": "number",
+                                  "exclusiveMinimum": 0
+                                },
+                                "max": {
+                                  "type": "number",
+                                  "exclusiveMinimum": 0
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 ]
+              },
+              "operating_voltage_v": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "operating_frequency_hz": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
               }
             }
           },
@@ -893,16 +1036,31 @@
                 "assumption_id"
               ],
               "properties": {
-                "real_w": { "type": "number", "minimum": 0 },
-                "apparent_va": { "type": "number", "minimum": 0 },
-                "rms_a": { "type": "number", "minimum": 0 },
+                "real_w": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "apparent_va": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "rms_a": {
+                  "type": "number",
+                  "minimum": 0
+                },
                 "voltage_v": {
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["min", "max"],
                   "properties": {
-                    "min": { "type": "number", "exclusiveMinimum": 0 },
-                    "max": { "type": "number", "exclusiveMinimum": 0 }
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
                 "frequency_hz": {
@@ -910,11 +1068,19 @@
                   "additionalProperties": false,
                   "required": ["min", "max"],
                   "properties": {
-                    "min": { "type": "number", "exclusiveMinimum": 0 },
-                    "max": { "type": "number", "exclusiveMinimum": 0 }
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
-                "waveform": { "const": "sinusoidal" },
+                "waveform": {
+                  "const": "sinusoidal"
+                },
                 "assumption_id": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -941,8 +1107,14 @@
                       "additionalProperties": false,
                       "required": ["min", "max"],
                       "properties": {
-                        "min": { "type": "number", "exclusiveMinimum": 0 },
-                        "max": { "type": "number", "exclusiveMinimum": 0 }
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     },
                     "working_voltage_v": {
@@ -950,19 +1122,38 @@
                       "additionalProperties": false,
                       "required": ["min", "max"],
                       "properties": {
-                        "min": { "type": "number", "exclusiveMinimum": 0 },
-                        "max": { "type": "number", "exclusiveMinimum": 0 }
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     },
-                    "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-                    "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
+                    "power_factor": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    "maximum_clearing_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
                     "upstream_protection": {
                       "type": "object",
                       "additionalProperties": false,
                       "required": ["maximum_clearing_s", "maximum_a2s"],
                       "properties": {
-                        "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
-                        "maximum_a2s": { "type": "number", "exclusiveMinimum": 0 }
+                        "maximum_clearing_s": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "maximum_a2s": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     }
                   }
@@ -978,14 +1169,31 @@
                     "minimum_repeat_interval_s"
                   ],
                   "properties": {
-                    "real_w": { "type": "number", "minimum": 0 },
-                    "apparent_va": { "type": "number", "minimum": 0 },
-                    "rms_a": { "type": "number", "minimum": 0 },
-                    "duration_s": { "type": "number", "exclusiveMinimum": 0 },
-                    "minimum_repeat_interval_s": { "type": "number", "exclusiveMinimum": 0 }
+                    "real_w": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "apparent_va": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "rms_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "duration_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "minimum_repeat_interval_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
-                "bonding": { "enum": ["bonded", "floating"] }
+                "bonding": {
+                  "enum": ["bonded", "floating"]
+                }
               }
             },
             "generator": {
@@ -1001,16 +1209,31 @@
                 "assumption_id"
               ],
               "properties": {
-                "real_w": { "type": "number", "minimum": 0 },
-                "apparent_va": { "type": "number", "minimum": 0 },
-                "rms_a": { "type": "number", "minimum": 0 },
+                "real_w": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "apparent_va": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "rms_a": {
+                  "type": "number",
+                  "minimum": 0
+                },
                 "voltage_v": {
                   "type": "object",
                   "additionalProperties": false,
                   "required": ["min", "max"],
                   "properties": {
-                    "min": { "type": "number", "exclusiveMinimum": 0 },
-                    "max": { "type": "number", "exclusiveMinimum": 0 }
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
                 "frequency_hz": {
@@ -1018,11 +1241,19 @@
                   "additionalProperties": false,
                   "required": ["min", "max"],
                   "properties": {
-                    "min": { "type": "number", "exclusiveMinimum": 0 },
-                    "max": { "type": "number", "exclusiveMinimum": 0 }
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
-                "waveform": { "const": "sinusoidal" },
+                "waveform": {
+                  "const": "sinusoidal"
+                },
                 "assumption_id": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -1049,8 +1280,14 @@
                       "additionalProperties": false,
                       "required": ["min", "max"],
                       "properties": {
-                        "min": { "type": "number", "exclusiveMinimum": 0 },
-                        "max": { "type": "number", "exclusiveMinimum": 0 }
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     },
                     "working_voltage_v": {
@@ -1058,19 +1295,38 @@
                       "additionalProperties": false,
                       "required": ["min", "max"],
                       "properties": {
-                        "min": { "type": "number", "exclusiveMinimum": 0 },
-                        "max": { "type": "number", "exclusiveMinimum": 0 }
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     },
-                    "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-                    "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
+                    "power_factor": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    "maximum_clearing_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
                     "upstream_protection": {
                       "type": "object",
                       "additionalProperties": false,
                       "required": ["maximum_clearing_s", "maximum_a2s"],
                       "properties": {
-                        "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
-                        "maximum_a2s": { "type": "number", "exclusiveMinimum": 0 }
+                        "maximum_clearing_s": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "maximum_a2s": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
                       }
                     }
                   }
@@ -1086,21 +1342,40 @@
                     "minimum_repeat_interval_s"
                   ],
                   "properties": {
-                    "real_w": { "type": "number", "minimum": 0 },
-                    "apparent_va": { "type": "number", "minimum": 0 },
-                    "rms_a": { "type": "number", "minimum": 0 },
-                    "duration_s": { "type": "number", "exclusiveMinimum": 0 },
-                    "minimum_repeat_interval_s": { "type": "number", "exclusiveMinimum": 0 }
+                    "real_w": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "apparent_va": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "rms_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "duration_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "minimum_repeat_interval_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
                   }
                 },
-                "bonding": { "enum": ["bonded", "floating"] }
+                "bonding": {
+                  "enum": ["bonded", "floating"]
+                }
               }
             }
           }
         },
         "arrangements": {
           "type": "array",
-          "items": { "enum": ["combined", "separate"] },
+          "items": {
+            "enum": ["combined", "separate"]
+          },
           "maxItems": 2,
           "minItems": 1,
           "uniqueItems": true
@@ -1110,7 +1385,11 @@
           "additionalProperties": false,
           "required": [],
           "properties": {
-            "shore": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+            "shore": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
             "generator": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -1136,9 +1415,21 @@
               "pattern": "^[a-z0-9][a-z0-9._:-]*$",
               "maxLength": 128
             },
-            "charger": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
-            "panel": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
-            "outlet": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+            "charger": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "panel": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "outlet": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
             "protection": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -1146,9 +1437,17 @@
             }
           }
         },
-        "autonomous_required": { "type": "boolean" },
-        "maximum_input_a": { "type": "number", "exclusiveMinimum": 0 },
-        "maximum_charging_a": { "type": "number", "minimum": 0 },
+        "autonomous_required": {
+          "type": "boolean"
+        },
+        "maximum_input_a": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maximum_charging_a": {
+          "type": "number",
+          "minimum": 0
+        },
         "inverter_fault": {
           "type": "object",
           "additionalProperties": false,
@@ -1170,8 +1469,14 @@
               "additionalProperties": false,
               "required": ["min", "max"],
               "properties": {
-                "min": { "type": "number", "exclusiveMinimum": 0 },
-                "max": { "type": "number", "exclusiveMinimum": 0 }
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             },
             "working_voltage_v": {
@@ -1179,19 +1484,38 @@
               "additionalProperties": false,
               "required": ["min", "max"],
               "properties": {
-                "min": { "type": "number", "exclusiveMinimum": 0 },
-                "max": { "type": "number", "exclusiveMinimum": 0 }
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             },
-            "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-            "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
+            "power_factor": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "maximum_clearing_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
             "upstream_protection": {
               "type": "object",
               "additionalProperties": false,
               "required": ["maximum_clearing_s", "maximum_a2s"],
               "properties": {
-                "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 },
-                "maximum_a2s": { "type": "number", "exclusiveMinimum": 0 }
+                "maximum_clearing_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "maximum_a2s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             }
           }
@@ -1217,8 +1541,14 @@
               "additionalProperties": false,
               "required": ["min", "max"],
               "properties": {
-                "min": { "type": "number", "exclusiveMinimum": 0 },
-                "max": { "type": "number", "exclusiveMinimum": 0 }
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             },
             "working_voltage_v": {
@@ -1226,12 +1556,24 @@
               "additionalProperties": false,
               "required": ["min", "max"],
               "properties": {
-                "min": { "type": "number", "exclusiveMinimum": 0 },
-                "max": { "type": "number", "exclusiveMinimum": 0 }
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
               }
             },
-            "dc_time_constant_ms": { "type": "number", "exclusiveMinimum": 0 },
-            "maximum_clearing_s": { "type": "number", "exclusiveMinimum": 0 }
+            "dc_time_constant_ms": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maximum_clearing_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
           }
         },
         "installation": {
@@ -1255,15 +1597,39 @@
               "pattern": "^[a-z0-9][a-z0-9._:-]*$",
               "maxLength": 128
             },
-            "ambient_c": { "type": "number" },
-            "source_lead_m": { "type": "number", "exclusiveMinimum": 0 },
-            "equipment_lead_m": { "type": "number", "exclusiveMinimum": 0 },
-            "feeder_m": { "type": "number", "exclusiveMinimum": 0 },
-            "source_to_protector_m": { "type": "number", "exclusiveMinimum": 0 },
-            "maximum_drop_v": { "type": "number", "exclusiveMinimum": 0 },
-            "bonding": { "enum": ["one_active_bond", "unresolved"] },
-            "branch_residual_protection": { "enum": ["required", "not_required", "unresolved"] },
-            "residual_limit_ma": { "type": "number", "exclusiveMinimum": 0 },
+            "ambient_c": {
+              "type": "number"
+            },
+            "source_lead_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "equipment_lead_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "feeder_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "source_to_protector_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maximum_drop_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "bonding": {
+              "enum": ["one_active_bond", "unresolved"]
+            },
+            "branch_residual_protection": {
+              "enum": ["required", "not_required", "unresolved"]
+            },
+            "residual_limit_ma": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
             "equipment_extent_mm": {
               "type": "object",
               "propertyNames": {
@@ -1285,13 +1651,53 @@
                 "additionalProperties": false,
                 "required": ["x", "y", "z"],
                 "properties": {
-                  "x": { "type": "number", "exclusiveMinimum": 0 },
-                  "y": { "type": "number", "exclusiveMinimum": 0 },
-                  "z": { "type": "number", "exclusiveMinimum": 0 }
+                  "x": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "y": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "z": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
                 }
               }
             },
-            "external_grounding": { "enum": ["within_declared_source_basis", "unresolved"] }
+            "external_grounding": {
+              "enum": ["within_declared_source_basis", "unresolved"]
+            },
+            "residual_trip": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["waveform", "test_current_ma", "maximum_trip_s"],
+              "properties": {
+                "waveform": {
+                  "const": "sinusoidal_ac"
+                },
+                "test_current_ma": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "maximum_trip_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
           }
         }
       }
@@ -1311,9 +1717,15 @@
         "hours"
       ],
       "properties": {
-        "version": { "const": "installed-ac-system.v1" },
-        "arrangement": { "enum": ["combined", "separate"] },
-        "requirements": { "$ref": "#/$defs/ac_requirements" },
+        "version": {
+          "enum": ["installed-ac-system.v1", "installed-ac-system.v2"]
+        },
+        "arrangement": {
+          "enum": ["combined", "separate"]
+        },
+        "requirements": {
+          "$ref": "#/$defs/ac_requirements"
+        },
         "equipment": {
           "type": "array",
           "items": {
@@ -1343,16 +1755,28 @@
             "additionalProperties": false,
             "required": ["id", "cable_id", "conductor", "from", "to", "leg"],
             "properties": {
-              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
               "cable_id": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9._:-]*$",
                 "maxLength": 128
               },
-              "conductor": { "enum": ["ac_line", "ac_neutral", "protective_earth"] },
-              "from": { "$ref": "#/$defs/circuit_termination" },
-              "to": { "$ref": "#/$defs/circuit_termination" },
-              "leg": { "$ref": "#/$defs/conductor_leg" }
+              "conductor": {
+                "enum": ["ac_line", "ac_neutral", "protective_earth"]
+              },
+              "from": {
+                "$ref": "#/$defs/circuit_termination"
+              },
+              "to": {
+                "$ref": "#/$defs/circuit_termination"
+              },
+              "leg": {
+                "$ref": "#/$defs/conductor_leg"
+              }
             }
           },
           "maxItems": 192,
@@ -1360,11 +1784,15 @@
         },
         "points": {
           "type": "array",
-          "items": { "$ref": "#/$defs/ac_point" },
+          "items": {
+            "$ref": "#/$defs/ac_point"
+          },
           "maxItems": 384,
           "minItems": 1
         },
-        "point": { "$ref": "#/$defs/ac_point" },
+        "point": {
+          "$ref": "#/$defs/ac_point"
+        },
         "flow": {
           "type": "object",
           "additionalProperties": false,
@@ -1390,29 +1818,143 @@
             "external_input_a"
           ],
           "properties": {
-            "requested_w": { "type": "number", "minimum": 0 },
-            "requested_va": { "type": "number", "minimum": 0 },
-            "rms_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
-            "load_a": { "type": "number", "minimum": 0 },
-            "delivered_w": { "type": "number", "minimum": 0 },
-            "unserved_wh": { "type": "number", "minimum": 0 },
-            "inverter_input_w": { "type": "number", "minimum": 0 },
-            "inverter_input_a": { "type": "number", "minimum": 0 },
-            "delivered_inverter_input_w": { "type": "number", "minimum": 0 },
-            "inverter_loss_w": { "type": "number", "minimum": 0 },
-            "available_charger_input_w": { "type": "number", "minimum": 0 },
-            "available_charger_output_w": { "type": "number", "minimum": 0 },
-            "charger_input_w": { "type": "number", "minimum": 0 },
-            "charger_input_va": { "type": "number", "minimum": 0 },
-            "charger_output_w": { "type": "number", "minimum": 0 },
-            "charger_loss_w": { "type": "number", "minimum": 0 },
-            "external_input_w": { "type": "number", "minimum": 0 },
-            "external_input_va": { "type": "number", "minimum": 0 },
-            "external_input_a": { "type": "number", "minimum": 0 }
+            "requested_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "requested_va": {
+              "type": "number",
+              "minimum": 0
+            },
+            "rms_voltage_v": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "load_a": {
+              "type": "number",
+              "minimum": 0
+            },
+            "delivered_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unserved_wh": {
+              "type": "number",
+              "minimum": 0
+            },
+            "inverter_input_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "inverter_input_a": {
+              "type": "number",
+              "minimum": 0
+            },
+            "delivered_inverter_input_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "inverter_loss_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "available_charger_input_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "available_charger_output_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "charger_input_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "charger_input_va": {
+              "type": "number",
+              "minimum": 0
+            },
+            "charger_output_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "charger_loss_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "external_input_w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "external_input_va": {
+              "type": "number",
+              "minimum": 0
+            },
+            "external_input_a": {
+              "type": "number",
+              "minimum": 0
+            }
           }
         },
-        "hours": { "type": "number", "exclusiveMinimum": 0 }
-      }
+        "hours": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "startup_storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "starting_wh",
+            "ending_wh",
+            "accessible_capacity_wh",
+            "reserve_wh",
+            "discharge_efficiency",
+            "cell_temperature_c"
+          ],
+          "properties": {
+            "starting_wh": {
+              "type": "number",
+              "minimum": 0
+            },
+            "ending_wh": {
+              "type": "number",
+              "minimum": 0
+            },
+            "accessible_capacity_wh": {
+              "type": "number",
+              "minimum": 0
+            },
+            "reserve_wh": {
+              "type": "number",
+              "minimum": 0
+            },
+            "discharge_efficiency": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "cell_temperature_c": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-ac-system.v1"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": ["startup_storage"]
+            }
+          }
+        }
+      ]
     },
     "fittedRouteRefinement": {
       "type": "object",

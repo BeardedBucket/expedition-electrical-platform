@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { designDcSystems, parseDcDesign } from '../src/dc-system-design.js';
-import { acReference } from './fixtures/ac-design-products.js';
+import { currentAcReference as acReference } from './fixtures/ac-design-products.js';
 
 describe('requirements-driven single-phase AC design', () => {
   it('blocks conflicting fixed equipment before constructing a physical proposal', () => {

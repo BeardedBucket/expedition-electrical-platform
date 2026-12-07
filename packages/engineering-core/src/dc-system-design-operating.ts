@@ -1,3 +1,4 @@
+import { usesCurrentAc } from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
@@ -331,6 +332,23 @@ export function proposeDcDispatch(
       });
       return {
         point: { ...window.state, id: 'operating-point-' + (index + 1), hours },
+        ...(usesCurrentAc(input) &&
+        window.state.ac?.source === 'inverter' &&
+        window.state.ac.startup_load_id &&
+        input.storage.operation &&
+        initialWh !== undefined &&
+        accessibleWh !== undefined
+          ? {
+              startupStorage: {
+                starting_wh: initialWh,
+                ending_wh: step.ending_wh,
+                accessible_capacity_wh: accessibleWh,
+                reserve_wh: accessibleWh * input.storage.minimum_soc,
+                discharge_efficiency: input.storage.discharge_efficiency,
+                cell_temperature_c: input.storage.operation.cell_temperature_c,
+              },
+            }
+          : {}),
         interval_id: window.interval_id,
         start_h: step.start_h,
         end_h: step.end_h,

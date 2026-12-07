@@ -24,6 +24,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import {
   isInstalledDesign,
   usesExactPv,
+  usesCurrentAc,
   type DcDesignInput,
   type DcDemandCase,
 } from './dc-system-design-contracts.js';
@@ -259,7 +260,9 @@ function generate(
         ...(ac && input.ac
           ? {
               ac_feeder: {
-                version: 'single-phase-ac-feeder.v1' as const,
+                version: usesCurrentAc(input)
+                  ? ('single-phase-ac-feeder.v2' as const)
+                  : ('single-phase-ac-feeder.v1' as const),
                 arrangement: ac.arrangement,
                 voltage_v: input.ac.voltage_v,
                 frequency_hz: input.ac.frequency_hz,
@@ -840,7 +843,7 @@ function evaluateCombination(
   const acCharger = qualifiedAcProfile(acChargerRecord);
   const acPlan = (point: Case) =>
     point.ac && input.ac
-      ? planAcPoint(input.ac, point.ac, volts, acInverter, acCharger)
+      ? planAcPoint(input.ac, point.ac, volts, acInverter, acCharger, usesCurrentAc(input))
       : undefined;
   if (
     input.ac &&
@@ -852,7 +855,8 @@ function evaluateCombination(
         acInverter?.passthrough?.path_id !==
           selectedPathId(seedSelection, choices, inverterRole, 'bypass')) ||
       acPointInventory(input).some(
-        (point) => !planAcPoint(input.ac!, point, volts, acInverter, acCharger),
+        (point) =>
+          !planAcPoint(input.ac!, point, volts, acInverter, acCharger, usesCurrentAc(input)),
       ))
   )
     return {
@@ -930,6 +934,7 @@ function evaluateCombination(
     shortfall: boolean;
     dispatch_status?: 'satisfied' | 'unresolved' | 'blocked';
     point?: NonNullable<typeof operating>['windows'][number]['point'];
+    startupStorage?: NonNullable<typeof operating>['windows'][number]['startupStorage'];
   }[] = [];
   for (const window of operating?.windows ?? []) {
     const dispatch = window.dispatch;
@@ -981,6 +986,7 @@ function evaluateCombination(
       selection,
       choices: exact,
       point: window.point,
+      ...(window.startupStorage ? { startupStorage: window.startupStorage } : {}),
       shortfall: window.unserved_wh > 0 || window.charge_shortfall,
       dispatch_status: window.dispatch_status,
     });
@@ -1340,6 +1346,7 @@ function evaluateCombination(
                       point: item.point.ac,
                       flow: item.row.ac,
                       hours: item.row.hours,
+                      ...(item.startupStorage ? { startup_storage: item.startupStorage } : {}),
                     },
                   }
                 : {}),
@@ -1660,6 +1667,14 @@ function evaluateCombination(
 /** Portable producer for a proposed DC design. Phase 6 continues to own
  * recommendation, and its passports independently evaluate the emitted graph. */
 export function designDcSystems(request: DcDesignInput) {
+  if (request.schema_version === 'dc-system-design.v6')
+    throw new TypeError(
+      'AC design v6 is available through historical artifact replay. Current AC qualification requires v7.',
+    );
+  return buildDcDesign(request);
+}
+
+function buildDcDesign(request: DcDesignInput) {
   assertRecommendationSchema(request, 'dcDesign');
   const input = JSON.parse(serializePassportValue(request)) as DcDesignInput;
   validate(input);
@@ -1667,8 +1682,9 @@ export function designDcSystems(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version:
-      input.schema_version === 'dc-system-design.v6'
+    schema_version: usesCurrentAc(input)
+      ? ('dc-system-design-result.v8' as const)
+      : input.schema_version === 'dc-system-design.v6'
         ? ('dc-system-design-result.v7' as const)
         : input.schema_version === 'dc-system-design.v5'
           ? ('dc-system-design-result.v6' as const)
@@ -1708,10 +1724,11 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v4' &&
     result.schema_version !== 'dc-system-design-result.v5' &&
     result.schema_version !== 'dc-system-design-result.v6' &&
-    result.schema_version !== 'dc-system-design-result.v7'
+    result.schema_version !== 'dc-system-design-result.v7' &&
+    result.schema_version !== 'dc-system-design-result.v8'
   )
     throw new TypeError('Unsupported DC design result schema version.');
-  const reconstruction = designDcSystems(result.input);
+  const reconstruction = buildDcDesign(result.input);
   if (serializePassportValue(result) !== serializePassportValue(reconstruction))
     throw new TypeError('DC system design does not reproduce from its exact input.');
   return serializePassportValue(reconstruction);
@@ -1725,7 +1742,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result?.schema_version !== 'dc-system-design-result.v4' &&
     result?.schema_version !== 'dc-system-design-result.v5' &&
     result?.schema_version !== 'dc-system-design-result.v6' &&
-    result?.schema_version !== 'dc-system-design-result.v7'
+    result?.schema_version !== 'dc-system-design-result.v7' &&
+    result?.schema_version !== 'dc-system-design-result.v8'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

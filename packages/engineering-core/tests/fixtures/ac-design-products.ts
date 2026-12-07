@@ -558,3 +558,203 @@ export function acReference(arrangement: 'combined' | 'separate' = 'combined'): 
     })),
   };
 }
+
+/** Current evidence is layered on a fresh fictional inventory. The unmodified
+ * intermediate fixture remains available for exact v6 artifact replay. */
+export function currentAcReference(
+  arrangement: 'combined' | 'separate' = 'combined',
+): DcDesignInput {
+  const previous = acReference(arrangement);
+  const ac = previous.ac!;
+  return {
+    ...previous,
+    schema_version: 'dc-system-design.v7',
+    ac: {
+      ...ac,
+      installation: {
+        ...ac.installation,
+        residual_trip: {
+          waveform: 'sinusoidal_ac',
+          test_current_ma: range(15, 35),
+          maximum_trip_s: 0.065,
+        },
+      },
+      loads: ac.loads.map((load) => ({
+        ...load,
+        operating_voltage_v: range(110, 126),
+        operating_frequency_hz: range(59, 61),
+      })),
+    },
+    catalog: previous.catalog.map((record) => {
+      const profile = record.ac_equipment;
+      if (!profile) return record;
+      const { engineering_verification_history: _, ...content } = record;
+      const pathRange = { input_voltage_v: range(112, 126), input_frequency_hz: range(59, 61) };
+      const residual = profile.residual;
+      return verifySyntheticRecord({
+        ...content,
+        ports: record.ports?.map((port) =>
+          port.domain === 'ac' ? { ...port, voltage_v: range(112, 126) } : port,
+        ),
+        ac_equipment: {
+          ...profile,
+          voltage_v: range(112, 126),
+          contact_operating_ranges: Object.fromEntries(
+            (record.conductive_relationships ?? []).map(({ id }) => [
+              id,
+              {
+                voltage_v: range(112, 126),
+                frequency_hz: range(59, 61),
+                continuous_a: 20,
+              },
+            ]),
+          ),
+          ...(profile.inversion
+            ? {
+                inversion: {
+                  ...profile.inversion,
+                  output_voltage_v: range(120, 120),
+                  output_frequency_hz: range(60, 60),
+                  timed_dc: {
+                    voltage_v: range(23.25, 25),
+                    minimum_efficiency: 0.85,
+                    maximum_input_a: 65,
+                  },
+                },
+              }
+            : {}),
+          ...(profile.charging ? { charging: { ...profile.charging, ...pathRange } } : {}),
+          ...(profile.passthrough ? { passthrough: { ...profile.passthrough, ...pathRange } } : {}),
+          ...(residual
+            ? {
+                residual: {
+                  ...residual,
+                  application: {
+                    sensing: 'differential_line_neutral',
+                    line_point_id: 'input.ac_line',
+                    neutral_point_id: 'input.ac_neutral',
+                    neutral_relationship_id: 'through.ac_neutral',
+                    voltage_v: range(112, 126),
+                    frequency_hz: range(59, 61),
+                    continuous_a: 20,
+                    test_waveform: 'sinusoidal_ac',
+                    test_current_ma: range(12, 40),
+                    maximum_trip_s: 0.05,
+                  },
+                },
+              }
+            : {}),
+        },
+      } satisfies ComponentLibraryRecord);
+    }),
+  };
+}
+
+export function elevatedStartupReference(): DcDesignInput {
+  const fixture = currentAcReference();
+  const ac = fixture.ac!;
+  const assumption_id = ac.installation.assumption_id;
+  const description =
+    ' The proposed unscheduled repeating startup envelope allows the fitted house battery to supply all concurrent loads through its own rated conductors. The ordinary 24 V load has constant-power behavior through the available battery operating voltage range.';
+  return {
+    ...fixture,
+    id: 'fictional-e5-elevated-inverter-startup',
+    assumptions: fixture.assumptions.map((row) =>
+      row.id === assumption_id ? { ...row, statement: row.statement + description } : row,
+    ),
+    ac: {
+      ...ac,
+      loads: ac.loads.map((load) =>
+        load.id === 'service-tool'
+          ? {
+              ...load,
+              startup: {
+                kind: 'event',
+                real_w: 1100,
+                apparent_va: 1375,
+                duration_s: 1.25,
+                minimum_repeat_interval_s: 90,
+                dc_supply: {
+                  assumption_id,
+                  contribution: 'battery_only',
+                  accounting: 'envelope_only',
+                  current_sharing: { available_strings: 2, maximum_string_fraction: 0.6 },
+                  dc_load_voltage_v: { 'auxiliary-drive': range(23.25, 25) },
+                },
+              },
+            }
+          : load,
+      ),
+    },
+    operating_cases: fixture.operating_cases.map((point) => ({
+      ...point,
+      changes: point.changes?.map((change) =>
+        change.ac?.source === 'inverter'
+          ? {
+              ...change,
+              active_load_ids: ['auxiliary-drive'],
+              ac: {
+                ...change.ac,
+                active_load_ids: ['ac-fan', 'service-tool'],
+                startup_load_id: 'service-tool',
+              },
+            }
+          : change,
+      ),
+    })),
+    catalog: fixture.catalog.map((record) => {
+      const battery = record.battery && record.electrical?.nominal_voltage_v === 24;
+      const string = record.id === 'fixture.aster.zz-string-protector-24-30';
+      if (!battery && !string) return record;
+      const { engineering_verification_history: _, ...content } = record;
+      if (battery)
+        return verifySyntheticRecord({
+          ...content,
+          battery_discharge_service: {
+            port_id: record.ports!.find(
+              (port) => port.domain === 'dc' && port.direction !== 'input',
+            )!.id,
+            source_ref_ids: [record.source_refs![0]!.id],
+            terminal_voltage_v: range(24, 24.5),
+            cell_temperature_c: range(10, 35),
+            soc: range(0.1, 0.8),
+            bms: 'permits_discharge',
+            continuous_a: 30,
+            timed: { maximum_a: 45, maximum_s: 2, minimum_repeat_interval_s: 60 },
+          },
+        } satisfies ComponentLibraryRecord);
+      const spec = record.circuit_protection;
+      if (spec?.kind !== 'breaker') throw Error('Expected the synthetic string protector');
+      return verifySyntheticRecord({
+        ...content,
+        circuit_protection: {
+          ...spec,
+          applications: spec.applications.map((row) => ({
+            ...row,
+            ride_through: {
+              tested_current_a: range(31, 45),
+              minimum_s: 2,
+              minimum_repeat_interval_s: 60,
+            },
+          })),
+        },
+      });
+    }),
+  };
+}
+
+export function independentlyEnergizedAcReference(
+  arrangement: 'combined' | 'separate' = 'combined',
+): DcDesignInput {
+  const fixture = currentAcReference(arrangement);
+  return {
+    ...fixture,
+    id: 'fictional-e5-independent-energized-inputs',
+    operating_cases: fixture.operating_cases.map((point) => ({
+      ...point,
+      ...(point.ac?.source === 'shore'
+        ? { ac: { ...point.ac, available_sources: ['shore', 'generator'] } }
+        : {}),
+    })),
+  };
+}

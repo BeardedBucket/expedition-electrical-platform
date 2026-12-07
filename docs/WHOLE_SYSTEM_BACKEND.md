@@ -177,6 +177,16 @@ portable digest against the producer's original digest and authority context.
 Detached or modified artifacts still replay from their full input. See the
 [requirements and data matrix](DC_SYSTEM_DESIGN.md#integrated-single-phase-ac-design).
 
+### E5 continuation
+
+Proof revision `installed-system-proof/1.12.0` interprets AC system v2.
+The emitter retains each independently available or potentially energizing
+feed on its actual static graph. It qualifies source-specific protection,
+exact V/Hz application and residual sensing. Startup adds independently
+bounded battery-member and circuit service demand and a separate hypothetical
+reserve calculation. The current architecture handoff requires AC system v2. Version 1.11.0
+remains replayable for the intermediate portable artifact. See the [continuation data requirements](DC_SYSTEM_DESIGN.md#continuation-data-requirements).
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted

@@ -369,10 +369,12 @@ combining remain outside this supported fitting model.
 
 ## Integrated single-phase AC design
 
-Design input `dc-system-design.v6` adds single-phase AC requirements and
-operating scenarios. The portable result is v7. Architecture revision 2.4.0
+Current design input `dc-system-design.v7` uses portable result v8 and
+installed AC system v2. The intermediate v6 input, result v7 and installed
+AC system v1 remain available for exact historical replay. Current
+qualification requires the corrected scoped proof. Architecture revision 2.5.0
 selects the exact inversion, charging and, for combined devices, bypass paths.
-Installed proof revision 1.11.0 evaluates their coupled physical system with
+Installed proof revision 1.12.0 evaluates their coupled physical system with
 the same house battery, DC routing and corrected PV array v2. Earlier inputs
 and portable artifacts retain their original versioned producers.
 
@@ -395,10 +397,21 @@ charger can use only the intersection of those budgets, its independently
 qualified AC input and DC output limits, and the project settings. Where the
 shared budget clips the charger rating, the installed proof needs evidence of
 supported charge reduction. The AC service-event proof holds simultaneous
-charger input constant and checks the applicable timed equipment, conductor,
-terminal and protection envelopes. Autonomous startup with additional real
-DC power retains an open battery and DC feeder transient requirement. The
-common trajectory integrates the modeled steady operating intervals.
+charger input constant and checks the applicable timed equipment, line and
+neutral contacts, conductors, terminals and protection envelopes. The autonomous DC startup producer models
+a battery-only pulse and leaves unsupported assistance open. The inverter's
+source-owned timed efficiency and receiving voltage establish the input bound.
+Each available string uses a separate project-owned transient sharing premise.
+Member voltage, SOC, cell temperature, timed BMS capability and recovery apply
+to the exact active member inventory. The fitted battery strings, rail, shared
+DC distribution and inverter feeder use their own service current and separate
+protection ride-through evidence.
+
+The reserve check uses the lower stored energy at either end of the modeled
+interval and bounds a full hypothetical pulse at the maximum loaded battery
+voltage and the conservative current. The reference has no scheduled event
+count. Its energy trace retains steady delivery and a separate service-event
+withdrawal bound. A repeating demand supplies recovery spacing in seconds.
 
 The DC trajectory receives inverter DC draw and available charger DC output
 through the common dispatch. A fitted DC circuit retains the exact return
@@ -420,15 +433,22 @@ bounds and maximum clearing time. PE continuity and contact reachability are
 evaluated, while a general fault-loop calculation, dynamic transfer and
 workmanship remain outside this scope. A separately declared short lead in
 the source/protector mounting envelope preserves its source-side exposure.
-Residual-current protection uses an independently declared project requirement
-and a separately published protective function. No dormant proposed project
-policy is activated.
+Independently available and unknown sources retain protection obligations on
+their energized incoming sections, including the run up to an open selector
+contact. Static reachability rejects source-to-source connections anywhere on
+the supported line graph. The bypass remains an extension of the selected
+external source. The installed full-range check reaches exact ports and
+line and neutral contacts. The load receiving range includes the fitted drop.
+Residual protection requires a verified line and neutral sensing arrangement
+with an upstream bond and continuous separate PE. The project owns waveform,
+test-current range, trip-current and trip-time premises. The publication owns
+the supported application. The proposed protection policy remains inactive.
 
 | Requirement | Ownership and units | Representation and consumer | Coverage |
 | --- | --- | --- | --- |
 | Source and device envelope | Project owns actual external supply, phase, waveform, RMS V and Hz. Equipment data own applicable ports, tolerances and ambient °C. | `AcSupplyPremise`, `AcEquipmentProfile`, architecture interface constraints and installed AC proof | Separate fictional 120 V shore and generator ratings, incompatible frequencies, missing source premises |
 | Continuous real and apparent demand | Project owns load W, PF and coincident use. A and VA follow from an explicitly single-phase model. | `AcLoadRequirement`, `acDemand`, existing circuit port arithmetic | Known overloads and unknown PF remain distinct |
-| Timed duty and recovery | Load owns inrush W, VA, seconds and repetition. Equipment publications own compatible transient limits and recovery. | `AcServiceRating`, AC operating plan and shared circuit service-event evaluation | Bounded startup, excessive duty and missing recovery |
+| Timed duty and recovery | Load owns inrush W, VA, seconds and repetition. Equipment publications own compatible transient limits and recovery in A and seconds, including individual line and neutral contacts. | `AcServiceRating`, `ServiceTransientLimit`, AC operating plan and installed circuit service-event evaluation | Bounded startup, excessive duty, missing recovery and missing or insufficient neutral-contact service evidence |
 | Inversion, charge and bypass | Publications own separate path identity, W, VA, A, V and fraction efficiency. Project owns input and charge settings. | Phase 5 directed path selection, `ac_feeder`, `planAcPoint`, generic installed DC circuits | Combined and separate variants, independently checked W and VA, exact circuit coupling |
 | Shared source/device capacity | Source premise and product input/current control evidence own independent AC budgets. Project owns concurrent use. | `AcChargingRating.shared_input_response`, `AcOperatingFlow`, shared dispatch and energy trajectory | Shore and generator service, charge reduction, autonomous source loss and changing acceptance |
 | Source switching and isolation | Record owns actual switched contacts and allowed static configurations. Project owns selection by operating interval. | `ComponentSwitching`, exact AC terminal graph | Shore, generator and inverter isolation, continuous PE, reverse feed and duplicate-source checks |
@@ -442,6 +462,17 @@ The synthetic register supplies the qualifying AC evidence. Retained Samlex
 operating-mode, input-limit and bonding observations remain pending the
 consolidated engineering-driven source review. They do not supply executable
 authority for this reference.
+
+### Continuation data requirements
+
+| Requirement | Meaning, units and owner | Representation and consumer | Evidence outcomes |
+| --- | --- | --- | --- |
+| Timed inversion and DC supply | Project owns coincident real and apparent demand in W and VA, duration and recovery in s, and the battery-only sharing premise. Publication owns timed AC W, VA and A, DC receiving V, maximum input A and minimum efficiency. | `AcLoadRequirement.startup`, `AcInversionRating.timed_dc`, `evaluateInstalledAcStartup` | Elevated generated inversion, excessive timed output, unsupported assistance, and missing duration or recovery |
+| Battery member service | Publication owns loaded member voltage in V, current in A, temperature in °C, SOC fraction, BMS response and timed limits. Project owns available strings, sharing and reserve. | `BatteryDischargeService`, installed battery assembly and shared trajectory | Per-member limits, BMS interruption and insufficient stored reserve |
+| Fitted service-event circuit | Publication owns current, duration, recovery and protective-device non-operation. Project owns exact loop and conservative loaded receiving ranges. | `qualifyCircuitServiceEvent`, fitted DC runs, AC graph and path-specific current checks | Common feeder and branch duty, restrictive terminations and insufficient receiving voltage |
+| Independent static AC feed | Project owns known availability and source fault premises. Verified contact relationships own electrical isolation. | `AcOperatingState.available_sources`, `evaluateInstalledAcSystem`, exact interruption and clearing applications | Live unselected source, prospective unknown feed, confirmed unavailable input, open transfer and upstream source tie |
+| Residual sensing and operation | Project owns mA, trip seconds and waveform. Source owns monitored line and neutral terminals, protected and neutral relationships, V/Hz/A and tested mA/s. | `AcEquipmentProfile.residual.application` and installed residual proof | Paired line and neutral sensing, separate PE, unsuitable time and threshold-only evidence |
+| Complete operating range | Source owns available V/Hz and converter output. Published contact, port, conversion, protector and load data own applicable ranges. Project owns routing and load envelope where applicable. | Exact fitted range propagation and independent fault working-voltage check | Restrictive contacts or protectors that pass nominal values, full fitted drop and known or missing load range |
 
 ## Extension order
 
