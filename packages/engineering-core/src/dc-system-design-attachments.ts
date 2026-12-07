@@ -25,6 +25,9 @@ type Lead = {
   case_currents_a: readonly number[];
   physical_id: string;
   fault?: DcDesignFault;
+  /** Extra legs are allocated and rated at full duty without double-counting
+   * the common feeder's actual entering or outgoing aggregate. */
+  excludes_aggregate?: true;
 };
 type Attachment = { term: Termination; lead: Lead; entering: boolean; leg: ConductorLeg };
 type Decision = {
@@ -120,10 +123,20 @@ export function checkDcAttachments(
   ];
   const groups = new Map<string, { endpoint: Endpoint; rows: Attachment[] }>();
   for (const run of allRuns) {
-    const lead = leads.get(run.wire_edge_id)!;
-    for (const [terms, leg] of [
-      [run.terminations, run.outgoing],
-      [run.return_terminations, run.return_leg],
+    const parent = leads.get(run.wire_edge_id)!;
+    const parallel =
+      run.parallel_feeder?.additional_legs.map(
+        (extra) =>
+          [
+            extra.terminations,
+            extra.leg,
+            { ...parent, physical_id: extra.id, excludes_aggregate: true as const },
+          ] as const,
+      ) ?? [];
+    for (const [terms, leg, lead] of [
+      [run.terminations, run.outgoing, parent],
+      [run.return_terminations, run.return_leg, parent],
+      ...parallel,
     ] as const) {
       for (const term of terms ?? []) {
         const binding = bindings.find((b) => b.id === term.endpoint_id);
@@ -205,7 +218,7 @@ export function checkDcAttachments(
         Math.max(
           ...[true, false].map((entering) =>
             rows
-              .filter((row) => row.entering === entering)
+              .filter((row) => row.entering === entering && !row.lead.excludes_aggregate)
               .reduce((sum, row) => sum + row.lead.case_currents_a[index]!, 0),
           ),
         ),
@@ -302,6 +315,17 @@ export function checkDcAttachments(
   }
   const allocate = (run: FittedConductorRun) => ({
     ...run,
+    ...(run.parallel_feeder
+      ? {
+          parallel_feeder: {
+            ...run.parallel_feeder,
+            additional_legs: run.parallel_feeder.additional_legs.map((extra) => ({
+              ...extra,
+              terminations: extra.terminations.map((term) => replacements.get(term) ?? term),
+            })),
+          },
+        }
+      : {}),
     ...(run.terminations
       ? { terminations: run.terminations.map((term) => replacements.get(term) ?? term) }
       : {}),

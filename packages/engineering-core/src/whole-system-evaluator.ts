@@ -1,6 +1,6 @@
 import { evaluateOperationalInstalledSystem } from './installed-operational-adequacy.js';
 import { evaluateInstalledPvCircuit } from './installed-pv-circuit.js';
-import { evaluateInstalledPvArray } from './installed-pv-array.js';
+import { evaluateInstalledPvArrays } from './installed-pv-array.js';
 import { type EngineeringEvaluationContext } from './evaluation-authority.js';
 import type { ProjectPolicyAuthority } from './project-policy-authority.js';
 import { scopedFunctionalCheckStatus } from './functional-engineering-evaluation.js';
@@ -211,7 +211,7 @@ export const evaluateInstalledSystem = (
       )
     : undefined;
   evaluateInstalledAcSystem(context);
-  const pvArray = evaluateInstalledPvArray(context);
+  const pvArray = evaluateInstalledPvArrays(context);
   const assembly = evaluateInstalledStorageAssembly(context);
   const { bindingStates, routedSources } = evaluateInstalledPowerTopology(
     context,

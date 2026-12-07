@@ -1,4 +1,4 @@
-import { usesCurrentAc } from './dc-system-design-contracts.js';
+import { solarRequirement, usesCurrentAc } from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
@@ -27,7 +27,7 @@ export const sourceAvailability = (
   source: DcDesignSource,
   point: DcDesignOperatingCase,
 ) =>
-  source.id === input.solar?.id
+  solarRequirement(input, source.id)
     ? (point.additional_source_available_w?.[source.id] ?? 0)
     : source.reversible && point.active_load_ids.includes(source.reversible.load_id)
       ? 0

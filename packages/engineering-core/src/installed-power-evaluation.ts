@@ -9,7 +9,7 @@ import type { evaluateInstalledStorageAssembly } from './installed-storage-assem
 import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
-import type { evaluateInstalledPvArray } from './installed-pv-array.js';
+import type { evaluateInstalledPvArrays } from './installed-pv-array.js';
 import { pathPvInputs, reconcilePvPoint } from './installed-pv-reconciliation.js';
 import { routedCurrent, type RoutePower } from './routed-current.js';
 import type { FunctionalEngineeringResult } from './engineering-functions.js';
@@ -40,7 +40,7 @@ export const evaluateInstalledPowerTopology = (
   context: InstalledSystemContext,
   functional?: FunctionalEngineeringResult,
   assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
-  pvArray?: ReturnType<typeof evaluateInstalledPvArray>,
+  pvArray?: ReturnType<typeof evaluateInstalledPvArrays>,
 ) => {
   const {
     request,

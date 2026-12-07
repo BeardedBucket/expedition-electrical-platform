@@ -82,11 +82,34 @@ export interface DcDesignSolar {
   readonly fixed_module_id?: string;
   readonly fixed_module_count?: number;
   readonly fixed_controller_id?: string;
+  /** Existing discrete string geometry, independent of its module count. */
+  readonly fixed_layout?: { readonly series_count: number; readonly parallel_count: number };
+  /** A fixed model is a selection constraint. Retention is explicit. */
+  readonly existing?: { readonly modules?: boolean; readonly controller?: boolean };
   readonly regulation?: {
     readonly voltage_target_v: number;
     readonly stage: 'bulk' | 'absorption' | 'float';
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
   };
+}
+
+export interface DcDesignDistributionGroup {
+  readonly id: string;
+  readonly load_ids: readonly string[];
+  readonly charging_source_id?: string;
+  readonly feeder_length_m: number;
+  readonly fixed_panel_id?: string;
+}
+
+export interface DcDesignParallelFeeder {
+  /** Main feeder or an explicit secondary distribution ID. */
+  readonly feeder_id: string;
+  /** Project-attested full load on any individual surviving conductor. */
+  readonly assumption_id: string;
+  /** Project order supplies the bounded candidate search order. */
+  readonly alternatives: readonly ('single' | 'parallel')[];
+  readonly positive_count: 1 | 2;
+  readonly negative_count: 1 | 2;
 }
 
 export interface DcDesignLoad {
@@ -111,6 +134,8 @@ export interface DcDesignOperatingCase {
   readonly additional_source_available_w?: Readonly<Record<string, number>>;
   /** Project-modeled fraction of array reference power available before clipping. */
   readonly solar_available_fraction?: number;
+  /** Per-array resource fraction. A missing initial value remains unknown. */
+  readonly solar_available_fractions?: Readonly<Record<string, number>>;
   readonly changes?: readonly DcDesignOperatingChange[];
   /** One-based string positions declared unavailable for normal operation. Fault
    * credit requires independent evaluated isolation. */
@@ -126,6 +151,8 @@ export interface DcDesignOperatingChange {
   readonly source_available_w?: number;
   readonly additional_source_available_w?: Readonly<Record<string, number>>;
   readonly solar_available_fraction?: number;
+  /** Per-array resource fraction. A missing initial value remains unknown. */
+  readonly solar_available_fractions?: Readonly<Record<string, number>>;
   readonly requested_charge_a?: number;
   readonly charge_enabled?: boolean;
   readonly discharge_enabled?: boolean;
@@ -233,7 +260,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v6'
     | 'dc-system-design.v7'
     | 'dc-system-design.v8'
-    | 'dc-system-design.v9';
+    | 'dc-system-design.v9'
+    | 'dc-system-design.v10';
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
   readonly id: string;
@@ -266,6 +294,10 @@ export interface DcDesignInput {
   /** Listed order is the proposed controller's dispatch priority after the primary source. */
   readonly additional_sources?: readonly DcDesignSource[];
   readonly solar?: DcDesignSolar;
+  readonly solar_groups?: readonly DcDesignSolar[];
+  /** Radial house-voltage secondary groups. Each load has one upstream feeder. */
+  readonly distribution_groups?: readonly DcDesignDistributionGroup[];
+  readonly parallel_feeders?: readonly DcDesignParallelFeeder[];
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;
@@ -300,8 +332,18 @@ export const usesCurrentAc = (input: DcDesignInput) =>
 export const usesMissionDesign = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v8' || usesProjectedMission(input);
 
+export const usesExpandedFit = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v10';
+
 export const usesProjectedMission = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v9';
+  input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input);
+
+export const solarRequirements = (input: DcDesignInput) =>
+  input.solar_groups ?? (input.solar ? [input.solar] : []);
+
+export const solarRequirement = (input: DcDesignInput, sourceId: string) =>
+  input.solar_groups?.find(({ id }) => id === sourceId) ??
+  (input.solar?.id === sourceId ? input.solar : undefined);
 
 export interface DcDemandCase {
   readonly id: string;

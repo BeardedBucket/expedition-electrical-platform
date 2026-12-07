@@ -3,7 +3,7 @@ import {
   type evaluateInstalledStorageAssembly,
 } from './installed-storage-assembly.js';
 import type { ComponentLibraryRecord } from './component-library.js';
-import type { evaluateInstalledCircuits } from './installed-circuit.js';
+import { circuitTerminationChecks, type evaluateInstalledCircuits } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { FittedRunEvidence } from './fitted-route-evidence.js';
@@ -355,15 +355,14 @@ function primaryCandidate(context: InstalledSystemContext, edge: InstalledPowerE
 function hopIndex(context: InstalledSystemContext) {
   const adjacency = new Map<string, Hop[]>();
   for (const edge of context.edges.values()) {
-    const pv = context.topology.pv_array;
+    const arrays =
+      context.topology.pv_arrays ?? (context.topology.pv_array ? [context.topology.pv_array] : []);
     // The PV array expands this particular aggregate route into independently
     // evaluated module, return and protection obligations. It owns no extra
     // physical feeder, so the generic wire walker must not count one.
     if (
-      pv &&
       edge.kind === 'wire' &&
-      edge.from === pv.source_domain_id &&
-      edge.to === pv.input_binding_id
+      arrays.some((pv) => edge.from === pv.source_domain_id && edge.to === pv.input_binding_id)
     )
       continue;
     let uncertain = false;
@@ -466,15 +465,40 @@ function integralCheck(
     !projectWitness(context, claim.assumption_id)
   )
     return 'unresolved';
-  const conductor = runs.get(id),
-    current = conductor?.run.outgoing,
-    returning = conductor?.run.return_leg;
+  const conductor = runs.get(id);
+  const wire = context.edges.get(id);
+  const current = conductor?.run.outgoing;
+  const returnId = conductor?.run.fault_return_wire_edge_id;
+  const pairedReturn = returnId ? runs.get(returnId) : conductor;
+  if (returnId) {
+    const returnWire = context.edges.get(returnId);
+    // A shared fault return only applies across the exact single-pole
+    // protective boundary of this branch, back to its upstream panel.
+    const protector =
+      wire?.kind === 'wire' &&
+      returnWire?.kind === 'wire' &&
+      [...context.edges.values()].find(
+        (edge) =>
+          edge.kind === 'conductive' && edge.from === wire.to && edge.to === returnWire.from,
+      );
+    if (
+      !protector ||
+      !context.topology.installed_circuits?.some(
+        (c) =>
+          c.protective_edge_id === protector.id && c.runs.some((r) => r.wire_edge_id === returnId),
+      ) ||
+      pairedReturn?.run.return_endpoints?.[0] !== physicalEndpoints.get(wire!.from) ||
+      pairedReturn?.run.fault_return_wire_edge_id !== undefined
+    )
+      return 'unresolved';
+  }
+  const returning = pairedReturn?.run.return_leg;
   const faultLimit =
     claim.maximum_voltage_v >= (context.endpointDomain(source.endpoint).nominal_voltage_v ?? 0) &&
     claim.maximum_voltage_v <= published.working_voltage_v &&
     claim.prospective_fault_a <= published.maximum_fault_a &&
     published.maximum_clearing_s <= claim.allowable_clearing_s;
-  if (!faultLimit || conductor?.conflict) return 'blocked';
+  if (!faultLimit || conductor?.conflict || pairedReturn?.conflict) return 'blocked';
   if (
     published.domain === 'dc' &&
     (claim.dc_time_constant_ms === undefined ||
@@ -484,23 +508,23 @@ function integralCheck(
   if (
     !current?.thermal ||
     !returning?.thermal ||
-    !conductor?.run.return_link_ids?.length ||
+    !pairedReturn?.run.return_link_ids?.length ||
     !projectWitness(context, current.thermal.assumption_id) ||
     !projectWitness(context, returning.thermal.assumption_id)
   )
     return 'unresolved';
-  const run = conductor.run;
-  const wire = context.edges.get(id);
+  const run = conductor!.run;
+  const returnRun = pairedReturn.run;
   const used = new Set(
     [...runs.values()]
-      .filter((r) => r.run.wire_edge_id !== id)
+      .filter((r) => r.run.wire_edge_id !== returnRun.wire_edge_id)
       .flatMap((r) => r.run.return_link_ids ?? []),
   );
   const returnProof = validateInstalledReturn(
     context,
-    run.return_endpoints,
-    run.return_link_ids,
-    id,
+    returnRun.return_endpoints,
+    returnRun.return_link_ids,
+    returnRun.wire_edge_id,
     published.domain === 'dc' ? 'dc_negative' : 'ac_neutral',
     published.protected_conductor_minimum_a,
     claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
@@ -556,7 +580,7 @@ function integralCheck(
     return 'unresolved';
   const legs = [current, returning];
   if (legs.some((leg) => leg.insulation_voltage_v === undefined)) return 'unresolved';
-  return legs.every(
+  const primaryStatus = legs.every(
     (leg) =>
       leg.thermal!.ampacity_a >= published.protected_conductor_minimum_a &&
       leg.insulation_voltage_v! >= claim.maximum_voltage_v &&
@@ -565,6 +589,191 @@ function integralCheck(
   )
     ? 'satisfied'
     : 'blocked';
+  if (primaryStatus !== 'satisfied') return primaryStatus;
+  return fullDutyParallelFit(
+    context,
+    run,
+    runs,
+    physicalEndpoints,
+    claim.maximum_voltage_v,
+    published.protected_conductor_minimum_a,
+    claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
+    published.maximum_clearing_s,
+  );
+}
+
+// Installed electrical predicates also load in the browser. These are
+// schema-validated physical values. Normalize key order for equality without
+// importing the Node-only Passport hash.
+const physicalValue = (value: unknown) =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item,
+  );
+
+function fullDutyParallelFit(
+  context: InstalledSystemContext,
+  run: FittedRunEvidence['run'],
+  allRuns: ReadonlyMap<string, FittedRunEvidence>,
+  physicalEndpoints: ReadonlyMap<string, string>,
+  voltage: number,
+  protectedCurrent: number,
+  faultEnergy: number,
+  clearingSeconds: number,
+): PassportStatus {
+  const parallel = run.parallel_feeder;
+  if (!parallel) return 'satisfied';
+  if (!projectWitness(context, parallel.assumption_id)) return 'unresolved';
+  if (run.fault_return_wire_edge_id || !run.return_leg) return 'blocked';
+  if (
+    new Set(parallel.additional_legs.map(({ conductor }) => conductor)).size !==
+    parallel.additional_legs.length
+  )
+    return 'blocked';
+  const physicalId = (endpoint: string) =>
+    storagePhysicalBinding(context, physicalEndpoints.get(endpoint) ?? endpoint);
+  const sharingGroup = context.topology.shared_dc_cables?.find(({ wire_edge_ids }) =>
+    wire_edge_ids.includes(run.wire_edge_id),
+  );
+  const legEnds = (terms: FittedRunEvidence['run']['terminations']) =>
+    (terms ?? [])
+      .map((term) =>
+        JSON.stringify([
+          physicalId(term.endpoint_id)?.id ?? null,
+          term.point_id ?? null,
+          term.conductor,
+        ]),
+      )
+      .sort();
+  const seen = new Set(parallel.additional_legs.map(({ id }) => id));
+  if (seen.size !== parallel.additional_legs.length) return 'blocked';
+  return statusOf(
+    parallel.additional_legs.flatMap((extra) => {
+      const isPositive = extra.conductor === 'positive';
+      const original = isPositive ? run.outgoing : run.return_leg!;
+      const reference = (isPositive ? run.terminations : run.return_terminations) ?? [];
+      // The supported alternative uses the same qualified stock and routing in
+      // each direction. Every leg keeps its full-current and individual fault duty.
+      if (physicalValue(extra.leg) !== physicalValue(original) || extra.terminations.length !== 2)
+        return ['blocked' as const];
+      const endpoints = extra.terminations.map(({ endpoint_id }) => physicalId(endpoint_id)?.id);
+      if (endpoints.includes(undefined)) return ['unresolved' as const];
+      if (
+        new Set(endpoints).size !== endpoints.length ||
+        !endpoints.every((id) =>
+          reference.some(({ endpoint_id }) => physicalId(endpoint_id)?.id === id),
+        )
+      )
+        return ['blocked' as const];
+      if (
+        [...allRuns.values()].some(
+          ({ run: other }) =>
+            other.wire_edge_id !== run.wire_edge_id &&
+            other.parallel_feeder?.additional_legs.some(
+              (leg) =>
+                leg.id === extra.id &&
+                (!sharingGroup?.wire_edge_ids.includes(other.wire_edge_id) ||
+                  leg.conductor !== extra.conductor ||
+                  physicalValue(leg.leg) !== physicalValue(extra.leg) ||
+                  physicalValue(legEnds(leg.terminations)) !==
+                    physicalValue(legEnds(extra.terminations))),
+            ),
+        )
+      )
+        return ['blocked' as const];
+      if (!original.thermal) return ['unresolved' as const];
+      return extra.terminations.flatMap((term) => {
+        const binding = physicalId(term.endpoint_id);
+        const baseline = reference.find((r) => physicalId(r.endpoint_id)?.id === binding?.id);
+        if (!binding || !baseline?.point_id || !term.point_id) return ['unresolved' as const];
+        if (term.conductor !== extra.conductor || term.point_id === baseline.point_id)
+          return ['blocked' as const];
+        const duplicate = [...allRuns.values()].some(({ run: other }) =>
+          [
+            ...(other.terminations ?? []),
+            ...(other.return_terminations ?? []),
+            ...(other.parallel_feeder?.additional_legs ?? [])
+              .filter(({ id }) => id !== extra.id)
+              .flatMap(({ terminations }) => [...terminations]),
+          ].some(
+            (t) =>
+              t.point_id === term.point_id &&
+              physicalId(t.endpoint_id)?.instance_id === binding.instance_id,
+          ),
+        );
+        if (duplicate) return ['blocked' as const];
+        const record = context.componentFor(binding.instance_id);
+        const point = record.connection_points?.find(({ id }) => id === term.point_id);
+        const rating = point?.termination_rating;
+        const group = record.physical_connection_model?.groups.find(
+          ({ port_id }) => port_id === binding.port_id,
+        );
+        if (
+          !point ||
+          !rating ||
+          rating.additional_conditions?.length ||
+          !group ||
+          !context.canUse(record, 'connection_points.' + point.id) ||
+          !context.canUse(record, 'physical_connection_model') ||
+          !context.canUse(record, 'conductive_relationships')
+        )
+          return ['unresolved' as const];
+        const assigned = record.physical_connection_model?.terminals.some(
+          ({ point_id, conductor }) => point_id === point.id && conductor === extra.conductor,
+        );
+        if (
+          !assigned ||
+          !group.terminal_ids.includes(point.id) ||
+          !group.terminal_ids.includes(baseline.point_id)
+        )
+          return ['blocked' as const];
+        const transfer = record.conductive_relationships?.find(({ participants }) =>
+          [point.id, baseline.point_id].every((id) =>
+            participants.some((member) => member.kind === 'connection_point' && member.id === id),
+          ),
+        );
+        const railCurrent = transfer?.constraints?.find(
+          ({ kind, quantity, unit, domain, conditions }) =>
+            kind === 'continuous_rating' &&
+            quantity === 'current' &&
+            unit === 'A' &&
+            domain === 'dc' &&
+            !conditions?.length,
+        )?.value;
+        const railVoltage = transfer?.constraints?.find(
+          ({ kind, quantity, unit, domain, conditions }) =>
+            kind === 'absolute_maximum' &&
+            quantity === 'voltage' &&
+            unit === 'V' &&
+            domain === 'dc' &&
+            !conditions?.length,
+        )?.value;
+        const ambient = original.thermal!.ambient_c;
+        const maximumNormal = Math.max(protectedCurrent, original.thermal!.ampacity_a);
+        return [
+          typeof railCurrent === 'number' && typeof railVoltage === 'number'
+            ? railCurrent >= maximumNormal && railVoltage >= voltage
+              ? ('satisfied' as const)
+              : ('blocked' as const)
+            : ('unresolved' as const),
+          ...(original.thermal!.maximum_clearing_s < clearingSeconds ? ['blocked' as const] : []),
+          ...Object.values(
+            circuitTerminationChecks(
+              extra.leg,
+              term,
+              rating,
+              voltage,
+              'dc',
+              ambient,
+              faultEnergy,
+              maximumNormal,
+            ),
+          ),
+        ];
+      });
+    }),
+  );
 }
 
 export function evaluateSourceProtectionCoverage(
@@ -684,7 +893,10 @@ export function evaluateSourceProtectionCoverage(
         }),
       );
       const integral = integralCheck(context, source, id, runs, physicalEndpoints, assembly);
-      const coverage = !reachable(graph, source.endpoint, proven).traversed.has(id);
+      // Per-leg protection is established only for the independently
+      // evaluated integral-source application in this feeder contract.
+      const parallel = runs.get(id)?.run.parallel_feeder !== undefined;
+      const coverage = !parallel && !reachable(graph, source.endpoint, proven).traversed.has(id);
       const uncut = before.traversed.has(id);
       const conflicted = runs.get(id)?.conflict === true;
       const status: PassportStatus =
@@ -692,7 +904,12 @@ export function evaluateSourceProtectionCoverage(
           ? 'blocked'
           : integral === 'satisfied' || coverage
             ? 'satisfied'
-            : !uncut || exposed.has(id) || !complete || !source.certain || integral === 'unresolved'
+            : parallel ||
+                !uncut ||
+                exposed.has(id) ||
+                !complete ||
+                !source.certain ||
+                integral === 'unresolved'
               ? 'unresolved'
               : 'blocked';
       return {

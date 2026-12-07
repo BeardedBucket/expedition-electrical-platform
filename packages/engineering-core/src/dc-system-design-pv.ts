@@ -88,6 +88,12 @@ export function solarArrayChoices(input: DcDesignInput) {
       for (let parallel = 1; parallel <= count; parallel++) {
         if (count % parallel !== 0) continue;
         const series = count / parallel;
+        if (
+          solar.fixed_layout &&
+          (solar.fixed_layout.series_count !== series ||
+            solar.fixed_layout.parallel_count !== parallel)
+        )
+          continue;
         candidates.push({
           id: module.id + ':' + series + 's' + parallel + 'p',
           module,
@@ -120,8 +126,11 @@ export type DcSolarArrayChoice = ReturnType<typeof solarArrayChoices>['choices']
 /** Materialize the selected array as one source in the existing dispatch
  * inventory. The original portable request retains its resource premises. A
  * missing resource window is excluded from delivery and carries its own hold. */
-export function withSolarSource(input: DcDesignInput, array: DcSolarArrayChoice) {
-  const solar = input.solar!;
+export function withSolarSource(
+  input: DcDesignInput,
+  array: DcSolarArrayChoice,
+  solar = input.solar!,
+) {
   const resourceBasis = projectSolarBasis(input, solar.resource_assumption_id);
   const physicalCurrent = array.reference_imp_a * (solar.cell_conditions?.imp_upper_factor ?? 1);
   const source: DcDesignSource = {
@@ -138,7 +147,9 @@ export function withSolarSource(input: DcDesignInput, array: DcSolarArrayChoice)
     additional_sources: [...(input.additional_sources ?? []), source],
     operating_cases: input.operating_cases.map((point) => {
       let otherSources = point.additional_source_available_w;
-      let fraction = point.solar_available_fraction;
+      let fraction = input.solar_groups
+        ? point.solar_available_fractions?.[solar.id]
+        : point.solar_available_fraction;
       const availability = () => {
         const supplied = resource(fraction);
         return supplied === undefined
@@ -152,7 +163,10 @@ export function withSolarSource(input: DcDesignInput, array: DcSolarArrayChoice)
           ? {
               changes: point.changes.map((change) => {
                 otherSources = change.additional_source_available_w ?? otherSources;
-                fraction = change.solar_available_fraction ?? fraction;
+                fraction =
+                  (input.solar_groups
+                    ? change.solar_available_fractions?.[solar.id]
+                    : change.solar_available_fraction) ?? fraction;
                 return { ...change, additional_source_available_w: availability() };
               }),
             }
@@ -229,7 +243,7 @@ export function evaluateSolarArray(
   const pv: PvInstallation = {
     controller_id: controller.id,
     strings: placements.map(({ tracker, terminal_id }, i) => ({
-      id: 'pv-string-' + (i + 1),
+      id: (input.solar_groups ? solar.id + '.pv-string-' : 'pv-string-') + (i + 1),
       module_id: array.module.id,
       series_count: array.series_count,
       tracker_id: tracker.id,
@@ -308,7 +322,12 @@ export function evaluateSolarArray(
           electrical.some((check) => check.status === 'UNRESOLVED') ||
           array.mounting_status !== 'satisfied' ||
           !projectSolarBasis(input, solar.resource_assumption_id) ||
-          input.operating_cases.some((point) => point.solar_available_fraction === undefined)
+          input.operating_cases.some(
+            (point) =>
+              (input.solar_groups
+                ? point.solar_available_fractions?.[solar.id]
+                : point.solar_available_fraction) === undefined,
+          )
         ? ('unresolved' as const)
         : ('satisfied' as const);
   const maxima = envelope?.calculations.filter((calc) => /\.(cold|hot)_voc$/.test(calc.id));

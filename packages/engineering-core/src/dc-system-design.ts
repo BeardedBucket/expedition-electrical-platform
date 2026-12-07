@@ -34,6 +34,10 @@ import {
   usesCurrentAc,
   usesMissionDesign,
   usesProjectedMission,
+  usesExpandedFit,
+  solarRequirement,
+  solarRequirements,
+  type DcDesignSolar,
   type DcDesignInput,
   type DcDemandCase,
 } from './dc-system-design-contracts.js';
@@ -78,6 +82,7 @@ import {
   type SelectedRoleBinding,
 } from './product-selection.js';
 import { evaluateRecommendation } from './recommendation.js';
+import { fittedDesignInventory } from './dc-design-inventory.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
 
 export type * from './dc-system-design-contracts.js';
@@ -103,6 +108,13 @@ function validate(input: DcDesignInput) {
   const sources = designSources(input);
   const mission = usesMissionDesign(input);
   const additional = (input.additional_sources ?? []).map(({ id }) => id);
+  const solarGroups = solarRequirements(input);
+  const parallelFeeders = input.parallel_feeders ?? [];
+  const fractionsValid = (point: Pick<Case, 'solar_available_fractions'>) =>
+    Object.entries(point.solar_available_fractions ?? {}).every(
+      ([id, fraction]) =>
+        solarGroups.some((group) => group.id === id) && nonnegative(fraction) && fraction <= 1,
+    );
   const version2 = input.schema_version !== 'dc-system-design.v1';
   const validAvailability = (values: Readonly<Record<string, number>> | undefined) =>
     mission
@@ -119,6 +131,29 @@ function validate(input: DcDesignInput) {
   // conservative work bounds cap that portable expansion independently of
   // Phase 4's architecture search and Phase 6's per-recommendation budget.
   if (
+    input.distribution_groups?.some(({ id }) => id === 'main') ||
+    (!usesExpandedFit(input) &&
+      solarGroups.some(({ existing, fixed_layout }) => existing || fixed_layout)) ||
+    (input.operating_cases.some(
+      (point) =>
+        point.solar_available_fractions !== undefined ||
+        point.changes?.some((change) => change.solar_available_fractions !== undefined),
+    ) &&
+      !input.solar_groups) ||
+    (input.solar_groups !== undefined &&
+      input.operating_cases.some(
+        (point) =>
+          point.solar_available_fraction !== undefined ||
+          point.changes?.some((change) => change.solar_available_fraction !== undefined),
+      )) ||
+    !unique(parallelFeeders.map(({ feeder_id }) => feeder_id)) ||
+    parallelFeeders.some(
+      (feeder) =>
+        (feeder.positive_count === 1 && feeder.negative_count === 1) ||
+        (feeder.feeder_id === 'main'
+          ? input.loads.length === 0
+          : !input.distribution_groups?.some(({ id }) => id === feeder.feeder_id)),
+    ) ||
     (input.mission?.repeat &&
       !input.assumptions.some(
         (row) =>
@@ -129,15 +164,27 @@ function validate(input: DcDesignInput) {
     !unique([
       input.id,
       ...sources.map(({ id }) => id),
-      ...(input.solar ? [input.solar.id] : []),
+      ...solarGroups.map(({ id }) => id),
       ...(mission && input.ac ? Object.keys(input.ac.sources) : []),
     ]) ||
-    (input.solar?.cell_conditions !== undefined &&
-      input.solar.cell_conditions.cold_c > input.solar.cell_conditions.hot_c) ||
-    (input.solar?.string_fault !== undefined &&
-      (input.solar.string_fault.prospective_a.min > input.solar.string_fault.prospective_a.max ||
-        input.solar.string_fault.working_voltage_v.min >
-          input.solar.string_fault.working_voltage_v.max)) ||
+    (usesExpandedFit(input) &&
+      solarGroups.some(
+        (group) =>
+          (group.existing?.controller && !group.fixed_controller_id) ||
+          (group.existing?.modules && (!group.fixed_module_id || !group.fixed_layout)),
+      )) ||
+    solarGroups.some(
+      ({ cell_conditions, string_fault }) =>
+        (cell_conditions !== undefined && cell_conditions.cold_c > cell_conditions.hot_c) ||
+        (string_fault !== undefined &&
+          (string_fault.prospective_a.min > string_fault.prospective_a.max ||
+            string_fault.working_voltage_v.min > string_fault.working_voltage_v.max)),
+    ) ||
+    (input.solar_groups !== undefined &&
+      input.operating_cases.some(
+        (point) =>
+          !fractionsValid(point) || point.changes?.some((change) => !fractionsValid(change)),
+      )) ||
     (version2 &&
       ((!mission && !input.solar && !input.ac && additional.length < 1) ||
         sources.some(
@@ -285,11 +332,24 @@ function generate(
         ...(!usesMissionDesign(input) || input.loads.length
           ? {
               central_dc_feeder: {
-                version: input.mission
-                  ? ('central-dc-feeder.v3' as const)
-                  : input.solar
-                    ? ('central-dc-feeder.v2' as const)
-                    : ('central-dc-feeder.v1' as const),
+                version: usesExpandedFit(input)
+                  ? ('central-dc-feeder.v4' as const)
+                  : input.mission
+                    ? ('central-dc-feeder.v3' as const)
+                    : input.solar
+                      ? ('central-dc-feeder.v2' as const)
+                      : ('central-dc-feeder.v1' as const),
+                ...(input.distribution_groups
+                  ? {
+                      groups: input.distribution_groups.map(
+                        ({ id, load_ids, charging_source_id }) => ({
+                          id,
+                          load_ids,
+                          ...(charging_source_id ? { charging_source_id } : {}),
+                        }),
+                      ),
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -324,11 +384,10 @@ function generate(
         },
         charging_sources: designSources(input).map((source) => ({
           id: source.id,
-          kind: source.id === input.solar?.id ? ('solar' as const) : ('vehicle' as const),
-          domain:
-            source.id === input.solar?.id
-              ? { kind: 'pv_dc' as const, nominal_voltage_v: source.voltage_v }
-              : dc(source.voltage_v),
+          kind: solarRequirement(input, source.id) ? ('solar' as const) : ('vehicle' as const),
+          domain: solarRequirement(input, source.id)
+            ? { kind: 'pv_dc' as const, nominal_voltage_v: source.voltage_v }
+            : dc(source.voltage_v),
           required_output_power_w:
             typeof outputW === 'number' ? outputW : (outputW.get(source.id) ?? 0),
           ...(source.requires_isolation === undefined
@@ -342,7 +401,7 @@ function generate(
           // demand. Phase 4 and 5 still see the full physical inventory.
           coincident_load_ids: input.loads.map((l) => l.id),
           external_supplies: designSources(input).flatMap((source) =>
-            (source.id === input.solar?.id &&
+            (solarRequirement(input, source.id) &&
               point.additional_source_available_w?.[source.id] === undefined) ||
             (input.mission && unestablishedSources(input, point).includes(source.id))
               ? []
@@ -353,9 +412,8 @@ function generate(
                     current_limit_a: source.maximum_current_a,
                     power_limit_w: sourceAvailability(input, source, point),
                     assumption_id:
-                      source.id === input.solar?.id
-                        ? input.solar.resource_assumption_id!
-                        : input.installation.assumption_id,
+                      solarRequirement(input, source.id)?.resource_assumption_id ??
+                      input.installation.assumption_id,
                   },
                 ],
           ),
@@ -428,8 +486,7 @@ function select(input: DcDesignInput, generation: ArchitectureGenerationResult, 
     fixed_existing: fixed,
     assemblies:
       input.schema_version !== 'dc-system-design.v1' &&
-      (input.schema_version !== 'dc-system-design.v9' ||
-        !fixed.some((entry) => entry.role_id === 'storage'))
+      (!usesProjectedMission(input) || !fixed.some((entry) => entry.role_id === 'storage'))
         ? storageAlternatives(
             input,
             candidate.topology.domains.find((domain) => domain.id === 'house')!.nominal_voltage_v!,
@@ -642,7 +699,39 @@ function rankSolarChoices(
     .map(({ array }) => array);
 }
 
+type OrderedSolarArray = {
+  requirements: DcDesignSolar;
+  array: DcSolarArrayChoice;
+};
+
 function evaluateVoltage(input: DcDesignInput, volts: number) {
+  const groupAlternatives =
+    input.solar_groups?.map((requirements) => {
+      const scoped = { ...input, solar: requirements };
+      const alternatives = solarArrayChoices(scoped);
+      return {
+        requirements,
+        ...alternatives,
+        choices: rankSolarChoices(scoped, volts, alternatives.choices),
+      };
+    }) ?? [];
+  const unavailableGroup = groupAlternatives.find(({ choices }) => choices.length === 0);
+  if (unavailableGroup)
+    return {
+      house_voltage_v: volts,
+      status: unavailableGroup.missing ? ('unresolved' as const) : ('blocked' as const),
+      issue: 'No supported PV module inventory for ' + unavailableGroup.requirements.id + '.',
+    };
+  const chooseGroups = (choose: ChooseDesignOption) =>
+    groupAlternatives.map(({ requirements, choices }) => ({
+      requirements,
+      array: choose('pv:array:' + requirements.id, choices, (entry) => entry.id)!,
+    }));
+  const withGroups = (selected: readonly OrderedSolarArray[]) =>
+    selected.reduce(
+      (system, { requirements, array }) => withSolarSource(system, array, requirements),
+      input,
+    );
   const prioritizeFitted = input.mission
     ? (result: object) => ('mission' in result && result.mission !== undefined ? 1 : 0)
     : undefined;
@@ -691,7 +780,8 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
             status: arrays.missing ? ('unresolved' as const) : ('blocked' as const),
             issue: 'No supported PV module inventory fits the reference power and mounting area.',
           };
-        const materialized = array ? withSolarSource(input, array) : input;
+        const selectedGroups = chooseGroups(choose);
+        const materialized = array ? withSolarSource(input, array) : withGroups(selectedGroups);
         const generation = generate(materialized, volts, materialized.operating_cases[0]!, 0, {
           arrangement,
         });
@@ -711,6 +801,37 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
           choose,
           array,
           arrangement,
+          selectedGroups,
+        );
+      },
+      prioritizeFitted,
+    );
+  }
+  if (groupAlternatives.length) {
+    return searchDcDesign(
+      input.max_design_attempts ?? 8,
+      (choose) => {
+        const selectedGroups = chooseGroups(choose);
+        const materialized = withGroups(selectedGroups);
+        const generation = generate(materialized, volts, materialized.operating_cases[0]!, 0);
+        const candidate = generation.candidates[0];
+        const fixed = candidate && fixedRoles(materialized, candidate);
+        if (!fixed)
+          return {
+            house_voltage_v: volts,
+            status: 'blocked' as const,
+            issue: 'Fixed equipment does not bind the independent solar architecture.',
+          };
+        return evaluateCombination(
+          materialized,
+          volts,
+          fixed,
+          select(materialized, generation, fixed),
+          [],
+          choose,
+          undefined,
+          undefined,
+          selectedGroups,
         );
       },
       prioritizeFitted,
@@ -802,6 +923,7 @@ function evaluateCombination(
   choose: ChooseDesignOption,
   solarArray?: DcSolarArrayChoice,
   acArrangement?: AcArrangement,
+  selectedSolarGroups: readonly OrderedSolarArray[] = [],
 ) {
   const choices = exactChoices(
     seedSelection,
@@ -819,7 +941,10 @@ function evaluateCombination(
     };
   const solarRole = input.solar && 'charging.' + input.solar.id;
   const solarController = solarRole && record(input, choices, solarRole);
-  const seedBinding = solarArray ? bindProductSelection(seedSelection, choices) : undefined;
+  const seedBinding =
+    solarArray || selectedSolarGroups.length
+      ? bindProductSelection(seedSelection, choices)
+      : undefined;
   const solarBinding =
     solarRole &&
     seedBinding?.input.architecture.power_topology.bindings.find(
@@ -860,6 +985,53 @@ function evaluateCombination(
       selection: seedSelection,
       ...(solar ? { solar } : {}),
     };
+  const solarGroups = selectedSolarGroups.map(({ requirements, array }) => {
+    const scoped = { ...input, solar: requirements };
+    const role = 'charging.' + requirements.id;
+    const controller = record(input, choices, role);
+    const binding = seedBinding?.input.architecture.power_topology.bindings.find(
+      (entry) => entry.id === role + '.input',
+    );
+    const options =
+      controller && binding
+        ? pvTerminalChoices(controller, array)
+            .filter((terminals) =>
+              terminals.some((terminal) => terminal.terminal_id === binding.port_id),
+            )
+            .map((terminals) => ({
+              terminals,
+              envelope: evaluateSolarArray(scoped, array, controller, terminals, volts),
+            }))
+            .sort(
+              (a, b) =>
+                Number(b.envelope.status === 'satisfied') -
+                Number(a.envelope.status === 'satisfied'),
+            )
+        : [];
+    const selected = choose('pv:tracker-assignments:' + requirements.id, options, ({ terminals }) =>
+      terminals.map(({ terminal_id }) => terminal_id).join('+'),
+    );
+    return { requirements, array, scoped, controller, binding, envelope: selected?.envelope };
+  });
+  const heldArray = solarGroups.find((group) => group.envelope?.status !== 'satisfied');
+  if (heldArray)
+    return {
+      house_voltage_v: volts,
+      status: heldArray.envelope?.status ?? ('unresolved' as const),
+      issue:
+        'No qualified controller input and tracker arrangement for ' +
+        heldArray.requirements.id +
+        '.',
+      selection: seedSelection,
+      solar_groups: solarGroups.map(({ requirements, envelope }) => ({
+        array_id: requirements.id,
+        envelope: envelope ?? null,
+      })),
+    };
+  const sourceEnvelopes = new Map(
+    solarGroups.map(({ requirements, envelope }) => [requirements.id, envelope!]),
+  );
+  if (solar && input.solar) sourceEnvelopes.set(input.solar.id, solar);
   const bank = record(input, choices, 'storage');
   const primary = input.source;
   const charger = primary && record(input, choices, 'charging.' + primary.id);
@@ -968,23 +1140,20 @@ function evaluateCombination(
       selection: seedSelection,
     };
   const equipment = coordinated
-    ? designSources(input).map((source) =>
-        qualifyDcSource(
+    ? designSources(input).map((source) => {
+        const pv = sourceEnvelopes.get(source.id);
+        return qualifyDcSource(
           source,
           record(input, choices, 'charging.' + source.id),
           volts,
-          source.reversible || source.id === input.solar?.id
+          source.reversible || pv
             ? selectedPathId(seedSelection, choices, 'charging.' + source.id, 'charge')
             : undefined,
-          source.id === input.solar?.id && solar
-            ? {
-                maximum_w: solar.usable_input_w,
-                trackers: solar.tracker_limits,
-                status: solar.status,
-              }
+          pv
+            ? { maximum_w: pv.usable_input_w, trackers: pv.tracker_limits, status: pv.status }
             : undefined,
-        ),
-      )
+        );
+      })
     : [];
   if (equipment.some((source) => source === undefined))
     return {
@@ -1314,6 +1483,26 @@ function evaluateCombination(
       selection: template.selection,
       solar,
     };
+  const fittedSolarGroups = solarGroups.map((group) => ({
+    ...group,
+    fit: fitDcPvArray(
+      group.scoped,
+      group.array,
+      group.envelope!,
+      group.controller!,
+      group.binding!,
+      choose,
+    ),
+  }));
+  const heldFit = fittedSolarGroups.find(({ fit }) => !fit);
+  if (heldFit)
+    return {
+      house_voltage_v: volts,
+      status: 'unresolved' as const,
+      issue: 'No complete installed input circuit for ' + heldFit.requirements.id + '.',
+      selection: template.selection,
+    };
+  const groupTopologies = fittedSolarGroups.map(({ fit }) => fit!.topology);
   const intermediateStorage = installedDispatch
     ? realizedStorage
     : storageProposal &&
@@ -1352,6 +1541,7 @@ function evaluateCombination(
         }
       : {}),
     ...(fittedSolar ? { pv_array: fittedSolar.topology } : {}),
+    ...(groupTopologies.length ? { pv_arrays: groupTopologies } : {}),
     ...(storageProposal ? { storage_assembly: storageProposal } : {}),
     ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
     route_segments: route_refinement?.segments ?? [],
@@ -1574,6 +1764,7 @@ function evaluateCombination(
                     pv_array: fittedSolar.topology,
                   }
                 : {}),
+              ...(groupTopologies.length ? { pv_arrays: groupTopologies } : {}),
               ...(storageProposal &&
               input.assumptions.some(
                 (a) =>
@@ -1583,11 +1774,12 @@ function evaluateCombination(
               )
                 ? { battery_bases: [{ bank_id: 'storage', basis: storageProposal.basis }] }
                 : {}),
-              ...(fittedSolar || fittedAc
+              ...(fittedSolar || fittedAc || fittedSolarGroups.length
                 ? {
                     component_instances: [
                       ...(wiring.component_instances ?? []),
                       ...(fittedSolar?.instances ?? []),
+                      ...fittedSolarGroups.flatMap(({ fit }) => fit!.instances),
                       ...(fittedAc?.equipment
                         .filter(
                           ({ instance_id }) =>
@@ -1668,6 +1860,7 @@ function evaluateCombination(
     const attachmentDecisions = [
       ...fitting.attachment_decisions,
       ...(fittedSolar?.attachment_decisions ?? []),
+      ...fittedSolarGroups.flatMap(({ fit }) => fit!.attachment_decisions),
     ];
     const attachmentStates = attachmentDecisions.map((row) => row.status);
     // The branch event is evaluated by the existing circuit consumer. The
@@ -1813,6 +2006,26 @@ function evaluateCombination(
         )
       : undefined;
   const solarGoal = input.solar?.minimum_delivered_energy_wh;
+  const fittedSolarResults = fittedSolarGroups.map(({ fit, array, requirements, envelope }) => ({
+    array_id: requirements.id,
+    ...envelope!,
+    module_count: array.module_count,
+    reference_power_w: array.reference_power_w,
+    reference_vmp_v: array.reference_vmp_v,
+    reference_imp_a: array.reference_imp_a,
+    delivered_energy_wh: scenarios.reduce(
+      (sum, scenario) =>
+        sum +
+        scenario.demand.hours *
+          (scenario.demand.source_dispatch?.find(({ source_id }) => source_id === requirements.id)
+            ?.delivered_output_w ?? 0),
+      0,
+    ),
+    ...(requirements.minimum_delivered_energy_wh === undefined
+      ? {}
+      : { minimum_delivered_energy_wh: requirements.minimum_delivered_energy_wh }),
+    fitted: fit!.topology,
+  }));
   // Replaying the SOC-split schedule can leave one binary64 rounding unit
   // of apparent curtailed energy per interval. Preserve the exact trace
   // and apply this audit allowance only to the aggregate verdict.
@@ -1941,6 +2154,17 @@ function evaluateCombination(
     ? statusOf([
         mission.electrical_capability,
         mission.finite_duration.status,
+        ...fittedSolarResults.flatMap(
+          ({ array_id, minimum_delivered_energy_wh, delivered_energy_wh }) =>
+            minimum_delivered_energy_wh !== undefined &&
+            delivered_energy_wh < minimum_delivered_energy_wh
+              ? [
+                  mission.finite_duration.unestablished_source_ids.includes(array_id)
+                    ? ('unresolved' as const)
+                    : ('blocked' as const),
+                ]
+              : [],
+        ),
         ...(mission.repeated_cycle.required && mission.repeated_cycle.status !== 'not_requested'
           ? [mission.repeated_cycle.status]
           : []),
@@ -1993,6 +2217,18 @@ function evaluateCombination(
         }
       : {}),
     physical_configuration_digest,
+    ...(usesExpandedFit(input) && scenarios.length
+      ? {
+          fitted_inventory: fittedDesignInventory(
+            input,
+            scenarios[0]!.recommendation.options[0]!.passport,
+            physical_configuration_digest,
+            fitting.physical_circuits ?? [],
+            fixed.map(({ role_id }) => role_id),
+            electrical,
+          ),
+        }
+      : {}),
     scenarios,
     energy,
     ...(mission ? { mission } : {}),
@@ -2009,6 +2245,7 @@ function evaluateCombination(
           },
         }
       : {}),
+    ...(fittedSolarResults.length ? { solar_groups: fittedSolarResults } : {}),
     ...(operating ? { proposed_trajectory: operating.trajectory } : {}),
     ...(fittedAc && acEnergy ? { ac: fittedAc, ac_energy: acEnergy } : {}),
     ...(fitting.physical_circuits ? { physical_circuits: fitting.physical_circuits } : {}),
@@ -2056,23 +2293,25 @@ function buildDcDesign(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version: usesProjectedMission(input)
-      ? ('dc-system-design-result.v10' as const)
-      : usesMissionDesign(input)
-        ? ('dc-system-design-result.v9' as const)
-        : usesCurrentAc(input)
-          ? ('dc-system-design-result.v8' as const)
-          : input.schema_version === 'dc-system-design.v6'
-            ? ('dc-system-design-result.v7' as const)
-            : input.schema_version === 'dc-system-design.v5'
-              ? ('dc-system-design-result.v6' as const)
-              : input.schema_version === 'dc-system-design.v4'
-                ? ('dc-system-design-result.v5' as const)
-                : input.schema_version === 'dc-system-design.v3'
-                  ? ('dc-system-design-result.v4' as const)
-                  : input.schema_version === 'dc-system-design.v2'
-                    ? ('dc-system-design-result.v3' as const)
-                    : ('dc-system-design-result.v2' as const),
+    schema_version: usesExpandedFit(input)
+      ? ('dc-system-design-result.v11' as const)
+      : usesProjectedMission(input)
+        ? ('dc-system-design-result.v10' as const)
+        : usesMissionDesign(input)
+          ? ('dc-system-design-result.v9' as const)
+          : usesCurrentAc(input)
+            ? ('dc-system-design-result.v8' as const)
+            : input.schema_version === 'dc-system-design.v6'
+              ? ('dc-system-design-result.v7' as const)
+              : input.schema_version === 'dc-system-design.v5'
+                ? ('dc-system-design-result.v6' as const)
+                : input.schema_version === 'dc-system-design.v4'
+                  ? ('dc-system-design-result.v5' as const)
+                  : input.schema_version === 'dc-system-design.v3'
+                    ? ('dc-system-design-result.v4' as const)
+                    : input.schema_version === 'dc-system-design.v2'
+                      ? ('dc-system-design-result.v3' as const)
+                      : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2080,10 +2319,10 @@ function buildDcDesign(request: DcDesignInput) {
         ? ('mixed_catalog' as const)
         : ('canonical_catalog' as const),
     assertion_scope: input.ac
-      ? input.solar
+      ? solarRequirements(input).length
         ? ('single-phase-ac-dc-electrical-storage-and-pv-design' as const)
         : ('single-phase-ac-dc-electrical-storage-design' as const)
-      : input.solar
+      : solarRequirements(input).length
         ? ('dc-electrical-storage-and-pv-design' as const)
         : ('dc-electrical-and-storage-design' as const),
     installation_safety: 'not_evaluated' as const,
@@ -2100,6 +2339,24 @@ function buildDcDesign(request: DcDesignInput) {
                   finite_duration: candidate.mission.finite_duration.status,
                   repeated_cycle: candidate.mission.repeated_cycle,
                   external_source_dependencies: candidate.mission.external_source_dependencies,
+                  ...(usesExpandedFit(input) && candidate.mission.version === 'dc-design-mission.v2'
+                    ? {
+                        physical_configuration_digest: candidate.physical_configuration_digest,
+                        all_charging_sources: candidate.mission.all_charging_sources,
+                        all_external_sources: candidate.mission.all_external_sources,
+                        runtime: {
+                          reserve: candidate.mission.runtime.reserve,
+                          first_unserved: candidate.mission.runtime.first_unserved,
+                          modeled_profile_h: candidate.mission.runtime.modeled_profile_h,
+                        },
+                        ...(candidate.fitted_inventory
+                          ? {
+                              fitted_inventory_completeness:
+                                candidate.fitted_inventory.completeness,
+                            }
+                          : {}),
+                      }
+                    : {}),
                   advisories: candidate.mission.advisories,
                 }
               : {}),
@@ -2122,7 +2379,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v7' &&
     result.schema_version !== 'dc-system-design-result.v8' &&
     result.schema_version !== 'dc-system-design-result.v9' &&
-    result.schema_version !== 'dc-system-design-result.v10'
+    result.schema_version !== 'dc-system-design-result.v10' &&
+    result.schema_version !== 'dc-system-design-result.v11'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = buildDcDesign(result.input);
@@ -2142,7 +2400,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result?.schema_version !== 'dc-system-design-result.v7' &&
     result?.schema_version !== 'dc-system-design-result.v8' &&
     result?.schema_version !== 'dc-system-design-result.v9' &&
-    result?.schema_version !== 'dc-system-design-result.v10'
+    result?.schema_version !== 'dc-system-design-result.v10' &&
+    result?.schema_version !== 'dc-system-design-result.v11'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

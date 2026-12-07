@@ -48,11 +48,27 @@ use the same production design and installed evaluation as the owner cases.
 | Two coordinated charging sources                                                           | Either source alone supports the declared mission, with exact wiring and control qualification. Removing both leaves first unserved demand at hour two.                                            |
 | Isolation and reconnection during a storage-only mission                                   | Accessible energy can drop below the absolute reserve while scheduled load is fully served. Reconnection with no charge does not restore the excluded energy.                                      |
 
+## E6B expanded topology acceptance
+
+The [production references](../packages/engineering-core/tests/e6b-fitted-topology.test.ts)
+extend the same design and Passport path with two independent PV
+controllers, radial feeders and a machine-readable inventory. The
+[engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6b-radial-installations-and-fitted-inventory)
+records ownership, units and applicability.
+
+- An existing roof array and controller retain their exact identities. A portable array can use another copy of the controller and a different module model.
+- The combined two-hour reference has roof cold-condition Voc of 70.72 V and hot-condition Vmp of 43.00 V. The portable array has 68.51 V and 44.72 V. The respective delivered energies are 50 Wh and 73 Wh. The first hour has 360 W of AC service, 400 W at the inverter DC input, 150 W of converter delivery, and 300 W of battery discharge. The following 25 W load window accepts 48 Wh into storage. Stored energy goes from 1,280 Wh to 1,028 Wh.
+- The combined physical fit contains 41 equipment items, including eight retained items and 12 purchased cable assemblies. It contains 53 individual conductors. The 41 field conductors total 28.6 m and the 12 assembly-included conductors total 17.2 m. The remote feeder has two 2 m positive conductors and one 2 m return.
+- The remote group sizes its feeder from actual concurrent demand after applicable local generation. Both normal directions and alternate source coverage stay visible. Optional projected source removal can remain open when it exceeds the directional witness.
+- Single and parallel feeder alternatives retain every physical conductor. The supported parallel profile bounds every leg at full duty and separately establishes applicable source protection. It records conductor-only loop resistance.
+- The mixed keyed and field-terminated example uses a factory lead on one end and an independently compatible rated field termination on the other. Inventory distinguishes the purchased assembly from its included wire.
+- A fixed PV layout beyond its controller envelope and a fixed panel with an incompatible voltage retain their adverse evidence. Missing parallel-duty evidence remains unresolved.
+
 ## Subsequent implementation priorities
 
-1. Extend the installed producer to handle independent solar controllers, broader distributions and feeds, supported parallel conductors, and explicit compatible adapters. These determine the equipment and wire inventory for common expansion and retrofit cases.
-2. Produce complete fitted equipment quantities and settings, with optional cost and weight evidence. Make mounting, routing, ventilation, and service access inspectable inputs and outputs.
-3. Integrate applicable standards and sizing policies, richer protection coordination, coupled cable-loss accounting, and explicitly scheduled transient energy. Preserve source authority for published limits and project or policy authority for applicability.
-4. Add broader battery configurations, qualified split-phase service, and independently applicable power-assist behavior as separate production changes.
+1. Integrate position-specific cable and contact losses and supported transient-event energy into the chronological trajectory. Use the existing fitted conductor identities and exact inverter startup evidence.
+2. Extend coordinated protection beyond the documented integral-source parallel feeder case. Admit independently evidenced current-sharing envelopes and loss-of-leg configurations alongside the conservative full-current-per-leg option. Preserve separate standards applicability and policy authority.
+3. Add placement, ventilation, routing and service access requirements, richer equipment settings, and explicit purchasing kit constituents. Preserve unknown costs and weights. Measure replay and search cost before widening the supported case inventory.
+4. Qualify broader storage configurations, supported split-phase service and applicable inverter power assist as separate production changes.
 
 General arbitrary networks, unrestricted source paralleling, general three-phase synthesis, detailed waveform modeling, stationary service engineering, full CAD, and field certification remain outside the bounded mobile design work.

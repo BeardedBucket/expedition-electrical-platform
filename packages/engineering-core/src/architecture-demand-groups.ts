@@ -7,7 +7,10 @@ import { passportDigest, serializePassportValue } from './portable-json.js';
  * consumption remain separate because unknown compatibility is not permission.
  * Powers and schedules never participate: they cannot establish concurrency.
  */
-export const groupArchitectureDemands = (loads: ArchitectureRequirements['loads']) => {
+export const groupArchitectureDemands = (
+  loads: ArchitectureRequirements['loads'],
+  distributionGroups: NonNullable<ArchitectureRequirements['central_dc_feeder']>['groups'] = [],
+) => {
   const groups = new Map<
     string,
     {
@@ -25,8 +28,12 @@ export const groupArchitectureDemands = (loads: ArchitectureRequirements['loads'
       (load.domain.kind === 'ac'
         ? load.domain.frequency_hz !== undefined
         : load.domain.kind === 'dc' && load.domain.frequency_hz === undefined);
+    const distribution_group_id = distributionGroups.find(({ load_ids }) =>
+      load_ids.includes(load.id),
+    )?.id;
     const key = serializePassportValue({
       domain: load.domain,
+      ...(distribution_group_id ? { distribution_group_id } : {}),
       ...(load.dc_supply ? { dc_supply: load.dc_supply } : {}),
       ...(complete && load.requires_isolation !== true ? {} : { boundary: load.id }),
     });

@@ -207,6 +207,24 @@ for projected windows. Capped delivery under unserved demand is identified
 as a diagnostic partial supply bound. Proof 1.13.0 with dispatch v2 and
 earlier revisions retain their historical interpretations in replay.
 
+## E6B expanded installed proof
+
+Revision `installed-system-proof/1.15.0` evaluates independent PV portfolios,
+radial branch fault returns and exact parallel feeder legs. Each array
+uses the same E4 evaluator on its exact controller, named input, source
+domain, module instances, protective devices and wiring. The generic
+source protection walker skips only the aggregate PV input edge owned by
+that array. Every conversion output remains an independent possible feed.
+
+The parallel contract independently allocates each terminal and checks
+the full-current and fault envelope of each actual leg through the
+existing integral-source and termination consumers. Optional conductor
+resistance is calculated using recorded lengths and project premises.
+Per-leg fault adequacy and normative applicability remain distinct. The
+single-pole radial branch counts its actual negative leg once and reuses
+that physical path for the exact associated pre-device exposure.
+Historical artifacts retain their original topology and proof revisions.
+
 ## Ownership and existing-core composition
 
 Phase 4's [architecture generator](ARCHITECTURE_GENERATION.md) shares the extracted

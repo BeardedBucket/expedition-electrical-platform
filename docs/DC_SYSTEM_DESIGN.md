@@ -562,6 +562,78 @@ See the [E6A capability assessment](E6A_CAPABILITY_ASSESSMENT.md) and
 The [projected-operation cases](../packages/engineering-core/tests/dc-design-projections.test.ts)
 exercise the exact fitted evidence and its limits.
 
+## E6B radial installations and fitted inventory
+
+Design input `dc-system-design.v10` and result `dc-system-design-result.v11`
+add the expanded physical proposal. Central DC feeder v4 uses architecture
+generation 2.7.0. The installed portfolio, radial return and parallel-feeder
+proofs use 1.15.0. The E6A mission v2, installed dispatch v3 and its exact
+fitted projection rules continue to own chronological qualification.
+Earlier design and installed proof revisions keep their replay scope.
+
+Up to four PV groups and four secondary groups bound the additional
+route, attachment and Passport workload within the existing per-voltage
+attempt and operating-case limits. Revisit those admission bounds when
+larger fitted portfolios have measured replay and search coverage.
+
+An optional collection of independently identified PV groups replaces the
+single solar requirement for a portfolio. Each group uses the existing E4
+voltage, current, tracker, protection and mating consumers. Group projects
+supply mounting, cell and resource premises. Exact module and controller
+records supply their own published limits. Per-interval fractions are DC
+resource premises before clipping. An omitted initial fraction is unknown.
+Existing module geometry and controller retention are explicit. A fixed
+model alone is a selection constraint. Each controller's distinct output
+and possible fault feed survive a zero-normal-generation window.
+
+Secondary distribution groups are a radial house-voltage topology. They
+assign loads and can locate one separately selected DC/PV charging source
+at each group. The feeder direction is calculated from coincident served
+loads and dispatched source power, including conversion inputs where
+applicable. The producer preserves both declared directions where a local
+source can export. Each direction has its own electrical and source-feed
+obligations even when it shares the same physical copper. Independent
+upstream protection and return continuity remain part of the installed
+proof. A single-pole branch has a positive pre-device lead and one physical
+negative return to the nearest distribution panel. The exact fitted
+pre-device fault witness references that branch return.
+
+A feeder can offer single and parallel alternatives in explicit project
+order. The bounded parallel arrangement allows two independently
+identified legs per polarity, using the same qualified cable stock and
+route for each group. Per-leg installation uses the established allocation
+and termination checks, including distinct field positions and rated rail
+ties. Each surviving leg must be able to carry the complete bounded current.
+The supported common-protection case requires each independently verified
+integral source application to cover each actual leg. Other protection
+arrangements remain unestablished. The conductor-only parallel resistance
+uses independently retained physical lengths and temperature basis. It
+does not give the energy trajectory cable-loss credit or grant an increase
+in permitted ampacity.
+
+PV cables may use a factory keyed end and a separately documented
+field-terminable tail. The keyed side uses exact published reciprocal
+mating. The field side uses conductor geometry, applicable terminal ratings
+and the declared polarity. The cable and its included conductor use one
+physical purchasing identity. Unknown mating stays unresolved and known
+incompatible polarity or interface evidence blocks.
+
+The versioned fitted inventory identifies retained and new physical
+instances, installed string membership, individual conductor lengths and
+terminals, required accessories and known individual cost or weight
+observations. A bidirectional logical pair supplies one physical positive
+and one physical negative record. An installation-level identity links
+inventory to all operating windows. Missing required physical data remains
+visible as an open requirement.
+
+| Engineering-to-data addition | Owner and applicability | Representation and consumer | Acceptance and real evidence |
+| --- | --- | --- | --- |
+| Array and controller ownership, environmental envelopes and W availability | Product owns module and controller ratings. Project owns resource fractions, °C conditions, mounting, fixed geometry and retained units. | `solar_groups`, `pv_arrays`, exact E4 PV proof and shared dispatch. | Synthetic separate controllers of the same model, mixed module models, fixed overvoltage and zero dispatch. Existing individual tracked PV evidence remains subject to its original holds. |
+| Distribution attachment and directional feeder duty | Project assigns radial loads, local source, routing m and coincident cases. Product owns usable terminals, rail A/V ratings and fault applicability. | `distribution_groups`, central DC feeder v4, existing fitted terminal and source-protection consumers. | Synthetic independent branch loads and alternate feed, including known incompatible fixed panel. Earlier rail and source evidence retains original authority. |
+| Independent parallel legs and shared protection | Project owns full-current loss-of-leg bound and routing. Product owns exact attachments, conductor ratings and integral fault coverage. | `parallel_feeders`, `parallel_feeder`, battery/source protection, conductor and termination checks. | Synthetic single and asymmetric parallel options, exact physical lengths and missing sharing premise. No new real-product permission is asserted. |
+| Keyed lead and field tail | Product owns mating designation, polarity and cable construction. Project owns route, fitted terminals and ambient. | `preterminated_dc_cable.field_end`, PV mating and installed termination consumers. | Synthetic mixed and keyed controls. Real connector identity requires applicable source evidence. |
+| Stable inventory and explicit acquisition | Fitted installation owns component/conductor identity and quantity; review owns weight evidence and commercial inputs own price. | `fitted_inventory` derived from the exact Passport and fitted circuit realization. | Synthetic distinct identical controllers, retained roof hardware, bidirectional paired cable and factory cable inclusion. Unknown values are retained. |
+
 ## Extension order
 
 Integrated review can extend transfer configurations and interlocks, detailed

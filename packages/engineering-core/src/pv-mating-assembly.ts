@@ -24,6 +24,8 @@ export interface DcMatingInterface {
 export interface PreterminatedDcCable {
   readonly source_ref_id: string;
   readonly end_point_ids: readonly [string, string];
+  /** Published factory lead with one field-terminable tail and one keyed end. */
+  readonly field_end?: { readonly point_id: string; readonly conductor: Conductor };
   readonly length_m: number;
   readonly area_mm2: number;
   readonly material: string;
@@ -81,12 +83,41 @@ export function pvCableAssemblyFit(
     fitted.from_point_id !== fitted.to_point_id &&
       assembly.end_point_ids.includes(fitted.from_point_id) &&
       assembly.end_point_ids.includes(fitted.to_point_id) &&
+      (!assembly.field_end || assembly.end_point_ids.includes(assembly.field_end.point_id)) &&
       assembly.length_m === leg.length_m &&
       assembly.area_mm2 === leg.area_mm2 &&
       assembly.material === leg.material &&
       assembly.insulation_type === leg.insulation_type &&
       (leg.parallel_count ?? 1) === 1,
   );
+}
+
+export function pvCableEndFit(
+  record: ComponentLibraryRecord,
+  pointId: string | undefined,
+  equipment: ComponentConnectionPoint | undefined,
+  equipmentInterface: DcMatingInterface | undefined,
+  cableInterface: DcMatingInterface | undefined,
+  polarity: Termination['conductor'],
+  allowFieldEnd: boolean,
+): PassportStatus {
+  const factory = record.preterminated_dc_cable;
+  const field = factory?.field_end;
+  if (allowFieldEnd && factory && field && field.point_id === pointId) {
+    if (!owns(record, factory.source_ref_id)) return 'unresolved';
+    const tail = record.connection_points?.find(({ id }) => id === field.point_id);
+    if (!tail) return 'unresolved';
+    if (tail.connection_kind === 'mating_connector' || tail.dc_mating) return 'blocked';
+    return statusOf([
+      verdict(field.conductor === polarity),
+      verdict(
+        equipment?.connection_kind
+          ? equipment.connection_kind === 'field_conductor_terminal'
+          : undefined,
+      ),
+    ]);
+  }
+  return pvMates(equipmentInterface, cableInterface, polarity);
 }
 
 export function pvMatingDuty(

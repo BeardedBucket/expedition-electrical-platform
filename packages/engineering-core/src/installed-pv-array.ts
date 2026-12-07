@@ -24,7 +24,7 @@ import { directionalDcRating } from './directional-dc-conversion.js';
 import {
   matingPoint,
   pvCableAssemblyFit,
-  pvMates,
+  pvCableEndFit,
   pvMatingDuty,
   type FittedDcCableAssembly,
 } from './pv-mating-assembly.js';
@@ -70,9 +70,37 @@ const verdict = (condition: boolean | undefined): PassportStatus =>
 const within = (value: number, range: { min: number; max: number }) =>
   range.min <= value && value <= range.max;
 
-export function evaluateInstalledPvArray(context: InstalledSystemContext) {
-  const array = context.topology.pv_array;
-  if (!array) return;
+export function evaluateInstalledPvArrays(context: InstalledSystemContext) {
+  const { pv_array, pv_arrays } = context.topology;
+  if (!pv_arrays) return pv_array ? [evaluateInstalledPvArray(context, pv_array)] : [];
+  const arrays = pv_arrays;
+  // Separate controllers and aggregate source domains cannot share a physical
+  // module, input lead, switch or cable assembly under this contract.
+  const identities = arrays.flatMap((array) => [
+    array.controller_instance_id,
+    array.source_domain_id,
+    array.input_binding_id,
+    ...array.strings.flatMap((string) => [
+      ...string.module_instance_ids,
+      ...(string.protector ? [string.protector.instance_id] : []),
+      ...string.wires.flatMap((wire) => [
+        wire.id,
+        ...(wire.connector_assembly ? [wire.connector_assembly.instance_id] : []),
+      ]),
+    ]),
+  ]);
+  if (
+    pv_array ||
+    arrays.some((array) => array.version !== 'installed-pv-array.v2') ||
+    new Set(identities).size !== identities.length
+  )
+    throw new TypeError(
+      'Installed PV arrays require independent controller and physical identities.',
+    );
+  return arrays.map((array) => evaluateInstalledPvArray(context, array));
+}
+
+function evaluateInstalledPvArray(context: InstalledSystemContext, array: InstalledPvArray) {
   const exact = array.version === 'installed-pv-array.v2';
   const { bindings, decide, consume, componentFor } = context;
   const binding = bindings.get(array.input_binding_id);
@@ -603,8 +631,12 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
                 (row) => row.point_id === point.id && row.conductor === assigned.conductor,
               )
             : undefined;
-        if (exact && (fitted || point?.connection_kind === 'mating_connector')) {
-          const cablePointId = j === 0 ? fitted?.from_point_id : fitted?.to_point_id;
+        const cablePointId = j === 0 ? fitted?.from_point_id : fitted?.to_point_id;
+        const fieldTail =
+          context.topology.pv_arrays &&
+          publishedCable?.field_end?.point_id === cablePointId &&
+          publishedCable?.field_end;
+        if (exact && !fieldTail && (fitted || point?.connection_kind === 'mating_connector')) {
           const cablePoint =
             cable && cablePointId
               ? consume(
@@ -635,7 +667,17 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
           return statusOf([
             verdict(mapped),
             assemblyState ?? 'unresolved',
-            pvMates(equipmentInterface, cableInterface, assigned.conductor),
+            cable
+              ? pvCableEndFit(
+                  cable,
+                  cablePointId,
+                  point,
+                  equipmentInterface,
+                  cableInterface,
+                  assigned.conductor,
+                  !!context.topology.pv_arrays,
+                )
+              : ('unresolved' as const),
             pvMatingDuty(equipmentInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
             pvMatingDuty(cableInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
           ]);
@@ -655,6 +697,20 @@ export function evaluateInstalledPvArray(context: InstalledSystemContext) {
               );
         return statusOf([
           verdict(mapped),
+          ...(fieldTail && cable
+            ? [
+                assemblyState ?? ('unresolved' as const),
+                pvCableEndFit(
+                  cable,
+                  cablePointId,
+                  point,
+                  undefined,
+                  undefined,
+                  assigned.conductor,
+                  true,
+                ),
+              ]
+            : []),
           verdict(
             point
               ? point.connection_kind === 'field_conductor_terminal'

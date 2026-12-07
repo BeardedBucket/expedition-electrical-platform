@@ -3598,6 +3598,21 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "field_end": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["point_id", "conductor"],
+          "properties": {
+            "point_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "conductor": {
+              "enum": ["positive", "negative"]
+            }
+          }
         }
       }
     },

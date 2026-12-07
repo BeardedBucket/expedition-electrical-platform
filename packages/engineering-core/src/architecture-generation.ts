@@ -47,6 +47,7 @@ export const generateArchitectures = (
   if (req.project_default_policy) validateProjectDefault(req.project_default_policy);
   const pvFeeder = req.central_dc_feeder?.version === 'central-dc-feeder.v2';
   const flexibleFeeder = req.central_dc_feeder?.version === 'central-dc-feeder.v3';
+  const expandedFeeder = req.central_dc_feeder?.version === 'central-dc-feeder.v4';
   const pvSources = req.charging_sources.filter((source) => source.kind === 'solar').length;
   if (
     req.central_dc_feeder &&
@@ -54,18 +55,21 @@ export const generateArchitectures = (
       req.charging_sources.some((source) =>
         source.kind === 'vehicle'
           ? source.domain.kind !== 'dc'
-          : (!pvFeeder && !flexibleFeeder) ||
+          : (!pvFeeder && !flexibleFeeder && !expandedFeeder) ||
             source.kind !== 'solar' ||
             source.domain.kind !== 'pv_dc',
       ) ||
       (pvFeeder &&
         (pvSources !== 1 || !req.charging_sources.some((source) => source.kind === 'vehicle'))) ||
-      (flexibleFeeder && pvSources > 1))
+      (flexibleFeeder && pvSources > 1) ||
+      (expandedFeeder && pvSources > 4))
   )
     throw new TypeError(
-      flexibleFeeder
-        ? 'The mission DC feeder supports DC loads, vehicle boundaries and at most one explicit PV source.'
-        : 'The bounded central DC feeder requires DC loads and vehicle boundaries, with one explicit PV source in v2.',
+      expandedFeeder
+        ? 'The expanded DC feeder supports DC loads, DC vehicle boundaries and up to four independent PV sources.'
+        : flexibleFeeder
+          ? 'The mission DC feeder supports DC loads, vehicle boundaries and at most one explicit PV source.'
+          : 'The bounded central DC feeder requires DC loads and vehicle boundaries, with one explicit PV source in v2.',
     );
   const reversed = req.charging_sources.filter((source) => source.reverse_load_id !== undefined);
   if (

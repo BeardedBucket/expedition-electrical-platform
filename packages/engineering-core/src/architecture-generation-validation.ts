@@ -59,6 +59,31 @@ export const validateGenerationBoundary = (
   assertArchitectureSchema(input, 'input');
   assertArchitectureSchema(policy, 'policy');
   const requirements = input.requirements;
+  const groups = requirements.central_dc_feeder?.groups ?? [];
+  const assignedLoads = groups.flatMap(({ load_ids }) => [...load_ids]);
+  assertUniqueIds(groups, 'distribution group');
+  const assignedSources = groups.flatMap(({ charging_source_id }) =>
+    charging_source_id ? [charging_source_id] : [],
+  );
+  if (
+    new Set(assignedSources).size !== assignedSources.length ||
+    assignedSources.some(
+      (id) =>
+        !requirements.charging_sources.some(
+          (source) =>
+            source.id === id &&
+            (source.kind === 'solar' || source.kind === 'vehicle') &&
+            !source.reverse_load_id,
+        ),
+    ) ||
+    new Set(assignedLoads).size !== assignedLoads.length ||
+    assignedLoads.some((id) => !requirements.loads.some((load) => load.id === id)) ||
+    requirements.charging_sources.some(
+      (source) => source.reverse_load_id && assignedLoads.includes(source.reverse_load_id),
+    )
+  )
+    throw new TypeError('Each radial distribution load must have one valid feeder assignment.');
+
   if (
     requirements.ac_feeder &&
     ((!requirements.central_dc_feeder &&
