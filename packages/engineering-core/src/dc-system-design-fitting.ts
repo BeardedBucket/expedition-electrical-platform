@@ -10,7 +10,12 @@ import {
   parallelPoleBounds,
   type FittedParallelSharing,
 } from './parallel-conductor-bounds.js';
-import { isInstalledDesign, usesExactPv, usesExpandedFit } from './dc-system-design-contracts.js';
+import {
+  isInstalledDesign,
+  usesExactPv,
+  usesExpandedFit,
+  usesAutomaticDcFaults,
+} from './dc-system-design-contracts.js';
 import type { DcSolarArrayChoice, evaluateSolarArray } from './dc-system-design-pv.js';
 import type { InstalledPvArray } from './installed-pv-array.js';
 import { type planDcStorageAssembly, storageAssemblyDuty } from './dc-system-design-storage.js';
@@ -133,7 +138,7 @@ function proposeLead(
   volts: number,
   length_m: number,
   cables: readonly DcDesignCable[],
-  basis: DcDesignInput['installation'],
+  basis: DcDesignInput['installation'] & { readonly automaticFaultProof?: boolean },
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
   to: Endpoint | undefined,
@@ -250,7 +255,9 @@ function proposeLead(
       // undersized cable preferable to a candidate with adequate known limits.
       const adequate = checks.includes(false)
         ? false
-        : checks.every((check) => check === true) && fit === true && basis.fault
+        : checks.every((check) => check === true) &&
+            fit === true &&
+            (basis.fault || basis.automaticFaultProof)
           ? true
           : undefined;
       return {
@@ -497,6 +504,7 @@ export function fitDcDesign(
   const { fault, ...installation } = input.installation;
   const basis = {
     ...installation,
+    automaticFaultProof: usesAutomaticDcFaults(input),
     ...(fault &&
     input.assumptions.some(
       (a) =>
@@ -745,9 +753,9 @@ export function fitDcDesign(
       .filter(({ id }) => !solarDomains.has('domain.source.' + id))
       .map(({ id }) => 'domain.source.' + id),
   ];
-  const completeFaults = coordinated
-    ? physicalSources.every((id) => sourceFaults.has(id))
-    : !!basis.fault;
+  const completeFaults =
+    usesAutomaticDcFaults(input) ||
+    (coordinated ? physicalSources.every((id) => sourceFaults.has(id)) : !!basis.fault);
   const proposed: (Omit<Lead, 'cable'> & {
     cable_id: string;
     physical_id: string;
@@ -876,7 +884,19 @@ export function fitDcDesign(
     if (localFault) wireFaults.set(wire.id, localFault);
     const branchFault = coordinated ? localFault : basis.fault;
     const wireBasis = localFault ? { ...basis, fault: localFault } : basis;
-    const available = load ? breakerOptions(input.catalog, volts, basis.ambient_c) : [];
+    const fixed = usesAutomaticDcFaults(input) && load?.fixed_protector_id;
+    const inventory = fixed ? input.catalog.filter(({ id }) => id === fixed) : input.catalog;
+    const available = load ? breakerOptions(inventory, volts, basis.ambient_c) : [];
+    if (fixed && (!available.length || length <= basis.source_to_protector_length_m)) {
+      const record = inventory[0];
+      return {
+        issue: 'Retained branch protector cannot be fitted at ' + wire.id + ': ' + fixed,
+        status:
+          record && hasCurrentCanonicalVerification(record)
+            ? ('blocked' as const)
+            : ('unresolved' as const),
+      };
+    }
     const receivingVoltage = volts - basis.maximum_drop_v;
     if (receivingVoltage <= 0)
       return {
@@ -983,7 +1003,8 @@ export function fitDcDesign(
         parallel &&
         (input.schema_version === 'dc-system-design.v11' ||
           input.schema_version === 'dc-system-design.v12' ||
-          input.schema_version === 'dc-system-design.v13')
+          input.schema_version === 'dc-system-design.v13' ||
+          usesAutomaticDcFaults(input))
           ? {
               ...fitted,
               fault_exposure: {
@@ -1077,9 +1098,12 @@ export function fitDcDesign(
       upstream?.binding.id === 'storage.dc'
         ? basis.feeder_length_m + basis.converter_lead_length_m
         : basis.converter_lead_length_m;
-    const radialBranch = input.distribution_groups?.some(({ load_ids }) =>
-      load_ids.includes(load.id),
-    );
+    // The negative branch terminates at the exact upstream rail in v14,
+    // including branches on the main distribution. The single-pole breaker
+    // does not gain a second negative return to the remote supplying source.
+    const radialBranch =
+      usesAutomaticDcFaults(input) ||
+      input.distribution_groups?.some(({ load_ids }) => load_ids.includes(load.id));
     const beforeLead = proposeLead(
       before,
       watts,
@@ -1215,22 +1239,23 @@ export function fitDcDesign(
         premise: DcDesignFault | NonNullable<InstalledCircuitWitness['fault']> | null;
         status: 'established' | 'unresolved';
       }[]
-    | undefined = coordinated
-    ? [
-        ...physicalSources.map((source_endpoint_id) => ({
-          source_endpoint_id,
-          premise: sourceFaults.get(source_endpoint_id) ?? null,
-          status: sourceFaults.has(source_endpoint_id)
-            ? ('established' as const)
-            : ('unresolved' as const),
-        })),
-        ...installed_circuits.map((circuit) => ({
-          source_endpoint_id: circuit.supply_id,
-          premise: circuit.fault ?? null,
-          status: circuit.fault ? ('established' as const) : ('unresolved' as const),
-        })),
-      ]
-    : undefined;
+    | undefined =
+    coordinated && !usesAutomaticDcFaults(input)
+      ? [
+          ...physicalSources.map((source_endpoint_id) => ({
+            source_endpoint_id,
+            premise: sourceFaults.get(source_endpoint_id) ?? null,
+            status: sourceFaults.has(source_endpoint_id)
+              ? ('established' as const)
+              : ('unresolved' as const),
+          })),
+          ...installed_circuits.map((circuit) => ({
+            source_endpoint_id: circuit.supply_id,
+            premise: circuit.fault ?? null,
+            status: circuit.fault ? ('established' as const) : ('unresolved' as const),
+          })),
+        ]
+      : undefined;
   const integral_uses = publishedIntegral.flatMap(({ source }) => {
     const sourceFault = sourceFaults.get(source.id);
     const envelope = coordinated ? sourceFault : basis.fault;
@@ -1248,7 +1273,8 @@ export function fitDcDesign(
             prospective_fault_a: envelope.prospective_a.max,
             ...(input.schema_version === 'dc-system-design.v11' ||
             input.schema_version === 'dc-system-design.v12' ||
-            input.schema_version === 'dc-system-design.v13'
+            input.schema_version === 'dc-system-design.v13' ||
+            usesAutomaticDcFaults(input)
               ? { minimum_prospective_fault_a: envelope.prospective_a.min }
               : {}),
             allowable_clearing_s: envelope.maximum_clearing_s,
@@ -1275,6 +1301,9 @@ export function fitDcDesign(
             segments,
           },
         }
+      : {}),
+    ...(input.automatic_dc_fault_basis
+      ? { automatic_dc_faults: { basis: input.automatic_dc_fault_basis } }
       : {}),
     source_protection: {
       inventory: completeFaults ? 'complete' : 'partial',
@@ -1307,6 +1336,7 @@ export function fitDcDesign(
     designCurrent,
     basis,
     choose,
+    usesAutomaticDcFaults(input),
   );
   const physical_circuits = coordinated
     ? Array.from(new Set(proposed.map((lead) => lead.physical_id)), (physical_id) => {

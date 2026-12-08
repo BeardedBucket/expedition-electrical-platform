@@ -6,6 +6,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import { circuitTerminationChecks, type evaluateInstalledCircuits } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
+import type { AutomaticDcFaultEvaluation } from './installed-dc-fault.js';
 import type { FittedRunEvidence } from './fitted-route-evidence.js';
 import type { InstalledPowerEdge } from './installed-power-topology.js';
 import { statusOf } from './nominal-domain-semantics.js';
@@ -362,7 +363,7 @@ function primaryCandidate(context: InstalledSystemContext, edge: InstalledPowerE
   );
 }
 
-function hopIndex(context: InstalledSystemContext) {
+function hopIndex(context: InstalledSystemContext, verifiedOpen?: Set<string>) {
   const adjacency = new Map<string, Hop[]>();
   for (const edge of context.edges.values()) {
     const arrays =
@@ -396,8 +397,10 @@ function hopIndex(context: InstalledSystemContext) {
             config &&
             context.canUse(record, 'switching') &&
             !config.active_relationship_ids.includes(edge.relationship_id)
-          )
+          ) {
+            verifiedOpen?.add(edge.id);
             continue;
+          }
           uncertain = !(config && context.canUse(record, 'switching'));
         }
       }
@@ -453,13 +456,19 @@ function integralPublication(
     assembly.protected_conductor_minimum_a === undefined
   )
     return;
+  // The independent assembly proof owns string protection. E6C2 checks
+  // the output of the complete assembly against its qualified aggregate study.
+  const envelope = context.topology.automatic_dc_faults
+    ? context.topology.storage_assembly?.combined_fault
+    : assembly.fault;
+  if (!envelope) return;
   return {
     domain: 'dc' as const,
-    working_voltage_v: assembly.fault.working_voltage_v.max,
+    working_voltage_v: envelope.working_voltage_v.max,
     maximum_clearing_s: assembly.maximum_clearing_s,
-    maximum_fault_a: assembly.fault.prospective_a.max,
-    minimum_fault_a: assembly.fault.prospective_a.min,
-    dc_time_constant_max_ms: assembly.fault.dc_time_constant_ms,
+    maximum_fault_a: envelope.prospective_a.max,
+    minimum_fault_a: envelope.prospective_a.min,
+    dc_time_constant_max_ms: envelope.dc_time_constant_ms,
     protected_conductor_minimum_a: assembly.protected_conductor_minimum_a,
   };
 }
@@ -471,13 +480,14 @@ function integralCheck(
   runs: ReadonlyMap<string, FittedRunEvidence>,
   physicalEndpoints: ReadonlyMap<string, string>,
   assembly: ReturnType<typeof evaluateInstalledStorageAssembly>,
+  derived?: NonNullable<SourceProtectionIntent['integral_uses']>[number],
 ): PassportStatus | undefined {
   const claims =
     context.topology.source_protection?.integral_uses?.filter(
       (x) => x.source_endpoint_id === source.endpoint && x.wire_edge_ids.includes(id),
     ) ?? [];
   if (claims.length > 1) return 'blocked';
-  const claim = claims[0];
+  const claim = claims[0] ?? derived;
   if (!claim || !source.instance) return undefined;
   if (!source.certain || context.topology.source_protection?.inventory !== 'complete')
     return 'unresolved';
@@ -486,6 +496,7 @@ function integralCheck(
   const conductor = runs.get(id);
   const parallel = conductor?.run.parallel_feeder;
   if (
+    derived ||
     parallel?.sharing_basis === 'bounded_resistance_sharing' ||
     conductor?.run.fault_exposure?.scope === 'concurrent_feeds'
   ) {
@@ -870,19 +881,32 @@ function fullDutyParallelFit(
   );
 }
 
+export function installedFaultConnectivity(
+  context: InstalledSystemContext,
+  assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
+) {
+  const verifiedOpen = new Set<string>();
+  return {
+    graph: hopIndex(context, verifiedOpen),
+    sources: discoverSources(context, assembly),
+    verifiedOpen,
+  };
+}
+
 export function evaluateSourceProtectionCoverage(
   context: InstalledSystemContext,
   fitted: ReturnType<typeof evaluateInstalledCircuits>,
   runs: ReadonlyMap<string, FittedRunEvidence>,
   assembly?: ReturnType<typeof evaluateInstalledStorageAssembly>,
+  automatic?: AutomaticDcFaultEvaluation,
+  connectivity?: ReturnType<typeof installedFaultConnectivity>,
 ) {
   const { topology, edges, request, decide } = context;
   const intent = topology.source_protection;
   if (intent && !projectWitness(context, intent.assumption_id))
     throw new TypeError('Source inventory requires an exact project witness');
   const complete = intent?.inventory === 'complete';
-  const graph = hopIndex(context);
-  const sources = discoverSources(context, assembly);
+  const { graph, sources } = connectivity ?? installedFaultConnectivity(context, assembly);
   const physicalEndpoints = new Map<string, string>();
   const occupiedBindings = new Set(sources.map((s) => s.endpoint));
   for (const edge of edges.values()) {
@@ -933,7 +957,7 @@ export function evaluateSourceProtectionCoverage(
   for (const item of reachableSources) {
     const { source, traversed } = item;
     const wires = [...traversed].filter((id) => edges.get(id)?.kind === 'wire').sort();
-    if (!wires.length) continue;
+    if (!wires.length && !automatic?.sourceTerminal.has(source.endpoint)) continue;
     const before = reachable(graph, source.endpoint, candidates);
     const frontier = [...candidates]
       .filter((id) => {
@@ -986,7 +1010,15 @@ export function evaluateSourceProtectionCoverage(
           );
         }),
       );
-      const integral = integralCheck(context, source, id, runs, physicalEndpoints, assembly);
+      const integral = integralCheck(
+        context,
+        source,
+        id,
+        runs,
+        physicalEndpoints,
+        assembly,
+        automatic?.claims.get(source.endpoint)?.get(id),
+      );
       // Per-leg protection is established only for the independently
       // evaluated integral-source application in this feeder contract.
       const parallel = runs.get(id)?.run.parallel_feeder !== undefined;
@@ -1032,6 +1064,34 @@ export function evaluateSourceProtectionCoverage(
         installed_return_link_ids: runs.get(id)?.run.return_link_ids ?? [],
       };
     });
+    const sourceFault = automatic?.sourceTerminal.get(source.endpoint);
+    if (sourceFault) {
+      const publication = integralPublication(context, source, assembly);
+      const status: PassportStatus =
+        !publication || publication.minimum_fault_a === undefined || sourceFault.current.min <= 0
+          ? 'unresolved'
+          : publication.domain !== 'dc' ||
+              publication.minimum_fault_a > sourceFault.current.min ||
+              publication.maximum_fault_a < sourceFault.current.max ||
+              publication.working_voltage_v < sourceFault.voltage.max ||
+              (publication.dc_time_constant_max_ms ?? 0) < sourceFault.timeConstantMs ||
+              publication.maximum_clearing_s > sourceFault.seconds
+            ? 'blocked'
+            : 'satisfied';
+      decide(
+        'automatic-source-terminal:' + source.endpoint,
+        status,
+        'automatic_source_terminal_clearing',
+        'A fault at the supplying terminal precedes external protection. The applicable integral publication owns interruption and clearing.',
+        { sourceFault, publication: publication ?? null },
+        source.evidence,
+        topology.automatic_dc_faults
+          ? [topology.automatic_dc_faults.basis.assumption_id].filter((basis) =>
+              projectWitness(context, basis),
+            )
+          : [],
+      );
+    }
     const decision_id = 'source-protection:' + source.endpoint;
     for (const row of rows) {
       const prior = wireCoverage.get(row.wire_edge_id) ?? [];
@@ -1119,6 +1179,7 @@ export function evaluateSourceProtectionCoverage(
     // Opening, low output and zero generation do not establish isolation. The
     // graph already applies independently proved isolation and direction.
     const premise = run.fault_exposure?.simultaneous;
+    if (automatic && !premise) continue; // The complete automatic receipt owns combined withstand.
     if (complete && feeds.length === 1 && feeds[0]!.certain && !premise) continue;
     const listed = new Map(
       premise?.source_contributions.map((row) => [row.source_endpoint_id, row]),

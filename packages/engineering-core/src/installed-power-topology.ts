@@ -60,6 +60,7 @@ export type InstalledPowerEdge =
     };
 
 export interface InstalledPowerTopology {
+  readonly automatic_dc_faults?: import('./dc-fault-contracts.js').InstalledAutomaticDcFaults;
   readonly fitted_route_realization?: FittedRouteRealization;
   readonly storage_assembly?: InstalledStorageAssembly;
   readonly pv_array?: InstalledPvArray;

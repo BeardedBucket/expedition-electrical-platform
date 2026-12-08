@@ -690,3 +690,25 @@ and independently established available input power. The published current
 ceiling applies independently. A known absolute ambient or altitude excursion
 blocks operation. Between qualified full output and absolute operation, reduced
 capacity stays unresolved until a source-supported derating model is available.
+
+## Automatic DC fault proof
+
+`automatic_dc_faults` opts in to `installed-system-proof/1.19.0`. It
+contains the applicable project basis and may also carry an expected
+receipt digest. The independent installed evaluator discovers the source
+inventory, reconstructs conductive continuity and exact return ownership,
+solves the required supported fault sites and checks the receipt from
+the result. A supplied digest cannot qualify a statement, omit a site or
+replace a fitted resistance and still pass reconstruction.
+
+Source discovery and exact external or integral coverage remain in the
+installed source-protection consumer. The fault adapter hands each
+applicable circuit its prospective interval, voltage, clearing deadline,
+dynamic condition and supplying endpoints. The installed circuit consumer
+owns interruption, full-range clearing and fitting. The adapter checks
+the derived simultaneous withstand duty using the same fitted conductor
+and terminal limits. Passive relationships carry explicitly scoped
+resistance, duration and energy evidence. Separate accepted explicit
+studies retain their established qualification and portable revisions.
+See [the E6C2 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#engineering-to-data-additions)
+for the conditions and bounded cases.

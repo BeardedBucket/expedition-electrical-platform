@@ -16,6 +16,7 @@ export function searchDcDesign<
   limit: number,
   evaluate: (choose: ChooseDesignOption) => T,
   reportPriority?: (result: T) => number,
+  retryPriority?: (choice: string) => number,
 ) {
   const pending: Attempt[] = [{ choices: {}, remaining: [] }];
   const tried: { choices: DesignChoices; status: T['status']; issue?: string }[] = [];
@@ -46,6 +47,12 @@ export function searchDcDesign<
       return option;
     };
     const result = evaluate(choose);
+    // Keep the complete bounded inventory and try the closest protective
+    // alternatives first when the caller owns a fitted fault study.
+    if (retryPriority)
+      children.sort(
+        (a, b) => retryPriority(b.remaining[0]!.key) - retryPriority(a.remaining[0]!.key),
+      );
     pending.push(...children);
     tried.push({
       choices: selected,

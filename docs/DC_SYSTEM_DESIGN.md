@@ -878,7 +878,106 @@ subintervals, and unscheduled envelopes have no event energy.
 
 Integrated review can extend transfer configurations and interlocks, detailed
 PV mismatch, combined losses and source controls, broader grounding authority
-and automatic fault-loop calculation. Split phase, three phase, power assist,
+and additional fault-loop models. Split phase, three phase, power assist,
 parallel sources, live transfer transients, harmonics, full CAD and field
 certification remain outside the supported proof. The proposed protection
 policy remains inactive and installation safety remains `not_evaluated`.
+
+## Automatic DC fault loops (E6C2)
+
+Design input `dc-system-design.v14` can carry the installation-specific
+`automatic-dc-fault-basis.v1`. The result uses
+`dc-system-design-result.v15`. The installed evaluator reconstructs the
+study at `installed-system-proof/1.19.0` with an auditable
+`automatic-dc-fault-receipt.v1`. Existing explicit project-study inputs
+and earlier portable results retain their versioned interpretations.
+
+The study evaluates declared bolted or resistive positive-to-negative
+faults at the fitted DC connection sites. It uses the installed source
+inventory and the physical routes at those sites. Typical sites include
+a source terminal, the line and load sides of a branch breaker, a local
+or remote rail and a load termination. Forward and reverse views of one
+physical route share one impedance contribution. A verified open
+relationship cuts continuity. Zero normal output retains the charging or
+conversion output as a potential feed. Independently fitted PV input
+strings continue to use the PV-specific mechanism. The controller's DC
+output uses the automatic source scope when it is connected.
+
+The solver adds resistance for exact outgoing and negative conductors,
+field contacts, rail paths and fitted device contacts. A declared fault
+temperature interval applies to the fitted material, cross-section and
+length. For a single resistive source, minimum current is minimum voltage
+divided by maximum total resistance. Maximum current uses maximum voltage
+and minimum resistance. The source interval and installation interval must
+apply concurrently. A broad interval conservatively encloses correlations
+within that declared scope. A current-limited output contributes its
+qualified interval only when the computed output voltage stays inside the
+published or project-qualified compliance window.
+
+The radial solver reduces a shared path with Norton equivalents and
+reconstructs each source contribution and section duty. A source opening
+can change the current remaining on every shared section. The bounded
+open-only premise supports enumeration of every nonempty source subset.
+The limit is four distinct supplying outputs or independently fed physical
+strings in one connected study. This bounds evaluation to 15 states per
+site and keeps protective scope reviewable. Beyond that scope, a combined
+obligation stays unresolved. A parallel feeder uses all intact legs for
+minimum equivalent resistance and the highest admissible surviving-leg
+resistance for the upper bound. Each fitted leg and terminal must accept
+full branch exposure under the declared redistribution premise. Normal
+resistance sharing and load dispatch contribute no fault-protection credit.
+
+The project premise must establish that current at each section is
+bounded by the modeled envelopes through clearing, including the modeled
+opening states. For this bounded waveform, a conservative applicable
+energy upper bound is maximum section current squared times the declared
+clearing deadline. The installed proof checks maximum duration separately.
+The existing protective application checks its own interruption and total
+clearing over the full current and voltage intervals and the applicable DC
+time constant. Published device let-through remains a separate result.
+Mixed sources can qualify individually while a shared terminal, relation
+or cable exceeds the combined limit.
+
+The existing bounded candidate search checks protection on each actual fit.
+For v14 it tries protective-device alternatives early after an unqualified
+attempt. Exact `fixed_protector_id` constraints on a load remain in force.
+A failed fit, an evidence hold and an unevaluated option have separate
+outcomes. An independently applicable explicit project study can use the
+established explicit-evidence design version. When a v14 result contains
+both types of premise and they disagree, the installed receipt records the
+affected applications and leaves the discrepancy open.
+
+### Engineering-to-data additions
+
+| Requirement | Owner and applicability | Typed representation and consumer | Qualification boundaries |
+| --- | --- | --- | --- |
+| Fault source voltage, resistance, duration and state | Reviewed equipment facts or exact project qualification, V, Ω, s, SOC fraction and °C | `DcFaultSourcePremise`, source binding and fault solver | Exact verified port and applicable state are required. Reversed ranges, absent bounds and out-of-scope temperatures hold. |
+| Battery, BMS, members and strings | Exact unit and fitted assembly, member V/Ω/A, string A, time in s and ms | Resistive member response, independent installed storage proof and the assembled source solver | Capacity and continuous ratings supply no fault current. Explicitly isolated strings are excluded. Member and string applications keep their independent qualification. |
+| Electronic output response | Exact conversion output and a qualified short-circuit response in A, V and s | `current_limited_output`, compliance qualification for each source state | A zero-dispatch output stays in scope. Missing compliance or an unsupported shutdown holds. |
+| Fitted loop and return | Installed cable stock, routing and physical attachments, m, mm², Ω and °C | `fitted-fault-geometry.ts`, exact fitted runs and DC negative continuity | The same physical route counts once. Chassis, protective earth and an incomplete or mismatched return do not qualify this bounded study. |
+| Fault resistance and dynamics | Exact project fault class and time-domain applicability, Ω and ms | Bolted or resistive fault, declared time constant and bounded waveform premise | Device dynamics are checked independently. Unestablished return or time constant holds. |
+| Prospective current and redistributions | Derived from installed graph and independently supported open-only states, A | Exact single-source series or interval radial solver | Both limits, contributing sources and affected physical sections remain visible. Missing simultaneous applicability holds. |
+| Interruption and total clearing | Exact device, application, holder and line/load or polarity mapping, V, A, ms and s | Existing installed circuit and source-coverage checks | Low clearing current and excess interruption current have distinct failures. Missing clearing evidence holds. |
+| Energy and equipment withstand | Derived applicable A²s and s compared with installation or source-qualified physical limits | Existing per-leg checks, connection-point ratings and exact passive-path evidence | Qualified independent sources can exceed shared duty. Qualified clearing supplies no implicit withstand to a weaker passive section. |
+
+### Acceptance reference and remaining scope
+
+The fictional generated 24 V installation includes 48 V vehicle supply,
+a conversion boundary, main and remote distribution, a fitted branch
+breaker and a connected charger at zero normal output. The combined
+battery-terminal bound is 86.54–92.86 A. Its battery equation is
+24 V divided by 0.39–0.37 Ω, plus the qualified 25–28 A contribution from
+the charger. At the fitted remote load termination, enclosure over the
+complete fitted path gives 77.79–85.24 A. The protective application
+covers 2 ms and the resulting upper bound at that remote termination is
+14.53 A²s. The synthetic isolated 48 V input boundary independently
+produces 30.00–34.29 A at its supplying terminals.
+
+This proof covers fitted connection locations and the required affected
+sections for those cases. Continuous interior fault-location sweeps,
+chassis and arc faults, transient redistribution beyond an open-only
+envelope and automatic coordination between several series devices remain
+open. Storage subassembly protection and PV string protection keep their
+existing independent study requirements. Field certification and
+jurisdiction remain open. Installation safety is `not_evaluated`, and the
+proposed protection policy remains inactive.

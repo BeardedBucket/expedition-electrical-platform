@@ -8,7 +8,11 @@ import { missionBatteryLimit } from './mission-storage.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import { verifyInstalledFittedOperation } from './installed-fitted-operating.js';
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
-import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
+import {
+  evaluateSourceProtectionCoverage,
+  installedFaultConnectivity,
+} from './source-protection-coverage.js';
+import { evaluateAutomaticDcFaults } from './installed-dc-fault.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
 import type { evaluateInstalledPvArrays } from './installed-pv-array.js';
@@ -46,6 +50,7 @@ export const evaluateInstalledPowerTopology = (
 ) => {
   const {
     request,
+    topology,
     bindings,
     edges,
     decide,
@@ -478,12 +483,26 @@ export const evaluateInstalledPowerTopology = (
     validateProjectDefault(request.requirements.project_default_policy);
   // The backend owns policy execution and snapshot hashing. The canonical
   // validator can still use circuit contracts in the browser package.
+  const connectivity = topology.automatic_dc_faults
+    ? installedFaultConnectivity(context, assembly)
+    : undefined;
+  const automatic =
+    topology.automatic_dc_faults && connectivity
+      ? evaluateAutomaticDcFaults(
+          context,
+          topology.automatic_dc_faults,
+          connectivity,
+          fittedRuns,
+          assembly,
+        )
+      : undefined;
   const installedCircuits = evaluateInstalledCircuits(
     context,
     evaluateStandardsSizing,
     resolveProjectDefault,
     electricalStandardsRegistry.version,
     qualifiedCarryByEdge,
+    automatic?.overrides,
   );
   if (standardsPlan) {
     const installedScopeIds = new Set(
@@ -806,6 +825,8 @@ export const evaluateInstalledPowerTopology = (
       installedCircuits,
       fittedRuns,
       assembly,
+      automatic,
+      connectivity,
     );
     for (const [id, proof] of installedCircuits) {
       if (!proof.deferred_exposures) continue;
@@ -1886,6 +1907,13 @@ export const evaluateInstalledPowerTopology = (
     }
   }
   if (!resolveExposures)
-    evaluateSourceProtectionCoverage(context, installedCircuits, fittedRuns, assembly);
+    evaluateSourceProtectionCoverage(
+      context,
+      installedCircuits,
+      fittedRuns,
+      assembly,
+      automatic,
+      connectivity,
+    );
   return { bindingStates, routedSources };
 };

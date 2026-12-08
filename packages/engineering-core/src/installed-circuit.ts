@@ -551,6 +551,7 @@ export function evaluateInstalledCircuits(
   resolveDefault: typeof resolveProjectDefault,
   registryVersion: string,
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
+  derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
 ) {
   const { topology, request, edges, bindings, componentFor, consume, decide, derive } = context;
   const results = new Map<
@@ -572,7 +573,8 @@ export function evaluateInstalledCircuits(
   );
   const assumption = (id: string | undefined) =>
     id !== undefined && request.assumptions.some((a) => a.id === id && !!a.statement.trim());
-  for (const circuit of topology.installed_circuits ?? []) {
+  for (const installed of topology.installed_circuits ?? []) {
+    const circuit = derivedCircuits?.get(installed.protective_edge_id) ?? installed;
     const protective = edges.get(circuit.protective_edge_id);
     const supply = request.requirements.supplies.find((s) => s.id === circuit.supply_id);
     if (
@@ -895,18 +897,28 @@ export function evaluateInstalledCircuits(
             within(fault.ac_power_factor, qualification.ac_power_factor)) ||
             undefined;
     };
+    const automaticFault =
+      derivedCircuits?.has(protective.id) && fault?.dc_time_constant_ms !== undefined
+        ? {
+            prospective_a: fault.prospective_a,
+            working_voltage_v: volts,
+            dc_time_constant_ms: fault.dc_time_constant_ms,
+          }
+        : undefined;
     const interruptApplies = contextCovered(a?.interruption);
     check(
       'interruption',
-      compare(
-        a?.use === 'supplemental'
-          ? false
-          : a && fault && interruptApplies
-            ? fault.prospective_a.max > a.interruption.prospective_a.max
+      automaticFault && a?.use !== 'supplemental'
+        ? dcFaultQualification(a?.interruption, automaticFault)
+        : compare(
+            a?.use === 'supplemental'
               ? false
-              : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
-            : undefined,
-      ),
+              : a && fault && interruptApplies
+                ? fault.prospective_a.max > a.interruption.prospective_a.max
+                  ? false
+                  : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
+                : undefined,
+          ),
       'Primary interruption needs an applicable fault-current envelope and explicit source/loop evidence. Supplemental ratings cannot serve alone.',
       fault ?? null,
     );
@@ -919,7 +931,14 @@ export function evaluateInstalledCircuits(
         : undefined;
     check(
       'clearing',
-      compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
+      automaticFault
+        ? statusOf([
+            dcFaultQualification(a?.total_clearing, automaticFault),
+            compare(
+              a?.total_clearing && fault && a.total_clearing.maximum_s <= fault.maximum_clearing_s,
+            ),
+          ])
+        : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
       'Qualified total clearing over both credible fault bounds is required. Melting or unrelated test points cannot establish clearing.',
       clearing ?? null,
     );

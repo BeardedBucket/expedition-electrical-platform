@@ -68,6 +68,9 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "automatic_dc_faults": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/automatic_dc_faults"
+                  },
                   "connection_verifications": {
                     "type": "array",
                     "items": {
