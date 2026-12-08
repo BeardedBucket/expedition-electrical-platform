@@ -22,20 +22,22 @@ import { passportDigest } from './portable-json.js';
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
-  requirements.ac_feeder?.version === 'single-phase-ac-feeder.v3' ||
-  requirements.central_dc_feeder?.version === 'central-dc-feeder.v3'
-    ? 'architecture-generation/2.6.0'
-    : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
-      ? 'architecture-generation/2.5.0'
-      : requirements.ac_feeder
-        ? 'architecture-generation/2.4.0'
-        : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
-          ? 'architecture-generation/2.3.0'
-          : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
-            ? 'architecture-generation/2.2.0'
-            : requirements.central_dc_feeder
-              ? DC_FEEDER_GENERATOR_REVISION
-              : ARCHITECTURE_GENERATOR_REVISION;
+  requirements.central_dc_feeder?.version === 'central-dc-feeder.v4'
+    ? 'architecture-generation/2.7.0'
+    : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v3' ||
+        requirements.central_dc_feeder?.version === 'central-dc-feeder.v3'
+      ? 'architecture-generation/2.6.0'
+      : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
+        ? 'architecture-generation/2.5.0'
+        : requirements.ac_feeder
+          ? 'architecture-generation/2.4.0'
+          : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
+            ? 'architecture-generation/2.3.0'
+            : requirements.charging_sources.some((source) => source.reverse_load_id !== undefined)
+              ? 'architecture-generation/2.2.0'
+              : requirements.central_dc_feeder
+                ? DC_FEEDER_GENERATOR_REVISION
+                : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -275,6 +277,27 @@ export const buildArchitectureCandidate = (
       'Every bounded load route crosses the same required house feeder. Source and storage connections retain their independent obligations.',
     );
   }
+  const radialRequirements = req.central_dc_feeder?.groups ?? [];
+  const mainReverse = radialRequirements.some(({ charging_source_id }) => charging_source_id)
+    ? wire(loadBus.id, house.id)
+    : undefined;
+  const radialGroups = new Map(
+    radialRequirements.map((group, index) => {
+      const bus = { ...house, id: 'domain.distribution.secondary.' + group.id };
+      domains.push(bus);
+      const feed = wire(loadBus.id, bus.id);
+      const reverse = group.charging_source_id ? wire(bus.id, loadBus.id) : undefined;
+      decide(
+        'distribution.' + group.id,
+        'secondary_distribution_feeder',
+        'structurally_viable',
+        ['/requirements/central_dc_feeder/groups/' + index],
+        [loadBus.id, bus.id, feed],
+        'The secondary group has its own radial house-voltage feeder and exact downstream demands.',
+      );
+      return [group.id, { bus, feed, reverse }];
+    }),
+  );
   decide(
     'house-voltage',
     'house_voltage_choice',
@@ -450,24 +473,31 @@ export const buildArchitectureCandidate = (
       source.reverse_load_id ? [source.reverse_load_id] : [],
     ),
   );
-  for (const demandGroup of groupArchitectureDemands(req.loads)) {
+  for (const demandGroup of groupArchitectureDemands(req.loads, req.central_dc_feeder?.groups)) {
     const group = {
       ...demandGroup,
       members: demandGroup.members.filter(({ load }) => !reverseLoads.has(load.id)),
     };
     if (!group.members.length) continue;
-    const domain: InstalledElectricalDomain = {
-      id: `domain.load-group.${group.id}`,
-      ...group.domain,
-    };
-    domains.push(domain);
+    const groupId = req.central_dc_feeder?.groups?.find(({ load_ids }) =>
+      load_ids.includes(group.members[0]!.load.id),
+    )?.id;
+    const radial = groupId ? radialGroups.get(groupId) : undefined;
     const differs =
-      domain.nominal_voltage_v !== undefined &&
-      domain.nominal_voltage_v !== house.nominal_voltage_v;
+      group.domain.nominal_voltage_v !== undefined &&
+      group.domain.nominal_voltage_v !== house.nominal_voltage_v;
     const needsPath =
-      domain.kind !== 'dc' ||
+      group.domain.kind !== 'dc' ||
       differs ||
       group.members.some(({ load }) => load.requires_isolation === true);
+    const directSecondary =
+      radial && !needsPath && group.domain.nominal_voltage_v === house.nominal_voltage_v;
+    const domain: InstalledElectricalDomain = directSecondary
+      ? radial.bus
+      : { id: `domain.load-group.${group.id}`, ...group.domain };
+    if (!directSecondary) domains.push(domain);
+    const groupBus = radial?.bus ?? loadBus;
+    const groupFeeder = radial ? [...feeder, radial.feed] : feeder;
     const refs: ArchitectureProvenance[] = [];
     const endpointIds: string[] = [];
     for (const { load, index } of group.members) {
@@ -537,7 +567,7 @@ export const buildArchitectureCandidate = (
     let prefix: string[];
     let routeSource = house.id;
     if (!needsPath) {
-      prefix = [...feeder, wire(loadBus.id, domain.id)];
+      prefix = directSecondary ? groupFeeder : [...groupFeeder, wire(groupBus.id, domain.id)];
     } else {
       const ac = domain.kind === 'ac';
       const combined = ac && choices.ac_function_arrangement === 'combined';
@@ -564,7 +594,7 @@ export const buildArchitectureCandidate = (
           [role.id],
           'Required conversion is explicitly disallowed by supplied generation policy.',
         );
-      let feed = loadBus;
+      let feed = groupBus;
       const feedEdges: string[] = [];
       const intermediate = group.members[0]!.load.dc_supply;
       if (ac && intermediate && intermediate.voltage_v !== house.nominal_voltage_v) {
@@ -728,7 +758,7 @@ export const buildArchitectureCandidate = (
         );
       routeSource = transferDomain?.id ?? house.id;
       prefix = [
-        ...feeder,
+        ...groupFeeder,
         ...feedEdges,
         wire(transferDomain?.id ?? feed.id, `${role.id}.${transferDomain ? 'input' : 'dc'}`),
         edge,
@@ -842,11 +872,20 @@ export const buildArchitectureCandidate = (
         provenance(`${pointer}/domain`, `source-voltage.${source.id}`),
       );
     isolation(role, 'charge', source.requires_isolation, `${pointer}/requires_isolation`, decision);
+    const groupId = radialRequirements.find(
+      ({ charging_source_id }) => charging_source_id === source.id,
+    )?.id;
+    const radialSource = groupId ? radialGroups.get(groupId) : undefined;
     routes.push({
       id: `charge.${source.id}`,
       from: domain.id,
       to: house.id,
-      edge_ids: [wire(domain.id, `${role.id}.input`), edge, wire(`${role.id}.dc`, house.id)],
+      edge_ids: [
+        wire(domain.id, `${role.id}.input`),
+        edge,
+        wire(`${role.id}.dc`, radialSource?.bus.id ?? house.id),
+        ...(radialSource?.reverse && mainReverse ? [radialSource.reverse, mainReverse] : []),
+      ],
       provenance: refs,
     });
     if (source.reverse_load_id) {

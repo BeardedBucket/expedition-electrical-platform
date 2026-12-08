@@ -5,7 +5,12 @@ import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
-import { isInstalledDesign, usesExactPv } from './dc-system-design-contracts.js';
+import {
+  appliesToParallelStock,
+  parallelPoleBounds,
+  type FittedParallelSharing,
+} from './parallel-conductor-bounds.js';
+import { isInstalledDesign, usesExactPv, usesExpandedFit } from './dc-system-design-contracts.js';
 import type { DcSolarArrayChoice, evaluateSolarArray } from './dc-system-design-pv.js';
 import type { InstalledPvArray } from './installed-pv-array.js';
 import { type planDcStorageAssembly, storageAssemblyDuty } from './dc-system-design-storage.js';
@@ -20,7 +25,7 @@ import type {
   FittedConductorRun,
   Termination,
 } from './installed-circuit.js';
-import { dcFaultQualification } from './installed-circuit.js';
+import { circuitLegResistance, dcFaultQualification } from './installed-circuit.js';
 import type { InstalledPowerBinding, InstalledPowerEdge } from './installed-power-topology.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
@@ -30,7 +35,7 @@ import { rankDiscreteProtection } from './discrete-protection-selection.js';
 import {
   matingPoint,
   pvCableAssemblyFit,
-  pvMates,
+  pvCableEndFit,
   type FittedDcCableAssembly,
 } from './pv-mating-assembly.js';
 import { statusOf } from './nominal-domain-semantics.js';
@@ -54,6 +59,8 @@ type Lead = {
   cable: DcDesignCable;
   drop_v: number | null;
   adequate?: boolean;
+  positive_current_a?: number | null;
+  negative_current_a?: number | null;
 };
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -136,70 +143,137 @@ function proposeLead(
     'positive',
     'positive',
   ],
+  parallel?: {
+    sharing: FittedParallelSharing;
+    positive_count: number;
+    negative_count: number;
+    hasProjectBasis: (id: string) => boolean;
+  },
 ): Lead {
-  const candidates = cables.map((cable) => {
-    const leg = cable.cable;
-    const thermal = leg.thermal;
-    const resistance = leg.resistance;
-    const current_a = watts / volts;
-    const design_current_a = watts / (volts - basis.maximum_drop_v);
-    const drop =
-      resistance && leg.conductor_temperature_c !== undefined
-        ? calculateConductor({
-            currentA: current_a,
-            nominalVoltageV: volts,
-            oneWayLengthM: length_m + return_length_m,
-            roundTrip: false,
-            resistanceOhmPerM:
-              (resistance.resistivity_ohm_mm2_per_m / leg.area_mm2) *
-              (1 +
-                resistance.temperature_coefficient_per_c *
-                  (leg.conductor_temperature_c - resistance.reference_temperature_c)),
-          })
-        : undefined;
-    const drop_v = drop?.ok ? drop.value.voltageDropV : null;
-    const design_drop_v = drop?.ok ? design_current_a * drop.value.resistanceOhm : null;
-    const fit =
-      from &&
-      to &&
-      [from, to].every(
-        (side, index) =>
-          attachment(
-            side,
-            side.binding.id,
-            terminalPoles[index]!,
-            cable,
-            volts,
-            design_current_a,
-            basis.ambient_c,
-          ).mating_verified,
-      );
-    const checks = [
-      thermal && thermal.ampacity_a >= Math.max(design_current_a, minimumProtectedCurrent),
-      leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= volts,
-      design_drop_v === null ? undefined : design_drop_v <= basis.maximum_drop_v,
-    ];
-    // An absent fault premise cannot hide a known deficiency or make an
-    // undersized cable preferable to a candidate with adequate known limits.
-    const adequate = checks.includes(false)
-      ? false
-      : checks.every((check) => check === true) && fit === true && basis.fault
-        ? true
-        : undefined;
-    return {
-      wire,
-      watts,
-      current_a,
-      design_current_a,
-      design_drop_v,
-      voltage_v: volts,
-      length_m,
-      return_length_m,
-      cable,
-      drop_v,
-      ...(adequate === undefined ? {} : { adequate }),
-    };
-  });
+  const applicableStock =
+    parallel &&
+    cables.filter(({ cable }) => appliesToParallelStock(cable, parallel.sharing.conductor_profile));
+  const candidates = (applicableStock && applicableStock.length ? applicableStock : cables).map(
+    (cable) => {
+      const leg = cable.cable;
+      const thermal = leg.thermal;
+      const resistance = leg.resistance;
+      const current_a = watts / volts;
+      const design_current_a = watts / (volts - basis.maximum_drop_v);
+      const drop =
+        resistance && leg.conductor_temperature_c !== undefined
+          ? calculateConductor({
+              currentA: current_a,
+              nominalVoltageV: volts,
+              oneWayLengthM: length_m + return_length_m,
+              roundTrip: false,
+              resistanceOhmPerM:
+                (resistance.resistivity_ohm_mm2_per_m / leg.area_mm2) *
+                (1 +
+                  resistance.temperature_coefficient_per_c *
+                    (leg.conductor_temperature_c - resistance.reference_temperature_c)),
+            })
+          : undefined;
+      const pole = (conductor: 'positive' | 'negative', length: number) => {
+        if (
+          !parallel ||
+          !parallel.hasProjectBasis(parallel.sharing.resistance_assumption_id) ||
+          !appliesToParallelStock(leg, parallel.sharing.conductor_profile) ||
+          leg.thermal?.ambient_c !== parallel.sharing.ambient_c
+        )
+          return;
+        return parallelPoleBounds(
+          Array.from(
+            {
+              length: conductor === 'positive' ? parallel.positive_count : parallel.negative_count,
+            },
+            () => ({
+              ...leg,
+              length_m: length,
+            }),
+          ),
+          conductor === 'positive'
+            ? parallel.sharing.positive_contacts
+            : parallel.sharing.negative_contacts,
+          parallel.sharing.conductor_temperature_c,
+          parallel.hasProjectBasis,
+        );
+      };
+      const positive = pole('positive', length_m);
+      const negative = pole('negative', return_length_m);
+      const positiveA = design_current_a * Math.max(...(positive?.fractions ?? [1]));
+      const negativeA = design_current_a * Math.max(...(negative?.fractions ?? [1]));
+      const loop =
+        positive && negative && positive.maximum_equivalent_ohm + negative.maximum_equivalent_ohm;
+      const drop_v = parallel
+        ? loop
+          ? current_a * loop
+          : null
+        : drop?.ok
+          ? drop.value.voltageDropV
+          : null;
+      const design_drop_v = parallel
+        ? loop
+          ? design_current_a * loop
+          : null
+        : drop?.ok
+          ? design_current_a * drop.value.resistanceOhm
+          : null;
+      const fit =
+        from &&
+        to &&
+        [from, to].every(
+          (side, index) =>
+            attachment(
+              side,
+              side.binding.id,
+              terminalPoles[index]!,
+              cable,
+              volts,
+              terminalPoles[index] === 'negative' ? negativeA : positiveA,
+              basis.ambient_c,
+            ).mating_verified,
+        );
+      const checks = [
+        thermal &&
+          (thermal.ampacity_a < minimumProtectedCurrent ||
+          ((!parallel || positive) && thermal.ampacity_a < positiveA) ||
+          ((!parallel || negative) && thermal.ampacity_a < negativeA)
+            ? false
+            : !parallel || (positive && negative)
+              ? true
+              : undefined),
+        leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= volts,
+        design_drop_v === null ? undefined : design_drop_v <= basis.maximum_drop_v,
+      ];
+      // An absent fault premise cannot hide a known deficiency or make an
+      // undersized cable preferable to a candidate with adequate known limits.
+      const adequate = checks.includes(false)
+        ? false
+        : checks.every((check) => check === true) && fit === true && basis.fault
+          ? true
+          : undefined;
+      return {
+        wire,
+        watts,
+        current_a,
+        design_current_a,
+        design_drop_v,
+        voltage_v: volts,
+        length_m,
+        return_length_m,
+        cable,
+        drop_v,
+        ...(parallel
+          ? {
+              positive_current_a: positive ? positiveA : null,
+              negative_current_a: negative ? negativeA : null,
+            }
+          : {}),
+        ...(adequate === undefined ? {} : { adequate }),
+      };
+    },
+  );
   const rank = (fit: boolean | undefined) => (fit === true ? 0 : fit === undefined ? 1 : 2);
   candidates.sort(
     (a, b) =>
@@ -265,6 +339,28 @@ export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly Dc
           if (!conversion.ok) return;
           watts = conversion.value.inputPowerW;
         }
+      }
+    }
+    if (input.distribution_groups?.some(({ charging_source_id }) => charging_source_id)) {
+      // Opposing contributions on the same two-terminal radial feeder cancel
+      // at the node in each coincident window. The two logical directions still
+      // retain separate witnesses for fault feeds and projected operation.
+      for (const edge of graph.edges) {
+        if (
+          edge.kind !== 'wire' ||
+          !(edge.from === 'house' || edge.from.startsWith('domain.distribution.')) ||
+          !(edge.to === 'house' || edge.to.startsWith('domain.distribution.'))
+        )
+          continue;
+        const opposite = graph.edges.find(
+          (candidate) =>
+            candidate.kind === 'wire' && candidate.from === edge.to && candidate.to === edge.from,
+        );
+        if (!opposite || edge.id > opposite.id) continue;
+        const forward = totals.get(edge.id) ?? 0;
+        const reverse = totals.get(opposite.id) ?? 0;
+        totals.set(edge.id, Math.max(0, forward - reverse));
+        totals.set(opposite.id, Math.max(0, reverse - forward));
       }
     }
     for (const [id, watts] of totals) peaks.set(id, Math.max(peaks.get(id) ?? 0, watts));
@@ -336,7 +432,7 @@ function emitRun(
             'positive',
             lead.cable,
             lead.voltage_v,
-            lead.design_current_a,
+            lead.positive_current_a ?? lead.design_current_a,
             basis.ambient_c,
           ),
         ]
@@ -360,7 +456,7 @@ function emitRun(
       'negative',
       lead.cable,
       lead.voltage_v,
-      lead.design_current_a,
+      lead.negative_current_a ?? lead.design_current_a,
       basis.ambient_c,
     ),
   );
@@ -421,15 +517,39 @@ export function fitDcDesign(
     )
       ? fault
       : undefined;
+  // Explore the project's physical feeder alternatives before stock cables
+  // and terminals, and reuse the choice for both directions of one feeder.
+  const feederModes = new Map(
+    (input.parallel_feeders ?? []).map((feeder) => [
+      feeder.feeder_id,
+      choose('feeder-conductors:' + feeder.feeder_id, feeder.alternatives, (value) => value),
+    ]),
+  );
   const routed = wirePeaks(input, bound, cases);
   if (!routed) return { issue: 'Circuit demand cannot be propagated through every selected path.' };
   const { peaks, flows } = routed;
   // The selected solar supply retains the logical source route. Its input
   // segment is realized by the installed PV array's two-pole string network.
-  const solarDomain = input.solar && 'domain.source.' + input.solar.id;
-  const original = graph.edges.filter(
-    (edge): edge is Wire => edge.kind === 'wire' && edge.from !== solarDomain,
+  const solarDomains = new Set(
+    (input.solar_groups ?? (input.solar ? [input.solar] : [])).map(
+      ({ id }) => 'domain.source.' + id,
+    ),
   );
+  const original = graph.edges.filter(
+    (edge): edge is Wire => edge.kind === 'wire' && !solarDomains.has(edge.from),
+  );
+  const missingEquipment = input.parallel_feeders?.find(
+    ({ equipment_binding }) =>
+      equipment_binding &&
+      !original.some(({ from, to }) => from === equipment_binding || to === equipment_binding),
+  );
+  if (missingEquipment)
+    return {
+      issue:
+        'The selected architecture has no exact equipment supply connection for ' +
+        missingEquipment.equipment_binding,
+      status: 'blocked' as const,
+    };
   const domainIds = new Map(graph.domains.map((d) => [d.id, d]));
   const baseBindings = new Map(graph.bindings.map((b) => [b.id, b]));
   const domain = (id: string) =>
@@ -491,17 +611,21 @@ export function fitDcDesign(
   }
   const domainsAndLoads = [
     ...graph.domains
-      .filter((d) => d.kind !== 'ac' && d.id !== solarDomain && !externalSources.has(d.id))
+      .filter((d) => d.kind !== 'ac' && !solarDomains.has(d.id) && !externalSources.has(d.id))
       .map((d) => d.id),
     ...(requirements.project_demands ?? []).map((d) => d.id),
   ];
   for (const id of domainsAndLoads) {
     const point = domain(id);
+    const group = input.distribution_groups?.find(
+      (entry) => id === 'domain.distribution.secondary.' + entry.id,
+    );
     const panels = [...input.catalog]
       .sort((a, b) => order(a.id, b.id))
       .filter(
         (r) =>
           r.product_role === 'distribution_panel' &&
+          (!group?.fixed_panel_id || group.fixed_panel_id === r.id) &&
           hasCurrentCanonicalVerification(r) &&
           r.ports?.some(
             (p) =>
@@ -517,8 +641,23 @@ export function fitDcDesign(
         p.direction === 'input' &&
         voltageFits(p.voltage_v, point.nominal_voltage_v!),
     );
-    if (!record || !port)
-      return { issue: 'No exact physical terminal or distribution product for ' + id };
+    if (!record || !port) {
+      const fixedPanel =
+        group?.fixed_panel_id && input.catalog.find(({ id }) => id === group.fixed_panel_id);
+      return {
+        issue:
+          'No exact physical terminal or distribution product for ' +
+          id +
+          (group?.fixed_panel_id ? ' with fixed panel ' + group.fixed_panel_id : ''),
+        ...(fixedPanel &&
+        hasCurrentCanonicalVerification(fixedPanel) &&
+        ((fixedPanel.product_role !== undefined &&
+          fixedPanel.product_role !== 'distribution_panel') ||
+          (fixedPanel.ports?.length && fixedPanel.ports.every((port) => port.voltage_v != null)))
+          ? { status: 'blocked' as const }
+          : {}),
+      };
+    }
     const instance_id = 'anchor.' + id;
     const binding = { id: instance_id, instance_id, port_id: port.id, domain_id: point.id };
     fittedInstances.push({ id: instance_id, status: 'selected', component_id: record.id });
@@ -603,7 +742,7 @@ export function fitDcDesign(
   const physicalSources = [
     ...sources.map(({ id }) => id),
     ...sourceDesigns
-      .filter(({ id }) => id !== input.solar?.id)
+      .filter(({ id }) => !solarDomains.has('domain.source.' + id))
       .map(({ id }) => 'domain.source.' + id),
   ];
   const completeFaults = coordinated
@@ -619,6 +758,7 @@ export function fitDcDesign(
     (wire) => [wire.from, wire.to].includes('storage.dc') && [wire.from, wire.to].includes('house'),
   );
   const pairedCable = new Map<string, DcDesignCable>();
+
   const wireFaults = new Map<string, DcDesignFault>();
   const reversePair = (wire: Wire) =>
     isInstalledDesign(input)
@@ -637,9 +777,10 @@ export function fitDcDesign(
     returnFrom = from,
     returnTo = to,
     demandWire = lead.wire,
+    faultReturnWire?: string,
   ) => {
     const { run, returnLink } = emitRun(lead, from, to, basis, returnFrom, returnTo);
-    if (returnLink) return_links.push(returnLink);
+    if (returnLink && !faultReturnWire) return_links.push(returnLink);
     const { cable, ...parameters } = lead;
     const fault = wireFaults.get(demandWire.id);
     proposed.push({
@@ -651,6 +792,16 @@ export function fitDcDesign(
         (flow) => (flow.get(demandWire.id) ?? 0) / (lead.voltage_v - basis.maximum_drop_v),
       ),
     });
+    if (faultReturnWire) {
+      const {
+        return_leg: _leg,
+        return_terminations: _terms,
+        return_endpoints: _ends,
+        return_link_ids: _links,
+        ...positive
+      } = run;
+      return { ...positive, fault_return_wire_edge_id: faultReturnWire };
+    }
     return run;
   };
 
@@ -668,11 +819,22 @@ export function fitDcDesign(
     // and gives no operating credit to the untested upstream route.
     const watts = Math.max(
       ...paired.map((other) => peaks.get(other.id) ?? 0),
-      input.schema_version === 'dc-system-design.v9' ? (load?.running_power_w ?? 0) : 0,
+      input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input)
+        ? (load?.running_power_w ?? 0)
+        : 0,
+    );
+    const remoteGroup = input.distribution_groups?.find(
+      ({ id }) =>
+        (wire.to === 'domain.distribution.secondary.' + id &&
+          wire.from === 'domain.distribution.house') ||
+        (wire.from === 'domain.distribution.secondary.' + id &&
+          wire.to === 'domain.distribution.house'),
     );
     const length =
+      remoteGroup?.feeder_length_m ??
       load?.branch_length_m ??
-      (wire.to === 'domain.distribution.house'
+      (wire.to === 'domain.distribution.house' ||
+      (wire.from === 'domain.distribution.house' && wire.to === 'house')
         ? basis.feeder_length_m
         : sourceDesigns.some(
               (source) =>
@@ -767,6 +929,28 @@ export function fitDcDesign(
         ]),
     );
     if (!device || !load || length <= basis.source_to_protector_length_m) {
+      const mainFeeder = paired.some(
+        (edge) => edge.from === 'house' && edge.to === 'domain.distribution.house',
+      );
+      const parallel = input.parallel_feeders?.find((entry) =>
+        entry.equipment_binding
+          ? [wire.from, wire.to].includes(entry.equipment_binding)
+          : entry.feeder_id === (mainFeeder ? 'main' : remoteGroup?.id),
+      );
+      const mode = parallel && feederModes.get(parallel.feeder_id);
+      const sharing =
+        mode === 'parallel' && parallel?.shared_current
+          ? {
+              ...parallel.shared_current,
+              ...(parallel.equipment_binding
+                ? { equipment_binding_id: parallel.equipment_binding }
+                : {}),
+              aggregate_current_a: watts / (volts - basis.maximum_drop_v),
+              sending_voltage_v: volts,
+              maximum_drop_v: basis.maximum_drop_v,
+              ambient_c: basis.ambient_c,
+            }
+          : undefined;
       const reused = mirroredWire ? pairedCable.get(physicalId) : undefined;
       const lead = proposeLead(
         wire,
@@ -779,9 +963,72 @@ export function fitDcDesign(
         from,
         to,
         choose,
+        length,
+        undefined,
+        sharing && parallel
+          ? {
+              sharing,
+              positive_count: parallel.positive_count,
+              negative_count: parallel.negative_count,
+              hasProjectBasis: (id) =>
+                input.assumptions.some(
+                  (a) => a.id === id && a.origin === 'project' && !!a.statement.trim(),
+                ),
+            }
+          : undefined,
       );
       if (mirroredWire) pairedCable.set(physicalId, lead.cable);
-      fitted_conductors.push(addLead(lead, from, to));
+      const fitted = addLead(lead, from, to);
+      const run: FittedConductorRun =
+        parallel && input.schema_version === 'dc-system-design.v11'
+          ? {
+              ...fitted,
+              fault_exposure: {
+                scope: 'concurrent_feeds',
+                ...(parallel.simultaneous_fault
+                  ? { simultaneous: parallel.simultaneous_fault }
+                  : {}),
+              },
+            }
+          : fitted;
+      fitted_conductors.push(
+        parallel && mode === 'parallel' && run.return_leg
+          ? {
+              ...run,
+              parallel_feeder: {
+                assumption_id: parallel.assumption_id,
+                sharing_basis: sharing
+                  ? 'bounded_resistance_sharing'
+                  : 'full_circuit_current_per_leg',
+                ...(sharing ? { shared_current: sharing } : {}),
+                additional_legs: [
+                  ...(parallel.positive_count === 2
+                    ? [
+                        {
+                          id: physicalId + '.parallel-positive',
+                          conductor: 'positive' as const,
+                          leg: run.outgoing,
+                          terminations: (run.terminations ?? []).map((term) => ({ ...term })),
+                        },
+                      ]
+                    : []),
+                  ...(parallel.negative_count === 2
+                    ? [
+                        {
+                          id: physicalId + '.parallel-negative',
+                          conductor: 'negative' as const,
+                          leg: run.return_leg,
+                          terminations: (run.return_terminations ?? []).map((term) => ({
+                            ...term,
+                          })),
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            }
+          : run,
+      );
       continue;
     }
     const instance_id = 'branch-protector.' + load.id;
@@ -827,6 +1074,9 @@ export function fitDcDesign(
       upstream?.binding.id === 'storage.dc'
         ? basis.feeder_length_m + basis.converter_lead_length_m
         : basis.converter_lead_length_m;
+    const radialBranch = input.distribution_groups?.some(({ load_ids }) =>
+      load_ids.includes(load.id),
+    );
     const beforeLead = proposeLead(
       before,
       watts,
@@ -838,7 +1088,7 @@ export function fitDcDesign(
       from,
       lineEnd,
       choose,
-      upstreamLength,
+      radialBranch ? 0 : upstreamLength,
     );
     const afterLead = proposeLead(
       after,
@@ -851,7 +1101,7 @@ export function fitDcDesign(
       outputEnd,
       to,
       choose,
-      length + upstreamLength,
+      radialBranch ? length : length + upstreamLength,
     );
     const linePoint = pair(lineEnd, 'positive');
     const compatibleLine =
@@ -871,8 +1121,10 @@ export function fitDcDesign(
       });
     // A single-pole breaker has no negative field terminal. Its paired return
     // reaches the upstream equipment through the specified routing corridor.
-    fitted_conductors.push(addLead(beforeLead, from, lineEnd, upstream, from, wire));
-    const run = addLead(afterLead, outputEnd, to, upstream, to, wire);
+    fitted_conductors.push(
+      addLead(beforeLead, from, lineEnd, upstream, from, wire, radialBranch ? after.id : undefined),
+    );
+    const run = addLead(afterLead, outputEnd, to, radialBranch ? from : upstream, to, wire);
     const sourceEnvelope = upstream?.record.ports
       ?.find((p) => p.id === upstream.binding.port_id)
       ?.circuit_operating_envelopes?.find(
@@ -991,6 +1243,9 @@ export function fitDcDesign(
             maximum_voltage_v:
               sourceFault?.working_voltage_v.max ?? domain(source.id).nominal_voltage_v!,
             prospective_fault_a: envelope.prospective_a.max,
+            ...(input.schema_version === 'dc-system-design.v11'
+              ? { minimum_prospective_fault_a: envelope.prospective_a.min }
+              : {}),
             allowable_clearing_s: envelope.maximum_clearing_s,
             dc_time_constant_ms: envelope.dc_time_constant_ms,
             assumption_id: sourceFault?.assumption_id ?? basis.combined_fault_basis_id!,
@@ -1056,11 +1311,41 @@ export function fitDcDesign(
           ...(allocated.handoff.fitted_conductors ?? []),
           ...(allocated.handoff.installed_circuits ?? []).flatMap((circuit) => circuit.runs),
         ].find((entry) => entry.wire_edge_id === owner.wire.id)!;
+        const modelResistance = (conductor: 'positive' | 'negative') => {
+          const primary = conductor === 'positive' ? run.outgoing : run.return_leg;
+          if (!primary) return;
+          const legs = [
+            primary,
+            ...run
+              .parallel_feeder!.additional_legs.filter((item) => item.conductor === conductor)
+              .map(({ leg }) => leg),
+          ];
+          const resistances = legs.map((leg) =>
+            circuitLegResistance(leg, (id) =>
+              input.assumptions.some(
+                (basis) => basis.id === id && basis.origin === 'project' && basis.statement.trim(),
+              ),
+            ),
+          );
+          return resistances.every((resistance) => resistance !== undefined && resistance > 0)
+            ? 1 / resistances.reduce<number>((sum, resistance) => sum + 1 / resistance!, 0)
+            : undefined;
+        };
+        const positiveOhms = run.parallel_feeder ? modelResistance('positive') : undefined;
+        const negativeOhms = run.parallel_feeder ? modelResistance('negative') : undefined;
         return {
           id: physical_id,
           cable_id: owner.cable_id,
+          ...(positiveOhms !== undefined && negativeOhms !== undefined
+            ? { modeled_conductor_loop_ohm: positiveOhms + negativeOhms }
+            : {}),
           positive_conductor: run.outgoing,
-          negative_conductor: run.return_leg,
+          ...(run.return_leg ? { negative_conductor: run.return_leg } : {}),
+          ...(run.fault_return_wire_edge_id
+            ? { fault_return_wire_edge_id: run.fault_return_wire_edge_id }
+            : {}),
+          ...(run.parallel_feeder ? { parallel_feeder: run.parallel_feeder } : {}),
+          ...(run.fault_exposure ? { fault_exposure: run.fault_exposure } : {}),
           positive_terminations: run.terminations ?? [],
           negative_terminations: run.return_terminations ?? [],
           directions: routes.map((lead) => ({
@@ -1280,8 +1565,24 @@ export function fitDcPvArray(
               );
               const state = statusOf([
                 pvCableAssemblyFit(record, joint, { ...cable.cable, length_m: length }),
-                pvMates(ends[0], cableEnds[0], poles[0]),
-                pvMates(ends[1], cableEnds[1], poles[1]),
+                pvCableEndFit(
+                  record,
+                  joint.from_point_id,
+                  points[0],
+                  ends[0],
+                  cableEnds[0],
+                  poles[0],
+                  !!input.solar_groups,
+                ),
+                pvCableEndFit(
+                  record,
+                  joint.to_point_id,
+                  points[1],
+                  ends[1],
+                  cableEnds[1],
+                  poles[1],
+                  !!input.solar_groups,
+                ),
               ]);
               return { record, cable, joint, state };
             });
@@ -1327,6 +1628,20 @@ export function fitDcPvArray(
               endpoint_id: binding.id,
               conductor: poles[i]!,
               ...(points[i] ? { point_id: points[i]!.id } : {}),
+              ...(input.solar_groups &&
+              joint?.record.preterminated_dc_cable?.field_end &&
+              joint.record.preterminated_dc_cable.field_end.point_id ===
+                (i === 0 ? joint.joint.from_point_id : joint.joint.to_point_id)
+                ? attachment(
+                    i === 0 ? from : to,
+                    binding.id,
+                    poles[i]!,
+                    lead.cable,
+                    volts,
+                    lead.design_current_a,
+                    basis.ambient_c,
+                  )
+                : {}),
             })),
           },
           ...(joint ? { assembly: { instance_id, ...joint.joint } } : {}),
@@ -1343,7 +1658,7 @@ export function fitDcPvArray(
             poles[i]!,
             lead.cable,
             volts,
-            lead.design_current_a,
+            lead.positive_current_a ?? lead.design_current_a,
             basis.ambient_c,
           ),
         ),
@@ -1502,7 +1817,8 @@ export function fitDcStorageInterconnections(
         row.rating.continuous_a >= peak &&
         // A PV-rated protector can coexist in the E4 catalog. Its high
         // working voltage alone cannot rate interruption in the house loop.
-        (!input.solar || voltageFits(row.rating.interruption?.voltage_v, volts)) &&
+        (!(input.solar || input.solar_groups) ||
+          voltageFits(row.rating.interruption?.voltage_v, volts)) &&
         row.record.switching?.controlled_relationship_ids.includes(row.relationship_id),
     );
     const selectedProtection =

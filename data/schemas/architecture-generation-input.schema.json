@@ -58,9 +58,49 @@
           "required": ["version"],
           "properties": {
             "version": {
-              "enum": ["central-dc-feeder.v1", "central-dc-feeder.v2", "central-dc-feeder.v3"]
+              "enum": [
+                "central-dc-feeder.v1",
+                "central-dc-feeder.v2",
+                "central-dc-feeder.v3",
+                "central-dc-feeder.v4"
+              ]
+            },
+            "groups": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "load_ids"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 128 },
+                  "load_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 24,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                      "maxLength": 128
+                    }
+                  },
+                  "charging_source_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                    "maxLength": 128
+                  }
+                }
+              }
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": { "required": ["groups"] },
+              "then": { "properties": { "version": { "const": "central-dc-feeder.v4" } } }
+            }
+          ]
         },
         "loads": {
           "type": "array",

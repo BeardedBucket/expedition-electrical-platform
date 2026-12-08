@@ -415,6 +415,15 @@ type Fixture = ReturnType<typeof fixture>;
 const check = (f: Fixture, id: string) =>
   f.run().decisions.find((d) => d.id === 'circuit:protect:' + id)!;
 describe('fitted branch protection and wiring in Phase 3', () => {
+  it('requires the fuse holder on the exact fitted circuit independently of stock availability', () => {
+    const fitted = fixture('dc', 'fuse');
+    expect(check(fitted, 'holder').status).toBe('satisfied');
+    delete fitted.circuit.holder;
+    expect(check(fitted, 'holder').status).toBe('unresolved');
+    expect(fitted.run().decisions.find(({ id }) => id === 'installed-zone:protect')?.status).toBe(
+      'unresolved',
+    );
+  });
   it.each([
     ['fuse', 'primary', 'dc', 'satisfied'],
     ['fuse', 'supplemental', 'dc', 'blocked'],

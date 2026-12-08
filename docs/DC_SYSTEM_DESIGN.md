@@ -562,6 +562,163 @@ See the [E6A capability assessment](E6A_CAPABILITY_ASSESSMENT.md) and
 The [projected-operation cases](../packages/engineering-core/tests/dc-design-projections.test.ts)
 exercise the exact fitted evidence and its limits.
 
+## E6B radial installations and fitted inventory
+
+Design input `dc-system-design.v10` and result `dc-system-design-result.v11`
+add the expanded physical proposal. Central DC feeder v4 uses architecture
+generation 2.7.0. The installed portfolio, radial return and parallel-feeder
+proofs use 1.15.0. The E6A mission v2, installed dispatch v3 and its exact
+fitted projection rules continue to own chronological qualification.
+Earlier design and installed proof revisions keep their replay scope.
+
+Up to four PV groups and four secondary groups bound the additional
+route, attachment and Passport workload within the existing per-voltage
+attempt and operating-case limits. Revisit those admission bounds when
+larger fitted portfolios have measured replay and search coverage.
+
+An optional collection of independently identified PV groups replaces the
+single solar requirement for a portfolio. Each group uses the existing E4
+voltage, current, tracker, protection and mating consumers. Group projects
+supply mounting, cell and resource premises. Exact module and controller
+records supply their own published limits. Per-interval fractions are DC
+resource premises before clipping. An omitted initial fraction is unknown.
+Existing module geometry and controller retention are explicit. A fixed
+model alone is a selection constraint. Each controller's distinct output
+and possible fault feed survive a zero-normal-generation window.
+
+Secondary distribution groups are a radial house-voltage topology. They
+assign loads and can locate one separately selected DC/PV charging source
+at each group. The feeder direction is calculated from coincident served
+loads and dispatched source power, including conversion inputs where
+applicable. The producer preserves both declared directions where a local
+source can export. Each direction has its own electrical and source-feed
+obligations even when it shares the same physical copper. Independent
+upstream protection and return continuity remain part of the installed
+proof. A single-pole branch has a positive pre-device lead and one physical
+negative return to the nearest distribution panel. The exact fitted
+pre-device fault witness references that branch return.
+
+A feeder can offer single and parallel alternatives in explicit project
+order. The bounded parallel arrangement allows two independently
+identified legs per polarity, using the same qualified cable stock and
+route for each group. Per-leg installation uses the established allocation
+and termination checks, including distinct field positions and rated rail
+ties. Each surviving leg must be able to carry the complete bounded current.
+The supported common-protection case requires each independently verified
+integral source application to cover each actual leg. Other protection
+arrangements remain unestablished. The conductor-only parallel resistance
+uses independently retained physical lengths and temperature basis. It
+does not give the energy trajectory cable-loss credit or grant an increase
+in permitted ampacity.
+
+PV cables may use a factory keyed end and a separately documented
+field-terminable tail. The keyed side uses exact published reciprocal
+mating. The field side uses conductor geometry, applicable terminal ratings
+and the declared polarity. The cable and its included conductor use one
+physical purchasing identity. Unknown mating stays unresolved and known
+incompatible polarity or interface evidence blocks.
+
+The versioned fitted inventory identifies retained and new physical
+instances, installed string membership, individual conductor lengths and
+terminals, required accessories and known individual cost or weight
+observations. A bidirectional logical pair supplies one physical positive
+and one physical negative record. An installation-level identity links
+inventory to all operating windows. Missing required physical data remains
+visible as an open requirement.
+
+| Engineering-to-data addition | Owner and applicability | Representation and consumer | Acceptance and real evidence |
+| --- | --- | --- | --- |
+| Array and controller ownership, environmental envelopes and W availability | Product owns module and controller ratings. Project owns resource fractions, °C conditions, mounting, fixed geometry and retained units. | `solar_groups`, `pv_arrays`, exact E4 PV proof and shared dispatch. | Synthetic separate controllers of the same model, mixed module models, fixed overvoltage and zero dispatch. Existing individual tracked PV evidence remains subject to its original holds. |
+| Distribution attachment and directional feeder duty | Project assigns radial loads, local source, routing m and coincident cases. Product owns usable terminals, rail A/V ratings and fault applicability. | `distribution_groups`, central DC feeder v4, existing fitted terminal and source-protection consumers. | Synthetic independent branch loads and alternate feed, including known incompatible fixed panel. Earlier rail and source evidence retains original authority. |
+| Independent parallel legs and shared protection | Project owns full-current loss-of-leg bound and routing. Product owns exact attachments, conductor ratings and integral fault coverage. | `parallel_feeders`, `parallel_feeder`, battery/source protection, conductor and termination checks. | Synthetic single and asymmetric parallel options, exact physical lengths and missing sharing premise. No new real-product permission is asserted. |
+| Keyed lead and field tail | Product owns mating designation, polarity and cable construction. Project owns route, fitted terminals and ambient. | `preterminated_dc_cable.field_end`, PV mating and installed termination consumers. | Synthetic mixed and keyed controls. Real connector identity requires applicable source evidence. |
+| Stable inventory and explicit acquisition | Fitted installation owns component/conductor identity and quantity; review owns weight evidence and commercial inputs own price. | `fitted_inventory` derived from the exact Passport and fitted circuit realization. | Synthetic distinct identical controllers, retained roof hardware, bidirectional paired cable and factory cable inclusion. Unknown values are retained. |
+
+## E6B bounded shared-current equipment connections
+
+Design input `dc-system-design.v11` and result `dc-system-design-result.v12`
+add the shared-current interpretation. Installed proof 1.16.0 applies to
+fitted resistance sharing or the current concurrent-feeds protection scope.
+Inventory v2 also records the separate fitted fuse-holder obligation. The
+E6B v10 input, v11 result, 1.15.0 proof and v1 inventory reconstruct the
+intermediate interpretation. Central feeder v4, architecture generation
+2.7.0, AC proof v3, and E6A mission v2 and dispatch v3 retain their contracts.
+
+A project can request a conductor alternative for an exact inverter,
+inverter-charger or storage power binding. Phase 5 still selects and binds
+the product and port. Existing radial targets remain available. The fitter
+chooses cable inventory and exact physical terminations. A manufacturer
+permission identifies an exact port, polarity, pair of positions and
+conductive relationship. The allocator reserves those positions together
+and accounts for every conductor on the rail. The aggregate directed
+current enters the rail calculation once. Each attachment separately
+receives its own bounded current.
+
+The two legs of one polarity use the supported common stock and route
+profile. A project witness binds conductor material, area, insulation,
+routing, bundle size, installed ambient, conductor temperature interval
+and the resistance envelope of the two installed contacts on each leg. Each pole has its own contact
+interval. For two legs the upper fraction of one leg is
+`R_other,max / (R_self,min + R_other,max)`. The two fractions bound their
+individual worst cases and need not add to one. Each pole's worst
+equivalent resistance uses its upper bounds. The sum of the positive and
+negative equivalents determines the maximum loop drop. The producer
+sizes constant-power demand at the minimum voltage allowed by the
+project drop budget. The installed proof rechecks routed current and the
+selected sending and receiving voltage and current limits in each
+coincident normal scenario.
+
+After one leg opens, the surviving leg carries the full bounded current.
+The loss case uses the surviving leg's resistance and the other pole's
+normal equivalent. The independently published hardware response and
+project commissioning premise establish the scope and interruption
+time. Each conductor and terminal covers that current through the
+response. The equipment latches unavailable with zero current until
+manual reset. Ordinary aggregate overcurrent protection does not
+establish this response. This envelope covers one opening event. The
+project defines the applicable maintenance/reset boundary.
+
+Each discovered source retains its independent interruption and return
+qualification. A versioned simultaneous premise separately identifies
+the connected contributors, coincident per-source prospective current
+intervals, joint current at any one affected leg, working voltage,
+DC time constant and the supported clearing window. The independent
+source clearing statements must cover the concurrent source intervals.
+The installed proof conservatively applies joint upper current squared
+times maximum duration to every affected leg, terminal and exact
+conductive relationship. It does not allocate fault current using the
+normal sharing ratios. A connected controller with zero dispatch
+remains in the feed inventory unless isolation is independently proved.
+Selecting a single-conductor alternative preserves the joint fault
+obligation on that circuit.
+
+| Engineering-to-data addition                                                  | Owner and applicability                                                                                                                                                                                         | Representation and consumer                                                                                                   |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Parallel permission, independent attachment positions, rail A/V and withstand | Verified manufacturer publication identifies the exact ports, terminals, conductive relationship, and applicable service and fault limits.                                                                      | `physical_connection_model.parallel_dc_connections`, terminal ratings, common attachment allocator, installed parallel proof. |
+| Independent per-pole sharing and voltage drop                                 | Project owns contact Ω, temperature °C, stock/routing and exact operating duty. Product owns attachment and port limits.                                                                                        | `parallel_feeders.shared_current`, fitted lengths and exact routed power, installed loss and receiving-voltage calculation.   |
+| Availability after one open leg and per-leg transient duty                    | Manufacturer owns the port-specific latched shutdown, duration s and applicability A. Installation evidence owns fitted detection and reset. Conductor and terminal evidence support the bounded service pulse. | `parallel_dc_shutdown`, exact fitted commissioning premise and reused circuit service-event qualification.                    |
+| Individual interruption and concurrent fault exposure                         | Product owns source-specific prospective A bounds, V, DC time constant ms and clearing s. The project owns the separate coincident contributors, physical loop and conservative joint range.                    | Integral-source protection, `simultaneous_fault`, installed coverage graph and exact conductor, terminal and rail withstand.  |
+| Acquisition and fuse-holder obligations                                       | Physical fit owns distinct lengths, identities and aliases. The protective application owns the separate exact holder. Procurement owns commercially required accessories and observations.                     | Fitted inventory v2 links the holder decision, retains missing accessories, and preserves unknown price and weight.           |
+
+The synthetic inverter reference delivers 1,057.5 W AC from 1,175 W DC.
+At 24 V with a 0.5 V drop allowance the fitted duty is 50 A, above either
+32 A conductor alone. With 0.5 m conductors the independent contact
+bounds yield up to 29.47 A positive and 27.64 A negative per leg. The
+normal loop drop is 0.0668 V and the worst open-leg drop through the
+0.1 s response is 0.1027 V. The alternative uses a single suitably
+rated cable per pole. A joint 150 A bound over 0.010 s yields 225 A²s
+and fits. A separate 220 A joint exposure yields 484 A²s and blocks
+against the 300 A²s fitted envelope, even when the three source-specific
+applications pass. The source study is synthetic and the numerical
+values are fixture conditions.
+
+Mission v2 uses the same fitted arrangement and independently checks
+each directional projection against a qualified coincident vector.
+Chronological energy carries the existing fitted-loss limitation. General
+unequal parallel networks, waveform simulation, automatic fault-loop
+calculation, coordination curves, and coupled cable/contact loss or
+timed-event energy remain beyond this scope.
+
 ## Extension order
 
 Integrated review can extend transfer configurations and interlocks, detailed

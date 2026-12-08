@@ -1,4 +1,5 @@
 import type { ComponentLibraryRecord } from './component-library.js';
+import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
 import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
@@ -219,7 +220,27 @@ export interface InstalledCircuitWitness {
   readonly runs: readonly FittedConductorRun[];
 }
 
+export interface FittedParallelFeeder {
+  readonly assumption_id: string;
+  /** Each leg receives a full-load bound, including loss of another leg.
+   * Positive and return counts are independent. There is no ampacity credit. */
+  readonly sharing_basis: 'full_circuit_current_per_leg' | 'bounded_resistance_sharing';
+  readonly shared_current?: FittedParallelSharing;
+  readonly additional_legs: readonly {
+    readonly id: string;
+    readonly conductor: 'positive' | 'negative';
+    readonly leg: ConductorLeg;
+    readonly terminations: readonly Termination[];
+  }[];
+}
+
 export interface FittedConductorRun {
+  /** Retained when a design selects a single-conductor alternative. */
+  readonly fault_exposure?: {
+    readonly scope: 'concurrent_feeds';
+    readonly simultaneous?: SimultaneousDcFault;
+  };
+  readonly parallel_feeder?: FittedParallelFeeder;
   readonly wire_edge_id: string;
   /** Legacy input retained by the wire format for review and interchange.
    * New evaluations derive Table 5 from each fitted leg's properties. */
@@ -232,6 +253,9 @@ export interface FittedConductorRun {
   /** Explicit paired return for this section. It is never inferred from a
    * logical negative, chassis or AC protective-earth binding. */
   readonly return_leg?: ConductorLeg;
+  /** A single-pole branch's pre-device positive lead has no extra return.
+   * Its fault-return continuity is verified through the same branch's actual negative leg. */
+  readonly fault_return_wire_edge_id?: string;
   readonly return_basis_id?: string;
   readonly return_endpoints?: readonly string[];
   readonly return_link_ids?: readonly string[];
@@ -1164,12 +1188,32 @@ export function evaluateInstalledCircuits(
           run.return_endpoints?.map((id) => storagePhysicalBinding(context, id)?.instance_id) ?? [];
         const downstreamInstance = (bindings.get(wire.to) ?? fittedDemandBinding(context, wire.to))
           ?.instance_id;
+        const branchInput = sourceSide.find(
+          (edge) =>
+            edge?.kind === 'wire' &&
+            edge.to === protective?.from &&
+            topology.fitted_conductors?.some(
+              (candidate) =>
+                candidate.wire_edge_id === edge.id &&
+                candidate.fault_return_wire_edge_id === wire.id,
+            ),
+        );
+        const localReturn =
+          branchInput?.kind === 'wire'
+            ? topology.source_protection?.physical_endpoints?.find(
+                ({ endpoint_id }) => endpoint_id === branchInput.from,
+              )?.binding_id
+            : undefined;
+        const localReturnInstance = localReturn
+          ? bindings.get(localReturn)?.instance_id
+          : undefined;
         const sourceInstances = sourceSide
           .flatMap((s) => [
             storagePhysicalBinding(context, s!.from)?.instance_id,
             storagePhysicalBinding(context, s!.to)?.instance_id,
           ])
           .filter((id) => id && id !== protectiveInstanceId);
+        if (localReturnInstance) sourceInstances.push(localReturnInstance);
         const associated =
           !!downstreamInstance &&
           ends.includes(downstreamInstance) &&
@@ -1177,7 +1221,9 @@ export function evaluateInstalledCircuits(
             (id) =>
               id !== downstreamInstance &&
               sourceInstances.includes(id) &&
-              (!declaredSourceInstances.size || declaredSourceInstances.has(id)),
+              (id === localReturnInstance ||
+                !declaredSourceInstances.size ||
+                declaredSourceInstances.has(id)),
           );
         const returnStatus = statusOf([returnPath.status, associated ? 'satisfied' : 'unresolved']);
         protectionZoneInventoryKnown &&= returnStatus === 'satisfied';

@@ -63,6 +63,7 @@ export interface InstalledPowerTopology {
   readonly fitted_route_realization?: FittedRouteRealization;
   readonly storage_assembly?: InstalledStorageAssembly;
   readonly pv_array?: InstalledPvArray;
+  readonly pv_arrays?: readonly InstalledPvArray[];
   readonly directional_dc_conversion?: readonly InstalledDcConversionPoint[];
   readonly shared_dc_cables?: readonly {
     readonly id: string;

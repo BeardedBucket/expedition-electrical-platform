@@ -2,7 +2,7 @@ import type { FunctionalEngineeringResult } from './engineering-functions.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { InstalledPvVoltage } from './conditional-engineering.js';
 import { projectWitness } from './circuit-demand-evidence.js';
-import type { evaluateInstalledPvArray } from './installed-pv-array.js';
+import type { evaluateInstalledPvArrays } from './installed-pv-array.js';
 
 export interface EstablishedPvInputs {
   readonly maximum_calculated_voc_v?: number;
@@ -17,9 +17,10 @@ export function pathPvInputs(
   context: InstalledSystemContext,
   edge: Path,
   functional?: FunctionalEngineeringResult,
-  installedArray?: ReturnType<typeof evaluateInstalledPvArray>,
+  installedArrays?: ReturnType<typeof evaluateInstalledPvArrays>,
 ): EstablishedPvInputs {
-  if (installedArray?.path_edge_id === edge.id) {
+  const installedArray = installedArrays?.find((array) => array.path_edge_id === edge.id);
+  if (installedArray) {
     const { maximum_calculated_voc_v, calculated_array_isc_a } = installedArray;
     return {
       ...(maximum_calculated_voc_v === undefined ? {} : { maximum_calculated_voc_v }),

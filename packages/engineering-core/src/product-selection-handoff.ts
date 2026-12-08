@@ -43,6 +43,7 @@ export interface FittedWiringHandoff
       | 'installed_circuits'
       | 'storage_assembly'
       | 'pv_array'
+      | 'pv_arrays'
       | 'directional_dc_conversion'
       | 'dc_dispatch'
       | 'shared_dc_cables'
@@ -524,6 +525,7 @@ export const bindProductSelection = (
       installed_circuits,
       storage_assembly,
       pv_array,
+      pv_arrays,
       directional_dc_conversion,
       dc_dispatch,
       ac_system,
@@ -558,6 +560,7 @@ export const bindProductSelection = (
           ...(installed_circuits === undefined ? {} : { installed_circuits }),
           ...(storage_assembly === undefined ? {} : { storage_assembly }),
           ...(pv_array === undefined ? {} : { pv_array }),
+          ...(pv_arrays === undefined ? {} : { pv_arrays }),
           ...(directional_dc_conversion === undefined ? {} : { directional_dc_conversion }),
           ...(dc_dispatch === undefined ? {} : { dc_dispatch }),
           ...(ac_system === undefined ? {} : { ac_system }),
@@ -587,6 +590,7 @@ export const bindProductSelection = (
       route_refinement !== undefined ||
       storage_assembly !== undefined ||
       pv_array !== undefined ||
+      pv_arrays !== undefined ||
       directional_dc_conversion !== undefined ||
       dc_dispatch !== undefined ||
       ac_system !== undefined ||
