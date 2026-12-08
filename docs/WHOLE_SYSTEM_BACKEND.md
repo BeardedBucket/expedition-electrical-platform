@@ -207,6 +207,27 @@ for projected windows. Capped delivery under unserved demand is identified
 as a diagnostic partial supply bound. Proof 1.13.0 with dispatch v2 and
 earlier revisions retain their historical interpretations in replay.
 
+## E6C1 fitted operation and chronology
+
+Installed proof 1.17.0 introduces fitted DC dispatch v4 and fitted AC
+operating evidence on the exact selected single-phase layout. The
+existing chronological storage evaluator invokes a fitted balance at
+each applicable operating and SOC boundary. The installed Passport
+checks the physical witness for DC resistance, terminals and passive
+relationships and independently re-solves the declared radial
+operating point. Its AC loss proof consumes the active selected line
+and neutral geometry, real resistance, apparent demand, subject
+ratings and the explicit occurrence.
+
+The operating result records resource-side power, device-terminal
+power, direction, conductor/contact/passive and conversion dissipation,
+storage-terminal power, internal storage loss, useful energy and
+reserve. A conservative AC bound is identified separately from a
+solved DC point. In a supply shortfall, the existing allocation is
+a diagnostic model and does not establish appliance behavior.
+The E6C1 ledger is documented in the
+[fitted operating contract](DC_SYSTEM_DESIGN.md#e6c1-fitted-chronological-operating-accuracy).
+
 ## E6B bounded shared-current proof
 
 Installed proof 1.16.0 qualifies a bounded two-leg DC arrangement through

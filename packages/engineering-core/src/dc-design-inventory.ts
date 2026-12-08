@@ -105,7 +105,9 @@ export function fittedDesignInventory(
       };
     });
   });
-  const current = input.schema_version === 'dc-system-design.v11';
+  const current =
+    input.schema_version === 'dc-system-design.v11' ||
+    input.schema_version === 'dc-system-design.v12';
   const fuseHolderRequirements = current
     ? (topology.installed_circuits ?? []).flatMap((circuit) => {
         const edge = topology.edges.find(({ id }) => id === circuit.protective_edge_id);

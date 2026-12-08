@@ -72,7 +72,18 @@ export interface InstalledPowerTopology {
   readonly ac_system?: InstalledAcSystem;
   readonly dc_dispatch?: {
     readonly version:
-      'installed-dc-dispatch.v1' | 'installed-dc-dispatch.v2' | 'installed-dc-dispatch.v3';
+      | 'installed-dc-dispatch.v1'
+      | 'installed-dc-dispatch.v2'
+      | 'installed-dc-dispatch.v3'
+      | 'installed-dc-dispatch.v4';
+    readonly fitted_operating?: {
+      readonly version: 'fitted-dc-operating.v1';
+      readonly assumption_id: string;
+      readonly status: import('./engineering-passport-contracts.js').PassportStatus;
+      readonly house_adjustment_w: number;
+      readonly basis?: import('./dc-system-design-contracts.js').DcFittedOperationBasis;
+      readonly domains?: readonly import('./fitted-operating-losses.js').FittedDcRadialInput[];
+    };
     /** Normal AC dispatch changes only. Physical switching and fault exposure stay as declared. */
     readonly normal_ac_dispatch?: 'charging_disabled' | 'selected_supply_disabled';
     readonly mission_basis?: {

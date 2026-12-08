@@ -719,6 +719,90 @@ unequal parallel networks, waveform simulation, automatic fault-loop
 calculation, coordination curves, and coupled cable/contact loss or
 timed-event energy remain beyond this scope.
 
+## E6C1 fitted chronological operating accuracy
+
+DC design input `dc-system-design.v12` and result
+`dc-system-design-result.v13` select fitted energy operation. The
+installed dispatch contract is v4, with fitted DC operating evidence v1
+and an optional fitted AC operating proof v1 on the existing selected
+AC layout. The installed Passport identifies proof 1.17.0. Earlier
+result codecs independently reconstruct their original power and
+energy boundaries.
+
+A fitted wire is charged once per physical identity. Reciprocal logical
+directions net before the DC radial calculation. An exact protective
+refinement keeps its two conductor sections and a separately established
+passive contact. A single-pole refinement retains the return in its
+associated fitted section. AC line and neutral have separate physical
+losses. Protective earth does not carry operating current. Auxiliary
+PV series wires and battery-string interconnections are distinct
+purchasing and operating identities. A fitted assembly's owned wire
+appears once in the operating model.
+
+The project owns measured connection and passive-path resistance, exact
+loaded PV generator-side voltage, and the applicability of matched
+storage terminal voltage. Fitted conductor resistance uses the existing
+length, area, material and conductor temperature records. A field
+connection measurement applies to its classified family and material
+at the disclosed installation. Missing contact measurements withhold
+qualification. A declared zero requires affirmative evidence. AC cable
+real resistance is independent of impedance magnitude. AC independently
+aggregates apparent power on the active physical path and uses the
+declared drop allowance to establish a conservative RMS current and
+receiving-voltage bound. AC trace values marked as upper bounds allocate
+worst supported real dissipation.
+
+The bounded DC radial calculation starts at open-circuit voltage and
+alternates downstream current aggregation with upstream-to-downstream
+voltage propagation. Current at constant-power terminals uses their
+receiving voltage. Constant-current terminals retain their declared
+current and report their actual terminal watts. The higher voltage
+operating solution is continuous with zero demand. A radial solve
+stops after 96 sweeps or at a relative voltage residual of 1e-10.
+The bounds constrain work near collapse and allow numerical replay.
+A known absence of a high-voltage solution in a simple series circuit
+blocks. Unestablished or nonconverging multi-section calculations stay
+unresolved. Eight conversion sweeps bound the generated cross-domain
+feedback, and 40 storage or dispatch iterations bound replay around
+the charge setpoint and fitted bank voltage. These tolerances grant
+no additional current, voltage, or protection allowance.
+
+Resource-side power includes separately traced source wiring losses.
+Controller terminal input and output retain their applicable conversion
+efficiency. The house balance distinguishes demand, path loss, AC
+conversion, storage-terminal net power and storage-internal efficiency.
+The common trajectory re-evaluates the fitted balance at actual
+charge-acceptance and reserve boundaries. The final energy ledger audits
+resource energy through useful load, fitted losses, source, inverter and DC load
+conversion, storage efficiency and change in stored energy. Unserved intervals
+retain a partial-delivery diagnostic and withhold an actual useful
+terminal-power balance.
+
+An explicit occurrence inventory splits the chronological profile at
+event start and end. The scheduled demand replaces the load's running
+contribution during that span. Existing AC and DC timed service checks
+retain their installed duty, recovery and protective-device boundaries.
+For independently evidenced battery-only inverter service, connected
+generators receive zero dispatch credit during the transient and
+remain available to the separate fault inventory. The battery event debit
+is present in the common trajectory before its reserve check. The prior
+unscheduled service envelope carries no chronological occurrence.
+
+| Engineering-to-data requirement | Evidence owner and units | Exact consumer | Qualification examples and boundaries |
+| --- | --- | --- | --- |
+| Conductor, field terminal and passive path | Physical installation owns length in m, area in mm², temperature in °C and contact resistance in Ω. Exact product port and geometry qualification still apply. | `fitted_operation`, existing fitted legs, DC radial calculation, installed operating replay | Complete measured DC loop, blocked applicable ampacity, unresolved absent contacts |
+| Voltage-dependent demand and receiving limits | Project models independent constant-power W or constant-current A behavior and receiving V. Product ports establish their applicable operating ranges. | `fitted_operation.dc_loads`, condition-specific solved DC current and voltage | Higher current at a lower constant-power receiving voltage, blocked known undervoltage, unresolved iteration near collapse |
+| Coincident positive and return-leg sharing | Measured resistance distributes physical current at each polarity. Existing installed E6B witnesses bound individual duty, concurrent fault behavior and unavailable legs. | Fitted path and E6B sharing proof, aggregate section and rail accounting | Installed split and reversing radial feeder, individual leg limit, unavailable resistance or shutdown evidence |
+| Generator, charging converter and storage terminals | Project or installation owns loaded PV V and matched assembly conditions. Product data own actual conversion efficiency, current and BMS time limits. | Array resource limiting, converter and string balance, existing dispatch and mission storage | Compound PV and storage reference, voltage or applicable rating violation, unresolved loaded voltage or matching |
+| Real AC loss and impedance | Applicable cable evidence supplies real Ω/m and the impedance magnitude remains a separate input. Explicit W and VA from the load determine conservative RMS A. | Active exact line and neutral paths, fitted AC loss proof, existing single-phase and shared input limits | Real R with applicable VA, adverse source or receiving limit, unresolved impedance-only evidence |
+| Scheduled transient and recovery | Project supplies occurrence in hours. Product and operating evidence own transient W, VA, timed efficiency, seconds and recovery. | Scheduled window construction, AC service, timed battery limit, shared trajectory | Scheduled battery-only service, adverse overlap or recovery, unresolved response evidence |
+| Projected reserve and dependency | Existing physical identity remains fixed across chronological projections. Independent checked current vectors, source availabilities and battery state own the result. | E6A projected mission, loss-inclusive current and source-removal qualification | Lower-loss fitted alternative, finite reserve crossing, unresolved projected states beyond the coincident witness |
+
+Split-phase, power assist, general automatic fault loops, detailed
+waveform simulation, and normative field authority are outside this
+contract. The proposed protection policy is inactive. Installation
+safety is `not_evaluated`.
+
 ## Extension order
 
 Integrated review can extend transfer configurations and interlocks, detailed

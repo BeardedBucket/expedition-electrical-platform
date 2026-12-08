@@ -130,6 +130,14 @@ export interface DcDesignOperatingCase {
   readonly id: string;
   readonly hours: number;
   readonly ac?: AcOperatingState;
+  /** Internal operating window evidence, produced from the explicit occurrence inventory. */
+  readonly scheduled_event?: {
+    readonly load_id: string;
+    readonly start_h: number;
+    readonly duration_s: number;
+    readonly status: import('./engineering-passport-contracts.js').PassportStatus;
+    readonly overlapping_load_ids?: readonly string[];
+  };
   /** Every named load operates concurrently for this interval. */
   readonly active_load_ids: readonly string[];
   /** External source availability for this case, in input watts. */
@@ -256,6 +264,46 @@ export interface DcDesignMission {
 
 /** Input owns needs and project premises. There are no selected terminals,
  * conductor sizes, protective devices, internal IDs or completed routes. */
+export interface DcFittedOperationBasis {
+  readonly assumption_id: string;
+  /** Resistance of each fitted field contact under the declared routing and ambient. */
+  readonly field_contacts: readonly {
+    readonly mating_family: string;
+    readonly material: string;
+    readonly resistance_ohm: number;
+  }[];
+  readonly passive_contacts?: readonly {
+    readonly component_id: string;
+    readonly relationship_id: string;
+    readonly resistance_ohm: number;
+  }[];
+  readonly dc_loads?: readonly {
+    readonly load_id: string;
+    readonly behaviour: 'constant_power' | 'constant_current';
+    readonly voltage_v: { readonly min: number; readonly max: number };
+  }[];
+  /** Explicit real AC resistance, independent of the fitted impedance magnitude. */
+  readonly ac_cables?: readonly {
+    readonly cable_id: string;
+    readonly real_resistance_ohm_per_m: number;
+  }[];
+  /** The active matched strings share the same loaded member-terminal voltage. */
+  readonly matched_storage_voltage?: 'confirmed';
+  /** Loaded generator-side voltage under the declared array resource model. */
+  readonly pv_generation?: readonly {
+    readonly array_id: string;
+    readonly sending_voltage_v: number;
+    readonly minimum_controller_voltage_v: number;
+    readonly maximum_controller_voltage_v: number;
+  }[];
+  /** Absolute offsets within the first declared profile. Repeating the
+   * profile repeats the explicit occurrence inventory. */
+  readonly scheduled_ac_events?: readonly {
+    readonly load_id: string;
+    readonly at_h: number;
+  }[];
+}
+
 export interface DcDesignInput {
   readonly schema_version:
     | 'dc-system-design.v1'
@@ -268,7 +316,9 @@ export interface DcDesignInput {
     | 'dc-system-design.v8'
     | 'dc-system-design.v9'
     | 'dc-system-design.v10'
-    | 'dc-system-design.v11';
+    | 'dc-system-design.v11'
+    | 'dc-system-design.v12';
+  readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
   readonly id: string;
@@ -341,7 +391,11 @@ export const usesMissionDesign = (input: DcDesignInput) =>
 
 export const usesExpandedFit = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v10' ||
-  input.schema_version === 'dc-system-design.v11';
+  input.schema_version === 'dc-system-design.v11' ||
+  usesFittedOperation(input);
+
+export const usesFittedOperation = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v12';
 
 export const usesProjectedMission = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input);
@@ -379,6 +433,9 @@ export interface DcDesignSourceDispatch {
   readonly delivered_input_w: number;
   readonly delivered_output_w: number;
   readonly conversion_loss_w: number;
+  /** Resource-side input and pre-conversion fitted loss under the operating contract. */
+  readonly fitted_source_input_w?: number;
+  readonly fitted_source_loss_w?: number;
   readonly curtailed_output_w: number;
   /** The production premise and device clipping stay visible before dispatch. */
   readonly resource_input_w?: number;

@@ -48,6 +48,18 @@ use the same production design and installed evaluation as the owner cases.
 | Two coordinated charging sources                                                           | Either source alone supports the declared mission, with exact wiring and control qualification. Removing both leaves first unserved demand at hour two.                                            |
 | Isolation and reconnection during a storage-only mission                                   | Accessible energy can drop below the absolute reserve while scheduled load is fully served. Reconnection with no charge does not restore the excluded energy.                                      |
 
+## E6C1 loss-inclusive projections
+
+E6C1 dispatch re-evaluates the actual source and storage terminal
+balance with fitted losses at each modeled operating point. The
+finite mission and the no-charging comparisons share the same
+installation and initial storage state. The coincident directional
+witness also checks solved fitted currents. Scheduled startup changes
+the applicable interval's power and storage debit, with the existing
+reserve and source dependency findings retained. The accepted
+loss-excluded projections retain their historical portable contracts.
+See the [E6C1 operating contract](DC_SYSTEM_DESIGN.md#e6c1-fitted-chronological-operating-accuracy).
+
 ## E6B expanded topology acceptance
 
 The [production references](../packages/engineering-core/tests/e6b-fitted-topology.test.ts)

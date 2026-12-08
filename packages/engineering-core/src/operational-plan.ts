@@ -475,7 +475,23 @@ export function deriveOperationalNeeds(p: OperationalPlan) {
 /** Exact piecewise-constant bus balance. SOC boundaries are solved analytically,
  * not stepped/rounded to an arbitrary minute. Losses live on the storage side;
  * source-to-load offset is applied once before charge/discharge efficiency. */
-export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], store: EnergyStore) {
+export interface OperatingStoragePoint {
+  readonly energy_wh: number;
+  readonly capacity_wh: number;
+  readonly reserve_wh: number;
+  readonly ceiling_wh: number;
+  readonly charge_limit_a: number | undefined;
+}
+
+export function simulateEnergyTrajectory(
+  slices: readonly OperationalSlice[],
+  store: EnergyStore,
+  resolveBus?: (
+    slice: OperationalSlice,
+    start_h: number,
+    storage: OperatingStoragePoint,
+  ) => Pick<OperationalSlice, 'load_bus_w' | 'source_bus_w'>,
+) {
   for (const k of ['nominal_wh', 'voltage_v'] as const)
     if (store[k] !== undefined && (!(store[k]! > 0) || !Number.isFinite(store[k])))
       throw Error('Invalid storage magnitude');
@@ -602,8 +618,25 @@ export function simulateEnergyTrajectory(slices: readonly OperationalSlice[], st
     }
     while (time < s.end_h) {
       const remaining = s.end_h - time;
-      const load = s.load_bus_w!,
-        generation = s.source_bus_w!,
+      const band =
+        resolveBus &&
+        bands.find(
+          (row) => energy >= capacity * row.lower_soc && energy < capacity * row.upper_soc,
+        );
+      const operating = resolveBus?.(s, time, {
+        energy_wh: energy,
+        capacity_wh: capacity,
+        reserve_wh: floor,
+        ceiling_wh: ceiling,
+        charge_limit_a:
+          energy >= ceiling
+            ? 0
+            : band
+              ? Math.min(band.max_current_a, s.charge_limit_a ?? Infinity)
+              : undefined,
+      });
+      const load = operating?.load_bus_w ?? s.load_bus_w!,
+        generation = operating?.source_bus_w ?? s.source_bus_w!,
         net = generation - load;
       let hours = remaining,
         accepted = 0,
