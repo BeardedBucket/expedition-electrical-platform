@@ -1,3 +1,6 @@
+import { planWithFittedAcLoss } from './ac-fitted-operation.js';
+import { verifyOccurrence } from './scheduled-service-occurrence.js';
+import { projectWitness } from './circuit-demand-evidence.js';
 import type { AcOperatingState, InstalledAcSystem } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
@@ -342,7 +345,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     'Conversion paths must own the exact selected ports and the common DC dispatch must retain their powers.',
     { flow },
   );
-  const plan =
+  const nominalPlan =
     volts === undefined
       ? undefined
       : planAcPoint(
@@ -354,6 +357,56 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           exact,
           topology.dc_dispatch?.normal_ac_dispatch,
         );
+  const fitted = system.fitted_operating;
+  const adjusted =
+    nominalPlan &&
+    fitted &&
+    planWithFittedAcLoss(
+      system,
+      point,
+      new Map([...records.values()].map((row) => [row.id, row])),
+      fitted.basis,
+      nominalPlan,
+      fitted.scheduled_event,
+      flow.charger_input_w,
+      fitted.version === 'fitted-ac-operating.v2',
+      volts,
+    );
+  const plan = adjusted || nominalPlan;
+  if (fitted) {
+    const event = fitted.scheduled_event;
+    const service =
+      event && system.requirements.loads.find(({ id }) => id === event.load_id)?.startup;
+    const occurrence =
+      fitted.version === 'fitted-ac-operating.v2'
+        ? verifyOccurrence(
+            event,
+            fitted.basis.scheduled_ac_events,
+            service?.kind === 'event' ? service.duration_s : undefined,
+          )
+        : (event?.status ?? 'satisfied');
+    check(
+      'fitted-energy',
+      topology.dc_dispatch?.version === 'installed-dc-dispatch.v5' &&
+        fitted.version !== 'fitted-ac-operating.v2'
+        ? 'blocked'
+        : projectWitness(context, fitted.basis.assumption_id)
+          ? statusOf([adjusted?.fitted_ac.status ?? 'unresolved', occurrence])
+          : 'unresolved',
+      'The active line and neutral routes establish fitted real loss, voltage and the scheduled operating point.',
+      adjusted?.fitted_ac ?? {},
+    );
+  } else if (
+    topology.dc_dispatch?.version === 'installed-dc-dispatch.v4' ||
+    topology.dc_dispatch?.version === 'installed-dc-dispatch.v5'
+  ) {
+    check(
+      'fitted-energy',
+      'unresolved',
+      'Loss-inclusive DC operation requires its corresponding AC fitted loss proof.',
+      {},
+    );
+  }
   if (!plan || volts === undefined) {
     check(
       'operating',
@@ -373,6 +426,18 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     Math.abs(a - b) <= Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b)) * 4;
   // The equality audit allows four relative binary64 rounding units for
   // round-trip conversion and summing the independently computed flows.
+  const fittedLossW =
+    adjusted && 'fitted_ac_loss_w' in adjusted ? (adjusted.fitted_ac_loss_w ?? 0) : 0;
+  const fittedLossVa =
+    adjusted && 'fitted_ac_apparent_va' in adjusted ? (adjusted.fitted_ac_apparent_va ?? 0) : 0;
+  const inverterEfficiency =
+    adjusted && 'fitted_ac_efficiency' in adjusted
+      ? (adjusted.fitted_ac_efficiency ?? inverter?.inversion?.efficiency ?? 0)
+      : (inverter?.inversion?.efficiency ?? 0);
+  const deliveredLossW =
+    plan.inversion && plan.inverter_input_w > 0
+      ? (fittedLossW * flow.delivered_inverter_input_w) / plan.inverter_input_w
+      : 0;
   const expectedChargedW = plan.charge ? flow.charger_input_w * plan.charge.efficiency : 0;
   const expectedChargedVa = plan.charge ? flow.charger_input_w / plan.charge.input_power_factor : 0;
   check(
@@ -396,13 +461,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             (!plan.inversion ||
               near(
                 flow.delivered_w,
-                flow.delivered_inverter_input_w * (inverter?.inversion?.efficiency ?? 0),
+                flow.delivered_inverter_input_w * inverterEfficiency - deliveredLossW,
               ))
           : near(flow.delivered_inverter_input_w, plan.inverter_input_w)) &&
         near(
           flow.inverter_loss_w,
           (flexible ? flow.delivered_inverter_input_w : plan.inverter_input_w) -
-            (plan.inversion ? flow.delivered_w : 0),
+            (plan.inversion ? flow.delivered_w + deliveredLossW : 0),
         ) &&
         near(flow.available_charger_input_w, plan.available_charger_input_w) &&
         near(flow.available_charger_output_w, plan.available_charger_output_w) &&
@@ -413,11 +478,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         near(flow.charger_input_va, expectedChargedVa) &&
         near(
           flow.external_input_w,
-          plan.inversion || plan.standby ? 0 : flow.delivered_w + flow.charger_input_w,
+          plan.inversion || plan.standby
+            ? 0
+            : flow.delivered_w + flow.charger_input_w + fittedLossW,
         ) &&
         near(
           flow.external_input_va,
-          plan.inversion || plan.standby ? 0 : plan.demand.apparent_va + flow.charger_input_va,
+          plan.inversion || plan.standby
+            ? 0
+            : plan.demand.apparent_va + flow.charger_input_va + fittedLossVa,
         ) &&
         near(flow.rms_voltage_v, plan.rms_voltage_v) &&
         near(flow.external_input_a, flow.external_input_va / plan.rms_voltage_v),

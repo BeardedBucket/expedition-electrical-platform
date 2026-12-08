@@ -980,7 +980,10 @@ export function fitDcDesign(
       if (mirroredWire) pairedCable.set(physicalId, lead.cable);
       const fitted = addLead(lead, from, to);
       const run: FittedConductorRun =
-        parallel && input.schema_version === 'dc-system-design.v11'
+        parallel &&
+        (input.schema_version === 'dc-system-design.v11' ||
+          input.schema_version === 'dc-system-design.v12' ||
+          input.schema_version === 'dc-system-design.v13')
           ? {
               ...fitted,
               fault_exposure: {
@@ -1243,7 +1246,9 @@ export function fitDcDesign(
             maximum_voltage_v:
               sourceFault?.working_voltage_v.max ?? domain(source.id).nominal_voltage_v!,
             prospective_fault_a: envelope.prospective_a.max,
-            ...(input.schema_version === 'dc-system-design.v11'
+            ...(input.schema_version === 'dc-system-design.v11' ||
+            input.schema_version === 'dc-system-design.v12' ||
+            input.schema_version === 'dc-system-design.v13'
               ? { minimum_prospective_fault_a: envelope.prospective_a.min }
               : {}),
             allowable_clearing_s: envelope.maximum_clearing_s,

@@ -9,6 +9,7 @@ import {
 } from './circuit-sizing.js';
 import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-library.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
+import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import {
   storagePhysicalBinding,
@@ -115,13 +116,15 @@ export function evaluateInstalledAcStartup(
     otherLoads.every(({ current }) => current !== undefined);
   const dcLoadW = ordinary.reduce((sum, source) => sum + (source.watts ?? 0), 0);
   const bankA = inverterA + otherLoads.reduce((sum, load) => sum + (load.current ?? 0), 0);
+  const interval = eventServiceInterval(
+    startup.minimum_repeat_interval_s,
+    ac.fitted_operating?.scheduled_event,
+  );
   const event = (current_a: number): ServiceEvent => ({
     current_a,
     duration_s: startup.duration_s,
     kind: 'repeating',
-    ...(startup.minimum_repeat_interval_s === undefined
-      ? {}
-      : { minimum_interval_s: startup.minimum_repeat_interval_s }),
+    ...(interval === undefined ? {} : { minimum_interval_s: interval }),
   });
   const sharing = premise.current_sharing;
   const share = sharing?.maximum_string_fraction;
@@ -392,14 +395,22 @@ export function evaluateInstalledAcStartup(
     'reserve',
     statusOf([
       acPredicate(validState && availableWh >= 0),
-      acPredicate(segmentEnergyWh === undefined ? undefined : availableWh >= segmentEnergyWh),
+      acPredicate(
+        segmentEnergyWh === undefined
+          ? undefined
+          : ac.fitted_operating?.scheduled_event
+            ? availableWh >= 0
+            : availableWh >= segmentEnergyWh,
+      ),
     ]),
-    'The full hypothetical event is checked at the lower stored-energy endpoint of the actual steady trajectory interval.',
+    ac.fitted_operating?.scheduled_event
+      ? 'The chronological event already debits the battery. Check the actual start and end reserve.'
+      : 'The full hypothetical event is checked at the lower stored-energy endpoint of the actual steady trajectory interval.',
     {
       available_above_reserve_wh: availableWh,
       event_withdrawal_wh: segmentEnergyWh ?? null,
-      energy_accounting: 'envelope_only',
-      scheduled_occurrences: null,
+      energy_accounting: ac.fitted_operating?.scheduled_event ? 'chronological' : 'envelope_only',
+      scheduled_occurrences: ac.fitted_operating?.scheduled_event ? 1 : null,
     },
   );
   const drops = new Map<string, number>();
@@ -422,7 +433,22 @@ export function evaluateInstalledAcStartup(
       continue;
     }
     const run = runs.get(id);
-    const pair = run?.return_leg && [run.outgoing, run.return_leg];
+    // The E6B single-pole approach and downstream negative leg belong to
+    // one exact protected branch. Qualify the positive approach here and
+    // leave the shared return duty and resistance on its owning section.
+    const sharedReturn =
+      (dcDispatch.version === 'installed-dc-dispatch.v4' ||
+        dcDispatch.version === 'installed-dc-dispatch.v5') &&
+      run?.fault_return_wire_edge_id;
+    const bridged =
+      sharedReturn &&
+      runs.get(sharedReturn)?.return_link_ids?.length &&
+      routedA.get(sharedReturn) === current;
+    const pair = run?.return_leg
+      ? [run.outgoing, run.return_leg]
+      : run && bridged
+        ? [run.outgoing]
+        : undefined;
     const terms = [...(run?.terminations ?? []), ...(run?.return_terminations ?? [])];
     const proof = qualifyCircuitServiceEvent(event(current), [
       ...(pair ? pair.map((leg, index) => legLimit(id + '.' + index, leg)) : []),
@@ -434,7 +460,12 @@ export function evaluateInstalledAcStartup(
     scope(
       'feeder.' + id,
       statusOf([
-        acPredicate(pair && terms.length === 4 && run?.return_link_ids?.length ? true : undefined),
+        acPredicate(
+          pair &&
+            (bridged ? terms.length === 2 : terms.length === 4 && run?.return_link_ids?.length)
+            ? true
+            : undefined,
+        ),
         proof.status,
         ...terms.map((term) => {
           const rating = termRating(term);

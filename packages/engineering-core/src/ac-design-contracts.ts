@@ -297,4 +297,11 @@ export interface InstalledAcSystem {
   readonly flow: AcOperatingFlow;
   readonly hours: number;
   readonly startup_storage?: AcStartupStoragePoint;
+  readonly fitted_operating?: {
+    readonly version: 'fitted-ac-operating.v1' | 'fitted-ac-operating.v2';
+    readonly basis: import('./dc-system-design-contracts.js').DcFittedOperationBasis;
+    readonly scheduled_event?: NonNullable<
+      import('./dc-system-design-contracts.js').DcDesignOperatingCase['scheduled_event']
+    >;
+  };
 }

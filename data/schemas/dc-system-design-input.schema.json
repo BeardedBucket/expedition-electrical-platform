@@ -19,6 +19,9 @@
     "recommendation_context"
   ],
   "properties": {
+    "fitted_operation": {
+      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/fitted_operation_basis"
+    },
     "schema_version": {
       "enum": [
         "dc-system-design.v1",
@@ -31,7 +34,9 @@
         "dc-system-design.v8",
         "dc-system-design.v9",
         "dc-system-design.v10",
-        "dc-system-design.v11"
+        "dc-system-design.v11",
+        "dc-system-design.v12",
+        "dc-system-design.v13"
       ]
     },
     "id": {
@@ -1088,6 +1093,23 @@
       "if": {
         "properties": {
           "schema_version": {
+            "enum": ["dc-system-design.v12", "dc-system-design.v13"]
+          }
+        }
+      },
+      "then": {
+        "required": ["fitted_operation", "mission"]
+      },
+      "else": {
+        "not": {
+          "required": ["fitted_operation"]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
             "enum": ["dc-system-design.v2", "dc-system-design.v3"]
           }
         }
@@ -1126,7 +1148,9 @@
                 "dc-system-design.v8",
                 "dc-system-design.v9",
                 "dc-system-design.v10",
-                "dc-system-design.v11"
+                "dc-system-design.v11",
+                "dc-system-design.v12",
+                "dc-system-design.v13"
               ]
             }
           }
@@ -1158,7 +1182,9 @@
                       "dc-system-design.v8",
                       "dc-system-design.v9",
                       "dc-system-design.v10",
-                      "dc-system-design.v11"
+                      "dc-system-design.v11",
+                      "dc-system-design.v12",
+                      "dc-system-design.v13"
                     ]
                   }
                 }
@@ -1390,7 +1416,9 @@
                 "dc-system-design.v8",
                 "dc-system-design.v9",
                 "dc-system-design.v10",
-                "dc-system-design.v11"
+                "dc-system-design.v11",
+                "dc-system-design.v12",
+                "dc-system-design.v13"
               ]
             }
           }
@@ -1416,7 +1444,9 @@
               "dc-system-design.v8",
               "dc-system-design.v9",
               "dc-system-design.v10",
-              "dc-system-design.v11"
+              "dc-system-design.v11",
+              "dc-system-design.v12",
+              "dc-system-design.v13"
             ]
           }
         }
@@ -1448,7 +1478,12 @@
       "then": {
         "properties": {
           "schema_version": {
-            "enum": ["dc-system-design.v10", "dc-system-design.v11"]
+            "enum": [
+              "dc-system-design.v10",
+              "dc-system-design.v11",
+              "dc-system-design.v12",
+              "dc-system-design.v13"
+            ]
           }
         },
         "not": {
@@ -1463,7 +1498,12 @@
       "then": {
         "properties": {
           "schema_version": {
-            "enum": ["dc-system-design.v10", "dc-system-design.v11"]
+            "enum": [
+              "dc-system-design.v10",
+              "dc-system-design.v11",
+              "dc-system-design.v12",
+              "dc-system-design.v13"
+            ]
           }
         }
       }
@@ -1475,7 +1515,12 @@
       "then": {
         "properties": {
           "schema_version": {
-            "enum": ["dc-system-design.v10", "dc-system-design.v11"]
+            "enum": [
+              "dc-system-design.v10",
+              "dc-system-design.v11",
+              "dc-system-design.v12",
+              "dc-system-design.v13"
+            ]
           }
         }
       }
@@ -1485,7 +1530,7 @@
         "properties": {
           "schema_version": {
             "not": {
-              "const": "dc-system-design.v11"
+              "enum": ["dc-system-design.v11", "dc-system-design.v12", "dc-system-design.v13"]
             }
           }
         }

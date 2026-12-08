@@ -131,6 +131,29 @@ const parallelConductorRuleData = {
   ],
 };
 freezeRuleData(parallelConductorRuleData);
+const fittedOperatingRuleData = {
+  ...parallelConductorRuleData,
+  version: '1.17.0',
+  assumptions: [
+    ...parallelConductorRuleData.assumptions,
+    'Fitted operating losses use physical sending and receiving power. Scheduled service demand replaces running duty over its declared interval.',
+  ],
+};
+freezeRuleData(fittedOperatingRuleData);
+const completeFittedRuleData = {
+  ...fittedOperatingRuleData,
+  version: '1.18.0',
+  assumptions: [
+    ...fittedOperatingRuleData.assumptions,
+    'Fitted operating qualification independently reconciles the complete installed operating inventory and applicable energy boundaries.',
+  ],
+};
+freezeRuleData(completeFittedRuleData);
+const usesCompleteFittedProof = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v5';
+const usesFittedOperatingProof = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v4' ||
+  input.architecture.power_topology.ac_system?.fitted_operating !== undefined;
 const usesParallelConductorProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.fitted_conductors?.some(
     ({ parallel_feeder, fault_exposure }) =>
@@ -143,50 +166,60 @@ const usesExpandedFitProof = (input: WholeSystemEvaluationInput) =>
     (run) => run.fault_return_wire_edge_id !== undefined || run.parallel_feeder !== undefined,
   );
 export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
-  usesParallelConductorProof(input)
-    ? 'installed-system-proof/1.16.0'
-    : usesExpandedFitProof(input)
-      ? 'installed-system-proof/1.15.0'
-      : input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v3'
-        ? 'installed-system-proof/1.14.0'
-        : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
-            input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v2'
-          ? 'installed-system-proof/1.13.0'
-          : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
-            ? 'installed-system-proof/1.12.0'
-            : input.architecture.power_topology.ac_system
-              ? 'installed-system-proof/1.11.0'
-              : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
-                ? PV_EXACT_EVALUATOR_REVISION
-                : input.architecture.power_topology.pv_array
-                  ? INSTALLED_PV_EVALUATOR_REVISION
-                  : input.architecture.power_topology.storage_assembly ||
-                      input.architecture.power_topology.directional_dc_conversion ||
-                      input.architecture.power_topology.dc_dispatch ||
-                      input.architecture.power_topology.shared_dc_cables
-                    ? INSTALLED_STORAGE_EVALUATOR_REVISION
-                    : WHOLE_SYSTEM_EVALUATOR_REVISION;
+  usesCompleteFittedProof(input)
+    ? 'installed-system-proof/1.18.0'
+    : usesFittedOperatingProof(input)
+      ? 'installed-system-proof/1.17.0'
+      : usesParallelConductorProof(input)
+        ? 'installed-system-proof/1.16.0'
+        : usesExpandedFitProof(input)
+          ? 'installed-system-proof/1.15.0'
+          : input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v3'
+            ? 'installed-system-proof/1.14.0'
+            : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
+                input.architecture.power_topology.dc_dispatch?.version ===
+                  'installed-dc-dispatch.v2'
+              ? 'installed-system-proof/1.13.0'
+              : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
+                ? 'installed-system-proof/1.12.0'
+                : input.architecture.power_topology.ac_system
+                  ? 'installed-system-proof/1.11.0'
+                  : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+                    ? PV_EXACT_EVALUATOR_REVISION
+                    : input.architecture.power_topology.pv_array
+                      ? INSTALLED_PV_EVALUATOR_REVISION
+                      : input.architecture.power_topology.storage_assembly ||
+                          input.architecture.power_topology.directional_dc_conversion ||
+                          input.architecture.power_topology.dc_dispatch ||
+                          input.architecture.power_topology.shared_dc_cables
+                        ? INSTALLED_STORAGE_EVALUATOR_REVISION
+                        : WHOLE_SYSTEM_EVALUATOR_REVISION;
 export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
-  usesParallelConductorProof(input)
-    ? parallelConductorRuleData
-    : usesExpandedFitProof(input)
-      ? expandedFitRuleData
-      : input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v3'
-        ? projectedMissionRuleData
-        : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
-            input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v2'
-          ? missionRuleData
-          : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
-            ? exactAcRuleData
-            : input.architecture.power_topology.ac_system
-              ? acRuleData
-              : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
-                ? pvExactRuleData
-                : input.architecture.power_topology.pv_array
-                  ? pvRuleData
-                  : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
-                    ? storageRuleData
-                    : installedSystemRuleData;
+  usesCompleteFittedProof(input)
+    ? completeFittedRuleData
+    : usesFittedOperatingProof(input)
+      ? fittedOperatingRuleData
+      : usesParallelConductorProof(input)
+        ? parallelConductorRuleData
+        : usesExpandedFitProof(input)
+          ? expandedFitRuleData
+          : input.architecture.power_topology.dc_dispatch?.version === 'installed-dc-dispatch.v3'
+            ? projectedMissionRuleData
+            : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v3' ||
+                input.architecture.power_topology.dc_dispatch?.version ===
+                  'installed-dc-dispatch.v2'
+              ? missionRuleData
+              : input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v2'
+                ? exactAcRuleData
+                : input.architecture.power_topology.ac_system
+                  ? acRuleData
+                  : input.architecture.power_topology.pv_array?.version === 'installed-pv-array.v2'
+                    ? pvExactRuleData
+                    : input.architecture.power_topology.pv_array
+                      ? pvRuleData
+                      : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
+                        ? storageRuleData
+                        : installedSystemRuleData;
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>

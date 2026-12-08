@@ -11,6 +11,7 @@ export interface MissionBatteryPoint {
   readonly series_count: number;
   readonly active_strings: number;
   readonly maximum_string_fraction?: number;
+  readonly timed?: { readonly duration_s: number; readonly minimum_repeat_interval_s?: number };
 }
 
 const covers = (published: ComponentLibraryRange, actual: ComponentLibraryRange) =>
@@ -59,16 +60,31 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
   )
     return noCredit('blocked', 'incompatible_member_discharge_conditions');
 
-  const maximum_bank_a = service.continuous_a / fraction;
+  const timed = point.timed;
+  if (
+    timed &&
+    (!service.timed ||
+      timed.minimum_repeat_interval_s === undefined ||
+      service.timed.minimum_repeat_interval_s === undefined)
+  )
+    return noCredit('unresolved', 'applicable_timed_member_discharge_evidence_missing');
+  if (
+    timed &&
+    (timed.duration_s > service.timed!.maximum_s ||
+      timed.minimum_repeat_interval_s! < service.timed!.minimum_repeat_interval_s!)
+  )
+    return noCredit('blocked', 'member_discharge_event_outside_recovery_or_duration');
+  const member = timed ? service.timed!.maximum_a : service.continuous_a;
+  const maximum_bank_a = member / fraction;
   // Energy dispatch credits the receiving side at the published minimum loaded
   // member voltage, less the project's fitted feeder drop allowance. Terminal
   // limits and the realized pair's drop still require the exact circuit proof.
   return {
     status: 'satisfied' as const,
-    reason: 'reviewed_continuous_member_discharge',
+    reason: timed ? 'reviewed_timed_member_discharge' : 'reviewed_continuous_member_discharge',
     maximum_bus_w: maximum_bank_a * receivingV,
     maximum_bank_a,
-    member_a: service.continuous_a,
+    member_a: member,
     receiving_floor_v: receivingV,
   };
 }

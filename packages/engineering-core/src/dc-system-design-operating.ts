@@ -1,7 +1,13 @@
-import { solarRequirement, usesCurrentAc } from './dc-system-design-contracts.js';
+import {
+  solarRequirement,
+  usesCurrentAc,
+  usesCompleteFittedProof,
+} from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import type { fittedDcOperation } from './dc-design-fitted-operation.js';
+import { precedingScheduledStart } from './scheduled-service-occurrence.js';
 import type { missionBatteryLimit } from './mission-storage.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -14,6 +20,7 @@ import type {
 import {
   simulateEnergyTrajectory,
   type EnergyStore,
+  type OperatingStoragePoint,
   type OperationalSlice,
 } from './operational-plan.js';
 
@@ -144,7 +151,7 @@ export function qualifyDcSource(
  * The shared trajectory later adds exact SOC boundaries to this inventory. */
 function operatingWindows(input: DcDesignInput, horizon?: number) {
   let elapsed = 0;
-  const profile = input.operating_cases.flatMap((point) => {
+  const ordinary = input.operating_cases.flatMap((point) => {
     let state = {
       ...point,
       charge_enabled: input.storage.operation?.charge_enabled,
@@ -159,6 +166,123 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
       return { state, start_h, end_h, interval_id: point.id };
     });
   });
+  const schedule = input.fitted_operation?.scheduled_ac_events;
+  const events = [...(schedule ?? [])]
+    .sort((a, b) => a.at_h - b.at_h)
+    .map((row) => {
+      const load = input.ac?.loads.find(({ id }) => id === row.load_id);
+      const startup = load?.startup?.kind === 'event' ? load.startup : undefined;
+      return { ...row, startup, end_h: row.at_h + (startup?.duration_s ?? 0) / 3600 };
+    });
+  const outsideProfile = events.some((event) => event.at_h >= elapsed || event.end_h > elapsed);
+  const missingEventEvidence = events.find(({ startup }) => !startup);
+  const complete = usesCompleteFittedProof(input);
+  const eventWindow = (at: number) =>
+    ordinary.find(({ start_h, end_h }) => start_h <= at && at < end_h);
+  const stateKey = (state: (typeof ordinary)[number]['state'] | undefined) =>
+    JSON.stringify([
+      state?.ac?.source,
+      state?.ac?.available_sources?.slice().sort(),
+      state?.ac?.charge_enabled,
+      state?.discharge_enabled,
+      state?.unavailable_strings,
+      state?.isolated_strings,
+    ]);
+  const profile = !events.length
+    ? ordinary
+    : ordinary.flatMap((window) => {
+        const cuts = [
+          ...new Set([
+            window.start_h,
+            window.end_h,
+            ...events
+              .flatMap((e) => [e.at_h, e.end_h])
+              .filter((time) => time > window.start_h && time < window.end_h),
+          ]),
+        ].sort((a, b) => a - b);
+        return cuts.slice(1).map((end_h, i) => {
+          const start_h = cuts[i]!;
+          const matches = events.filter((e) => start_h >= e.at_h && start_h < e.end_h);
+          const event = matches[0];
+          if (!event && !outsideProfile && !missingEventEvidence)
+            return { ...window, start_h, end_h };
+          const preceding =
+            event &&
+            [...events].reverse().find((e) => e.load_id === event.load_id && e.at_h < event.at_h);
+          const last =
+            event &&
+            input.mission?.repeat &&
+            [...events].reverse().find((e) => e.load_id === event.load_id);
+          const interval = preceding
+            ? event!.at_h - preceding.at_h
+            : last
+              ? event!.at_h + elapsed - last.at_h
+              : Infinity;
+          const predecessor =
+            complete && event
+              ? precedingScheduledStart(events, event.at_h, elapsed, !!input.mission?.repeat)
+              : undefined;
+          const occurrenceWindow = complete && event ? eventWindow(event.at_h) : undefined;
+          const previousWindow =
+            predecessor === undefined
+              ? undefined
+              : eventWindow(predecessor < 0 ? predecessor + elapsed : predecessor);
+          // A service event spanning a state boundary requires its own
+          // transfer/source response evidence. The bounded model has none.
+          const unstable = !!(
+            event &&
+            occurrenceWindow &&
+            (event.end_h > occurrenceWindow.end_h ||
+              (predecessor !== undefined &&
+                stateKey(previousWindow?.state) !== stateKey(occurrenceWindow.state)))
+          );
+          // One occurrence at a time is the installed timed proof's boundary.
+          // The same separation applies across the seam of a declared recurrence.
+          const status =
+            outsideProfile ||
+            matches.length > 1 ||
+            (event && !window.state.ac?.active_load_ids.includes(event.load_id)) ||
+            (event?.startup?.minimum_repeat_interval_s !== undefined &&
+              interval * 3600 < event.startup.minimum_repeat_interval_s)
+              ? ('blocked' as const)
+              : unstable ||
+                  missingEventEvidence ||
+                  event?.startup?.minimum_repeat_interval_s === undefined
+                ? ('unresolved' as const)
+                : ('satisfied' as const);
+          return {
+            ...window,
+            start_h,
+            end_h,
+            state: {
+              ...window.state,
+              scheduled_event: {
+                load_id: event?.load_id ?? missingEventEvidence?.load_id ?? events[0]!.load_id,
+                start_h: event?.at_h ?? missingEventEvidence?.at_h ?? start_h,
+                duration_s: event?.startup?.duration_s ?? 0,
+                status,
+                ...(complete
+                  ? {
+                      profile_hours: elapsed,
+                      repeat_profile: !!input.mission?.repeat,
+                      ...(event && predecessor !== undefined
+                        ? { minimum_start_interval_s: (event.at_h - predecessor) * 3600 }
+                        : {}),
+                    }
+                  : {}),
+                ...(matches.length > 1
+                  ? { overlapping_load_ids: matches.map(({ load_id }) => load_id) }
+                  : {}),
+              },
+              ...(event && window.state.ac
+                ? {
+                    ac: { ...window.state.ac, startup_load_id: event.load_id },
+                  }
+                : {}),
+            },
+          };
+        });
+      });
   if (!input.mission) return profile;
   const repeat = input.mission.repeat;
   const covered = Math.min(
@@ -174,12 +298,42 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
         covered,
         index === profile.length - 1 ? (cycle + 1) * elapsed : cycle * elapsed + window.end_h,
       );
-      return end_h > start_h ? [{ ...window, start_h, end_h }] : [];
+      if (!(end_h > start_h)) return [];
+      const timed = 'scheduled_event' in window.state ? window.state.scheduled_event : undefined;
+      if (!timed) return [{ ...window, start_h, end_h }];
+      const eventStart = timed.start_h + cycle * elapsed;
+      return [
+        {
+          ...window,
+          start_h,
+          end_h,
+          state: {
+            ...window.state,
+            scheduled_event: {
+              ...timed,
+              start_h: eventStart,
+              status:
+                eventStart + timed.duration_s / 3600 > covered && timed.status === 'satisfied'
+                  ? ('unresolved' as const)
+                  : timed.status,
+            },
+          },
+        },
+      ];
     }),
   ).flat();
 }
 
+type FittedOperation = ReturnType<typeof fittedDcOperation>;
+type FittedPoint = ReturnType<FittedOperation>;
+const batteryWatts = (point: FittedPoint) =>
+  'battery_terminal_w' in point ? point.battery_terminal_w : undefined;
+
 export interface MissionDispatchOptions {
+  readonly fitted_operation?: FittedOperation;
+  readonly inverter_power?: (point: DcDesignOperatingCase) => number;
+  readonly charger_power?: (point: DcDesignOperatingCase) => number;
+
   readonly horizon_h?: number;
   readonly disable_charging?: boolean;
   readonly exclude_source?: (sourceId: string, point: DcDesignOperatingCase) => boolean;
@@ -201,6 +355,12 @@ export function proposeDcDispatch(
   const windows = operatingWindows(input, mission?.horizon_h).map((window) => {
     const state = mission?.normal_state?.(window.state) ?? window.state;
     const load_bus_w = loadPower(state);
+    const activeStartup =
+      state.scheduled_event && state.ac?.source === 'inverter'
+        ? input.ac?.loads.find(({ id }) => id === state.scheduled_event?.load_id)?.startup
+        : undefined;
+    const timedBatteryOnly =
+      activeStartup?.kind === 'event' && activeStartup.dc_supply?.contribution === 'battery_only';
     const capacity = sources.map(
       ({
         source,
@@ -224,7 +384,9 @@ export function proposeDcDispatch(
               );
         return {
           available_input_w: inputW,
-          available_output_w: Math.min(inputW * efficiency, output_max_w),
+          // This service mode has separately evidenced battery response.
+          // Connected DC generators retain their electrical fault inventory.
+          available_output_w: timedBatteryOnly ? 0 : Math.min(inputW * efficiency, output_max_w),
           ...(solar_input_limit_w === undefined
             ? {}
             : {
@@ -260,11 +422,157 @@ export function proposeDcDispatch(
       causes: [],
       trace: window.interval_id,
     };
-    return { ...window, state, capacity, available, slice, batteryLimit };
+    return {
+      ...window,
+      state,
+      capacity,
+      available,
+      slice,
+      batteryLimit,
+      ...(activeStartup?.kind === 'event' && !timedBatteryOnly
+        ? { timed_source_status: 'unresolved' as const }
+        : {}),
+    };
   });
+  const dispatchAt = (capacity: (typeof windows)[number]['capacity'], output: number) =>
+    sources.map(({ source, efficiency }, i): DcDesignSourceDispatch => {
+      const available = capacity[i]!;
+      const delivered_output_w = Math.min(available.available_output_w, output);
+      output -= delivered_output_w;
+      const delivered_input_w = delivered_output_w / efficiency;
+      return {
+        source_id: source.id,
+        ...available,
+        delivered_output_w,
+        delivered_input_w,
+        conversion_loss_w: delivered_input_w - delivered_output_w,
+        curtailed_output_w: available.available_output_w - delivered_output_w,
+      };
+    });
+  const bySlice = new Map(windows.map((window) => [window.slice, window]));
+  const solved = new Map<number, { proof: FittedPoint; dispatch?: DcDesignSourceDispatch[] }>();
+  const resolvePoint = (slice: OperationalSlice, time: number, storage: OperatingStoragePoint) => {
+    const window = bySlice.get(slice)!;
+    const load = slice.load_bus_w!;
+    const limit = storage.charge_limit_a ?? slice.charge_limit_a!;
+    const target = -volts * limit;
+    const solve = (dispatch: DcDesignSourceDispatch[]) =>
+      mission!.fitted_operation!(
+        {
+          id: window.interval_id,
+          hours: slice.end_h - slice.start_h,
+          active_load_ids: window.state.active_load_ids,
+          source_available_w: dispatch.reduce((sum, row) => sum + row.available_input_w, 0),
+          requested_charge_a: limit,
+          charge_output_w: dispatch.reduce((sum, row) => sum + row.delivered_output_w, 0),
+          charger_input_w: dispatch.reduce((sum, row) => sum + row.delivered_input_w, 0),
+          battery_current_a: 0,
+          load_bus_w: load,
+          source_dispatch: dispatch,
+          ...(window.state.ac
+            ? {
+                ac: {
+                  inverter_input_w: mission?.inverter_power?.(window.state) ?? 0,
+                  charger_output_w:
+                    dispatch.find(({ source_id }) => source_id === 'ac-charger')
+                      ?.delivered_output_w ??
+                    mission?.charger_power?.(window.state) ??
+                    0,
+                } as NonNullable<import('./dc-system-design-contracts.js').DcDemandCase['ac']>,
+              }
+            : {}),
+        },
+        { unavailable_strings: window.state.unavailable_strings ?? [] },
+      );
+    let capacity = window.capacity;
+    const evaluate = (output: number) => {
+      const dispatch = dispatchAt(capacity, output);
+      const proof = solve(dispatch);
+      const sourceW = 'source_input_w' in proof ? proof.source_input_w : undefined;
+      return {
+        proof,
+        dispatch: dispatch.map((row) => {
+          const supplied = sourceW?.[row.source_id];
+          return supplied === undefined
+            ? row
+            : {
+                ...row,
+                fitted_source_input_w: supplied,
+                fitted_source_loss_w: Math.max(0, supplied - row.delivered_input_w),
+              };
+        }),
+      };
+    };
+    let answer = evaluate(window.available);
+    const exceedsResource = () =>
+      answer.dispatch.some(
+        (row) =>
+          row.fitted_source_input_w !== undefined &&
+          row.fitted_source_input_w > (row.resource_input_w ?? row.available_input_w) + 1e-9,
+      );
+    // Reserve the fitted sending-side loss observed at the larger trial
+    // output. This monotonically reduces available terminal dispatch. The
+    // bounded loop handles several independent source paths in one interval.
+    for (let cycle = 0; cycle < 12 && exceedsResource(); cycle++) {
+      capacity = capacity.map((row, i) => {
+        const inputW = answer.dispatch[i]?.fitted_source_input_w;
+        if (inputW === undefined || inputW <= (row.resource_input_w ?? row.available_input_w))
+          return row;
+        const delivery = answer.dispatch[i]!;
+        const allowance = Math.max(
+          0,
+          (row.resource_input_w ?? row.available_input_w) - (inputW - delivery.delivered_input_w),
+        );
+        return {
+          ...row,
+          available_output_w: Math.min(row.available_output_w, allowance * sources[i]!.efficiency),
+        };
+      });
+      answer = evaluate(capacity.reduce((sum, row) => sum + row.available_output_w, 0));
+    }
+    if (exceedsResource()) {
+      solved.set(time, {
+        proof: { status: 'unresolved', reason: 'fitted_source_dispatch_did_not_converge' },
+      });
+      return {};
+    }
+    const initial = answer.proof;
+    const initialBattery = batteryWatts(initial);
+    if (initialBattery !== undefined && initialBattery < target) {
+      let lo = 0;
+      let hi = capacity.reduce((sum, row) => sum + row.available_output_w, 0);
+      // With fixed priority and a bounded radial solution, use the lower
+      // dispatch bracket so the terminal charge limit cannot be exceeded.
+      // 40 binary divisions bound output resolution relative to available W.
+      answer = evaluate(lo);
+      for (let n = 0; n < 40; n++) {
+        const mid = (lo + hi) / 2;
+        const candidate = evaluate(mid);
+        const candidateBattery = batteryWatts(candidate.proof);
+        if (candidateBattery === undefined) {
+          answer = candidate;
+          break;
+        }
+        if (candidateBattery < target) hi = mid;
+        else {
+          lo = mid;
+          answer = candidate;
+        }
+      }
+    }
+    const battery = batteryWatts(answer.proof);
+    if (battery === undefined) {
+      solved.set(time, { proof: answer.proof });
+      return {};
+    }
+    solved.set(time, answer);
+    const source_w = answer.dispatch.reduce((sum, row) => sum + row.delivered_output_w, 0);
+    return { source_bus_w: source_w, load_bus_w: Math.max(0, source_w + battery) };
+  };
   const trajectory = simulateEnergyTrajectory(
     windows.map((window) => window.slice),
     store,
+    mission?.fitted_operation ? resolvePoint : undefined,
   );
   const usableWh =
     store.nominal_wh === undefined || store.usable_fraction === undefined
@@ -292,7 +600,8 @@ export function proposeDcDispatch(
         windowIndex++;
       const window = windows[windowIndex]!;
       const hours = step.end_h - step.start_h;
-      const load = window.slice.load_bus_w!;
+      const lossOperation = solved.get(step.start_h);
+      const load = lossOperation?.dispatch ? step.demand_wh / hours : window.slice.load_bus_w!;
       const servedLoad = step.unserved_wh > 0 ? step.delivered_wh / hours : load;
       const initialWh =
         step.starting_wh ??
@@ -327,27 +636,14 @@ export function proposeDcDispatch(
       // the exact bus setpoint. Retain the independently authorized load
       // plus acceptance ceiling for the integrated dispatcher.
       const busCeiling = input.ac ? servedLoad + volts * limit : Number.POSITIVE_INFINITY;
-      let remaining = Math.min(
+      const remaining = Math.min(
         window.available,
         (step.generation_wh - step.curtailed_wh) / hours,
         busCeiling,
       );
-      const dispatch: DcDesignSourceDispatch[] = sources.map(({ source, efficiency }, i) => {
-        const capacity = window.capacity[i]!;
-        const delivered_output_w = Math.min(capacity.available_output_w, remaining);
-        remaining -= delivered_output_w;
-        const delivered_input_w = delivered_output_w / efficiency;
-        return {
-          source_id: source.id,
-          ...capacity,
-          delivered_output_w,
-          delivered_input_w,
-          conversion_loss_w: delivered_input_w - delivered_output_w,
-          curtailed_output_w: capacity.available_output_w - delivered_output_w,
-        };
-      });
+      const dispatch = lossOperation?.dispatch ?? dispatchAt(window.capacity, remaining);
       const output = Math.min(
-        busCeiling,
+        lossOperation?.dispatch ? Infinity : busCeiling,
         dispatch.reduce((sum, source) => sum + source.delivered_output_w, 0),
       );
       const charge = evaluateChargingBus({
@@ -394,6 +690,7 @@ export function proposeDcDispatch(
         charge,
         chargeLimit: limit,
         load,
+        ...(lossOperation ? { unfitted_load_w: window.slice.load_bus_w! } : {}),
         servedLoad,
         output,
         unserved_wh: step.unserved_wh,
@@ -409,7 +706,10 @@ export function proposeDcDispatch(
           // A zero requested charge current makes no charging claim.
           (input.ac === undefined || chargeAcceptance > 0) &&
           window.available < load + chargeAcceptance * volts,
+        ...(lossOperation ? { fitted_operation: lossOperation.proof } : {}),
         dispatch_status:
+          window.state.scheduled_event?.status === 'blocked' ||
+          lossOperation?.proof.status === 'blocked' ||
           sources.some((source) => source.operating_status === 'blocked') ||
           (window.state.discharge_enabled === false && load > output) ||
           (window.batteryLimit?.status === 'blocked' && load > output) ||
@@ -417,7 +717,10 @@ export function proposeDcDispatch(
             load - window.available > window.batteryLimit.maximum_bus_w &&
             step.unserved_wh > 0)
             ? ('blocked' as const)
-            : (window.batteryLimit?.status === 'unresolved' && load > output) ||
+            : window.timed_source_status === 'unresolved' ||
+                window.state.scheduled_event?.status === 'unresolved' ||
+                lossOperation?.proof.status === 'unresolved' ||
+                (window.batteryLimit?.status === 'unresolved' && load > output) ||
                 sources.some((source) => source.operating_status === 'unresolved') ||
                 (control &&
                   control.coordination !== 'battery_current_feedback' &&

@@ -263,7 +263,10 @@ export function planAcPoint(
 }
 
 export function acOperatingFlow(
-  point: NonNullable<ReturnType<typeof planAcPoint>>,
+  point: NonNullable<ReturnType<typeof planAcPoint>> & {
+    readonly fitted_ac_loss_w?: number;
+    readonly fitted_ac_apparent_va?: number;
+  },
   dispatch: DcDesignSourceDispatch | undefined,
   deficitW: number,
   hours: number,
@@ -279,8 +282,15 @@ export function acOperatingFlow(
       : point.demand.real_w;
   const chargerW = dispatch?.delivered_input_w ?? 0;
   const chargerVa = point.charge ? chargerW / point.charge.input_power_factor : 0;
-  const externalW = point.inversion || point.standby ? 0 : delivered + chargerW;
-  const externalVa = point.inversion || point.standby ? 0 : point.demand.apparent_va + chargerVa;
+  const deliveredInversionLoss =
+    (point.fitted_ac_loss_w ?? 0) *
+    (point.inverter_input_w > 0 ? inverterInput / point.inverter_input_w : 0);
+  const externalW =
+    point.inversion || point.standby ? 0 : delivered + chargerW + (point.fitted_ac_loss_w ?? 0);
+  const externalVa =
+    point.inversion || point.standby
+      ? 0
+      : point.demand.apparent_va + chargerVa + (point.fitted_ac_apparent_va ?? 0);
   return {
     requested_w: point.demand.real_w,
     requested_va: point.demand.apparent_va,
@@ -291,7 +301,7 @@ export function acOperatingFlow(
     inverter_input_w: point.inverter_input_w,
     inverter_input_a: point.inverter_input_a,
     delivered_inverter_input_w: inverterInput,
-    inverter_loss_w: inverterInput - (point.inversion ? delivered : 0),
+    inverter_loss_w: inverterInput - (point.inversion ? delivered + deliveredInversionLoss : 0),
     available_charger_input_w: point.available_charger_input_w,
     available_charger_output_w: point.available_charger_output_w,
     charger_input_w: chargerW,
