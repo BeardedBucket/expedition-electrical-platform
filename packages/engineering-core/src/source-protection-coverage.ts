@@ -500,12 +500,11 @@ function integralCheck(
     parallel?.sharing_basis === 'bounded_resistance_sharing' ||
     conductor?.run.fault_exposure?.scope === 'concurrent_feeds'
   ) {
-    if (published.minimum_fault_a === undefined || claim.minimum_prospective_fault_a === undefined)
-      return 'unresolved';
-    if (
-      claim.minimum_prospective_fault_a < published.minimum_fault_a ||
-      claim.minimum_prospective_fault_a > claim.prospective_fault_a
-    )
+    // Explicit upper-only studies can be supplemented by the exact fitted
+    // lower bound. Their presence cannot bypass the applicable clearing floor.
+    const minimum = claim.minimum_prospective_fault_a ?? derived?.minimum_prospective_fault_a;
+    if (published.minimum_fault_a === undefined || minimum === undefined) return 'unresolved';
+    if (minimum < published.minimum_fault_a || minimum > claim.prospective_fault_a)
       return 'blocked';
   }
   const wire = context.edges.get(id);

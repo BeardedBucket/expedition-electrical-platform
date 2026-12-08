@@ -624,6 +624,45 @@ describe('automatic installed DC fault loops', () => {
     ).toEqual(['storage.string-1', 'storage.string-2']);
   }, 90_000);
 
+  it('uses the derived lower clearing bound even when a supplied study gives only an upper limit', () => {
+    const intent = topology.source_protection!;
+    const source = 'storage.dc';
+    const wires = ['e0'];
+    const manual = {
+      source_endpoint_id: source,
+      wire_edge_ids: wires,
+      maximum_voltage_v: 24,
+      prospective_fault_a: 70,
+      dc_time_constant_ms: 1,
+      allowable_clearing_s: 0.002,
+      assumption_id: intent.assumption_id,
+    };
+    const catalog = reference.catalog.map((row) =>
+      row.battery
+        ? revisedFixture(row, {
+            integral_source_protection: row.integral_source_protection!.map((publication) => ({
+              ...publication,
+              minimum_fault_a: 60,
+            })),
+          })
+        : row,
+    );
+    const proof = evaluate(
+      { ...topology, source_protection: { ...intent, integral_uses: [manual] } },
+      catalog,
+    );
+    expect(
+      proof.decisions.find(({ id }) => id === 'automatic-source-terminal:' + source)?.status,
+    ).toBe('satisfied');
+    const coverage = proof.decisions.find(({ id }) => id === 'source-protection:' + source)
+      ?.inputs as {
+      coverage: { wire_edge_id: string; status: string }[];
+    };
+    expect(coverage.coverage.find(({ wire_edge_id }) => wires.includes(wire_edge_id))?.status).toBe(
+      'blocked',
+    );
+  });
+
   it('keeps a supplied disagreement visible', () => {
     const circuits = topology.installed_circuits!.map((circuit) => ({
       ...circuit,

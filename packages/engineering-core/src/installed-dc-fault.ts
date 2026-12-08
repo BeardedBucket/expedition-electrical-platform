@@ -570,17 +570,15 @@ export function evaluateAutomaticDcFaults(
           ({ source_endpoint_id, wire_edge_ids }) =>
             source_endpoint_id === source && wire_edge_ids.includes(view),
         );
-        if (manual) {
-          if (
-            manual.prospective_fault_a < scope.current.max ||
+        if (
+          manual &&
+          (manual.prospective_fault_a < scope.current.max ||
             (manual.minimum_prospective_fault_a ?? 0) > scope.current.min ||
             manual.maximum_voltage_v < scope.voltage.max ||
             manual.dc_time_constant_ms !== scope.timeConstantMs ||
-            manual.allowable_clearing_s > scope.seconds
-          )
-            conflicts.push(source + '/' + view);
-          continue;
-        }
+            manual.allowable_clearing_s > scope.seconds)
+        )
+          conflicts.push(source + '/' + view);
         if (!(scope.current.min > 0)) continue;
         use.set(view, {
           source_endpoint_id: source,
