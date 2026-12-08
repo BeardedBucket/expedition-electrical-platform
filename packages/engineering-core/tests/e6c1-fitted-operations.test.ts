@@ -836,6 +836,14 @@ describe('E6C1 fitted operating power', () => {
     const wrongIdentity = replaceBranch({ ...branch, id: 'fictional-unrelated-wire' });
     expect(audit({ domains: wrongIdentity }, true)).toBe('satisfied');
     expect(audit({ domains: wrongIdentity })).toBe('blocked');
+    expect(
+      audit({
+        domains: [
+          ...domains,
+          { root: { id: 'charging.portable.dc', voltage_v: 24 }, edges: [], nodes: [] },
+        ],
+      }),
+    ).toBe('blocked');
     expect(audit({ domains: replaceBranch({ ...branch, from: 'house' }) })).toBe('blocked');
     expect(
       audit({

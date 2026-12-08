@@ -342,11 +342,32 @@ export function checkFittedOperatingInventory(
   const terminal = new Map<string, number>();
   const paths = context.topology.edges.filter((edge): edge is Path => edge.kind === 'power_path');
   const results = new Map<string, Solved>();
+  const vertexOwner = new Set<string>();
   for (const [i, domain] of domains.entries()) {
     const found = solved[i]!;
     if (!found.circuits || !found.terminals) return fail('radial operating solution', found.status);
-    if (results.has(domain.root.id))
-      return fail('duplicate voltage reference at ' + domain.root.id);
+    const vertices = new Set(domain.edges.flatMap(({ from, to }) => [from, to]));
+    if (!vertices.has(domain.root.id) || [...vertices].some((id) => vertexOwner.has(id)))
+      return fail('radial voltage domains must partition the connected fitted conductors');
+    for (const vertex of vertices) vertexOwner.add(vertex);
+    const external = context.request.requirements.operating_point.external_supplies
+      .filter(({ domain_id }) => vertices.has(domain_id))
+      .map(({ domain_id }) => domain_id);
+    const references = vertices.has('storage.dc')
+      ? ['storage.dc']
+      : external.length
+        ? external
+        : [
+            ...new Set(
+              paths
+                .filter(({ id, to }) => vertices.has(to) && duty.outputs.has(id))
+                .map(({ to }) => to),
+            ),
+          ];
+    if (!references.length)
+      return fail('unestablished fitted island voltage reference', 'unresolved');
+    if (references.length !== 1 || references[0] !== domain.root.id)
+      return fail('incorrect fitted island voltage reference at ' + domain.root.id);
     results.set(domain.root.id, found);
     for (const edge of domain.edges) {
       const id = JSON.stringify([edge.from, edge.to].sort());
