@@ -744,3 +744,22 @@ assignments. Unsupported broader-mode transient service and transfer timing
 stay open. The accepted battery-only scheduled service and the earlier AC
 and DC verification revisions retain their existing replay contracts. See the
 [E6C3 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6c3-engineering-to-data-additions).
+
+### Exact pair and synchronous-assist proof
+
+Installed proof 1.22.0 binds ordinary line-to-line operating authority at
+each matched physical port and conducting relationship. The evaluator
+compares the voltage across the two line terminals with a separately
+published operating application. It also retains the independent terminal,
+insulation, fault, common interruption and residual sensing checks.
+
+During synchronized assist the installed evaluator reconstructs the input,
+bypass, charger, injection and load currents around the same output node.
+It uses the measured resistance and declared load behavior to verify the
+submitted operating witness. The selected product independently establishes
+the injection boundary and input fault-current blocking for the exact two
+bypass contacts. The external feed and combined output keep separate
+interrupting, clearing and withstand studies. The installed engine reports
+open protection when either applicable study or the intervening blocking
+authority is missing. Earlier proof 1.21.0 remains available for exact
+intermediate replay.

@@ -164,7 +164,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const system = topology.ac_system;
   if (!system) return;
   const exact = system.version !== 'installed-ac-system.v1';
-  const broader = system.version === 'installed-ac-system.v4';
+  const exactBroader = system.version === 'installed-ac-system.v5';
+  const broader = system.version === 'installed-ac-system.v4' || exactBroader;
   const flexible = system.version === 'installed-ac-system.v3' || broader;
   const { arrangement, requirements: design, point, flow, phase_assignments: assignments } = system;
   const split = broader && design.split_phase;
@@ -418,7 +419,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         );
   const fitted = system.fitted_operating;
   const completeAc =
-    fitted?.version === (broader ? 'fitted-ac-operating.v3' : 'fitted-ac-operating.v2');
+    fitted?.version ===
+    (exactBroader
+      ? 'fitted-ac-operating.v4'
+      : broader
+        ? 'fitted-ac-operating.v3'
+        : 'fitted-ac-operating.v2');
   const adjusted =
     nominalPlan &&
     fitted &&
@@ -716,7 +722,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       if (!lead) throw new TypeError('A fitted AC conductor is missing from the required run.');
       const continuous =
         split ||
-        (assist && typeof duty === 'string' && ['external', 'shore', 'generator'].includes(duty))
+        (assist &&
+          (exactBroader ||
+            (typeof duty === 'string' && ['external', 'shore', 'generator'].includes(duty))))
           ? (broadSections.find((row) => row.id === id)?.rms_current_upper_a ?? 0)
           : estimatedContinuous;
       const from = endpoint(segment.from.instance, segment.from.port, conductor);
@@ -1162,6 +1170,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       ? { voltage_v: external.voltage_v, frequency_hz: external.frequency_hz }
       : undefined;
   };
+  const exactAssist =
+    exactBroader && adjusted && 'power_assist' in adjusted
+      ? adjusted.power_assist?.electrical_point
+      : undefined;
   const rangeAt = (
     mode: AcOperatingState['source'],
     root: string | undefined,
@@ -1183,6 +1195,26 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             },
             frequency_hz: envelope.frequency_hz,
           };
+    if (exactAssist && mode === point.source) {
+      const [instance, point] = terminal!.split('/') as [string, string];
+      const model = records.get(instance)?.physical_connection_model;
+      const group = model?.groups.find(
+        (candidate) => candidate.domain === 'ac' && candidate.terminal_ids.includes(point),
+      );
+      const peer = model?.terminals.find(
+        (candidate) =>
+          candidate.conductor === 'ac_neutral' && group?.terminal_ids.includes(candidate.point_id),
+      );
+      const returnPath = peer && traceRoute(neutralRoot, key(instance, peer.point_id), graph);
+      if (!returnPath) return;
+      const delta = [...path, ...returnPath].reduce(
+        (sum, { id }) =>
+          sum + (broadSections.find((section) => section.id === id)?.drop_upper_v ?? 0),
+        0,
+      );
+      const volts = envelope.voltage_v.min - delta;
+      return { voltage_v: { min: volts, max: volts }, frequency_hz: envelope.frequency_hz };
+    }
     const sectionDrops =
       mode === point.source
         ? path
@@ -1783,6 +1815,148 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     }
     return { protection, evaluateCoverage };
   }
+  // The per-terminal envelope above is line-to-neutral. A live L-L route
+  // additionally spans both exact physical points at every fitted port and
+  // both conducting contacts. Their ordinary AC scope has its own publication.
+  function checkLineToLineApplications(loadId: string) {
+    const outlet = 'ac.outlet.' + loadId;
+    const routes = (['ac_line', 'ac_line_2'] as const).map((pole, index) =>
+      traceRoute(index === 0 ? lineRoot : line2Root, endpoint(outlet, 'input', pole), graph),
+    );
+    if (routes.some((path) => !path?.length)) {
+      check(
+        'pair-path.' + loadId,
+        expectedReach(false),
+        'Both energized lines need a complete route to the fitted line-to-line branch.',
+      );
+      return;
+    }
+    const measured =
+      adjusted?.fitted_ac &&
+      'sections' in adjusted.fitted_ac &&
+      adjusted.fitted_ac.status === 'satisfied';
+    const phase = splitFeed(point.source);
+    const hz = feedVoltage(point.source)?.frequency_hz;
+    const drops = new Map(broadSections.map((section) => [section.id, section.drop_upper_v]));
+    const activePorts = routes.map((path, index) => {
+      const pole = index === 0 ? 'ac_line' : 'ac_line_2';
+      const found = new Map<string, { instance: string; port: string; drop: number | undefined }>();
+      const contactDrops = new Map<string, { before: string; after: string }>();
+      let last = index === 0 ? lineRoot! : line2Root!;
+      let drop: number | undefined = 0;
+      const bind = (terminal: string) => {
+        const [instance, point] = terminal.split('/') as [string, string];
+        const equipment = qualifiedAcProfile(records.get(instance));
+        const owned = Object.entries(equipment?.split_phase?.terminals ?? {}).filter(
+          ([, points]) => points[pole] === point,
+        );
+        if (owned.length !== 1) return;
+        const port = owned[0]![0];
+        const id = key(instance, port);
+        found.set(id, { instance, port, drop });
+        return id;
+      };
+      let complete = bind(last) !== undefined;
+      for (const edge of path!) {
+        const from = bind(last);
+        last = edge.from === last ? edge.to : edge.from;
+        // An energized branch with no scheduled demand carries zero modeled
+        // operating current on its otherwise unused sections.
+        const contribution = drops.get(edge.id) ?? (measured ? 0 : undefined);
+        drop = drop === undefined || contribution === undefined ? undefined : drop + contribution;
+        const to = bind(last);
+        complete = complete && from !== undefined && to !== undefined;
+        if (from && to && !leads.has(edge.id))
+          contactDrops.set(edge.id, { before: from, after: to });
+      }
+      return { found, contactDrops, complete };
+    });
+    const first = activePorts[0]!,
+      second = activePorts[1]!;
+    check(
+      'pair-map.' + loadId,
+      compare((first.complete && second.complete) || undefined),
+      'Each section of the two-line path needs a unique independently identified operating port.',
+    );
+    const rangeForPair = (id: string) => {
+      const a = first.found.get(id)?.drop,
+        b = second.found.get(id)?.drop;
+      return phase.line_to_line_v && hz && a !== undefined && b !== undefined
+        ? {
+            voltage_v: {
+              min: phase.line_to_line_v.min - a - b,
+              max: phase.line_to_line_v.max + a + b,
+            },
+            frequency_hz: hz,
+          }
+        : undefined;
+    };
+    const qualify = (
+      applications:
+        readonly import('./ac-design-contracts.js').AcPairOperatingApplication[] | undefined,
+      range: AcElectricalRange | undefined,
+    ): PassportStatus => {
+      const ll = applications?.filter((row) => row.connection === 'l1_l2');
+      return !ll
+        ? 'unresolved'
+        : !ll.length
+          ? 'blocked'
+          : ll.some(
+                (row) =>
+                  acOperatingRangeStatus(range, row.voltage_v, row.frequency_hz) === 'satisfied',
+              )
+            ? 'satisfied'
+            : range &&
+                ll.every(
+                  (row) =>
+                    row.voltage_v.min > range.voltage_v.max ||
+                    row.voltage_v.max < range.voltage_v.min ||
+                    row.frequency_hz.min > range.frequency_hz.max ||
+                    row.frequency_hz.max < range.frequency_hz.min,
+                )
+              ? 'blocked'
+              : 'unresolved';
+    };
+    for (const id of new Set([...first.found.keys(), ...second.found.keys()])) {
+      const row = first.found.get(id) ?? second.found.get(id)!;
+      const profile = qualifiedAcProfile(records.get(row.instance))?.split_phase;
+      const actual = rangeForPair(id);
+      check(
+        'pair-port.' + loadId + '.' + id,
+        qualify(profile?.port_operating_applications?.[row.port], actual),
+        'The independently published ordinary operating application must cover the voltage between the two fitted line terminals.',
+        {
+          actual: actual ?? null,
+          applications: profile?.port_operating_applications?.[row.port] ?? null,
+        },
+      );
+    }
+    for (const [relationship, { before, after }] of [
+      ...first.contactDrops,
+      ...second.contactDrops,
+    ]) {
+      const [instance, id] = relationship.split('/') as [string, string];
+      const applications = qualifiedAcProfile(records.get(instance))?.split_phase
+        ?.contact_operating_applications?.[id];
+      const a = rangeForPair(before),
+        b = rangeForPair(after);
+      const actual = a &&
+        b && {
+          voltage_v: {
+            min: Math.min(a.voltage_v.min, b.voltage_v.min),
+            max: Math.max(a.voltage_v.max, b.voltage_v.max),
+          },
+          frequency_hz: a.frequency_hz,
+        };
+      check(
+        'pair-contact.' + loadId + '.' + relationship,
+        qualify(applications, actual),
+        'Each exact conducting contact must have ordinary operating authority for its energized line pair.',
+        { actual: actual ?? null, applications: applications ?? null },
+      );
+    }
+  }
+
   const selectedFeed = evaluateFeedProtection(point.source, lineRoot, line, sourceFault);
   if (split) {
     const phase = splitFeed(point.source);
@@ -1794,6 +1968,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         phase.line_2_fault,
         'ac_line_2',
       ).evaluateCoverage();
+    if (exactBroader && !plan.standby && phase.dual)
+      for (const { id } of design.loads)
+        if (assignments?.[id] === 'l1_l2') checkLineToLineApplications(id);
     for (const id of point.active_load_ids.filter((id) => assignments?.[id] === 'l1_l2')) {
       const role = 'ac.branch-protection.' + id;
       const record = records.get(role)!;
@@ -1866,7 +2043,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       );
     }
   }
-  if (assist && flow.power_assist?.state === 'supplementing') {
+  if (assist && (flow.power_assist?.state === 'supplementing' || exactAssist)) {
     const output = endpoint(inverterId, 'output', 'ac_line');
     const input = endpoint(inverterId, 'input', 'ac_line');
     const cut = contacts.filter(
@@ -1874,6 +2051,70 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         [contact.from, contact.to].includes(output!) && [contact.from, contact.to].includes(input!),
     );
     const downstream = cut.length === 1 ? reachable(output, graph, cut[0]!.id) : new Set<string>();
+    if (exactBroader) {
+      const publication = inverter?.power_assist?.input_fault_isolation;
+      const neutralIn = endpoint(inverterId, 'input', 'ac_neutral');
+      const neutralOut = endpoint(inverterId, 'output', 'ac_neutral');
+      const neutralCut = contacts.filter(
+        (contact) =>
+          [contact.from, contact.to].includes(neutralIn!) &&
+          [contact.from, contact.to].includes(neutralOut!),
+      );
+      const envelope = feedVoltage(point.source);
+      const explicit =
+        sourceFault &&
+        assist.combined_fault &&
+        project(sourceFault.assumption_id) &&
+        project(assist.combined_fault.assumption_id);
+      const ids = [...cut, ...neutralCut].map(({ id }) => id.slice(inverterId.length + 1));
+      check(
+        'assist-input-fault-isolation',
+        !publication
+          ? 'unresolved'
+          : statusOf([
+              compare(
+                publication.response === 'blocks_output_fault_current_at_input' &&
+                  publication.bypass_path_id === inverter?.passthrough?.path_id &&
+                  cut.length === 1 &&
+                  neutralCut.length === 1 &&
+                  new Set(publication.relationship_ids).size === 2 &&
+                  ids.every((id) => publication.relationship_ids.includes(id)),
+              ),
+              compare(
+                neutralIn && neutralOut && neutralCut.length === 1
+                  ? !reachable(neutralOut, graph, neutralCut[0]!.id).has(neutralIn)
+                  : undefined,
+              ),
+              compare(
+                explicit && envelope && sourceFault && assist.combined_fault
+                  ? coversAcRange(publication.voltage_v, sourceFault.working_voltage_v) &&
+                      coversAcRange(
+                        publication.voltage_v,
+                        assist.combined_fault.working_voltage_v,
+                      ) &&
+                      coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
+                      coversAcRange(publication.input_prospective_a, sourceFault.prospective_a) &&
+                      coversAcRange(
+                        publication.output_prospective_a,
+                        assist.combined_fault.prospective_a,
+                      ) &&
+                      publication.maximum_clearing_s >=
+                        Math.max(
+                          sourceFault.maximum_clearing_s,
+                          assist.combined_fault.maximum_clearing_s,
+                        )
+                  : undefined,
+              ),
+            ]),
+        'Synchronized operation requires independently established fault-current blocking on the exact line and return bypass contacts within both applicable fault studies.',
+        {
+          publication: publication ?? null,
+          contact_ids: ids,
+          input_fault: sourceFault ?? null,
+          output_fault: assist.combined_fault ?? null,
+        },
+      );
+    }
     check(
       'assist-output-fault',
       statusOf([

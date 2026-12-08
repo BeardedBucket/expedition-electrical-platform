@@ -88,8 +88,10 @@ export const validateGenerationBoundary = (
     requirements.ac_feeder &&
     ((!requirements.central_dc_feeder &&
       requirements.ac_feeder.version !== 'single-phase-ac-feeder.v3' &&
-      requirements.ac_feeder.version !== 'broader-ac-feeder.v1') ||
-      (requirements.ac_feeder.version === 'broader-ac-feeder.v1') !==
+      requirements.ac_feeder.version !== 'broader-ac-feeder.v1' &&
+      requirements.ac_feeder.version !== 'broader-ac-feeder.v2') ||
+      (requirements.ac_feeder.version === 'broader-ac-feeder.v1' ||
+        requirements.ac_feeder.version === 'broader-ac-feeder.v2') !==
         Boolean(requirements.ac_feeder.mode) ||
       !requirements.operating_point ||
       requirements.operational_plan ||

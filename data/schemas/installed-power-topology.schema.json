@@ -1789,6 +1789,7 @@
                   }
                 }
               },
+              "steady_power_model": { "const": "constant_real_power" },
               "linear_current": {
                 "const": "sinusoidal_in_phase_with_voltage"
               }
@@ -2650,7 +2651,12 @@
           "required": ["version", "basis"],
           "properties": {
             "version": {
-              "enum": ["fitted-ac-operating.v1", "fitted-ac-operating.v2", "fitted-ac-operating.v3"]
+              "enum": [
+                "fitted-ac-operating.v1",
+                "fitted-ac-operating.v2",
+                "fitted-ac-operating.v3",
+                "fitted-ac-operating.v4"
+              ]
             },
             "basis": {
               "$ref": "#/$defs/fitted_operation_basis"
@@ -2691,7 +2697,8 @@
             "installed-ac-system.v1",
             "installed-ac-system.v2",
             "installed-ac-system.v3",
-            "installed-ac-system.v4"
+            "installed-ac-system.v4",
+            "installed-ac-system.v5"
           ]
         },
         "arrangement": {
@@ -2972,6 +2979,54 @@
                 },
                 "state": {
                   "enum": ["supplementing", "charging_or_passthrough"]
+                },
+                "electrical_point": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "output_v",
+                    "bypass_a",
+                    "charger_a",
+                    "supplement_a",
+                    "output_a",
+                    "output_w",
+                    "input_loss_w",
+                    "bypass_loss_w"
+                  ],
+                  "properties": {
+                    "output_v": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "bypass_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "charger_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "supplement_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "output_a": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "output_w": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "input_loss_w": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "bypass_loss_w": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
                 }
               }
             }
@@ -3037,7 +3092,11 @@
           "if": {
             "properties": {
               "version": {
-                "enum": ["installed-ac-system.v3", "installed-ac-system.v4"]
+                "enum": [
+                  "installed-ac-system.v3",
+                  "installed-ac-system.v4",
+                  "installed-ac-system.v5"
+                ]
               }
             }
           },
@@ -3067,7 +3126,7 @@
           "if": {
             "properties": {
               "version": {
-                "const": "installed-ac-system.v4"
+                "enum": ["installed-ac-system.v4", "installed-ac-system.v5"]
               }
             }
           },
@@ -3093,7 +3152,7 @@
               "fitted_operating": {
                 "properties": {
                   "version": {
-                    "const": "fitted-ac-operating.v3"
+                    "enum": ["fitted-ac-operating.v3", "fitted-ac-operating.v4"]
                   }
                 }
               }
@@ -3126,7 +3185,7 @@
                 "properties": {
                   "version": {
                     "not": {
-                      "const": "fitted-ac-operating.v3"
+                      "enum": ["fitted-ac-operating.v3", "fitted-ac-operating.v4"]
                     }
                   }
                 }
@@ -3141,6 +3200,46 @@
                       "required": ["power_assist"]
                     }
                   ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-ac-system.v4"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fitted_operating": {
+                "properties": {
+                  "version": {
+                    "const": "fitted-ac-operating.v3"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-ac-system.v5"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fitted_operating": {
+                "properties": {
+                  "version": {
+                    "const": "fitted-ac-operating.v4"
+                  }
                 }
               }
             }

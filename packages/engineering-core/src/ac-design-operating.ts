@@ -316,7 +316,9 @@ export function acOperatingFlow(
     point.inversion || point.standby
       ? 0
       : assist
-        ? assist.external_service_w + chargerW + assist.external_route_loss_w
+        ? assist.electrical_point
+          ? assist.external_input_a * point.rms_voltage_v
+          : assist.external_service_w + chargerW + assist.external_route_loss_w
         : delivered + chargerW + (point.fitted_ac_loss_w ?? 0);
   const externalVa =
     point.inversion || point.standby

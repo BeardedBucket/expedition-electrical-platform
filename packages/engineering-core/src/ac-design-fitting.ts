@@ -10,7 +10,12 @@ import type {
 } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
-import { usesBroaderAc, usesCurrentAc, type DcDesignInput } from './dc-system-design-contracts.js';
+import {
+  usesBroaderAc,
+  usesExactBroaderAc,
+  usesCurrentAc,
+  type DcDesignInput,
+} from './dc-system-design-contracts.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
 import { circuitTerminationChecks } from './installed-circuit.js';
@@ -490,13 +495,15 @@ export function fitAcSystem(
     );
   }
   return {
-    version: usesBroaderAc(input)
-      ? 'installed-ac-system.v4'
-      : requirements.conversion
-        ? 'installed-ac-system.v3'
-        : usesCurrentAc(input)
-          ? 'installed-ac-system.v2'
-          : 'installed-ac-system.v1',
+    version: usesExactBroaderAc(input)
+      ? 'installed-ac-system.v5'
+      : usesBroaderAc(input)
+        ? 'installed-ac-system.v4'
+        : requirements.conversion
+          ? 'installed-ac-system.v3'
+          : usesCurrentAc(input)
+            ? 'installed-ac-system.v2'
+            : 'installed-ac-system.v1',
     arrangement,
     requirements,
     ...(requirements.split_phase ? { phase_assignments: assignments } : {}),

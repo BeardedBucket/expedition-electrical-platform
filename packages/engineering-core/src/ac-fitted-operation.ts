@@ -18,7 +18,7 @@ import { statusOf } from './nominal-domain-semantics.js';
 type Conductor = 'ac_line' | 'ac_line_2' | 'ac_neutral';
 type Installed = Pick<
   InstalledAcSystem,
-  'arrangement' | 'equipment' | 'leads' | 'requirements' | 'phase_assignments'
+  'version' | 'arrangement' | 'equipment' | 'leads' | 'requirements' | 'phase_assignments'
 >;
 type Plan = NonNullable<ReturnType<typeof planAcPoint>>;
 type Event = {

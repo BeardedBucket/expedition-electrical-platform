@@ -23,7 +23,7 @@ const splitSupply: AcSplitPhaseSupply = {
 const assistMode = 'fictional-synchronous-assist';
 const current = 'sinusoidal_in_phase_with_voltage' as const;
 
-function fittedBasis(input: DcDesignInput): NonNullable<DcDesignInput['fitted_operation']> {
+export function fittedBasis(input: DcDesignInput): NonNullable<DcDesignInput['fitted_operation']> {
   // The synthetic route is entirely resistive. These independent copper,
   // field and passive contact values exercise the same ownership as other fits.
   return {
@@ -103,20 +103,26 @@ function addSplitTerminals(record: ComponentLibraryRecord): ComponentLibraryReco
     }
   const terminalMap: NonNullable<AcEquipmentProfile['split_phase']>['terminals'] =
     Object.fromEntries(
-      groups.map(({ port_id, terminal_ids }) => [
-        port_id,
-        {
-          ac_line: terminal_ids.find((id) => id.endsWith('.ac_line'))!,
-          ac_line_2: newLine(terminal_ids.find((id) => id.endsWith('.ac_line'))!),
-          ac_neutral: terminal_ids.find((id) => id.endsWith('.ac_neutral'))!,
-          protective_earth: terminal_ids.find((id) => id.endsWith('.protective_earth'))!,
-        },
-      ]),
+      groups
+        .filter(({ domain }) => domain === 'ac')
+        .map(({ port_id, terminal_ids }) => [
+          port_id,
+          {
+            ac_line: terminal_ids.find((id) => id.endsWith('.ac_line'))!,
+            ac_line_2: newLine(terminal_ids.find((id) => id.endsWith('.ac_line'))!),
+            ac_neutral: terminal_ids.find((id) => id.endsWith('.ac_neutral'))!,
+            protective_earth: terminal_ids.find((id) => id.endsWith('.protective_earth'))!,
+          },
+        ]),
     );
-  groups = groups.map((group) => ({
-    ...group,
-    terminal_ids: [...group.terminal_ids, terminalMap[group.port_id!]!.ac_line_2!],
-  }));
+  groups = groups.map((group) =>
+    group.domain === 'ac'
+      ? {
+          ...group,
+          terminal_ids: [...group.terminal_ids, terminalMap[group.port_id!]!.ac_line_2!],
+        }
+      : group,
+  );
   points = [
     ...points,
     ...points
@@ -125,10 +131,18 @@ function addSplitTerminals(record: ComponentLibraryRecord): ComponentLibraryReco
         ...row,
         id: newLine(row.id),
       })),
-  ].map((row) => ({
-    ...row,
-    termination_rating: { ...row.termination_rating!, continuous_a: 60, working_voltage_v: 300 },
-  }));
+  ].map((row) =>
+    row.termination_rating?.domain === 'ac'
+      ? {
+          ...row,
+          termination_rating: {
+            ...row.termination_rating,
+            continuous_a: 60,
+            working_voltage_v: 300,
+          },
+        }
+      : row,
+  );
   terminals = [
     ...terminals,
     ...terminals
@@ -153,14 +167,34 @@ function addSplitTerminals(record: ComponentLibraryRecord): ComponentLibraryReco
   return revisedFixture(record, {
     id: record.id.replace('.e5-', '.e6c3-split-'),
     model: 'Synthetic split phase ' + record.model,
-    ports: ports.map((port) => ({
-      ...port,
-      voltage_v: range(110, 130),
-      current_a: 60,
-      power_w: 14400,
-    })),
+    ports: ports.map((port) =>
+      port.domain === 'ac'
+        ? {
+            ...port,
+            voltage_v: range(110, 130),
+            current_a: 60,
+            power_w: 14400,
+          }
+        : port,
+    ),
     connection_points: points,
     conductive_relationships: relationships,
+    ...(record.switching
+      ? {
+          switching: {
+            ...record.switching,
+            controlled_relationship_ids: record.switching.controlled_relationship_ids.flatMap(
+              (id) => (id.endsWith('.ac_line') ? [id, newLine(id)] : [id]),
+            ),
+            configurations: record.switching.configurations.map((row) => ({
+              ...row,
+              active_relationship_ids: row.active_relationship_ids.flatMap((id) =>
+                id.endsWith('.ac_line') ? [id, newLine(id)] : [id],
+              ),
+            })),
+          },
+        }
+      : {}),
     physical_connection_model: { ...physical, groups, terminals },
     ac_equipment: {
       ...profile,
@@ -362,6 +396,206 @@ export function splitPhaseReference(
     })),
   };
   return { ...input, fitted_operation: fittedBasis(input) };
+}
+
+function openSplitOperatingPairs(record: ComponentLibraryRecord) {
+  const profile = record.ac_equipment;
+  const split = profile?.split_phase;
+  if (!profile || !split) return record;
+  const paired = [
+    { connection: 'l1_neutral' as const, voltage_v: range(110, 130), frequency_hz: range(59, 61) },
+    { connection: 'l2_neutral' as const, voltage_v: range(110, 130), frequency_hz: range(59, 61) },
+    { connection: 'l1_l2' as const, voltage_v: range(225, 255), frequency_hz: range(59, 61) },
+  ];
+  return revisedFixture(record, {
+    ac_equipment: {
+      ...profile,
+      split_phase: {
+        ...split,
+        port_operating_applications: Object.fromEntries(
+          Object.keys(split.terminals).map((id) => [id, paired]),
+        ),
+        contact_operating_applications: Object.fromEntries(
+          (record.conductive_relationships ?? [])
+            .filter(({ id }) => id.endsWith('.ac_line') || id.endsWith('.ac_line_2'))
+            .map(({ id }) => [id, paired]),
+        ),
+      },
+    },
+  });
+}
+
+/** Test-only independently published split-phase inverter and three-pole
+ * transfer. Generic 110–130 V port ranges denote each line to neutral. */
+export function nativeSplitPhaseReference(
+  options: {
+    external?: boolean;
+    batteryA?: number;
+    initialAboveReserveWh?: number;
+  } = {},
+): DcDesignInput {
+  const base = splitPhaseReference({ fixed: true });
+  const battery = missionReference({
+    id: 'fictional-native-split-phase-inverter',
+    horizon_h: 0.5,
+    initialAboveReserveWh: options.initialAboveReserveWh ?? 850,
+    batteryA: options.batteryA ?? 60,
+  });
+  const baseBank = battery.catalog.find((record) => record.battery)!;
+  // This fictional model independently rates its physical port above the
+  // continuous member-control limit. The adverse fixture can lower only the BMS duty.
+  const nativeBank = revisedFixture(baseBank, {
+    ports: baseBank.ports?.map((port) => ({ ...port, current_a: 60, power_w: 1440 })),
+  });
+  const e5 = currentAcReference('separate');
+  const ac = base.ac!;
+  const fault = ac.inverter_fault!;
+  const loads = [
+    load('l1-native', 360, 'l1_neutral'),
+    load('l2-native', 120, 'l2_neutral'),
+    load('line-to-line', 480, 'l1_l2'),
+  ];
+  const native = e5.catalog
+    .filter(
+      (record) =>
+        record.ac_equipment?.role === 'inverter' ||
+        (options.external !== false && record.ac_equipment?.role === 'transfer'),
+    )
+    .map(addSplitTerminals)
+    .map((record) => {
+      const profile = record.ac_equipment!;
+      return profile.inversion
+        ? revisedFixture(record, {
+            ac_equipment: {
+              ...profile,
+              continuous: rating(1800, 16),
+              inversion: { ...profile.inversion, ...rating(1800, 16) },
+              split_phase: {
+                ...profile.split_phase!,
+                supply: {
+                  ...splitSupply,
+                  l1_a: 16,
+                  l2_a: 16,
+                  neutral_a: 16,
+                },
+              },
+            },
+          })
+        : record;
+    });
+  const modes =
+    options.external === false ? (['inverter'] as const) : (['shore', 'inverter'] as const);
+  const input: DcDesignInput = {
+    ...base,
+    id: battery.id,
+    schema_version: 'dc-system-design.v17',
+    storage: { ...battery.storage, charge_efficiency: 0.95, discharge_efficiency: 0.94 },
+    mission: { horizon_h: modes.length * 0.25 },
+    fixed_equipment: [{ role: 'storage', component_id: nativeBank.id }],
+    catalog: [...base.catalog.filter((record) => !record.battery), nativeBank, ...native].map(
+      openSplitOperatingPairs,
+    ),
+    ac: {
+      ...ac,
+      loads,
+      autonomous_required: true,
+      conversion: { inverter: true, charger: false },
+      sources: options.external === false ? {} : ac.sources,
+      split_phase: {
+        ...ac.split_phase!,
+        inverter_line_2_fault: fault,
+        inverter_line_to_line_fault: { ...fault, working_voltage_v: range(240, 240) },
+      },
+    },
+    operating_cases: modes.map((source) => ({
+      id: source === 'shore' ? 'shore-present' : 'explicit-autonomous',
+      hours: 0.25,
+      active_load_ids: [],
+      requested_charge_a: 0,
+      ac: {
+        source,
+        available_sources: source === 'shore' ? ['shore'] : [],
+        active_load_ids: loads.map(({ id }) => id),
+        charge_enabled: false,
+      },
+    })),
+  };
+  return { ...input, fitted_operation: fittedBasis(input) };
+}
+
+export function qualifiedSingleLineSplitReference(): DcDesignInput {
+  const base = splitPhaseReference({ limited: true });
+  const catalog = base.catalog.map((record) => {
+    const profile = record.ac_equipment;
+    if (!profile?.split_phase) return record;
+    return revisedFixture(record, {
+      ac_equipment: {
+        ...profile,
+        split_phase: {
+          ...profile.split_phase,
+          port_operating_applications: Object.fromEntries(
+            Object.keys(profile.split_phase.terminals).map((port) => [
+              port,
+              [
+                {
+                  connection: 'l1_neutral',
+                  voltage_v: range(110, 130),
+                  frequency_hz: range(59, 61),
+                },
+              ],
+            ]),
+          ),
+        },
+      },
+    });
+  });
+  return { ...base, schema_version: 'dc-system-design.v17', catalog };
+}
+
+/** Same five-interval mission and measured stock as the intermediate
+ * reference. Separate synthetic publications establish the common injection
+ * node and fault blocking through its exact two-pole bypass. */
+export function physicalPowerAssistReference(): DcDesignInput {
+  const base = powerAssistReference();
+  const catalog = base.catalog.map((record) => {
+    const profile = record.ac_equipment;
+    if (!profile?.power_assist) return record;
+    return revisedFixture(record, {
+      ac_equipment: {
+        ...profile,
+        power_assist: {
+          ...profile.power_assist,
+          injection: {
+            relationship: 'in_phase_current_at_output_terminals',
+            inverter_path_id: profile.inversion!.path_id,
+            charger_path_id: profile.charging!.path_id,
+            bypass_path_id: profile.passthrough!.path_id,
+            output_voltage_v: range(112, 126),
+          },
+          input_fault_isolation: {
+            response: 'blocks_output_fault_current_at_input',
+            bypass_path_id: profile.passthrough!.path_id,
+            relationship_ids: ['bypass.ac_line', 'bypass.ac_neutral'],
+            voltage_v: range(112, 126),
+            frequency_hz: range(59, 61),
+            input_prospective_a: range(50, 750),
+            output_prospective_a: range(50, 750),
+            maximum_clearing_s: 0.05,
+          },
+        },
+      },
+    });
+  });
+  return {
+    ...base,
+    id: 'fictional-physical-power-assist',
+    schema_version: 'dc-system-design.v17',
+    ac: {
+      ...base.ac!,
+      loads: base.ac!.loads.map((load) => ({ ...load, steady_power_model: 'constant_real_power' })),
+    },
+    catalog,
+  };
 }
 
 export function powerAssistReference(

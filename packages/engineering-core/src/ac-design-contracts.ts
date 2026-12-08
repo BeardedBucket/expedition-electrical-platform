@@ -40,6 +40,12 @@ export interface AcSplitPhaseSupply {
   readonly neutral_a: number;
 }
 
+export interface AcPairOperatingApplication {
+  readonly connection: AcLoadConnection;
+  readonly voltage_v: ComponentLibraryRange;
+  readonly frequency_hz: ComponentLibraryRange;
+}
+
 export interface AcSplitPhaseEquipment {
   /** Owns exact physical points on each published port, not inferred from
    * the generic ac_line function or from nominal voltage. */
@@ -48,6 +54,13 @@ export interface AcSplitPhaseEquipment {
   >;
   readonly supply?: AcSplitPhaseSupply;
   readonly common_trip?: readonly [string, string];
+  /** Ordinary operating voltage across the declared pair, scoped independently of insulation and fault ratings. */
+  readonly port_operating_applications?: Readonly<
+    Record<string, readonly AcPairOperatingApplication[]>
+  >;
+  readonly contact_operating_applications?: Readonly<
+    Record<string, readonly AcPairOperatingApplication[]>
+  >;
   readonly line_2_residual?: AcEquipmentProfile['residual'];
   readonly residual?: {
     readonly sensing: 'differential_two_lines' | 'differential_two_lines_neutral';
@@ -74,6 +87,23 @@ export interface AcPowerAssistPublication {
   readonly external_input: AcContinuousRating;
   readonly supplement: AcContinuousRating;
   readonly combined_output: AcContinuousRating;
+  readonly injection?: {
+    readonly relationship: 'in_phase_current_at_output_terminals';
+    readonly inverter_path_id: string;
+    readonly charger_path_id: string;
+    readonly bypass_path_id: string;
+    readonly output_voltage_v: ComponentLibraryRange;
+  };
+  readonly input_fault_isolation?: {
+    readonly response: 'blocks_output_fault_current_at_input';
+    readonly bypass_path_id: string;
+    readonly relationship_ids: readonly [string, string];
+    readonly voltage_v: ComponentLibraryRange;
+    readonly frequency_hz: ComponentLibraryRange;
+    readonly input_prospective_a: ComponentLibraryRange;
+    readonly output_prospective_a: ComponentLibraryRange;
+    readonly maximum_clearing_s: number;
+  };
 }
 
 export interface AcSupplyPremise extends AcContinuousRating {
@@ -103,6 +133,8 @@ export interface AcOperatingState {
 export interface AcLoadRequirement {
   readonly id: string;
   readonly running_w: number;
+  /** Independently declared steady load behavior across its applicable receiving range. */
+  readonly steady_power_model?: 'constant_real_power';
   readonly power_factor?: number;
   readonly lead_length_m: number;
   readonly connection?: {
@@ -330,7 +362,19 @@ export interface AcSplitPhaseFlow {
   readonly l2_a: ComponentLibraryRange;
   readonly neutral_upper_a: number;
 }
+export interface AcAssistElectricalPoint {
+  readonly output_v: number;
+  readonly bypass_a: number;
+  readonly charger_a: number;
+  readonly supplement_a: number;
+  readonly output_a: number;
+  readonly output_w: number;
+  readonly input_loss_w: number;
+  readonly bypass_loss_w: number;
+}
+
 export interface AcAssistFlow {
+  readonly electrical_point?: AcAssistElectricalPoint;
   readonly available_external_service_w: number;
   readonly external_service_w: number;
   readonly external_route_loss_w: number;
@@ -381,7 +425,8 @@ export interface InstalledAcSystem {
     | 'installed-ac-system.v1'
     | 'installed-ac-system.v2'
     | 'installed-ac-system.v3'
-    | 'installed-ac-system.v4';
+    | 'installed-ac-system.v4'
+    | 'installed-ac-system.v5';
   readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
   readonly arrangement: AcArrangement;
   readonly requirements: AcDesignRequirements;
@@ -394,7 +439,10 @@ export interface InstalledAcSystem {
   readonly startup_storage?: AcStartupStoragePoint;
   readonly fitted_operating?: {
     readonly version:
-      'fitted-ac-operating.v1' | 'fitted-ac-operating.v2' | 'fitted-ac-operating.v3';
+      | 'fitted-ac-operating.v1'
+      | 'fitted-ac-operating.v2'
+      | 'fitted-ac-operating.v3'
+      | 'fitted-ac-operating.v4';
     readonly basis: import('./dc-system-design-contracts.js').DcFittedOperationBasis;
     readonly scheduled_event?: NonNullable<
       import('./dc-system-design-contracts.js').DcDesignOperatingCase['scheduled_event']

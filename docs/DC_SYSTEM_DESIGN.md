@@ -1081,6 +1081,8 @@ advanced coordination remain outside this qualification.
 
 ## Broader AC architectures (E6C3)
 
+### Intermediate portable checkpoint
+
 Design input `dc-system-design.v16` selects one architecture for the installed
 reference. It produces portable result `dc-system-design-result.v17`, AC feeder
 `broader-ac-feeder.v1`, architecture generation 2.8.0, installed proof 1.21.0,
@@ -1148,10 +1150,14 @@ from the same installation leaves the first scheduled shore interval unserved.
 | Branch assignment and waveform | Project, load connection, running W and VA, declared waveform and occurrences | `AcLoadRequirement`, `acSegmentConductors`, `fittedSplitPhasePoint` | Fixed and permitted assignments, line-to-line demand, unsupported cancellation or transient allocation |
 | Current and source capacity | Source, product and fitted derivation, independent A RMS, W and VA by interval | `AcSplitPhaseFlow`, `AcContinuousRating`, `fittedSplitPhasePoint` | Nominal and fitted bounds, independent line and neutral overload, eligible rebalance |
 | Terminal and contact relationships | Product and installation, exact ports, relationships and field terminals by mode | `AcSplitPhaseEquipment.terminals`, `fittedAcTermination`, installed AC proof | Separate L1 and L2, shared neutral, continuous PE, crossed poles and missing routes |
+| Ordinary voltage across a fitted operating pair | Product, RMS V and Hz at an exact port or conducting contact | `AcPairOperatingApplication`, `AcSplitPhaseEquipment` port and contact applications, installed AC pair proof | Qualified two-line route, known 120 V line-to-neutral-only device, missing pair application, supported single-line service |
+| Native split-phase inverter delivery | Product winding phase and limits, installation DC route and battery, project steady states and fault studies | `AcSplitPhaseSupply`, exact inversion path, per-line AC studies, fitted DC and chronological mission proof | One fitted system on shore and native inversion, line overload with aggregate capacity, BMS or reserve shortfall, missing phase or fault authority |
 | Transfer, neutral and earth | Product and project, active contacts and applicable single-bond premise | Existing switching/configuration and installation basis, installed AC graph | Selected static configuration, source isolation, omitted or duplicated bond |
 | Protective interruption and sensing | Product and project, A RMS, V, A²s, seconds, fault PF and residual mA by scope | Independent source fault studies, `common_trip`, `residual`, existing AC fault and residual checks | Exact LN, L2N and LL applications, unsupported interruption, wrong sensing and missing clearing evidence |
 | Synchronous mode and grid eligibility | Product and project, exact combined mode, source inventory, V and Hz | `AcPowerAssistPublication`, `fittedPowerAssistPoint` | Independently supported operation, missing authority or export control, incompatible external supply |
 | Input, bypass, charge and combined output | Product, project and derived dispatch, separate W, VA and A RMS boundaries | Existing charging and transfer profiles, `AcPowerAssistPublication`, `AcAssistFlow` | Current limit, independently binding VA or transfer limits, clipping, supplement and return to charging |
+| Common assist output and steady demand | Product owns the exact injection, charger and bypass paths. Project owns the steady load law and voltage floor. Derived boundaries use V, A, W and Ω. | `AcPowerAssistPublication.injection`, `AcLoadRequirement.steady_power_model`, `solveAssistNetwork`, `AcAssistElectricalPoint` | Joint bypass, charging and supplementation, restrictive bypass or output voltage, missing injection or load authority |
+| Synchronized input fault protection | Product and project, physical line and return contacts, prospective A, RMS V, Hz and clearing s under explicit studies | `AcPowerAssistPublication.input_fault_isolation`, installed AC feed and output protection proof | Exact fault blocking across the two bypass contacts, omitted input evidence or combined study, incorrect return contact |
 | Fitted energy and battery | Installation, product and derivation, Ω, W, V, A and Wh with chronological storage | Shared measured AC graph, fitted DC operation, installed Passport and E6A mission replay | Battery charge/discharge and reserve, measured loss ownership, source removal on the same fit |
 | Transient service and transitions | Product and project, independent timing, W, VA, V and A for the applicable mode | Existing scheduled event and recovery consumers, held broader-mode event | Battery-only authority retained where already established, split and assist transient sharing held without evidence |
 
@@ -1161,3 +1167,82 @@ general harmonic calculations, and live transition timing require additional
 engineering evidence and interpretation. The AC fault study is explicit for
 each applicable source and conductor relationship. Installation safety remains
 `not_evaluated` and the proposed policy remains inactive.
+
+### Completion contract and qualified reference configurations
+
+Design input `dc-system-design.v17` produces portable result
+`dc-system-design-result.v18`, feeder `broader-ac-feeder.v2`, architecture
+generation 2.9.0, installed proof 1.22.0, AC installation v5 and fitted AC
+operating evidence v4. Input v16 and result v17 retain the intermediate
+calculation and independent proof interpretation for exact historical replay.
+Current engineering qualification uses v17 input.
+
+The native reference uses one fictional 24 V inverter with independently
+declared opposed outputs and an exact three-pole transfer that switches L1,
+L2 and neutral. PE remains continuous and the neutral bond belongs to the
+selected source. The schedule explicitly selects shore for 0.25 h and
+inversion for 0.25 h with the same installed equipment and conductors.
+The source-removal comparison keeps the original shore selection in the first
+interval and records immediate unserved load there. This establishes steady
+source selection. Automatic fallback and live transfer timing remain open.
+
+The 960 W and 960 VA load uses one 360 W L1 branch, one 120 W L2 branch,
+and one 480 W line-to-line branch. Nominal L1, L2 and neutral currents are
+5, 3 and 2 A. The bounded fitted currents are 5.0849, 3.0423 and 2.0842 A.
+The measured-path loss bound is 0.20464 W. The lowest line-to-neutral
+receiving bound is 119.9605 V and the line-to-line lower bound is 239.9631 V.
+Inverter terminal output is bounded at 960.20464 W and DC input at
+1,066.89404 W. The fitted DC loop gives 1,075.27460 W at the battery
+terminals. The autonomous interval consumes 268.81865 Wh there, with
+17.15864 Wh of storage loss at the declared 94 percent discharge efficiency.
+The mission ends with 564.02271 Wh above reserve.
+
+The 110–130 V port and per-pole contact ratings in the fictional split-phase
+devices refer to line-to-neutral voltage. Line-to-line qualification uses
+separately published ordinary operating applications for each exact port
+and both conducting relationships on every fitted line-to-line route.
+The Passport reconstructs the voltage between the two fitted line terminals
+from the selected source and each pole's route bound. Terminal working
+voltage, wire insulation, protective-device interruption and clearing,
+common interruption, and residual sensing retain independent application
+checks. An expressly line-to-neutral-only component is adverse in a
+line-to-line service path. Missing operating application evidence is open.
+
+The current assist reference retains the five-interval mission and the
+intermediate measured stock. It declares constant real steady demand,
+sinusoidal in-phase current and exact current injection at the two output
+terminals. For upstream resistance Rᵢ and bypass resistance Rᵦ, the model
+uses Vᵢ = Vₛ − IₛRᵢ, Vₒ = Vᵢ − IᵦRᵦ, Iₛ = Iᵦ + I꜀, and
+Iₒ = Iᵦ + Iᵢₙᵥ. Every branch on the shared output uses its own receiving
+voltage to determine current. The bounded high-voltage solver checks
+that constant-power voltage updates contract over the declared receiving
+band. The common balance owns each section's I²R heat once.
+
+At the 2,400 W point, source input is 15 A and 1,800 W. The input node is
+119.949 V and the common output is 119.946 V. Bypass carries 15 A and the
+inverter adds 5.04523 A at the same output voltage. Useful bypass power is
+1,799.190 W, supplemental inverter output is 605.155 W, DC input is
+672.395 W, and total AC loss is 5.155 W. Input and bypass heat are
+0.765 W and 0.045 W respectively. The battery supplies 168.926 Wh at
+its terminals during the peak interval and the finite mission serves
+1,260 Wh of useful AC energy. Exact within the declared steady model,
+these values replace the intermediate floor-current approximation for
+current qualification. The intermediate portable digest remains reproducible.
+Charger input is 720 W, about 56.025 W, zero, 720 W, and zero across the
+five intervals. Standalone inversion serves 300 W in the last interval.
+
+The exact assist publication separately covers fault current blocking at
+the active line and neutral bypass contacts within both independently
+declared fault-study envelopes. The installed proof applies that authority
+alongside the external input and combined-output interruption, clearing,
+grounding, return and component withstand obligations. Omitted blocking
+evidence holds the electrical result even when the steady model reconciles.
+
+Combined split-phase pass-through and split-phase charging remain on hold.
+An independently assigned single-line charger would need its own unequal
+leg and neutral duty, exact source-selection relationships and charging
+fault and DC route applicability. The completed reference uses separate
+steady shore and autonomous states. Coordinated multi-unit inversion,
+split-phase power assist, harmonic simulation, detailed transitions and
+automatic AC fault-loop calculation remain outside this qualified regime.
+Installation safety is `not_evaluated` and the proposed policy is inactive.

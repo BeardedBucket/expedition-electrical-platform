@@ -39,7 +39,8 @@
         "dc-system-design.v13",
         "dc-system-design.v14",
         "dc-system-design.v15",
-        "dc-system-design.v16"
+        "dc-system-design.v16",
+        "dc-system-design.v17"
       ]
     },
     "id": {
@@ -1113,7 +1114,12 @@
         "then": {
           "properties": {
             "schema_version": {
-              "enum": ["dc-system-design.v14", "dc-system-design.v15", "dc-system-design.v16"]
+              "enum": [
+                "dc-system-design.v14",
+                "dc-system-design.v15",
+                "dc-system-design.v16",
+                "dc-system-design.v17"
+              ]
             }
           },
           "required": ["mission"]
@@ -1170,7 +1176,8 @@
                 "dc-system-design.v13",
                 "dc-system-design.v14",
                 "dc-system-design.v15",
-                "dc-system-design.v16"
+                "dc-system-design.v16",
+                "dc-system-design.v17"
               ]
             }
           }
@@ -1207,7 +1214,8 @@
                       "dc-system-design.v13",
                       "dc-system-design.v14",
                       "dc-system-design.v15",
-                      "dc-system-design.v16"
+                      "dc-system-design.v16",
+                      "dc-system-design.v17"
                     ]
                   }
                 }
@@ -1444,7 +1452,8 @@
                 "dc-system-design.v13",
                 "dc-system-design.v14",
                 "dc-system-design.v15",
-                "dc-system-design.v16"
+                "dc-system-design.v16",
+                "dc-system-design.v17"
               ]
             }
           }
@@ -1475,7 +1484,8 @@
               "dc-system-design.v13",
               "dc-system-design.v14",
               "dc-system-design.v15",
-              "dc-system-design.v16"
+              "dc-system-design.v16",
+              "dc-system-design.v17"
             ]
           }
         }
@@ -1514,7 +1524,8 @@
               "dc-system-design.v13",
               "dc-system-design.v14",
               "dc-system-design.v15",
-              "dc-system-design.v16"
+              "dc-system-design.v16",
+              "dc-system-design.v17"
             ]
           }
         },
@@ -1537,7 +1548,8 @@
               "dc-system-design.v13",
               "dc-system-design.v14",
               "dc-system-design.v15",
-              "dc-system-design.v16"
+              "dc-system-design.v16",
+              "dc-system-design.v17"
             ]
           }
         }
@@ -1557,7 +1569,8 @@
               "dc-system-design.v13",
               "dc-system-design.v14",
               "dc-system-design.v15",
-              "dc-system-design.v16"
+              "dc-system-design.v16",
+              "dc-system-design.v17"
             ]
           }
         }
@@ -1574,7 +1587,8 @@
                 "dc-system-design.v13",
                 "dc-system-design.v14",
                 "dc-system-design.v15",
-                "dc-system-design.v16"
+                "dc-system-design.v16",
+                "dc-system-design.v17"
               ]
             }
           }
@@ -1611,7 +1625,7 @@
           "properties": {
             "schema_version": {
               "not": {
-                "const": "dc-system-design.v16"
+                "enum": ["dc-system-design.v16", "dc-system-design.v17"]
               }
             }
           }
@@ -1643,7 +1657,7 @@
       "if": {
         "properties": {
           "schema_version": {
-            "enum": ["dc-system-design.v15", "dc-system-design.v16"]
+            "enum": ["dc-system-design.v15", "dc-system-design.v16", "dc-system-design.v17"]
           }
         }
       },
@@ -1666,7 +1680,7 @@
       "if": {
         "properties": {
           "schema_version": {
-            "const": "dc-system-design.v16"
+            "enum": ["dc-system-design.v16", "dc-system-design.v17"]
           }
         }
       },

@@ -4801,6 +4801,114 @@
                   "exclusiveMinimum": 0
                 }
               }
+            },
+            "port_operating_applications": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["connection", "voltage_v", "frequency_hz"],
+                  "properties": {
+                    "connection": {
+                      "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                    },
+                    "voltage_v": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    "frequency_hz": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                "minItems": 1,
+                "maxItems": 12
+              },
+              "maxProperties": 48
+            },
+            "contact_operating_applications": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["connection", "voltage_v", "frequency_hz"],
+                  "properties": {
+                    "connection": {
+                      "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                    },
+                    "voltage_v": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    "frequency_hz": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                "minItems": 1,
+                "maxItems": 12
+              },
+              "maxProperties": 48
             }
           }
         },
@@ -4927,6 +5035,151 @@
                 "rms_a": {
                   "type": "number",
                   "minimum": 0
+                }
+              }
+            },
+            "injection": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "relationship",
+                "inverter_path_id",
+                "charger_path_id",
+                "bypass_path_id",
+                "output_voltage_v"
+              ],
+              "properties": {
+                "relationship": {
+                  "const": "in_phase_current_at_output_terminals"
+                },
+                "inverter_path_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "charger_path_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "bypass_path_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "output_voltage_v": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            },
+            "input_fault_isolation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "response",
+                "bypass_path_id",
+                "relationship_ids",
+                "voltage_v",
+                "frequency_hz",
+                "input_prospective_a",
+                "output_prospective_a",
+                "maximum_clearing_s"
+              ],
+              "properties": {
+                "response": {
+                  "const": "blocks_output_fault_current_at_input"
+                },
+                "bypass_path_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "relationship_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "uniqueItems": true,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "voltage_v": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "frequency_hz": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "input_prospective_a": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "output_prospective_a": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "maximum_clearing_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
                 }
               }
             }

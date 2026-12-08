@@ -239,14 +239,17 @@ export const bindProductSelection = (
   if (
     installedAc &&
     (!acFeeder ||
-      (acFeeder.version === 'broader-ac-feeder.v1'
-        ? 'installed-ac-system.v4'
-        : acFeeder.version === 'single-phase-ac-feeder.v3'
-          ? 'installed-ac-system.v3'
-          : acFeeder.version === 'single-phase-ac-feeder.v2'
-            ? 'installed-ac-system.v2'
-            : 'installed-ac-system.v1') !== installedAc.version ||
-      (acFeeder.version === 'broader-ac-feeder.v1' &&
+      (acFeeder.version === 'broader-ac-feeder.v2'
+        ? 'installed-ac-system.v5'
+        : acFeeder.version === 'broader-ac-feeder.v1'
+          ? 'installed-ac-system.v4'
+          : acFeeder.version === 'single-phase-ac-feeder.v3'
+            ? 'installed-ac-system.v3'
+            : acFeeder.version === 'single-phase-ac-feeder.v2'
+              ? 'installed-ac-system.v2'
+              : 'installed-ac-system.v1') !== installedAc.version ||
+      ((acFeeder.version === 'broader-ac-feeder.v1' ||
+        acFeeder.version === 'broader-ac-feeder.v2') &&
         acFeeder.mode !==
           (installedAc.requirements.split_phase ? 'split_phase' : 'power_assist')) ||
       serializePassportValue(acFeeder.conversion ?? null) !==

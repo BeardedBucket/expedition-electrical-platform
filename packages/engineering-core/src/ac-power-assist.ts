@@ -1,3 +1,4 @@
+import { assistRoundoff, solveAssistNetwork } from './ac-assist-network.js';
 import { acTerminal, qualifiedAcProfile } from './ac-design-fitting.js';
 import type {
   AcAssistFlow,
@@ -13,7 +14,10 @@ import { fittedSeriesPowerCurrent } from './fitted-operating-losses.js';
 import { measuredAcNetwork } from './ac-measured-network.js';
 import { statusOf } from './nominal-domain-semantics.js';
 
-type Installation = Pick<InstalledAcSystem, 'arrangement' | 'equipment' | 'leads' | 'requirements'>;
+type Installation = Pick<
+  InstalledAcSystem,
+  'version' | 'arrangement' | 'equipment' | 'leads' | 'requirements'
+>;
 type Plan = NonNullable<ReturnType<typeof planAcPoint>>;
 type Section = ReturnType<typeof measuredAcNetwork>['sections'][number];
 const signals = ['ac_line', 'ac_neutral'] as const;
@@ -89,6 +93,13 @@ export function fittedPowerAssistPoint(
       'blocked',
     );
   const loads = design.loads.filter((row) => point.active_load_ids.includes(row.id));
+  if (
+    system.version === 'installed-ac-system.v5' &&
+    loads.some((row) => row.steady_power_model !== 'constant_real_power')
+  )
+    return unavailable(
+      'an independently established steady real-power load model across its receiving range',
+    );
   if (event || point.startup_load_id)
     return unavailable(
       'assist mode requires an independently supported transient allocation and recovery',
@@ -150,6 +161,215 @@ export function fittedPowerAssistPoint(
     wattsAt(profile.external_input, sending) / sending,
     wattsAt(composite.shared_input, sending) / sending,
   );
+  if (system.version === 'installed-ac-system.v5') {
+    const injection = profile.injection;
+    if (!injection) return unavailable('independently established common-output current injection');
+    if (
+      injection.relationship !== 'in_phase_current_at_output_terminals' ||
+      injection.inverter_path_id !== inverse.path_id ||
+      injection.charger_path_id !== charge.path_id ||
+      injection.bypass_path_id !== composite.passthrough.path_id
+    )
+      return unavailable(
+        'the injection basis must bind the selected conversion and bypass paths',
+        'blocked',
+      );
+    const incoming = upstream.flatMap((path) => path!);
+    const bypass = transfer.flatMap((path) => path!);
+    const servicePaths = service.map(({ load, route }) => ({
+      load,
+      sections: route.flatMap((path) => path!),
+    }));
+    const shared = new Set([...incoming, ...bypass].map(({ id }) => id));
+    if (
+      shared.size !== incoming.length + bypass.length ||
+      servicePaths.some(({ sections }) => sections.some(({ id }) => shared.has(id))) ||
+      transfer.some((path) => path!.length !== 1 || !path![0]!.id.startsWith('ac.combined/'))
+    )
+      return unavailable('distinct incoming, direct bypass and injection-side paths');
+    const at = (v: number) => ({ min: v, max: v });
+    const fits = (actual: number, maximum: number) =>
+      limit(actual, maximum + assistRoundoff(maximum));
+    const ratedAt = (w: number, a: number, rating: AcContinuousRating) =>
+      statusOf([fits(w, rating.real_w), fits(w, rating.apparent_va), fits(a, rating.rms_a)]);
+    const capV = sending - currentCap * incomingR;
+    if (capV < floor)
+      return unavailable('external input receiving-voltage floor at the declared limit');
+    const chargeLimitW =
+      point.charge_enabled && !chargeDisabled
+        ? Math.min(
+            wattsAt(charge.input, capV),
+            charge.maximum_output_w / charge.efficiency,
+            (Math.min(charge.maximum_output_a, design.maximum_charging_a) * bankVoltage) /
+              charge.efficiency,
+          )
+        : 0;
+    const operating = solveAssistNetwork(
+      sending,
+      floor,
+      incomingR,
+      bypassR,
+      currentCap,
+      servicePaths.map(({ load, sections }) => ({
+        watts: load.running_w,
+        sections: sections.map((part) => ({ id: part.id, resistance_ohm: ohms(part) })),
+      })),
+      chargeLimitW,
+      dispatchedChargerW,
+    );
+    if (!operating)
+      return unavailable('a stable common AC operating point within the receiving-voltage floor');
+    if (operating.failure !== undefined) return unavailable(operating.failure, 'blocked');
+    const {
+      inputV,
+      outputV,
+      inputA,
+      bypassA,
+      chargerA,
+      supplementA,
+      service: output,
+      availableChargerW,
+    } = operating;
+    const branchCurrents = new Map<string, { part: Section; current: number }>();
+    servicePaths.forEach(({ sections }, index) => {
+      for (const part of sections)
+        branchCurrents.set(part.id, {
+          part,
+          current: (branchCurrents.get(part.id)?.current ?? 0) + output.currents[index]!,
+        });
+    });
+    const sections = [
+      ...incoming.map((part) => ({ part, current: inputA })),
+      ...bypass.map((part) => ({ part, current: bypassA })),
+      ...branchCurrents.values(),
+    ].map(({ part, current }) => ({
+      id: part.id,
+      conductor: part.conductor,
+      rms_current_upper_a: current,
+      drop_upper_v: current * ohms(part),
+      apparent_loss_upper_va: current ** 2 * ohms(part),
+      conductor_loss_upper_w: current ** 2 * (part.conductor_ohm ?? 0),
+      contact_loss_upper_w: current ** 2 * (part.contact_ohm ?? 0),
+      passive_loss_upper_w: current ** 2 * (part.passive_ohm ?? 0),
+      status: fits(current, part.continuous_a!),
+    }));
+    const receiving = servicePaths.map(({ load }, index) => {
+      const v = output.volts[index]!;
+      const status: PassportStatus =
+        !load.operating_voltage_v || !load.operating_frequency_hz
+          ? 'unresolved'
+          : coversAcRange(load.operating_voltage_v, at(v)) &&
+              coversAcRange(load.operating_frequency_hz, external.frequency_hz)
+            ? 'satisfied'
+            : 'blocked';
+      return { id: load.id, minimum_v: v, maximum_v: v, status };
+    });
+    const externalInputW = sending * inputA;
+    const outputW = outputV * output.total;
+    const supplementW = outputV * supplementA;
+    const inverter_input_w = supplementW / inverse.efficiency;
+    const inputLoss = inputA ** 2 * incomingR,
+      bypassLoss = bypassA ** 2 * bypassR;
+    const sum = (pick: (row: (typeof sections)[number]) => number) =>
+      sections.reduce((s, row) => s + pick(row), 0);
+    const conductor = sum((row) => row.conductor_loss_upper_w);
+    const contact = sum((row) => row.contact_loss_upper_w);
+    const passive = sum((row) => row.passive_loss_upper_w);
+    const totalLoss = conductor + contact + passive;
+    const checks = {
+      ...plan.checks,
+      assist_external_input: statusOf([
+        fits(inputA, currentCap),
+        ratedAt(externalInputW, inputA, external),
+        ratedAt(externalInputW, inputA, inlet.continuous),
+      ]),
+      assist_equipment_input: ratedAt(inputV * inputA, inputA, profile.external_input),
+      assist_shared_input: ratedAt(inputV * inputA, inputA, composite.shared_input),
+      assist_pass_through: ratedAt(inputV * bypassA, bypassA, composite.passthrough),
+      assist_combined_output: statusOf([
+        ratedAt(outputW, output.total, profile.combined_output),
+        ratedAt(outputW, output.total, composite.continuous),
+      ]),
+      assist_supplement: statusOf([
+        ratedAt(supplementW, supplementA, profile.supplement),
+        ratedAt(supplementW, supplementA, inverse),
+      ]),
+      assist_dc_input: contains(inverse.dc_voltage_v, bankVoltage)
+        ? fits(inverter_input_w / bankVoltage, inverse.maximum_dc_a)
+        : ('blocked' as const),
+      assist_receiving_input: coversAcRange(profile.input_voltage_v, at(inputV))
+        ? ('satisfied' as const)
+        : ('blocked' as const),
+      assist_common_output: coversAcRange(injection.output_voltage_v, at(outputV))
+        ? ('satisfied' as const)
+        : ('blocked' as const),
+      assist_charging:
+        chargerA > 0
+          ? statusOf([
+              ratedAt(inputV * chargerA, chargerA, charge.input),
+              !charge.input_voltage_v || !charge.input_frequency_hz
+                ? ('unresolved' as const)
+                : coversAcRange(charge.input_voltage_v, at(inputV)) &&
+                    coversAcRange(charge.input_frequency_hz, external.frequency_hz)
+                  ? ('satisfied' as const)
+                  : ('blocked' as const),
+            ])
+          : ('satisfied' as const),
+    };
+    const status = statusOf([
+      ...Object.values(checks),
+      ...sections.map((row) => row.status),
+      ...receiving.map((row) => row.status),
+    ]);
+    const power_assist: AcAssistFlow = {
+      available_external_service_w: capV * currentCap - currentCap ** 2 * bypassR,
+      external_service_w: outputV * bypassA,
+      external_route_loss_w: inputLoss + bypassLoss,
+      service_route_loss_w: totalLoss - inputLoss - bypassLoss,
+      inverter_output_w: supplementW,
+      receiving_input_v: inputV,
+      external_input_a: inputA,
+      state: supplementA > 0 ? 'supplementing' : 'charging_or_passthrough',
+      electrical_point: {
+        output_v: outputV,
+        bypass_a: bypassA,
+        charger_a: chargerA,
+        supplement_a: supplementA,
+        output_a: output.total,
+        output_w: outputW,
+        input_loss_w: inputLoss,
+        bypass_loss_w: bypassLoss,
+      },
+    };
+    return {
+      ...plan,
+      checks,
+      status,
+      inverter_input_w,
+      inverter_input_a: inverter_input_w / bankVoltage,
+      available_charger_input_w: availableChargerW,
+      available_charger_output_w: availableChargerW * charge.efficiency,
+      power_assist,
+      fitted_ac_loss_w: totalLoss,
+      fitted_ac_apparent_va: totalLoss,
+      fitted_ac_efficiency: inverse.efficiency,
+      fitted_ac: {
+        status,
+        useful_w: plan.demand.real_w,
+        useful_va: plan.demand.apparent_va,
+        incremental_event_w: 0,
+        incremental_event_va: 0,
+        conductor_loss_upper_w: conductor,
+        contact_loss_upper_w: contact,
+        passive_loss_upper_w: passive,
+        loss_upper_w: totalLoss,
+        apparent_loss_upper_va: totalLoss,
+        receiving,
+        sections,
+        power_assist,
+      },
+    };
+  }
   const passCap = wattsAt(composite.passthrough, floor);
   // Current cap uses the source boundary. Receiving watts then deduct exact
   // input-path heat. Bypass duty owns its separate contact and wire loss.
