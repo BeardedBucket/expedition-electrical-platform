@@ -63,11 +63,12 @@ records ownership, units and applicability.
 - Single and parallel feeder alternatives retain every physical conductor. The supported parallel profile bounds every leg at full duty and separately establishes applicable source protection. It records conductor-only loop resistance.
 - The mixed keyed and field-terminated example uses a factory lead on one end and an independently compatible rated field termination on the other. Inventory distinguishes the purchased assembly from its included wire.
 - A fixed PV layout beyond its controller envelope and a fixed panel with an incompatible voltage retain their adverse evidence. Missing parallel-duty evidence remains unresolved.
+- The [bounded shared-current continuation](DC_SYSTEM_DESIGN.md#e6b-bounded-shared-current-equipment-connections) fits a 50 A inverter supply with independently bounded 32 A legs, exact positions, a supported latched loss-of-leg response and a separate multi-source clearing decision. Unsupported sharing, attachment and fault cases retain their individual verdicts.
 
 ## Subsequent implementation priorities
 
 1. Integrate position-specific cable and contact losses and supported transient-event energy into the chronological trajectory. Use the existing fitted conductor identities and exact inverter startup evidence.
-2. Extend coordinated protection beyond the documented integral-source parallel feeder case. Admit independently evidenced current-sharing envelopes and loss-of-leg configurations alongside the conservative full-current-per-leg option. Preserve separate standards applicability and policy authority.
+2. Extend the bounded shared-current and concurrent-fault proof to additional configurations as exact source, protection and coordination evidence becomes available. Preserve separate standards applicability and policy authority.
 3. Add placement, ventilation, routing and service access requirements, richer equipment settings, and explicit purchasing kit constituents. Preserve unknown costs and weights. Measure replay and search cost before widening the supported case inventory.
 4. Qualify broader storage configurations, supported split-phase service and applicable inverter power assist as separate production changes.
 

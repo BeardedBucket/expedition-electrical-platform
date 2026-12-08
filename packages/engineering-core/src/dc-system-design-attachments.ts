@@ -22,6 +22,10 @@ type Lead = {
   wire: { id: string; from: string; to: string };
   voltage_v: number;
   design_current_a: number;
+  positive_current_a?: number | null;
+  negative_current_a?: number | null;
+  parallel_owner_id?: string;
+  independent_parallel_faults?: true;
   case_currents_a: readonly number[];
   physical_id: string;
   fault?: DcDesignFault;
@@ -38,7 +42,7 @@ type Decision = {
   attachments: {
     physical_wire_id: string;
     point_id: string | null;
-    current_a: number;
+    current_a: number | null;
     status: PassportStatus;
   }[];
   aggregate_a: number;
@@ -62,6 +66,11 @@ function candidates(endpoint: Endpoint, conductor: Termination['conductor']) {
         ),
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function attachmentCurrent(lead: Lead, conductor: Termination['conductor']) {
+  const current = conductor === 'positive' ? lead.positive_current_a : lead.negative_current_a;
+  return current === undefined ? lead.design_current_a : current;
 }
 
 function qualify(
@@ -92,11 +101,13 @@ function qualify(
     'dc',
     basis.ambient_c,
     fault,
-    lead.design_current_a,
+    attachmentCurrent(lead, term.conductor) ?? undefined,
   );
   const status = statusOf([
     ...Object.entries(checks).flatMap(([kind, state]) =>
-      independentlyCheckedFault && kind === 'fault_withstand' ? [] : [state],
+      (independentlyCheckedFault || lead.independent_parallel_faults) && kind === 'fault_withstand'
+        ? []
+        : [state],
     ),
     ...(rating?.additional_conditions?.length ? ['unresolved' as const] : []),
   ]);
@@ -123,19 +134,37 @@ export function checkDcAttachments(
   ];
   const groups = new Map<string, { endpoint: Endpoint; rows: Attachment[] }>();
   for (const run of allRuns) {
-    const parent = leads.get(run.wire_edge_id)!;
+    const original = leads.get(run.wire_edge_id)!;
+    const current = run.fault_exposure?.scope === 'concurrent_feeds';
+    const shared = run.parallel_feeder?.sharing_basis === 'bounded_resistance_sharing';
+    const parent =
+      current || shared ? { ...original, independent_parallel_faults: true as const } : original;
     const parallel =
       run.parallel_feeder?.additional_legs.map(
         (extra) =>
           [
             extra.terminations,
             extra.leg,
-            { ...parent, physical_id: extra.id, excludes_aggregate: true as const },
+            {
+              ...parent,
+              physical_id: extra.id,
+              excludes_aggregate: true as const,
+              ...(current ? { parallel_owner_id: parent.physical_id } : {}),
+            },
           ] as const,
       ) ?? [];
     for (const [terms, leg, lead] of [
-      [run.terminations, run.outgoing, parent],
-      [run.return_terminations, run.return_leg, parent],
+      ...(['positive', 'negative'] as const).map(
+        (pole) =>
+          [
+            pole === 'positive' ? run.terminations : run.return_terminations,
+            pole === 'positive' ? run.outgoing : run.return_leg,
+            current &&
+            run.parallel_feeder?.additional_legs.some(({ conductor }) => conductor === pole)
+              ? { ...parent, parallel_owner_id: parent.physical_id }
+              : parent,
+          ] as const,
+      ),
       ...parallel,
     ] as const) {
       for (const term of terms ?? []) {
@@ -224,16 +253,48 @@ export function checkDcAttachments(
         ),
       ),
     );
+    // Reserve the two explicitly permitted positions together. Ordinary
+    // conductors can still take other points on the same rated relationship.
+    const reserved = new Map<string, string>();
+    const pairOwners = new Set(
+      rows.flatMap(({ lead }) => (lead.parallel_owner_id ? [lead.parallel_owner_id] : [])),
+    );
+    if (verified && rail) {
+      for (const owner of pairOwners) {
+        const compatible =
+          endpoint.record.physical_connection_model?.parallel_dc_connections?.filter(
+            (row) =>
+              row.port_id === endpoint.binding.port_id &&
+              row.conductor === conductor &&
+              row.disposition === 'permitted' &&
+              row.relationship_id === rail.id &&
+              row.point_ids.every((id) => !reserved.has(id) && available.some((p) => p.id === id)),
+          ) ?? [];
+        const pair = choose(
+          'parallel-positions:' + endpoint.binding.id + ':' + conductor + ':' + owner,
+          compatible,
+          ({ point_ids }) => [...point_ids].sort().join('/'),
+        );
+        for (const id of pair?.point_ids ?? []) reserved.set(id, owner);
+      }
+    }
+    const assignedOwners = new Set(reserved.values());
+    const fitsReservation = (point: string, owner: string | undefined) => {
+      const assigned = reserved.get(point);
+      return assigned !== undefined ? assigned === owner : !owner || !assignedOwners.has(owner);
+    };
     // Augmenting paths make allocation independent of first-fit terminal order.
     // Only published compatible placements are eligible for an affirmative match.
     const limits = attachments.map((items) =>
       available.map((point) => ({
         point,
-        status: statusOf(
-          items.map(
-            (item) => qualify(point, item, basis, verified, independentlyCheckedFault).status,
-          ),
-        ),
+        status: fitsReservation(point.id, items[0]!.lead.parallel_owner_id)
+          ? statusOf(
+              items.map(
+                (item) => qualify(point, item, basis, verified, independentlyCheckedFault).status,
+              ),
+            )
+          : ('blocked' as const),
       })),
     );
     const assignment = new Map<number, number>();
@@ -277,10 +338,13 @@ export function checkDcAttachments(
               },
         );
       }
+      const currents = items.map(({ lead, term }) => attachmentCurrent(lead, term.conductor));
       return {
         physical_wire_id: items[0]!.lead.physical_id,
         point_id: point?.id ?? null,
-        current_a: Math.max(...items.map(({ lead }) => lead.design_current_a)),
+        current_a: currents.some((current) => current === null)
+          ? null
+          : Math.max(...(currents as number[])),
         status: qualifications.length ? statusOf(qualifications.map((r) => r.status)) : placement,
       };
     });

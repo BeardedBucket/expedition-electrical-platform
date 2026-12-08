@@ -105,6 +105,28 @@ export function fittedDesignInventory(
       };
     });
   });
+  const current = input.schema_version === 'dc-system-design.v11';
+  const fuseHolderRequirements = current
+    ? (topology.installed_circuits ?? []).flatMap((circuit) => {
+        const edge = topology.edges.find(({ id }) => id === circuit.protective_edge_id);
+        if (edge?.kind !== 'conductive') return [];
+        const owner = parts.find(({ instance_id }) => instance_id === edge.instance_id);
+        if (!owner || records.get(owner.component_id)?.circuit_protection?.kind !== 'fuse')
+          return [];
+        const status =
+          passport.decisions.find(({ id }) => id === 'circuit:' + edge.id + ':holder')?.status ??
+          'unresolved';
+        if (status !== 'satisfied') unresolved.add('fuse-holder:' + edge.id);
+        return [
+          {
+            protective_edge_id: edge.id,
+            requesting_instance_id: owner.instance_id,
+            holder_instance_id: circuit.holder?.instance_id ?? null,
+            electrical_status: status,
+          },
+        ];
+      })
+    : [];
   const conductors = new Map<
     string,
     {
@@ -223,7 +245,9 @@ export function fittedDesignInventory(
 
   if (fitStatus !== 'satisfied') unresolved.add('open-physical-fit');
   return {
-    version: 'fitted-equipment-inventory.v1' as const,
+    version: current
+      ? ('fitted-equipment-inventory.v2' as const)
+      : ('fitted-equipment-inventory.v1' as const),
     physical_configuration_digest: physicalDigest,
     completeness: unresolved.size ? ('unresolved' as const) : ('fitted_scope_complete' as const),
     equipment: parts,
@@ -239,6 +263,7 @@ export function fittedDesignInventory(
         : [],
     ),
     accessory_requirements: accessoryRequirements,
+    ...(current ? { electrical_fuse_holder_requirements: fuseHolderRequirements } : {}),
     storage_strings:
       bank?.strings.map(({ id, members }) => ({
         id,

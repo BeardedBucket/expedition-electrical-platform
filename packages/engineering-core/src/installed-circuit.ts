@@ -1,4 +1,5 @@
 import type { ComponentLibraryRecord } from './component-library.js';
+import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
 import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
@@ -223,7 +224,8 @@ export interface FittedParallelFeeder {
   readonly assumption_id: string;
   /** Each leg receives a full-load bound, including loss of another leg.
    * Positive and return counts are independent. There is no ampacity credit. */
-  readonly sharing_basis: 'full_circuit_current_per_leg';
+  readonly sharing_basis: 'full_circuit_current_per_leg' | 'bounded_resistance_sharing';
+  readonly shared_current?: FittedParallelSharing;
   readonly additional_legs: readonly {
     readonly id: string;
     readonly conductor: 'positive' | 'negative';
@@ -233,6 +235,11 @@ export interface FittedParallelFeeder {
 }
 
 export interface FittedConductorRun {
+  /** Retained when a design selects a single-conductor alternative. */
+  readonly fault_exposure?: {
+    readonly scope: 'concurrent_feeds';
+    readonly simultaneous?: SimultaneousDcFault;
+  };
   readonly parallel_feeder?: FittedParallelFeeder;
   readonly wire_edge_id: string;
   /** Legacy input retained by the wire format for review and interchange.

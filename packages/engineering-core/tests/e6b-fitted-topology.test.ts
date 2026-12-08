@@ -543,6 +543,20 @@ describe('E6B fitted topology', () => {
     expect(roofInput.delivered_input_w / roof.reference_vmp_v).toBeCloseTo(1.25);
     expect(portableInput.delivered_input_w / portableResult.reference_vmp_v).toBeCloseTo(62.5 / 52);
     const inventory = candidate.fitted_inventory!;
+    expect(inventory.equipment.reduce((total, row) => total + row.quantity, 0)).toBe(41);
+    expect(
+      inventory.equipment.filter(({ acquisition }) => acquisition === 'retained'),
+    ).toHaveLength(8);
+    const field = inventory.conductors.filter(
+      ({ classification }) => classification === 'field_conductor',
+    );
+    const assembled = inventory.conductors.filter(
+      ({ classification }) => classification === 'included_in_cable_assembly',
+    );
+    expect(field).toHaveLength(41);
+    expect(field.reduce((total, { leg }) => total + leg.length_m, 0)).toBeCloseTo(28.6);
+    expect(assembled).toHaveLength(12);
+    expect(assembled.reduce((total, { leg }) => total + leg.length_m, 0)).toBeCloseTo(17.2);
     expect(
       inventory.equipment.filter(({ instance_id }) =>
         /\.pv-string-\d+\.module\.\d+$/.test(instance_id),

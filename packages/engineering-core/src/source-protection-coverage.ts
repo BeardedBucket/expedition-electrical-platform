@@ -11,6 +11,11 @@ import type { InstalledPowerEdge } from './installed-power-topology.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { validateInstalledReturn } from './installed-return-path.js';
 import { projectWitness } from './circuit-demand-evidence.js';
+import {
+  parallelFaultWithstand,
+  parallelPhysicalBinding,
+  qualifiedSharedCurrent,
+} from './installed-parallel-conductors.js';
 
 export interface IntegralSourceProtection {
   readonly port_id: string;
@@ -18,6 +23,8 @@ export interface IntegralSourceProtection {
   readonly domain: 'dc' | 'ac';
   readonly working_voltage_v: number;
   readonly maximum_fault_a: number;
+  /** Lower prospective current boundary of the published clearing interval. */
+  readonly minimum_fault_a?: number;
   readonly maximum_clearing_s: number;
   readonly protected_conductor_minimum_a: number;
   readonly dc_time_constant_max_ms?: number;
@@ -44,6 +51,7 @@ export interface SourceProtectionIntent {
     readonly wire_edge_ids: readonly string[];
     readonly maximum_voltage_v: number;
     readonly prospective_fault_a: number;
+    readonly minimum_prospective_fault_a?: number;
     readonly dc_time_constant_ms?: number;
     readonly allowable_clearing_s: number;
     readonly assumption_id: string;
@@ -76,6 +84,8 @@ export function integralSourceProtectionErrors(record: ComponentLibraryRecord): 
         p.maximum_clearing_s,
         p.protected_conductor_minimum_a,
       ].every(positive) ||
+      (p.minimum_fault_a !== undefined &&
+        (!positive(p.minimum_fault_a) || p.minimum_fault_a > p.maximum_fault_a)) ||
       (p.domain === 'dc'
         ? !positive(p.dc_time_constant_max_ms)
         : p.dc_time_constant_max_ms !== undefined)
@@ -425,6 +435,35 @@ function reachable(
   return { nodes, traversed, previous };
 }
 
+function integralPublication(
+  context: InstalledSystemContext,
+  source: Source,
+  assembly: ReturnType<typeof evaluateInstalledStorageAssembly>,
+) {
+  if (!source.instance) return;
+  const record = context.componentFor(source.instance);
+  const port = context.bindings.get(source.published_binding ?? source.endpoint);
+  if (source.origin !== 'storage_assembled_output')
+    return context.canUse(record, 'integral_source_protection')
+      ? record.integral_source_protection?.find((row) => row.port_id === port?.port_id)
+      : undefined;
+  if (
+    !assembly?.fault ||
+    assembly.maximum_clearing_s === undefined ||
+    assembly.protected_conductor_minimum_a === undefined
+  )
+    return;
+  return {
+    domain: 'dc' as const,
+    working_voltage_v: assembly.fault.working_voltage_v.max,
+    maximum_clearing_s: assembly.maximum_clearing_s,
+    maximum_fault_a: assembly.fault.prospective_a.max,
+    minimum_fault_a: assembly.fault.prospective_a.min,
+    dc_time_constant_max_ms: assembly.fault.dc_time_constant_ms,
+    protected_conductor_minimum_a: assembly.protected_conductor_minimum_a,
+  };
+}
+
 function integralCheck(
   context: InstalledSystemContext,
   source: Source,
@@ -442,30 +481,22 @@ function integralCheck(
   if (!claim || !source.instance) return undefined;
   if (!source.certain || context.topology.source_protection?.inventory !== 'complete')
     return 'unresolved';
-  const record = context.componentFor(source.instance),
-    port = context.bindings.get(source.published_binding ?? source.endpoint);
-  const assemblySource = source.origin === 'storage_assembled_output';
-  const published = assemblySource
-    ? assembly?.fault &&
-      assembly.maximum_clearing_s !== undefined &&
-      assembly.protected_conductor_minimum_a !== undefined
-      ? {
-          domain: 'dc' as const,
-          working_voltage_v: assembly.fault.working_voltage_v.max,
-          maximum_clearing_s: assembly.maximum_clearing_s,
-          maximum_fault_a: assembly.fault.prospective_a.max,
-          dc_time_constant_max_ms: assembly.fault.dc_time_constant_ms,
-          protected_conductor_minimum_a: assembly.protected_conductor_minimum_a,
-        }
-      : undefined
-    : record.integral_source_protection?.find((p) => p.port_id === port?.port_id);
-  if (
-    !published ||
-    (!assemblySource && !context.canUse(record, 'integral_source_protection')) ||
-    !projectWitness(context, claim.assumption_id)
-  )
-    return 'unresolved';
+  const published = integralPublication(context, source, assembly);
+  if (!published || !projectWitness(context, claim.assumption_id)) return 'unresolved';
   const conductor = runs.get(id);
+  const parallel = conductor?.run.parallel_feeder;
+  if (
+    parallel?.sharing_basis === 'bounded_resistance_sharing' ||
+    conductor?.run.fault_exposure?.scope === 'concurrent_feeds'
+  ) {
+    if (published.minimum_fault_a === undefined || claim.minimum_prospective_fault_a === undefined)
+      return 'unresolved';
+    if (
+      claim.minimum_prospective_fault_a < published.minimum_fault_a ||
+      claim.minimum_prospective_fault_a > claim.prospective_fault_a
+    )
+      return 'blocked';
+  }
   const wire = context.edges.get(id);
   const current = conductor?.run.outgoing;
   const returnId = conductor?.run.fault_return_wire_edge_id;
@@ -590,6 +621,40 @@ function integralCheck(
     ? 'satisfied'
     : 'blocked';
   if (primaryStatus !== 'satisfied') return primaryStatus;
+  if (
+    run.parallel_feeder?.sharing_basis === 'bounded_resistance_sharing' ||
+    (run.fault_exposure && !run.parallel_feeder)
+  ) {
+    const geometry = fullDutyParallelFit(
+      context,
+      run,
+      runs,
+      physicalEndpoints,
+      claim.maximum_voltage_v,
+      published.protected_conductor_minimum_a,
+      0,
+      0,
+      true,
+    );
+    const poles = parallelFaultWithstand(
+      context,
+      run,
+      physicalEndpoints,
+      {
+        voltage: claim.maximum_voltage_v,
+        energy: claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
+        seconds: published.maximum_clearing_s,
+        timeConstantMs: claim.dc_time_constant_ms!,
+      },
+      [],
+    );
+    return statusOf([
+      geometry,
+      ...poles.flatMap(({ legs, terminations }) =>
+        [...legs, ...terminations].map(({ status }) => status),
+      ),
+    ]);
+  }
   return fullDutyParallelFit(
     context,
     run,
@@ -621,6 +686,7 @@ function fullDutyParallelFit(
   protectedCurrent: number,
   faultEnergy: number,
   clearingSeconds: number,
+  geometryOnly = false,
 ): PassportStatus {
   const parallel = run.parallel_feeder;
   if (!parallel) return 'satisfied';
@@ -632,10 +698,37 @@ function fullDutyParallelFit(
   )
     return 'blocked';
   const physicalId = (endpoint: string) =>
-    storagePhysicalBinding(context, physicalEndpoints.get(endpoint) ?? endpoint);
+    geometryOnly
+      ? parallelPhysicalBinding(context, physicalEndpoints, endpoint)
+      : storagePhysicalBinding(context, physicalEndpoints.get(endpoint) ?? endpoint);
   const sharingGroup = context.topology.shared_dc_cables?.find(({ wire_edge_ids }) =>
     wire_edge_ids.includes(run.wire_edge_id),
   );
+  if (geometryOnly) {
+    for (const term of [...(run.terminations ?? []), ...(run.return_terminations ?? [])]) {
+      const binding = physicalId(term.endpoint_id);
+      if (!binding || !term.point_id) continue;
+      if (
+        [...allRuns.values()].some(
+          ({ run: other }) =>
+            other.wire_edge_id !== run.wire_edge_id &&
+            !sharingGroup?.wire_edge_ids.includes(other.wire_edge_id) &&
+            [
+              ...(other.terminations ?? []),
+              ...(other.return_terminations ?? []),
+              ...(other.parallel_feeder?.additional_legs ?? []).flatMap(
+                ({ terminations }) => terminations,
+              ),
+            ].some(
+              (used) =>
+                used.point_id === term.point_id &&
+                physicalId(used.endpoint_id)?.instance_id === binding.instance_id,
+            ),
+        )
+      )
+        return 'blocked';
+    }
+  }
   const legEnds = (terms: FittedRunEvidence['run']['terminations']) =>
     (terms ?? [])
       .map((term) =>
@@ -728,6 +821,7 @@ function fullDutyParallelFit(
           !group.terminal_ids.includes(baseline.point_id)
         )
           return ['blocked' as const];
+        if (geometryOnly) return ['satisfied' as const];
         const transfer = record.conductive_relationships?.find(({ participants }) =>
           [point.id, baseline.point_id].every((id) =>
             participants.some((member) => member.kind === 'connection_point' && member.id === id),
@@ -989,6 +1083,150 @@ export function evaluateSourceProtectionCoverage(
       source.evidence,
       intent ? [intent.assumption_id] : [],
     );
+  }
+  for (const [id, { run, conflict }] of runs) {
+    const parallel = run.parallel_feeder;
+    if (!parallel && !run.fault_exposure) continue;
+    const geometry = fullDutyParallelFit(context, run, runs, physicalEndpoints, 0, 0, 0, 0, true);
+    const record = (decision_id: string, status: PassportStatus) => {
+      const previous = wireCoverage.get(id) ?? [];
+      wireCoverage.set(id, [...previous, { decision_id, status }]);
+    };
+    if (parallel?.sharing_basis === 'bounded_resistance_sharing') {
+      const evidence: string[] = [];
+      const proof = qualifiedSharedCurrent(context, run, physicalEndpoints, evidence);
+      const status = statusOf([proof.status, conflict ? 'blocked' : geometry]);
+      const decision_id = 'parallel-normal-and-leg-loss:' + id;
+      decide(
+        decision_id,
+        status,
+        'parallel_normal_and_leg_loss',
+        'Fitted resistance bounds establish normal duty. A separately established latched response bounds full duty on a surviving leg.',
+        { ...proof, wire_edge_id: id },
+        [...new Set(evidence)],
+        [
+          parallel.assumption_id,
+          parallel.shared_current?.resistance_assumption_id,
+          parallel.shared_current?.loss_of_leg_assumption_id,
+        ].filter((basis): basis is string => basis !== undefined && projectWitness(context, basis)),
+      );
+      record(decision_id, status);
+    }
+    if (!run.fault_exposure && parallel?.sharing_basis !== 'bounded_resistance_sharing') continue;
+    const feeds = reachableSources
+      .filter(({ traversed }) => traversed.has(id))
+      .map(({ source }) => source);
+    // Opening, low output and zero generation do not establish isolation. The
+    // graph already applies independently proved isolation and direction.
+    const premise = run.fault_exposure?.simultaneous;
+    if (complete && feeds.length === 1 && feeds[0]!.certain && !premise) continue;
+    const listed = new Map(
+      premise?.source_contributions.map((row) => [row.source_endpoint_id, row]),
+    );
+    const matches =
+      listed.size === premise?.source_contributions.length &&
+      listed.size === feeds.length &&
+      feeds.every(({ endpoint }) => listed.has(endpoint));
+    const voltage = premise?.working_voltage_v.max;
+    const timeConstant = premise?.dc_time_constant_ms;
+    const seconds = premise?.maximum_clearing_s;
+    const energy = premise && premise.prospective_a.max ** 2 * premise.maximum_clearing_s;
+    const publications = feeds.map((source) => {
+      const published = integralPublication(context, source, assembly);
+      const claim = intent?.integral_uses?.find(
+        (row) => row.source_endpoint_id === source.endpoint && row.wire_edge_ids.includes(id),
+      );
+      const contribution = listed.get(source.endpoint)?.prospective_a;
+      return {
+        source_endpoint_id: source.endpoint,
+        source_instance_id: source.instance ?? null,
+        concurrent_contribution_a: contribution ?? null,
+        individual_maximum_fault_a: claim?.prospective_fault_a ?? null,
+        source_protection_current_a: published
+          ? {
+              min: published.minimum_fault_a ?? null,
+              max: published.maximum_fault_a,
+            }
+          : null,
+        maximum_clearing_s: published?.maximum_clearing_s ?? null,
+        status:
+          !published ||
+          published.minimum_fault_a === undefined ||
+          !claim ||
+          !source.certain ||
+          !premise ||
+          !contribution
+            ? ('unresolved' as const)
+            : published.domain !== 'dc' ||
+                published.working_voltage_v < voltage! ||
+                (published.dc_time_constant_max_ms ?? 0) < timeConstant! ||
+                published.maximum_clearing_s > seconds! ||
+                contribution.min > contribution.max ||
+                contribution.min < published.minimum_fault_a ||
+                contribution.max > published.maximum_fault_a ||
+                contribution.max > claim.prospective_fault_a ||
+                contribution.max > premise.prospective_a.max
+              ? ('blocked' as const)
+              : ('satisfied' as const),
+      };
+    });
+    const wire = edges.get(id);
+    const nominal = wire && context.endpointDomain(wire.from).nominal_voltage_v;
+    const premiseStatus =
+      !premise ||
+      !complete ||
+      !matches ||
+      !projectWitness(context, premise.assumption_id) ||
+      nominal == null
+        ? ('unresolved' as const)
+        : premise.working_voltage_v.min > nominal ||
+            premise.working_voltage_v.max < nominal ||
+            premise.prospective_a.min > premise.prospective_a.max
+          ? ('blocked' as const)
+          : ('satisfied' as const);
+    const combinedEvidence: string[] = [];
+    const withstand =
+      premiseStatus === 'satisfied'
+        ? parallelFaultWithstand(
+            context,
+            run,
+            physicalEndpoints,
+            {
+              voltage: voltage!,
+              seconds: seconds!,
+              energy: energy!,
+              timeConstantMs: timeConstant!,
+            },
+            combinedEvidence,
+          )
+        : [];
+    const status = statusOf([
+      premiseStatus,
+      conflict ? 'blocked' : geometry,
+      // A rejected or mismatched project premise cannot establish adverse
+      // exposure. Independent source decisions remain unchanged.
+      ...(premiseStatus === 'satisfied' ? publications.map((row) => row.status) : []),
+      ...withstand.flatMap(({ legs, terminations }) =>
+        [...legs, ...terminations].map((row) => row.status),
+      ),
+    ]);
+    const decision_id = 'dc-simultaneous-fault:' + id;
+    decide(
+      decision_id,
+      status,
+      'dc_simultaneous_fault',
+      'A separate joint fault bound covers current and clearing energy on any affected conductor, terminal and conductive relationship.',
+      {
+        wire_edge_id: id,
+        discovered_sources: publications,
+        premise: premise ?? null,
+        worst_case_a2s: energy ?? null,
+        withstand,
+      },
+      [...new Set(combinedEvidence)],
+      premise && projectWitness(context, premise.assumption_id) ? [premise.assumption_id] : [],
+    );
+    record(decision_id, status);
   }
   return wireCoverage;
 }

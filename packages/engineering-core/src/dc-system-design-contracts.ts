@@ -1,3 +1,4 @@
+import type { ParallelSharingBasis, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import type {
   AcDesignRequirements,
   AcOperatingFlow,
@@ -110,6 +111,11 @@ export interface DcDesignParallelFeeder {
   readonly alternatives: readonly ('single' | 'parallel')[];
   readonly positive_count: 1 | 2;
   readonly negative_count: 1 | 2;
+  /** Exact fitted supply binding, selected by the designer. Equipment duties
+   * are available in addition to the existing distribution feeders. */
+  readonly equipment_binding?: 'ac.inverter.dc' | 'ac.combined.dc' | 'storage.dc';
+  readonly shared_current?: ParallelSharingBasis;
+  readonly simultaneous_fault?: SimultaneousDcFault;
 }
 
 export interface DcDesignLoad {
@@ -261,7 +267,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v7'
     | 'dc-system-design.v8'
     | 'dc-system-design.v9'
-    | 'dc-system-design.v10';
+    | 'dc-system-design.v10'
+    | 'dc-system-design.v11';
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
   readonly id: string;
@@ -333,7 +340,8 @@ export const usesMissionDesign = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v8' || usesProjectedMission(input);
 
 export const usesExpandedFit = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v10';
+  input.schema_version === 'dc-system-design.v10' ||
+  input.schema_version === 'dc-system-design.v11';
 
 export const usesProjectedMission = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input);

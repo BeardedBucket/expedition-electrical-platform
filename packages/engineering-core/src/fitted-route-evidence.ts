@@ -30,6 +30,7 @@ export function fittedRunEvidence(context: InstalledSystemContext) {
         ? {}
         : { fault_return_wire_edge_id: r.fault_return_wire_edge_id }),
       ...(r.parallel_feeder === undefined ? {} : { parallel_feeder: r.parallel_feeder }),
+      ...(r.fault_exposure === undefined ? {} : { fault_exposure: r.fault_exposure }),
       terminations: r.terminations ?? [],
       return_terminations: r.return_terminations ?? [],
       return_endpoints: r.return_endpoints ?? [],

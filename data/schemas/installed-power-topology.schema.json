@@ -164,6 +164,10 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "minimum_prospective_fault_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
               "allowable_clearing_s": {
                 "type": "number",
                 "exclusiveMinimum": 0
@@ -895,6 +899,167 @@
     }
   },
   "$defs": {
+    "parallel_resistance_basis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resistance_assumption_id"],
+      "properties": {
+        "resistance_assumption_id": {
+          "$ref": "#/$defs/id"
+        },
+        "conductor_temperature_c": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+        },
+        "conductor_profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["area_mm2", "material", "insulation_type", "routing", "bundle_size"],
+          "properties": {
+            "area_mm2": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "material": {
+              "type": "string",
+              "minLength": 1
+            },
+            "insulation_type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "routing": {
+              "type": "string",
+              "minLength": 1
+            },
+            "bundle_size": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "positive_contacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min_ohm", "max_ohm"],
+          "properties": {
+            "min_ohm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_ohm": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "negative_contacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min_ohm", "max_ohm"],
+          "properties": {
+            "min_ohm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_ohm": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "loss_of_leg_assumption_id": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "simultaneous_dc_fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assumption_id",
+        "source_contributions",
+        "working_voltage_v",
+        "prospective_a",
+        "dc_time_constant_ms",
+        "maximum_clearing_s"
+      ],
+      "properties": {
+        "assumption_id": {
+          "$ref": "#/$defs/id"
+        },
+        "source_contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_endpoint_id", "prospective_a"],
+            "properties": {
+              "source_endpoint_id": {
+                "$ref": "#/$defs/id"
+              },
+              "prospective_a": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "working_voltage_v": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "prospective_a": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "dc_time_constant_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maximum_clearing_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
     "ac_point": {
       "type": "object",
       "additionalProperties": false,
@@ -2615,6 +2780,15 @@
           "required": ["current_a", "assumption_id", "basis_id"],
           "additionalProperties": false
         },
+        "fault_exposure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope"],
+          "properties": {
+            "scope": { "const": "concurrent_feeds" },
+            "simultaneous": { "$ref": "#/$defs/simultaneous_dc_fault" }
+          }
+        },
         "parallel_feeder": {
           "type": "object",
           "additionalProperties": false,
@@ -2624,7 +2798,105 @@
               "$ref": "#/$defs/id"
             },
             "sharing_basis": {
-              "const": "full_circuit_current_per_leg"
+              "enum": ["full_circuit_current_per_leg", "bounded_resistance_sharing"]
+            },
+            "shared_current": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "resistance_assumption_id",
+                "aggregate_current_a",
+                "sending_voltage_v",
+                "maximum_drop_v",
+                "ambient_c"
+              ],
+              "properties": {
+                "resistance_assumption_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "conductor_temperature_c": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+                },
+                "conductor_profile": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["area_mm2", "material", "insulation_type", "routing", "bundle_size"],
+                  "properties": {
+                    "area_mm2": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "material": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "insulation_type": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "routing": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "bundle_size": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "positive_contacts": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min_ohm", "max_ohm"],
+                  "properties": {
+                    "min_ohm": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max_ohm": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "negative_contacts": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min_ohm", "max_ohm"],
+                  "properties": {
+                    "min_ohm": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max_ohm": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "loss_of_leg_assumption_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "equipment_binding_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "aggregate_current_a": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "sending_voltage_v": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "ambient_c": { "type": "number" },
+                "maximum_drop_v": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
             },
             "additional_legs": {
               "type": "array",

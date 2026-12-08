@@ -207,6 +207,18 @@ for projected windows. Capped delivery under unserved demand is identified
 as a diagnostic partial supply bound. Proof 1.13.0 with dispatch v2 and
 earlier revisions retain their historical interpretations in replay.
 
+## E6B bounded shared-current proof
+
+Installed proof 1.16.0 qualifies a bounded two-leg DC arrangement through
+the existing circuit/attachment and source coverage consumers. Separate
+Passport decisions record normal per-leg duty and latched interruption
+after an open leg, and the combined fault exposure of the installed
+contributors. Current flows, contact bounds and per-leg terminal
+conditions are scoped to the exact fitted graph and do not change its
+physical inventory between projections. See the
+[engineering-to-data contract](DC_SYSTEM_DESIGN.md#e6b-bounded-shared-current-equipment-connections)
+for the calculation, version and applicability boundaries.
+
 ## E6B expanded installed proof
 
 Revision `installed-system-proof/1.15.0` evaluates independent PV portfolios,

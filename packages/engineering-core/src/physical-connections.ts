@@ -12,7 +12,36 @@ export type PhysicalConductor =
   | 'switch_contact'
   | 'unknown';
 
+/** Source-owned permission for a specific two-position DC pole. The
+ * conductive relationship has its own aggregate continuous limits. */
+export interface ParallelDcConnection {
+  readonly port_id: string;
+  readonly conductor: 'positive' | 'negative';
+  readonly point_ids: readonly [string, string];
+  readonly relationship_id: string;
+  readonly disposition: 'permitted' | 'prohibited';
+  readonly source_ref_id: string;
+  readonly fault?: {
+    readonly working_voltage_v: number;
+    readonly maximum_a2s: number;
+    readonly maximum_s: number;
+    readonly maximum_dc_time_constant_ms: number;
+  };
+}
+
+/** Integrated equipment detects an open leg and latches current off. Its
+ * published applicability is evaluated independently of normal protection. */
+export interface ParallelDcShutdown {
+  readonly port_id: string;
+  readonly source_ref_id: string;
+  readonly mode: 'detect_open_leg_and_latch_off';
+  readonly maximum_current_a: number;
+  readonly maximum_response_s: number;
+}
+
 export interface PhysicalConnectionModel {
+  readonly parallel_dc_connections?: readonly ParallelDcConnection[];
+  readonly parallel_dc_shutdown?: readonly ParallelDcShutdown[];
   readonly version: 'physical-connection-model.v1';
   readonly terminals: readonly {
     readonly point_id: string;
@@ -264,6 +293,56 @@ export function physicalConnectionErrors(record: ComponentLibraryRecord): string
       errs.push(
         `Terminal ${t.point_id} belongs to multiple groups without an explicit common return`,
       );
+  }
+  const ownsPublication = (id: string) =>
+    record.source_refs?.some(
+      (ref) =>
+        ref.id === id &&
+        typeof ref.content_hash === 'string' &&
+        /^sha256:[a-f0-9]{64}$/.test(ref.content_hash),
+    );
+  const exactPairs = new Set<string>();
+  for (const row of model.parallel_dc_connections ?? []) {
+    const key = JSON.stringify([row.port_id, row.conductor, [...row.point_ids].sort()]);
+    const group = model.groups.find(({ port_id }) => port_id === row.port_id);
+    const relationship = record.conductive_relationships?.find(
+      ({ id }) => id === row.relationship_id,
+    );
+    if (
+      exactPairs.has(key) ||
+      ports.get(row.port_id)?.domain !== 'dc' ||
+      new Set(row.point_ids).size !== 2 ||
+      !ownsPublication(row.source_ref_id) ||
+      !row.point_ids.every(
+        (id) =>
+          group?.terminal_ids.includes(id) &&
+          terminals.get(id)?.conductor === row.conductor &&
+          relationship?.participants.some(
+            (part) => part.kind === 'connection_point' && part.id === id,
+          ),
+      )
+    )
+      errs.push(
+        `Parallel DC connection at ${row.port_id} requires distinct, source-owned positions on its own conductive relationship`,
+      );
+    exactPairs.add(key);
+  }
+  const controls = new Set<string>();
+  for (const row of model.parallel_dc_shutdown ?? []) {
+    const port = ports.get(row.port_id);
+    if (
+      controls.has(row.port_id) ||
+      port?.domain !== 'dc' ||
+      !ownsPublication(row.source_ref_id) ||
+      !model.parallel_dc_connections?.some(
+        (connection) =>
+          connection.port_id === row.port_id && connection.disposition === 'permitted',
+      )
+    )
+      errs.push(
+        `Parallel DC shutdown at ${row.port_id} requires an exact source-owned equipped port`,
+      );
+    controls.add(row.port_id);
   }
   return errs;
 }

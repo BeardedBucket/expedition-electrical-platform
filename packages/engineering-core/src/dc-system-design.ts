@@ -147,12 +147,18 @@ function validate(input: DcDesignInput) {
           point.changes?.some((change) => change.solar_available_fraction !== undefined),
       )) ||
     !unique(parallelFeeders.map(({ feeder_id }) => feeder_id)) ||
+    !unique(
+      parallelFeeders.flatMap(({ equipment_binding }) =>
+        equipment_binding ? [equipment_binding] : [],
+      ),
+    ) ||
     parallelFeeders.some(
       (feeder) =>
         (feeder.positive_count === 1 && feeder.negative_count === 1) ||
-        (feeder.feeder_id === 'main'
+        ((feeder.feeder_id === 'main'
           ? input.loads.length === 0
-          : !input.distribution_groups?.some(({ id }) => id === feeder.feeder_id)),
+          : !input.distribution_groups?.some(({ id }) => id === feeder.feeder_id)) &&
+          (input.schema_version !== 'dc-system-design.v11' || !feeder.equipment_binding)),
     ) ||
     (input.mission?.repeat &&
       !input.assumptions.some(
@@ -2293,25 +2299,28 @@ function buildDcDesign(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version: usesExpandedFit(input)
-      ? ('dc-system-design-result.v11' as const)
-      : usesProjectedMission(input)
-        ? ('dc-system-design-result.v10' as const)
-        : usesMissionDesign(input)
-          ? ('dc-system-design-result.v9' as const)
-          : usesCurrentAc(input)
-            ? ('dc-system-design-result.v8' as const)
-            : input.schema_version === 'dc-system-design.v6'
-              ? ('dc-system-design-result.v7' as const)
-              : input.schema_version === 'dc-system-design.v5'
-                ? ('dc-system-design-result.v6' as const)
-                : input.schema_version === 'dc-system-design.v4'
-                  ? ('dc-system-design-result.v5' as const)
-                  : input.schema_version === 'dc-system-design.v3'
-                    ? ('dc-system-design-result.v4' as const)
-                    : input.schema_version === 'dc-system-design.v2'
-                      ? ('dc-system-design-result.v3' as const)
-                      : ('dc-system-design-result.v2' as const),
+    schema_version:
+      input.schema_version === 'dc-system-design.v11'
+        ? ('dc-system-design-result.v12' as const)
+        : usesExpandedFit(input)
+          ? ('dc-system-design-result.v11' as const)
+          : usesProjectedMission(input)
+            ? ('dc-system-design-result.v10' as const)
+            : usesMissionDesign(input)
+              ? ('dc-system-design-result.v9' as const)
+              : usesCurrentAc(input)
+                ? ('dc-system-design-result.v8' as const)
+                : input.schema_version === 'dc-system-design.v6'
+                  ? ('dc-system-design-result.v7' as const)
+                  : input.schema_version === 'dc-system-design.v5'
+                    ? ('dc-system-design-result.v6' as const)
+                    : input.schema_version === 'dc-system-design.v4'
+                      ? ('dc-system-design-result.v5' as const)
+                      : input.schema_version === 'dc-system-design.v3'
+                        ? ('dc-system-design-result.v4' as const)
+                        : input.schema_version === 'dc-system-design.v2'
+                          ? ('dc-system-design-result.v3' as const)
+                          : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2380,7 +2389,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v8' &&
     result.schema_version !== 'dc-system-design-result.v9' &&
     result.schema_version !== 'dc-system-design-result.v10' &&
-    result.schema_version !== 'dc-system-design-result.v11'
+    result.schema_version !== 'dc-system-design-result.v11' &&
+    result.schema_version !== 'dc-system-design-result.v12'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = buildDcDesign(result.input);
@@ -2401,7 +2411,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result?.schema_version !== 'dc-system-design-result.v8' &&
     result?.schema_version !== 'dc-system-design-result.v9' &&
     result?.schema_version !== 'dc-system-design-result.v10' &&
-    result?.schema_version !== 'dc-system-design-result.v11'
+    result?.schema_version !== 'dc-system-design-result.v11' &&
+    result.schema_version !== 'dc-system-design-result.v12'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
