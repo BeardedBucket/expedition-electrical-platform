@@ -3,12 +3,15 @@ import type {
   AcDesignRequirements,
   AcEquipmentProfile,
   AcOperatingFlow,
+  AcAssistFlow,
+  AcSplitPhaseFlow,
   AcOperatingState,
   AcServiceRating,
   AcSupplyPremise,
 } from './ac-design-contracts.js';
 import {
   usesCurrentAc,
+  usesBroaderAc,
   usesMissionDesign,
   type DcDesignInput,
   type DcDesignOperatingCase,
@@ -158,12 +161,16 @@ export function planAcPoint(
     : 'satisfied';
   if (sourceLost || unknownSource)
     checks.source_availability = unknownSource ? 'unresolved' : 'blocked';
-  checks.supply = inversion
-    ? compare(invert ? within(duty, invert) : false)
-    : source
-      ? compare(within(duty, source) && loadCurrent <= design.maximum_input_a)
-      : compare(demand.real_w === 0);
-  if (source && inverter?.role === 'combined') {
+  checks.supply = design.split_phase
+    ? 'satisfied'
+    : inversion
+      ? compare(invert ? within(duty, invert) : false)
+      : source
+        ? design.power_assist
+          ? 'satisfied'
+          : compare(within(duty, source) && loadCurrent <= design.maximum_input_a)
+        : compare(demand.real_w === 0);
+  if (source && inverter?.role === 'combined' && !design.power_assist) {
     checks.pass_through = compare(pass ? within(duty, pass) : undefined);
     checks.shared_input = compare(shared ? within(duty, shared) : undefined);
   }
@@ -175,13 +182,14 @@ export function planAcPoint(
       efficiency: invert.efficiency,
     });
   if (power && !power.ok) return;
-  if (power && invert)
+  if (power && invert && !design.split_phase)
     checks.inverter_dc_duty = compare(power.value.currentA <= invert.maximum_dc_a);
   if (point.charge_enabled && (!source || !charge)) checks.charge_source = 'blocked';
   for (const load of design.loads.filter((load) => point.active_load_ids.includes(load.id)))
     checks['startup_basis.' + load.id] = load.startup ? 'satisfied' : 'unresolved';
   const startup = point.startup_load_id && design.loads.find((l) => l.id === point.startup_load_id);
-  if (startup) {
+  const broaderEvent = Boolean(design.split_phase || (design.power_assist && source));
+  if (startup && !broaderEvent) {
     checks.startup = statusOf([
       serviceStatus(duty, availableVoltage, startup, inversion ? invert?.timed : source?.timed),
       ...(source && inverter?.role === 'combined'
@@ -226,12 +234,19 @@ export function planAcPoint(
   const charging =
     !!source && !standby && point.charge_enabled && normalDispatch !== 'charging_disabled';
   const limited = charging && budget < baseInput;
-  if (limited)
+  if (limited && !design.power_assist)
     checks.charge_reduction = compare(
       charge?.shared_input_response === 'reduce_charge' ? true : undefined,
     );
   const availableChargerW = charging ? Math.min(baseInput, budget) : 0;
-  if (source && charge && startup && startup.startup?.kind === 'event' && availableChargerW > 0) {
+  if (
+    !broaderEvent &&
+    source &&
+    charge &&
+    startup &&
+    startup.startup?.kind === 'event' &&
+    availableChargerW > 0
+  ) {
     const event = startup.startup;
     const real_w = duty.real_w + Math.max(0, event.real_w - startup.running_w) + availableChargerW;
     const apparent_va =
@@ -266,8 +281,12 @@ export function acOperatingFlow(
   point: NonNullable<ReturnType<typeof planAcPoint>> & {
     readonly fitted_ac_loss_w?: number;
     readonly fitted_ac_apparent_va?: number;
+    readonly split_phase?: AcSplitPhaseFlow;
+    readonly power_assist?: AcAssistFlow;
   },
-  dispatch: DcDesignSourceDispatch | undefined,
+  dispatch:
+    | Pick<DcDesignSourceDispatch, 'delivered_input_w' | 'delivered_output_w' | 'conversion_loss_w'>
+    | undefined,
   deficitW: number,
   hours: number,
 ): AcOperatingFlow {
@@ -275,23 +294,41 @@ export function acOperatingFlow(
   // for this diagnostic projection. The common trajectory still owns aggregate
   // delivery; a curtailed model never qualifies a physical priority control.
   const inverterInput = Math.max(0, point.inverter_input_w - Math.max(0, deficitW));
+  const assist = point.power_assist;
+  const split = point.split_phase;
+  const assisted =
+    assist && point.inverter_input_w > 0
+      ? (assist.inverter_output_w * inverterInput) / point.inverter_input_w
+      : 0;
   const delivered = point.standby
     ? 0
-    : point.inversion && point.inverter_input_w > 0 && inverterInput < point.inverter_input_w
-      ? (point.demand.real_w * inverterInput) / point.inverter_input_w
-      : point.demand.real_w;
+    : assist
+      ? Math.max(0, point.demand.real_w - (assist.inverter_output_w - assisted))
+      : point.inversion && point.inverter_input_w > 0 && inverterInput < point.inverter_input_w
+        ? (point.demand.real_w * inverterInput) / point.inverter_input_w
+        : point.demand.real_w;
   const chargerW = dispatch?.delivered_input_w ?? 0;
   const chargerVa = point.charge ? chargerW / point.charge.input_power_factor : 0;
   const deliveredInversionLoss =
     (point.fitted_ac_loss_w ?? 0) *
     (point.inverter_input_w > 0 ? inverterInput / point.inverter_input_w : 0);
   const externalW =
-    point.inversion || point.standby ? 0 : delivered + chargerW + (point.fitted_ac_loss_w ?? 0);
+    point.inversion || point.standby
+      ? 0
+      : assist
+        ? assist.electrical_point
+          ? assist.external_input_a * point.rms_voltage_v
+          : assist.external_service_w + chargerW + assist.external_route_loss_w
+        : delivered + chargerW + (point.fitted_ac_loss_w ?? 0);
   const externalVa =
     point.inversion || point.standby
       ? 0
-      : point.demand.apparent_va + chargerVa + (point.fitted_ac_apparent_va ?? 0);
+      : assist
+        ? externalW
+        : point.demand.apparent_va + chargerVa + (point.fitted_ac_apparent_va ?? 0);
   return {
+    ...(split ? { split_phase: split } : {}),
+    ...(assist ? { power_assist: assist } : {}),
     requested_w: point.demand.real_w,
     requested_va: point.demand.apparent_va,
     rms_voltage_v: point.rms_voltage_v,
@@ -301,7 +338,9 @@ export function acOperatingFlow(
     inverter_input_w: point.inverter_input_w,
     inverter_input_a: point.inverter_input_a,
     delivered_inverter_input_w: inverterInput,
-    inverter_loss_w: inverterInput - (point.inversion ? delivered + deliveredInversionLoss : 0),
+    inverter_loss_w:
+      inverterInput -
+      (assist ? assisted : point.inversion ? delivered + deliveredInversionLoss : 0),
     available_charger_input_w: point.available_charger_input_w,
     available_charger_output_w: point.available_charger_output_w,
     charger_input_w: chargerW,
@@ -310,7 +349,14 @@ export function acOperatingFlow(
     charger_loss_w: dispatch?.conversion_loss_w ?? 0,
     external_input_w: externalW,
     external_input_va: externalVa,
-    external_input_a: externalVa / point.rms_voltage_v,
+    external_input_a:
+      point.standby || point.inversion
+        ? 0
+        : assist
+          ? assist.external_input_a
+          : split
+            ? Math.max(split.l1_a.max, split.l2_a.max)
+            : externalVa / point.rms_voltage_v,
   };
 }
 
@@ -321,7 +367,45 @@ export function validateAcRequirements(input: DcDesignInput) {
     (usesCurrentAc(input) || input.schema_version === 'dc-system-design.v6') !== Boolean(design)
   )
     throw new TypeError('The integrated AC requirements require a versioned AC design input.');
+  if (
+    usesBroaderAc(input) !== Boolean(design?.split_phase || design?.power_assist) ||
+    (usesBroaderAc(input) &&
+      (!input.mission ||
+        !input.fitted_operation ||
+        Boolean(design?.split_phase) === Boolean(design?.power_assist)))
+  )
+    throw new TypeError(
+      'Broader AC requires one exact AC architecture and fitted chronological evidence.',
+    );
   if (!design) return;
+  if (
+    design.split_phase &&
+    (design.voltage_v !== 120 ||
+      design.split_phase.line_to_line_v !== 240 ||
+      design.conversion?.charger ||
+      design.loads.some(
+        ({ connection }) =>
+          !connection?.allowed.length ||
+          new Set(connection.allowed).size !== connection.allowed.length ||
+          connection.allowed.some(
+            (relation) => !['l1_neutral', 'l2_neutral', 'l1_l2'].includes(relation),
+          ) ||
+          (connection.fixed && !connection.allowed.includes(connection.fixed)),
+      ))
+  )
+    throw new TypeError(
+      'The bounded split-phase architecture requires exact 120/240 V branch assignments.',
+    );
+  if (
+    design.power_assist &&
+    (!design.conversion?.inverter ||
+      !design.conversion.charger ||
+      !design.arrangements?.length ||
+      design.arrangements.some((mode) => mode !== 'combined'))
+  )
+    throw new TypeError(
+      'Power assist requires one published combined inverter, charger and bypass arrangement.',
+    );
   const points = acPointInventory(input);
   const ids = new Set(design.loads.map((load) => load.id));
   if (

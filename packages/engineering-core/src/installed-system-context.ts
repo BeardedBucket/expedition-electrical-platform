@@ -167,6 +167,28 @@ const physicalFaultRuleData = {
   ],
 };
 freezeRuleData(physicalFaultRuleData);
+const broaderAcRuleData = {
+  ...physicalFaultRuleData,
+  version: '1.21.0',
+  assumptions: [
+    ...physicalFaultRuleData.assumptions,
+    'Split-phase and synchronous assist are independently checked on the installed conductor, equipment and source boundaries using explicit AC fault evidence.',
+  ],
+};
+freezeRuleData(broaderAcRuleData);
+const exactBroaderAcRuleData = {
+  ...broaderAcRuleData,
+  version: '1.22.0',
+  assumptions: [
+    ...broaderAcRuleData.assumptions,
+    'Exact split-phase operating pairs and synchronous-assist voltage, current and fault boundaries must have independently applicable evidence.',
+  ],
+};
+freezeRuleData(exactBroaderAcRuleData);
+const usesExactBroaderAcProof = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v5';
+const usesBroaderAcProof = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v4';
 const usesPhysicalFaultSites = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.automatic_dc_faults?.basis.version ===
   'automatic-dc-fault-basis.v2';
@@ -189,76 +211,85 @@ const usesExpandedFitProof = (input: WholeSystemEvaluationInput) =>
     (run) => run.fault_return_wire_edge_id !== undefined || run.parallel_feeder !== undefined,
   );
 export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
-  usesPhysicalFaultSites(input)
-    ? 'installed-system-proof/1.20.0'
-    : usesAutomaticFaultProof(input)
-      ? 'installed-system-proof/1.19.0'
-      : usesCompleteFittedProof(input)
-        ? 'installed-system-proof/1.18.0'
-        : usesFittedOperatingProof(input)
-          ? 'installed-system-proof/1.17.0'
-          : usesParallelConductorProof(input)
-            ? 'installed-system-proof/1.16.0'
-            : usesExpandedFitProof(input)
-              ? 'installed-system-proof/1.15.0'
-              : input.architecture.power_topology.dc_dispatch?.version ===
-                  'installed-dc-dispatch.v3'
-                ? 'installed-system-proof/1.14.0'
-                : input.architecture.power_topology.ac_system?.version ===
-                      'installed-ac-system.v3' ||
-                    input.architecture.power_topology.dc_dispatch?.version ===
-                      'installed-dc-dispatch.v2'
-                  ? 'installed-system-proof/1.13.0'
-                  : input.architecture.power_topology.ac_system?.version ===
-                      'installed-ac-system.v2'
-                    ? 'installed-system-proof/1.12.0'
-                    : input.architecture.power_topology.ac_system
-                      ? 'installed-system-proof/1.11.0'
-                      : input.architecture.power_topology.pv_array?.version ===
-                          'installed-pv-array.v2'
-                        ? PV_EXACT_EVALUATOR_REVISION
-                        : input.architecture.power_topology.pv_array
-                          ? INSTALLED_PV_EVALUATOR_REVISION
-                          : input.architecture.power_topology.storage_assembly ||
-                              input.architecture.power_topology.directional_dc_conversion ||
-                              input.architecture.power_topology.dc_dispatch ||
-                              input.architecture.power_topology.shared_dc_cables
-                            ? INSTALLED_STORAGE_EVALUATOR_REVISION
-                            : WHOLE_SYSTEM_EVALUATOR_REVISION;
+  usesExactBroaderAcProof(input)
+    ? 'installed-system-proof/1.22.0'
+    : usesBroaderAcProof(input)
+      ? 'installed-system-proof/1.21.0'
+      : usesPhysicalFaultSites(input)
+        ? 'installed-system-proof/1.20.0'
+        : usesAutomaticFaultProof(input)
+          ? 'installed-system-proof/1.19.0'
+          : usesCompleteFittedProof(input)
+            ? 'installed-system-proof/1.18.0'
+            : usesFittedOperatingProof(input)
+              ? 'installed-system-proof/1.17.0'
+              : usesParallelConductorProof(input)
+                ? 'installed-system-proof/1.16.0'
+                : usesExpandedFitProof(input)
+                  ? 'installed-system-proof/1.15.0'
+                  : input.architecture.power_topology.dc_dispatch?.version ===
+                      'installed-dc-dispatch.v3'
+                    ? 'installed-system-proof/1.14.0'
+                    : input.architecture.power_topology.ac_system?.version ===
+                          'installed-ac-system.v3' ||
+                        input.architecture.power_topology.dc_dispatch?.version ===
+                          'installed-dc-dispatch.v2'
+                      ? 'installed-system-proof/1.13.0'
+                      : input.architecture.power_topology.ac_system?.version ===
+                          'installed-ac-system.v2'
+                        ? 'installed-system-proof/1.12.0'
+                        : input.architecture.power_topology.ac_system
+                          ? 'installed-system-proof/1.11.0'
+                          : input.architecture.power_topology.pv_array?.version ===
+                              'installed-pv-array.v2'
+                            ? PV_EXACT_EVALUATOR_REVISION
+                            : input.architecture.power_topology.pv_array
+                              ? INSTALLED_PV_EVALUATOR_REVISION
+                              : input.architecture.power_topology.storage_assembly ||
+                                  input.architecture.power_topology.directional_dc_conversion ||
+                                  input.architecture.power_topology.dc_dispatch ||
+                                  input.architecture.power_topology.shared_dc_cables
+                                ? INSTALLED_STORAGE_EVALUATOR_REVISION
+                                : WHOLE_SYSTEM_EVALUATOR_REVISION;
 export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
-  usesPhysicalFaultSites(input)
-    ? physicalFaultRuleData
-    : usesAutomaticFaultProof(input)
-      ? automaticFaultRuleData
-      : usesCompleteFittedProof(input)
-        ? completeFittedRuleData
-        : usesFittedOperatingProof(input)
-          ? fittedOperatingRuleData
-          : usesParallelConductorProof(input)
-            ? parallelConductorRuleData
-            : usesExpandedFitProof(input)
-              ? expandedFitRuleData
-              : input.architecture.power_topology.dc_dispatch?.version ===
-                  'installed-dc-dispatch.v3'
-                ? projectedMissionRuleData
-                : input.architecture.power_topology.ac_system?.version ===
-                      'installed-ac-system.v3' ||
-                    input.architecture.power_topology.dc_dispatch?.version ===
-                      'installed-dc-dispatch.v2'
-                  ? missionRuleData
-                  : input.architecture.power_topology.ac_system?.version ===
-                      'installed-ac-system.v2'
-                    ? exactAcRuleData
-                    : input.architecture.power_topology.ac_system
-                      ? acRuleData
-                      : input.architecture.power_topology.pv_array?.version ===
-                          'installed-pv-array.v2'
-                        ? pvExactRuleData
-                        : input.architecture.power_topology.pv_array
-                          ? pvRuleData
-                          : installedProofRevision(input) === INSTALLED_STORAGE_EVALUATOR_REVISION
-                            ? storageRuleData
-                            : installedSystemRuleData;
+  usesExactBroaderAcProof(input)
+    ? exactBroaderAcRuleData
+    : usesBroaderAcProof(input)
+      ? broaderAcRuleData
+      : usesPhysicalFaultSites(input)
+        ? physicalFaultRuleData
+        : usesAutomaticFaultProof(input)
+          ? automaticFaultRuleData
+          : usesCompleteFittedProof(input)
+            ? completeFittedRuleData
+            : usesFittedOperatingProof(input)
+              ? fittedOperatingRuleData
+              : usesParallelConductorProof(input)
+                ? parallelConductorRuleData
+                : usesExpandedFitProof(input)
+                  ? expandedFitRuleData
+                  : input.architecture.power_topology.dc_dispatch?.version ===
+                      'installed-dc-dispatch.v3'
+                    ? projectedMissionRuleData
+                    : input.architecture.power_topology.ac_system?.version ===
+                          'installed-ac-system.v3' ||
+                        input.architecture.power_topology.dc_dispatch?.version ===
+                          'installed-dc-dispatch.v2'
+                      ? missionRuleData
+                      : input.architecture.power_topology.ac_system?.version ===
+                          'installed-ac-system.v2'
+                        ? exactAcRuleData
+                        : input.architecture.power_topology.ac_system
+                          ? acRuleData
+                          : input.architecture.power_topology.pv_array?.version ===
+                              'installed-pv-array.v2'
+                            ? pvExactRuleData
+                            : input.architecture.power_topology.pv_array
+                              ? pvRuleData
+                              : installedProofRevision(input) ===
+                                  INSTALLED_STORAGE_EVALUATOR_REVISION
+                                ? storageRuleData
+                                : installedSystemRuleData;
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>

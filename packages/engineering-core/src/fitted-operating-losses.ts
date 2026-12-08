@@ -93,6 +93,13 @@ export function fittedLoopAtCurrent(path: FittedResistancePath, current_a: numbe
   };
 }
 
+/** The high-voltage constant-power series root is continuous with zero
+ * load. Its voltage divisor avoids cancellation near zero power. */
+export function fittedSeriesPowerCurrent(sending_v: number, resistance: number, watts: number) {
+  const discriminant = sending_v ** 2 - 4 * resistance * watts;
+  return discriminant < 0 ? undefined : (2 * watts) / (sending_v + Math.sqrt(discriminant));
+}
+
 export function solveFittedDcSeries(
   sending_v: number,
   duty: FittedOperatingDuty,
@@ -108,15 +115,12 @@ export function solveFittedDcSeries(
   )
     return { status: 'unresolved' as const, reason: 'applicable_sending_voltage_and_resistance' };
   const { loop_ohm: resistance } = loop;
-  const discriminant = sending_v ** 2 - 4 * resistance * duty.value;
-  if (duty.behaviour === 'constant_power' && discriminant < 0)
-    return { status: 'blocked' as const, reason: 'no_positive_voltage_operating_solution' };
-  // The higher voltage root is the branch continuous with zero load. Using
-  // its voltage as the divisor avoids cancellation near zero power.
   const current =
     duty.behaviour === 'constant_current'
       ? duty.value
-      : (2 * duty.value) / (sending_v + Math.sqrt(discriminant));
+      : fittedSeriesPowerCurrent(sending_v, resistance, duty.value);
+  if (current === undefined)
+    return { status: 'blocked' as const, reason: 'no_positive_voltage_operating_solution' };
   const wire = fittedLoopAtCurrent(path, current)!;
   const receiving_v = sending_v - wire.drop_v;
   return {

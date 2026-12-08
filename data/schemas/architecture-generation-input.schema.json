@@ -29,7 +29,9 @@
               "enum": [
                 "single-phase-ac-feeder.v1",
                 "single-phase-ac-feeder.v2",
-                "single-phase-ac-feeder.v3"
+                "single-phase-ac-feeder.v3",
+                "broader-ac-feeder.v1",
+                "broader-ac-feeder.v2"
               ]
             },
             "arrangement": { "enum": ["combined", "separate"] },
@@ -42,13 +44,33 @@
               "additionalProperties": false,
               "required": ["inverter", "charger"],
               "properties": { "inverter": { "type": "boolean" }, "charger": { "type": "boolean" } }
-            }
+            },
+            "mode": { "enum": ["split_phase", "power_assist"] }
           },
           "allOf": [
             {
-              "if": { "properties": { "version": { "const": "single-phase-ac-feeder.v3" } } },
+              "if": {
+                "properties": {
+                  "version": {
+                    "enum": [
+                      "single-phase-ac-feeder.v3",
+                      "broader-ac-feeder.v1",
+                      "broader-ac-feeder.v2"
+                    ]
+                  }
+                }
+              },
               "then": { "required": ["conversion"] },
               "else": { "not": { "required": ["conversion"] } }
+            },
+            {
+              "if": {
+                "properties": {
+                  "version": { "enum": ["broader-ac-feeder.v1", "broader-ac-feeder.v2"] }
+                }
+              },
+              "then": { "required": ["mode"] },
+              "else": { "not": { "required": ["mode"] } }
             }
           ]
         },

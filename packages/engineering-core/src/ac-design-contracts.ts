@@ -28,6 +28,84 @@ export interface AcFaultBasis {
   };
 }
 
+export type AcLoadConnection = 'l1_neutral' | 'l2_neutral' | 'l1_l2';
+export type FittedAcConductor = 'ac_line' | 'ac_line_2' | 'ac_neutral' | 'protective_earth';
+
+export interface AcSplitPhaseSupply {
+  readonly connection: 'split_phase' | 'l1_only';
+  readonly phase_angle_degrees?: number;
+  readonly line_to_line_v?: ComponentLibraryRange;
+  readonly l1_a: number;
+  readonly l2_a?: number;
+  readonly neutral_a: number;
+}
+
+export interface AcPairOperatingApplication {
+  readonly connection: AcLoadConnection;
+  readonly voltage_v: ComponentLibraryRange;
+  readonly frequency_hz: ComponentLibraryRange;
+}
+
+export interface AcSplitPhaseEquipment {
+  /** Owns exact physical points on each published port, not inferred from
+   * the generic ac_line function or from nominal voltage. */
+  readonly terminals: Readonly<
+    Record<string, Partial<Readonly<Record<FittedAcConductor, string>>>>
+  >;
+  readonly supply?: AcSplitPhaseSupply;
+  readonly common_trip?: readonly [string, string];
+  /** Ordinary operating voltage across the declared pair, scoped independently of insulation and fault ratings. */
+  readonly port_operating_applications?: Readonly<
+    Record<string, readonly AcPairOperatingApplication[]>
+  >;
+  readonly contact_operating_applications?: Readonly<
+    Record<string, readonly AcPairOperatingApplication[]>
+  >;
+  readonly line_2_residual?: AcEquipmentProfile['residual'];
+  readonly residual?: {
+    readonly sensing: 'differential_two_lines' | 'differential_two_lines_neutral';
+    readonly conductor_points: readonly string[];
+    readonly relationship_ids: readonly string[];
+    readonly test_waveform: 'sinusoidal_ac';
+    readonly test_current_ma: ComponentLibraryRange;
+    readonly maximum_trip_current_ma: number;
+    readonly maximum_trip_s: number;
+    readonly voltage_v: ComponentLibraryRange;
+    readonly frequency_hz: ComponentLibraryRange;
+    readonly continuous_a: number;
+  };
+}
+
+export interface AcPowerAssistPublication {
+  readonly mode_id: string;
+  readonly external_sources: readonly ('shore' | 'generator')[];
+  readonly input_voltage_v: ComponentLibraryRange;
+  readonly input_frequency_hz: ComponentLibraryRange;
+  readonly synchronization: 'tracks_selected_external_source';
+  readonly export_control: 'prevents_reverse_power';
+  readonly charging_response: 'reduce_then_restore';
+  readonly external_input: AcContinuousRating;
+  readonly supplement: AcContinuousRating;
+  readonly combined_output: AcContinuousRating;
+  readonly injection?: {
+    readonly relationship: 'in_phase_current_at_output_terminals';
+    readonly inverter_path_id: string;
+    readonly charger_path_id: string;
+    readonly bypass_path_id: string;
+    readonly output_voltage_v: ComponentLibraryRange;
+  };
+  readonly input_fault_isolation?: {
+    readonly response: 'blocks_output_fault_current_at_input';
+    readonly bypass_path_id: string;
+    readonly relationship_ids: readonly [string, string];
+    readonly voltage_v: ComponentLibraryRange;
+    readonly frequency_hz: ComponentLibraryRange;
+    readonly input_prospective_a: ComponentLibraryRange;
+    readonly output_prospective_a: ComponentLibraryRange;
+    readonly maximum_clearing_s: number;
+  };
+}
+
 export interface AcSupplyPremise extends AcContinuousRating {
   readonly assumption_id: string;
   readonly voltage_v: ComponentLibraryRange;
@@ -36,6 +114,9 @@ export interface AcSupplyPremise extends AcContinuousRating {
   readonly fault?: AcFaultBasis;
   readonly timed?: AcServiceRating;
   readonly bonding?: 'bonded' | 'floating';
+  readonly split_phase?: AcSplitPhaseSupply;
+  readonly line_2_fault?: AcFaultBasis;
+  readonly line_to_line_fault?: AcFaultBasis;
 }
 
 export type AcSourceMode = 'shore' | 'generator' | 'inverter' | 'off';
@@ -52,8 +133,15 @@ export interface AcOperatingState {
 export interface AcLoadRequirement {
   readonly id: string;
   readonly running_w: number;
+  /** Independently declared steady load behavior across its applicable receiving range. */
+  readonly steady_power_model?: 'constant_real_power';
   readonly power_factor?: number;
   readonly lead_length_m: number;
+  readonly connection?: {
+    readonly allowed: readonly AcLoadConnection[];
+    readonly fixed?: AcLoadConnection;
+  };
+  readonly linear_current?: 'sinusoidal_in_phase_with_voltage';
   readonly operating_voltage_v?: ComponentLibraryRange;
   readonly operating_frequency_hz?: ComponentLibraryRange;
   readonly startup?:
@@ -96,6 +184,18 @@ export interface AcDesignRequirements {
   readonly voltage_v: number;
   readonly frequency_hz: number;
   readonly waveform: 'sinusoidal';
+  readonly split_phase?: {
+    readonly assumption_id: string;
+    readonly line_to_line_v: number;
+    readonly inverter_line_2_fault?: AcFaultBasis;
+    readonly inverter_line_to_line_fault?: AcFaultBasis;
+  };
+  readonly power_assist?: {
+    readonly assumption_id: string;
+    readonly mode_id: string;
+    /** Independently applicable downstream study for the synchronized mode. */
+    readonly combined_fault?: AcFaultBasis;
+  };
   readonly loads: readonly AcLoadRequirement[];
   /** A missing source premise is an open engineering input for that mode. */
   readonly sources: Readonly<Partial<Record<'shore' | 'generator', AcSupplyPremise>>>;
@@ -183,6 +283,8 @@ export interface AcEquipmentProfile {
   readonly frequency_hz: ComponentLibraryRange;
   readonly waveform: 'sinusoidal';
   readonly ambient_c: ComponentLibraryRange;
+  readonly split_phase?: AcSplitPhaseEquipment;
+  readonly power_assist?: AcPowerAssistPublication;
   readonly ports: Readonly<Record<string, string>>;
   readonly continuous: AcContinuousRating;
   readonly inversion?: AcInversionRating;
@@ -252,7 +354,39 @@ export interface AcStartupStoragePoint {
   readonly cell_temperature_c: number;
 }
 
+export interface AcSplitPhaseFlow {
+  readonly nominal_l1_a: number;
+  readonly nominal_l2_a: number;
+  readonly nominal_neutral_a: number | null;
+  readonly l1_a: ComponentLibraryRange;
+  readonly l2_a: ComponentLibraryRange;
+  readonly neutral_upper_a: number;
+}
+export interface AcAssistElectricalPoint {
+  readonly output_v: number;
+  readonly bypass_a: number;
+  readonly charger_a: number;
+  readonly supplement_a: number;
+  readonly output_a: number;
+  readonly output_w: number;
+  readonly input_loss_w: number;
+  readonly bypass_loss_w: number;
+}
+
+export interface AcAssistFlow {
+  readonly electrical_point?: AcAssistElectricalPoint;
+  readonly available_external_service_w: number;
+  readonly external_service_w: number;
+  readonly external_route_loss_w: number;
+  readonly service_route_loss_w: number;
+  readonly inverter_output_w: number;
+  readonly receiving_input_v: number;
+  readonly external_input_a: number;
+  readonly state: 'charging_or_passthrough' | 'supplementing';
+}
 export interface AcOperatingFlow {
+  readonly split_phase?: AcSplitPhaseFlow;
+  readonly power_assist?: AcAssistFlow;
   readonly requested_w: number;
   readonly requested_va: number;
   readonly rms_voltage_v: number;
@@ -281,13 +415,19 @@ export interface FittedAcEquipment {
 export interface FittedAcLead {
   readonly id: string;
   readonly cable_id: string;
-  readonly conductor: 'ac_line' | 'ac_neutral' | 'protective_earth';
+  readonly conductor: FittedAcConductor;
   readonly from: Termination;
   readonly to: Termination;
   readonly leg: ConductorLeg;
 }
 export interface InstalledAcSystem {
-  readonly version: 'installed-ac-system.v1' | 'installed-ac-system.v2' | 'installed-ac-system.v3';
+  readonly version:
+    | 'installed-ac-system.v1'
+    | 'installed-ac-system.v2'
+    | 'installed-ac-system.v3'
+    | 'installed-ac-system.v4'
+    | 'installed-ac-system.v5';
+  readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
   readonly arrangement: AcArrangement;
   readonly requirements: AcDesignRequirements;
   readonly equipment: readonly FittedAcEquipment[];
@@ -298,7 +438,11 @@ export interface InstalledAcSystem {
   readonly hours: number;
   readonly startup_storage?: AcStartupStoragePoint;
   readonly fitted_operating?: {
-    readonly version: 'fitted-ac-operating.v1' | 'fitted-ac-operating.v2';
+    readonly version:
+      | 'fitted-ac-operating.v1'
+      | 'fitted-ac-operating.v2'
+      | 'fitted-ac-operating.v3'
+      | 'fitted-ac-operating.v4';
     readonly basis: import('./dc-system-design-contracts.js').DcFittedOperationBasis;
     readonly scheduled_event?: NonNullable<
       import('./dc-system-design-contracts.js').DcDesignOperatingCase['scheduled_event']

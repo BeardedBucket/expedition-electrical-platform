@@ -239,20 +239,26 @@ export const bindProductSelection = (
   if (
     installedAc &&
     (!acFeeder ||
-      (acFeeder.version === 'single-phase-ac-feeder.v3'
-        ? 'installed-ac-system.v3'
-        : acFeeder.version === 'single-phase-ac-feeder.v2'
-          ? 'installed-ac-system.v2'
-          : 'installed-ac-system.v1') !== installedAc.version ||
+      (acFeeder.version === 'broader-ac-feeder.v2'
+        ? 'installed-ac-system.v5'
+        : acFeeder.version === 'broader-ac-feeder.v1'
+          ? 'installed-ac-system.v4'
+          : acFeeder.version === 'single-phase-ac-feeder.v3'
+            ? 'installed-ac-system.v3'
+            : acFeeder.version === 'single-phase-ac-feeder.v2'
+              ? 'installed-ac-system.v2'
+              : 'installed-ac-system.v1') !== installedAc.version ||
+      ((acFeeder.version === 'broader-ac-feeder.v1' ||
+        acFeeder.version === 'broader-ac-feeder.v2') &&
+        acFeeder.mode !==
+          (installedAc.requirements.split_phase ? 'split_phase' : 'power_assist')) ||
       serializePassportValue(acFeeder.conversion ?? null) !==
         serializePassportValue(installedAc.requirements.conversion ?? null) ||
       acFeeder.arrangement !== installedAc.arrangement ||
       acFeeder.voltage_v !== installedAc.requirements.voltage_v ||
       acFeeder.frequency_hz !== installedAc.requirements.frequency_hz)
   )
-    throw new TypeError(
-      'The installed single-phase AC system must match its exact selected architecture.',
-    );
+    throw new TypeError('The installed AC system must match its exact selected architecture.');
   const assumptions = [...result.input.generation.input.assumptions];
   const schedules = options.project_demand_schedules ?? [];
   assertExactDemandSchedules(candidate.demand_endpoints, schedules);
