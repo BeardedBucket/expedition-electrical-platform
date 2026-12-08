@@ -947,7 +947,7 @@ established explicit-evidence design version. When a v14 result contains
 both types of premise and they disagree, the installed receipt records the
 affected applications and leaves the discrepancy open.
 
-### Engineering-to-data additions
+### E6C2 engineering-to-data additions
 
 | Requirement | Owner and applicability | Typed representation and consumer | Qualification boundaries |
 | --- | --- | --- | --- |
@@ -970,8 +970,18 @@ battery-terminal bound is 86.54–92.86 A. Its battery equation is
 the charger. At the fitted remote load termination, enclosure over the
 complete fitted path gives 77.79–85.24 A. The protective application
 covers 2 ms and the resulting upper bound at that remote termination is
-14.53 A²s. The synthetic isolated 48 V input boundary independently
-produces 30.00–34.29 A at its supplying terminals.
+14.53 A²s. An independent calculation uses shared loop resistance
+of 6.256–7.687 mΩ and battery-side resistance, including the internal
+source, of 413.00–439.52 mΩ. With a compliant 25–28 A limiter, solving
+Kirchhoff's current balance gives a tighter range of 78.24–84.83 A
+inside the evaluator's conservative enclosure. The synthetic isolated
+48 V input boundary independently produces 30.00–34.29 A at its
+supplying terminals.
+
+The generated reference takes 26 source-state solves across 10
+sites. One local production design call took 8.46 seconds end to end,
+including catalog admission, fitting, mission work and Passport
+construction.
 
 This proof covers fitted connection locations and the required affected
 sections for those cases. Continuous interior fault-location sweeps,

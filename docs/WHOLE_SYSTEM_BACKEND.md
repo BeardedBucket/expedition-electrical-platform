@@ -710,5 +710,5 @@ the derived simultaneous withstand duty using the same fitted conductor
 and terminal limits. Passive relationships carry explicitly scoped
 resistance, duration and energy evidence. Separate accepted explicit
 studies retain their established qualification and portable revisions.
-See [the E6C2 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#engineering-to-data-additions)
+See [the E6C2 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6c2-engineering-to-data-additions)
 for the conditions and bounded cases.
