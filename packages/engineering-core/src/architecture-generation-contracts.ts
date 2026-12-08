@@ -27,8 +27,9 @@ export interface ArchitectureRequirements {
       | 'single-phase-ac-feeder.v2'
       | 'single-phase-ac-feeder.v3'
       | 'broader-ac-feeder.v1'
-      | 'broader-ac-feeder.v2';
-    readonly mode?: 'split_phase' | 'power_assist';
+      | 'broader-ac-feeder.v2'
+      | 'broader-ac-feeder.v3';
+    readonly mode?: 'single_phase' | 'split_phase' | 'power_assist';
     readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
     readonly arrangement: 'combined' | 'separate';
     readonly voltage_v: number;

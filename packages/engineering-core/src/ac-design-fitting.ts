@@ -11,6 +11,7 @@ import type {
 import type { ComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import {
+  usesAutomaticAcFaults,
   usesBroaderAc,
   usesExactBroaderAc,
   usesCurrentAc,
@@ -495,17 +496,22 @@ export function fitAcSystem(
     );
   }
   return {
-    version: usesExactBroaderAc(input)
-      ? 'installed-ac-system.v5'
-      : usesBroaderAc(input)
-        ? 'installed-ac-system.v4'
-        : requirements.conversion
-          ? 'installed-ac-system.v3'
-          : usesCurrentAc(input)
-            ? 'installed-ac-system.v2'
-            : 'installed-ac-system.v1',
+    version: usesAutomaticAcFaults(input)
+      ? 'installed-ac-system.v6'
+      : usesExactBroaderAc(input)
+        ? 'installed-ac-system.v5'
+        : usesBroaderAc(input)
+          ? 'installed-ac-system.v4'
+          : requirements.conversion
+            ? 'installed-ac-system.v3'
+            : usesCurrentAc(input)
+              ? 'installed-ac-system.v2'
+              : 'installed-ac-system.v1',
     arrangement,
     requirements,
+    ...(usesAutomaticAcFaults(input) && input.automatic_ac_fault_basis
+      ? { automatic_faults: { basis: input.automatic_ac_fault_basis } }
+      : {}),
     ...(requirements.split_phase ? { phase_assignments: assignments } : {}),
     equipment,
     leads,

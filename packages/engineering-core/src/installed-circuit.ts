@@ -1,4 +1,4 @@
-import { faultEnclosureStatus } from './dc-fault-network.js';
+import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
@@ -81,11 +81,12 @@ interface Application extends PublishedBasis {
   readonly phases?: number;
 }
 
-interface FaultQualification {
+export interface FaultQualification {
   readonly prospective_a: Range;
   readonly voltage_v: Range;
   readonly dc_time_constant_ms?: Range;
   readonly ac_power_factor?: Range;
+  readonly ac_fault_dynamics?: 'published_rms_pf_test_conditions';
 }
 
 export interface InterruptingApplication extends Application {
@@ -308,9 +309,36 @@ export function dcFaultQualification(
  * working-voltage and fault-PF applicability. */
 export function acFaultQualification(
   qualification: FaultQualification | undefined,
-  fault: import('./ac-design-contracts.js').AcFaultBasis | undefined,
+  fault:
+    | import('./ac-design-contracts.js').AcFaultBasis
+    | import('./ac-fault-contracts.js').AcProspectiveFault
+    | undefined,
+  automatic?: 'interruption' | 'clearing',
 ): PassportStatus {
   if (!qualification || !fault) return 'unresolved';
+  if (automatic) {
+    const derived = fault as import('./ac-fault-contracts.js').AcProspectiveFault;
+    const current = faultBand(derived.prospective_a, 0)
+      ? faultEnclosureStatus(
+          qualification.prospective_a,
+          [derived.prospective_a],
+          automatic === 'clearing',
+        )
+      : 'unresolved';
+    if (current === 'blocked' || !spans(qualification.voltage_v, derived.working_voltage_v))
+      return 'blocked';
+    const pf = derived.power_factor;
+    const allowed = qualification.ac_power_factor;
+    if (pf && allowed && (pf.min > allowed.max || pf.max < allowed.min)) return 'blocked';
+    return current === 'satisfied' &&
+      derived.dynamics === 'published_rms_pf_test_conditions' &&
+      qualification.ac_fault_dynamics === derived.dynamics &&
+      pf &&
+      allowed &&
+      spans(allowed, pf)
+      ? 'satisfied'
+      : 'unresolved';
+  }
   if (
     fault.working_voltage_v.min > fault.working_voltage_v.max ||
     fault.prospective_a.min > fault.prospective_a.max ||
@@ -319,7 +347,7 @@ export function acFaultQualification(
   )
     return 'blocked';
   return compare(
-    qualification.ac_power_factor
+    qualification.ac_power_factor && typeof fault.power_factor === 'number'
       ? within(fault.power_factor, qualification.ac_power_factor)
       : undefined,
   );

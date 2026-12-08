@@ -763,3 +763,26 @@ interrupting, clearing and withstand studies. The installed engine reports
 open protection when either applicable study or the intervening blocking
 authority is missing. Earlier proof 1.21.0 remains available for exact
 intermediate replay.
+
+
+### Automatic AC fault-site proof
+
+Installed proof 1.23.0 uses installed AC v6. It extends existing fitted
+architecture, availability, transfer, bond and protection checks with
+`automatic-ac-fault-basis.v1` and an independently reconstructed
+`automatic-ac-fault-receipt.v1`. The design hands off applicable premises and
+actual fitted hardware. Installed evaluation independently admits sites,
+routes each live and return conductor, qualifies the existing interruption
+and total-clearing application, and assigns withstand to actual connections.
+An optional submitted receipt digest is checked against the rebuilt proof.
+Portable parsing reruns the same proof and rejects a changed result even
+when its envelope hash has been recomputed.
+
+Separate input and output paths are retained through the synchronous bypass.
+Automatic input faults must fit the exact applicable input blocking
+publication. Joint output proof can use a scoped multi-source study with
+distinct exposure bounds on shared and individual paths. The explicit scope
+records the exact fault and site, supplying and return paths, selected
+source inventory, fitted equipment and conductor stock and lengths. Earlier
+proof revisions retain their distinct explicit-study and replay behavior.
+See the [E6C4 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6c4-engineering-to-data-additions).

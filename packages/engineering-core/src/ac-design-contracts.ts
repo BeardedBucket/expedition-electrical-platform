@@ -426,7 +426,9 @@ export interface InstalledAcSystem {
     | 'installed-ac-system.v2'
     | 'installed-ac-system.v3'
     | 'installed-ac-system.v4'
-    | 'installed-ac-system.v5';
+    | 'installed-ac-system.v5'
+    | 'installed-ac-system.v6';
+  readonly automatic_faults?: import('./ac-fault-contracts.js').InstalledAutomaticAcFaults;
   readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
   readonly arrangement: AcArrangement;
   readonly requirements: AcDesignRequirements;
