@@ -329,12 +329,14 @@ export function solveFittedAcSeries(input: {
     real_w < 0 ||
     apparent_va < real_w ||
     resistance < 0 ||
-    impedance < resistance
+    impedance < 0
   )
     return {
       status: 'unresolved' as const,
       reason: 'applicable_real_resistance_impedance_and_apparent_power',
     };
+  if (impedance < resistance)
+    return { status: 'blocked' as const, reason: 'real_resistance_exceeds_impedance_magnitude' };
   // An unknown reactance sign permits a magnitude bound only. The upper
   // current uses the minimum supported voltage from V >= V_send - |Z| S/V.
   const discriminant = sending_v ** 2 - 4 * impedance * apparent_va;

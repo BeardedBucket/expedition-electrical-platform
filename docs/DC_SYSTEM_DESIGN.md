@@ -746,7 +746,10 @@ length, area, material and conductor temperature records. A field
 connection measurement applies to its classified family and material
 at the disclosed installation. Missing contact measurements withhold
 qualification. A declared zero requires affirmative evidence. AC cable
-real resistance is independent of impedance magnitude. AC independently
+real resistance is independent of impedance magnitude. A measured real
+resistance above the applicable impedance magnitude blocks the active
+route. Measured parallel contact or conductor temperature outside the
+qualified sharing interval also blocks the active DC path. AC independently
 aggregates apparent power on the active physical path and uses the
 declared drop allowance to establish a conservative RMS current and
 receiving-voltage bound. AC trace values marked as upper bounds allocate

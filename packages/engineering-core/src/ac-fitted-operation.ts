@@ -51,10 +51,17 @@ export function planWithFittedAcLoss(
   );
   const fittedChecks: Record<string, PassportStatus> = {
     ...plan.checks,
-    fitted_ac_operation: statusOf([maximum.status, actual.status]),
+    // Only the dispatched point establishes operating duty. The full-budget
+    // trial reserves loss headroom before charge allocation.
+    fitted_ac_operation: actual.status,
   };
   if (!('loss_upper_w' in actual) || actual.loss_upper_w === undefined)
-    return { ...plan, checks: fittedChecks, fitted_ac: actual };
+    return {
+      ...plan,
+      status: statusOf(Object.values(fittedChecks)),
+      checks: fittedChecks,
+      fitted_ac: actual,
+    };
   const selected = system.arrangement === 'combined' ? 'ac.combined' : 'ac.inverter';
   const record = system.equipment.find(({ instance_id }) => instance_id === selected);
   const inversion = record && qualifiedAcProfile(catalog.get(record.component_id))?.inversion;
@@ -207,6 +214,7 @@ export function fittedAcOperatingPoint(
     contact_ohm?: number;
     passive_ohm?: number;
     impedance_ohm?: number;
+    incompatible_resistance?: true;
     continuous_a?: number;
     timed_a?: number;
   };
@@ -280,6 +288,9 @@ export function fittedAcOperatingPoint(
             contact_ohm: contactR,
             impedance_ohm: cableZ + contactR,
           }),
+      ...(cableR !== undefined && cableZ !== undefined && cableR > cableZ
+        ? { incompatible_resistance: true as const }
+        : {}),
       ...(continuous === undefined ? {} : { continuous_a: continuous }),
       ...(timed === undefined ? {} : { timed_a: timed }),
     });
@@ -358,6 +369,12 @@ export function fittedAcOperatingPoint(
       return from && to ? pathFor(from, to, conductor) : undefined;
     }),
   }));
+  if (
+    routes.some(({ paths }) =>
+      paths.some((path) => path?.some((row) => row.incompatible_resistance)),
+    )
+  )
+    return { status: 'blocked' as const, reason: 'real_resistance_exceeds_impedance_magnitude' };
   if (
     routes.some(({ paths }) =>
       paths.some((path) => !path?.length || path.some((row) => row.impedance_ohm === undefined)),

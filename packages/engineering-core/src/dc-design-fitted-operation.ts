@@ -80,6 +80,8 @@ export function fittedDcOperation(
     ),
   );
   type Circuit = NonNullable<Fitting['physical_circuits']>[number];
+  const incompatibleSharing = Symbol('incompatible fitted sharing premise');
+  type CompiledSection = FittedRadialEdge['sections'][number] | typeof incompatibleSharing;
 
   function conduction(
     id: string,
@@ -124,7 +126,7 @@ export function fittedDcOperation(
     circuit: Circuit,
     passive_ohm: number,
     passive_device?: FittedRadialEdge['sections'][number]['passive_device'],
-  ): FittedRadialEdge['sections'][number] | undefined {
+  ): CompiledSection | undefined {
     const paired = circuit.parallel_feeder;
     const positive = [
       conduction(
@@ -159,11 +161,10 @@ export function fittedDcOperation(
     if (sharing) {
       // An exact commissioned operating row may refine the E6B bounds.
       // Any measurement outside those bounds needs different fitted evidence.
-      const valid = (
+      const withinContactBasis = (
         legs: (FittedResistanceLeg | undefined)[],
-        bounds: typeof sharing.positive_contacts,
+        bounds: NonNullable<typeof sharing.positive_contacts>,
       ) =>
-        !!bounds &&
         legs.every(
           (leg) => leg!.contact_ohm >= bounds.min_ohm && leg!.contact_ohm <= bounds.max_ohm,
         );
@@ -174,17 +175,19 @@ export function fittedDcOperation(
       ];
       if (
         !witness(sharing.resistance_assumption_id) ||
-        !valid(positive, sharing.positive_contacts) ||
-        !valid(returning, sharing.negative_contacts) ||
+        !sharing.positive_contacts ||
+        !sharing.negative_contacts ||
         !sharing.conductor_temperature_c ||
-        temperatures.some(
-          (t) =>
-            t === undefined ||
-            t < sharing.conductor_temperature_c!.min ||
-            t > sharing.conductor_temperature_c!.max,
-        )
+        temperatures.some((value) => value === undefined)
       )
         return;
+      const temperature = sharing.conductor_temperature_c;
+      if (
+        !withinContactBasis(positive, sharing.positive_contacts) ||
+        !withinContactBasis(returning, sharing.negative_contacts) ||
+        temperatures.some((value) => value! < temperature.min || value! > temperature.max)
+      )
+        return incompatibleSharing;
     }
     return {
       id: circuit.id,
@@ -206,7 +209,7 @@ export function fittedDcOperation(
     );
     let passive = 0;
     let passiveDevice: FittedRadialEdge['sections'][number]['passive_device'];
-    let sections: (FittedRadialEdge['sections'][number] | undefined)[];
+    let sections: (CompiledSection | undefined)[];
     if (refinement) {
       sections = refinement.edges.flatMap((part) => {
         if (part.kind === 'conductive') {
@@ -336,6 +339,12 @@ export function fittedDcOperation(
       const sections =
         (net < 0 ? directions.find((edge) => edge.from !== first.from) : undefined)?.sections ??
         first.sections;
+      if (sections.includes(incompatibleSharing))
+        return {
+          status: 'blocked' as const,
+          reason: 'fitted_resistance_outside_qualified_sharing_basis',
+          edge_id: first.id,
+        };
       if (sections.some((part) => !part))
         return {
           status: 'unresolved' as const,

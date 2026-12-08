@@ -180,6 +180,7 @@ describe('E6C1 fitted operating power', () => {
       voltage_v: range(110, 130),
     };
     expect(solveFittedAcSeries(base).status).toBe('unresolved');
+    expect(solveFittedAcSeries({ ...base, real_resistance_ohm: 0.5 }).status).toBe('blocked');
     const result = solveFittedAcSeries({ ...base, real_resistance_ohm: 0.2 });
     expect(result.status).toBe('satisfied');
     expect(result.real_loss_upper_w).toBeCloseTo(0.2 * (750 / ((120 + Math.sqrt(13200)) / 2)) ** 2);
@@ -212,6 +213,26 @@ describe('E6C1 fitted operating power', () => {
       'satisfied',
     );
     expect(scenario?.physical_status, JSON.stringify(bad)).toBe('satisfied');
+
+    const evidence = lossBasis(base);
+    const mismatch = designDcSystems({
+      ...base,
+      schema_version: 'dc-system-design.v12',
+      mission: { horizon_h: 1 },
+      max_design_attempts: 1,
+      fitted_operation: {
+        ...evidence,
+        ac_cables: evidence.ac_cables!.map((row) => ({
+          ...row,
+          real_resistance_ohm_per_m: row.real_resistance_ohm_per_m * 2,
+        })),
+      },
+    }).candidates[0]!;
+    expect(mismatch.mission?.electrical_capability).toBe('blocked');
+    expect(mismatch.scenarios?.[0]?.fitted_ac).toMatchObject({
+      status: 'blocked',
+      reason: 'real_resistance_exceeds_impedance_magnitude',
+    });
   }, 300_000);
 
   it('splits the chronological window for an explicitly scheduled AC occurrence', () => {
