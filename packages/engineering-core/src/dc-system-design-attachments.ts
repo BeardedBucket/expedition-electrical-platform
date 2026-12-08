@@ -137,8 +137,13 @@ export function checkDcAttachments(
     const original = leads.get(run.wire_edge_id)!;
     const current = run.fault_exposure?.scope === 'concurrent_feeds';
     const shared = run.parallel_feeder?.sharing_basis === 'bounded_resistance_sharing';
+    // The installed source proof checks each primary terminal for shared and
+    // single-conductor fits. The conservative full-duty path still relies on
+    // the ordinary attachment withstand check for that primary terminal.
     const parent =
-      current || shared ? { ...original, independent_parallel_faults: true as const } : original;
+      shared || (current && !run.parallel_feeder)
+        ? { ...original, independent_parallel_faults: true as const }
+        : original;
     const parallel =
       run.parallel_feeder?.additional_legs.map(
         (extra) =>

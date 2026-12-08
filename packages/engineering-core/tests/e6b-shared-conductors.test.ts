@@ -338,6 +338,39 @@ describe('E6B independently bounded shared-current conductors', () => {
     300_000,
   );
 
+  it('keeps the primary terminal fault check on the current full-duty option', () => {
+    const input = sharedInverterReference();
+    const inverter = input.catalog.find(({ id }) => id.endsWith('.e5-inverter'))!;
+    const { shared_current: _sharing, ...full } = input.parallel_feeders![0]!;
+    const lowerDuty = {
+      ...input,
+      ac: {
+        ...input.ac!,
+        loads: input.ac!.loads.map((load) => ({ ...load, running_w: 432 })),
+      },
+      parallel_feeders: [full],
+    };
+    const qualified = fit(lowerDuty);
+    expect(qualified.candidate.status, qualified.issues()).toBe('satisfied');
+    const bad = fit(
+      withInverter(lowerDuty, {
+        connection_points: inverter.connection_points!.map((point) =>
+          point.id === 'dc.positive.1'
+            ? { ...point, termination_rating: { ...point.termination_rating!, withstand_a2s: 10 } }
+            : point,
+        ),
+      }),
+    );
+    expect(bad.first.physical_status, bad.issues()).toBe('blocked');
+    expect(bad.first.attachment_decisions).toContainEqual(
+      expect.objectContaining({
+        binding_id: 'ac.inverter.dc',
+        conductor: 'positive',
+        status: 'blocked',
+      }),
+    );
+  }, 300_000);
+
   it('keeps the joint exposure when a single conductor is selected', () => {
     const result = fit(
       sharedInverterReference({ simultaneous: 'excessive', alternatives: ['single'] }),
