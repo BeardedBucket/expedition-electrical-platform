@@ -41,7 +41,7 @@ function publication(
   );
 }
 
-function parallelPoles(
+export function parallelPoles(
   context: InstalledSystemContext,
   run: FittedConductorRun,
   aliases: ReadonlyMap<string, string>,

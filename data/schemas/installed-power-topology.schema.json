@@ -992,9 +992,58 @@
         "expected_receipt_digest": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "branch_return_taps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "protective_edge_id",
+              "negative_wire_edge_id",
+              "negative_binding_id",
+              "negative_point_id",
+              "assumption_id"
+            ],
+            "properties": {
+              "protective_edge_id": { "$ref": "#/$defs/id" },
+              "negative_wire_edge_id": { "$ref": "#/$defs/id" },
+              "negative_binding_id": { "$ref": "#/$defs/id" },
+              "negative_point_id": { "$ref": "#/$defs/id" },
+              "assumption_id": { "$ref": "#/$defs/id" }
+            }
+          }
+        },
+        "explicit_circuit_scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["protective_edge_id", "coverage_digest"],
+            "properties": {
+              "protective_edge_id": { "$ref": "#/$defs/id" },
+              "coverage_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+            }
+          }
         }
       },
-      "required": ["basis"]
+      "required": ["basis"],
+      "if": {
+        "properties": {
+          "basis": {
+            "properties": { "version": { "const": "automatic-dc-fault-basis.v1" } },
+            "required": ["version"]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["branch_return_taps"] },
+            { "required": ["explicit_circuit_scopes"] }
+          ]
+        }
+      }
     }
   },
   "$defs": {
@@ -4233,7 +4282,19 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "const": "automatic-dc-fault-basis.v1"
+          "enum": ["automatic-dc-fault-basis.v1", "automatic-dc-fault-basis.v2"]
+        },
+        "branch_return_taps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["load_id", "assumption_id"],
+            "properties": {
+              "load_id": { "$ref": "#/$defs/id" },
+              "assumption_id": { "$ref": "#/$defs/id" }
+            }
+          }
         },
         "assumption_id": {
           "$ref": "#/$defs/id"
@@ -4576,6 +4637,13 @@
                 },
                 "required": ["min", "max"]
               },
+              "rail_layout": {
+                "const": "terminal_spokes_to_common_node"
+              },
+              "working_voltage_v": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
               "withstand_a2s": {
                 "type": "number",
                 "exclusiveMinimum": 0
@@ -4638,7 +4706,9 @@
         "required_maximum_clearing_s",
         "sources",
         "contacts"
-      ]
+      ],
+      "if": { "properties": { "version": { "const": "automatic-dc-fault-basis.v1" } } },
+      "then": { "not": { "required": ["branch_return_taps"] } }
     }
   },
   "not": {

@@ -1,4 +1,5 @@
 import type { ComponentLibraryRange as Range } from './component-library.js';
+import type { PassportStatus } from './engineering-passport-contracts.js';
 
 export interface FaultNetworkSection {
   readonly id: string;
@@ -39,6 +40,30 @@ export const faultBand = (value: Range | undefined, minimum: number): value is R
   value.min >= minimum &&
   value.min <= value.max;
 const sum = (values: readonly Range[]) => values.reduce(addFaultBands, zero);
+
+/** Disjoint state envelopes establish an adverse application. A partly
+ * overlapping enclosure can only withhold qualification. Interruption owns
+ * the upper duty, while total clearing also owns operation at the low end. */
+export function faultEnclosureStatus(
+  allowed: Range | undefined,
+  cases: readonly Range[],
+  needsClearingFloor: boolean,
+): PassportStatus {
+  if (!allowed || !cases.length) return 'unresolved';
+  if (
+    cases.some(
+      (row) =>
+        row.min > allowed.max || (needsClearingFloor && row.max > 0 && row.max < allowed.min),
+    )
+  )
+    return 'blocked';
+  return cases.some(
+    (row) =>
+      row.max > allowed.max || (needsClearingFloor && (row.min <= 0 || row.min < allowed.min)),
+  )
+    ? 'unresolved'
+    : 'satisfied';
+}
 const inside = (inner: Range, outer: Range) => inner.min >= outer.min && inner.max <= outer.max;
 
 const norton = (source: FaultNetworkSource) => {

@@ -10,6 +10,7 @@ import type { AutomaticDcFaultEvaluation } from './installed-dc-fault.js';
 import type { FittedRunEvidence } from './fitted-route-evidence.js';
 import type { InstalledPowerEdge } from './installed-power-topology.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import { faultEnclosureStatus } from './dc-fault-network.js';
 import { validateInstalledReturn } from './installed-return-path.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
@@ -473,6 +474,38 @@ function integralPublication(
   };
 }
 
+function sourceEnclosureStatus(
+  publication: ReturnType<typeof integralPublication>,
+  duty: NonNullable<ReturnType<AutomaticDcFaultEvaluation['sourceTerminal']['get']>>,
+  clearingSeconds: number | undefined,
+): PassportStatus {
+  if (!publication || !duty.cases) return 'unresolved';
+  const current = duty.cases;
+  const upper = faultEnclosureStatus({ min: 0, max: publication.maximum_fault_a }, current, false);
+  const full =
+    publication.minimum_fault_a === undefined
+      ? 'unresolved'
+      : faultEnclosureStatus(
+          { min: publication.minimum_fault_a, max: publication.maximum_fault_a },
+          current,
+          true,
+        );
+  return statusOf([
+    upper,
+    full,
+    publication.domain !== 'dc' ||
+    publication.working_voltage_v < duty.voltage.max ||
+    (clearingSeconds !== undefined && clearingSeconds > duty.seconds)
+      ? 'blocked'
+      : 'satisfied',
+    publication.dc_time_constant_max_ms === undefined
+      ? 'unresolved'
+      : publication.dc_time_constant_max_ms < duty.timeConstantMs
+        ? 'blocked'
+        : 'satisfied',
+  ]);
+}
+
 function integralCheck(
   context: InstalledSystemContext,
   source: Source,
@@ -481,13 +514,15 @@ function integralCheck(
   physicalEndpoints: ReadonlyMap<string, string>,
   assembly: ReturnType<typeof evaluateInstalledStorageAssembly>,
   derived?: NonNullable<SourceProtectionIntent['integral_uses']>[number],
+  establishedDuty?: NonNullable<ReturnType<AutomaticDcFaultEvaluation['sourceTerminal']['get']>>,
+  verifiedShortReturns?: ReadonlySet<string>,
 ): PassportStatus | undefined {
   const claims =
     context.topology.source_protection?.integral_uses?.filter(
       (x) => x.source_endpoint_id === source.endpoint && x.wire_edge_ids.includes(id),
     ) ?? [];
   if (claims.length > 1) return 'blocked';
-  const claim = claims[0] ?? derived;
+  const claim = establishedDuty ? derived : (claims[0] ?? derived);
   if (!claim || !source.instance) return undefined;
   if (!source.certain || context.topology.source_protection?.inventory !== 'complete')
     return 'unresolved';
@@ -495,10 +530,15 @@ function integralCheck(
   if (!published || !projectWitness(context, claim.assumption_id)) return 'unresolved';
   const conductor = runs.get(id);
   const parallel = conductor?.run.parallel_feeder;
+  const physicalQualification = establishedDuty?.cases
+    ? sourceEnclosureStatus(published, establishedDuty, published.maximum_clearing_s)
+    : undefined;
+  if (physicalQualification && physicalQualification !== 'satisfied') return physicalQualification;
   if (
-    derived ||
-    parallel?.sharing_basis === 'bounded_resistance_sharing' ||
-    conductor?.run.fault_exposure?.scope === 'concurrent_feeds'
+    !physicalQualification &&
+    (derived ||
+      parallel?.sharing_basis === 'bounded_resistance_sharing' ||
+      conductor?.run.fault_exposure?.scope === 'concurrent_feeds')
   ) {
     // Explicit upper-only studies can be supplemented by the exact fitted
     // lower bound. Their presence cannot bypass the applicable clearing floor.
@@ -510,6 +550,8 @@ function integralCheck(
   const wire = context.edges.get(id);
   const current = conductor?.run.outgoing;
   const returnId = conductor?.run.fault_return_wire_edge_id;
+  const usesShortReturn = !!(establishedDuty && returnId);
+  if (usesShortReturn && !verifiedShortReturns?.has(returnId!)) return 'unresolved';
   const pairedReturn = returnId ? runs.get(returnId) : conductor;
   if (returnId) {
     const returnWire = context.edges.get(returnId);
@@ -537,7 +579,8 @@ function integralCheck(
   const faultLimit =
     claim.maximum_voltage_v >= (context.endpointDomain(source.endpoint).nominal_voltage_v ?? 0) &&
     claim.maximum_voltage_v <= published.working_voltage_v &&
-    claim.prospective_fault_a <= published.maximum_fault_a &&
+    (physicalQualification === 'satisfied' ||
+      claim.prospective_fault_a <= published.maximum_fault_a) &&
     published.maximum_clearing_s <= claim.allowable_clearing_s;
   if (!faultLimit || conductor?.conflict || pairedReturn?.conflict) return 'blocked';
   if (
@@ -548,31 +591,37 @@ function integralCheck(
     return claim.dc_time_constant_ms === undefined ? 'unresolved' : 'blocked';
   if (
     !current?.thermal ||
-    !returning?.thermal ||
-    !pairedReturn?.run.return_link_ids?.length ||
     !projectWitness(context, current.thermal.assumption_id) ||
-    !projectWitness(context, returning.thermal.assumption_id)
+    (!usesShortReturn &&
+      (!returning?.thermal ||
+        !pairedReturn?.run.return_link_ids?.length ||
+        !projectWitness(context, returning.thermal.assumption_id)))
   )
     return 'unresolved';
   const run = conductor!.run;
-  const returnRun = pairedReturn.run;
-  const used = new Set(
-    [...runs.values()]
-      .filter((r) => r.run.wire_edge_id !== returnRun.wire_edge_id)
-      .flatMap((r) => r.run.return_link_ids ?? []),
-  );
-  const returnProof = validateInstalledReturn(
-    context,
-    returnRun.return_endpoints,
-    returnRun.return_link_ids,
-    returnRun.wire_edge_id,
-    published.domain === 'dc' ? 'dc_negative' : 'ac_neutral',
-    published.protected_conductor_minimum_a,
-    claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
-    published.maximum_clearing_s,
-    used,
-  );
-  if (returnProof.status !== 'satisfied') return returnProof.status;
+  // The short return uses the separately qualified negative lug and rail
+  // spoke. The downstream cable's duty belongs to its own fault sites.
+  if (!usesShortReturn) {
+    if (!pairedReturn) return 'unresolved';
+    const returnRun = pairedReturn.run;
+    const used = new Set(
+      [...runs.values()]
+        .filter((r) => r.run.wire_edge_id !== returnRun.wire_edge_id)
+        .flatMap((r) => r.run.return_link_ids ?? []),
+    );
+    const returnProof = validateInstalledReturn(
+      context,
+      returnRun.return_endpoints,
+      returnRun.return_link_ids,
+      returnRun.wire_edge_id,
+      published.domain === 'dc' ? 'dc_negative' : 'ac_neutral',
+      published.protected_conductor_minimum_a,
+      claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
+      published.maximum_clearing_s,
+      used,
+    );
+    if (returnProof.status !== 'satisfied') return returnProof.status;
+  }
   if (
     !wire ||
     ![wire.from, wire.to].every((end) => {
@@ -619,7 +668,7 @@ function integralCheck(
     })
   )
     return 'unresolved';
-  const legs = [current, returning];
+  const legs = usesShortReturn ? [current] : [current, returning!];
   if (legs.some((leg) => leg.insulation_voltage_v === undefined)) return 'unresolved';
   const primaryStatus = legs.every(
     (leg) =>
@@ -1017,6 +1066,8 @@ export function evaluateSourceProtectionCoverage(
         physicalEndpoints,
         assembly,
         automatic?.claims.get(source.endpoint)?.get(id),
+        automatic?.sourceDuties.get(source.endpoint)?.get(id),
+        automatic?.verifiedShortReturns,
       );
       // Per-leg protection is established only for the independently
       // evaluated integral-source application in this feeder contract.
@@ -1066,8 +1117,9 @@ export function evaluateSourceProtectionCoverage(
     const sourceFault = automatic?.sourceTerminal.get(source.endpoint);
     if (sourceFault) {
       const publication = integralPublication(context, source, assembly);
-      const status: PassportStatus =
-        !publication || publication.minimum_fault_a === undefined || sourceFault.current.min <= 0
+      const status: PassportStatus = sourceFault.cases
+        ? sourceEnclosureStatus(publication, sourceFault, publication?.maximum_clearing_s)
+        : !publication || publication.minimum_fault_a === undefined || sourceFault.current.min <= 0
           ? 'unresolved'
           : publication.domain !== 'dc' ||
               publication.minimum_fault_a > sourceFault.current.min ||

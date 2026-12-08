@@ -22,7 +22,13 @@ export interface DcFaultSourcePremise {
 }
 
 export interface AutomaticDcFaultBasis {
-  readonly version: 'automatic-dc-fault-basis.v1';
+  readonly version: 'automatic-dc-fault-basis.v1' | 'automatic-dc-fault-basis.v2';
+  /** The design premise locates both single-pole breaker terminals beside the
+   * named branch return connection. Fitting binds the actual rail terminal. */
+  readonly branch_return_taps?: readonly {
+    readonly load_id: string;
+    readonly assumption_id: string;
+  }[];
   readonly assumption_id: string;
   /** Complete bounded design cases apply across the declared source state
    * and all temperatures covered by the installed conductor premise. */
@@ -47,6 +53,10 @@ export interface AutomaticDcFaultBasis {
     readonly component_id: string;
     readonly relationship_id: string;
     readonly resistance_ohm: Range;
+    /** Scope the same explicit resistance interval to each fitted spoke of
+     * an established star rail. A conductive group alone only proves connectivity. */
+    readonly rail_layout?: 'terminal_spokes_to_common_node';
+    readonly working_voltage_v?: number;
     readonly withstand_a2s?: number;
     readonly maximum_clearing_s?: number;
   }[];
@@ -63,8 +73,23 @@ export interface AutomaticDcFaultBasis {
   };
 }
 
+export interface InstalledBranchFaultTap {
+  readonly protective_edge_id: string;
+  readonly negative_wire_edge_id: string;
+  readonly negative_binding_id: string;
+  readonly negative_point_id: string;
+  readonly assumption_id: string;
+}
+
 export interface InstalledAutomaticDcFaults {
   readonly basis: AutomaticDcFaultBasis;
+  readonly branch_return_taps?: readonly InstalledBranchFaultTap[];
+  /** Scope of the independently supplied circuit.fault, reproduced from the
+   * applicable physical sites, source states, and protective position. */
+  readonly explicit_circuit_scopes?: readonly {
+    readonly protective_edge_id: string;
+    readonly coverage_digest: string;
+  }[];
   /** An optional exact receipt commitment has no engineering authority.
    * The installed evaluator reconstructs the complete trace in every case. */
   readonly expected_receipt_digest?: string;

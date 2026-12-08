@@ -1,3 +1,4 @@
+import { faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
@@ -552,6 +553,7 @@ export function evaluateInstalledCircuits(
   registryVersion: string,
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
   derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
+  physicalFaultCases?: ReadonlyMap<string, readonly Range[]>,
 ) {
   const { topology, request, edges, bindings, componentFor, consume, decide, derive } = context;
   const results = new Map<
@@ -905,11 +907,24 @@ export function evaluateInstalledCircuits(
             dc_time_constant_ms: fault.dc_time_constant_ms,
           }
         : undefined;
+    const physicalCases = physicalFaultCases?.get(protective.id);
+    const physicalQualification = (publication: FaultQualification | undefined, floor: boolean) =>
+      automaticFault && publication && physicalCases
+        ? statusOf([
+            dcFaultQualification(publication, {
+              ...automaticFault,
+              prospective_a: publication.prospective_a,
+            }),
+            faultEnclosureStatus(publication.prospective_a, physicalCases, floor),
+          ])
+        : 'unresolved';
     const interruptApplies = contextCovered(a?.interruption);
     check(
       'interruption',
       automaticFault && a?.use !== 'supplemental'
-        ? dcFaultQualification(a?.interruption, automaticFault)
+        ? physicalCases
+          ? physicalQualification(a?.interruption, false)
+          : dcFaultQualification(a?.interruption, automaticFault)
         : compare(
             a?.use === 'supplemental'
               ? false
@@ -933,7 +948,9 @@ export function evaluateInstalledCircuits(
       'clearing',
       automaticFault
         ? statusOf([
-            dcFaultQualification(a?.total_clearing, automaticFault),
+            physicalCases
+              ? physicalQualification(a?.total_clearing, true)
+              : dcFaultQualification(a?.total_clearing, automaticFault),
             compare(
               a?.total_clearing && fault && a.total_clearing.maximum_s <= fault.maximum_clearing_s,
             ),

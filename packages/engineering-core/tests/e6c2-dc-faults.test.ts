@@ -151,6 +151,63 @@ export function automaticFaultReference(): DcDesignInput {
   };
 }
 
+export function physicalFaultReference(): DcDesignInput {
+  const base = automaticFaultReference();
+  const assumption_id = 'fictional.branch-return-tap';
+  return {
+    ...base,
+    id: 'fictional-physical-dc-fault-sites',
+    schema_version: 'dc-system-design.v15',
+    assumptions: [
+      ...base.assumptions,
+      {
+        id: assumption_id,
+        origin: 'project',
+        statement:
+          'Both exposed terminals of the fictional single-pole branch breaker are next to the actual upstream rail negative lug of the load return. A connection-site fault can span either terminal and that exact lug. Its rail spoke supplies the additional negative resistance. The downstream cable is outside both terminal-site fault paths.',
+      },
+    ],
+    automatic_dc_fault_basis: {
+      ...base.automatic_dc_fault_basis!,
+      version: 'automatic-dc-fault-basis.v2',
+      passive_paths: base.automatic_dc_fault_basis!.passive_paths!.map((row) => ({
+        ...row,
+        working_voltage_v: 60,
+        ...(row.relationship_id.endsWith('.rail')
+          ? { rail_layout: 'terminal_spokes_to_common_node' as const }
+          : {}),
+      })),
+      branch_return_taps: [{ load_id: base.loads[0]!.id, assumption_id }],
+    },
+  };
+}
+
+function parallelFaultReference(input: DcDesignInput): DcDesignInput {
+  const basis = input.automatic_dc_fault_basis!;
+  return {
+    ...input,
+    catalog: input.catalog.map((record) =>
+      record.id.endsWith('.main-rail-24') ? fittedPort(record, 'bus') : record,
+    ),
+    automatic_dc_fault_basis: {
+      ...basis,
+      parallel_fault: {
+        assumption_id: basis.assumption_id,
+        basis: 'full_current_on_any_surviving_leg',
+      },
+    },
+    parallel_feeders: [
+      {
+        feeder_id: 'remote',
+        alternatives: ['parallel'],
+        positive_count: 2,
+        negative_count: 2,
+        assumption_id: basis.assumption_id,
+      },
+    ],
+  };
+}
+
 type Location = {
   location: string;
   status: string;
@@ -176,6 +233,458 @@ type Receipt = {
   withstand: { edge_id: string; status: string; constant_current_upper_a2s: number }[];
 };
 const reference = automaticFaultReference();
+
+describe('v2 physical DC fault qualification', () => {
+  const input = physicalFaultReference();
+  let design: ReturnType<typeof designDcSystems>;
+  let installed: WholeSystemEvaluationInput;
+  let topology: InstalledPowerTopology;
+  type Band = { min: number; max: number };
+  type PhysicalLocation = Location & {
+    physical_site: {
+      positive: { point_id?: string; relationship_id?: string } | null;
+      negative: { point_id?: string; relationship_id?: string } | null;
+      return_ohm: Band | null;
+    };
+  };
+  type PhysicalReceipt = Omit<Receipt, 'locations'> & {
+    locations: PhysicalLocation[];
+    physical_exposures: {
+      kind: string;
+      conductor?: string;
+      id: string;
+      point_id?: string;
+      instance_id?: string;
+      relationship_id?: string;
+      cases: {
+        location: string;
+        active_source_ids: string[];
+        feed_endpoints: string[];
+        current: Band;
+      }[];
+      status: string;
+      constant_current_upper_a2s: number;
+    }[];
+    circuit_studies: {
+      id: string;
+      status: string;
+      coverage_digest: string | null;
+      derived: Band | null;
+      reason: string;
+    }[];
+    evaluated_fault: { kind: string; resistance_ohm?: Band };
+  };
+  const receipt = (proof: ReturnType<typeof evaluateInstalledSystem>) => {
+    const { decision } = findReceipt(proof);
+    return { decision, data: decision.inputs as PhysicalReceipt };
+  };
+  beforeAll(() => {
+    design = designDcSystems(input);
+    const proof = design.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    installed = proof.input;
+    topology = installed.architecture.power_topology;
+  }, 90_000);
+
+  const reprove = (changes: Partial<InstalledPowerTopology>, catalog = input.catalog) =>
+    evaluateInstalledSystem(
+      {
+        ...installed,
+        architecture: { ...installed.architecture, power_topology: { ...topology, ...changes } },
+      },
+      catalog,
+    );
+  const faultsOf = (proof: ReturnType<typeof evaluateInstalledSystem>) => receipt(proof).data;
+  const site = (data: PhysicalReceipt, suffix: string) =>
+    data.locations.find(({ location }) => location.endsWith(suffix))!;
+  const cut = 'branch-protector.auxiliary-drive.device';
+
+  it('qualifies independently placed line- and load-side fault connections', () => {
+    const candidate = design.candidates[0]!;
+    const proof = candidate.scenarios[0]!.recommendation.options[0]!.passport;
+    const { decision, data } = receipt(proof);
+    const extra = {
+      open: data.locations.filter(({ status }) => status !== 'satisfied'),
+      parts: data.physical_exposures
+        .filter(({ status }) => status !== 'satisfied')
+        .map(({ id, status }) => [id, status]),
+      decisive: proof.decisions
+        .filter(({ status, code }) => status !== 'satisfied' && code !== 'project_default_missing')
+        .map(({ id, status }) => [id, status]),
+    };
+    expect(decision.status, JSON.stringify(extra)).toBe('satisfied');
+    expect(candidate.status, JSON.stringify(extra)).toBe('satisfied');
+    expect(design.schema_version).toBe('dc-system-design-result.v16');
+    const line = data.locations.find(({ location }) => location.endsWith('.line'))!;
+    const load = data.locations.find(({ location }) => location.endsWith('.load'))!;
+    expect(line.physical_site.positive?.point_id).toBe('line.positive');
+    expect(load.physical_site.positive?.point_id).toBe('load.positive');
+    expect(line.physical_site.negative).toEqual(load.physical_site.negative);
+    expect(line.physical_site.return_ohm).toEqual(range(0.0001, 0.0002));
+    expect(line.sources.every(({ path }) => path.every(({ id }) => !id.endsWith('.device')))).toBe(
+      true,
+    );
+    expect(load.sources.every(({ path }) => path.some(({ id }) => id.endsWith('.device')))).toBe(
+      true,
+    );
+    expect(line.prospective_a?.min).toBeGreaterThan(load.prospective_a!.min);
+    expect(line.prospective_a?.max).toBeGreaterThan(load.prospective_a!.max);
+    for (const point of [line, load]) {
+      const battery = point.sources.find(
+        ({ source_endpoint_id }) => source_endpoint_id === 'storage.dc',
+      )!;
+      const limiter = point.sources.find(
+        ({ source_endpoint_id }) => source_endpoint_id === 'charging.main.dc',
+      )!;
+      const common = new Set(limiter.path.map(({ id }) => id));
+      const sections = new Map(
+        point.sections!.map(({ id, resistance_ohm }) => [id, resistance_ohm]),
+      );
+      const ohms = (shared: boolean, end: keyof Band) =>
+        battery.path
+          .filter(({ id }) => common.has(id) === shared)
+          .reduce((total, { id }) => total + sections.get(id)![end], 0);
+      // Kirchhoff: V = (I - Ilimiter) * Rbattery + I * Rshared.
+      // Positive source voltage and the exact short return include the rail
+      // spoke, while the downstream load return contributes no cable length.
+      const closed = (end: keyof Band, internal: number, limit: number) => {
+        const rb = internal + ohms(false, end);
+        const shared = ohms(true, end) + point.physical_site.return_ohm![end];
+        return (24 + limit * rb) / (rb + shared);
+      };
+      expect(point.prospective_a!.min).toBeLessThanOrEqual(closed('max', 0.39, 25));
+      expect(point.prospective_a!.max).toBeGreaterThanOrEqual(closed('min', 0.37, 28));
+      expect(point.sections!.some(({ id }) => id.endsWith('.out'))).toBe(false);
+    }
+    expect(site(data, 'demand.auxiliary-drive').prospective_a!.min).toBeCloseTo(77.79, 2);
+    expect(site(data, 'demand.auxiliary-drive').prospective_a!.max).toBeCloseTo(85.24, 2);
+    expect(site(data, 'domain.source.main').prospective_a).toEqual(range(30, 48 / 1.4));
+  });
+
+  it.each(['missing', 'incorrect point', 'incorrect owner'] as const)(
+    'holds a single-pole site with %s negative attachment',
+    (mutation) => {
+      const study = topology.automatic_dc_faults!;
+      const tap = study.branch_return_taps![0]!;
+      const branch_return_taps =
+        mutation === 'missing'
+          ? []
+          : [
+              {
+                ...tap,
+                ...(mutation === 'incorrect point'
+                  ? { negative_point_id: 'bus.negative.8' }
+                  : { negative_wire_edge_id: 'e2' }),
+              },
+            ];
+      const { decision, data } = receipt(
+        reprove({ automatic_dc_faults: { ...study, branch_return_taps } }),
+      );
+      expect(decision.status).toBe('unresolved');
+      expect(site(data, '.line')).toMatchObject({
+        status: 'unresolved',
+        physical_site: { positive: { point_id: 'line.positive' }, negative: null },
+      });
+      expect(site(data, '.load')).toMatchObject({
+        status: 'unresolved',
+        physical_site: { positive: { point_id: 'load.positive' }, negative: null },
+      });
+    },
+  );
+
+  it('loads the shared physical branch return and the shorter rail spoke with simultaneous current', () => {
+    const find = (data: PhysicalReceipt) =>
+      data.physical_exposures.find(
+        ({ conductor, id, kind }) =>
+          kind === 'conductor' && conductor === 'negative' && id.includes('auxiliary-drive.out'),
+      )!;
+    const baseline = reprove({});
+    const accepted = faultsOf(baseline);
+    expect(accepted.physical_exposures.filter(({ id }) => id === find(accepted).id)).toHaveLength(
+      1,
+    );
+    expect(find(accepted).status).toBe('satisfied');
+    expect(find(accepted).constant_current_upper_a2s).toBeCloseTo(14.53, 2);
+    const returnTap = topology.automatic_dc_faults!.branch_return_taps![0]!;
+    const tap = accepted.physical_exposures.find(
+      ({ kind, point_id, instance_id, cases }) =>
+        kind === 'rail_spoke' &&
+        point_id === returnTap.negative_point_id &&
+        instance_id === returnTap.negative_binding_id &&
+        cases.some(({ location }) => location.endsWith('.line')),
+    )!;
+    expect(
+      tap.cases.some(
+        ({ location, feed_endpoints }) => location.endsWith('.line') && feed_endpoints.length === 2,
+      ),
+    ).toBe(true);
+    const branchExclusive = accepted.physical_exposures.find(
+      ({ kind, id }) => kind === 'conductor' && id.includes('e9.negative'),
+    )!;
+    const upToFault = branchExclusive.cases.filter(({ location }) => location.endsWith('.load'));
+    expect(upToFault).toHaveLength(2);
+    expect(
+      upToFault.every(
+        ({ feed_endpoints }) =>
+          feed_endpoints[0] === 'charging.main.dc' && feed_endpoints.length === 1,
+      ),
+    ).toBe(true);
+
+    const index = tap.relationship_id!;
+    const study = topology.automatic_dc_faults!;
+    const weaken = (missing: boolean) => ({
+      ...study,
+      basis: {
+        ...study.basis,
+        passive_paths: study.basis.passive_paths!.flatMap((row) =>
+          row.relationship_id !== index ? [row] : missing ? [] : [{ ...row, withstand_a2s: 9 }],
+        ),
+      },
+    });
+    const excessive = reprove({ automatic_dc_faults: weaken(false) });
+    const duty = faultsOf(excessive).physical_exposures.find(({ id }) => id === tap.id)!;
+    expect(duty.status).toBe('blocked');
+    expect(
+      duty.cases
+        .filter(({ feed_endpoints }) => feed_endpoints.length === 1)
+        .every(({ current }) => current.max ** 2 * 0.002 < 9),
+    ).toBe(true);
+    const independent = excessive.decisions.filter(({ id }) =>
+      id.startsWith('automatic-source-terminal:'),
+    );
+    expect(independent).toHaveLength(3);
+    expect(independent.every(({ status }) => status === 'satisfied')).toBe(true);
+    const unresolved = receipt(reprove({ automatic_dc_faults: weaken(true) }));
+    expect(unresolved.decision.status).toBe('unresolved');
+    expect(site(unresolved.data, '.line').physical_site.negative).toBeNull();
+  });
+
+  const narrowedExplicit = (prospective_a: Band) =>
+    topology.installed_circuits!.map((circuit) => ({
+      ...circuit,
+      fault: {
+        prospective_a,
+        maximum_clearing_s: 0.002,
+        dc_time_constant_ms: 1,
+        basis_id: circuit.assumption_id,
+        feed_endpoints: ['charging.main.dc', 'storage.dc'],
+      },
+    }));
+  const stage = (proof: ReturnType<typeof evaluateInstalledSystem>, id: string) =>
+    proof.decisions.find((decision) => decision.id === 'circuit:' + cut + ':' + id)?.status;
+
+  it('holds an actual return conductor listed twice in its fitted branch', () => {
+    const duplicated = topology.installed_circuits!.map((circuit) => ({
+      ...circuit,
+      runs: circuit.runs.map((run) => ({
+        ...run,
+        return_link_ids: [...run.return_link_ids!, ...run.return_link_ids!],
+      })),
+    }));
+    const { decision, data } = receipt(reprove({ installed_circuits: duplicated }));
+    expect(decision.status).toBe('unresolved');
+    expect(site(data, 'demand.auxiliary-drive').status).toBe('unresolved');
+  });
+
+  it('carries forward aggregate parallel terminal permission separately from each physical leg', () => {
+    const parallel = designDcSystems(parallelFaultReference(input)).candidates[0]!;
+    const proof = parallel.scenarios[0]!.recommendation.options[0]!.passport;
+    const { decision, data } = receipt(proof);
+    expect(
+      decision.status,
+      JSON.stringify(data.physical_exposures.filter(({ status }) => status !== 'satisfied')),
+    ).toBe('satisfied');
+    expect(parallel.status).toBe('satisfied');
+    const groups = data.physical_exposures.filter(({ kind }) => kind === 'parallel_terminal_group');
+    expect(groups).toHaveLength(4);
+    expect(groups.every(({ status }) => status === 'satisfied')).toBe(true);
+    expect(
+      data.physical_exposures.some(
+        ({ kind, id, cases }) =>
+          kind === 'conductor' &&
+          id.includes('.parallel-negative') &&
+          cases.every(({ current }) => current.min === 0),
+      ),
+    ).toBe(true);
+  }, 60_000);
+
+  it('compares a narrower explicit study even when the derived clearing floor is zero', () => {
+    const automatic = topology.automatic_dc_faults!;
+    const basis = {
+      ...automatic.basis,
+      sources: automatic.basis.sources.map((row) =>
+        row.response.kind === 'current_limited_output'
+          ? { ...row, response: { ...row.response, prospective_a: range(0, 28) } }
+          : row,
+      ),
+    };
+    const updated = {
+      automatic_dc_faults: { ...automatic, basis },
+      installed_circuits: narrowedExplicit(range(35, 55)),
+    };
+    const conflicted = reprove(updated);
+    const data = faultsOf(conflicted);
+    expect(data.conflicts).toContain(cut);
+    expect(data.circuit_studies[0]).toMatchObject({ status: 'unresolved', derived: { min: 0 } });
+    expect(data.circuit_studies[0]?.derived?.max).toBeGreaterThan(80);
+    expect(stage(conflicted, 'interruption')).toBe('satisfied');
+    expect(stage(conflicted, 'clearing')).toBe('unresolved');
+    expect(
+      data.physical_exposures.some(
+        ({ conductor, id, constant_current_upper_a2s }) =>
+          conductor === 'negative' &&
+          id.includes('auxiliary-drive.out') &&
+          constant_current_upper_a2s > 14,
+      ),
+    ).toBe(true);
+
+    const protection = (max: number) =>
+      input.catalog.map((record) => {
+        const spec = record.circuit_protection;
+        return spec?.kind === 'breaker'
+          ? revisedFixture(record, {
+              circuit_protection: {
+                ...spec,
+                applications: spec.applications.map((row) => ({
+                  ...row,
+                  interruption: { ...row.interruption, prospective_a: range(12, max) },
+                })),
+              },
+            })
+          : record;
+      });
+    expect(stage(reprove(updated, protection(50)), 'interruption')).toBe('blocked');
+    expect(stage(reprove({}, protection(82)), 'interruption')).toBe('unresolved');
+  });
+
+  it('requires exact fault-study applicability and keeps the evaluated fault class visible', () => {
+    const study = topology.automatic_dc_faults!;
+    const baseline = faultsOf(reprove({}));
+    const scope = {
+      protective_edge_id: cut,
+      coverage_digest: baseline.circuit_studies[0]!.coverage_digest!,
+    };
+    const installed_circuits = narrowedExplicit(range(20, 170));
+    const applicable = receipt(
+      reprove({
+        installed_circuits,
+        automatic_dc_faults: { ...study, explicit_circuit_scopes: [scope] },
+      }),
+    );
+    expect(applicable.data.circuit_studies[0]?.status).toBe('satisfied');
+    const wrong = receipt(
+      reprove({
+        installed_circuits,
+        automatic_dc_faults: {
+          ...study,
+          explicit_circuit_scopes: [{ ...scope, coverage_digest: passportDigest('another site') }],
+        },
+      }),
+    );
+    expect(wrong.data.circuit_studies[0]?.status).toBe('unresolved');
+    const resistive = receipt(
+      reprove({
+        automatic_dc_faults: {
+          ...study,
+          explicit_circuit_scopes: [scope],
+          basis: {
+            ...study.basis,
+            fault: { kind: 'resistive_positive_to_negative', resistance_ohm: range(0.05) },
+          },
+        },
+        installed_circuits,
+      }),
+    );
+    expect(resistive.data.evaluated_fault).toEqual({
+      kind: 'resistive_positive_to_negative',
+      resistance_ohm: range(0.05),
+    });
+    expect(resistive.data.circuit_studies[0]?.coverage_digest).not.toBe(scope.coverage_digest);
+    expect(resistive.decision.status).toBe('unresolved');
+  });
+
+  it('rejects altered physical ownership, contribution and successful receipt commitments', () => {
+    const baseline = faultsOf(reprove({}));
+    const { receipt_digest, expected_receipt_digest: _commitment, ...raw } = baseline;
+    const study = topology.automatic_dc_faults!;
+    expect(
+      receipt(
+        reprove({ automatic_dc_faults: { ...study, expected_receipt_digest: receipt_digest } }),
+      ).decision.status,
+    ).toBe('satisfied');
+    const line = site(baseline, '.line');
+    const replace = (row: PhysicalLocation) =>
+      raw.locations.map((old) => (old === line ? row : old));
+    const sharedReturn = raw.physical_exposures.find(
+      ({ kind, conductor, id }) =>
+        kind === 'conductor' && conductor === 'negative' && id.includes('auxiliary-drive.out'),
+    )!;
+    const changes = [
+      {
+        ...raw,
+        locations: replace({
+          ...line,
+          physical_site: {
+            ...line.physical_site,
+            positive: { ...line.physical_site.positive!, point_id: 'load.positive' },
+          },
+        }),
+      },
+      {
+        ...raw,
+        locations: replace({ ...line, physical_site: { ...line.physical_site, negative: null } }),
+      },
+      {
+        ...raw,
+        locations: replace({
+          ...line,
+          physical_site: {
+            ...line.physical_site,
+            negative: { ...line.physical_site.negative!, point_id: 'bus.negative.8' },
+          },
+        }),
+      },
+      { ...raw, physical_exposures: raw.physical_exposures.filter((row) => row !== sharedReturn) },
+      { ...raw, physical_exposures: [...raw.physical_exposures, sharedReturn] },
+      {
+        ...raw,
+        physical_exposures: raw.physical_exposures.map((row) =>
+          row === sharedReturn
+            ? {
+                ...row,
+                cases: row.cases.filter(({ active_source_ids }) => active_source_ids.length < 2),
+              }
+            : row,
+        ),
+      },
+      {
+        ...raw,
+        circuit_studies: [
+          {
+            ...raw.circuit_studies[0]!,
+            status: 'satisfied',
+            coverage_digest: passportDigest('incorrect'),
+          },
+        ],
+      },
+    ];
+    for (const changed of changes) {
+      expect(
+        receipt(
+          reprove({
+            automatic_dc_faults: { ...study, expected_receipt_digest: passportDigest(changed) },
+          }),
+        ).decision.status,
+      ).toBe('blocked');
+    }
+    const actual = JSON.stringify(design);
+    expect(parseDcDesign(actual).result_digest).toBe(design.result_digest);
+    const fabricated = {
+      ...design,
+      candidates: design.candidates.map((row) => ({ ...row, status: 'blocked' })),
+    };
+    expect(() => parseDcDesign(JSON.stringify(fabricated))).toThrow('does not reproduce');
+  }, 90_000);
+});
 const findReceipt = (proof: ReturnType<typeof evaluateInstalledSystem>) => {
   const decision = proof.decisions.find(({ id }) => id === 'automatic-dc-faults')!;
   return { decision, witness: decision.inputs as Receipt };
@@ -832,30 +1341,7 @@ describe('automatic installed DC fault loops', () => {
   }, 90_000);
 
   it('reuses distinct E6B parallel wire and terminal limits for fault redistribution', () => {
-    const basis = reference.automatic_dc_fault_basis!;
-    const cable = {
-      ...reference,
-      catalog: reference.catalog.map((record) =>
-        record.id.endsWith('.main-rail-24') ? fittedPort(record, 'bus') : record,
-      ),
-      automatic_dc_fault_basis: {
-        ...basis,
-        parallel_fault: {
-          assumption_id: basis.assumption_id,
-          basis: 'full_current_on_any_surviving_leg' as const,
-        },
-      },
-      parallel_feeders: [
-        {
-          feeder_id: 'remote',
-          alternatives: ['parallel'] as const,
-          positive_count: 2 as const,
-          negative_count: 2 as const,
-          assumption_id: basis.assumption_id,
-        },
-      ],
-    };
-    const candidate = designDcSystems(cable).candidates[0]!;
+    const candidate = designDcSystems(parallelFaultReference(reference)).candidates[0]!;
     const proof = candidate.scenarios[0]!.recommendation.options[0]!.passport;
     const { decision, witness } = findReceipt(proof);
     expect(decision.status).toBe('satisfied');

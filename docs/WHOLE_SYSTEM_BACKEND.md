@@ -712,3 +712,13 @@ resistance, duration and energy evidence. Separate accepted explicit
 studies retain their established qualification and portable revisions.
 See [the E6C2 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6c2-engineering-to-data-additions)
 for the conditions and bounded cases.
+
+Physical fault-site proof v2 advances the installed evaluator to
+`installed-system-proof/1.20.0`. The exact positive and negative locations
+and the per-part interruption-state duties travel in the receipt. The
+negative lug of a single-pole breaker is admitted from the actual fitted
+branch return, its applicable rail spoke, and a project location premise.
+A missing lug holds that site. The versioned input can retain explicit
+study applicability, and the established circuit consumer reevaluates
+lower clearing and upper interruption separately. Earlier proof
+`1.19.0` remains available for exact portable reconstruction.

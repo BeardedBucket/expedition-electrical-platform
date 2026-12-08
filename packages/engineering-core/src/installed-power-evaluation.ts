@@ -503,6 +503,7 @@ export const evaluateInstalledPowerTopology = (
     electricalStandardsRegistry.version,
     qualifiedCarryByEdge,
     automatic?.overrides,
+    automatic?.prospectiveCases,
   );
   if (standardsPlan) {
     const installedScopeIds = new Set(

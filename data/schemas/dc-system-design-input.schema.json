@@ -37,7 +37,8 @@
         "dc-system-design.v11",
         "dc-system-design.v12",
         "dc-system-design.v13",
-        "dc-system-design.v14"
+        "dc-system-design.v14",
+        "dc-system-design.v15"
       ]
     },
     "id": {
@@ -1111,7 +1112,7 @@
         "then": {
           "properties": {
             "schema_version": {
-              "const": "dc-system-design.v14"
+              "enum": ["dc-system-design.v14", "dc-system-design.v15"]
             }
           },
           "required": ["mission"]
@@ -1166,7 +1167,8 @@
                 "dc-system-design.v11",
                 "dc-system-design.v12",
                 "dc-system-design.v13",
-                "dc-system-design.v14"
+                "dc-system-design.v14",
+                "dc-system-design.v15"
               ]
             }
           }
@@ -1201,7 +1203,8 @@
                       "dc-system-design.v11",
                       "dc-system-design.v12",
                       "dc-system-design.v13",
-                      "dc-system-design.v14"
+                      "dc-system-design.v14",
+                      "dc-system-design.v15"
                     ]
                   }
                 }
@@ -1436,7 +1439,8 @@
                 "dc-system-design.v11",
                 "dc-system-design.v12",
                 "dc-system-design.v13",
-                "dc-system-design.v14"
+                "dc-system-design.v14",
+                "dc-system-design.v15"
               ]
             }
           }
@@ -1465,7 +1469,8 @@
               "dc-system-design.v11",
               "dc-system-design.v12",
               "dc-system-design.v13",
-              "dc-system-design.v14"
+              "dc-system-design.v14",
+              "dc-system-design.v15"
             ]
           }
         }
@@ -1502,7 +1507,8 @@
               "dc-system-design.v11",
               "dc-system-design.v12",
               "dc-system-design.v13",
-              "dc-system-design.v14"
+              "dc-system-design.v14",
+              "dc-system-design.v15"
             ]
           }
         },
@@ -1523,7 +1529,8 @@
               "dc-system-design.v11",
               "dc-system-design.v12",
               "dc-system-design.v13",
-              "dc-system-design.v14"
+              "dc-system-design.v14",
+              "dc-system-design.v15"
             ]
           }
         }
@@ -1541,7 +1548,8 @@
               "dc-system-design.v11",
               "dc-system-design.v12",
               "dc-system-design.v13",
-              "dc-system-design.v14"
+              "dc-system-design.v14",
+              "dc-system-design.v15"
             ]
           }
         }
@@ -1556,7 +1564,8 @@
                 "dc-system-design.v11",
                 "dc-system-design.v12",
                 "dc-system-design.v13",
-                "dc-system-design.v14"
+                "dc-system-design.v14",
+                "dc-system-design.v15"
               ]
             }
           }
@@ -1603,7 +1612,24 @@
       "if": {
         "properties": {
           "schema_version": {
-            "const": "dc-system-design.v14"
+            "enum": ["dc-system-design.v14", "dc-system-design.v15"]
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "schema_version": { "const": "dc-system-design.v15" } } },
+      "then": {
+        "properties": {
+          "automatic_dc_fault_basis": {
+            "properties": { "version": { "const": "automatic-dc-fault-basis.v2" } }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "automatic_dc_fault_basis": {
+            "properties": { "version": { "const": "automatic-dc-fault-basis.v1" } }
           }
         }
       }

@@ -63,7 +63,13 @@ export function fittedFaultGeometry(
       return;
     const wire = { min: Math.min(values[0]!, values[1]!), max: Math.max(values[0]!, values[1]!) };
     const contacts = [];
-    const ties: { instance_id: string; relationship_id: string; evidence: PassiveRow }[] = [];
+    const ties: {
+      instance_id: string;
+      relationship_id: string;
+      evidence: PassiveRow;
+      point_id?: string;
+      conductor?: Termination['conductor'];
+    }[] = [];
     for (const term of terminations) {
       const binding = bindingFor(term.endpoint_id);
       const instance = binding?.instance_id ?? term.endpoint_id;
@@ -109,8 +115,21 @@ export function fittedFaultGeometry(
             ),
         );
         const tie = relation?.length === 1 && passive(record.id, relation[0]!.id);
-        if (!tie || !relation?.[0]) return;
-        ties.push({ instance_id: instance, relationship_id: relation[0].id, evidence: tie });
+        if (
+          !tie ||
+          !relation?.[0] ||
+          (basis.version === 'automatic-dc-fault-basis.v2' &&
+            tie.rail_layout !== 'terminal_spokes_to_common_node')
+        )
+          return;
+        ties.push({
+          instance_id: instance,
+          relationship_id: relation[0].id,
+          evidence: tie,
+          ...(basis.version === 'automatic-dc-fault-basis.v2'
+            ? { point_id: point.id, conductor: term.conductor }
+            : {}),
+        });
       }
     }
     return {
@@ -308,7 +327,7 @@ export function fittedFaultGeometry(
       return_link_ids: sharedReturn ? [] : route.link_ids,
     };
   };
-  return { resolve, leg, passive, aliases: alias };
+  return { resolve, leg, passive, bindingFor, branchUpstream, aliases: alias };
 }
 
 export type QualifiedFaultSection = Extract<

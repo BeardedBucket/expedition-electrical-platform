@@ -20,6 +20,7 @@ import type {
   SourceProtectionIntent,
 } from './source-protection-coverage.js';
 import { parallelFaultWithstand } from './installed-parallel-conductors.js';
+import { physicalFaultSites, physicalSectionParts } from './physical-dc-fault-sites.js';
 
 type Connectivity = ReturnType<typeof installedFaultConnectivity>;
 type Source = Connectivity['sources'][number];
@@ -31,6 +32,7 @@ type Exposure = {
   readonly seconds: number;
   readonly timeConstantMs: number;
   readonly feeds: readonly string[];
+  readonly cases?: readonly Range[];
 };
 type SourceUse = NonNullable<SourceProtectionIntent['integral_uses']>[number];
 type SourceModel = FaultNetworkSource & {
@@ -231,6 +233,7 @@ function mergeExposure(previous: Exposure | undefined, next: Exposure): Exposure
         current: union([previous.current, next.current]),
         voltage: union([previous.voltage, next.voltage]),
         feeds: [...new Set([...previous.feeds, ...next.feeds])].sort(ordered),
+        ...(next.cases ? { cases: [...(previous.cases ?? []), ...next.cases] } : {}),
       }
     : next;
 }
@@ -247,6 +250,10 @@ export function evaluateAutomaticDcFaults(
   const { topology, edges, decide } = context;
   const { basis } = fitted;
   const geometry = fittedFaultGeometry(context, basis, runs);
+  const sites =
+    basis.version === 'automatic-dc-fault-basis.v2'
+      ? physicalFaultSites(context, fitted, geometry, runs)
+      : undefined;
   const seconds = basis.required_maximum_clearing_s;
   const tau = basis.dc_time_constant_ms;
   const scopeQualified =
@@ -299,9 +306,20 @@ export function evaluateAutomaticDcFaults(
       .map(([id, edge]) => [id, geometry.resolve(edge)] as const),
   );
   const circuitInputs = new Map<string, Exposure>();
+  type Part = ReturnType<typeof physicalSectionParts>[number];
+  type ExposureCase = {
+    readonly location: string;
+    readonly active_source_ids: readonly string[];
+    readonly feed_endpoints: readonly string[];
+    readonly current: Range;
+  };
+  const physicalDuty = new Map<string, { part: Part; voltage: number; cases: ExposureCase[] }>();
+  const physicalFacts: string[] = [];
+  const circuitCases = new Map<string, { location_digest: string; cases: ExposureCase[] }[]>();
   const wireExposure = new Map<string, Exposure>();
   const sourceInputs = new Map<string, Map<string, Exposure>>();
   const sourceTerminal = new Map<string, Exposure>();
+  const verifiedShortReturns = new Set<string>();
   const protective = new Set(
     (topology.installed_circuits ?? []).map(({ protective_edge_id }) => protective_edge_id),
   );
@@ -358,8 +376,10 @@ export function evaluateAutomaticDcFaults(
           .filter((id) => edges.get(id)?.kind === 'wire'),
       };
     });
+    const physicalSite = sites?.at(location);
     const base = {
       location,
+      ...(physicalSite ? { physical_site: physicalSite } : {}),
       domain_id: context.endpointDomain(location).id,
       fault_class: basis.fault.kind,
       fault_resistance_ohm: resistance ?? null,
@@ -376,6 +396,13 @@ export function evaluateAutomaticDcFaults(
       status,
       reason,
     });
+    if (
+      physicalSite &&
+      (!physicalSite.positive || !physicalSite.negative || !physicalSite.return_ohm)
+    )
+      return opened('exact positive and negative fault-site connections are required');
+    if (physicalSite?.tap && edges.get(physicalSite.tap.protective_edge_id)?.from === location)
+      verifiedShortReturns.add(physicalSite.tap.negative_wire_edge_id);
     if (!supplied.length)
       return topology.source_protection?.inventory === 'complete'
         ? opened('no supplying connection on the selected isolated network', 'satisfied')
@@ -400,6 +427,26 @@ export function evaluateAutomaticDcFaults(
         ),
         unestablished_sections: incomplete.map(({ id, fit }) => ({ id, fit: fit ?? null })),
       };
+    const partSections = physicalSite
+      ? sections.map(({ id, fit }) => ({
+          id,
+          parts: physicalSectionParts(
+            context,
+            fit as QualifiedFaultSection,
+            runs.get(id)?.run,
+            geometry.aliases,
+            physicalFacts,
+          ),
+        }))
+      : [];
+    if (physicalSite) {
+      const owners = [...physicalSite.parts, ...partSections.flatMap(({ parts }) => parts)].map(
+        ({ id }) => id,
+      );
+      const returns = sections.flatMap(({ fit }) => (fit as QualifiedFaultSection).return_link_ids);
+      if (new Set(owners).size !== owners.length || new Set(returns).size !== returns.length)
+        return opened('physical section ownership cannot be reduced to one paired radial tree');
+    }
     const members = supplied.flatMap(({ endpoint }) => model.get(endpoint) ?? [undefined]);
     if (members.some((item) => !item))
       return opened('exact connected source fault response missing or inapplicable');
@@ -425,7 +472,14 @@ export function evaluateAutomaticDcFaults(
       const activeSources = all.filter((_, i) => ((index + 1) & (1 << i)) !== 0);
       return {
         activeSources,
-        result: solveDcFaultNetwork(location, physical, activeSources, resistance),
+        result: solveDcFaultNetwork(
+          location,
+          physical,
+          activeSources,
+          physicalSite?.return_ohm
+            ? addFaultBands(resistance, physicalSite.return_ohm)
+            : resistance,
+        ),
       };
     });
     if (
@@ -460,13 +514,81 @@ export function evaluateAutomaticDcFaults(
     const last = states.at(-1)!.result!;
     const prospective = last.total;
     const voltage = union(all.map(({ voltage_v }) => voltage_v));
-    const exposure = (current: Range, feeds: readonly string[]): Exposure => ({
+    const exposure = (
+      current: Range,
+      feeds: readonly string[],
+      cases?: readonly Range[],
+    ): Exposure => ({
       current,
       voltage,
       seconds,
       timeConstantMs: tau!,
       feeds,
+      ...(cases ? { cases } : {}),
     });
+    const applicableFeeds = (id?: string) =>
+      paths
+        .filter(({ path }) => id === undefined || path.some((entry) => entry.id === id))
+        .map(({ source_endpoint_id }) => source_endpoint_id);
+    const physicalCases = (id?: string): ExposureCase[] => {
+      const feedEndpoints = applicableFeeds(id);
+      return states.flatMap(({ result, activeSources }) => {
+        const current =
+          id === undefined ? result!.total : result!.branches.find((row) => row.id === id)?.current;
+        const possible = activeSources.filter(({ node }) => feedEndpoints.includes(node));
+        return current && current.max > 0 && possible.length
+          ? [
+              {
+                location,
+                current: { min: Math.max(0, current.min), max: current.max },
+                active_source_ids: possible.map(({ id }) => id),
+                feed_endpoints: [...new Set(possible.map(({ node }) => node))].sort(ordered),
+              },
+            ]
+          : [];
+      });
+    };
+    if (physicalSite) {
+      const locationDigest = passportDigest({
+        location,
+        physical_site: physicalSite,
+        fault: basis.fault,
+        path: sections,
+        sources: all,
+        interruption: states.map(({ activeSources }) => activeSources.map(({ id }) => id)),
+        voltage,
+        seconds,
+        time_constant_ms: tau,
+      });
+      const scopes = [...partSections, { id: undefined, parts: physicalSite.parts }];
+      for (const { id, parts } of scopes) {
+        const cases = physicalCases(id);
+        for (const part of parts) {
+          if (!cases.length) continue;
+          const actual =
+            'full_current_only' in part && part.full_current_only
+              ? cases.map((row) => ({
+                  ...row,
+                  current: { min: 0, max: row.current.max },
+                }))
+              : cases;
+          const old = physicalDuty.get(part.id);
+          if (old) {
+            old.cases.push(...actual);
+            old.voltage = Math.max(old.voltage, voltage.max);
+          } else physicalDuty.set(part.id, { part, voltage: voltage.max, cases: [...actual] });
+        }
+        if (
+          id !== undefined &&
+          cases.length &&
+          paths.some(({ protective_edge_id }) => protective_edge_id === id)
+        ) {
+          const studies = circuitCases.get(id) ?? [];
+          studies.push({ location_digest: locationDigest, cases });
+          circuitCases.set(id, studies);
+        }
+      }
+    }
     for (const row of sections) {
       const bounds = states.flatMap(({ result }) =>
         result!.branches
@@ -485,7 +607,11 @@ export function evaluateAutomaticDcFaults(
           ? [found.map(({ current }) => current).reduce(addFaultBands, zero)]
           : [];
       });
-      const sourceBound = exposure(union(measures), [path.source_endpoint_id]);
+      const sourceBound = exposure(
+        union(measures),
+        [path.source_endpoint_id],
+        sites ? measures : undefined,
+      );
       if (!path.path.length)
         sourceTerminal.set(
           path.source_endpoint_id,
@@ -527,8 +653,86 @@ export function evaluateAutomaticDcFaults(
 
   const conflicts: string[] = [];
   const overrides = new Map<string, InstalledCircuitWitness>();
+  const prospectiveCases = new Map<string, readonly Range[]>();
+  const studyAssessments: {
+    id: string;
+    status: PassportStatus;
+    coverage_digest: string | null;
+    explicit: unknown;
+    derived: Range | null;
+    reason: string;
+    cases?: unknown;
+  }[] = [];
   for (const circuit of topology.installed_circuits ?? []) {
     const selected = circuitInputs.get(circuit.protective_edge_id);
+    if (sites) {
+      const id = circuit.protective_edge_id;
+      const edge = edges.get(id);
+      if (!edge || context.endpointDomain(edge.from).kind === 'ac') continue;
+      const studies = circuitCases.get(id);
+      const cases = studies?.flatMap((row) => row.cases);
+      const coverage = studies
+        ? passportDigest({ protective_edge_id: id, locations: studies })
+        : null;
+      const declared = fitted.explicit_circuit_scopes?.filter(
+        ({ protective_edge_id }) => protective_edge_id === id,
+      );
+      const explicit = circuit.fault ?? null;
+      const bounds = cases?.length ? union(cases.map(({ current }) => current)) : null;
+      const conflict = !!(
+        explicit &&
+        bounds &&
+        selected &&
+        (!contains(explicit.prospective_a, bounds) ||
+          !contains(circuit.working_voltage_v, selected.voltage) ||
+          explicit.dc_time_constant_ms !== selected.timeConstantMs ||
+          explicit.maximum_clearing_s > selected.seconds ||
+          selected.feeds.some((source) => !explicit.feed_endpoints?.includes(source)))
+      );
+      if (conflict) conflicts.push(id);
+      const exact = !!(
+        coverage &&
+        declared?.length === 1 &&
+        declared[0]!.coverage_digest === coverage &&
+        explicit &&
+        projectWitness(context, explicit.basis_id)
+      );
+      const isolated = !explicit && !bounds && connectivity.verifiedOpen.has(id);
+      const held = !isolated && (!bounds || bounds.min <= 0 || conflict || (explicit && !exact));
+      studyAssessments.push({
+        id,
+        status: held ? 'unresolved' : 'satisfied',
+        coverage_digest: coverage,
+        explicit,
+        derived: bounds,
+        ...(studies ? { cases: studies } : {}),
+        reason: isolated
+          ? 'verified open protector intersects no supplying path'
+          : conflict
+            ? 'supplied and reconstructed interruption states disagree'
+            : explicit && !exact
+              ? 'supplied study has no exact fitted fault-site and source scope'
+              : !bounds || bounds.min <= 0
+                ? 'lower clearing current is unestablished'
+                : 'derived current bounds cover all represented source states',
+      });
+      if (bounds && selected && cases) {
+        const original = cases.map(({ current }) => current);
+        prospectiveCases.set(id, original);
+        overrides.set(id, {
+          ...circuit,
+          working_voltage_v: selected.voltage,
+          fault: {
+            prospective_a: bounds,
+            dc_time_constant_ms: selected.timeConstantMs,
+            maximum_clearing_s: selected.seconds,
+            basis_id: basis.assumption_id,
+            feed_endpoints: selected.feeds,
+          },
+        });
+      }
+      continue;
+    }
     if (!selected || !(selected.current.min > 0)) continue;
     const explicit = circuit.fault;
     if (
@@ -556,8 +760,10 @@ export function evaluateAutomaticDcFaults(
     });
   }
   const claims = new Map<string, Map<string, SourceUse>>();
+  const sourceDuties = new Map<string, Map<string, Exposure>>();
   for (const [source, wires] of sourceInputs) {
     const use = new Map<string, SourceUse>();
+    const duties = new Map<string, Exposure>();
     for (const [id, selected] of wires) {
       const views = [
         id,
@@ -579,7 +785,8 @@ export function evaluateAutomaticDcFaults(
             manual.allowable_clearing_s > scope.seconds)
         )
           conflicts.push(source + '/' + view);
-        if (!(scope.current.min > 0)) continue;
+        if (!sites && !(scope.current.min > 0)) continue;
+        if (sites) duties.set(view, scope);
         use.set(view, {
           source_endpoint_id: source,
           wire_edge_ids: [view],
@@ -593,8 +800,9 @@ export function evaluateAutomaticDcFaults(
       }
     }
     claims.set(source, use);
+    if (sites) sourceDuties.set(source, duties);
   }
-  const withstand = [...wireExposure].map(([id, selected]) => {
+  const withstand = (sites ? [] : [...wireExposure]).map(([id, selected]) => {
     const run = runs.get(id)?.run;
     const current = Math.max(Math.abs(selected.current.min), Math.abs(selected.current.max));
     const energy = current ** 2 * selected.seconds;
@@ -652,8 +860,64 @@ export function evaluateAutomaticDcFaults(
       fact_ids: [...new Set(evidence)],
     };
   });
+  const physicalExposures = [...physicalDuty.values()].map(({ part, voltage, cases }) => {
+    const prospective = union(cases.map(({ current }) => current));
+    const energy = prospective.max ** 2 * seconds;
+    const limits = part.withstand_a2s;
+    const energyStatus: PassportStatus =
+      limits === undefined
+        ? 'unresolved'
+        : energy <= limits
+          ? 'satisfied'
+          : cases.some(({ current }) => current.min ** 2 * seconds > limits)
+            ? 'blocked'
+            : 'unresolved';
+    const status = statusOf([
+      energyStatus,
+      part.geometry_status ?? 'satisfied',
+      ...(part.kind === 'parallel_terminal_group'
+        ? [
+            part.maximum_dc_time_constant_ms === undefined
+              ? ('unresolved' as const)
+              : tau! <= part.maximum_dc_time_constant_ms
+                ? ('satisfied' as const)
+                : ('blocked' as const),
+          ]
+        : []),
+      part.working_voltage_v === undefined
+        ? ('unresolved' as const)
+        : voltage <= part.working_voltage_v
+          ? ('satisfied' as const)
+          : ('blocked' as const),
+      ...(part.kind === 'field_contact' || part.kind === 'fault_terminal'
+        ? []
+        : [
+            part.maximum_clearing_s === undefined
+              ? ('unresolved' as const)
+              : seconds <= part.maximum_clearing_s
+                ? ('satisfied' as const)
+                : ('blocked' as const),
+          ]),
+    ]);
+    return {
+      ...part,
+      prospective_a: prospective,
+      working_duty_v: voltage,
+      maximum_permitted_clearing_s: seconds,
+      constant_current_upper_a2s: energy,
+      cases,
+      status,
+    };
+  });
   const receipt = {
-    version: 'automatic-dc-fault-receipt.v1',
+    version: sites ? 'automatic-dc-fault-receipt.v2' : 'automatic-dc-fault-receipt.v1',
+    ...(sites
+      ? {
+          evaluated_fault: basis.fault,
+          physical_exposures: physicalExposures,
+          circuit_studies: studyAssessments,
+        }
+      : {}),
     basis_id: basis.assumption_id,
     locations: trace,
     circuits: [...overrides.values()].map(({ protective_edge_id, fault }) => ({
@@ -661,7 +925,7 @@ export function evaluateAutomaticDcFaults(
       fault,
     })),
     source_uses: [...claims.values()].flatMap((rows) => [...rows.values()]),
-    withstand,
+    ...(sites ? {} : { withstand }),
     conflicts,
   };
   const digest = passportDigest(receipt);
@@ -669,7 +933,10 @@ export function evaluateAutomaticDcFaults(
     ...(trace.length && topology.source_protection?.inventory === 'complete'
       ? trace.map(({ status }) => status)
       : ['unresolved' as const, ...trace.map(({ status }) => status)]),
-    ...withstand.map(({ status }) => status),
+    ...(sites
+      ? physicalExposures.map(({ status }) => status)
+      : withstand.map(({ status }) => status)),
+    ...studyAssessments.map(({ status }) => status),
     ...(conflicts.length ? ['unresolved' as const] : []),
     ...(fitted.expected_receipt_digest !== undefined && fitted.expected_receipt_digest !== digest
       ? ['blocked' as const]
@@ -685,10 +952,19 @@ export function evaluateAutomaticDcFaults(
       receipt_digest: digest,
       expected_receipt_digest: fitted.expected_receipt_digest ?? null,
     },
-    [...new Set(withstand.flatMap(({ fact_ids }) => fact_ids))],
+    [...new Set(sites ? physicalFacts : withstand.flatMap(({ fact_ids }) => fact_ids))],
     [basis.assumption_id].filter((id) => projectWitness(context, id)),
   );
-  return { overrides, claims, sourceTerminal, withstand, receipt_digest: digest };
+  return {
+    overrides,
+    claims,
+    sourceTerminal,
+    withstand,
+    prospectiveCases,
+    sourceDuties,
+    verifiedShortReturns,
+    receipt_digest: digest,
+  };
 }
 
 export type AutomaticDcFaultEvaluation = ReturnType<typeof evaluateAutomaticDcFaults>;

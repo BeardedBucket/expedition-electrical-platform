@@ -1407,10 +1407,42 @@ export function fitDcDesign(
           : [],
       )
     : undefined;
+  const physicalStudy = allocated.handoff.automatic_dc_faults;
+  const tapBindings =
+    physicalStudy?.basis.version === 'automatic-dc-fault-basis.v2'
+      ? (allocated.handoff.installed_circuits ?? []).flatMap((circuit) => {
+          const declaration = physicalStudy.basis.branch_return_taps?.filter(
+            ({ load_id }) =>
+              circuit.protective_edge_id === 'branch-protector.' + load_id + '.device',
+          );
+          if (declaration?.length !== 1) return [];
+          const run = circuit.runs[0];
+          const terminal = run?.return_terminations?.find(
+            ({ endpoint_id }) => endpoint_id === run.return_endpoints?.[0],
+          );
+          return run && terminal?.point_id
+            ? [
+                {
+                  protective_edge_id: circuit.protective_edge_id,
+                  negative_wire_edge_id: run.wire_edge_id,
+                  negative_binding_id: terminal.endpoint_id,
+                  negative_point_id: terminal.point_id,
+                  assumption_id: declaration[0]!.assumption_id,
+                },
+              ]
+            : [];
+        })
+      : undefined;
   return {
-    handoff: shared?.length
-      ? { ...allocated.handoff, shared_dc_cables: shared }
-      : allocated.handoff,
+    handoff: {
+      ...allocated.handoff,
+      ...(shared?.length ? { shared_dc_cables: shared } : {}),
+      ...(physicalStudy && tapBindings
+        ? {
+            automatic_dc_faults: { ...physicalStudy, branch_return_taps: tapBindings },
+          }
+        : {}),
+    },
     proposed,
     ...(physical_circuits ? { physical_circuits } : {}),
     ...(fault_findings ? { fault_findings } : {}),
