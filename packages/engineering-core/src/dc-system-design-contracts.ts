@@ -327,7 +327,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v12'
     | 'dc-system-design.v13'
     | 'dc-system-design.v14'
-    | 'dc-system-design.v15';
+    | 'dc-system-design.v15'
+    | 'dc-system-design.v16';
   readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
@@ -403,16 +404,22 @@ export const usesExpandedFit = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v10' ||
   input.schema_version === 'dc-system-design.v11' ||
   usesAutomaticDcFaults(input) ||
+  usesBroaderAc(input) ||
   usesFittedOperation(input);
 
+export const usesBroaderAc = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v16';
 export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v15';
+  input.schema_version === 'dc-system-design.v15' ||
+  (usesBroaderAc(input) &&
+    input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v2');
 
 export const usesAutomaticDcFaults = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v14' || usesPhysicalDcFaultSites(input);
 
 export const usesCompleteFittedProof = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v13' ||
+  usesBroaderAc(input) ||
   (usesAutomaticDcFaults(input) && input.fitted_operation !== undefined);
 
 export const usesFittedOperation = (input: DcDesignInput) =>

@@ -110,7 +110,8 @@ export function fittedDesignInventory(
     input.schema_version === 'dc-system-design.v12' ||
     input.schema_version === 'dc-system-design.v13' ||
     input.schema_version === 'dc-system-design.v14' ||
-    input.schema_version === 'dc-system-design.v15';
+    input.schema_version === 'dc-system-design.v15' ||
+    input.schema_version === 'dc-system-design.v16';
   const fuseHolderRequirements = current
     ? (topology.installed_circuits ?? []).flatMap((circuit) => {
         const edge = topology.edges.find(({ id }) => id === circuit.protective_edge_id);
@@ -142,7 +143,7 @@ export function fittedDesignInventory(
       quantity: 1;
       classification: 'field_conductor' | 'included_in_cable_assembly';
       assembly_instance_id: string | null;
-      conductor_function: Termination['conductor'];
+      conductor_function: Termination['conductor'] | 'ac_line_2';
       endpoints: readonly Termination[];
       leg: ConductorLeg;
     }
@@ -151,7 +152,7 @@ export function fittedDesignInventory(
     id: string,
     circuit: string,
     cable: string,
-    kind: Termination['conductor'],
+    kind: Termination['conductor'] | 'ac_line_2',
     endpoints: readonly Termination[],
     leg: ConductorLeg | undefined,
     edges: readonly string[],

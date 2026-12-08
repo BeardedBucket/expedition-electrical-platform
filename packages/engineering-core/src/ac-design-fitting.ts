@@ -4,11 +4,13 @@ import type {
   AcEquipmentRole,
   FittedAcEquipment,
   FittedAcLead,
+  FittedAcConductor,
+  AcLoadConnection,
   InstalledAcSystem,
 } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
-import { usesCurrentAc, type DcDesignInput } from './dc-system-design-contracts.js';
+import { usesBroaderAc, usesCurrentAc, type DcDesignInput } from './dc-system-design-contracts.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
 import { circuitTerminationChecks } from './installed-circuit.js';
@@ -16,7 +18,8 @@ import { logicalElectricalConnections } from './physical-connections.js';
 
 export const acConductors = ['ac_line', 'ac_neutral', 'protective_earth'] as const;
 
-type End = { instance: string; port: string };
+export type AcEnd = { instance: string; port: string };
+type End = AcEnd;
 type Segment = {
   id: string;
   from: End;
@@ -249,6 +252,43 @@ export function acInstallationInventory(design: AcDesignRequirements, arrangemen
   return { roles, segments };
 }
 
+export function acSegmentConductors(
+  design: AcDesignRequirements,
+  duty: Segment['duty'],
+  assignments?: Readonly<Record<string, AcLoadConnection>>,
+): readonly FittedAcConductor[] {
+  if (!design.split_phase) return acConductors;
+  if (typeof duty === 'string') return ['ac_line', 'ac_line_2', 'ac_neutral', 'protective_earth'];
+  const connection = assignments?.[duty.branch];
+  return connection === 'l1_l2'
+    ? ['ac_line', 'ac_line_2', 'protective_earth']
+    : connection === 'l2_neutral'
+      ? ['ac_line_2', 'ac_neutral', 'protective_earth']
+      : connection === 'l1_neutral'
+        ? acConductors
+        : [];
+}
+
+export const acStockConductor = (conductor: FittedAcConductor) =>
+  conductor === 'ac_line_2' ? 'ac_line' : conductor;
+
+export function acPointConductor(record: ComponentLibraryRecord, point: string) {
+  const profile = record.ac_equipment?.split_phase;
+  if (!profile)
+    return record.physical_connection_model?.terminals.find(({ point_id }) => point_id === point)
+      ?.conductor;
+  const roles = [
+    ...new Set(
+      Object.values(profile.terminals).flatMap((port) =>
+        Object.entries(port)
+          .filter(([, id]) => id === point)
+          .map(([role]) => role as FittedAcConductor),
+      ),
+    ),
+  ];
+  return roles.length === 1 ? roles[0] : undefined;
+}
+
 export function qualifiedAcProfile(record: ComponentLibraryRecord | undefined) {
   const profile = record?.ac_equipment;
   return record &&
@@ -263,8 +303,29 @@ export function qualifiedAcProfile(record: ComponentLibraryRecord | undefined) {
 export function acTerminal(
   record: ComponentLibraryRecord,
   port: string,
-  conductor: (typeof acConductors)[number],
+  conductor: FittedAcConductor,
 ) {
+  const split = record.ac_equipment?.split_phase;
+  if (split) {
+    const point = split.terminals[port]?.[conductor];
+    const model = record.physical_connection_model;
+    if (
+      !point ||
+      acPointConductor(record, point) !== conductor ||
+      !model?.groups.some(
+        (group) =>
+          group.port_id === port && group.domain === 'ac' && group.terminal_ids.includes(point),
+      ) ||
+      !model.terminals.some(
+        (row) => row.point_id === point && row.conductor === acStockConductor(conductor),
+      )
+    )
+      return;
+    return record.connection_points?.find(
+      (row) => row.id === point && row.connection_kind === 'field_conductor_terminal',
+    );
+  }
+  if (conductor === 'ac_line_2') return;
   const view = logicalElectricalConnections(record).find(
     (entry) => entry.port_id === port && entry.domain === 'ac',
   );
@@ -303,7 +364,7 @@ export function fittedAcTermination(
   return {
     endpoint_id: endpoint.instance,
     point_id: point.id,
-    conductor: lead,
+    conductor: acStockConductor(lead),
     ...(rating?.torque_nm === undefined ? {} : { torque_nm: rating.torque_nm.min }),
     // The field proposal binds the published termination family. The
     // independent wire/rating checks establish whether that proposal fits.
@@ -320,13 +381,30 @@ export function fitAcSystem(
   choose: ChooseDesignOption,
 ): Omit<InstalledAcSystem, 'point' | 'flow' | 'hours'> | undefined {
   const requirements = input.ac!;
+  const phaseAssignments = new Map<string, AcLoadConnection>();
+  if (requirements.split_phase) {
+    for (const load of requirements.loads) {
+      const permitted = load.connection?.fixed
+        ? [load.connection.fixed]
+        : (load.connection?.allowed ?? []);
+      const chosen = choose('ac:line:' + load.id, permitted, (connection) => connection);
+      if (!chosen) return;
+      phaseAssignments.set(load.id, chosen);
+    }
+  }
+  const assignments = Object.fromEntries(phaseAssignments);
   const inventory = acInstallationInventory(requirements, arrangement);
   const fitted = new Map<string, ComponentLibraryRecord>();
   const equipment: FittedAcEquipment[] = [];
   for (const role of inventory.roles) {
     const fixed = requirements.fixed_equipment?.[role.kind];
-    const minimumPorts = inventory.segments.flatMap((segment) =>
-      [segment.from, segment.to].filter((end) => end.instance === role.id).map((end) => end.port),
+    const minimumEnds = inventory.segments.flatMap((segment) =>
+      [segment.from, segment.to]
+        .filter((end) => end.instance === role.id)
+        .map((end) => ({
+          end,
+          conductors: acSegmentConductors(requirements, segment.duty, assignments),
+        })),
     );
     const options = input.catalog
       .filter(
@@ -338,10 +416,8 @@ export function fitAcSystem(
         score:
           qualifiedAcProfile(record) &&
           acEnvironmentalStatus(requirements, record.ac_equipment) === 'satisfied' &&
-          minimumPorts.every((port) =>
-            acConductors.every((conductor) =>
-              fittedAcTermination(record, { instance: role.id, port }, conductor),
-            ),
+          minimumEnds.every(({ end, conductors }) =>
+            conductors.every((conductor) => fittedAcTermination(record, end, conductor)),
           )
             ? 0
             : 1,
@@ -359,17 +435,20 @@ export function fitAcSystem(
   for (const segment of inventory.segments) {
     const from = fitted.get(segment.from.instance)!;
     const to = fitted.get(segment.to.instance)!;
-    const mapped = acConductors.map((conductor) => ({
-      conductor,
-      from: fittedAcTermination(from, segment.from, conductor),
-      to: fittedAcTermination(to, segment.to, conductor),
-    }));
+    const mapped = acSegmentConductors(requirements, segment.duty, assignments).map(
+      (conductor) => ({
+        conductor,
+        from: fittedAcTermination(from, segment.from, conductor),
+        to: fittedAcTermination(to, segment.to, conductor),
+      }),
+    );
     if (mapped.some((pair) => !pair.from || !pair.to)) return;
     const compatible = stock.filter(
       (wire) =>
         wire.cable.ac_impedance_ohm_per_m !== undefined &&
         wire.cable.insulation_voltage_v !== undefined &&
-        wire.cable.insulation_voltage_v >= requirements.voltage_v &&
+        wire.cable.insulation_voltage_v >=
+          (requirements.split_phase?.line_to_line_v ?? requirements.voltage_v) &&
         mapped.every((pair) =>
           [
             { record: from, term: pair.from! },
@@ -383,7 +462,7 @@ export function fitAcSystem(
               { ...wire.cable, length_m: segment.length },
               term,
               rating,
-              requirements.voltage_v,
+              requirements.split_phase?.line_to_line_v ?? requirements.voltage_v,
               'ac',
               requirements.installation.ambient_c,
             );
@@ -411,13 +490,16 @@ export function fitAcSystem(
     );
   }
   return {
-    version: requirements.conversion
-      ? 'installed-ac-system.v3'
-      : usesCurrentAc(input)
-        ? 'installed-ac-system.v2'
-        : 'installed-ac-system.v1',
+    version: usesBroaderAc(input)
+      ? 'installed-ac-system.v4'
+      : requirements.conversion
+        ? 'installed-ac-system.v3'
+        : usesCurrentAc(input)
+          ? 'installed-ac-system.v2'
+          : 'installed-ac-system.v1',
     arrangement,
     requirements,
+    ...(requirements.split_phase ? { phase_assignments: assignments } : {}),
     equipment,
     leads,
     points: acPointInventory(input),

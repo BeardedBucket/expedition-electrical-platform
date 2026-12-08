@@ -1078,3 +1078,86 @@ protection continue to use independently established studies. Continuous
 interior fault sweeps, branched returns that cannot be reduced to the
 verified paired tree, chassis faults, arcs, arbitrary transients, and
 advanced coordination remain outside this qualification.
+
+## Broader AC architectures (E6C3)
+
+Design input `dc-system-design.v16` selects one architecture for the installed
+reference. It produces portable result `dc-system-design-result.v17`, AC feeder
+`broader-ac-feeder.v1`, architecture generation 2.8.0, installed proof 1.21.0,
+AC installation `installed-ac-system.v4` and fitted AC operating evidence
+`fitted-ac-operating.v3`. The DC dispatch, measurement basis and mission consumers retain their prior
+versioned contracts.
+
+Split-phase assignments come from the load's explicit permissible connections.
+The bounded search tries a permitted alternative before other equipment
+changes. A fixed branch stays on the specified pair. Every branch uses
+two operating conductors and PE. A shared feeder uses L1, L2, neutral and PE
+with one owned wire per role. Generic `ac_line` terminal ratings apply to live
+conductors with independently identified L1 and L2 connection points.
+
+The calculation uses `W / V` and `VA / V` at the supported receiving-voltage
+bounds. A line-to-line load occupies both lines, delivers useful watts once,
+and contributes zero neutral current. Opposed sinusoidal in-phase currents
+can cancel over the same measured real-resistive neutral section. The
+signed interval difference includes the voltage and current uncertainty on both
+lines. Other waveform or phase regimes retain an unsigned sum bound and hold
+claims that need verified cancellation. Each occupied section owns one
+`I²R` loss and a separate `I × |Z|` voltage bound. For each load the required
+conductor route drops add conservatively, including neutral displacement for
+line-to-neutral loads. On a single-line installation, only the independently
+declared supplied line may serve loads.
+
+The fictional 50 A split-phase premise requires 52 A on L1, 28 A on L2 and
+24 A on neutral at nominal voltage. Its 9,600 W useful demand lies within the
+aggregate 12,000 VA premise. Moving the explicitly movable 6 A branch yields
+46 A, 34 A and 12 A respectively, with 9,600 W still delivered before loss.
+The fitted operating trace distinguishes these nominal arithmetic values
+from measured-route bounds. In the accepted synthetic fit, the relocated
+branch yields RMS upper bounds of 46.871 A on L1, 34.616 A on L2 and
+13.256 A on neutral. The 9,600 W point has 15.592 W of total bounded AC
+route loss. The lowest line-to-neutral receiving bound is 119.705 V and
+the line-to-line receiving range is 239.815–239.821 V.
+
+The synchronous single-phase mode uses the exact combined equipment's
+external input, independent bypass and independent output paths. The source,
+input and transfer limits jointly bound useful external contribution after
+fitted input and bypass losses. Charging uses any eligible remainder until
+supplementation is needed. Supplementation uses the existing inverter DC
+route, battery terminal, storage limit and dispatch consumers. For the
+fictional idealized 120 V and 15 A case, 2,400 W of demand requires 600 W
+of supplement after 1,800 W from shore. Conversion at 90 percent takes
+666.667 W or 27.778 A at an ideal 24 V DC terminal. The fitted reference
+adds route loss, enforces the actual battery envelope, and checks the energy
+and storage balance across charging, supplementation, recovery and shore loss.
+The five fitted intervals each last 0.25 h. Charging input is 720.000 W at
+low load, reduces to 55.815 W, reaches zero during assistance, and returns
+to 720.000 W at reduced demand. At the assist point, shore supplies
+1,800.000 W at 15 A, of which 1,799.190 W reaches the combined output as
+pass-through. The inverter adds 605.438 W at its AC output and takes
+672.709 W at its DC terminals. Total fitted AC loss is 5.438 W, and the
+battery supplies 169.005 Wh at its terminals during that interval.
+The final steady autonomous interval serves 300 W after shore loss.
+The 1.25 h mission serves 1,260 Wh of useful AC energy. Removing shore
+from the same installation leaves the first scheduled shore interval unserved.
+
+### E6C3 engineering-to-data additions
+
+| Requirement | Owner, units and applicability | Representation and consumer | Acceptance boundary |
+| --- | --- | --- | --- |
+| Opposed phase and source voltage | Project and source, degrees, V RMS and Hz at each selected input | `AcSplitPhaseSupply`, `fittedSplitPhasePoint` | 120/240 V dual line, 120 V limited feed, incompatible phase or voltage, absent evidence |
+| Branch assignment and waveform | Project, load connection, running W and VA, declared waveform and occurrences | `AcLoadRequirement`, `acSegmentConductors`, `fittedSplitPhasePoint` | Fixed and permitted assignments, line-to-line demand, unsupported cancellation or transient allocation |
+| Current and source capacity | Source, product and fitted derivation, independent A RMS, W and VA by interval | `AcSplitPhaseFlow`, `AcContinuousRating`, `fittedSplitPhasePoint` | Nominal and fitted bounds, independent line and neutral overload, eligible rebalance |
+| Terminal and contact relationships | Product and installation, exact ports, relationships and field terminals by mode | `AcSplitPhaseEquipment.terminals`, `fittedAcTermination`, installed AC proof | Separate L1 and L2, shared neutral, continuous PE, crossed poles and missing routes |
+| Transfer, neutral and earth | Product and project, active contacts and applicable single-bond premise | Existing switching/configuration and installation basis, installed AC graph | Selected static configuration, source isolation, omitted or duplicated bond |
+| Protective interruption and sensing | Product and project, A RMS, V, A²s, seconds, fault PF and residual mA by scope | Independent source fault studies, `common_trip`, `residual`, existing AC fault and residual checks | Exact LN, L2N and LL applications, unsupported interruption, wrong sensing and missing clearing evidence |
+| Synchronous mode and grid eligibility | Product and project, exact combined mode, source inventory, V and Hz | `AcPowerAssistPublication`, `fittedPowerAssistPoint` | Independently supported operation, missing authority or export control, incompatible external supply |
+| Input, bypass, charge and combined output | Product, project and derived dispatch, separate W, VA and A RMS boundaries | Existing charging and transfer profiles, `AcPowerAssistPublication`, `AcAssistFlow` | Current limit, independently binding VA or transfer limits, clipping, supplement and return to charging |
+| Fitted energy and battery | Installation, product and derivation, Ω, W, V, A and Wh with chronological storage | Shared measured AC graph, fitted DC operation, installed Passport and E6A mission replay | Battery charge/discharge and reserve, measured loss ownership, source removal on the same fit |
+| Transient service and transitions | Product and project, independent timing, W, VA, V and A for the applicable mode | Existing scheduled event and recovery consumers, held broader-mode event | Battery-only authority retained where already established, split and assist transient sharing held without evidence |
+
+The supported split-phase regime uses one independently established supply
+relationship. Coordinated multi-unit output, split-phase charging or assist,
+general harmonic calculations, and live transition timing require additional
+engineering evidence and interpretation. The AC fault study is explicit for
+each applicable source and conductor relationship. Installation safety remains
+`not_evaluated` and the proposed policy remains inactive.

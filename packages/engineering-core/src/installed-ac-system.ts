@@ -1,16 +1,28 @@
 import { planWithFittedAcLoss } from './ac-fitted-operation.js';
 import { verifyOccurrence } from './scheduled-service-occurrence.js';
 import { projectWitness } from './circuit-demand-evidence.js';
-import type { AcOperatingState, InstalledAcSystem } from './ac-design-contracts.js';
+import type {
+  AcOperatingState,
+  FittedAcConductor,
+  InstalledAcSystem,
+} from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
-  acConductors,
   acInstallationInventory,
+  acPointConductor,
+  acSegmentConductors,
+  acStockConductor,
   acTerminalRating,
   fittedAcTermination,
   qualifiedAcProfile,
 } from './ac-design-fitting.js';
-import { acEnvironmentalStatus, coversAcRange, planAcPoint } from './ac-design-operating.js';
+import { splitSignals } from './ac-split-phase.js';
+import {
+  acEnvironmentalStatus,
+  acOperatingFlow,
+  coversAcRange,
+  planAcPoint,
+} from './ac-design-operating.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { acFaultQualification, circuitTerminationChecks } from './installed-circuit.js';
 import {
@@ -152,8 +164,14 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const system = topology.ac_system;
   if (!system) return;
   const exact = system.version !== 'installed-ac-system.v1';
-  const flexible = system.version === 'installed-ac-system.v3';
-  const { arrangement, requirements: design, point, flow } = system;
+  const broader = system.version === 'installed-ac-system.v4';
+  const flexible = system.version === 'installed-ac-system.v3' || broader;
+  const { arrangement, requirements: design, point, flow, phase_assignments: assignments } = system;
+  const split = broader && design.split_phase;
+  const assist = broader && design.power_assist;
+  const conductorsFor = (
+    duty: ReturnType<typeof acInstallationInventory>['segments'][number]['duty'],
+  ) => acSegmentConductors(design, duty, assignments);
   const basis = design.installation;
   const project = (id: string | undefined) => {
     const premise = id && assumptions.get(id);
@@ -174,6 +192,46 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       inputs,
       facts,
       [basis.assumption_id],
+    );
+  if (broader || design.split_phase || design.power_assist)
+    check(
+      'architecture',
+      compare(broader && Boolean(split) !== Boolean(assist)),
+      'The exact broader AC proof owns one supported operating architecture.',
+    );
+  if (split)
+    check(
+      'phase-assignments',
+      statusOf([
+        compare(project(split.assumption_id) || undefined),
+        compare(
+          assignments &&
+            Object.keys(assignments).length === design.loads.length &&
+            design.loads.every(({ id, connection }) => {
+              const assigned = assignments[id];
+              return (
+                assigned &&
+                connection?.allowed.includes(assigned) &&
+                (!connection.fixed || connection.fixed === assigned)
+              );
+            }),
+        ),
+      ]),
+      'Every fitted branch preserves its exact permitted and fixed line configuration.',
+      { assignments },
+    );
+  if (assist)
+    check(
+      'assist-authority',
+      statusOf([
+        compare(project(assist.assumption_id) || undefined),
+        compare(
+          arrangement === 'combined' &&
+            design.conversion?.inverter === true &&
+            design.conversion.charger,
+        ),
+      ]),
+      'The selected project mode must belong to the fitted combined inverter, charger and bypass.',
     );
   const expected = acInstallationInventory(design, arrangement);
   const records = new Map<string, ComponentLibraryRecord>();
@@ -217,6 +275,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           profile ? profile.role === role.kind && (!fixed || fixed === record.id) : undefined,
         ),
         source ? compare(project(source.assumption_id) || undefined) : 'satisfied',
+        split ? compare(Boolean(profile?.split_phase) || undefined) : 'satisfied',
       ]),
       'Exact fitted equipment must have applicable independently established AC and environmental ratings.',
       { component_id: record.id, profile: profile ?? null },
@@ -358,6 +417,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           topology.dc_dispatch?.normal_ac_dispatch,
         );
   const fitted = system.fitted_operating;
+  const completeAc =
+    fitted?.version === (broader ? 'fitted-ac-operating.v3' : 'fitted-ac-operating.v2');
   const adjusted =
     nominalPlan &&
     fitted &&
@@ -369,26 +430,25 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       nominalPlan,
       fitted.scheduled_event,
       flow.charger_input_w,
-      fitted.version === 'fitted-ac-operating.v2',
+      completeAc,
       volts,
+      topology.dc_dispatch?.normal_ac_dispatch === 'charging_disabled',
     );
   const plan = adjusted || nominalPlan;
   if (fitted) {
     const event = fitted.scheduled_event;
     const service =
       event && system.requirements.loads.find(({ id }) => id === event.load_id)?.startup;
-    const occurrence =
-      fitted.version === 'fitted-ac-operating.v2'
-        ? verifyOccurrence(
-            event,
-            fitted.basis.scheduled_ac_events,
-            service?.kind === 'event' ? service.duration_s : undefined,
-          )
-        : (event?.status ?? 'satisfied');
+    const occurrence = completeAc
+      ? verifyOccurrence(
+          event,
+          fitted.basis.scheduled_ac_events,
+          service?.kind === 'event' ? service.duration_s : undefined,
+        )
+      : (event?.status ?? 'satisfied');
     check(
       'fitted-energy',
-      topology.dc_dispatch?.version === 'installed-dc-dispatch.v5' &&
-        fitted.version !== 'fitted-ac-operating.v2'
+      topology.dc_dispatch?.version === 'installed-dc-dispatch.v5' && !completeAc
         ? 'blocked'
         : projectWitness(context, fitted.basis.assumption_id)
           ? statusOf([adjusted?.fitted_ac.status ?? 'unresolved', occurrence])
@@ -440,57 +500,101 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       : 0;
   const expectedChargedW = plan.charge ? flow.charger_input_w * plan.charge.efficiency : 0;
   const expectedChargedVa = plan.charge ? flow.charger_input_w / plan.charge.input_power_factor : 0;
+  const dispatch = topology.dc_dispatch;
+  const dispatchDeficit = dispatch && dispatch.requested_load_w - dispatch.delivered_load_w;
+  if (broader)
+    check(
+      'dispatch-measurements',
+      compare(
+        dispatch?.version === 'installed-dc-dispatch.v5' &&
+          fitted &&
+          dispatch.fitted_operating?.basis &&
+          equals(fitted.basis, dispatch.fitted_operating.basis),
+      ),
+      'The DC and AC operating proofs must use the same independently established installed measurements.',
+    );
+  const exactBroadDispatch =
+    (split || assist) &&
+    adjusted &&
+    ('split_phase' in adjusted || 'power_assist' in adjusted) &&
+    dispatchDeficit !== undefined
+      ? acOperatingFlow(
+          adjusted,
+          {
+            delivered_input_w: flow.charger_input_w,
+            delivered_output_w: expectedChargedW,
+            conversion_loss_w: flow.charger_input_w - expectedChargedW,
+          },
+          dispatchDeficit,
+          system.hours,
+        )
+      : undefined;
   check(
     'dispatch',
-    compare(
-      (flexible || flow.unserved_wh === 0) &&
-        (flexible
-          ? flow.delivered_w >= 0 &&
-            flow.delivered_w <= plan.demand.real_w &&
-            near(flow.unserved_wh, (plan.demand.real_w - flow.delivered_w) * system.hours) &&
-            (!plan.standby || flow.delivered_w === 0)
-          : near(flow.delivered_w, plan.demand.real_w)) &&
-        near(flow.requested_w, plan.demand.real_w) &&
-        near(flow.requested_va, plan.demand.apparent_va) &&
-        near(flow.load_a, plan.demand.rms_a) &&
-        near(flow.inverter_input_a, plan.inverter_input_a) &&
-        near(flow.inverter_input_w, plan.inverter_input_w) &&
-        (flexible
-          ? flow.delivered_inverter_input_w >= 0 &&
+    exactBroadDispatch
+      ? compare(
+          flow.delivered_inverter_input_w >= 0 &&
             flow.delivered_inverter_input_w <= plan.inverter_input_w &&
-            (!plan.inversion ||
-              near(
-                flow.delivered_w,
-                flow.delivered_inverter_input_w * inverterEfficiency - deliveredLossW,
-              ))
-          : near(flow.delivered_inverter_input_w, plan.inverter_input_w)) &&
-        near(
-          flow.inverter_loss_w,
-          (flexible ? flow.delivered_inverter_input_w : plan.inverter_input_w) -
-            (plan.inversion ? flow.delivered_w + deliveredLossW : 0),
-        ) &&
-        near(flow.available_charger_input_w, plan.available_charger_input_w) &&
-        near(flow.available_charger_output_w, plan.available_charger_output_w) &&
-        (flow.charger_input_w <= plan.available_charger_input_w ||
-          near(flow.charger_input_w, plan.available_charger_input_w)) &&
-        near(flow.charger_output_w, expectedChargedW) &&
-        near(flow.charger_loss_w, flow.charger_input_w - flow.charger_output_w) &&
-        near(flow.charger_input_va, expectedChargedVa) &&
-        near(
-          flow.external_input_w,
-          plan.inversion || plan.standby
-            ? 0
-            : flow.delivered_w + flow.charger_input_w + fittedLossW,
-        ) &&
-        near(
-          flow.external_input_va,
-          plan.inversion || plan.standby
-            ? 0
-            : plan.demand.apparent_va + flow.charger_input_va + fittedLossVa,
-        ) &&
-        near(flow.rms_voltage_v, plan.rms_voltage_v) &&
-        near(flow.external_input_a, flow.external_input_va / plan.rms_voltage_v),
-    ),
+            flow.charger_input_w >= 0 &&
+            flow.charger_input_w <= plan.available_charger_input_w &&
+            Object.entries(exactBroadDispatch).every(([id, value]) => {
+              const submitted = flow[id as keyof typeof flow];
+              return typeof value === 'number' && typeof submitted === 'number'
+                ? near(value, submitted)
+                : equals(value, submitted);
+            }) &&
+            Boolean(flow.split_phase) === Boolean(exactBroadDispatch.split_phase) &&
+            Boolean(flow.power_assist) === Boolean(exactBroadDispatch.power_assist),
+        )
+      : compare(
+          (flexible || flow.unserved_wh === 0) &&
+            (flexible
+              ? flow.delivered_w >= 0 &&
+                flow.delivered_w <= plan.demand.real_w &&
+                near(flow.unserved_wh, (plan.demand.real_w - flow.delivered_w) * system.hours) &&
+                (!plan.standby || flow.delivered_w === 0)
+              : near(flow.delivered_w, plan.demand.real_w)) &&
+            near(flow.requested_w, plan.demand.real_w) &&
+            near(flow.requested_va, plan.demand.apparent_va) &&
+            near(flow.load_a, plan.demand.rms_a) &&
+            near(flow.inverter_input_a, plan.inverter_input_a) &&
+            near(flow.inverter_input_w, plan.inverter_input_w) &&
+            (flexible
+              ? flow.delivered_inverter_input_w >= 0 &&
+                flow.delivered_inverter_input_w <= plan.inverter_input_w &&
+                (!plan.inversion ||
+                  near(
+                    flow.delivered_w,
+                    flow.delivered_inverter_input_w * inverterEfficiency - deliveredLossW,
+                  ))
+              : near(flow.delivered_inverter_input_w, plan.inverter_input_w)) &&
+            near(
+              flow.inverter_loss_w,
+              (flexible ? flow.delivered_inverter_input_w : plan.inverter_input_w) -
+                (plan.inversion ? flow.delivered_w + deliveredLossW : 0),
+            ) &&
+            near(flow.available_charger_input_w, plan.available_charger_input_w) &&
+            near(flow.available_charger_output_w, plan.available_charger_output_w) &&
+            (flow.charger_input_w <= plan.available_charger_input_w ||
+              near(flow.charger_input_w, plan.available_charger_input_w)) &&
+            near(flow.charger_output_w, expectedChargedW) &&
+            near(flow.charger_loss_w, flow.charger_input_w - flow.charger_output_w) &&
+            near(flow.charger_input_va, expectedChargedVa) &&
+            near(
+              flow.external_input_w,
+              plan.inversion || plan.standby
+                ? 0
+                : flow.delivered_w + flow.charger_input_w + fittedLossW,
+            ) &&
+            near(
+              flow.external_input_va,
+              plan.inversion || plan.standby
+                ? 0
+                : plan.demand.apparent_va + flow.charger_input_va + fittedLossVa,
+            ) &&
+            near(flow.rms_voltage_v, plan.rms_voltage_v) &&
+            near(flow.external_input_a, flow.external_input_va / plan.rms_voltage_v),
+        ),
     'AC delivery, conversion losses and external consumption reconcile independently of the common storage trajectory.',
     { flow },
   );
@@ -506,8 +610,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   derive(
     'installed-ac:rms-demand',
-    'conservative apparent VA / applicable RMS voltage',
-    { point, apparent_va: plan.demand.apparent_va, rms_voltage_v: plan.rms_voltage_v },
+    split
+      ? 'maximum of the independent fitted L1 and L2 RMS current bounds'
+      : 'conservative apparent VA / applicable RMS voltage',
+    {
+      point,
+      apparent_va: plan.demand.apparent_va,
+      rms_voltage_v: plan.rms_voltage_v,
+      ...(split ? { current_bounds: flow.split_phase ?? null } : {}),
+    },
     plan.demand.rms_a,
     'A',
     [],
@@ -515,21 +626,28 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   derive(
     'installed-ac:inversion-input',
-    'AC real watts / inverter path efficiency',
-    { point, inverter: inverter ?? null },
+    flow.power_assist
+      ? 'supplemental AC real watts / inverter path efficiency'
+      : 'AC real watts / inverter path efficiency',
+    {
+      point,
+      inverter: inverter ?? null,
+      ...(flow.power_assist ? { supplemental_output_w: flow.power_assist.inverter_output_w } : {}),
+    },
     plan.inverter_input_w,
     'W',
     [],
     [basis.assumption_id],
   );
-  const endpoint = (instance: string, port: string, conductor: (typeof acConductors)[number]) => {
+  const endpoint = (instance: string, port: string, conductor: FittedAcConductor) => {
     const record = records.get(instance);
     const term = record && fittedAcTermination(record, { instance, port }, conductor);
     return term?.point_id ? key(instance, term.point_id) : undefined;
   };
   const leads = new Map(system.leads.map((lead) => [lead.id, lead]));
   if (
-    leads.size !== expected.segments.length * acConductors.length ||
+    leads.size !==
+      expected.segments.reduce((count, { duty }) => count + conductorsFor(duty).length, 0) ||
     leads.size !== system.leads.length
   )
     throw new TypeError(
@@ -549,7 +667,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         : undefined;
   const isFaultPoint = point.source !== 'off';
   const maxFaultVoltage = Math.max(
-    design.voltage_v,
+    split ? split.line_to_line_v : design.voltage_v,
     design.sources.shore?.voltage_v.max ?? design.voltage_v,
     design.sources.generator?.voltage_v.max ?? design.voltage_v,
   );
@@ -565,12 +683,14 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     ),
     'The route drop premise must leave a positive minimum receiving voltage.',
   );
+  const broadSections =
+    adjusted?.fitted_ac && 'sections' in adjusted.fitted_ac ? adjusted.fitted_ac.sections : [];
   const drop = new Map<string, number>();
   const sectionImpedance = new Map<string, number>();
   const fittedLimits = new Map<string, CircuitLimit[]>();
   for (const segment of expected.segments) {
     const duty = segment.duty;
-    const continuous = Math.max(
+    const estimatedContinuous = Math.max(
       0,
       ...plans.flatMap(({ state, plan }) => {
         if (!plan) return [];
@@ -590,10 +710,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const impedance: number[] = [];
     const currentLimits: CircuitLimit[] = [];
     fittedLimits.set(segment.id, currentLimits);
-    for (const conductor of acConductors) {
+    for (const conductor of conductorsFor(duty)) {
       const id = segment.id + '.' + conductor;
       const lead = leads.get(id);
       if (!lead) throw new TypeError('A fitted AC conductor is missing from the required run.');
+      const continuous =
+        split ||
+        (assist && typeof duty === 'string' && ['external', 'shore', 'generator'].includes(duty))
+          ? (broadSections.find((row) => row.id === id)?.rms_current_upper_a ?? 0)
+          : estimatedContinuous;
       const from = endpoint(segment.from.instance, segment.from.port, conductor);
       const to = endpoint(segment.to.instance, segment.to.port, conductor);
       const mapped =
@@ -602,8 +727,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         from === key(lead.from.endpoint_id, lead.from.point_id ?? '') &&
         to === key(lead.to.endpoint_id, lead.to.point_id ?? '') &&
         lead.conductor === conductor &&
-        lead.from.conductor === conductor &&
-        lead.to.conductor === conductor &&
+        lead.from.conductor === acStockConductor(conductor) &&
+        lead.to.conductor === acStockConductor(conductor) &&
         lead.leg.length_m === segment.length;
       const fit = [lead.from, lead.to].flatMap((term) => {
         const record = records.get(term.endpoint_id);
@@ -671,7 +796,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         occupied.add(from);
         occupied.add(to);
       }
-      if (conductor === 'ac_line' && from) lineDuty.set(from, continuous);
+      if ((conductor === 'ac_line' || conductor === 'ac_line_2') && from)
+        lineDuty.set(from, continuous);
       if (conductor !== 'protective_earth' && lead.leg.ac_impedance_ohm_per_m !== undefined)
         impedance.push(lead.leg.ac_impedance_ohm_per_m * segment.length);
     }
@@ -692,7 +818,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           : duty === 'charger'
             ? chargeA
             : duty === 'external' || (point.source === duty && duty !== 'inverter')
-              ? selectedDuty.service + chargeA
+              ? assist
+                ? flow.external_input_a
+                : selectedDuty.service + chargeA
               : point.source === 'inverter' && duty === 'inverter'
                 ? selectedDuty.service
                 : 0;
@@ -707,7 +835,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
 
   const bonds: Connection[] = [],
     contacts: Connection[] = [];
-  const protectors: { instance: string; contact: Connection; input: string; output: string }[] = [];
+  const protectors: {
+    instance: string;
+    pole: 'ac_line' | 'ac_line_2';
+    contact: Connection;
+    input: string;
+    output: string;
+  }[] = [];
   let contactsUnknown = false;
   const confirmedSwitches = new Set<string>();
   for (const { id, kind } of expected.roles) {
@@ -744,7 +878,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const physical = new Map(
       record.physical_connection_model?.terminals.map((t) => [t.point_id, t.conductor]),
     );
-    const legTerm = (p: string | undefined) => p && physical.get(p);
+    const legTerm = (p: string | undefined) =>
+      p && (split ? acPointConductor(record, p) : physical.get(p));
     for (const relationship of record.conductive_relationships ?? []) {
       const [first, second] = relationship.participants;
       if (
@@ -760,8 +895,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       if (
         !a ||
         !b ||
-        !acConductors.some((type) => type === a) ||
-        !acConductors.some((type) => type === b)
+        !['ac_line', 'ac_line_2', 'ac_neutral', 'protective_earth'].includes(a) ||
+        !['ac_line', 'ac_line_2', 'ac_neutral', 'protective_earth'].includes(b)
       )
         continue;
       const controlled = controls.includes(relationship.id);
@@ -794,21 +929,21 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       };
       if (bond) bonds.push(contact);
       else contacts.push(contact);
-      if (kind === 'protection' && a === 'ac_line' && b === 'ac_line') {
-        const input = endpoint(id, 'input', 'ac_line');
-        const output = endpoint(id, 'output', 'ac_line');
+      if (kind === 'protection' && (a === 'ac_line' || a === 'ac_line_2') && a === b) {
+        const input = endpoint(id, 'input', a);
+        const output = endpoint(id, 'output', a);
         if (
           input &&
           output &&
           [contact.from, contact.to].includes(input) &&
           [contact.from, contact.to].includes(output)
         )
-          protectors.push({ instance: id, contact, input, output });
+          protectors.push({ instance: id, pole: a, contact, input, output });
       }
     }
   }
   const graph = wires.concat(contacts);
-  const service = (conductor: (typeof acConductors)[number]) =>
+  const service = (conductor: FittedAcConductor) =>
     endpoint(flexible && !design.loads.length ? chargerId : 'ac.panel', 'input', conductor);
   const sourceEndpoints = [
     { mode: 'shore', id: 'ac.shore', port: 'source' },
@@ -858,23 +993,29 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   const lineRoot = source && endpoint(source.id, source.port, 'ac_line');
   const neutralRoot = source && endpoint(source.id, source.port, 'ac_neutral');
+  const line2Root = split && source ? endpoint(source.id, source.port, 'ac_line_2') : undefined;
   const line = reachable(lineRoot, graph);
+  const line2 = reachable(line2Root, graph);
   const neutral = reachable(neutralRoot, graph);
   const earth = reachable(service('protective_earth'), graph);
   const energizingPorts = independentInputs.filter((entry) =>
     reachable(service('ac_line'), graph).has(endpoint(entry.id, entry.port, 'ac_line') ?? ''),
   );
-  const sourceTerm = (
-    feed: (typeof sourceEndpoints)[number],
-    conductor: (typeof acConductors)[number],
-  ) => endpoint(feed.id, feed.port, conductor);
+  const sourceTerm = (feed: (typeof sourceEndpoints)[number], conductor: FittedAcConductor) =>
+    endpoint(feed.id, feed.port, conductor);
   if (exact)
     for (const [index, left] of independentInputs.entries()) {
       const leftTerminal = sourceTerm(left, 'ac_line');
+      const leftSecondary = split ? sourceTerm(left, 'ac_line_2') : undefined;
       const reachableLine = reachable(leftTerminal, graph);
+      const reachableSecondary = reachable(leftSecondary, graph);
       for (const right of independentInputs.slice(index + 1)) {
         const rightTerminal = sourceTerm(right, 'ac_line');
-        const connected = rightTerminal && reachableLine.has(rightTerminal);
+        const secondary = split ? sourceTerm(right, 'ac_line_2') : undefined;
+        const connected = [rightTerminal, secondary].some(
+          (terminal) =>
+            terminal && (reachableLine.has(terminal) || reachableSecondary.has(terminal)),
+        );
         check(
           'isolation.' + left.mode + '.' + right.mode,
           compare(
@@ -895,7 +1036,21 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     'transfer',
     expectedReach(
       isFaultPoint
-        ? energizingPorts.length === 1 && energizingPorts[0]?.mode === point.source
+        ? energizingPorts.length === 1 &&
+            energizingPorts[0]?.mode === point.source &&
+            (!split ||
+              (!line.has(line2Root ?? '') &&
+                !neutral.has(lineRoot ?? '') &&
+                !neutral.has(line2Root ?? '') &&
+                !earth.has(lineRoot ?? '') &&
+                !earth.has(line2Root ?? '') &&
+                independentInputs.every(
+                  (entry) =>
+                    entry.mode === point.source ||
+                    !reachable(service('ac_line_2'), graph).has(
+                      sourceTerm(entry, 'ac_line_2') ?? '',
+                    ),
+                )))
         : energizingPorts.length === 0 ||
             (flexible &&
               point.available_sources !== undefined &&
@@ -909,6 +1064,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   const failure = design.loads.some((load) => {
     const outlet = 'ac.outlet.' + load.id;
+    if (split) {
+      if (!isFaultPoint || !point.active_load_ids.includes(load.id)) return false;
+      const relation = assignments?.[load.id];
+      const isolated = { ac_line: line, ac_line_2: line2, ac_neutral: neutral };
+      return (
+        !relation ||
+        splitSignals[relation].some(
+          (signal) => !isolated[signal].has(endpoint(outlet, 'input', signal) ?? ''),
+        )
+      );
+    }
     const lineTerm = endpoint(outlet, 'input', 'ac_line');
     const neutralTerm = endpoint(outlet, 'input', 'ac_neutral');
     return isFaultPoint && (!line.has(lineTerm ?? '') || !neutral.has(neutralTerm ?? ''));
@@ -1007,6 +1173,16 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     // The selected service graph owns the normal load and charger drop. An
     // isolated incoming source has no credited load, but retains its full
     // published source range and independent fault exposure.
+    if (split)
+      return terminal === root
+        ? envelope
+        : {
+            voltage_v: {
+              min: envelope.voltage_v.min - basis.maximum_drop_v,
+              max: envelope.voltage_v.max + basis.maximum_drop_v,
+            },
+            frequency_hz: envelope.frequency_hz,
+          };
     const sectionDrops =
       mode === point.source
         ? path
@@ -1061,7 +1237,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         'The source-specific prospective fault premise must span its energized operating voltage range.',
         { envelope: envelope ?? null, fault: fault ?? null },
       );
-      const activeLine = reachable(root, graph);
+      const secondaryRoot = split ? sourceTerm(feed, 'ac_line_2') : undefined;
+      const externalPhase = mode === 'inverter' ? undefined : design.sources[mode]?.split_phase;
+      const secondary =
+        externalPhase?.connection === 'l1_only' ? [] : [...reachable(secondaryRoot, graph)];
+      const primary = reachable(root, graph);
+      const activeLine = new Set([...primary, ...secondary]);
+      const origin = (terminal: string) => (primary.has(terminal) ? root : secondaryRoot);
       for (const terminal of activeLine) {
         const [instance, pointId] = terminal.split('/');
         const record = records.get(instance!);
@@ -1074,7 +1256,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           group?.length === 1
             ? record.ports?.find((row) => row.id === group[0]!.port_id)
             : undefined;
-        const actual = rangeAt(mode, root, terminal);
+        const actual = rangeAt(mode, origin(terminal), terminal);
         check(
           'envelope.' + mode + '.' + instance + '.' + pointId,
           statusOf([
@@ -1116,9 +1298,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const lineFrom = neutralLineTwin(contact.from);
         const lineTo = neutralLineTwin(contact.to);
         if (!lineFrom || !lineTo || !activeLine.has(lineFrom) || !activeLine.has(lineTo)) continue;
-        const first = rangeAt(mode, root, lineFrom);
-        const last = rangeAt(mode, root, lineTo);
-        const duty = Math.max(0, lineDuty.get(lineFrom) ?? 0, lineDuty.get(lineTo) ?? 0);
+        const first = rangeAt(mode, origin(lineFrom), lineFrom);
+        const last = rangeAt(mode, origin(lineTo), lineTo);
+        const duty =
+          split || assist
+            ? (broadSections.find((section) => section.id === contact.id)?.rms_current_upper_a ?? 0)
+            : Math.max(0, lineDuty.get(lineFrom) ?? 0, lineDuty.get(lineTo) ?? 0);
         const voltage = first &&
           last && {
             voltage_v: {
@@ -1162,14 +1347,36 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       }
     }
 
+  const splitFeed = (mode: AcOperatingState['source']) => {
+    const external = mode === 'shore' || mode === 'generator' ? design.sources[mode] : undefined;
+    const publication = mode === 'inverter' ? inverter?.split_phase?.supply : external?.split_phase;
+    return {
+      dual: publication?.connection === 'split_phase',
+      line_to_line_v: publication?.line_to_line_v,
+      line_2_fault:
+        mode === 'inverter' && split ? split.inverter_line_2_fault : external?.line_2_fault,
+      line_to_line_fault:
+        mode === 'inverter' && split
+          ? split.inverter_line_to_line_fault
+          : external?.line_to_line_fault,
+    };
+  };
   function evaluateFeedProtection(
     mode: AcOperatingState['source'],
     root: string | undefined,
     possibleLine: ReadonlySet<string>,
     fault: typeof sourceFault,
+    pole: 'ac_line' | 'ac_line_2' = 'ac_line',
+    outputStudy = false,
   ) {
     const feedCheck: typeof check = (id, status, reason, details, facts) =>
-      check(exact ? id + '.' + mode : id, status, reason, details, facts);
+      check(
+        exact ? id + '.' + mode + (split ? '.' + pole : outputStudy ? '.assist-output' : '') : id,
+        status,
+        reason,
+        details,
+        facts,
+      );
     const protection = new Map<
       string,
       {
@@ -1180,6 +1387,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       }
     >();
     const envelope = exact ? feedVoltage(mode) : undefined;
+    const phase = split ? splitFeed(mode) : undefined;
+    const lineToLine = phase?.line_to_line_fault;
+    const matchingLineToLine =
+      phase?.line_to_line_v &&
+      lineToLine &&
+      project(lineToLine.assumption_id) &&
+      coversAcRange(lineToLine.working_voltage_v, phase.line_to_line_v)
+        ? lineToLine
+        : undefined;
     const matchingFault =
       fault &&
       project(fault.assumption_id) &&
@@ -1187,19 +1403,65 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         ? fault
         : undefined;
     for (const role of expected.roles.filter((r) => r.kind === 'protection')) {
-      const fitted = protectors.filter(({ instance }) => instance === role.id);
+      const fitted = protectors.filter(
+        ({ instance, pole: installedPole }) => instance === role.id && pole === installedPole,
+      );
       const p = fitted.length === 1 ? fitted[0] : undefined;
       const record = records.get(role.id)!;
       const spec = record.circuit_protection;
       const from = p && (possibleLine.has(p.input) || (exact && possibleLine.has(p.output)));
+      if (
+        split &&
+        !from &&
+        [endpoint(role.id, 'input', pole), endpoint(role.id, 'output', pole)].some(
+          (terminal) => terminal && possibleLine.has(terminal),
+        )
+      )
+        feedCheck(
+          'protection-contact.' + role.id,
+          'blocked',
+          'The energized line needs the exact applicable controlled protective contact.',
+          { pole },
+        );
       if (exact && !from) continue;
+      const counterpart =
+        phase?.dual && protectors.find((row) => row.instance === role.id && row.pole !== pole);
+      const existingFeed = sourceEndpoints.find((feed) => feed.mode === mode);
+      const otherRoot = counterpart && existingFeed && sourceTerm(existingFeed, counterpart.pole);
+      const twoLive = !!(
+        counterpart &&
+        otherRoot &&
+        reachable(otherRoot, graph).has(counterpart.input)
+      );
+      const commonTrip = record.ac_equipment?.split_phase?.common_trip;
+      const joints =
+        p && counterpart
+          ? [p.contact.id, counterpart.contact.id].map((id) => id.slice(role.id.length + 1))
+          : [];
+      const matchedTrip =
+        commonTrip &&
+        joints.every((id) => commonTrip.includes(id)) &&
+        new Set(commonTrip).size === 2;
+      if (
+        split &&
+        typeof twoLive === 'boolean' &&
+        role.id.startsWith('ac.branch-protection.') &&
+        assignments?.[role.id.slice('ac.branch-protection.'.length)] === 'l1_l2' &&
+        !twoLive
+      )
+        feedCheck(
+          'two-pole.' + role.id,
+          'blocked',
+          'A line-to-line branch needs distinct protective contacts on both live poles.',
+          { pole },
+        );
       const reverse =
         p && possibleLine.has(p.output) && !reachable(root, graph, p.contact.id).has(p.input);
       const contactsEstablished =
         p &&
         record.protection?.instances.some(
           (row) =>
-            row.id === (spec?.kind === 'breaker' ? spec.protection_id : undefined) &&
+            (split || row.id === (spec?.kind === 'breaker' ? spec.protection_id : undefined)) &&
             row.function === 'overcurrent' &&
             row.application === 'external_circuit' &&
             row.target?.kind === 'conductive_relationship' &&
@@ -1228,6 +1490,23 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           : [];
       const row = rows.length === 1 ? rows[0] : undefined;
       const clearing = row?.total_clearing;
+      const lineToLineStatus = twoLive
+        ? statusOf([
+            compare(matchedTrip),
+            compare(
+              row && matchingLineToLine
+                ? row.working_voltage_v >= matchingLineToLine.working_voltage_v.max
+                : undefined,
+            ),
+            acFaultQualification(row?.interruption, matchingLineToLine),
+            acFaultQualification(clearing, matchingLineToLine),
+            compare(
+              clearing && matchingLineToLine
+                ? clearing.maximum_s <= matchingLineToLine.maximum_clearing_s
+                : undefined,
+            ),
+          ])
+        : 'satisfied';
       const applicable =
         p && row?.breaker
           ? row.breaker.poles_in_series === 1 &&
@@ -1246,6 +1525,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         statusOf([
           compare(contactsEstablished || undefined),
           compare(applicable),
+          lineToLineStatus,
           ...(exact && from
             ? [
                 compare(
@@ -1276,7 +1556,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             : 'satisfied',
         ]),
         'Independent application, interruption and total-clearing evidence apply to each exact line contact reachable from the selected source.',
-        { fault: matchingFault ?? null, application: row ?? null },
+        {
+          fault: matchingFault ?? null,
+          application: row ?? null,
+          ...(split
+            ? {
+                pole,
+                common_trip: commonTrip ?? null,
+                line_to_line_fault: twoLive ? (matchingLineToLine ?? null) : null,
+              }
+            : {}),
+        },
       );
       if (
         p &&
@@ -1284,6 +1574,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         from &&
         applicable &&
         contactsEstablished &&
+        lineToLineStatus === 'satisfied' &&
         clearing &&
         matchingFault &&
         clearing.maximum_s <= matchingFault.maximum_clearing_s &&
@@ -1296,10 +1587,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           continuous: row.nominal_a ?? row.continuous_a,
           application: row,
         });
-      if ((!exact || mode === point.source) && role.id.startsWith('ac.branch-protection.')) {
-        const residual = qualifiedAcProfile(record)?.residual;
+      if (
+        !outputStudy &&
+        (!exact || mode === point.source) &&
+        role.id.startsWith('ac.branch-protection.') &&
+        (!split || assignments?.[role.id.slice('ac.branch-protection.'.length)] !== 'l1_l2')
+      ) {
+        const profile = qualifiedAcProfile(record);
+        const residual =
+          pole === 'ac_line_2' ? profile?.split_phase?.line_2_residual : profile?.residual;
         check(
-          'residual.' + role.id,
+          'residual.' + role.id + (split ? '.' + pole : ''),
           exact
             ? (() => {
                 const lineTerm = p && {
@@ -1342,7 +1640,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 return acResidualStatus(
                   basis,
                   record,
-                  qualifiedAcProfile(record),
+                  profile && { ...profile, residual },
                   lineTerm,
                   nRange,
                   rangeAt(mode, root, p?.input),
@@ -1375,7 +1673,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     }
     function evaluateCoverage() {
       for (const segment of expected.segments) {
-        const terminal = endpoint(segment.from.instance, segment.from.port, 'ac_line');
+        if (!conductorsFor(segment.duty).includes(pole)) continue;
+        const terminal = endpoint(segment.from.instance, segment.from.port, pole);
         if (!terminal || !possibleLine.has(terminal)) continue;
         const upstream = protectors.filter(
           (p) =>
@@ -1389,12 +1688,23 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const exposure =
           segment.source_exposure && upstream.length === 0 && project(basis.assumption_id);
         const sourceProtection = exposure ? matchingFault?.upstream_protection : undefined;
+        const dualExposure = !!(
+          exposure &&
+          phase?.dual &&
+          conductorsFor(segment.duty).includes('ac_line') &&
+          conductorsFor(segment.duty).includes('ac_line_2')
+        );
+        const llProtection = dualExposure ? matchingLineToLine?.upstream_protection : undefined;
         const letThrough = limits.length
           ? Math.min(...limits.map((row) => row.clearing))
-          : sourceProtection?.maximum_a2s;
+          : sourceProtection && (!dualExposure || llProtection)
+            ? Math.max(sourceProtection.maximum_a2s, llProtection?.maximum_a2s ?? 0)
+            : undefined;
         const maximumTime = limits.length
           ? Math.min(...limits.map((row) => row.maximum_s))
-          : sourceProtection?.maximum_clearing_s;
+          : sourceProtection && (!dualExposure || llProtection)
+            ? Math.max(sourceProtection.maximum_clearing_s, llProtection?.maximum_clearing_s ?? 0)
+            : undefined;
         const protectionCeiling = limits.length
           ? Math.min(...limits.map((row) => row.continuous))
           : 0;
@@ -1402,39 +1712,43 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           letThrough === undefined || maximumTime === undefined
             ? 'unresolved'
             : statusOf(
-                acConductors.flatMap((conductor) => {
-                  const lead = leads.get(segment.id + '.' + conductor)!;
-                  const thermal = lead.leg.thermal;
-                  const current = conductor === 'protective_earth' ? 0 : protectionCeiling;
-                  return [
-                    compare(
-                      thermal
-                        ? thermal.withstand_a2s >= letThrough &&
-                            thermal.ampacity_a >= current &&
-                            thermal.maximum_clearing_s >= maximumTime
-                        : undefined,
-                    ),
-                    ...[lead.from, lead.to].flatMap((term) => {
-                      const record = records.get(term.endpoint_id)!;
-                      const rating = acTerminalRating(
-                        record,
-                        record.connection_points?.find((p) => p.id === term.point_id),
-                      );
-                      return [
-                        compare(
-                          rating?.withstand_a2s === undefined
-                            ? undefined
-                            : rating.withstand_a2s >= letThrough,
-                        ),
-                        compare(
-                          rating?.continuous_a === undefined
-                            ? undefined
-                            : rating.continuous_a >= current,
-                        ),
-                      ];
-                    }),
-                  ];
-                }),
+                conductorsFor(segment.duty)
+                  .filter(
+                    (leg) => leg === pole || leg === 'ac_neutral' || leg === 'protective_earth',
+                  )
+                  .flatMap((conductor) => {
+                    const lead = leads.get(segment.id + '.' + conductor)!;
+                    const thermal = lead.leg.thermal;
+                    const current = conductor === 'protective_earth' ? 0 : protectionCeiling;
+                    return [
+                      compare(
+                        thermal
+                          ? thermal.withstand_a2s >= letThrough &&
+                              thermal.ampacity_a >= current &&
+                              thermal.maximum_clearing_s >= maximumTime
+                          : undefined,
+                      ),
+                      ...[lead.from, lead.to].flatMap((term) => {
+                        const record = records.get(term.endpoint_id)!;
+                        const rating = acTerminalRating(
+                          record,
+                          record.connection_points?.find((p) => p.id === term.point_id),
+                        );
+                        return [
+                          compare(
+                            rating?.withstand_a2s === undefined
+                              ? undefined
+                              : rating.withstand_a2s >= letThrough,
+                          ),
+                          compare(
+                            rating?.continuous_a === undefined
+                              ? undefined
+                              : rating.continuous_a >= current,
+                          ),
+                        ];
+                      }),
+                    ];
+                  }),
               );
         const result =
           upstream.length === 0 && !exposure
@@ -1443,7 +1757,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 compare(
                   exposure
                     ? sourceProtection && matchingFault
-                      ? sourceProtection.maximum_clearing_s <= matchingFault.maximum_clearing_s
+                      ? sourceProtection.maximum_clearing_s <= matchingFault.maximum_clearing_s &&
+                        (!dualExposure ||
+                          (llProtection &&
+                            matchingLineToLine &&
+                            llProtection.maximum_clearing_s <=
+                              matchingLineToLine.maximum_clearing_s))
                       : undefined
                     : true,
                 ),
@@ -1465,22 +1784,142 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     return { protection, evaluateCoverage };
   }
   const selectedFeed = evaluateFeedProtection(point.source, lineRoot, line, sourceFault);
+  if (split) {
+    const phase = splitFeed(point.source);
+    if (phase.dual)
+      evaluateFeedProtection(
+        point.source,
+        line2Root,
+        line2,
+        phase.line_2_fault,
+        'ac_line_2',
+      ).evaluateCoverage();
+    for (const id of point.active_load_ids.filter((id) => assignments?.[id] === 'l1_l2')) {
+      const role = 'ac.branch-protection.' + id;
+      const record = records.get(role)!;
+      const residual = qualifiedAcProfile(record)?.split_phase?.residual;
+      const trip = basis.residual_trip;
+      const ports = protectors.filter((row) => row.instance === role);
+      const identities = ports.flatMap(({ input, contact }) => [
+        { point: input.slice(role.length + 1), contact: contact.id.slice(role.length + 1) },
+      ]);
+      const protectiveEarth = endpoint(role, 'input', 'protective_earth');
+      const exactSensing =
+        residual &&
+        ports.length === 2 &&
+        residual.sensing === 'differential_two_lines' &&
+        residual.conductor_points.length === 2 &&
+        residual.relationship_ids.length === 2 &&
+        identities.every(
+          ({ point, contact }) =>
+            residual.conductor_points.includes(point) &&
+            residual.relationship_ids.includes(contact),
+        ) &&
+        ports.every(
+          ({ input, output, contact }) => !reachable(output, graph, contact.id).has(input),
+        );
+      const frequency = feedVoltage(point.source)?.frequency_hz;
+      check(
+        'residual.' + role,
+        basis.branch_residual_protection === 'not_required'
+          ? 'satisfied'
+          : basis.branch_residual_protection === 'unresolved'
+            ? 'unresolved'
+            : statusOf([
+                compare(residual ? exactSensing : undefined),
+                compare(
+                  protectiveEarth
+                    ? earth.has(protectiveEarth) &&
+                        !line.has(protectiveEarth) &&
+                        !line2.has(protectiveEarth)
+                    : undefined,
+                ),
+                acOperatingRangeStatus(
+                  phase.line_to_line_v && frequency
+                    ? { voltage_v: phase.line_to_line_v, frequency_hz: frequency }
+                    : undefined,
+                  residual?.voltage_v,
+                  residual?.frequency_hz,
+                ),
+                compare(
+                  residual && basis.residual_limit_ma !== undefined
+                    ? residual.maximum_trip_current_ma <= basis.residual_limit_ma
+                    : undefined,
+                ),
+                compare(
+                  residual && trip
+                    ? residual.test_waveform === trip.waveform &&
+                        coversAcRange(residual.test_current_ma, trip.test_current_ma) &&
+                        residual.maximum_trip_s <= trip.maximum_trip_s
+                    : undefined,
+                ),
+                compare(
+                  residual
+                    ? ports.every(
+                        ({ output }) => (lineDuty.get(output) ?? 0) <= residual.continuous_a,
+                      )
+                    : undefined,
+                ),
+              ]),
+        'Residual-current sensing covers the actual two live conductors without borrowing a neutral or PE path.',
+        { residual },
+      );
+    }
+  }
+  if (assist && flow.power_assist?.state === 'supplementing') {
+    const output = endpoint(inverterId, 'output', 'ac_line');
+    const input = endpoint(inverterId, 'input', 'ac_line');
+    const cut = contacts.filter(
+      (contact) =>
+        [contact.from, contact.to].includes(output!) && [contact.from, contact.to].includes(input!),
+    );
+    const downstream = cut.length === 1 ? reachable(output, graph, cut[0]!.id) : new Set<string>();
+    check(
+      'assist-output-fault',
+      statusOf([
+        compare(
+          (assist.combined_fault && project(assist.combined_fault.assumption_id)) || undefined,
+        ),
+        compare(downstream.size > 0 && (input ? !downstream.has(input) : false)),
+      ]),
+      'Supplemental operation needs an independent combined fault study on the exact protected output side.',
+    );
+    evaluateFeedProtection(
+      point.source,
+      output,
+      downstream,
+      assist.combined_fault,
+      'ac_line',
+      true,
+    ).evaluateCoverage();
+  }
   const { protection } = selectedFeed;
   if (exact)
     for (const feed of exactFeeds) {
-      if (feed.mode !== point.source && feed.state !== 'unavailable')
+      if (feed.mode !== point.source && feed.state !== 'unavailable') {
+        if (split && splitFeed(feed.mode).dual) {
+          const root = sourceTerm(feed, 'ac_line_2');
+          evaluateFeedProtection(
+            feed.mode,
+            root,
+            reachable(root, graph),
+            splitFeed(feed.mode).line_2_fault,
+            'ac_line_2',
+          ).evaluateCoverage();
+        }
         evaluateFeedProtection(
           feed.mode,
           feed.root,
           reachable(feed.root, graph),
           feed.fault,
         ).evaluateCoverage();
+      }
     }
   const loads = [
     ...point.active_load_ids.map((id) => ({ id, instance: 'ac.outlet.' + id, port: 'input' })),
     ...(flow.charger_input_w > 0 ? [{ id: 'charger', instance: chargerId, port: 'input' }] : []),
   ];
-  for (const load of loads) {
+  for (const load of split ? [] : loads) {
     const circuit = traceRoute(lineRoot, endpoint(load.instance, load.port, 'ac_line'), graph);
     const neutralCircuit = traceRoute(
       neutralRoot,

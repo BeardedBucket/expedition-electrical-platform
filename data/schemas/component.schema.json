@@ -4469,6 +4469,468 @@
               }
             }
           }
+        },
+        "split_phase": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["terminals"],
+          "properties": {
+            "terminals": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "ac_line": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "ac_line_2": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "ac_neutral": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "protective_earth": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  }
+                }
+              },
+              "maxProperties": 24
+            },
+            "supply": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["connection", "l1_a", "neutral_a"],
+              "properties": {
+                "connection": {
+                  "enum": ["split_phase", "l1_only"]
+                },
+                "phase_angle_degrees": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 360
+                },
+                "line_to_line_v": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "l1_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "l2_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "neutral_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "line_2_residual": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "protective_function",
+                "relationship_id",
+                "source_ref_ids",
+                "maximum_trip_current_ma"
+              ],
+              "properties": {
+                "protective_function": {
+                  "const": "residual_current"
+                },
+                "relationship_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "source_ref_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "maxItems": 24,
+                  "minItems": 1
+                },
+                "maximum_trip_current_ma": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "application": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sensing",
+                    "line_point_id",
+                    "neutral_point_id",
+                    "neutral_relationship_id",
+                    "voltage_v",
+                    "frequency_hz",
+                    "continuous_a",
+                    "test_waveform",
+                    "test_current_ma",
+                    "maximum_trip_s"
+                  ],
+                  "properties": {
+                    "sensing": {
+                      "const": "differential_line_neutral"
+                    },
+                    "line_point_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                      "maxLength": 128
+                    },
+                    "neutral_point_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                      "maxLength": 128
+                    },
+                    "neutral_relationship_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                      "maxLength": 128
+                    },
+                    "voltage_v": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    "frequency_hz": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    "continuous_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "additional_conditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "maxItems": 24
+                    },
+                    "test_waveform": {
+                      "const": "sinusoidal_ac"
+                    },
+                    "test_current_ma": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    },
+                    "maximum_trip_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            },
+            "common_trip": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "uniqueItems": true,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "residual": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sensing",
+                "conductor_points",
+                "relationship_ids",
+                "test_waveform",
+                "test_current_ma",
+                "maximum_trip_current_ma",
+                "maximum_trip_s",
+                "voltage_v",
+                "frequency_hz",
+                "continuous_a"
+              ],
+              "properties": {
+                "sensing": {
+                  "enum": ["differential_two_lines", "differential_two_lines_neutral"]
+                },
+                "conductor_points": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "uniqueItems": true,
+                  "minItems": 2,
+                  "maxItems": 3
+                },
+                "relationship_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "uniqueItems": true,
+                  "minItems": 2,
+                  "maxItems": 3
+                },
+                "test_waveform": {
+                  "const": "sinusoidal_ac"
+                },
+                "test_current_ma": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "maximum_trip_current_ma": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "maximum_trip_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "voltage_v": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "frequency_hz": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "max": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "continuous_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          }
+        },
+        "power_assist": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode_id",
+            "external_sources",
+            "input_voltage_v",
+            "input_frequency_hz",
+            "synchronization",
+            "export_control",
+            "charging_response",
+            "external_input",
+            "supplement",
+            "combined_output"
+          ],
+          "properties": {
+            "mode_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "external_sources": {
+              "type": "array",
+              "items": {
+                "enum": ["shore", "generator"]
+              },
+              "uniqueItems": true,
+              "minItems": 1,
+              "maxItems": 2
+            },
+            "input_voltage_v": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "input_frequency_hz": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "synchronization": {
+              "const": "tracks_selected_external_source"
+            },
+            "export_control": {
+              "const": "prevents_reverse_power"
+            },
+            "charging_response": {
+              "const": "reduce_then_restore"
+            },
+            "external_input": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["real_w", "apparent_va", "rms_a"],
+              "properties": {
+                "real_w": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "apparent_va": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "rms_a": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "supplement": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["real_w", "apparent_va", "rms_a"],
+              "properties": {
+                "real_w": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "apparent_va": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "rms_a": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "combined_output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["real_w", "apparent_va", "rms_a"],
+              "properties": {
+                "real_w": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "apparent_va": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "rms_a": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
         }
       }
     },
