@@ -123,6 +123,8 @@ export interface DcDesignLoad {
   readonly voltage_v: number;
   readonly running_power_w: number;
   readonly branch_length_m: number;
+  /** A retained exact branch breaker selected by the project in v14. */
+  readonly fixed_protector_id?: string;
   readonly requires_isolation?: boolean;
 }
 
@@ -309,6 +311,7 @@ export interface DcFittedOperationBasis {
 }
 
 export interface DcDesignInput {
+  readonly automatic_dc_fault_basis?: import('./dc-fault-contracts.js').AutomaticDcFaultBasis;
   readonly schema_version:
     | 'dc-system-design.v1'
     | 'dc-system-design.v2'
@@ -322,7 +325,9 @@ export interface DcDesignInput {
     | 'dc-system-design.v10'
     | 'dc-system-design.v11'
     | 'dc-system-design.v12'
-    | 'dc-system-design.v13';
+    | 'dc-system-design.v13'
+    | 'dc-system-design.v14'
+    | 'dc-system-design.v15';
   readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
@@ -397,10 +402,18 @@ export const usesMissionDesign = (input: DcDesignInput) =>
 export const usesExpandedFit = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v10' ||
   input.schema_version === 'dc-system-design.v11' ||
+  usesAutomaticDcFaults(input) ||
   usesFittedOperation(input);
 
+export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v15';
+
+export const usesAutomaticDcFaults = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v14' || usesPhysicalDcFaultSites(input);
+
 export const usesCompleteFittedProof = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v13';
+  input.schema_version === 'dc-system-design.v13' ||
+  (usesAutomaticDcFaults(input) && input.fitted_operation !== undefined);
 
 export const usesFittedOperation = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v12' || usesCompleteFittedProof(input);

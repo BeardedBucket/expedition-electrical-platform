@@ -38,6 +38,7 @@ export interface FittedWiringHandoff
     Pick<
       InstalledPowerTopology,
       | 'source_protection'
+      | 'automatic_dc_faults'
       | 'fitted_conductors'
       | 'return_links'
       | 'installed_circuits'
@@ -520,6 +521,7 @@ export const bindProductSelection = (
       component_instances,
       bindings,
       source_protection,
+      automatic_dc_faults,
       fitted_conductors,
       return_links,
       installed_circuits,
@@ -555,6 +557,7 @@ export const bindProductSelection = (
           ...topology,
           bindings: [...topology.bindings, ...(bindings ?? [])],
           ...(source_protection === undefined ? {} : { source_protection }),
+          ...(automatic_dc_faults === undefined ? {} : { automatic_dc_faults }),
           ...(fitted_conductors === undefined ? {} : { fitted_conductors }),
           ...(return_links === undefined ? {} : { return_links }),
           ...(installed_circuits === undefined ? {} : { installed_circuits }),

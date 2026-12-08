@@ -1,3 +1,4 @@
+import { faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
@@ -551,6 +552,8 @@ export function evaluateInstalledCircuits(
   resolveDefault: typeof resolveProjectDefault,
   registryVersion: string,
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
+  derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
+  physicalFaultCases?: ReadonlyMap<string, readonly Range[]>,
 ) {
   const { topology, request, edges, bindings, componentFor, consume, decide, derive } = context;
   const results = new Map<
@@ -572,7 +575,8 @@ export function evaluateInstalledCircuits(
   );
   const assumption = (id: string | undefined) =>
     id !== undefined && request.assumptions.some((a) => a.id === id && !!a.statement.trim());
-  for (const circuit of topology.installed_circuits ?? []) {
+  for (const installed of topology.installed_circuits ?? []) {
+    const circuit = derivedCircuits?.get(installed.protective_edge_id) ?? installed;
     const protective = edges.get(circuit.protective_edge_id);
     const supply = request.requirements.supplies.find((s) => s.id === circuit.supply_id);
     if (
@@ -895,18 +899,41 @@ export function evaluateInstalledCircuits(
             within(fault.ac_power_factor, qualification.ac_power_factor)) ||
             undefined;
     };
+    const automaticFault =
+      derivedCircuits?.has(protective.id) && fault?.dc_time_constant_ms !== undefined
+        ? {
+            prospective_a: fault.prospective_a,
+            working_voltage_v: volts,
+            dc_time_constant_ms: fault.dc_time_constant_ms,
+          }
+        : undefined;
+    const physicalCases = physicalFaultCases?.get(protective.id);
+    const physicalQualification = (publication: FaultQualification | undefined, floor: boolean) =>
+      automaticFault && publication && physicalCases
+        ? statusOf([
+            dcFaultQualification(publication, {
+              ...automaticFault,
+              prospective_a: publication.prospective_a,
+            }),
+            faultEnclosureStatus(publication.prospective_a, physicalCases, floor),
+          ])
+        : 'unresolved';
     const interruptApplies = contextCovered(a?.interruption);
     check(
       'interruption',
-      compare(
-        a?.use === 'supplemental'
-          ? false
-          : a && fault && interruptApplies
-            ? fault.prospective_a.max > a.interruption.prospective_a.max
+      automaticFault && a?.use !== 'supplemental'
+        ? physicalCases
+          ? physicalQualification(a?.interruption, false)
+          : dcFaultQualification(a?.interruption, automaticFault)
+        : compare(
+            a?.use === 'supplemental'
               ? false
-              : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
-            : undefined,
-      ),
+              : a && fault && interruptApplies
+                ? fault.prospective_a.max > a.interruption.prospective_a.max
+                  ? false
+                  : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
+                : undefined,
+          ),
       'Primary interruption needs an applicable fault-current envelope and explicit source/loop evidence. Supplemental ratings cannot serve alone.',
       fault ?? null,
     );
@@ -919,7 +946,16 @@ export function evaluateInstalledCircuits(
         : undefined;
     check(
       'clearing',
-      compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
+      automaticFault
+        ? statusOf([
+            physicalCases
+              ? physicalQualification(a?.total_clearing, true)
+              : dcFaultQualification(a?.total_clearing, automaticFault),
+            compare(
+              a?.total_clearing && fault && a.total_clearing.maximum_s <= fault.maximum_clearing_s,
+            ),
+          ])
+        : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
       'Qualified total clearing over both credible fault bounds is required. Melting or unrelated test points cannot establish clearing.',
       clearing ?? null,
     );

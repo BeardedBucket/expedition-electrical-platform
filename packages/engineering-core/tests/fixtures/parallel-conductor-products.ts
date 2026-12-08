@@ -16,7 +16,7 @@ const response = { maximum_a: 55, maximum_s: 0.2 };
 const usefulStockId = 'fictional-paired-copper-10';
 const heavyStockId = 'fictional-single-copper-25';
 
-function fittedPort(record: ComponentLibraryRecord, portId: string) {
+export function fittedPort(record: ComponentLibraryRecord, portId: string) {
   const model = record.physical_connection_model!;
   const points = [...record.connection_points!];
   const terminals = [...model.terminals];
