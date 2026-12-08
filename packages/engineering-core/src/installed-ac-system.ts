@@ -1,4 +1,5 @@
 import { planWithFittedAcLoss } from './ac-fitted-operation.js';
+import { verifyOccurrence } from './scheduled-service-occurrence.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { AcOperatingState, InstalledAcSystem } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -368,21 +369,37 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       nominalPlan,
       fitted.scheduled_event,
       flow.charger_input_w,
+      fitted.version === 'fitted-ac-operating.v2',
+      volts,
     );
   const plan = adjusted || nominalPlan;
   if (fitted) {
+    const event = fitted.scheduled_event;
+    const service =
+      event && system.requirements.loads.find(({ id }) => id === event.load_id)?.startup;
+    const occurrence =
+      fitted.version === 'fitted-ac-operating.v2'
+        ? verifyOccurrence(
+            event,
+            fitted.basis.scheduled_ac_events,
+            service?.kind === 'event' ? service.duration_s : undefined,
+          )
+        : (event?.status ?? 'satisfied');
     check(
       'fitted-energy',
-      projectWitness(context, fitted.basis.assumption_id)
-        ? statusOf([
-            adjusted?.fitted_ac.status ?? 'unresolved',
-            fitted.scheduled_event?.status ?? 'satisfied',
-          ])
-        : 'unresolved',
+      topology.dc_dispatch?.version === 'installed-dc-dispatch.v5' &&
+        fitted.version !== 'fitted-ac-operating.v2'
+        ? 'blocked'
+        : projectWitness(context, fitted.basis.assumption_id)
+          ? statusOf([adjusted?.fitted_ac.status ?? 'unresolved', occurrence])
+          : 'unresolved',
       'The active line and neutral routes establish fitted real loss, voltage and the scheduled operating point.',
       adjusted?.fitted_ac ?? {},
     );
-  } else if (topology.dc_dispatch?.version === 'installed-dc-dispatch.v4') {
+  } else if (
+    topology.dc_dispatch?.version === 'installed-dc-dispatch.v4' ||
+    topology.dc_dispatch?.version === 'installed-dc-dispatch.v5'
+  ) {
     check(
       'fitted-energy',
       'unresolved',

@@ -5,6 +5,7 @@ import {
 } from './conditional-engineering.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { missionBatteryLimit } from './mission-storage.js';
+import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import { verifyInstalledFittedOperation } from './installed-fitted-operating.js';
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { evaluateSourceProtectionCoverage } from './source-protection-coverage.js';
@@ -1491,6 +1492,10 @@ export const evaluateInstalledPowerTopology = (
           event &&
           context.topology.ac_system?.requirements.loads.find(({ id }) => id === event.load_id)
             ?.startup;
+        const serviceInterval =
+          service?.kind === 'event'
+            ? eventServiceInterval(service.minimum_repeat_interval_s, event)
+            : undefined;
         const limit =
           bankVolts === undefined || !port
             ? undefined
@@ -1502,16 +1507,17 @@ export const evaluateInstalledPowerTopology = (
                 soc: { min: basis.minimum_soc, max: basis.maximum_soc },
                 nominal_bank_voltage_v: bankVolts,
                 maximum_feeder_drop_v:
-                  dispatch?.version === 'installed-dc-dispatch.v4'
+                  dispatch?.version === 'installed-dc-dispatch.v4' ||
+                  dispatch?.version === 'installed-dc-dispatch.v5'
                     ? 0
                     : basis.maximum_feeder_drop_v,
                 ...(event?.status === 'satisfied' && service?.kind === 'event'
                   ? {
                       timed: {
                         duration_s: service.duration_s,
-                        ...(service.minimum_repeat_interval_s === undefined
+                        ...(serviceInterval === undefined
                           ? {}
-                          : { minimum_repeat_interval_s: service.minimum_repeat_interval_s }),
+                          : { minimum_repeat_interval_s: serviceInterval }),
                       },
                     }
                   : {}),
@@ -1589,14 +1595,23 @@ export const evaluateInstalledPowerTopology = (
         (Math.abs(declaredLoads - dispatch.requested_load_w) > (tolerance ?? 0) ||
           (aggregate !== undefined && aggregate.current_a !== dispatch.storage_current_a) ||
           (dispatch.discharge_enabled === false && dispatch.storage_current_a > 0));
-      if (dispatch?.version === 'installed-dc-dispatch.v4') {
+      if (
+        dispatch?.version === 'installed-dc-dispatch.v4' ||
+        dispatch?.version === 'installed-dc-dispatch.v5'
+      ) {
         const source = fittedDispatch && context.assumptions.get(fittedDispatch.assumption_id);
+        let finding: string | undefined;
+        const status = verifyInstalledFittedOperation(context, (issue) => {
+          finding = issue;
+        });
         decide(
           'fitted-dc-operating:' + bank.id,
-          verifyInstalledFittedOperation(context),
+          status,
           'fitted_dc_operating',
-          'The fitted operating contract carries the house-side circuit and terminal power adjustment.',
-          { fitted: fittedDispatch ?? null },
+          dispatch.version === 'installed-dc-dispatch.v5'
+            ? 'The installed operating inventory independently reconciles the required routed sections, terminal loads, source inputs and battery terminal balance.'
+            : 'The fitted operating contract carries the house-side circuit and terminal power adjustment.',
+          { fitted: fittedDispatch ?? null, ...(finding ? { finding } : {}) },
           [],
           source && fittedDispatch ? [fittedDispatch.assumption_id] : [],
         );

@@ -75,12 +75,19 @@ export interface InstalledPowerTopology {
       | 'installed-dc-dispatch.v1'
       | 'installed-dc-dispatch.v2'
       | 'installed-dc-dispatch.v3'
-      | 'installed-dc-dispatch.v4';
+      | 'installed-dc-dispatch.v4'
+      | 'installed-dc-dispatch.v5';
     readonly fitted_operating?: {
-      readonly version: 'fitted-dc-operating.v1';
+      readonly version: 'fitted-dc-operating.v1' | 'fitted-dc-operating.v2';
       readonly assumption_id: string;
       readonly status: import('./engineering-passport-contracts.js').PassportStatus;
       readonly house_adjustment_w: number;
+      /** Actual source resource and input terminals. Installed v5 rederives both from its exact source routes. */
+      readonly sources?: readonly {
+        readonly domain_id: string;
+        readonly terminal_w: number;
+        readonly resource_w: number;
+      }[];
       readonly basis?: import('./dc-system-design-contracts.js').DcFittedOperationBasis;
       readonly domains?: readonly import('./fitted-operating-losses.js').FittedDcRadialInput[];
     };

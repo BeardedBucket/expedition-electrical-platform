@@ -9,6 +9,7 @@ import {
 } from './circuit-sizing.js';
 import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-library.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
+import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import {
   storagePhysicalBinding,
@@ -115,13 +116,15 @@ export function evaluateInstalledAcStartup(
     otherLoads.every(({ current }) => current !== undefined);
   const dcLoadW = ordinary.reduce((sum, source) => sum + (source.watts ?? 0), 0);
   const bankA = inverterA + otherLoads.reduce((sum, load) => sum + (load.current ?? 0), 0);
+  const interval = eventServiceInterval(
+    startup.minimum_repeat_interval_s,
+    ac.fitted_operating?.scheduled_event,
+  );
   const event = (current_a: number): ServiceEvent => ({
     current_a,
     duration_s: startup.duration_s,
     kind: 'repeating',
-    ...(startup.minimum_repeat_interval_s === undefined
-      ? {}
-      : { minimum_interval_s: startup.minimum_repeat_interval_s }),
+    ...(interval === undefined ? {} : { minimum_interval_s: interval }),
   });
   const sharing = premise.current_sharing;
   const share = sharing?.maximum_string_fraction;
@@ -434,7 +437,9 @@ export function evaluateInstalledAcStartup(
     // one exact protected branch. Qualify the positive approach here and
     // leave the shared return duty and resistance on its owning section.
     const sharedReturn =
-      dcDispatch.version === 'installed-dc-dispatch.v4' && run?.fault_return_wire_edge_id;
+      (dcDispatch.version === 'installed-dc-dispatch.v4' ||
+        dcDispatch.version === 'installed-dc-dispatch.v5') &&
+      run?.fault_return_wire_edge_id;
     const bridged =
       sharedReturn &&
       runs.get(sharedReturn)?.return_link_ids?.length &&

@@ -1,16 +1,46 @@
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
+import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ConductorLeg, Termination } from './installed-circuit.js';
 import { circuitLegResistance } from './installed-circuit.js';
 import { solveFittedDcRadial } from './fitted-operating-losses.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import { checkFittedOperatingInventory } from './installed-fitted-operating-inventory.js';
 
-export function verifyInstalledFittedOperation(context: InstalledSystemContext) {
+export function verifyInstalledFittedOperation(
+  context: InstalledSystemContext,
+  finding: (issue: string) => void,
+) {
   const { topology } = context;
   const dispatch = topology.dc_dispatch;
   const fit = dispatch?.fitted_operating;
+  const reject = (subject: string, status: 'blocked' | 'unresolved') => {
+    if (dispatch?.version === 'installed-dc-dispatch.v5') finding(subject);
+    return status;
+  };
+  const physicalEndpoints = new Map([
+    ...(topology.source_protection?.physical_endpoints ?? []).map(
+      ({ endpoint_id, binding_id }) => [endpoint_id, binding_id] as const,
+    ),
+    ...(topology.source_protection?.external_source_bindings ?? []).map(
+      ({ domain_id, binding_id }) => [domain_id, binding_id] as const,
+    ),
+    ...(topology.storage_assembly
+      ? [
+          [
+            topology.storage_assembly.bank_binding_id,
+            topology.storage_assembly.rail_binding_id,
+          ] as const,
+        ]
+      : []),
+  ]);
   if (!fit || !projectWitness(context, fit.assumption_id) || !fit.domains?.length || !fit.basis)
     return 'unresolved';
+  if (
+    dispatch.version === 'installed-dc-dispatch.v5' &&
+    fit.assumption_id !== fit.basis.assumption_id
+  )
+    return reject('fitted measurement premises disagree', 'blocked');
   const run = new Map(
     [
       ...(topology.fitted_conductors ?? []),
@@ -40,22 +70,44 @@ export function verifyInstalledFittedOperation(context: InstalledSystemContext) 
         (row) => row.mating_family === term.mating_family && row.material === leg.material,
       ),
     );
+    const terminalLimits =
+      dispatch.version === 'installed-dc-dispatch.v5'
+        ? terms.map((term) => {
+            const binding = context.bindings.get(
+              physicalEndpoints.get(term.endpoint_id) ?? term.endpoint_id,
+            );
+            const instance = binding?.instance_id ?? term.endpoint_id;
+            const record = context.instances.has(instance)
+              ? context.componentFor(instance)
+              : undefined;
+            return record && hasCurrentCanonicalVerification(record)
+              ? record.connection_points?.find(({ id }) => id === term.point_id)?.termination_rating
+                  ?.continuous_a
+              : undefined;
+          })
+        : [];
     return (
+      terminalLimits.every((limit) => limit !== undefined && entry.maximum_current_a <= limit) &&
       contacts.every((rows) => rows.length === 1) &&
       r === entry.conductor_ohm &&
       contacts.reduce((sum, rows) => sum + rows[0]!.resistance_ohm, 0) === entry.contact_ohm &&
       entry.maximum_current_a <= leg.thermal.ampacity_a
     );
   };
+  const radials: ReturnType<typeof solveFittedDcRadial>[] = [];
   const results = fit.domains.map(({ root, edges, nodes }) => {
     for (const edge of edges)
       for (const section of edge.sections) {
         if (!section.run_id || known.has(section.id) || knownRuns.has(section.run_id))
-          return 'blocked' as const;
+          return reject(
+            'missing or duplicate physical conductor ownership at ' + section.id,
+            'blocked',
+          );
         known.add(section.id);
         knownRuns.add(section.run_id);
         const installed = run.get(section.run_id);
-        if (!installed) return 'unresolved' as const;
+        if (!installed)
+          return reject('unestablished physical conductor at ' + section.run_id, 'unresolved');
         const positive = [
           { leg: installed.outgoing, terminations: installed.terminations },
           ...(installed.parallel_feeder?.additional_legs ?? []).filter(
@@ -82,7 +134,10 @@ export function verifyInstalledFittedOperation(context: InstalledSystemContext) 
             matchesLeg(section.path.return[i]!, leg, terminations),
           )
         )
-          return 'blocked' as const;
+          return reject(
+            'conductor, termination or return evidence differs at ' + section.run_id,
+            'blocked',
+          );
         if (section.passive_device) {
           const { instance_id, relationship_id } = section.passive_device;
           const exact = [...context.edges.values()].find(
@@ -105,6 +160,7 @@ export function verifyInstalledFittedOperation(context: InstalledSystemContext) 
         } else if (section.path.passive_ohm !== 0) return 'blocked' as const;
       }
     const solved = solveFittedDcRadial(root, edges, nodes);
+    radials.push(solved);
     if (
       root.id === 'storage.dc' &&
       solved.root_w !== undefined &&
@@ -116,9 +172,18 @@ export function verifyInstalledFittedOperation(context: InstalledSystemContext) 
       const current = solved.root_w / root.voltage_v;
       const declared = dispatch.storage_current_a;
       if (Math.abs(current - declared) > 1e-7 * Math.max(1, Math.abs(current), Math.abs(declared)))
-        return 'blocked' as const;
+        return reject('storage root current differs from full service dispatch', 'blocked');
     }
     return solved.status;
   });
+  if (dispatch.version === 'installed-dc-dispatch.v5') {
+    if (fit.version !== 'fitted-dc-operating.v2') return 'blocked';
+    if (radials.length !== fit.domains.length) return statusOf(results);
+    return statusOf([
+      fit.status,
+      ...results,
+      checkFittedOperatingInventory(context, dispatch, fit, fit.domains, radials, finding),
+    ]);
+  }
   return statusOf([fit.status, ...results]);
 }

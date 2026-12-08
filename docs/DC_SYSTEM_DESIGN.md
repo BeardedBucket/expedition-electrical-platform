@@ -806,6 +806,74 @@ waveform simulation, and normative field authority are outside this
 contract. The proposed protection policy is inactive. Installation
 safety is `not_evaluated`.
 
+### Independent installed qualification
+
+Design input `dc-system-design.v13` produces result
+`dc-system-design-result.v14`, installed proof 1.18.0, dispatch v5 and
+fitted DC/AC operating evidence v2. Design input v12 and result v13
+retain the intermediate interpretation for exact reconstruction.
+Current design entry points require the new fitted-proof version for
+loss-inclusive qualification.
+
+The installed evaluator independently identifies active routes from
+the coincident project demand and checked source dispatch. The
+effective installed graph owns the ordered sections and conductive
+relationships inside each refined wire. Reciprocal directional views
+represent one physical path. The storage slack and its distribution
+rails retain connectivity across zero crossings. An inactive source
+still has its separate wiring, isolation and fault obligations.
+
+The installed consumer checks each voltage reference, named terminal
+duty and fitted conductor against the physically selected route and
+measured basis. It reconciles the storage rail against the active
+string set including the fitted string resistance and verifies
+independent source resource and converter input powers. The PV string
+network owns the input-side loss up to its controller terminal. The
+house adjustment follows from independently established terminal
+balance and ordered route demand. A supplied status cannot establish
+admission.
+
+The AC proof keeps the external source, configured service current,
+combined input, pass-through, and charger input/output boundaries
+distinct. At each physical boundary it reports useful real demand,
+the applicable downstream loss bounds and the receiving voltage
+range. The charger search retains the qualified side of a
+24-division bracket using simultaneously dispatched pass-through
+and charging demand. That count provides sub-milliwatt resolution
+for the supported service and bounds computational work. The search
+grants no engineering tolerance and reduction still requires the
+source-owned response evidence. An upper loss or drop bound outside
+a limit withholds qualification. An independently incompatible real
+load, frequency or measured resistance is adverse.
+
+A required full-service interval must reconcile both the fitted
+resource-to-useful-load balance and the battery terminal energy to
+the stored energy change. A fallback trajectory retains diagnostic
+value and grants no fitted adequacy or runtime credit. Recurring
+and source-removal evaluations run the same interval checks against
+the same installation. A projection outside its fitted witness
+retains the established lower bound separately from any finite mission
+qualification.
+
+An explicit occurrence retains its profile span and actual
+start-to-start separation from the preceding shared service event.
+The installed timed consumers apply that separation to published
+inverter, active battery, feeder and protector evidence, including
+the seam of a repeated profile. A service event spanning a declared
+operating-state subdivision is unresolved within this bounded
+contract. This includes a change of selected source or available
+supply. Overlap is adverse. Energy is debited only for the actual
+subintervals, and unscheduled envelopes have no event energy.
+
+| Completion boundary | Owner and units | Independent check |
+| --- | --- | --- |
+| Effective radial network and terminal duty | Installed routing and project coincident operating point, node V and terminal W/A | Exact active sections, ordered physical contacts, applied load model, directional dispatch and storage slack |
+| Source resource and conversion input | Project source limit and actual converter terminals, W/V/A | Per-source input-wire or PV-string loss and audited source availability |
+| Active storage rail | Installed active string set, measured Ω and applicable member/feeder ratings | Rail V, aggregate A, independent terminal watts and charge/discharge balance |
+| AC source, pass-through, shared input and charger | Source/qualified equipment ratings in W, VA, A, V and Hz | Physical boundary loss, conservative AC current/voltage bound, charger output and supported charge reduction |
+| Required chronological reconciliation | Fitted loss and trajectory consumers, Wh and hours | Full-service interval and storage balances for finite, recurring and counterfactual service |
+| Shared service recovery | Project occurrence start in hours and equipment recovery in seconds | Exact schedule gap, active shared service duty, and applicable timed evidence |
+
 ## Extension order
 
 Integrated review can extend transfer configurations and interlocks, detailed

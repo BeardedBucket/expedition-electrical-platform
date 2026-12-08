@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { designDcSystems, type DcDesignInput } from '../src/dc-system-design.js';
+import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { proposeDcDispatch } from '../src/dc-system-design-operating.js';
 import {
   solveFittedAcSeries,
@@ -7,8 +7,10 @@ import {
   solveFittedDcSeries,
 } from '../src/fitted-operating-losses.js';
 import { missionAcReference, missionReference } from './fixtures/mission-design-products.js';
-import { elevatedStartupReference } from './fixtures/ac-design-products.js';
-import { sharedInverterReference } from './fixtures/parallel-conductor-products.js';
+import { currentAcReference, elevatedStartupReference } from './fixtures/ac-design-products.js';
+import { evaluateInstalledSystem } from '../src/engineering-passport.js';
+import type { WholeSystemEvaluationInput } from '../src/engineering-passport-contracts.js';
+import { revisedFixture, sharedInverterReference } from './fixtures/parallel-conductor-products.js';
 
 const range = (min: number, max: number) => ({ min, max });
 const path = {
@@ -32,7 +34,7 @@ export function lossSensitiveReference(): DcDesignInput {
   );
   return {
     ...base,
-    schema_version: 'dc-system-design.v12',
+    schema_version: 'dc-system-design.v13',
     max_design_attempts: 1,
     fitted_operation: {
       assumption_id: base.installation.assumption_id,
@@ -84,7 +86,124 @@ export function lossBasis(base: DcDesignInput): NonNullable<DcDesignInput['fitte
   };
 }
 
+export function shoreFittedReference(passthroughW = 620): DcDesignInput {
+  const { solar: _pv, source: _vehicle, ...base } = currentAcReference('combined');
+  const ac = base.ac!;
+  const storage = base.storage;
+  const record = base.catalog.find((row) => row.ac_equipment?.role === 'combined')!;
+  const profile = record.ac_equipment!;
+  const installed = revisedFixture(record, {
+    ac_equipment: {
+      ...profile,
+      passthrough: { ...profile.passthrough!, real_w: passthroughW },
+      shared_input: { ...profile.shared_input!, real_w: 710 },
+    },
+  });
+  const input: DcDesignInput = {
+    ...base,
+    id: 'fictional-loss-inclusive-shore-pass-through',
+    schema_version: 'dc-system-design.v13',
+    mission: { horizon_h: 0.25 },
+    max_design_attempts: 1,
+    loads: base.loads.filter(({ id }) => id === 'auxiliary-drive'),
+    installation: {
+      ...base.installation,
+      converter_faults: base.installation.converter_faults?.filter(
+        ({ load_id }) => load_id === 'auxiliary-drive',
+      ),
+    },
+    catalog: base.catalog.map((row) => (row.id === record.id ? installed : row)),
+    ac: {
+      ...ac,
+      sources: { shore: ac.sources.shore! },
+      autonomous_required: false,
+      conversion: { inverter: true, charger: true },
+      loads: ac.loads.filter(({ id }) => id === 'service-tool'),
+    },
+    storage: {
+      ...storage,
+      initial_soc: 0.3,
+      acceptance: [{ lower_soc: 0.1, upper_soc: 0.8, max_current_a: 8 }],
+    },
+    operating_cases: [
+      {
+        id: 'shore-with-service-and-charge',
+        hours: 0.25,
+        active_load_ids: ['auxiliary-drive'],
+        requested_charge_a: 8,
+        ac: {
+          source: 'shore',
+          available_sources: ['shore'],
+          active_load_ids: ['service-tool'],
+          charge_enabled: true,
+        },
+      },
+    ],
+  };
+  return {
+    ...input,
+    fitted_operation: { ...lossBasis(input), matched_storage_voltage: 'confirmed' },
+  };
+}
+
 describe('E6C1 fitted operating power', () => {
+  it('qualifies fitted shore pass-through and reduces charging at the combined real-power limit', () => {
+    const input = shoreFittedReference();
+    const candidate = designDcSystems(input).candidates[0]!;
+    const point = candidate.scenarios?.[0];
+    const findings = point?.recommendation.options[0]?.passport.decisions
+      .filter(({ code, status }) => status !== 'satisfied' && code !== 'project_default_missing')
+      .map(({ id, status, inputs }) => [id, status, id.includes('fitted') ? inputs : null]);
+    expect(candidate.status, JSON.stringify({ issue: candidate.issue, findings })).toBe(
+      'satisfied',
+    );
+    const flow = point!.demand.ac!;
+    const fit = point!.fitted_ac;
+    if (!fit || !('boundaries' in fit) || !fit.boundaries?.shared || !fit.boundaries.passthrough)
+      throw new Error('Missing independent AC boundary witnesses');
+    const check = fit.boundaries;
+    // The installed fictional copper and contacts sum to 48.4 mΩ from
+    // the combined input to the outlet and 11.7 mΩ from shore to that input.
+    // The declared 4 V maximum drop establishes the 116 V current basis.
+    const passLoss = (750 / 116) ** 2 * 0.0484;
+    const charge = 710 - 600 - passLoss;
+    const sourceLoss = ((750 + charge) / 116) ** 2 * 0.0117;
+    expect(flow.charger_input_w).toBeCloseTo(charge, 4);
+    expect(flow.available_charger_input_w).toBeCloseTo(charge, 4);
+    expect(check.shared!.real_w).toBeCloseTo(710, 4);
+    expect(check.passthrough!.real_w).toBeCloseTo(600 + passLoss, 8);
+    expect(flow.external_input_w).toBeCloseTo(710 + sourceLoss, 4);
+    const independentlySummedLoss = fit.sections!.reduce(
+      (sum, section) =>
+        sum +
+        section.conductor_loss_upper_w +
+        section.contact_loss_upper_w +
+        section.passive_loss_upper_w,
+      0,
+    );
+    expect(flow.external_input_w).toBeCloseTo(
+      600 + flow.charger_input_w + independentlySummedLoss,
+      8,
+    );
+    const charger = input.catalog.find((row) => row.ac_equipment?.role === 'combined')!
+      .ac_equipment!.charging!;
+    expect(flow.charger_output_w).toBeCloseTo(flow.charger_input_w * charger.efficiency, 8);
+    expect(point!.demand.battery_current_a).toBeLessThan(0);
+    expect(candidate.fitted_energy?.[0]?.battery_charge_terminal_wh).toBeCloseTo(15.57057, 4);
+    expect(candidate.fitted_energy?.[0]?.battery_delta_wh).toBeCloseTo(14.01351, 4);
+    expect(candidate.fitted_energy?.[0]?.balance_status).toBe('satisfied');
+  }, 300_000);
+
+  it('withholds a nominally sufficient pass-through whose fitted real-loss bound crosses its limit', () => {
+    const candidate = designDcSystems(shoreFittedReference(600)).candidates[0]!;
+    const point = candidate.scenarios?.[0];
+    expect(candidate.status).not.toBe('satisfied');
+    expect(
+      point?.recommendation.options[0]?.passport.decisions.find(
+        ({ id }) => id === 'installed-ac:operating.fitted_passthrough_duty',
+      )?.status,
+    ).toBe('unresolved');
+  }, 300_000);
   it('conserves sending, receiving and separately identified circuit power', () => {
     const proof = solveFittedDcSeries(
       24,
@@ -190,7 +309,7 @@ describe('E6C1 fitted operating power', () => {
     const base = missionAcReference('inverter');
     const result = designDcSystems({
       ...base,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       mission: { horizon_h: 1 },
       fitted_operation: lossBasis(base),
       max_design_attempts: 1,
@@ -217,7 +336,7 @@ describe('E6C1 fitted operating power', () => {
     const evidence = lossBasis(base);
     const mismatch = designDcSystems({
       ...base,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       mission: { horizon_h: 1 },
       max_design_attempts: 1,
       fitted_operation: {
@@ -240,7 +359,7 @@ describe('E6C1 fitted operating power', () => {
     const ac = previous.ac!;
     const base: DcDesignInput = {
       ...previous,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       mission: { horizon_h: 0.25 },
       max_design_attempts: 1,
       loads: previous.loads.filter(({ id }) => id === 'auxiliary-drive'),
@@ -328,7 +447,7 @@ describe('E6C1 fitted operating power', () => {
     const service = previous.ac!.loads.find(({ id }) => id === 'service-tool')!;
     const base: DcDesignInput = {
       ...previous,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       mission: {
         horizon_h: 0.5,
         repeat: {
@@ -398,6 +517,165 @@ describe('E6C1 fitted operating power', () => {
     ).toBe(true);
   });
 
+  it('qualifies distinct service occurrences and rejects an independently insufficient shared recovery interval', () => {
+    const { solar: _solar, source: _vehicle, ...previous } = elevatedStartupReference();
+    const ac = previous.ac!;
+    const tool = ac.loads.find(({ id }) => id === 'service-tool')!;
+    if (tool.startup?.kind !== 'event') throw new Error('Missing synthetic shape');
+    const startup = { ...tool.startup, real_w: 850, apparent_va: 1062.5 };
+    const station = { ...tool, id: 'second-tool', startup };
+    const operation = {
+      source: 'inverter' as const,
+      available_sources: [],
+      charge_enabled: false,
+      active_load_ids: [tool.id],
+    };
+    const base: DcDesignInput = {
+      ...previous,
+      id: 'fictional-distinct-shared-inverter-occurrences',
+      schema_version: 'dc-system-design.v13',
+      mission: { horizon_h: 0.25 },
+      max_design_attempts: 1,
+      loads: previous.loads.filter(({ id }) => id === 'auxiliary-drive'),
+      installation: {
+        ...previous.installation,
+        converter_faults: previous.installation.converter_faults?.filter(
+          ({ load_id }) => load_id === 'auxiliary-drive',
+        ),
+      },
+      storage: { ...previous.storage, initial_soc: 0.7 },
+      ac: {
+        ...ac,
+        sources: {},
+        arrangements: ['separate'],
+        conversion: { inverter: true, charger: false },
+        loads: [{ ...tool, startup }, station],
+      },
+      operating_cases: [
+        {
+          id: 'tools-sequentially',
+          hours: 0.25,
+          active_load_ids: ['auxiliary-drive'],
+          requested_charge_a: 0,
+          ac: operation,
+          changes: [{ offset_h: 0.13, ac: { ...operation, active_load_ids: [station.id] } }],
+        },
+      ],
+    };
+    const first = { load_id: tool.id, at_h: 0.1 };
+    const next = { load_id: station.id, at_h: 0.16 };
+    const fitted = {
+      ...lossBasis(base),
+      matched_storage_voltage: 'confirmed' as const,
+      scheduled_ac_events: [first, next],
+    };
+    const candidate = designDcSystems({ ...base, fitted_operation: fitted }).candidates[0]!;
+    const eventCases = candidate.scenarios?.filter(({ scheduled_event }) => scheduled_event) ?? [];
+    const findings = candidate.scenarios?.flatMap((row) =>
+      row.recommendation.options[0]!.passport.decisions.filter(
+        ({ status, code }) => status !== 'satisfied' && code !== 'project_default_missing',
+      ).map(({ id, status }) => [id, status]),
+    );
+    expect(candidate.status, JSON.stringify({ issue: candidate.issue, findings })).toBe(
+      'satisfied',
+    );
+    expect(eventCases.map(({ scheduled_event }) => scheduled_event?.load_id)).toEqual([
+      tool.id,
+      station.id,
+    ]);
+    expect(eventCases[1]!.scheduled_event?.minimum_start_interval_s).toBeCloseTo(216);
+    const request = eventCases[1]!.recommendation.options[0]!.passport.input;
+    const topology = request.architecture.power_topology;
+    const acProof = topology.ac_system!;
+    const witness = acProof.fitted_operating!;
+    const second = witness.scheduled_event!;
+    const tooSoon = 0.105;
+    const tooSoonResult = evaluateInstalledSystem(
+      {
+        ...request,
+        architecture: {
+          ...request.architecture,
+          power_topology: {
+            ...topology,
+            ac_system: {
+              ...acProof,
+              fitted_operating: {
+                ...witness,
+                basis: {
+                  ...witness.basis,
+                  scheduled_ac_events: [first, { ...next, at_h: tooSoon }],
+                },
+                scheduled_event: {
+                  ...second,
+                  start_h: tooSoon,
+                  minimum_start_interval_s: (tooSoon - first.at_h) * 3600,
+                },
+              },
+            },
+          },
+        },
+      },
+      base.catalog,
+    );
+    expect(
+      tooSoonResult.decisions.find(
+        ({ id }) => id === 'installed-ac:operating.fitted_ac_shared_recovery',
+      )?.status,
+    ).toBe('blocked');
+
+    const { profile_hours: _profile, ...withoutProfile } = second;
+    const missing = evaluateInstalledSystem(
+      {
+        ...request,
+        architecture: {
+          ...request.architecture,
+          power_topology: {
+            ...topology,
+            ac_system: {
+              ...acProof,
+              fitted_operating: { ...witness, scheduled_event: withoutProfile },
+            },
+          },
+        },
+      },
+      base.catalog,
+    );
+    expect(missing.decisions.find(({ id }) => id === 'installed-ac:fitted-energy')?.status).toBe(
+      'unresolved',
+    );
+
+    const crossing = proposeDcDispatch(
+      {
+        ...base,
+        fitted_operation: { ...fitted, scheduled_ac_events: [{ ...first, at_h: 0.1299 }] },
+        operating_cases: [
+          {
+            ...base.operating_cases[0]!,
+            changes: [{ offset_h: 0.13, ac: { ...operation, source: 'off' } }],
+          },
+        ],
+      },
+      24,
+      {
+        nominal_wh: 2400,
+        initial_soc: 0.7,
+        minimum_soc: 0.1,
+        maximum_soc: 0.8,
+        usable_fraction: 1,
+        charge_efficiency: 1,
+        discharge_efficiency: 1,
+        voltage_v: 24,
+      },
+      [],
+      () => 0,
+    );
+    expect(
+      crossing.windows
+        .filter(({ point }) => point.scheduled_event)
+        .map(({ dispatch_status }) => dispatch_status),
+    ).toEqual(['unresolved', 'unresolved']);
+  }, 300_000);
+
   it('integrates scheduled inverter service with storage strings, independent PV and an alternate DC source', () => {
     const previous = elevatedStartupReference();
     const ac = previous.ac!;
@@ -405,7 +683,7 @@ describe('E6C1 fitted operating power', () => {
     const { minimum_delivered_energy_wh: _goal, ...array } = solar!;
     const base: DcDesignInput = {
       ...original,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       mission: { horizon_h: 0.25 },
       max_design_attempts: 1,
       loads: previous.loads.filter(({ id }) => id === 'auxiliary-drive'),
@@ -515,7 +793,111 @@ describe('E6C1 fitted operating power', () => {
     expect(
       candidate.fitted_energy?.every(({ balance_status }) => balance_status === 'satisfied'),
     ).toBe(true);
-  }, 300_000);
+
+    const passport = before.recommendation.options[0]!.passport;
+    const request = passport.input;
+    const topology = request.architecture.power_topology;
+    const dispatch = topology.dc_dispatch!;
+    const fit = dispatch.fitted_operating!;
+    const domains = fit.domains!;
+    const audit = (changed: Partial<typeof fit>, legacy = false) => {
+      const witness = { ...fit, ...changed };
+      const { sources: _sources, ...historical } = witness;
+      const replay: WholeSystemEvaluationInput = {
+        ...request,
+        architecture: {
+          ...request.architecture,
+          power_topology: {
+            ...topology,
+            dc_dispatch: legacy
+              ? {
+                  ...dispatch,
+                  version: 'installed-dc-dispatch.v4',
+                  fitted_operating: { ...historical, version: 'fitted-dc-operating.v1' },
+                }
+              : { ...dispatch, fitted_operating: witness },
+          },
+        },
+      };
+      return evaluateInstalledSystem(replay, base.catalog).decisions.find(
+        ({ code }) => code === 'fitted_dc_operating',
+      )?.status;
+    };
+    expect(audit({})).toBe('satisfied');
+    const bank = domains.find(({ root }) => root.id === 'storage.dc')!;
+    const branch = bank.edges.find(({ to }) => to.startsWith('demand.'))!;
+    const replaceBank = (modified: typeof bank) =>
+      domains.map((domain) => (domain === bank ? modified : domain));
+    const replaceBranch = (modified: typeof branch) =>
+      replaceBank({
+        ...bank,
+        edges: bank.edges.map((edge) => (edge === branch ? modified : edge)),
+      });
+    const wrongIdentity = replaceBranch({ ...branch, id: 'fictional-unrelated-wire' });
+    expect(audit({ domains: wrongIdentity }, true)).toBe('satisfied');
+    expect(audit({ domains: wrongIdentity })).toBe('blocked');
+    expect(audit({ domains: replaceBranch({ ...branch, from: 'house' }) })).toBe('blocked');
+    expect(
+      audit({
+        domains: replaceBank({
+          ...bank,
+          edges: bank.edges.filter((edge) => edge !== branch),
+          nodes: bank.nodes.filter(({ id }) => id !== branch.to),
+        }),
+      }),
+    ).toBe('blocked');
+    expect(
+      audit({
+        domains: replaceBranch({
+          ...branch,
+          sections: branch.sections.map(({ passive_device: _contact, ...part }) => ({
+            ...part,
+            path: { ...part.path, passive_ohm: 0 },
+          })),
+        }),
+      }),
+    ).toBe('blocked');
+    expect(
+      audit({ domains: replaceBank({ ...bank, root: { ...bank.root, voltage_v: 24 } }) }),
+    ).toBe('blocked');
+    expect(
+      audit({
+        domains: replaceBank({
+          ...bank,
+          nodes: bank.nodes.map((node) =>
+            node.id === branch.to
+              ? { ...node, demand: { ...node.demand, value: node.demand.value - 1 } }
+              : node,
+          ),
+        }),
+      }),
+    ).toBe('blocked');
+    expect(
+      audit({
+        domains: replaceBank({
+          ...bank,
+          nodes: bank.nodes.filter(({ id }) => id !== 'charging.portable.dc'),
+        }),
+      }),
+    ).toBe('blocked');
+    expect(
+      audit({
+        sources: fit.sources!.filter(({ domain_id }) => domain_id !== 'domain.source.portable'),
+      }),
+    ).toBe('blocked');
+    expect(
+      audit({
+        sources: fit.sources!.map((source) =>
+          source.domain_id === 'domain.source.roof'
+            ? { ...source, resource_w: source.terminal_w }
+            : source,
+        ),
+      }),
+    ).toBe('blocked');
+    expect(audit({ house_adjustment_w: fit.house_adjustment_w + 1, status: 'satisfied' })).toBe(
+      'blocked',
+    );
+  }, 900_000);
 
   it('retains the fixed high-current island, independent PV and bidirectional radial feeder after losses', () => {
     const previous = sharedInverterReference({ simultaneous: 'qualified' });
@@ -524,7 +906,7 @@ describe('E6C1 fitted operating power', () => {
     // loaded synthetic observations at the generator side.
     const input: DcDesignInput = {
       ...previous,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       fitted_operation: {
         ...lossBasis(previous),
         field_contacts: [
@@ -583,7 +965,15 @@ describe('E6C1 fitted operating power', () => {
     const result = designDcSystems(lossSensitiveReference());
     const candidate = result.candidates[0]!;
     const proof = candidate.scenarios?.[0]?.fitted_operation;
-    expect(result.schema_version).toBe('dc-system-design-result.v13');
+    expect(result.schema_version).toBe('dc-system-design-result.v14');
+    const changed = {
+      ...result,
+      candidates: result.candidates.map((row) => ({ ...row, status: 'satisfied' })),
+    };
+    expect(() => parseDcDesign(JSON.stringify(changed))).toThrow(/does not reproduce/);
+    expect(() =>
+      designDcSystems({ ...lossSensitiveReference(), schema_version: 'dc-system-design.v12' }),
+    ).toThrow(/historical replay/);
     expect(proof, JSON.stringify({ issue: candidate.issue, proof })).toMatchObject({
       status: 'satisfied',
       battery_terminal_w: expect.any(Number),
@@ -632,7 +1022,7 @@ describe('E6C1 fitted operating power', () => {
     });
     const input: DcDesignInput = {
       ...base,
-      schema_version: 'dc-system-design.v12',
+      schema_version: 'dc-system-design.v13',
       max_design_attempts: 1,
       fitted_operation: {
         ...lossBasis(base),
@@ -686,6 +1076,9 @@ describe('E6C1 fitted operating power', () => {
       fitted_operation: { ...base.fitted_operation!, field_contacts: [] },
     }).candidates[0]!;
     expect(absent.scenarios?.[0]?.fitted_operation?.status).toBe('unresolved');
+    expect(absent.mission?.finite_duration.status).toBe('unresolved');
+    expect(absent.mission?.runtime.reserve.with_charging.kind).toBe('unresolved');
+    expect(absent.fitted_energy?.[0]?.balance_status).toBe('unresolved');
     const adverse = designDcSystems({
       ...base,
       fitted_operation: {

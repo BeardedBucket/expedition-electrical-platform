@@ -450,7 +450,8 @@
             "installed-dc-dispatch.v1",
             "installed-dc-dispatch.v2",
             "installed-dc-dispatch.v3",
-            "installed-dc-dispatch.v4"
+            "installed-dc-dispatch.v4",
+            "installed-dc-dispatch.v5"
           ]
         },
         "assumption_id": {
@@ -515,7 +516,7 @@
           "required": ["version", "assumption_id", "status", "house_adjustment_w"],
           "properties": {
             "version": {
-              "const": "fitted-dc-operating.v1"
+              "enum": ["fitted-dc-operating.v1", "fitted-dc-operating.v2"]
             },
             "assumption_id": {
               "$ref": "#/$defs/id"
@@ -527,6 +528,19 @@
               "type": "number"
             },
             "basis": { "$ref": "#/$defs/fitted_operation_basis" },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["domain_id", "terminal_w", "resource_w"],
+                "properties": {
+                  "domain_id": { "$ref": "#/$defs/id" },
+                  "terminal_w": { "type": "number", "minimum": 0 },
+                  "resource_w": { "type": "number", "minimum": 0 }
+                }
+              }
+            },
             "domains": {
               "type": "array",
               "maxItems": 32,
@@ -540,10 +554,29 @@
       },
       "allOf": [
         {
+          "if": { "properties": { "version": { "const": "installed-dc-dispatch.v5" } } },
+          "then": {
+            "properties": {
+              "fitted_operating": {
+                "properties": { "version": { "const": "fitted-dc-operating.v2" } },
+                "required": ["sources"]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "fitted_operating": {
+                "properties": { "version": { "const": "fitted-dc-operating.v1" } },
+                "not": { "required": ["sources"] }
+              }
+            }
+          }
+        },
+        {
           "if": {
             "properties": {
               "version": {
-                "const": "installed-dc-dispatch.v4"
+                "enum": ["installed-dc-dispatch.v4", "installed-dc-dispatch.v5"]
               }
             }
           },
@@ -563,7 +596,8 @@
                 "enum": [
                   "installed-dc-dispatch.v2",
                   "installed-dc-dispatch.v3",
-                  "installed-dc-dispatch.v4"
+                  "installed-dc-dispatch.v4",
+                  "installed-dc-dispatch.v5"
                 ]
               }
             }
@@ -582,7 +616,11 @@
             "properties": {
               "version": {
                 "not": {
-                  "enum": ["installed-dc-dispatch.v3", "installed-dc-dispatch.v4"]
+                  "enum": [
+                    "installed-dc-dispatch.v3",
+                    "installed-dc-dispatch.v4",
+                    "installed-dc-dispatch.v5"
+                  ]
                 }
               }
             }
@@ -2390,7 +2428,7 @@
           "required": ["version", "basis"],
           "properties": {
             "version": {
-              "const": "fitted-ac-operating.v1"
+              "enum": ["fitted-ac-operating.v1", "fitted-ac-operating.v2"]
             },
             "basis": {
               "$ref": "#/$defs/fitted_operation_basis"
@@ -2407,6 +2445,9 @@
                   "type": "number",
                   "minimum": 0
                 },
+                "profile_hours": { "type": "number", "exclusiveMinimum": 0 },
+                "repeat_profile": { "type": "boolean" },
+                "minimum_start_interval_s": { "type": "number", "minimum": 0 },
                 "overlapping_load_ids": {
                   "type": "array",
                   "maxItems": 24,

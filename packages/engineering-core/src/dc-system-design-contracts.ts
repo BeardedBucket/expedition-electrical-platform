@@ -137,6 +137,10 @@ export interface DcDesignOperatingCase {
     readonly duration_s: number;
     readonly status: import('./engineering-passport-contracts.js').PassportStatus;
     readonly overlapping_load_ids?: readonly string[];
+    /** Actual start-to-start gap on the shared service path. */
+    readonly minimum_start_interval_s?: number;
+    readonly profile_hours?: number;
+    readonly repeat_profile?: boolean;
   };
   /** Every named load operates concurrently for this interval. */
   readonly active_load_ids: readonly string[];
@@ -317,7 +321,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v9'
     | 'dc-system-design.v10'
     | 'dc-system-design.v11'
-    | 'dc-system-design.v12';
+    | 'dc-system-design.v12'
+    | 'dc-system-design.v13';
   readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
@@ -394,8 +399,11 @@ export const usesExpandedFit = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v11' ||
   usesFittedOperation(input);
 
+export const usesCompleteFittedProof = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v13';
+
 export const usesFittedOperation = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v12';
+  input.schema_version === 'dc-system-design.v12' || usesCompleteFittedProof(input);
 
 export const usesProjectedMission = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input);

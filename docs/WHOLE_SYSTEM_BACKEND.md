@@ -225,6 +225,8 @@ storage-terminal power, internal storage loss, useful energy and
 reserve. A conservative AC bound is identified separately from a
 solved DC point. In a supply shortfall, the existing allocation is
 a diagnostic model and does not establish appliance behavior.
+Installed proof 1.18.0 independently reconciles the effective selected routes, coincident terminal demand, source resource/input power, and storage rail before a fitted operating interval can qualify. The AC proof separately checks source, pass-through, combined and charger boundaries. Historical proof 1.17.0 reconstructs the intermediate portable result.
+
 The E6C1 ledger is documented in the
 [fitted operating contract](DC_SYSTEM_DESIGN.md#e6c1-fitted-chronological-operating-accuracy).
 

@@ -58,6 +58,8 @@ witness also checks solved fitted currents. Scheduled startup changes
 the applicable interval's power and storage debit, with the existing
 reserve and source dependency findings retained. The accepted
 loss-excluded projections retain their historical portable contracts.
+Current E6C1 projections require independently reconciled full-service intervals. A partial delivery remains an allocation diagnostic. Missing or inconsistent fitted accounting stops verified runtime at the first affected interval. Unrequested unresolved comparisons are reported alongside finite qualification.
+
 See the [E6C1 operating contract](DC_SYSTEM_DESIGN.md#e6c1-fitted-chronological-operating-accuracy).
 
 ## E6B expanded topology acceptance

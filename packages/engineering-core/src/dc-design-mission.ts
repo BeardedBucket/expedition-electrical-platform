@@ -2,6 +2,7 @@ import type { AcOperatingFlow } from './ac-design-contracts.js';
 import type { DcDesignInput, DcDesignOperatingCase } from './dc-system-design-contracts.js';
 import type { proposeDcDispatch } from './dc-system-design-operating.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
+import { statusOf } from './nominal-domain-semantics.js';
 
 type Dispatch = ReturnType<typeof proposeDcDispatch>;
 type Window = Dispatch['windows'][number];
@@ -303,7 +304,12 @@ export function assessProjectedDesignMission(
   storageNominalWh: number | undefined,
   electrical: PassportStatus,
   fittedDigest: string,
-  qualify: (window: Window, options?: MissionProjection) => ProjectedElectricalPoint,
+  qualify: (
+    window: Window,
+    options?: MissionProjection,
+    step?: Dispatch['trajectory']['steps'][number],
+  ) => ProjectedElectricalPoint,
+  mandatoryFittedEnergy?: PassportStatus,
 ) {
   const mission = input.mission!;
   const profileHours = missionProfileHours(input);
@@ -345,16 +351,19 @@ export function assessProjectedDesignMission(
       : row.unknown_shortage || !row.complete || row.horizon_h < required
         ? 'unresolved'
         : 'satisfied';
-  const finiteStatus = adequacy(actual, mission.horizon_h);
+  const finiteStatus =
+    mandatoryFittedEnergy === 'unresolved'
+      ? 'unresolved'
+      : statusOf([adequacy(actual, mission.horizon_h), mandatoryFittedEnergy ?? 'satisfied']);
   const evaluate = (dispatch: Dispatch, opts: MissionProjection) => {
     const energy = readTrace(dispatch, opts);
     // A complete electrical witness for every modeled window is independent of
     // the reserve and service outcomes in the chronological calculation.
-    const points = dispatch.windows.map((window) => ({
+    const points = dispatch.windows.map((window, index) => ({
       start_h: window.start_h,
       end_h: window.end_h,
       interval_id: window.interval_id,
-      ...qualify(window, opts),
+      ...qualify(window, opts, dispatch.trajectory.steps[index]),
     }));
     const status: PassportStatus = points.some((point) => point.status === 'blocked')
       ? 'blocked'
@@ -364,6 +373,11 @@ export function assessProjectedDesignMission(
     return {
       energy,
       qualification: { physical_configuration_digest: fittedDigest, status, points },
+      accountingComplete:
+        mandatoryFittedEnergy === undefined ||
+        !points.some(({ findings }) =>
+          findings.some(({ id }) => id === 'fitted_interval_energy_balance'),
+        ),
     };
   };
   const repeated = evaluate(
@@ -407,7 +421,9 @@ export function assessProjectedDesignMission(
 
   const removal = (opts: MissionProjection) => {
     const comparison = evaluate(replay(opts), opts);
-    const modeled = adequacy(comparison.energy, mission.horizon_h);
+    const modeled = comparison.accountingComplete
+      ? adequacy(comparison.energy, mission.horizon_h)
+      : 'unresolved';
     // A modeled shortage is adverse within the declared schedule. Giving the
     // surviving sources and storage their modeled supply bounds cannot hide
     // that shortage. A positive comparison needs the full fitted proof.

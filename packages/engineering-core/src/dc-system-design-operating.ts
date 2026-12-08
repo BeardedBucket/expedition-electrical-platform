@@ -1,8 +1,13 @@
-import { solarRequirement, usesCurrentAc } from './dc-system-design-contracts.js';
+import {
+  solarRequirement,
+  usesCurrentAc,
+  usesCompleteFittedProof,
+} from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { fittedDcOperation } from './dc-design-fitted-operation.js';
+import { precedingScheduledStart } from './scheduled-service-occurrence.js';
 import type { missionBatteryLimit } from './mission-storage.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -171,6 +176,18 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
     });
   const outsideProfile = events.some((event) => event.at_h >= elapsed || event.end_h > elapsed);
   const missingEventEvidence = events.find(({ startup }) => !startup);
+  const complete = usesCompleteFittedProof(input);
+  const eventWindow = (at: number) =>
+    ordinary.find(({ start_h, end_h }) => start_h <= at && at < end_h);
+  const stateKey = (state: (typeof ordinary)[number]['state'] | undefined) =>
+    JSON.stringify([
+      state?.ac?.source,
+      state?.ac?.available_sources?.slice().sort(),
+      state?.ac?.charge_enabled,
+      state?.discharge_enabled,
+      state?.unavailable_strings,
+      state?.isolated_strings,
+    ]);
   const profile = !events.length
     ? ordinary
     : ordinary.flatMap((window) => {
@@ -201,6 +218,24 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
             : last
               ? event!.at_h + elapsed - last.at_h
               : Infinity;
+          const predecessor =
+            complete && event
+              ? precedingScheduledStart(events, event.at_h, elapsed, !!input.mission?.repeat)
+              : undefined;
+          const occurrenceWindow = complete && event ? eventWindow(event.at_h) : undefined;
+          const previousWindow =
+            predecessor === undefined
+              ? undefined
+              : eventWindow(predecessor < 0 ? predecessor + elapsed : predecessor);
+          // A service event spanning a state boundary requires its own
+          // transfer/source response evidence. The bounded model has none.
+          const unstable = !!(
+            event &&
+            occurrenceWindow &&
+            (event.end_h > occurrenceWindow.end_h ||
+              (predecessor !== undefined &&
+                stateKey(previousWindow?.state) !== stateKey(occurrenceWindow.state)))
+          );
           // One occurrence at a time is the installed timed proof's boundary.
           // The same separation applies across the seam of a declared recurrence.
           const status =
@@ -210,7 +245,9 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
             (event?.startup?.minimum_repeat_interval_s !== undefined &&
               interval * 3600 < event.startup.minimum_repeat_interval_s)
               ? ('blocked' as const)
-              : missingEventEvidence || event?.startup?.minimum_repeat_interval_s === undefined
+              : unstable ||
+                  missingEventEvidence ||
+                  event?.startup?.minimum_repeat_interval_s === undefined
                 ? ('unresolved' as const)
                 : ('satisfied' as const);
           return {
@@ -224,6 +261,15 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
                 start_h: event?.at_h ?? missingEventEvidence?.at_h ?? start_h,
                 duration_s: event?.startup?.duration_s ?? 0,
                 status,
+                ...(complete
+                  ? {
+                      profile_hours: elapsed,
+                      repeat_profile: !!input.mission?.repeat,
+                      ...(event && predecessor !== undefined
+                        ? { minimum_start_interval_s: (event.at_h - predecessor) * 3600 }
+                        : {}),
+                    }
+                  : {}),
                 ...(matches.length > 1
                   ? { overlapping_load_ids: matches.map(({ load_id }) => load_id) }
                   : {}),
