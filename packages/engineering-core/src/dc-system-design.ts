@@ -44,6 +44,7 @@ import {
   usesPhysicalDcFaultSites,
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
+  usesPracticalAc,
   usesBroaderAc,
   usesExactBroaderAc,
   solarRequirement,
@@ -377,17 +378,19 @@ function generate(
         ...(ac && input.ac
           ? {
               ac_feeder: {
-                version: usesAutomaticAcFaults(input)
-                  ? ('broader-ac-feeder.v3' as const)
-                  : usesExactBroaderAc(input)
-                    ? ('broader-ac-feeder.v2' as const)
-                    : usesBroaderAc(input)
-                      ? ('broader-ac-feeder.v1' as const)
-                      : input.ac.conversion
-                        ? ('single-phase-ac-feeder.v3' as const)
-                        : usesCurrentAc(input)
-                          ? ('single-phase-ac-feeder.v2' as const)
-                          : ('single-phase-ac-feeder.v1' as const),
+                version: input.ac.coordinated_inverters
+                  ? ('broader-ac-feeder.v4' as const)
+                  : usesAutomaticAcFaults(input)
+                    ? ('broader-ac-feeder.v3' as const)
+                    : usesExactBroaderAc(input)
+                      ? ('broader-ac-feeder.v2' as const)
+                      : usesBroaderAc(input)
+                        ? ('broader-ac-feeder.v1' as const)
+                        : input.ac.conversion
+                          ? ('single-phase-ac-feeder.v3' as const)
+                          : usesCurrentAc(input)
+                            ? ('single-phase-ac-feeder.v2' as const)
+                            : ('single-phase-ac-feeder.v1' as const),
                 ...(input.ac.conversion ? { conversion: input.ac.conversion } : {}),
                 ...(usesBroaderAc(input)
                   ? {
@@ -402,6 +405,14 @@ function generate(
                 voltage_v: input.ac.voltage_v,
                 frequency_hz: input.ac.frequency_hz,
                 inverter_input_w: ac.flow?.inverter_input_w ?? 0,
+                ...(input.ac.coordinated_inverters
+                  ? {
+                      coordinated_input_w: [
+                        ac.flow?.coordinated_inverters?.[0]?.dc_input_w ?? 0,
+                        ac.flow?.coordinated_inverters?.[1]?.dc_input_w ?? 0,
+                      ] as const,
+                    }
+                  : {}),
                 charger_output_w: ac.flow?.charger_output_w ?? 0,
               },
             }
@@ -509,6 +520,18 @@ function fixedRoles(
     if (component_id && candidate.required_roles.some((entry) => entry.id === role_id))
       owned.set(role_id, { role_id, component_id });
   }
+  const coordination = input.ac?.coordinated_inverters;
+  if (coordination)
+    for (const [slot, role_id] of [
+      ['primary', 'ac.inverter'],
+      ['secondary', 'ac.inverter.secondary'],
+    ] as const) {
+      const component_id = coordination[slot].component_id;
+      if (!component_id) continue;
+      const previous = owned.get(role_id);
+      if (previous && previous.component_id !== component_id) return;
+      owned.set(role_id, { role_id, component_id });
+    }
   return [...owned.values()];
 }
 
@@ -555,7 +578,9 @@ function exactChoices(
     const acRole =
       role.id === 'ac.combined' || role.id === 'ac.inverter' || role.id === 'ac.charger'
         ? role.id.slice(3)
-        : undefined;
+        : role.id === 'ac.inverter.secondary'
+          ? 'inverter'
+          : undefined;
     const acProfile = (id: string | null) =>
       acRole ? selection.input.corpus.find((r) => r.id === id)?.ac_equipment : undefined;
     const exact = candidates.flatMap((item) =>
@@ -1153,6 +1178,9 @@ function evaluateCombination(
     ...(usesProjectedMission(input) ? { reserve_basis: 'full_usable_storage' as const } : {}),
   };
   const inverterRole = acArrangement === 'combined' ? 'ac.combined' : 'ac.inverter';
+  const secondary = input.ac?.coordinated_inverters
+    ? record(input, choices, 'ac.inverter.secondary')
+    : undefined;
   const chargerRole = acArrangement === 'combined' ? 'ac.combined' : 'ac.charger';
   const acInverterRecord = input.ac && record(input, choices, inverterRole);
   const acChargerRecord = input.ac && record(input, choices, chargerRole);
@@ -1173,6 +1201,7 @@ function evaluateCombination(
           acArrangement,
           new Map([
             ...(acInverterRecord ? [[inverterRole, acInverterRecord] as const] : []),
+            ...(secondary ? [['ac.inverter.secondary', secondary] as const] : []),
             ...(acChargerRecord ? [[chargerRole, acChargerRecord] as const] : []),
           ]),
           choose,
@@ -1193,6 +1222,7 @@ function evaluateCombination(
         fitted_ac?: ReturnType<typeof planWithFittedAcLoss>['fitted_ac'];
         fitted_ac_loss_w?: number;
         fitted_ac_apparent_va?: number;
+        coordinated_inverters?: NonNullable<DcDemandCase['ac']>['coordinated_inverters'];
       })
     | undefined => {
     if (!point.ac || !input.ac) return;
@@ -1402,6 +1432,12 @@ function evaluateCombination(
                   fitted_operation: exactFittedOperation,
                   inverter_power: (point: Case) =>
                     acPlan(point, normalAcDispatch(point, options))?.inverter_input_w ?? 0,
+                  ...(input.ac?.coordinated_inverters
+                    ? {
+                        coordinated_inverter_power: (point: Case) =>
+                          acPlan(point, normalAcDispatch(point, options))?.coordinated_inverters,
+                      }
+                    : {}),
                 }
               : {}),
           }
@@ -2012,7 +2048,9 @@ function evaluateCombination(
                       ...(fittedAc?.equipment
                         .filter(
                           ({ instance_id }) =>
-                            instance_id !== inverterRole && instance_id !== chargerRole,
+                            instance_id !== inverterRole &&
+                            instance_id !== chargerRole &&
+                            (!secondary || instance_id !== 'ac.inverter.secondary'),
                         )
                         .map(({ instance_id, component_id }) => ({
                           id: instance_id,
@@ -2392,8 +2430,10 @@ function evaluateCombination(
         ? {
             event: {
               ...scenario.scheduled_event,
-              incremental_useful_ac_wh: ac.incremental_event_w * hours,
-              incremental_apparent_vah: ac.incremental_event_va * hours,
+              incremental_useful_ac_wh:
+                ac.incremental_event_w === undefined ? null : ac.incremental_event_w * hours,
+              incremental_apparent_vah:
+                ac.incremental_event_va === undefined ? null : ac.incremental_event_va * hours,
             },
           }
         : {}),
@@ -2768,43 +2808,45 @@ function buildDcDesign(request: DcDesignInput) {
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
   const body = {
-    schema_version: usesCompleteAcFaults(input)
-      ? ('dc-system-design-result.v20' as const)
-      : usesAutomaticAcFaults(input)
-        ? ('dc-system-design-result.v19' as const)
-        : usesExactBroaderAc(input)
-          ? ('dc-system-design-result.v18' as const)
-          : usesBroaderAc(input)
-            ? ('dc-system-design-result.v17' as const)
-            : usesPhysicalDcFaultSites(input)
-              ? ('dc-system-design-result.v16' as const)
-              : usesAutomaticDcFaults(input)
-                ? ('dc-system-design-result.v15' as const)
-                : usesCompleteFittedProof(input)
-                  ? ('dc-system-design-result.v14' as const)
-                  : usesFittedOperation(input)
-                    ? ('dc-system-design-result.v13' as const)
-                    : input.schema_version === 'dc-system-design.v11'
-                      ? ('dc-system-design-result.v12' as const)
-                      : usesExpandedFit(input)
-                        ? ('dc-system-design-result.v11' as const)
-                        : usesProjectedMission(input)
-                          ? ('dc-system-design-result.v10' as const)
-                          : usesMissionDesign(input)
-                            ? ('dc-system-design-result.v9' as const)
-                            : usesCurrentAc(input)
-                              ? ('dc-system-design-result.v8' as const)
-                              : input.schema_version === 'dc-system-design.v6'
-                                ? ('dc-system-design-result.v7' as const)
-                                : input.schema_version === 'dc-system-design.v5'
-                                  ? ('dc-system-design-result.v6' as const)
-                                  : input.schema_version === 'dc-system-design.v4'
-                                    ? ('dc-system-design-result.v5' as const)
-                                    : input.schema_version === 'dc-system-design.v3'
-                                      ? ('dc-system-design-result.v4' as const)
-                                      : input.schema_version === 'dc-system-design.v2'
-                                        ? ('dc-system-design-result.v3' as const)
-                                        : ('dc-system-design-result.v2' as const),
+    schema_version: usesPracticalAc(input)
+      ? ('dc-system-design-result.v21' as const)
+      : usesCompleteAcFaults(input)
+        ? ('dc-system-design-result.v20' as const)
+        : usesAutomaticAcFaults(input)
+          ? ('dc-system-design-result.v19' as const)
+          : usesExactBroaderAc(input)
+            ? ('dc-system-design-result.v18' as const)
+            : usesBroaderAc(input)
+              ? ('dc-system-design-result.v17' as const)
+              : usesPhysicalDcFaultSites(input)
+                ? ('dc-system-design-result.v16' as const)
+                : usesAutomaticDcFaults(input)
+                  ? ('dc-system-design-result.v15' as const)
+                  : usesCompleteFittedProof(input)
+                    ? ('dc-system-design-result.v14' as const)
+                    : usesFittedOperation(input)
+                      ? ('dc-system-design-result.v13' as const)
+                      : input.schema_version === 'dc-system-design.v11'
+                        ? ('dc-system-design-result.v12' as const)
+                        : usesExpandedFit(input)
+                          ? ('dc-system-design-result.v11' as const)
+                          : usesProjectedMission(input)
+                            ? ('dc-system-design-result.v10' as const)
+                            : usesMissionDesign(input)
+                              ? ('dc-system-design-result.v9' as const)
+                              : usesCurrentAc(input)
+                                ? ('dc-system-design-result.v8' as const)
+                                : input.schema_version === 'dc-system-design.v6'
+                                  ? ('dc-system-design-result.v7' as const)
+                                  : input.schema_version === 'dc-system-design.v5'
+                                    ? ('dc-system-design-result.v6' as const)
+                                    : input.schema_version === 'dc-system-design.v4'
+                                      ? ('dc-system-design-result.v5' as const)
+                                      : input.schema_version === 'dc-system-design.v3'
+                                        ? ('dc-system-design-result.v4' as const)
+                                        : input.schema_version === 'dc-system-design.v2'
+                                          ? ('dc-system-design-result.v3' as const)
+                                          : ('dc-system-design-result.v2' as const),
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2882,7 +2924,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v17' &&
     result.schema_version !== 'dc-system-design-result.v18' &&
     result.schema_version !== 'dc-system-design-result.v19' &&
-    result.schema_version !== 'dc-system-design-result.v20'
+    result.schema_version !== 'dc-system-design-result.v20' &&
+    result.schema_version !== 'dc-system-design-result.v21'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = buildDcDesign(result.input);
@@ -2912,7 +2955,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v17' &&
     result.schema_version !== 'dc-system-design-result.v18' &&
     result.schema_version !== 'dc-system-design-result.v19' &&
-    result.schema_version !== 'dc-system-design-result.v20'
+    result.schema_version !== 'dc-system-design-result.v20' &&
+    result.schema_version !== 'dc-system-design-result.v21'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

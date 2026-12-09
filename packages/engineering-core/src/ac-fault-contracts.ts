@@ -34,6 +34,16 @@ export interface AcFaultResponse {
   readonly port_id: string;
   readonly mode: Exclude<AcSourceMode, 'off'>;
   readonly fault_class: AcFaultClass;
+  /** A joint series-winding response is a separate project premise for the
+   * exact model pair. It supplies no coordinated normal-operation authority. */
+  readonly coordinated_peer?: {
+    readonly instance_id: string;
+    readonly component_id: string;
+    readonly configuration_id: string;
+    readonly primary_firmware_id: string;
+    readonly secondary_firmware_id: string;
+    readonly communication_component_id: string;
+  };
   readonly voltage_v: Range;
   readonly frequency_hz: Range;
   readonly available_s: number;

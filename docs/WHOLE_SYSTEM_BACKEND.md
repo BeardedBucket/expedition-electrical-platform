@@ -812,3 +812,17 @@ requirement against the exact published line and return contact basis.
 Versions before installed AC v7 reproduce their original interpretations on
 portable replay. See the [completion requirements in the engineering-to-data
 matrix](DC_SYSTEM_DESIGN.md#e6c4-completion-and-current-fault-qualification).
+
+
+### Practical AC proof
+
+Installed proof 1.25.0 retains installed AC v8. The exact charger assignment is
+reconstructed from the physical conductor and terminal inventory. Distinct
+coordinated inverter roles retain their own measured DC terminal duties,
+equipment identity and common-storage contribution. Shared neutral and
+synchronous assist are evaluated by the existing fitted operating entry point.
+The complete fault evaluator retains both winding identities where the
+series-winding response applies and checks the jointly fitted downstream
+assist evidence independently. Source transitions have an exact mode and
+interruption-tolerance comparison separate from steady source selection.
+See the [E6D engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6d-practical-ac-architectures).

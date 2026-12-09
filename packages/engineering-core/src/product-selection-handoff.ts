@@ -239,28 +239,35 @@ export const bindProductSelection = (
   if (
     installedAc &&
     (!acFeeder ||
-      (acFeeder.version === 'broader-ac-feeder.v3'
-        ? installedAc.version === 'installed-ac-system.v7'
-          ? 'installed-ac-system.v7'
-          : 'installed-ac-system.v6'
-        : acFeeder.version === 'broader-ac-feeder.v2'
-          ? 'installed-ac-system.v5'
-          : acFeeder.version === 'broader-ac-feeder.v1'
-            ? 'installed-ac-system.v4'
-            : acFeeder.version === 'single-phase-ac-feeder.v3'
-              ? 'installed-ac-system.v3'
-              : acFeeder.version === 'single-phase-ac-feeder.v2'
-                ? 'installed-ac-system.v2'
-                : 'installed-ac-system.v1') !== installedAc.version ||
+      (acFeeder.version === 'broader-ac-feeder.v4'
+        ? 'installed-ac-system.v8'
+        : acFeeder.version === 'broader-ac-feeder.v3'
+          ? installedAc.version === 'installed-ac-system.v8'
+            ? 'installed-ac-system.v8'
+            : installedAc.version === 'installed-ac-system.v7'
+              ? 'installed-ac-system.v7'
+              : 'installed-ac-system.v6'
+          : acFeeder.version === 'broader-ac-feeder.v2'
+            ? 'installed-ac-system.v5'
+            : acFeeder.version === 'broader-ac-feeder.v1'
+              ? 'installed-ac-system.v4'
+              : acFeeder.version === 'single-phase-ac-feeder.v3'
+                ? 'installed-ac-system.v3'
+                : acFeeder.version === 'single-phase-ac-feeder.v2'
+                  ? 'installed-ac-system.v2'
+                  : 'installed-ac-system.v1') !== installedAc.version ||
       ((acFeeder.version === 'broader-ac-feeder.v1' ||
         acFeeder.version === 'broader-ac-feeder.v2' ||
-        acFeeder.version === 'broader-ac-feeder.v3') &&
+        acFeeder.version === 'broader-ac-feeder.v3' ||
+        acFeeder.version === 'broader-ac-feeder.v4') &&
         acFeeder.mode !==
           (installedAc.requirements.split_phase
             ? 'split_phase'
             : installedAc.requirements.power_assist
               ? 'power_assist'
               : 'single_phase')) ||
+      (acFeeder.version === 'broader-ac-feeder.v4') !==
+        Boolean(installedAc.requirements.coordinated_inverters) ||
       serializePassportValue(acFeeder.conversion ?? null) !==
         serializePassportValue(installedAc.requirements.conversion ?? null) ||
       acFeeder.arrangement !== installedAc.arrangement ||
@@ -385,10 +392,12 @@ export const bindProductSelection = (
         const ac = result.input.generation.input.requirements.ac_feeder;
         const coupling =
           route.id === 'ac.coupling.inversion'
-            ? ac?.inverter_input_w
-            : route.id === 'ac.coupling.charge'
-              ? ac?.charger_output_w
-              : undefined;
+            ? (ac?.coordinated_input_w?.[0] ?? ac?.inverter_input_w)
+            : route.id === 'ac.coupling.inversion.secondary'
+              ? ac?.coordinated_input_w?.[1]
+              : route.id === 'ac.coupling.charge'
+                ? ac?.charger_output_w
+                : undefined;
         const power = endpoint?.required_power_w ?? charging?.required_output_power_w ?? coupling;
         return {
           id: route.id,

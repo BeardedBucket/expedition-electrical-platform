@@ -12,6 +12,7 @@ import type { missionBatteryLimit } from './mission-storage.js';
 import { evaluateChargingBus, type ChargingControlPlan } from './charging-control.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type {
+  DcDemandCase,
   DcDesignInput,
   DcDesignOperatingCase,
   DcDesignSource,
@@ -332,6 +333,9 @@ const batteryWatts = (point: FittedPoint) =>
 export interface MissionDispatchOptions {
   readonly fitted_operation?: FittedOperation;
   readonly inverter_power?: (point: DcDesignOperatingCase) => number;
+  readonly coordinated_inverter_power?: (
+    point: DcDesignOperatingCase,
+  ) => NonNullable<DcDemandCase['ac']>['coordinated_inverters'];
   readonly charger_power?: (point: DcDesignOperatingCase) => number;
 
   readonly horizon_h?: number;
@@ -456,6 +460,7 @@ export function proposeDcDispatch(
     const load = slice.load_bus_w!;
     const limit = storage.charge_limit_a ?? slice.charge_limit_a!;
     const target = -volts * limit;
+    const unitPower = mission?.coordinated_inverter_power?.(window.state);
     const solve = (dispatch: DcDesignSourceDispatch[]) =>
       mission!.fitted_operation!(
         {
@@ -473,6 +478,7 @@ export function proposeDcDispatch(
             ? {
                 ac: {
                   inverter_input_w: mission?.inverter_power?.(window.state) ?? 0,
+                  ...(unitPower ? { coordinated_inverters: unitPower } : {}),
                   charger_output_w:
                     dispatch.find(({ source_id }) => source_id === 'ac-charger')
                       ?.delivered_output_w ??

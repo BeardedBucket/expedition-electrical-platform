@@ -46,6 +46,33 @@ export interface AcPairOperatingApplication {
   readonly frequency_hz: ComponentLibraryRange;
 }
 
+export interface AcConnectionSelection {
+  readonly allowed: readonly AcLoadConnection[];
+  readonly fixed?: AcLoadConnection;
+}
+
+export interface AcPhaseCurrentLimits {
+  readonly l1_a: number;
+  readonly l2_a: number;
+  readonly neutral_a: number;
+}
+
+export interface AcSplitPhasePassThrough {
+  readonly external_sources: readonly ('shore' | 'generator')[];
+  readonly service: 'split_phase' | 'split_phase_or_l1';
+  readonly inverter_isolation?: readonly {
+    readonly mode: 'shore' | 'generator';
+    readonly configuration_id: string;
+    readonly inversion_path_id: string;
+    readonly separation: 'physical_open_inverter_output';
+  }[];
+  /** Ratings at three distinct physical boundaries. Aggregate real and
+   * apparent limits remain on the existing input, transfer and output ratings. */
+  readonly input: AcPhaseCurrentLimits;
+  readonly bypass: AcPhaseCurrentLimits;
+  readonly output: AcPhaseCurrentLimits;
+}
+
 export interface AcSplitPhaseEquipment {
   /** Owns exact physical points on each published port, not inferred from
    * the generic ac_line function or from nominal voltage. */
@@ -54,6 +81,11 @@ export interface AcSplitPhaseEquipment {
   >;
   readonly supply?: AcSplitPhaseSupply;
   readonly common_trip?: readonly [string, string];
+  readonly passthrough?: AcSplitPhasePassThrough;
+  readonly timed_inversion?: AcPhaseCurrentLimits & {
+    readonly duration_s: number;
+    readonly minimum_repeat_interval_s: number;
+  };
   /** Ordinary operating voltage across the declared pair, scoped independently of insulation and fault ratings. */
   readonly port_operating_applications?: Readonly<
     Record<string, readonly AcPairOperatingApplication[]>
@@ -92,6 +124,11 @@ export interface AcPowerAssistPublication {
   readonly external_input: AcContinuousRating;
   readonly supplement: AcContinuousRating;
   readonly combined_output: AcContinuousRating;
+  readonly split_phase?: {
+    readonly external_input: AcPhaseCurrentLimits;
+    readonly supplement: AcPhaseCurrentLimits;
+    readonly combined_output: AcPhaseCurrentLimits;
+  };
   readonly injection?: {
     readonly relationship: 'in_phase_current_at_output_terminals';
     readonly inverter_path_id: string;
@@ -102,7 +139,7 @@ export interface AcPowerAssistPublication {
   readonly input_fault_isolation?: {
     readonly response: 'blocks_output_fault_current_at_input';
     readonly bypass_path_id: string;
-    readonly relationship_ids: readonly [string, string];
+    readonly relationship_ids: readonly [string, string] | readonly [string, string, string];
     readonly voltage_v: ComponentLibraryRange;
     readonly frequency_hz: ComponentLibraryRange;
     readonly input_prospective_a: ComponentLibraryRange;
@@ -127,8 +164,63 @@ export interface AcSupplyPremise extends AcContinuousRating {
 }
 
 export type AcSourceMode = 'shore' | 'generator' | 'inverter' | 'off';
+type PoweredAcMode = Exclude<AcSourceMode, 'off'>;
+
+export interface AcTransitionRequirement {
+  readonly id: string;
+  readonly assumption_id: string;
+  readonly from: PoweredAcMode;
+  readonly to: PoweredAcMode;
+  readonly activation: 'scheduled' | 'automatic_on_source_loss';
+  readonly load_ids: readonly string[];
+  readonly required: boolean;
+}
+
+export interface AcTransitionPublication {
+  readonly from: PoweredAcMode;
+  readonly to: PoweredAcMode;
+  readonly activation: AcTransitionRequirement['activation'];
+  readonly from_configuration: string;
+  readonly to_configuration: string;
+  readonly switching: 'break_before_make';
+  readonly maximum_interruption_ms: number;
+}
 export type AcArrangement = 'combined' | 'separate';
+export interface AcCoordinationRequirement {
+  readonly assumption_id: string;
+  readonly configuration_id: string;
+  readonly arrangement: 'opposed_split_phase' | 'same_phase_parallel';
+  readonly communication_component_id: string;
+  readonly primary: { readonly component_id?: string; readonly firmware_id: string };
+  readonly secondary: { readonly component_id?: string; readonly firmware_id: string };
+}
+
+export interface AcCoordinationPublication {
+  readonly configuration_id: string;
+  readonly arrangement: AcCoordinationRequirement['arrangement'];
+  readonly role: 'primary' | 'secondary';
+  readonly compatible_peer_component_ids: readonly string[];
+  readonly firmware_ids: readonly string[];
+  readonly communication_component_id: string;
+  readonly communication_point_id: string;
+  readonly communication_accessory_point_id: string;
+  readonly phase_degrees: 0 | 180;
+  readonly synchronized_operation: 'requires_communication';
+  readonly unavailable_peer_response: 'no_qualified_group_service';
+  readonly maximum_group_w: number;
+  readonly maximum_group_va: number;
+  /** If applicable, an exact controlled share at the common load-side point.
+   * Fault-current contributions always retain independent authority. */
+  readonly common_output_fraction?: number;
+  readonly common_output_voltage_v?: number;
+}
+
 export interface AcOperatingState {
+  readonly coordination?: {
+    readonly communication: 'available' | 'unavailable';
+    readonly primary: 'available' | 'unavailable';
+    readonly secondary: 'available' | 'unavailable';
+  };
   readonly source: AcSourceMode;
   /** When supplied, independently declares which external sources remain
    * available. Selection alone cannot override an explicit loss. */
@@ -139,15 +231,13 @@ export interface AcOperatingState {
 }
 export interface AcLoadRequirement {
   readonly id: string;
+  readonly maximum_interruption_ms?: number;
   readonly running_w: number;
   /** Independently declared steady load behavior across its applicable receiving range. */
   readonly steady_power_model?: 'constant_real_power';
   readonly power_factor?: number;
   readonly lead_length_m: number;
-  readonly connection?: {
-    readonly allowed: readonly AcLoadConnection[];
-    readonly fixed?: AcLoadConnection;
-  };
+  readonly connection?: AcConnectionSelection;
   readonly linear_current?: 'sinusoidal_in_phase_with_voltage';
   readonly operating_voltage_v?: ComponentLibraryRange;
   readonly operating_frequency_hz?: ComponentLibraryRange;
@@ -194,6 +284,7 @@ export interface AcDesignRequirements {
   readonly split_phase?: {
     readonly assumption_id: string;
     readonly line_to_line_v: number;
+    readonly charger_connection?: AcConnectionSelection;
     readonly inverter_line_2_fault?: AcFaultBasis;
     readonly inverter_line_to_line_fault?: AcFaultBasis;
   };
@@ -204,6 +295,8 @@ export interface AcDesignRequirements {
     readonly combined_fault?: AcFaultBasis;
   };
   readonly loads: readonly AcLoadRequirement[];
+  readonly coordinated_inverters?: AcCoordinationRequirement;
+  readonly transitions?: readonly AcTransitionRequirement[];
   /** A missing source premise is an open engineering input for that mode. */
   readonly sources: Readonly<Partial<Record<'shore' | 'generator', AcSupplyPremise>>>;
   readonly arrangements?: readonly AcArrangement[];
@@ -263,6 +356,10 @@ export interface AcChargingRating {
   readonly input_voltage_v?: ComponentLibraryRange;
   readonly input_frequency_hz?: ComponentLibraryRange;
   readonly input_power_factor: number;
+  /** Exact applications of this charging path at its fitted input port.
+   * The waveform declaration is independent of a numeric power factor. */
+  readonly input_connections?: readonly AcLoadConnection[];
+  readonly linear_input_current?: 'sinusoidal_in_phase_with_voltage';
   readonly dc_voltage_v: ComponentLibraryRange;
   readonly maximum_output_a: number;
   readonly maximum_output_w: number;
@@ -295,12 +392,14 @@ export interface AcEquipmentProfile {
   readonly ports: Readonly<Record<string, string>>;
   readonly continuous: AcContinuousRating;
   readonly inversion?: AcInversionRating;
+  readonly inverter_coordination?: readonly AcCoordinationPublication[];
   readonly charging?: AcChargingRating;
   readonly passthrough?: AcTransferRating & { readonly path_id: string };
   readonly shared_input?: AcContinuousRating;
   /** Keys name static project modes. Existing switch configurations own the
    * conductive relationships, including neutral and bond relay contacts. */
   readonly mode_configurations?: Readonly<Record<string, string>>;
+  readonly transition_service?: readonly AcTransitionPublication[];
   /** Exact conductive relationship joining source neutral to PE, when present. */
   readonly bond_relationship_id?: string;
   readonly switched_neutral?: boolean;
@@ -368,6 +467,13 @@ export interface AcSplitPhaseFlow {
   readonly l1_a: ComponentLibraryRange;
   readonly l2_a: ComponentLibraryRange;
   readonly neutral_upper_a: number;
+  readonly charger?: {
+    readonly connection: AcLoadConnection;
+    readonly input_w: number;
+    readonly input_va: number;
+    readonly input_a: ComponentLibraryRange;
+    readonly receiving_v: ComponentLibraryRange;
+  };
 }
 export interface AcAssistElectricalPoint {
   readonly output_v: number;
@@ -382,6 +488,14 @@ export interface AcAssistElectricalPoint {
 
 export interface AcAssistFlow {
   readonly electrical_point?: AcAssistElectricalPoint;
+  readonly split_lines?: readonly {
+    readonly line: 'l1' | 'l2';
+    readonly external_a: number;
+    readonly bypass_a: number;
+    readonly output_a: number;
+    readonly supplemental_a: number;
+    readonly output_v: number;
+  }[];
   readonly available_external_service_w: number;
   readonly external_service_w: number;
   readonly external_route_loss_w: number;
@@ -391,7 +505,16 @@ export interface AcAssistFlow {
   readonly external_input_a: number;
   readonly state: 'charging_or_passthrough' | 'supplementing';
 }
+export interface AcCoordinatedInverterFlow {
+  readonly equipment_id: 'ac.inverter' | 'ac.inverter.secondary';
+  readonly ac_output_w: number;
+  readonly ac_output_va: number;
+  readonly ac_output_a: number;
+  readonly dc_input_w: number;
+  readonly conversion_loss_w: number;
+}
 export interface AcOperatingFlow {
+  readonly coordinated_inverters?: readonly AcCoordinatedInverterFlow[];
   readonly split_phase?: AcSplitPhaseFlow;
   readonly power_assist?: AcAssistFlow;
   readonly requested_w: number;
@@ -415,6 +538,15 @@ export interface AcOperatingFlow {
   readonly external_input_a: number;
 }
 
+export interface FittedAcCoordinationLink {
+  readonly equipment_id: string;
+  readonly connections: readonly {
+    readonly inverter_instance_id: string;
+    readonly inverter_point_id: string;
+    readonly accessory_point_id: string;
+  }[];
+}
+
 export interface FittedAcEquipment {
   readonly instance_id: string;
   readonly component_id: string;
@@ -435,9 +567,12 @@ export interface InstalledAcSystem {
     | 'installed-ac-system.v4'
     | 'installed-ac-system.v5'
     | 'installed-ac-system.v6'
-    | 'installed-ac-system.v7';
+    | 'installed-ac-system.v7'
+    | 'installed-ac-system.v8';
   readonly automatic_faults?: import('./ac-fault-contracts.js').InstalledAutomaticAcFaults;
   readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
+  readonly charger_assignment?: AcLoadConnection;
+  readonly coordination_link?: FittedAcCoordinationLink;
   readonly arrangement: AcArrangement;
   readonly requirements: AcDesignRequirements;
   readonly equipment: readonly FittedAcEquipment[];

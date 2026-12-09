@@ -308,7 +308,10 @@ export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly Dc
     for (const route of bound.input.requirements.supplies) {
       const load = input.loads.find((r) => route.to === 'demand.' + r.id);
       let watts = load && point.active_load_ids.includes(load.id) ? load.running_power_w : 0;
-      if (route.id === 'ac.coupling.inversion') watts = point.ac?.inverter_input_w ?? 0;
+      if (route.id === 'ac.coupling.inversion')
+        watts = point.ac?.coordinated_inverters?.[0]?.dc_input_w ?? point.ac?.inverter_input_w ?? 0;
+      if (route.id === 'ac.coupling.inversion.secondary')
+        watts = point.ac?.coordinated_inverters?.[1]?.dc_input_w ?? 0;
       if (route.id === 'ac.coupling.charge') watts = point.ac?.charger_output_w ?? 0;
       const supply = point.source_dispatch?.find(
         (source) => route.id === 'charge.' + source.source_id,

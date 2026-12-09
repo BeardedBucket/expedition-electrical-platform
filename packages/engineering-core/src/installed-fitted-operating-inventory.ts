@@ -520,15 +520,24 @@ export function checkFittedOperatingInventory(
       )
         return fail('actual fitted charger DC terminal duty');
     }
-    if (ac.flow.inverter_input_w > 0) {
-      const { terminal, profile } = check(combined ? 'ac.combined' : 'ac.inverter');
+    const requestedInverters = ac.flow.coordinated_inverters?.map(
+      ({ equipment_id, dc_input_w }) => ({ equipment_id, dc_input_w }),
+    ) ?? [
+      {
+        equipment_id: combined ? 'ac.combined' : 'ac.inverter',
+        dc_input_w: ac.flow.inverter_input_w,
+      },
+    ];
+    for (const { equipment_id, dc_input_w } of requestedInverters) {
+      if (dc_input_w <= 0) continue;
+      const { terminal, profile } = check(equipment_id);
       const inverter = profile?.inversion;
       const timed = interval?.status === 'satisfied' ? inverter?.timed_dc : undefined;
       const voltage = timed?.voltage_v ?? inverter?.dc_voltage_v;
       if (!terminal || !inverter || !voltage || (interval?.status === 'satisfied' && !timed))
         return fail('unestablished fitted inverter DC input', 'unresolved');
       if (
-        !near(terminal.power_w, ac.flow.inverter_input_w) ||
+        !near(terminal.power_w, dc_input_w) ||
         terminal.current_a > (timed?.maximum_input_a ?? inverter.maximum_dc_a) ||
         terminal.voltage_v < voltage.min ||
         terminal.voltage_v > voltage.max

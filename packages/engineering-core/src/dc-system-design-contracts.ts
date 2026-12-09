@@ -113,7 +113,8 @@ export interface DcDesignParallelFeeder {
   readonly negative_count: 1 | 2;
   /** Exact fitted supply binding, selected by the designer. Equipment duties
    * are available in addition to the existing distribution feeders. */
-  readonly equipment_binding?: 'ac.inverter.dc' | 'ac.combined.dc' | 'storage.dc';
+  readonly equipment_binding?:
+    'ac.inverter.dc' | 'ac.inverter.secondary.dc' | 'ac.combined.dc' | 'storage.dc';
   readonly shared_current?: ParallelSharingBasis;
   readonly simultaneous_fault?: SimultaneousDcFault;
 }
@@ -332,7 +333,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v16'
     | 'dc-system-design.v17'
     | 'dc-system-design.v18'
-    | 'dc-system-design.v19';
+    | 'dc-system-design.v19'
+    | 'dc-system-design.v20';
   readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
@@ -411,8 +413,11 @@ export const usesExpandedFit = (input: DcDesignInput) =>
   usesBroaderAc(input) ||
   usesFittedOperation(input);
 
+export const usesPracticalAc = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v20';
+
 export const usesCompleteAcFaults = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v19';
+  input.schema_version === 'dc-system-design.v19' || usesPracticalAc(input);
 export const usesAutomaticAcFaults = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v18' || usesCompleteAcFaults(input);
 export const usesExactBroaderAc = (input: DcDesignInput) =>

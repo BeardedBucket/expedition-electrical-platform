@@ -58,6 +58,13 @@ export interface AcFaultFeed extends Port {
   voltage_v?: Range;
   line_to_line_v?: Range;
   supports_second_line?: boolean;
+  coordinated_peer?: {
+    readonly feed: AcFaultFeed;
+    readonly configuration_id: string;
+    readonly primary_firmware_id: string;
+    readonly secondary_firmware_id: string;
+    readonly communication_component_id: string;
+  };
 }
 export interface AcFaultProtection {
   instance_id: string;
@@ -90,6 +97,7 @@ interface Installation {
     input: Port;
     output: Port;
     bypass: readonly AcFaultEdge[];
+    bypass_poles?: 3;
     external_mode: Mode;
     supplemental: AcFaultFeed;
     blocking_publication?: AcPowerAssistPublication['input_fault_isolation'];
@@ -410,7 +418,18 @@ function sourceResponse(input: Installation, feed: AcFaultFeed, faultClass: AcFa
         row.component_id === feed.component_id &&
         row.port_id === feed.port_id &&
         row.mode === feed.mode &&
-        row.fault_class === faultClass,
+        row.fault_class === faultClass &&
+        (faultClass === 'l1_l2' && feed.coordinated_peer
+          ? row.coordinated_peer?.instance_id === feed.coordinated_peer.feed.instance_id &&
+            row.coordinated_peer.component_id === feed.coordinated_peer.feed.component_id &&
+            row.coordinated_peer.configuration_id === feed.coordinated_peer.configuration_id &&
+            row.coordinated_peer.primary_firmware_id ===
+              feed.coordinated_peer.primary_firmware_id &&
+            row.coordinated_peer.secondary_firmware_id ===
+              feed.coordinated_peer.secondary_firmware_id &&
+            row.coordinated_peer.communication_component_id ===
+              feed.coordinated_peer.communication_component_id
+          : row.coordinated_peer === undefined),
     ),
   );
 }
@@ -517,6 +536,9 @@ function evaluateSite(
 ) {
   const current = input.basis.version === 'automatic-ac-fault-basis.v2';
   const [pole, neutral] = acFaultConductors[item.fault_class];
+  const groupFeed = feed;
+  const partner = feed.coordinated_peer?.feed;
+  if (pole === 'ac_line_2' && partner) feed = partner;
   const line = site.points[pole];
   const counter = tap ? tap.id : site.points[neutral];
   const source = feed.points[pole];
@@ -542,11 +564,20 @@ function evaluateSite(
         )
       : undefined
     : returnRoute(input, sourceReturn, counter, neutral === 'protective_earth', returnGraph);
+  const windingReturn =
+    item.fault_class === 'l1_l2' && partner
+      ? uniqueRoute(input, groupFeed.points.ac_neutral, partner.points.ac_neutral, graph)
+      : undefined;
   const returning =
-    returned && (tap && returnEdge ? [returnEdge, ...returned.route] : returned.route);
+    returned &&
+    (tap && returnEdge
+      ? [returnEdge, ...returned.route, ...(windingReturn ?? [])]
+      : [...returned.route, ...(windingReturn ?? [])]);
   const possibleOtherSources = input.feeds.filter(
     (other) =>
-      other.instance_id !== feed.instance_id && input.route(other.points[pole], line, graph),
+      other.instance_id !== feed.instance_id &&
+      other.instance_id !== groupFeed.instance_id &&
+      input.route(other.points[pole], line, graph),
   );
   const contributorFeed = joint
     ? (input.feeds.find((row) => row.instance_id === feed.instance_id) ?? feed)
@@ -554,6 +585,7 @@ function evaluateSite(
   const supplyingFeeds = [
     contributorFeed,
     ...possibleOtherSources,
+    ...(partner && item.fault_class === 'l1_l2' ? [partner] : []),
     ...(joint && input.assist ? [input.assist.supplemental] : []),
   ];
   const contributors = supplyingFeeds.map((row) => ({
@@ -569,7 +601,10 @@ function evaluateSite(
   }));
   const faultResistance = item.fault.kind === 'bolted' ? zeroAcBand : item.fault.resistance_ohm;
   const physical =
-    outgoing && returning && !outgoing.some((edge) => returning.some(({ id }) => id === edge.id));
+    outgoing &&
+    returning &&
+    (!(partner && item.fault_class === 'l1_l2') || Boolean(windingReturn?.length)) &&
+    !outgoing.some((edge) => returning.some(({ id }) => id === edge.id));
   const fittedWiring = (path: readonly AcFaultEdge[] | undefined) =>
     path?.flatMap(({ id }) => {
       const lead = input.leads.get(id);
@@ -593,9 +628,11 @@ function evaluateSite(
   const bondIndex = returned?.bond_id
     ? (returning?.findIndex(({ id }) => id === returned.bond_id) ?? -1)
     : -1;
-  const jointReturnFrom = bondIndex < 0 ? feed.points.ac_neutral : returning?.[bondIndex]?.to;
+  const externalReturnPole = item.fault_class === 'l1_l2' ? 'ac_line_2' : 'ac_neutral';
+  const jointReturnFrom =
+    bondIndex < 0 ? feed.points[externalReturnPole] : returning?.[bondIndex]?.to;
   const externalReturn = joint
-    ? uniqueRoute(input, jointReturnFrom, contributorFeed.points.ac_neutral, input.graph)
+    ? uniqueRoute(input, jointReturnFrom, contributorFeed.points[externalReturnPole], input.graph)
     : undefined;
   const owners = new Set([site.instance_id, ...contributors.map(({ instance_id }) => instance_id)]);
   for (const path of [outgoing, returning, externalSupply, externalReturn])
@@ -607,7 +644,11 @@ function evaluateSite(
     case_id: item.id,
     fault_class: item.fault_class,
     fault: item.fault,
-    interruption_state: joint ? 'joint_envelope_through_total_clearing' : 'independent_static_feed',
+    interruption_state: joint
+      ? 'joint_envelope_through_total_clearing'
+      : partner && item.fault_class === 'l1_l2'
+        ? 'coordinated_series_windings'
+        : 'independent_static_feed',
     mode: feed.mode,
     instance_id: site.instance_id,
     port_role: site.port_role,
@@ -620,6 +661,12 @@ function evaluateSite(
     outgoing: outgoing ?? null,
     returning: returning ?? null,
     bond_id: returned?.bond_id ?? null,
+    ...(windingReturn
+      ? {
+          coordinated_configuration: groupFeed.coordinated_peer?.configuration_id,
+          winding_return: windingReturn,
+        }
+      : {}),
     tap:
       current && tap
         ? {
@@ -1091,7 +1138,7 @@ function accountFaultSites(
     }
     if (
       !path &&
-      input.assist?.bypass.length === 2 &&
+      input.assist?.bypass.length === (input.assist?.bypass_poles ?? 2) &&
       input
         .route(source, target, input.graph)
         ?.some(({ id }) => input.assist!.bypass.some((edge) => edge.id === id))
@@ -1371,7 +1418,11 @@ export function evaluateInstalledAcFaults(input: Installation) {
         ) ||
         undefined,
     ),
-    compared(!assist || (assist.bypass.length === 2 && jointlyScoped) || undefined),
+    compared(
+      !assist ||
+        (assist.bypass.length === (assist.bypass_poles ?? 2) && jointlyScoped) ||
+        undefined,
+    ),
     ...input.feeds
       .filter(({ state }) => state !== 'unavailable')
       .map(({ mode }) => compared(single.some((site) => site.mode === mode) || undefined)),

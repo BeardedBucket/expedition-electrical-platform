@@ -14,11 +14,19 @@ import { measuredAcNetwork } from './ac-measured-network.js';
 import { fittedSplitPhasePoint } from './ac-split-phase.js';
 import { fittedPowerAssistPoint } from './ac-power-assist.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import { fittedParallelInverterPoint } from './ac-parallel-inverter-operation.js';
 
 type Conductor = 'ac_line' | 'ac_line_2' | 'ac_neutral';
 type Installed = Pick<
   InstalledAcSystem,
-  'version' | 'arrangement' | 'equipment' | 'leads' | 'requirements' | 'phase_assignments'
+  | 'version'
+  | 'arrangement'
+  | 'equipment'
+  | 'leads'
+  | 'requirements'
+  | 'phase_assignments'
+  | 'charger_assignment'
+  | 'coordination_link'
 >;
 type Plan = NonNullable<ReturnType<typeof planAcPoint>>;
 type Event = {
@@ -28,6 +36,7 @@ type Event = {
   readonly minimum_start_interval_s?: number;
   readonly profile_hours?: number;
   readonly repeat_profile?: boolean;
+  readonly status?: PassportStatus;
 };
 
 type Boundary = {
@@ -69,8 +78,27 @@ export function planWithFittedAcLoss(
   bankVoltage?: number,
   chargeDisabled = false,
 ) {
+  if (system.requirements.coordinated_inverters?.arrangement === 'same_phase_parallel')
+    return fittedParallelInverterPoint(
+      system,
+      point,
+      catalog,
+      measurements,
+      plan,
+      bankVoltage,
+      Boolean(event),
+    );
   if (system.requirements.split_phase)
-    return fittedSplitPhasePoint(system, point, catalog, measurements, plan, event, bankVoltage);
+    return fittedSplitPhasePoint(
+      system,
+      point,
+      catalog,
+      measurements,
+      plan,
+      event,
+      bankVoltage,
+      dispatchedChargerW,
+    );
   if (
     system.requirements.power_assist &&
     !plan.standby &&

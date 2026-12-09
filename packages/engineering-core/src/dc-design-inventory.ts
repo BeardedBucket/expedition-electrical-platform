@@ -114,7 +114,8 @@ export function fittedDesignInventory(
     input.schema_version === 'dc-system-design.v16' ||
     input.schema_version === 'dc-system-design.v17' ||
     input.schema_version === 'dc-system-design.v18' ||
-    input.schema_version === 'dc-system-design.v19';
+    input.schema_version === 'dc-system-design.v19' ||
+    input.schema_version === 'dc-system-design.v20';
   const fuseHolderRequirements = current
     ? (topology.installed_circuits ?? []).flatMap((circuit) => {
         const edge = topology.edges.find(({ id }) => id === circuit.protective_edge_id);

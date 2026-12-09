@@ -1579,6 +1579,22 @@
         "charge_enabled": {
           "type": "boolean"
         },
+        "coordination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["communication", "primary", "secondary"],
+          "properties": {
+            "communication": {
+              "enum": ["available", "unavailable"]
+            },
+            "primary": {
+              "enum": ["available", "unavailable"]
+            },
+            "secondary": {
+              "enum": ["available", "unavailable"]
+            }
+          }
+        },
         "startup_load_id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -1627,6 +1643,10 @@
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9._:-]*$",
                 "maxLength": 128
+              },
+              "maximum_interruption_ms": {
+                "type": "number",
+                "minimum": 0
               },
               "running_w": {
                 "type": "number",
@@ -2587,6 +2607,117 @@
             }
           }
         },
+        "coordinated_inverters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "assumption_id",
+            "configuration_id",
+            "arrangement",
+            "communication_component_id",
+            "primary",
+            "secondary"
+          ],
+          "properties": {
+            "assumption_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "configuration_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "arrangement": {
+              "enum": ["opposed_split_phase", "same_phase_parallel"]
+            },
+            "communication_component_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+              "maxLength": 128
+            },
+            "primary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["firmware_id"],
+              "properties": {
+                "component_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "firmware_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                }
+              }
+            },
+            "secondary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["firmware_id"],
+              "properties": {
+                "component_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                },
+                "firmware_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "assumption_id", "from", "to", "activation", "load_ids", "required"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "assumption_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "from": {
+                "enum": ["shore", "generator", "inverter"]
+              },
+              "to": {
+                "enum": ["shore", "generator", "inverter"]
+              },
+              "activation": {
+                "enum": ["scheduled", "automatic_on_source_loss"]
+              },
+              "load_ids": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                }
+              },
+              "required": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
         "split_phase": {
           "type": "object",
           "additionalProperties": false,
@@ -2599,6 +2730,25 @@
             },
             "line_to_line_v": {
               "const": 240
+            },
+            "charger_connection": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["allowed"],
+              "properties": {
+                "allowed": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                  }
+                },
+                "fixed": {
+                  "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                }
+              }
             },
             "inverter_line_to_line_fault": {
               "$ref": "#/$defs/ac_fault_basis"
@@ -2700,7 +2850,8 @@
             "installed-ac-system.v4",
             "installed-ac-system.v5",
             "installed-ac-system.v6",
-            "installed-ac-system.v7"
+            "installed-ac-system.v7",
+            "installed-ac-system.v8"
           ]
         },
         "arrangement": {
@@ -2877,6 +3028,49 @@
               "type": "number",
               "minimum": 0
             },
+            "coordinated_inverters": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "equipment_id",
+                  "ac_output_w",
+                  "ac_output_va",
+                  "ac_output_a",
+                  "dc_input_w",
+                  "conversion_loss_w"
+                ],
+                "properties": {
+                  "equipment_id": {
+                    "enum": ["ac.inverter", "ac.inverter.secondary"]
+                  },
+                  "ac_output_w": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ac_output_va": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ac_output_a": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "dc_input_w": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "conversion_loss_w": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
             "split_phase": {
               "type": "object",
               "additionalProperties": false,
@@ -2889,6 +3083,54 @@
                 "neutral_upper_a"
               ],
               "properties": {
+                "charger": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["connection", "input_w", "input_va", "input_a", "receiving_v"],
+                  "properties": {
+                    "connection": {
+                      "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                    },
+                    "input_w": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "input_va": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "input_a": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "receiving_v": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "max": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                },
                 "nominal_l1_a": {
                   "type": "number",
                   "minimum": 0
@@ -2981,6 +3223,49 @@
                 },
                 "state": {
                   "enum": ["supplementing", "charging_or_passthrough"]
+                },
+                "split_lines": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "line",
+                      "external_a",
+                      "bypass_a",
+                      "output_a",
+                      "supplemental_a",
+                      "output_v"
+                    ],
+                    "properties": {
+                      "line": {
+                        "enum": ["l1", "l2"]
+                      },
+                      "external_a": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "bypass_a": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "output_a": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "supplemental_a": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "output_v": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  }
                 },
                 "electrical_point": {
                   "type": "object",
@@ -3076,6 +3361,45 @@
             }
           }
         },
+        "coordination_link": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["equipment_id", "connections"],
+          "properties": {
+            "equipment_id": {
+              "const": "ac.coordination-link"
+            },
+            "connections": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["inverter_instance_id", "inverter_point_id", "accessory_point_id"],
+                "properties": {
+                  "inverter_instance_id": {
+                    "enum": ["ac.inverter", "ac.inverter.secondary"]
+                  },
+                  "inverter_point_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "accessory_point_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "charger_assignment": {
+          "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+        },
         "phase_assignments": {
           "type": "object",
           "propertyNames": {
@@ -3113,7 +3437,8 @@
                   "installed-ac-system.v4",
                   "installed-ac-system.v5",
                   "installed-ac-system.v6",
-                  "installed-ac-system.v7"
+                  "installed-ac-system.v7",
+                  "installed-ac-system.v8"
                 ]
               }
             }
@@ -3180,18 +3505,17 @@
             "if": {
               "properties": {
                 "version": {
-                  "enum": ["installed-ac-system.v6", "installed-ac-system.v7"]
+                  "enum": [
+                    "installed-ac-system.v6",
+                    "installed-ac-system.v7",
+                    "installed-ac-system.v8"
+                  ]
                 }
               }
             },
             "then": {
               "required": ["automatic_faults", "fitted_operating"],
               "properties": {
-                "requirements": {
-                  "not": {
-                    "required": ["split_phase", "power_assist"]
-                  }
-                },
                 "fitted_operating": {
                   "properties": {
                     "version": {
@@ -3294,7 +3618,11 @@
             "properties": {
               "version": {
                 "not": {
-                  "enum": ["installed-ac-system.v6", "installed-ac-system.v7"]
+                  "enum": [
+                    "installed-ac-system.v6",
+                    "installed-ac-system.v7",
+                    "installed-ac-system.v8"
+                  ]
                 }
               }
             }
@@ -3308,8 +3636,20 @@
         {
           "if": {
             "properties": {
+              "version": { "enum": ["installed-ac-system.v6", "installed-ac-system.v7"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "requirements": { "not": { "required": ["split_phase", "power_assist"] } }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "version": {
-                "const": "installed-ac-system.v7"
+                "enum": ["installed-ac-system.v7", "installed-ac-system.v8"]
               }
             }
           },
@@ -5659,6 +5999,42 @@
               },
               "fault_class": {
                 "enum": ["l1_neutral", "l2_neutral", "l1_l2", "l1_pe", "l2_pe"]
+              },
+              "coordinated_peer": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "instance_id",
+                  "component_id",
+                  "configuration_id",
+                  "primary_firmware_id",
+                  "secondary_firmware_id",
+                  "communication_component_id"
+                ],
+                "properties": {
+                  "instance_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "component_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  },
+                  "primary_firmware_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "secondary_firmware_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "communication_component_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "configuration_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                    "maxLength": 128
+                  }
+                }
               },
               "voltage_v": {
                 "type": "object",
