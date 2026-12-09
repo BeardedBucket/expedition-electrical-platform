@@ -2969,10 +2969,11 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v22'
   )
     throw new TypeError('Unsupported DC design result schema version.');
-  const reconstruction = buildDcDesign(result.input);
-  if (serializePassportValue(result) !== serializePassportValue(reconstruction))
+  // The fresh reconstruction still owns the full comparison and the emitted bytes.
+  const canonical = serializePassportValue(buildDcDesign(result.input));
+  if (serializePassportValue(result) !== canonical)
     throw new TypeError('DC system design does not reproduce from its exact input.');
-  return serializePassportValue(reconstruction);
+  return canonical;
 }
 
 export function parseDcDesign(json: string): DcDesignResult {

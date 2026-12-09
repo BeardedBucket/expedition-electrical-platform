@@ -13,6 +13,7 @@ import { validateComponentLibraryRecord } from './component-library.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
+import { assertPortableValue } from './portable-json.js';
 import {
   assertPassportSchema,
   passportDigest,
@@ -415,9 +416,11 @@ export const createInstalledSystemContext = (
   const catalogById = unique(catalog, 'catalog component');
   const components = new Map<string, ComponentLibraryRecord>();
   for (const instance of instances.values()) {
+    // The catalog index binds every instance of one component to the exact same record.
+    if (components.has(instance.component_id)) continue;
     const record = catalogById.get(instance.component_id);
     if (!record) throw new TypeError(`Missing referenced component '${instance.component_id}'.`);
-    serializePassportValue(record);
+    assertPortableValue(record);
     const validation = validateComponentLibraryRecord(record);
     if (!validation.ok)
       throw new TypeError(`Invalid component '${record.id}': ${validation.errors.join('; ')}`);

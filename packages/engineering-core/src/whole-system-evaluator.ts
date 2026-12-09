@@ -11,6 +11,7 @@ import type {
 } from './engineering-passport-contracts.js';
 import { evaluateSystem } from './system-evaluation.js';
 import { passportDigest, serializePassportValue } from './passport-integrity.js';
+import { digestPortableText } from './portable-json.js';
 import {
   createInstalledSystemContext,
   statusOf,
@@ -514,8 +515,9 @@ export const evaluateInstalledSystem = (
   };
   // Validate before copying: JSON.stringify alone could silently convert a
   // non-finite calculation to null or erase an unresolved undefined field.
-  const portableBody = JSON.parse(serializePassportValue(body)) as typeof body;
-  return { ...portableBody, passport_digest: passportDigest(portableBody) };
+  const canonical = serializePassportValue(body);
+  const portableBody = JSON.parse(canonical) as typeof body;
+  return { ...portableBody, passport_digest: digestPortableText(canonical) };
 };
 
 /** Evaluate each declared operating alternative with the identical bound physical

@@ -1,4 +1,9 @@
-import { passportDigest, serializePassportValue } from './portable-json.js';
+import {
+  digestPortableText,
+  isOwnedPortableSnapshot,
+  passportDigest,
+  serializePassportValue,
+} from './portable-json.js';
 
 export const CANONICAL_VERIFICATION_REVISION = 'canonical-engineering-verification.v1';
 export const LEGACY_VERIFICATION_REVISION = 'canonical-engineering-verification.v2';
@@ -235,17 +240,38 @@ function legacyEventValid(event: LegacyCanonicalVerificationEvent, prior: unknow
   return canonicalVerificationSnapshot(previous) === binding.snapshot;
 }
 
-export const hasCurrentCanonicalVerification = (record: Record<string, unknown>): boolean => {
+function checkCurrentVerification(record: Record<string, unknown>): boolean {
   if (record.verification_status !== 'verified') return false;
   if (!canonicalVerificationHistoryValid(record)) return false;
   const history = record.engineering_verification_history;
   const last = (history as CanonicalVerificationEvent[]).at(-1)!;
+  const current = serializePassportValue(canonicalEngineeringContent(record));
   return (
-    last.content_digest === canonicalEngineeringDigest(record) &&
-    serializePassportValue(last.content_snapshot) ===
-      serializePassportValue(canonicalEngineeringContent(record))
+    last.content_digest === digestPortableText(current) &&
+    serializePassportValue(last.content_snapshot) === current
   );
-};
+}
+
+// Each key is an exact JSON copy owned by the current selection or installed
+// evaluator. Weak ownership releases the answer with that snapshot. The
+// record includes its full publication, lineage and event versions. Canonical
+// verification supplies record authority only; each application still checks
+// its own operating conditions, evidence grants and fitted installation.
+const checkedSnapshots = new WeakMap<Record<string, unknown>, boolean>();
+
+export function hasCurrentCanonicalVerification(record: Record<string, unknown>): boolean {
+  if (
+    !isOwnedPortableSnapshot(record) ||
+    !Object.hasOwn(record, 'verification_status') ||
+    !Object.hasOwn(record, 'engineering_verification_history')
+  )
+    return checkCurrentVerification(record);
+  const checked = checkedSnapshots.get(record);
+  if (checked !== undefined) return checked;
+  const current = checkCurrentVerification(record);
+  checkedSnapshots.set(record, current);
+  return current;
+}
 
 /** Replay compares against the actual durable promotion, not an event's own
  * editable claim about its origin. The trusted filesystem is still an authority
