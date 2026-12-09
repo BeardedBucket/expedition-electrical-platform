@@ -4,6 +4,7 @@ import type {
   AcEquipmentRole,
   FittedAcEquipment,
   FittedAcLead,
+  FittedAcCoordinationLink,
   FittedAcConductor,
   AcLoadConnection,
   InstalledAcSystem,
@@ -13,6 +14,8 @@ import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import {
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
+  usesPracticalAc,
+  usesCompletedPracticalAc,
   usesBroaderAc,
   usesExactBroaderAc,
   usesCurrentAc,
@@ -22,6 +25,7 @@ import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
 import { circuitTerminationChecks } from './installed-circuit.js';
 import { logicalElectricalConnections } from './physical-connections.js';
+import { coordinatedInverterIds, coordinationLinkId } from './ac-inverter-coordination.js';
 
 export const acConductors = ['ac_line', 'ac_neutral', 'protective_earth'] as const;
 
@@ -33,7 +37,17 @@ type Segment = {
   to: End;
   length: number;
   duty:
-    'shore' | 'generator' | 'inverter' | 'charger' | 'external' | 'service' | { branch: string };
+    | 'shore'
+    | 'generator'
+    | 'inverter'
+    | 'charger'
+    | 'external'
+    | 'service'
+    | 'coordinated_primary'
+    | 'coordinated_secondary'
+    | 'coordinated_primary_return'
+    | 'coordinated_secondary_return'
+    | { branch: string };
   source_exposure: boolean;
 };
 type Role = { id: string; kind: AcEquipmentRole };
@@ -79,6 +93,40 @@ export function acInstallationInventory(design: AcDesignRequirements, arrangemen
       );
     }
   };
+  if (design.coordinated_inverters) {
+    const group = add('coordination-panel', 'panel');
+    const opposed = design.coordinated_inverters.arrangement === 'opposed_split_phase';
+    // The opposed sources have distinct winding returns. Their live
+    // conductors use the same physical common-trip device so interruption
+    // of a line-to-line fault does not rely on two unrelated breaker trips.
+    const common = opposed ? add('coordination-trip', 'protection') : undefined;
+    for (const [index, slot] of (['primary', 'secondary'] as const).entries()) {
+      const unit = slot === 'primary' ? 'inverter' : 'inverter.secondary';
+      const source = add(unit, 'inverter');
+      const protection = common ?? add(unit + '-protection', 'protection');
+      const branch = group('branch.' + (index + 1));
+      const duty = slot === 'primary' ? 'coordinated_primary' : 'coordinated_secondary';
+      lead(
+        unit + '.exposure',
+        source('output'),
+        protection('input'),
+        basis.source_to_protector_m,
+        duty,
+        true,
+      );
+      lead(unit + '.group', protection('output'), branch, basis.equipment_lead_m, duty);
+      if (opposed)
+        lead(
+          unit + '.return',
+          source('output'),
+          branch,
+          basis.equipment_lead_m,
+          slot === 'primary' ? 'coordinated_primary_return' : 'coordinated_secondary_return',
+        );
+    }
+    addBranches(group('input'));
+    return { roles, segments };
+  }
   if (design.conversion) {
     const { inverter: inversion, charger: charging } = design.conversion;
     const sources = (['shore', 'generator'] as const).filter((source) => design.sources[source]);
@@ -263,10 +311,16 @@ export function acSegmentConductors(
   design: AcDesignRequirements,
   duty: Segment['duty'],
   assignments?: Readonly<Record<string, AcLoadConnection>>,
+  chargerAssignment?: AcLoadConnection,
 ): readonly FittedAcConductor[] {
   if (!design.split_phase) return acConductors;
-  if (typeof duty === 'string') return ['ac_line', 'ac_line_2', 'ac_neutral', 'protective_earth'];
-  const connection = assignments?.[duty.branch];
+  if (duty === 'coordinated_primary') return ['ac_line', 'protective_earth'];
+  if (duty === 'coordinated_secondary') return ['ac_line_2'];
+  if (duty === 'coordinated_primary_return') return ['ac_neutral'];
+  if (duty === 'coordinated_secondary_return') return ['ac_neutral', 'protective_earth'];
+  if (typeof duty === 'string' && (duty !== 'charger' || !design.split_phase.charger_connection))
+    return ['ac_line', 'ac_line_2', 'ac_neutral', 'protective_earth'];
+  const connection = typeof duty === 'string' ? chargerAssignment : assignments?.[duty.branch];
   return connection === 'l1_l2'
     ? ['ac_line', 'ac_line_2', 'protective_earth']
     : connection === 'l2_neutral'
@@ -399,18 +453,35 @@ export function fitAcSystem(
       phaseAssignments.set(load.id, chosen);
     }
   }
+  const chargerConnection = requirements.split_phase?.charger_connection;
+  const chargerAssignment =
+    chargerConnection &&
+    choose(
+      'ac:charger-input',
+      chargerConnection.fixed ? [chargerConnection.fixed] : chargerConnection.allowed,
+      (connection) => connection,
+    );
+  if (chargerConnection && !chargerAssignment) return;
   const assignments = Object.fromEntries(phaseAssignments);
   const inventory = acInstallationInventory(requirements, arrangement);
   const fitted = new Map<string, ComponentLibraryRecord>();
   const equipment: FittedAcEquipment[] = [];
   for (const role of inventory.roles) {
-    const fixed = requirements.fixed_equipment?.[role.kind];
+    const fixed =
+      role.id === 'ac.inverter.secondary'
+        ? requirements.coordinated_inverters?.secondary.component_id
+        : requirements.fixed_equipment?.[role.kind];
     const minimumEnds = inventory.segments.flatMap((segment) =>
       [segment.from, segment.to]
         .filter((end) => end.instance === role.id)
         .map((end) => ({
           end,
-          conductors: acSegmentConductors(requirements, segment.duty, assignments),
+          conductors: acSegmentConductors(
+            requirements,
+            segment.duty,
+            assignments,
+            chargerAssignment,
+          ),
         })),
     );
     const options = input.catalog
@@ -437,18 +508,46 @@ export function fitAcSystem(
     fitted.set(role.id, record);
     equipment.push({ instance_id: role.id, component_id: record.id });
   }
+  let coordinationLink: FittedAcCoordinationLink | undefined;
+  if (requirements.coordinated_inverters) {
+    const component_id = requirements.coordinated_inverters.communication_component_id;
+    if (!input.catalog.some(({ id }) => id === component_id)) return;
+    equipment.push({ instance_id: coordinationLinkId, component_id });
+    const connections = coordinatedInverterIds.flatMap((id, i) => {
+      const profile = qualifiedAcProfile(fitted.get(id));
+      const matches = profile?.inverter_coordination?.filter(
+        (row) =>
+          row.configuration_id === requirements.coordinated_inverters?.configuration_id &&
+          row.role === (i === 0 ? 'primary' : 'secondary'),
+      );
+      return matches?.length === 1
+        ? [
+            {
+              inverter_instance_id: id,
+              inverter_point_id: matches[0]!.communication_point_id,
+              accessory_point_id: matches[0]!.communication_accessory_point_id,
+            },
+          ]
+        : [];
+    });
+    if (connections.length === 2)
+      coordinationLink = { equipment_id: coordinationLinkId, connections };
+  }
   const leads: FittedAcLead[] = [];
   const stock = input.cables.filter((wire) => !wire.assembly_component_id).sort(byId);
   for (const segment of inventory.segments) {
     const from = fitted.get(segment.from.instance)!;
     const to = fitted.get(segment.to.instance)!;
-    const mapped = acSegmentConductors(requirements, segment.duty, assignments).map(
-      (conductor) => ({
-        conductor,
-        from: fittedAcTermination(from, segment.from, conductor),
-        to: fittedAcTermination(to, segment.to, conductor),
-      }),
-    );
+    const mapped = acSegmentConductors(
+      requirements,
+      segment.duty,
+      assignments,
+      chargerAssignment,
+    ).map((conductor) => ({
+      conductor,
+      from: fittedAcTermination(from, segment.from, conductor),
+      to: fittedAcTermination(to, segment.to, conductor),
+    }));
     if (mapped.some((pair) => !pair.from || !pair.to)) return;
     const compatible = stock.filter(
       (wire) =>
@@ -497,25 +596,31 @@ export function fitAcSystem(
     );
   }
   return {
-    version: usesCompleteAcFaults(input)
-      ? 'installed-ac-system.v7'
-      : usesAutomaticAcFaults(input)
-        ? 'installed-ac-system.v6'
-        : usesExactBroaderAc(input)
-          ? 'installed-ac-system.v5'
-          : usesBroaderAc(input)
-            ? 'installed-ac-system.v4'
-            : requirements.conversion
-              ? 'installed-ac-system.v3'
-              : usesCurrentAc(input)
-                ? 'installed-ac-system.v2'
-                : 'installed-ac-system.v1',
+    version: usesPracticalAc(input)
+      ? usesCompletedPracticalAc(input)
+        ? 'installed-ac-system.v9'
+        : 'installed-ac-system.v8'
+      : usesCompleteAcFaults(input)
+        ? 'installed-ac-system.v7'
+        : usesAutomaticAcFaults(input)
+          ? 'installed-ac-system.v6'
+          : usesExactBroaderAc(input)
+            ? 'installed-ac-system.v5'
+            : usesBroaderAc(input)
+              ? 'installed-ac-system.v4'
+              : requirements.conversion
+                ? 'installed-ac-system.v3'
+                : usesCurrentAc(input)
+                  ? 'installed-ac-system.v2'
+                  : 'installed-ac-system.v1',
     arrangement,
     requirements,
     ...(usesAutomaticAcFaults(input) && input.automatic_ac_fault_basis
       ? { automatic_faults: { basis: input.automatic_ac_fault_basis } }
       : {}),
     ...(requirements.split_phase ? { phase_assignments: assignments } : {}),
+    ...(chargerAssignment ? { charger_assignment: chargerAssignment } : {}),
+    ...(coordinationLink ? { coordination_link: coordinationLink } : {}),
     equipment,
     leads,
     points: acPointInventory(input),

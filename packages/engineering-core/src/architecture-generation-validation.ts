@@ -90,13 +90,25 @@ export const validateGenerationBoundary = (
       requirements.ac_feeder.version !== 'single-phase-ac-feeder.v3' &&
       requirements.ac_feeder.version !== 'broader-ac-feeder.v1' &&
       requirements.ac_feeder.version !== 'broader-ac-feeder.v2' &&
-      requirements.ac_feeder.version !== 'broader-ac-feeder.v3') ||
+      requirements.ac_feeder.version !== 'broader-ac-feeder.v3' &&
+      requirements.ac_feeder.version !== 'broader-ac-feeder.v4') ||
       (requirements.ac_feeder.version === 'broader-ac-feeder.v1' ||
         requirements.ac_feeder.version === 'broader-ac-feeder.v2' ||
-        requirements.ac_feeder.version === 'broader-ac-feeder.v3') !==
+        requirements.ac_feeder.version === 'broader-ac-feeder.v3' ||
+        requirements.ac_feeder.version === 'broader-ac-feeder.v4') !==
         Boolean(requirements.ac_feeder.mode) ||
       (requirements.ac_feeder.mode === 'single_phase' &&
-        requirements.ac_feeder.version !== 'broader-ac-feeder.v3') ||
+        requirements.ac_feeder.version !== 'broader-ac-feeder.v3' &&
+        requirements.ac_feeder.version !== 'broader-ac-feeder.v4') ||
+      (requirements.ac_feeder.version === 'broader-ac-feeder.v4') !==
+        Boolean(requirements.ac_feeder.coordinated_input_w) ||
+      (requirements.ac_feeder.coordinated_input_w !== undefined &&
+        (requirements.ac_feeder.version !== 'broader-ac-feeder.v4' ||
+          requirements.ac_feeder.arrangement !== 'separate' ||
+          requirements.ac_feeder.conversion?.inverter !== true ||
+          requirements.ac_feeder.coordinated_input_w[0] +
+            requirements.ac_feeder.coordinated_input_w[1] !==
+            requirements.ac_feeder.inverter_input_w)) ||
       !requirements.operating_point ||
       requirements.operational_plan ||
       requirements.loads.some((load) => load.domain.kind !== 'dc'))

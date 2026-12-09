@@ -22,30 +22,32 @@ import { passportDigest } from './portable-json.js';
 export const ARCHITECTURE_GENERATOR_REVISION = 'architecture-generation/2.0.0';
 export const DC_FEEDER_GENERATOR_REVISION = 'architecture-generation/2.1.0';
 export const architectureGeneratorRevision = (requirements: ArchitectureRequirements) =>
-  requirements.ac_feeder?.version === 'broader-ac-feeder.v3'
-    ? 'architecture-generation/2.10.0'
-    : requirements.ac_feeder?.version === 'broader-ac-feeder.v2'
-      ? 'architecture-generation/2.9.0'
-      : requirements.ac_feeder?.version === 'broader-ac-feeder.v1'
-        ? 'architecture-generation/2.8.0'
-        : requirements.central_dc_feeder?.version === 'central-dc-feeder.v4'
-          ? 'architecture-generation/2.7.0'
-          : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v3' ||
-              requirements.central_dc_feeder?.version === 'central-dc-feeder.v3'
-            ? 'architecture-generation/2.6.0'
-            : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
-              ? 'architecture-generation/2.5.0'
-              : requirements.ac_feeder
-                ? 'architecture-generation/2.4.0'
-                : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
-                  ? 'architecture-generation/2.3.0'
-                  : requirements.charging_sources.some(
-                        (source) => source.reverse_load_id !== undefined,
-                      )
-                    ? 'architecture-generation/2.2.0'
-                    : requirements.central_dc_feeder
-                      ? DC_FEEDER_GENERATOR_REVISION
-                      : ARCHITECTURE_GENERATOR_REVISION;
+  requirements.ac_feeder?.version === 'broader-ac-feeder.v4'
+    ? 'architecture-generation/2.11.0'
+    : requirements.ac_feeder?.version === 'broader-ac-feeder.v3'
+      ? 'architecture-generation/2.10.0'
+      : requirements.ac_feeder?.version === 'broader-ac-feeder.v2'
+        ? 'architecture-generation/2.9.0'
+        : requirements.ac_feeder?.version === 'broader-ac-feeder.v1'
+          ? 'architecture-generation/2.8.0'
+          : requirements.central_dc_feeder?.version === 'central-dc-feeder.v4'
+            ? 'architecture-generation/2.7.0'
+            : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v3' ||
+                requirements.central_dc_feeder?.version === 'central-dc-feeder.v3'
+              ? 'architecture-generation/2.6.0'
+              : requirements.ac_feeder?.version === 'single-phase-ac-feeder.v2'
+                ? 'architecture-generation/2.5.0'
+                : requirements.ac_feeder
+                  ? 'architecture-generation/2.4.0'
+                  : requirements.central_dc_feeder?.version === 'central-dc-feeder.v2'
+                    ? 'architecture-generation/2.3.0'
+                    : requirements.charging_sources.some(
+                          (source) => source.reverse_load_id !== undefined,
+                        )
+                      ? 'architecture-generation/2.2.0'
+                      : requirements.central_dc_feeder
+                        ? DC_FEEDER_GENERATOR_REVISION
+                        : ARCHITECTURE_GENERATOR_REVISION;
 
 /** One local builder owns each candidate; no mutable output aliases input or another candidate. */
 export const buildArchitectureCandidate = (
@@ -351,7 +353,8 @@ export const buildArchitectureCandidate = (
     req.ac_feeder?.version !== 'single-phase-ac-feeder.v3' &&
     req.ac_feeder?.version !== 'broader-ac-feeder.v1' &&
     req.ac_feeder?.version !== 'broader-ac-feeder.v2' &&
-    req.ac_feeder?.version !== 'broader-ac-feeder.v3'
+    req.ac_feeder?.version !== 'broader-ac-feeder.v3' &&
+    req.ac_feeder?.version !== 'broader-ac-feeder.v4'
   )
     decide(
       'loads-missing',
@@ -995,6 +998,23 @@ export const buildArchitectureCandidate = (
     if (inverter) {
       addInterface(inverter, 'dc', house, combined ? 'bidirectional' : 'input', refs);
       addInterface(inverter, 'output', service, 'output', refs);
+    }
+    const secondary = ac.coordinated_input_w
+      ? addRole('ac.inverter.secondary', 'inverter')
+      : undefined;
+    if (secondary) {
+      addInterface(secondary, 'dc', house, 'input', refs);
+      addInterface(secondary, 'output', service, 'output', refs);
+      constrain(secondary, { kind: 'distinct_interfaces', interface_ids: ['dc', 'output'] }, refs);
+      internalPath(secondary, 'invert', 'dc', 'output', 'inversion', refs, false);
+      const terminal = secondary.id + '.dc';
+      routes.push({
+        id: 'ac.coupling.inversion.secondary',
+        from: house.id,
+        to: terminal,
+        edge_ids: [wire(house.id, terminal)],
+        provenance: refs,
+      });
     }
     if (charger) {
       addInterface(charger, 'input', supply, 'input', refs);

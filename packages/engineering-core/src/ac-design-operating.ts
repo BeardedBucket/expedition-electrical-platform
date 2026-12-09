@@ -1,5 +1,6 @@
 import type {
   AcContinuousRating,
+  AcCoordinatedInverterFlow,
   AcDesignRequirements,
   AcEquipmentProfile,
   AcOperatingFlow,
@@ -15,6 +16,7 @@ import {
   usesCompleteAcFaults,
   usesBroaderAc,
   usesMissionDesign,
+  usesPracticalAc,
   type DcDesignInput,
   type DcDesignOperatingCase,
   type DcDesignSourceDispatch,
@@ -163,16 +165,18 @@ export function planAcPoint(
     : 'satisfied';
   if (sourceLost || unknownSource)
     checks.source_availability = unknownSource ? 'unresolved' : 'blocked';
-  checks.supply = design.split_phase
-    ? 'satisfied'
-    : inversion
-      ? compare(invert ? within(duty, invert) : false)
-      : source
-        ? design.power_assist
-          ? 'satisfied'
-          : compare(within(duty, source) && loadCurrent <= design.maximum_input_a)
-        : compare(demand.real_w === 0);
-  if (source && inverter?.role === 'combined' && !design.power_assist) {
+  checks.supply =
+    design.split_phase || design.coordinated_inverters
+      ? 'satisfied'
+      : inversion
+        ? compare(invert ? within(duty, invert) : false)
+        : source
+          ? design.power_assist
+            ? 'satisfied'
+            : compare(within(duty, source) && loadCurrent <= design.maximum_input_a)
+          : compare(demand.real_w === 0);
+  const splitCharging = Boolean(design.split_phase?.charger_connection);
+  if (source && inverter?.role === 'combined' && !design.power_assist && !splitCharging) {
     checks.pass_through = compare(pass ? within(duty, pass) : undefined);
     checks.shared_input = compare(shared ? within(duty, shared) : undefined);
   }
@@ -184,7 +188,7 @@ export function planAcPoint(
       efficiency: invert.efficiency,
     });
   if (power && !power.ok) return;
-  if (power && invert && !design.split_phase)
+  if (power && invert && !design.split_phase && !design.coordinated_inverters)
     checks.inverter_dc_duty = compare(power.value.currentA <= invert.maximum_dc_a);
   if (point.charge_enabled && (!source || !charge)) checks.charge_source = 'blocked';
   for (const load of design.loads.filter((load) => point.active_load_ids.includes(load.id)))
@@ -213,7 +217,8 @@ export function planAcPoint(
   const baseInput = charge
     ? Math.min(
         charge.input.real_w,
-        limit(charge.input, availableVoltage) * charge.input_power_factor,
+        (splitCharging ? charge.input.apparent_va : limit(charge.input, availableVoltage)) *
+          charge.input_power_factor,
         charge.maximum_output_w / charge.efficiency,
         (Math.min(charge.maximum_output_a, design.maximum_charging_a) * volts) / charge.efficiency,
       )
@@ -235,12 +240,18 @@ export function planAcPoint(
       : 0;
   const charging =
     !!source && !standby && point.charge_enabled && normalDispatch !== 'charging_disabled';
-  const limited = charging && budget < baseInput;
+  const limited = charging && !splitCharging && budget < baseInput;
   if (limited && !design.power_assist)
     checks.charge_reduction = compare(
       charge?.shared_input_response === 'reduce_charge' ? true : undefined,
     );
-  const availableChargerW = charging ? Math.min(baseInput, budget) : 0;
+  // The fitted split-phase routes know the charger's actual supply pair.
+  // A sum of system load VA divided by one line's voltage loses that duty.
+  const availableChargerW = charging
+    ? splitCharging
+      ? baseInput
+      : Math.min(baseInput, budget)
+    : 0;
   if (
     !broaderEvent &&
     source &&
@@ -285,6 +296,7 @@ export function acOperatingFlow(
     readonly fitted_ac_apparent_va?: number;
     readonly split_phase?: AcSplitPhaseFlow;
     readonly power_assist?: AcAssistFlow;
+    readonly coordinated_inverters?: readonly AcCoordinatedInverterFlow[];
   },
   dispatch:
     | Pick<DcDesignSourceDispatch, 'delivered_input_w' | 'delivered_output_w' | 'conversion_loss_w'>
@@ -330,6 +342,7 @@ export function acOperatingFlow(
         : point.demand.apparent_va + chargerVa + (point.fitted_ac_apparent_va ?? 0);
   return {
     ...(split ? { split_phase: split } : {}),
+    ...(point.coordinated_inverters ? { coordinated_inverters: point.coordinated_inverters } : {}),
     ...(assist ? { power_assist: assist } : {}),
     requested_w: point.demand.real_w,
     requested_va: point.demand.apparent_va,
@@ -378,7 +391,7 @@ export function validateAcRequirements(input: DcDesignInput) {
         (usesCompleteAcFaults(input)
           ? 'automatic-ac-fault-basis.v2'
           : 'automatic-ac-fault-basis.v1') ||
-      (design.split_phase && design.power_assist)
+      (!usesPracticalAc(input) && design.split_phase && design.power_assist)
     )
       throw new TypeError(
         'Automatic AC fault analysis requires fitted chronological AC evidence and its exact fault basis.',
@@ -395,11 +408,48 @@ export function validateAcRequirements(input: DcDesignInput) {
       'Broader AC requires one exact AC architecture and fitted chronological evidence.',
     );
   if (!design) return;
+  const coordination = design.coordinated_inverters;
+  if (!coordination && acPointInventory(input).some((point) => point.coordination))
+    throw new TypeError(
+      'Coordinated unit availability belongs to an exact coordinated installation.',
+    );
+  if (
+    coordination &&
+    (!usesPracticalAc(input) ||
+      !design.conversion?.inverter ||
+      design.conversion.charger ||
+      Object.keys(design.sources).length > 0 ||
+      design.power_assist ||
+      (coordination.arrangement === 'opposed_split_phase') !== Boolean(design.split_phase) ||
+      design.arrangements?.some((arrangement) => arrangement !== 'separate'))
+  )
+    throw new TypeError(
+      'The bounded two-unit inverter configuration requires exact autonomous service and its published phase arrangement.',
+    );
+  const chargerConnection = design.split_phase?.charger_connection;
+  if (
+    (chargerConnection !== undefined &&
+      (!usesPracticalAc(input) ||
+        !design.conversion?.charger ||
+        !chargerConnection.allowed.length ||
+        new Set(chargerConnection.allowed).size !== chargerConnection.allowed.length ||
+        chargerConnection.allowed.some(
+          (relation) => !['l1_neutral', 'l2_neutral', 'l1_l2'].includes(relation),
+        ) ||
+        (chargerConnection.fixed &&
+          !chargerConnection.allowed.includes(chargerConnection.fixed)))) ||
+    (usesPracticalAc(input) &&
+      design.split_phase &&
+      design.conversion?.charger &&
+      !chargerConnection)
+  )
+    throw new TypeError('Split-phase charging requires an explicit permitted input pair.');
+
   if (
     design.split_phase &&
     (design.voltage_v !== 120 ||
       design.split_phase.line_to_line_v !== 240 ||
-      design.conversion?.charger ||
+      (!usesPracticalAc(input) && design.conversion?.charger) ||
       design.loads.some(
         ({ connection }) =>
           !connection?.allowed.length ||
@@ -425,6 +475,16 @@ export function validateAcRequirements(input: DcDesignInput) {
     );
   const points = acPointInventory(input);
   const ids = new Set(design.loads.map((load) => load.id));
+  const transitions = design.transitions;
+  if (
+    transitions &&
+    (!usesPracticalAc(input) ||
+      new Set(transitions.map(({ id }) => id)).size !== transitions.length ||
+      transitions.some(
+        ({ from, to, load_ids }) => from === to || load_ids.some((id) => !ids.has(id)),
+      ))
+  )
+    throw new TypeError('An AC transition must identify distinct modes and existing loads.');
   if (
     design.phases !== 1 ||
     usesMissionDesign(input) !== (design.conversion !== undefined) ||
@@ -448,6 +508,7 @@ export function validateAcRequirements(input: DcDesignInput) {
     ].some((source) => source.id === acChargerSource) ||
     points.some(
       (point) =>
+        point.automatic_fallback !== undefined ||
         new Set(point.active_load_ids).size !== point.active_load_ids.length ||
         point.active_load_ids.some((id) => !ids.has(id)) ||
         (point.startup_load_id !== undefined &&

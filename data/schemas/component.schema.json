@@ -3886,6 +3886,142 @@
             }
           }
         },
+        "inverter_coordination": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "configuration_id",
+              "arrangement",
+              "role",
+              "compatible_peer_component_ids",
+              "firmware_ids",
+              "communication_component_id",
+              "communication_point_id",
+              "communication_accessory_point_id",
+              "phase_degrees",
+              "synchronized_operation",
+              "unavailable_peer_response",
+              "maximum_group_w",
+              "maximum_group_va"
+            ],
+            "properties": {
+              "configuration_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "arrangement": {
+                "enum": ["opposed_split_phase", "same_phase_parallel"]
+              },
+              "role": {
+                "enum": ["primary", "secondary"]
+              },
+              "compatible_peer_component_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 24,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                }
+              },
+              "firmware_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 24,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                  "maxLength": 128
+                }
+              },
+              "communication_component_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "communication_accessory_point_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "communication_point_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "phase_degrees": {
+                "enum": [0, 180]
+              },
+              "synchronized_operation": {
+                "const": "requires_communication"
+              },
+              "unavailable_peer_response": {
+                "const": "no_qualified_group_service"
+              },
+              "maximum_group_w": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_group_va": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "common_output_voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+              "common_output_fraction": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "timed": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "load_connections",
+                  "duration_s",
+                  "minimum_repeat_interval_s",
+                  "maximum_group_w",
+                  "maximum_group_va"
+                ],
+                "properties": {
+                  "load_connections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                    }
+                  },
+                  "duration_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "minimum_repeat_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maximum_group_w": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maximum_group_va": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
         "inversion": {
           "type": "object",
           "additionalProperties": false,
@@ -4124,6 +4260,18 @@
                 }
               }
             },
+            "input_connections": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+              }
+            },
+            "linear_input_current": {
+              "const": "sinusoidal_in_phase_with_voltage"
+            },
             "shared_input_response": {
               "const": "reduce_charge"
             },
@@ -4262,6 +4410,87 @@
             "rms_a": {
               "type": "number",
               "minimum": 0
+            }
+          }
+        },
+        "transition_service": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "activation",
+              "from_configuration",
+              "to_configuration",
+              "maximum_interruption_ms",
+              "switching"
+            ],
+            "properties": {
+              "from": {
+                "enum": ["shore", "generator", "inverter"]
+              },
+              "to": {
+                "enum": ["shore", "generator", "inverter"]
+              },
+              "activation": {
+                "enum": ["scheduled", "automatic_on_source_loss"]
+              },
+              "from_configuration": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "to_configuration": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                "maxLength": 128
+              },
+              "maximum_interruption_ms": {
+                "type": "number",
+                "minimum": 0
+              },
+              "switching": {
+                "const": "break_before_make"
+              },
+              "automatic_control": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "trigger",
+                  "readiness",
+                  "restoration",
+                  "open_configuration",
+                  "inversion_path_id",
+                  "inverter_separation"
+                ],
+                "properties": {
+                  "trigger": {
+                    "const": "selected_external_source_lost"
+                  },
+                  "readiness": {
+                    "const": "battery_and_inverter_ready"
+                  },
+                  "restoration": {
+                    "const": "explicit_selection"
+                  },
+                  "open_configuration": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inversion_path_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inverter_separation": {
+                    "const": "physical_open_inverter_output"
+                  }
+                }
+              }
             }
           }
         },
@@ -4581,6 +4810,138 @@
                   "exclusiveMinimum": 0
                 },
                 "neutral_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "passthrough": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["external_sources", "service", "input", "bypass", "output"],
+              "properties": {
+                "external_sources": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": ["shore", "generator"]
+                  }
+                },
+                "inverter_isolation": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["mode", "configuration_id", "inversion_path_id", "separation"],
+                    "properties": {
+                      "mode": {
+                        "enum": ["shore", "generator"]
+                      },
+                      "configuration_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "inversion_path_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "separation": {
+                        "const": "physical_open_inverter_output"
+                      }
+                    }
+                  }
+                },
+                "service": {
+                  "enum": ["split_phase", "split_phase_or_l1"]
+                },
+                "input": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "bypass": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "output": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            },
+            "timed_inversion": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["l1_a", "l2_a", "neutral_a", "duration_s", "minimum_repeat_interval_s"],
+              "properties": {
+                "l1_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "l2_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "neutral_a": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "duration_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minimum_repeat_interval_s": {
                   "type": "number",
                   "exclusiveMinimum": 0
                 }
@@ -5052,6 +5413,70 @@
                 }
               }
             },
+            "split_phase": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["external_input", "supplement", "combined_output"],
+              "properties": {
+                "external_input": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "supplement": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "combined_output": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["l1_a", "l2_a", "neutral_a"],
+                  "properties": {
+                    "l1_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "l2_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "neutral_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            },
             "combined_output": {
               "type": "object",
               "additionalProperties": false,
@@ -5148,7 +5573,7 @@
                   },
                   "uniqueItems": true,
                   "minItems": 2,
-                  "maxItems": 2
+                  "maxItems": 3
                 },
                 "voltage_v": {
                   "type": "object",
@@ -5267,6 +5692,46 @@
                       "const": "published_rms_pf_test_conditions"
                     }
                   }
+                }
+              }
+            },
+            "timed_split_phase": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "load_connections",
+                "duration_s",
+                "minimum_repeat_interval_s",
+                "source",
+                "external_response",
+                "charger_response"
+              ],
+              "properties": {
+                "load_connections": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                  }
+                },
+                "duration_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minimum_repeat_interval_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "source": {
+                  "enum": ["shore", "generator"]
+                },
+                "external_response": {
+                  "const": "continuous_source_envelope"
+                },
+                "charger_response": {
+                  "const": "already_disabled"
                 }
               }
             }

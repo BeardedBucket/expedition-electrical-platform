@@ -812,3 +812,36 @@ requirement against the exact published line and return contact basis.
 Versions before installed AC v7 reproduce their original interpretations on
 portable replay. See the [completion requirements in the engineering-to-data
 matrix](DC_SYSTEM_DESIGN.md#e6c4-completion-and-current-fault-qualification).
+
+
+### Practical AC proof
+
+Installed proof 1.25.0 retains installed AC v8. The exact charger assignment is
+reconstructed from the physical conductor and terminal inventory. Distinct
+coordinated inverter roles retain their own measured DC terminal duties,
+equipment identity and common-storage contribution. Shared neutral and
+synchronous assist are evaluated by the existing fitted operating entry point.
+The complete fault evaluator retains both winding identities where the
+series-winding response applies and checks the jointly fitted downstream
+assist evidence independently. Source transitions have an exact mode and
+interruption-tolerance comparison separate from steady source selection.
+See the [E6D engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6d-practical-ac-architectures).
+
+### Completed practical AC proof
+
+Installed proof 1.26.0 uses AC v9. Same-phase qualification binds both physical
+inverter loops, the actual communication endpoints and the independently
+established joint and individual RMS fault and clearing envelopes. The existing
+eligibility, interruption, clearing and withstand checks apply to their exact
+owned portions of the network. Normal sharing supplies no fault assumption.
+
+For scheduled service, fitted operating evidence establishes the occurrence and
+concurrent receiving duty. Product limits select the exact time and recovery
+envelope before a timed alternative replaces a continuous one. The installed
+storage proof retains both DC routes in a group and subtracts each route's
+measured drop from the common loaded supply. The case's battery and DC
+trajectory debits timed energy once. Transfer interruption is a separately
+bounded exact operating window, with alternate steady-state protection and
+actual undelivered AC demand recorded independently.
+
+See the [completion engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6d-completion-qualification).

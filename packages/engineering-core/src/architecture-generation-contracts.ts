@@ -28,13 +28,17 @@ export interface ArchitectureRequirements {
       | 'single-phase-ac-feeder.v3'
       | 'broader-ac-feeder.v1'
       | 'broader-ac-feeder.v2'
-      | 'broader-ac-feeder.v3';
+      | 'broader-ac-feeder.v3'
+      | 'broader-ac-feeder.v4';
     readonly mode?: 'single_phase' | 'split_phase' | 'power_assist';
     readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
     readonly arrangement: 'combined' | 'separate';
     readonly voltage_v: number;
     readonly frequency_hz: number;
     readonly inverter_input_w: number;
+    /** Physically distinct DC conversion demands. Their sum is the common
+     * operating trajectory's inverter input; each owns a different circuit. */
+    readonly coordinated_input_w?: readonly [number, number];
     readonly charger_output_w: number;
   };
   readonly standards_plan?: StandardsPlan;

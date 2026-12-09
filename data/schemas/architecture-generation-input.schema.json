@@ -32,7 +32,8 @@
                 "single-phase-ac-feeder.v3",
                 "broader-ac-feeder.v1",
                 "broader-ac-feeder.v2",
-                "broader-ac-feeder.v3"
+                "broader-ac-feeder.v3",
+                "broader-ac-feeder.v4"
               ]
             },
             "arrangement": { "enum": ["combined", "separate"] },
@@ -40,6 +41,12 @@
             "frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
             "inverter_input_w": { "type": "number", "minimum": 0 },
             "charger_output_w": { "type": "number", "minimum": 0 },
+            "coordinated_input_w": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "type": "number", "minimum": 0 }
+            },
             "conversion": {
               "type": "object",
               "additionalProperties": false,
@@ -57,7 +64,8 @@
                       "single-phase-ac-feeder.v3",
                       "broader-ac-feeder.v1",
                       "broader-ac-feeder.v2",
-                      "broader-ac-feeder.v3"
+                      "broader-ac-feeder.v3",
+                      "broader-ac-feeder.v4"
                     ]
                   }
                 }
@@ -69,7 +77,12 @@
               "if": {
                 "properties": {
                   "version": {
-                    "enum": ["broader-ac-feeder.v1", "broader-ac-feeder.v2", "broader-ac-feeder.v3"]
+                    "enum": [
+                      "broader-ac-feeder.v1",
+                      "broader-ac-feeder.v2",
+                      "broader-ac-feeder.v3",
+                      "broader-ac-feeder.v4"
+                    ]
                   }
                 }
               },
@@ -77,7 +90,11 @@
               "else": { "not": { "required": ["mode"] } }
             },
             {
-              "if": { "properties": { "version": { "not": { "const": "broader-ac-feeder.v3" } } } },
+              "if": {
+                "properties": {
+                  "version": { "not": { "enum": ["broader-ac-feeder.v3", "broader-ac-feeder.v4"] } }
+                }
+              },
               "then": { "properties": { "mode": { "not": { "const": "single_phase" } } } }
             }
           ]

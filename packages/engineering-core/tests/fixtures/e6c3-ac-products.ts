@@ -56,7 +56,7 @@ export function fittedBasis(input: DcDesignInput): NonNullable<DcDesignInput['fi
   };
 }
 
-function addSplitTerminals(record: ComponentLibraryRecord): ComponentLibraryRecord {
+export function addSplitTerminals(record: ComponentLibraryRecord): ComponentLibraryRecord {
   const profile = record.ac_equipment!;
   let points = [...record.connection_points!];
   const physical = record.physical_connection_model!;
@@ -398,7 +398,7 @@ export function splitPhaseReference(
   return { ...input, fitted_operation: fittedBasis(input) };
 }
 
-function openSplitOperatingPairs(record: ComponentLibraryRecord) {
+export function openSplitOperatingPairs(record: ComponentLibraryRecord) {
   const profile = record.ac_equipment;
   const split = profile?.split_phase;
   if (!profile || !split) return record;

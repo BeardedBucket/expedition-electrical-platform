@@ -130,3 +130,101 @@ export function solveAssistNetwork(
     else high = inputA;
   }
 }
+
+export interface SignedResistiveSection extends AssistResistiveSection {
+  readonly direction: -1 | 1;
+}
+
+export interface SplitAssistDemand {
+  readonly pair: 'l1_neutral' | 'l2_neutral' | 'l1_l2';
+  readonly watts: number;
+  readonly sending_v: number;
+  readonly minimum_v: number;
+  readonly maximum_v: number;
+  readonly sections: readonly SignedResistiveSection[];
+  readonly charger: boolean;
+}
+
+/** Two injectors share one physically coupled output. Every signed route
+ * uses one common duty per conductor. Load current on L2 is 180 degrees
+ * from L1 and the shared neutral can displace in either direction.
+ * This steady model requires explicit real-resistive paths and linear,
+ * in-phase demand. It grants no ordinary or fault-current sharing authority. */
+export function solveSplitAssistNetwork(
+  loads: readonly SplitAssistDemand[],
+  injection: readonly [readonly SignedResistiveSection[], readonly SignedResistiveSection[]],
+  lineLimits: readonly [number, number],
+  phaseV: number,
+) {
+  const sumR = (sections: readonly SignedResistiveSection[]) =>
+    sum(sections.map(({ resistance_ohm }) => resistance_ohm));
+  const longest = Math.max(
+    0,
+    ...loads.map(({ sections }) => sumR(sections)),
+    ...injection.map(sumR),
+  );
+  const derivatives = sum(loads.map(({ watts, minimum_v }) => watts / minimum_v ** 2));
+  // Each section sees the unassisted load-current variation plus at most
+  // one correction per line. Limiting an individual line is nonexpansive.
+  // A half-contractive upper bound excludes the low-voltage branch and fits
+  // the existing binary64 iteration budget. It gives no rating allowance.
+  const gain = 3 * longest * derivatives;
+  if (
+    !Number.isFinite(gain) ||
+    gain >= 0.5 ||
+    loads.some(({ minimum_v, maximum_v }) => minimum_v <= 0 || minimum_v > maximum_v)
+  )
+    return;
+  const affectedLines = (pair: SplitAssistDemand['pair']) =>
+    pair === 'l1_l2' ? ([0, 1] as const) : pair === 'l1_neutral' ? ([0] as const) : ([1] as const);
+  let receiving = loads.map(({ sending_v }) => sending_v);
+  for (let iteration = 0; iteration < iterations; iteration++) {
+    const loadA = [0, 0];
+    const chargerA = [0, 0];
+    const current = new Map<string, number>();
+    const add = (section: SignedResistiveSection, amps: number) =>
+      current.set(section.id, (current.get(section.id) ?? 0) + section.direction * amps);
+    const at = (start: number, sections: readonly SignedResistiveSection[]) =>
+      start -
+      sum(
+        sections.map((part) => part.direction * (current.get(part.id) ?? 0) * part.resistance_ohm),
+      );
+    const demandA = loads.map(({ watts }, index) => watts / receiving[index]!);
+    for (const [index, load] of loads.entries()) {
+      const amps = demandA[index]!;
+      const bucket = load.charger ? chargerA : loadA;
+      for (const line of affectedLines(load.pair)) bucket[line] = bucket[line]! + amps;
+      for (const part of load.sections) add(part, amps);
+    }
+    const bypass = lineLimits.map((limit, i) =>
+      Math.min(loadA[i]!, Math.max(0, limit - chargerA[i]!)),
+    );
+    const supplement = bypass.map((amps, i) => loadA[i]! - amps);
+    for (const [index, path] of injection.entries())
+      for (const section of path) add(section, -supplement[index]!);
+    const next = loads.map(({ sending_v, sections }) => at(sending_v, sections));
+    if (next.some((value, i) => value < loads[i]!.minimum_v || value > loads[i]!.maximum_v)) return;
+    if (next.every((v, i) => Math.abs(v - receiving[i]!) <= assistRoundoff(v))) {
+      const output = injection.map((path) => at(phaseV, path));
+      const external = bypass.map((amps, i) => amps + chargerA[i]!);
+      const externalW = phaseV * sum(external);
+      const inverterW = sum(supplement.map((amps, i) => amps * output[i]!));
+      const bypassW = sum(bypass.map((amps, i) => amps * output[i]!));
+      return {
+        current,
+        receiving: next,
+        demandA,
+        external,
+        bypass,
+        supplement,
+        chargerA,
+        loadA,
+        output,
+        externalW,
+        bypassW,
+        inverterW,
+      };
+    }
+    receiving = next;
+  }
+}
