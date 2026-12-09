@@ -1244,5 +1244,182 @@ leg and neutral duty, exact source-selection relationships and charging
 fault and DC route applicability. The completed reference uses separate
 steady shore and autonomous states. Coordinated multi-unit inversion,
 split-phase power assist, harmonic simulation, detailed transitions and
-automatic AC fault-loop calculation remain outside this qualified regime.
+automatic AC fault-loop calculation remain outside the E6C3 proof.
 Installation safety is `not_evaluated` and the proposed policy is inactive.
+
+
+## E6C4 automatic AC fault-loop qualification
+
+Design input `dc-system-design.v18` establishes the versioned
+`automatic-ac-fault-basis.v1`. A result uses `dc-system-design-result.v19`.
+Architecture generation 2.10.0 uses the fitted AC feeder v3 for
+single-phase, native or external split-phase, and bounded single-phase
+synchronous assist. Installed AC v6 extends the fitted operating v4 contract
+with independent fault proof 1.23.0. Historical result v18 and earlier retain
+their original interpretation and replay.
+
+For each operating state, the installed evaluator resolves the source,
+availability and static transfer, then uses the checked fitted lead and active
+contact graph. Each admitted fault joins two physical terminals or a physical
+terminal and an independently described tap on an existing conductor. Source
+connections, inlet, both sides of protection, transfer, distribution and load
+terminations are distinct. The nine quantities used by the loop model are
+source voltage and frequency, internal resistance and reactance, outgoing and
+return resistance and reactance, and the fault resistance. The route sums the
+fitted conductors, field contacts and active conductive relationships in each
+leg. Protective-earth return additionally routes through the active applicable
+bond to the source neutral. A second live conductor returns a line-to-line
+fault to its separately established source winding. A return tap includes its
+declared short length and near field termination. The unused far segment and
+far termination contribute no series impedance.
+
+For independent nonnegative R and X bounds, the series magnitude is
+`hypot(R, X)`. The lower current uses the upper magnitude and lower voltage.
+The upper current uses the lower magnitude and upper voltage. The power-factor
+bounds evaluate R divided by magnitude at the opposing R and X endpoints.
+Unknown reactance can preserve a conservative voltage-over-resistance upper
+bound when the resistance floor is positive. Independent scoped evidence can
+supply a missing lower bound or other applicability within its exact scope.
+Applicable contradictory evidence is visible, and the enclosure keeps the
+less favorable interruption and clearing ends. The current is prospective
+symmetrical RMS. An applicable source and protection publication must
+establish the bounded power-factor and dynamic test conditions before the
+result can establish protection. Clearing time and let-through require
+separate published scope. Fitted line and neutral ampacity also retain the
+applicable upstream protective-current ceiling. The installed proof never uses prospective RMS
+squared times duration as a generic energy estimate.
+
+An electronic source uses its independently established current interval
+only where the fitted impedance fits published voltage compliance. Source
+availability bounds the allowed duration. Recovery and let-through remain
+separately attributable. Tests retain the upper interruption and exposure
+duties when the clearing floor is unestablished. Equipment remains fixed
+during time and source projections. Design search may retry independently
+available protector applications and preserves fixed selections and unevaluated
+search alternatives.
+
+In the assist reference the exact input and output boundary is the active
+line and neutral bypass. Input faults use the derived single-source envelope
+and the product's separately published blocking behavior. An explicit joint
+study binds output sites, actual supplying and return paths, bypass contacts,
+contributor identities and total-clearing conditions. The study provides a
+combined let-through for shared paths and a separately established upper
+let-through for each nonshared contributor path, including any applicable
+interruption state. The evaluator uses those zones when checking withstand.
+Arbitrary synchronized-source response, phase addition, redistribution and
+restart have no automatic proof.
+
+### Synthetic acceptance references
+
+All values are independent fictional fixture conditions.
+
+| Reference and physical fault | Series R (Ω) | Series X (Ω) | Prospective current (A RMS) | Fault PF |
+| --- | --- | --- | --- | --- |
+| A, 120 V shore source terminals, line to neutral | 0.1200–0.1600 | 0.09000–0.12000 | 600.00–800.00 | 0.7071–0.8716 |
+| A, 120 V shore outlet, line to neutral | 0.1272–0.1705 | 0.09360–0.12536 | 567.04–759.85 | 0.7122–0.8766 |
+| B, 240 V shore outlet, line to line | 0.2328–0.2687 | 0.24640–0.28960 | 607.51–708.00 | 0.6265–0.7370 |
+
+A uses 4.4 m of fitted stock, 16 field contacts and six passive contacts in
+the outlet loop. Its separate PE case returns through the shore source bond.
+The first contact before which the fault occurs retains source-side coverage.
+B uses 8.4 m of stock, 24 field contacts and ten passive contacts in its
+line-to-line loop, plus the independently established winding impedance. Its
+same-fit autonomous interval uses the inverter bond and reevaluates both line
+and both PE cases. Both live poles and a matching common interruption are
+checked for line-to-line faults. The existing residual sensing checks remain
+applicable separately.
+
+C's 80–105 A current limit fits the fictional compliance range and its 40 ms
+available duration permits the 25 ms total-clearing application. The same
+ordinary service can remain available while the 10–18 A fault response is
+below the demonstrated clearing floor. A zero lower current leaves the upper
+interruption duty and the separately established 72 A²s exposure visible.
+
+D's automatically derived input faults and explicit 550–900 A joint output
+study retain separate qualifications. Shared exposure is bounded at
+140 A²s and each nonshared route at 90 A²s. A fictional shared contact with
+100 A²s capability holds the joint result despite qualified individual
+protection and satisfactory independent input-side applications.
+
+### E6C4 engineering-to-data additions
+
+| Generic requirement | Ownership, units and applicable conditions | Typed representation and exact consumer | Positive, adverse and unresolved examples |
+| --- | --- | --- | --- |
+| External AC source fault impedance and winding | Project study or manufacturer publication at the exact operating voltage, frequency, terminals and phase class. RMS V, Hz, Ω and s. | `AcFaultResponse.series_voltage_source`, AC phase and source port evidence, and `solveAcSeriesFault`. | Separate shore, inverter L1/L2 and LL rows. Incorrect phase invalidates the operating state. Absent internal impedance holds calculation. |
+| Electronic fault response, compliance, duration and recovery | Independently demonstrated configuration, current RMS A, voltage RMS V, available s and supported recovery. | `AcFaultResponse.current_limited_output` and `available_s`, consumed in series-loop compliance and clearing. | Applicable current and timing, disjoint low clearing band, zero floor or unavailable compliance. Current limiting alone gives no protective interruption. |
+| Fault coordinates, exact poles and return | Fitted installation evidence for line, second line, neutral, PE, terminal, return tap and case. Tap length in m. | `FittedAcLead`, active graph, `AcAutomaticFaultBasis.cases` and `return_taps`, consumed by `evaluateInstalledAcFaults`. | Source, breaker input/output and outlet sites. An altered terminal or short-return association cannot borrow a different path. |
+| Conductors, field joints, devices, holders, transfer, rails and bonds | Fault-specific R/X in Ω or Ω/m within declared °C and Hz. Exact stock area in mm², material, mating and relationship owner. | `AcAutomaticFaultBasis.cables`, `field_contacts` and `passive_paths`. The installed graph owns route length and active contact order. | Physically fitted copper, PE and switch relationships. Changed impedance affects prospective current. Unsupported reactance withholds the clearing floor. |
+| Earth loop and neutral transfer | Project bonding arrangement and source/equipment relationship evidence. Preserve exact PE continuity and mode-dependent neutral switching. | Existing installed bond, earth and transfer proofs plus the physical PE loop in `installed-ac-faults`. | Separate shore and autonomous bonds. Wrong or extra bond, absent return evidence or incompatible neutral transfer withholds qualification. |
+| Prospective interval and dynamic scope | Derived RMS A, Ω, X/R and dimensionless PF. Independent project/source dynamics and published protection test applicability. | `AcProspectiveFault`, the fault receipt, and `FaultQualification.ac_fault_dynamics` on the exact interruption or clearing application. | Independent near and remote current ranges and PF. Disjoint applications can block. Missing waveform, PF or overlapping conservative limits remain unresolved. |
+| Interruption, clearing, pole linkage and residual protection | Applicable published RMS A/V, Hz, PF, clearing s and A²s, contact ownership, common trip and separately tested residual mA and s. | `InterruptingApplication`, `AcSplitPhaseEquipment.common_trip`, the established residual evaluator, and `acFaultQualification`. | A matching two-pole application clears both lines. Wrong position, pole or common trip fails. Absent residual sensing or clearing receives no borrowed credit. |
+| Physical withstand and shared duty | Installation and manufacturer conductor, connection, holder or passive relationship limits in A²s, V and s and independently scoped let-through. | Fitted lead thermal and terminal ratings, `passive_paths`, `field_contacts`, and the receipt's shared, contributor and independent exposure. | A 140 A²s shared duty can hold a 100 A²s contact when independent input duties pass. Exceeding a conservative upper bound does not assert actual damage. |
+| Exact explicit study and assist isolation | Independent study within the exact physical and source scope. Manufacturer blocking publication for the two applicable contacts, voltage, frequency, current and time. | `AcFaultStudy`, `explicit_studies`, `assist_output_study` and `AcPowerAssistPublication.input_fault_isolation`. | Independently scoped total clearing, contradictory study, missing or changed scope, and absent blocking evidence. |
+
+Normalized publication evidence can retain other manufacturer fault observations
+pending an executable mapping. Existing standards and evidence authority remain
+unchanged. The current scope leaves split-phase charging and pass-through,
+multi-unit conversion, broader transients, live transfers, general waveform
+and earth modeling, protective selectivity, time-current interpretation,
+normative applicability, installation and real-product acceptance for
+subsequent work. Installation safety remains `not_evaluated` and the proposed
+policy remains inactive.
+
+
+### E6C4 completion and current fault qualification
+
+Design input `dc-system-design.v19` produces result `dc-system-design-result.v20`
+with installed AC v7, installed proof 1.24.0, and automatic AC basis and receipt
+v2. The existing 2.10.0 architecture generation, broader feeder v3 and fitted
+AC operating evidence v4 continue to own the same topology and operating states.
+The intermediate result v19 uses installed AC v6, proof 1.23.0 and fault basis
+and receipt v1. Its portable replay reproduces the interpretation it recorded.
+
+Every applicable source and physically fitted port has an explicit disposition.
+The installed installation inventory owns expected poles before any terminal or
+lead is resolved. A port can have an inapplicable conductor pair, an established
+open-contact cut, or unresolved geometry. It can also have a qualified or adverse
+fault application. The normal operating load list does not restrict this
+inventory. An inactive load can still have an energized branch, and zero normal
+source power does not establish an open circuit. A known unavailable source and
+a physically isolated contact have different trace reasons. Each physically
+applicable pair has an independent bolted obligation. A declared resistive case
+is evaluated separately and cannot replace a missing bolted case.
+
+An explicit study supplies its own current envelope, power factor, waveform and
+duration under an independently attributable project premise. Its physical
+commitment owns the fitted route, operating source, fault class and exact tap.
+The electrical applicability declaration carries the frequency and temperature
+bounds, required clearing duration, and commitments to the relevant source
+response, path impedance and interruption assumptions. The evaluator compares
+these separately from the physical scope. Its electrical commitments identify
+both known and unavailable model inputs. A study can therefore establish an
+envelope where a solver response is unavailable, provided the study independently
+covers those conditions and the selected case permits fallback. Its scope
+commitments are reproducible identities. The study and its attributable premise
+supply the engineering authority. A changed source model, fault-specific contact
+impedance, or operational condition requires demonstrated study applicability
+under the changed conditions. Withstand and other unrelated ratings are checked
+independently against the current equipment.
+
+In bounded synchronous assist, the input-blocking publication receives every
+applicable input duty, including reconciled and explicit envelopes, partial
+upper bounds, and unresolved requirements. The actual line and neutral bypass
+contacts remain tied to the publication. Frequency, voltage, current, fault
+power factor, dynamics, and clearing duration are evaluated for the input and
+joint output. In the completion regression the independent 650–950 A study
+reconciles with the automatic 600–800 A source range to give 600–950 A. This
+blocks a publication whose input limit is 850 A even when the automatic result,
+ordinary service and independently applicable interruption all pass. A separate
+regression keeps an upper duty when the lower bound remains unresolved.
+Shared and exclusive conductor let-through and withstand remain separately
+qualified.
+
+| Engineering-to-data addition | Authority and representation | Installed consumer and evidence |
+| --- | --- | --- |
+| Required fault-site coverage and exact conductor ownership | Expected port roles and poles from the fitted installation, actual physical contacts and terminal witnesses, admitted fault classes and bolted or resistive case identity. The case resistance is in Ω. | `automatic-ac-fault-receipt.v2` retains a row for each required case or missing bolted obligation with a qualified, adverse, unresolved, isolated or inapplicable disposition. It covers inactive energized branches, split-phase poles, source and protection boundaries, PE, and exact return taps. |
+| Physical and electrical scope of an independent study | Project-owned `AcFaultStudy` and `AcFaultStudyConditions`. Working voltage is in V RMS, prospective current in A RMS, frequency in Hz, temperature bounds in °C and clearing periods in seconds. The source response and loop R/X commitments distinguish missing calculator inputs from known changes. | The v2 passport checks physical and electrical applicability before reconciling a study. Same-route changes to winding response, field contact or bond impedance and source dynamics can hold qualification. A separate updated study and an exact independently measured fallback can qualify. |
+| Synchronized input and joint output fault blocking | Published equipment relationship IDs, applicable RMS voltage/current domains, frequency, power-factor and dynamic test conditions, and duration in seconds. The joint study retains its separately attributable source and interruption assumptions. | The installed blocking decision checks every required input envelope or unresolved entry against the exact contact publication. Shared and nonshared let-through in A²s remain separate from prospective AC current. |
+
+Installation safety remains `not_evaluated`. The proposed protection policy
+remains inactive. The completion stays within the documented bounded AC
+connection sites and deferred engineering scope.

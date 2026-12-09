@@ -37,7 +37,15 @@ import {
   qualifyCircuitServiceEvent,
   type CircuitLimit,
 } from './circuit-sizing.js';
-import { serializePassportValue } from './portable-json.js';
+import { passportDigest, serializePassportValue } from './portable-json.js';
+import { acFaultBandContains } from './ac-fault-arithmetic.js';
+import {
+  evaluateInstalledAcFaults,
+  portableAcFaultReceipt,
+  qualifyAcAssistBlocking,
+  type AcFaultFeed,
+  type AcFaultProtection,
+} from './installed-ac-faults.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 
 type Connection = { id: string; from: string; to: string };
@@ -164,7 +172,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const system = topology.ac_system;
   if (!system) return;
   const exact = system.version !== 'installed-ac-system.v1';
-  const exactBroader = system.version === 'installed-ac-system.v5';
+  const completeFaults = system.version === 'installed-ac-system.v7';
+  const automaticFaults = completeFaults || system.version === 'installed-ac-system.v6';
+  const exactBroader = automaticFaults || system.version === 'installed-ac-system.v5';
   const broader = system.version === 'installed-ac-system.v4' || exactBroader;
   const flexible = system.version === 'installed-ac-system.v3' || broader;
   const { arrangement, requirements: design, point, flow, phase_assignments: assignments } = system;
@@ -197,7 +207,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   if (broader || design.split_phase || design.power_assist)
     check(
       'architecture',
-      compare(broader && Boolean(split) !== Boolean(assist)),
+      compare(
+        broader && (automaticFaults ? !(split && assist) : Boolean(split) !== Boolean(assist)),
+      ),
       'The exact broader AC proof owns one supported operating architecture.',
     );
   if (split)
@@ -843,6 +855,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
 
   const bonds: Connection[] = [],
     contacts: Connection[] = [];
+  const openedContacts: Connection[] = [];
   const protectors: {
     instance: string;
     pole: 'ac_line' | 'ac_line_2';
@@ -924,17 +937,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         ]),
         'Static contact rows preserve conductor function. Switched PE is outside this installation model.',
       );
-      if (
-        !profile ||
-        !valid ||
-        (controlled && !configuration?.active_relationship_ids.includes(relationship.id))
-      )
-        continue;
+      if (!profile || !valid) continue;
       const contact = {
         id: key(id, relationship.id),
         from: key(id, first.id),
         to: key(id, second.id),
       };
+      if (controlled && !configuration?.active_relationship_ids.includes(relationship.id)) {
+        if (completeFaults && switched && isolated && neutralConsistent && !bond && !joinsEarth)
+          openedContacts.push(contact);
+        continue;
+      }
       if (bond) bonds.push(contact);
       else contacts.push(contact);
       if (kind === 'protection' && (a === 'ac_line' || a === 'ac_line_2') && a === b) {
@@ -987,6 +1000,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       { additional_ports: supplemental },
     );
   }
+  const exactAssist =
+    exactBroader && adjusted && 'power_assist' in adjusted
+      ? adjusted.power_assist?.electrical_point
+      : undefined;
   const isExternal = point.source === 'shore' || point.source === 'generator';
   // In bypass, the combined device's output is a conductive continuation
   // of the selected external feed, not an independent energizing port.
@@ -996,6 +1013,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         arrangement === 'combined' &&
         point.source !== 'inverter' &&
         entry.mode === 'inverter' &&
+        (!automaticFaults ||
+          (assist &&
+            isExternal &&
+            (exactAssist || flow.power_assist?.state === 'supplementing'))) &&
         (exact ? confirmedSwitches.has(inverterId) : !contactsUnknown)
       ),
   );
@@ -1150,14 +1171,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     'The physical interface rating and independent external source premise each constrain the source.',
     supplyNeed,
   );
-  check(
-    'fault',
-    !isFaultPoint
-      ? 'satisfied'
-      : compare((sourceFault && project(sourceFault.assumption_id)) || undefined),
-    'Fault current and clearing at this source must have a source-specific installation premise.',
-    { fault: sourceFault ?? null },
-  );
+  if (!automaticFaults)
+    check(
+      'fault',
+      !isFaultPoint
+        ? 'satisfied'
+        : compare((sourceFault && project(sourceFault.assumption_id)) || undefined),
+      'Fault current and clearing at this source must have a source-specific installation premise.',
+      { fault: sourceFault ?? null },
+    );
 
   const feedVoltage = (mode: AcOperatingState['source']): AcElectricalRange | undefined => {
     if (mode === 'inverter') {
@@ -1170,10 +1192,6 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       ? { voltage_v: external.voltage_v, frequency_hz: external.frequency_hz }
       : undefined;
   };
-  const exactAssist =
-    exactBroader && adjusted && 'power_assist' in adjusted
-      ? adjusted.power_assist?.electrical_point
-      : undefined;
   const rangeAt = (
     mode: AcOperatingState['source'],
     root: string | undefined,
@@ -1236,7 +1254,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       external && point.available_sources !== undefined && !point.available_sources.includes(mode);
     const root = sourceTerm(entry, 'ac_line');
     const fault = mode === 'inverter' ? design.inverter_fault : design.sources[mode]?.fault;
-    const state = inactive
+    const state: AcFaultFeed['state'] = inactive
       ? 'unavailable'
       : flexible && external && point.available_sources === undefined
         ? 'potential'
@@ -1256,19 +1274,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       );
       if (state === 'unavailable' && mode !== point.source) continue;
       const envelope = feedVoltage(mode);
-      check(
-        'fault.' + mode,
-        statusOf([
-          compare((fault && project(fault.assumption_id)) || undefined),
-          compare(
-            fault && envelope
-              ? coversAcRange(fault.working_voltage_v, envelope.voltage_v)
-              : undefined,
-          ),
-        ]),
-        'The source-specific prospective fault premise must span its energized operating voltage range.',
-        { envelope: envelope ?? null, fault: fault ?? null },
-      );
+      if (!automaticFaults)
+        check(
+          'fault.' + mode,
+          statusOf([
+            compare((fault && project(fault.assumption_id)) || undefined),
+            compare(
+              fault && envelope
+                ? coversAcRange(fault.working_voltage_v, envelope.voltage_v)
+                : undefined,
+            ),
+          ]),
+          'The source-specific prospective fault premise must span its energized operating voltage range.',
+          { envelope: envelope ?? null, fault: fault ?? null },
+        );
       const secondaryRoot = split ? sourceTerm(feed, 'ac_line_2') : undefined;
       const externalPhase = mode === 'inverter' ? undefined : design.sources[mode]?.split_phase;
       const secondary =
@@ -1384,6 +1403,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const publication = mode === 'inverter' ? inverter?.split_phase?.supply : external?.split_phase;
     return {
       dual: publication?.connection === 'split_phase',
+      single: publication?.connection === 'l1_only',
+      phase_angle_degrees: publication?.phase_angle_degrees,
       line_to_line_v: publication?.line_to_line_v,
       line_2_fault:
         mode === 'inverter' && split ? split.inverter_line_2_fault : external?.line_2_fault,
@@ -1393,6 +1414,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           : external?.line_to_line_fault,
     };
   };
+  const faultProtection = new Map<string, AcFaultProtection>();
   function evaluateFeedProtection(
     mode: AcOperatingState['source'],
     root: string | undefined,
@@ -1523,21 +1545,23 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       const row = rows.length === 1 ? rows[0] : undefined;
       const clearing = row?.total_clearing;
       const lineToLineStatus = twoLive
-        ? statusOf([
-            compare(matchedTrip),
-            compare(
-              row && matchingLineToLine
-                ? row.working_voltage_v >= matchingLineToLine.working_voltage_v.max
-                : undefined,
-            ),
-            acFaultQualification(row?.interruption, matchingLineToLine),
-            acFaultQualification(clearing, matchingLineToLine),
-            compare(
-              clearing && matchingLineToLine
-                ? clearing.maximum_s <= matchingLineToLine.maximum_clearing_s
-                : undefined,
-            ),
-          ])
+        ? automaticFaults && !outputStudy
+          ? compare(matchedTrip)
+          : statusOf([
+              compare(matchedTrip),
+              compare(
+                row && matchingLineToLine
+                  ? row.working_voltage_v >= matchingLineToLine.working_voltage_v.max
+                  : undefined,
+              ),
+              acFaultQualification(row?.interruption, matchingLineToLine),
+              acFaultQualification(clearing, matchingLineToLine),
+              compare(
+                clearing && matchingLineToLine
+                  ? clearing.maximum_s <= matchingLineToLine.maximum_clearing_s
+                  : undefined,
+              ),
+            ])
         : 'satisfied';
       const applicable =
         p && row?.breaker
@@ -1547,7 +1571,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
               (exact
                 ? Math.max(
                     envelope?.voltage_v.max ?? design.voltage_v,
-                    fault?.working_voltage_v.max ?? 0,
+                    (automaticFaults && !outputStudy ? undefined : fault?.working_voltage_v.max) ??
+                      0,
                   )
                 : maxFaultVoltage) &&
             (!reverse || row.breaker.direction === 'bidirectional')
@@ -1577,9 +1602,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
               ]
             : []),
           compare(p && row ? (lineDuty.get(p.output) ?? 0) <= row.continuous_a : undefined),
-          from ? acFaultQualification(row?.interruption, matchingFault) : 'satisfied',
-          from ? acFaultQualification(clearing, matchingFault) : 'satisfied',
-          from
+          from && !automaticFaults
+            ? acFaultQualification(row?.interruption, matchingFault)
+            : 'satisfied',
+          from && !automaticFaults ? acFaultQualification(clearing, matchingFault) : 'satisfied',
+          from && !automaticFaults
             ? compare(
                 clearing && matchingFault
                   ? clearing.maximum_s <= matchingFault.maximum_clearing_s
@@ -1600,6 +1627,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             : {}),
         },
       );
+      if (automaticFaults && p && row && from && applicable && contactsEstablished)
+        faultProtection.set([mode, p.contact.id, outputStudy].join('/'), {
+          instance_id: role.id,
+          contact_id: p.contact.id,
+          application: row,
+          common_trip: !!matchedTrip,
+        });
       if (
         p &&
         row &&
@@ -1608,10 +1642,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         contactsEstablished &&
         lineToLineStatus === 'satisfied' &&
         clearing &&
-        matchingFault &&
-        clearing.maximum_s <= matchingFault.maximum_clearing_s &&
-        acFaultQualification(row.interruption, matchingFault) === 'satisfied' &&
-        acFaultQualification(clearing, matchingFault) === 'satisfied'
+        (automaticFaults ||
+          (matchingFault &&
+            clearing.maximum_s <= matchingFault.maximum_clearing_s &&
+            acFaultQualification(row.interruption, matchingFault) === 'satisfied' &&
+            acFaultQualification(clearing, matchingFault) === 'satisfied'))
       )
         protection.set(p.contact.id, {
           clearing: clearing.maximum_a2s,
@@ -1719,6 +1754,59 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         });
         const exposure =
           segment.source_exposure && upstream.length === 0 && project(basis.assumption_id);
+        if (automaticFaults) {
+          // Fault energy is owned by the exact fault receipt. Preserve the
+          // separate ceiling on the rated protected circuit with normal
+          // service still below the protective device's nominal current.
+          const ceilings = upstream.flatMap(({ contact }) => {
+            const application = faultProtection.get(
+              [mode, contact.id, outputStudy].join('/'),
+            )?.application;
+            return application ? [application.nominal_a ?? application.continuous_a] : [];
+          });
+          const ceiling = ceilings.length ? Math.min(...ceilings) : undefined;
+          const status: PassportStatus = exposure
+            ? 'satisfied'
+            : !upstream.length
+              ? 'blocked'
+              : ceiling === undefined
+                ? 'unresolved'
+                : statusOf(
+                    conductorsFor(segment.duty)
+                      .filter((conductor) => conductor === pole || conductor === 'ac_neutral')
+                      .flatMap((conductor) => {
+                        const lead = leads.get(segment.id + '.' + conductor)!;
+                        return [
+                          compare(
+                            lead.leg.thermal ? lead.leg.thermal.ampacity_a >= ceiling : undefined,
+                          ),
+                          ...[lead.from, lead.to].map((term) => {
+                            const record = records.get(term.endpoint_id)!;
+                            const rating = acTerminalRating(
+                              record,
+                              record.connection_points?.find(({ id }) => id === term.point_id),
+                            );
+                            return compare(
+                              rating?.continuous_a === undefined
+                                ? undefined
+                                : rating.continuous_a >= ceiling,
+                            );
+                          }),
+                        ];
+                      }),
+                  );
+          feedCheck(
+            'coverage.' + segment.id,
+            status,
+            'The exact fitted line and neutral must carry the applicable upstream protective current ceiling. Source-proximate fault exposure is separately reconstructed.',
+            {
+              source: mode,
+              upstream: upstream.map(({ instance }) => instance),
+              protective_current_ceiling_a: ceiling ?? null,
+            },
+          );
+          continue;
+        }
         const sourceProtection = exposure ? matchingFault?.upstream_protection : undefined;
         const dualExposure = !!(
           exposure &&
@@ -2039,11 +2127,139 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 ),
               ]),
         'Residual-current sensing covers the actual two live conductors without borrowing a neutral or PE path.',
-        { residual },
+        automaticFaults ? { residual: residual ?? null } : { residual },
       );
     }
   }
-  if (assist && (flow.power_assist?.state === 'supplementing' || exactAssist)) {
+  const assistActive = assist && (flow.power_assist?.state === 'supplementing' || exactAssist);
+  function evaluateIndependentProtection() {
+    if (exact)
+      for (const feed of exactFeeds) {
+        if (feed.mode !== point.source && feed.state !== 'unavailable') {
+          if (split && splitFeed(feed.mode).dual) {
+            const root = sourceTerm(feed, 'ac_line_2');
+            evaluateFeedProtection(
+              feed.mode,
+              root,
+              reachable(root, graph),
+              splitFeed(feed.mode).line_2_fault,
+              'ac_line_2',
+            ).evaluateCoverage();
+          }
+          evaluateFeedProtection(
+            feed.mode,
+            feed.root,
+            reachable(feed.root, graph),
+            feed.fault,
+          ).evaluateCoverage();
+        }
+      }
+  }
+  if (automaticFaults) evaluateIndependentProtection();
+  const faultPort = (
+    instance_id: string,
+    port_role: string,
+    poles: readonly FittedAcConductor[],
+  ) => ({
+    instance_id,
+    port_role,
+    ...(completeFaults ? { expected_conductors: poles } : {}),
+    points: Object.fromEntries(
+      poles.flatMap((pole) => {
+        const terminal = endpoint(instance_id, port_role, pole);
+        return terminal ? [[pole, terminal]] : [];
+      }),
+    ),
+  });
+  const faultPoles: readonly FittedAcConductor[] = [
+    'ac_line',
+    'ac_line_2',
+    'ac_neutral',
+    'protective_earth',
+  ];
+  const faultPorts = new Map<string, ReturnType<typeof faultPort>>();
+  if (automaticFaults)
+    for (const segment of expected.segments)
+      for (const end of [segment.from, segment.to]) {
+        const port = faultPort(end.instance, end.port, conductorsFor(segment.duty));
+        const id = key(end.instance, end.port);
+        const prior = faultPorts.get(id);
+        faultPorts.set(
+          id,
+          prior
+            ? {
+                ...port,
+                points: { ...prior.points, ...port.points },
+                ...(completeFaults
+                  ? {
+                      expected_conductors: [
+                        ...new Set([
+                          ...(prior.expected_conductors ?? []),
+                          ...(port.expected_conductors ?? []),
+                        ]),
+                      ],
+                    }
+                  : {}),
+              }
+            : port,
+        );
+      }
+  const asFaultFeed = (
+    entry: (typeof sourceEndpoints)[number],
+    state: AcFaultFeed['state'],
+  ): AcFaultFeed => {
+    const { voltage_v, frequency_hz } = feedVoltage(entry.mode) ?? {};
+    const phase = splitFeed(entry.mode);
+    return {
+      ...faultPort(
+        entry.id,
+        entry.port,
+        phase.dual || (completeFaults && split && !phase.single)
+          ? faultPoles
+          : faultPoles.filter((pole) => pole !== 'ac_line_2'),
+      ),
+      mode: entry.mode,
+      component_id: records.get(entry.id)!.id,
+      port_id: qualifiedAcProfile(records.get(entry.id))?.ports[entry.port],
+      state,
+      voltage_v,
+      frequency_hz,
+      line_to_line_v: phase.dual ? phase.line_to_line_v : undefined,
+      ...(completeFaults ? { supports_second_line: !!split && !phase.single } : {}),
+    };
+  };
+  let automatic: ReturnType<typeof evaluateInstalledAcFaults> | undefined;
+  const fittedFaults = system.automatic_faults;
+  const runAutomatic = (joint?: Parameters<typeof evaluateInstalledAcFaults>[0]['assist']) => {
+    if (!automaticFaults || !fittedFaults || automatic) return;
+    automatic = evaluateInstalledAcFaults({
+      basis: fittedFaults.basis,
+      graph,
+      bonds,
+      ports: [...faultPorts.values()],
+      feeds: exactFeeds.map((feed) => asFaultFeed(feed, feed.state)),
+      leads,
+      records,
+      protective_contacts: new Set(protectors.map(({ contact }) => contact.id)),
+      protection: (mode, id, combined) => faultProtection.get([mode, id, combined].join('/')),
+      line_pair: (mode) => {
+        const angle = splitFeed(mode).phase_angle_degrees;
+        return compare(angle === undefined ? undefined : angle === 180);
+      },
+      project,
+      route: traceRoute,
+      frequency_hz: design.frequency_hz,
+      ambient_c: basis.ambient_c,
+      ...(completeFaults
+        ? {
+            active_mode: point.source,
+            open_contacts: !contactsUnknown && wires.length === leads.size ? openedContacts : [],
+          }
+        : {}),
+      assist: joint,
+    });
+  };
+  if (assistActive) {
     const output = endpoint(inverterId, 'output', 'ac_line');
     const input = endpoint(inverterId, 'input', 'ac_line');
     const cut = contacts.filter(
@@ -2051,6 +2267,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         [contact.from, contact.to].includes(output!) && [contact.from, contact.to].includes(input!),
     );
     const downstream = cut.length === 1 ? reachable(output, graph, cut[0]!.id) : new Set<string>();
+    if (automaticFaults)
+      evaluateFeedProtection(
+        point.source,
+        output,
+        downstream,
+        undefined,
+        'ac_line',
+        true,
+      ).evaluateCoverage();
     if (exactBroader) {
       const publication = inverter?.power_assist?.input_fault_isolation;
       const neutralIn = endpoint(inverterId, 'input', 'ac_neutral');
@@ -2061,6 +2286,25 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           [contact.from, contact.to].includes(neutralOut!),
       );
       const envelope = feedVoltage(point.source);
+      const supplemental = sourceEndpoints.find(
+        (entry) => entry.mode === 'inverter' && records.has(entry.id),
+      );
+      if (
+        automaticFaults &&
+        supplemental &&
+        (point.source === 'shore' || point.source === 'generator')
+      )
+        runAutomatic({
+          input: faultPort(inverterId, 'input', faultPoles),
+          output: faultPort(inverterId, 'output', faultPoles),
+          bypass: [...cut, ...neutralCut],
+          supplemental: asFaultFeed(supplemental, 'available'),
+          external_mode: point.source,
+          ...(completeFaults ? { blocking_publication: publication } : {}),
+        });
+      const auto = automatic as ReturnType<typeof evaluateInstalledAcFaults> | undefined;
+      const blocking =
+        completeFaults && publication ? qualifyAcAssistBlocking(publication, auto) : undefined;
       const explicit =
         sourceFault &&
         assist.combined_fault &&
@@ -2085,77 +2329,128 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   ? !reachable(neutralOut, graph, neutralCut[0]!.id).has(neutralIn)
                   : undefined,
               ),
-              compare(
-                explicit && envelope && sourceFault && assist.combined_fault
-                  ? coversAcRange(publication.voltage_v, sourceFault.working_voltage_v) &&
-                      coversAcRange(
-                        publication.voltage_v,
-                        assist.combined_fault.working_voltage_v,
-                      ) &&
-                      coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
-                      coversAcRange(publication.input_prospective_a, sourceFault.prospective_a) &&
-                      coversAcRange(
-                        publication.output_prospective_a,
-                        assist.combined_fault.prospective_a,
-                      ) &&
-                      publication.maximum_clearing_s >=
-                        Math.max(
-                          sourceFault.maximum_clearing_s,
-                          assist.combined_fault.maximum_clearing_s,
-                        )
-                  : undefined,
-              ),
+              ...(completeFaults
+                ? [
+                    blocking?.status ?? 'unresolved',
+                    compare(!contactsUnknown || undefined),
+                    compare(
+                      input && output && cut.length === 1
+                        ? !reachable(output, graph, cut[0]!.id).has(input)
+                        : undefined,
+                    ),
+                  ]
+                : [
+                    compare(
+                      automaticFaults
+                        ? auto?.combined_fault && auto.input_faults.length && envelope
+                          ? coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
+                            acFaultBandContains(
+                              publication.voltage_v,
+                              auto.combined_fault.working_voltage_v,
+                            ) &&
+                            acFaultBandContains(
+                              publication.output_prospective_a,
+                              auto.combined_fault.prospective_a,
+                            ) &&
+                            publication.maximum_clearing_s >=
+                              auto.combined_fault.maximum_clearing_s &&
+                            auto.input_faults.every(
+                              (fault) =>
+                                acFaultBandContains(
+                                  publication.voltage_v,
+                                  fault.working_voltage_v,
+                                ) &&
+                                acFaultBandContains(
+                                  publication.input_prospective_a,
+                                  fault.prospective_a,
+                                ) &&
+                                publication.maximum_clearing_s >= fault.maximum_clearing_s,
+                            )
+                          : undefined
+                        : explicit && envelope && sourceFault && assist.combined_fault
+                          ? coversAcRange(publication.voltage_v, sourceFault.working_voltage_v) &&
+                            coversAcRange(
+                              publication.voltage_v,
+                              assist.combined_fault.working_voltage_v,
+                            ) &&
+                            coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
+                            coversAcRange(
+                              publication.input_prospective_a,
+                              sourceFault.prospective_a,
+                            ) &&
+                            coversAcRange(
+                              publication.output_prospective_a,
+                              assist.combined_fault.prospective_a,
+                            ) &&
+                            publication.maximum_clearing_s >=
+                              Math.max(
+                                sourceFault.maximum_clearing_s,
+                                assist.combined_fault.maximum_clearing_s,
+                              )
+                          : undefined,
+                    ),
+                  ]),
             ]),
         'Synchronized operation requires independently established fault-current blocking on the exact line and return bypass contacts within both applicable fault studies.',
         {
           publication: publication ?? null,
           contact_ids: ids,
+          ...(completeFaults
+            ? {
+                effective_input_faults: blocking?.requirements ?? auto?.input_requirements ?? [],
+                output_blocking_status: blocking?.output_status ?? 'unresolved',
+              }
+            : {}),
           input_fault: sourceFault ?? null,
-          output_fault: assist.combined_fault ?? null,
+          output_fault: automaticFaults
+            ? (auto?.combined_fault ?? null)
+            : (assist.combined_fault ?? null),
         },
       );
     }
-    check(
-      'assist-output-fault',
-      statusOf([
-        compare(
-          (assist.combined_fault && project(assist.combined_fault.assumption_id)) || undefined,
-        ),
-        compare(downstream.size > 0 && (input ? !downstream.has(input) : false)),
-      ]),
-      'Supplemental operation needs an independent combined fault study on the exact protected output side.',
-    );
-    evaluateFeedProtection(
-      point.source,
-      output,
-      downstream,
-      assist.combined_fault,
-      'ac_line',
-      true,
-    ).evaluateCoverage();
+    if (!automaticFaults)
+      check(
+        'assist-output-fault',
+        statusOf([
+          compare(
+            (assist.combined_fault && project(assist.combined_fault.assumption_id)) || undefined,
+          ),
+          compare(downstream.size > 0 && (input ? !downstream.has(input) : false)),
+        ]),
+        'Supplemental operation needs an independent combined fault study on the exact protected output side.',
+      );
+    if (!automaticFaults)
+      evaluateFeedProtection(
+        point.source,
+        output,
+        downstream,
+        assist.combined_fault,
+        'ac_line',
+        true,
+      ).evaluateCoverage();
   }
   const { protection } = selectedFeed;
-  if (exact)
-    for (const feed of exactFeeds) {
-      if (feed.mode !== point.source && feed.state !== 'unavailable') {
-        if (split && splitFeed(feed.mode).dual) {
-          const root = sourceTerm(feed, 'ac_line_2');
-          evaluateFeedProtection(
-            feed.mode,
-            root,
-            reachable(root, graph),
-            splitFeed(feed.mode).line_2_fault,
-            'ac_line_2',
-          ).evaluateCoverage();
-        }
-        evaluateFeedProtection(
-          feed.mode,
-          feed.root,
-          reachable(feed.root, graph),
-          feed.fault,
-        ).evaluateCoverage();
-      }
-    }
+  if (!automaticFaults) evaluateIndependentProtection();
+  if (automaticFaults) {
+    if (!assistActive) runAutomatic();
+    const result = automatic as ReturnType<typeof evaluateInstalledAcFaults> | undefined;
+    const receipt = result ? portableAcFaultReceipt(result.receipt) : null;
+    const digest = result && passportDigest(receipt);
+    check(
+      'automatic-faults',
+      !fittedFaults || !result
+        ? 'unresolved'
+        : fittedFaults.expected_receipt_digest && fittedFaults.expected_receipt_digest !== digest
+          ? 'blocked'
+          : result.status,
+      'The installed source, fault connection, return, protection and withstand evidence own every automatic AC fault premise.',
+      {
+        receipt,
+        receipt_digest: digest ?? null,
+        expected_receipt_digest: fittedFaults?.expected_receipt_digest ?? null,
+      },
+    );
+  }
   const loads = [
     ...point.active_load_ids.map((id) => ({ id, instance: 'ac.outlet.' + id, port: 'input' })),
     ...(flow.charger_input_w > 0 ? [{ id: 'charger', instance: chargerId, port: 'input' }] : []),

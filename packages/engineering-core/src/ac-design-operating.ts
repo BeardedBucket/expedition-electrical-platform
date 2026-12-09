@@ -11,6 +11,8 @@ import type {
 } from './ac-design-contracts.js';
 import {
   usesCurrentAc,
+  usesAutomaticAcFaults,
+  usesCompleteAcFaults,
   usesBroaderAc,
   usesMissionDesign,
   type DcDesignInput,
@@ -367,7 +369,22 @@ export function validateAcRequirements(input: DcDesignInput) {
     (usesCurrentAc(input) || input.schema_version === 'dc-system-design.v6') !== Boolean(design)
   )
     throw new TypeError('The integrated AC requirements require a versioned AC design input.');
-  if (
+  if (usesAutomaticAcFaults(input)) {
+    if (
+      !design ||
+      !input.mission ||
+      !input.fitted_operation ||
+      input.automatic_ac_fault_basis?.version !==
+        (usesCompleteAcFaults(input)
+          ? 'automatic-ac-fault-basis.v2'
+          : 'automatic-ac-fault-basis.v1') ||
+      (design.split_phase && design.power_assist)
+    )
+      throw new TypeError(
+        'Automatic AC fault analysis requires fitted chronological AC evidence and its exact fault basis.',
+      );
+  } else if (
+    input.automatic_ac_fault_basis ||
     usesBroaderAc(input) !== Boolean(design?.split_phase || design?.power_assist) ||
     (usesBroaderAc(input) &&
       (!input.mission ||

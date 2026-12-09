@@ -2552,6 +2552,9 @@
                             "maximum": 1
                           }
                         }
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -2629,6 +2632,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -2706,6 +2712,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -2779,6 +2788,9 @@
                       "maximum_peak_a": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -2856,6 +2868,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3063,6 +3078,9 @@
                             "maximum": 1
                           }
                         }
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3140,6 +3158,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3217,6 +3238,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3290,6 +3314,9 @@
                       "maximum_peak_a": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3367,6 +3394,9 @@
                       "maximum_a2s": {
                         "type": "number",
                         "exclusiveMinimum": 0
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -3598,6 +3628,9 @@
                             "maximum": 1
                           }
                         }
+                      },
+                      "ac_fault_dynamics": {
+                        "const": "published_rms_pf_test_conditions"
                       }
                     }
                   },
@@ -5180,6 +5213,60 @@
                 "maximum_clearing_s": {
                   "type": "number",
                   "exclusiveMinimum": 0
+                },
+                "input_fault_conditions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["power_factor", "dynamics"],
+                  "properties": {
+                    "power_factor": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "max": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "dynamics": {
+                      "const": "published_rms_pf_test_conditions"
+                    }
+                  }
+                },
+                "output_fault_conditions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["power_factor", "dynamics"],
+                  "properties": {
+                    "power_factor": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max"],
+                      "properties": {
+                        "min": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "max": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "dynamics": {
+                      "const": "published_rms_pf_test_conditions"
+                    }
+                  }
                 }
               }
             }
