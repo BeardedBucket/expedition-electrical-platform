@@ -231,3 +231,86 @@ export function automaticAcReference(variant: Variant): DcDesignInput {
   };
   return { ...inputs, fitted_operation: base.fitted_operation ?? fittedBasis(inputs) };
 }
+
+/** The completion fixture carries independent evidence for the same fictional
+ * installation. V19 artifacts still use the original publication and study. */
+export function completedAcReference(variant: Variant): DcDesignInput {
+  const legacy = automaticAcReference(variant);
+  const { assist_output_study: _legacyJoint, ...basis } = legacy.automatic_ac_fault_basis!;
+  const catalog = legacy.catalog.map((record) => {
+    const ac = record.ac_equipment;
+    const assist = ac?.power_assist;
+    const blocking = assist?.input_fault_isolation;
+    if (!ac || !assist || !blocking) return record;
+    const conditions = { power_factor: range(0.45, 1), dynamics: acDynamics };
+    return revisedFixture(record, {
+      ac_equipment: {
+        ...ac,
+        power_assist: {
+          ...assist,
+          input_fault_isolation: {
+            ...blocking,
+            input_fault_conditions: conditions,
+            output_fault_conditions: conditions,
+          },
+        },
+      },
+    });
+  });
+  return {
+    ...legacy,
+    schema_version: 'dc-system-design.v19',
+    catalog,
+    automatic_ac_fault_basis: {
+      ...basis,
+      version: 'automatic-ac-fault-basis.v2',
+      ...(variant === 'shore'
+        ? {
+            return_taps: [
+              {
+                id: 'short-neutral',
+                assumption_id: basis.assumption_id,
+                mode: 'shore' as const,
+                case_id: 'l1_neutral',
+                instance_id: 'ac.outlet.ac-fan',
+                port_role: 'input',
+                return_lead_id: 'ac.branch.ac-fan.output.ac_neutral',
+                lead_end: 'from' as const,
+                length_m: 0.25,
+                tap_impedance: {
+                  resistance_ohm: range(0.0003, 0.0004),
+                  reactance_ohm: range(0.0002, 0.0003),
+                },
+                tap_withstand_a2s: 500,
+                maximum_clearing_s: 0.05,
+                working_voltage_v: 150,
+              },
+            ],
+          }
+        : {}),
+      ...(variant === 'assist'
+        ? {
+            assist_output_study: {
+              ..._legacyJoint!,
+              // This independent fictional publication covers the same numerical
+              // joint duty on the explicitly studied completion inventory.
+              scope_digest:
+                'sha256:a1693f4eb39080472064982cf2469ccaf7fb352b0c54fdb6c95bdad5de247318',
+              electrical_conditions: {
+                ambient_c: range(15, 25),
+                conductor_temperature_c: range(15, 85),
+                frequency_hz: range(59, 61),
+                maximum_clearing_s: 0.04,
+                source_response_digest:
+                  'sha256:d9af9e49cb6485c3843320437f4f54a1b51be1751d3165dd1ed385c6a7394567',
+                path_impedance_digest:
+                  'sha256:0fc947b252223eebef28d9aa5c05b08902fb19ab713787e37ac51236f3aaa59b',
+                interruption_assumptions_digest:
+                  'sha256:362193e2cae3fa469f96b4b0e153713e627886d7b012a51a17b3bd4ba3efe9bb',
+              },
+            },
+          }
+        : {}),
+    },
+  };
+}

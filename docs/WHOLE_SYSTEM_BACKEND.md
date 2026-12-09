@@ -786,3 +786,29 @@ records the exact fault and site, supplying and return paths, selected
 source inventory, fitted equipment and conductor stock and lengths. Earlier
 proof revisions retain their distinct explicit-study and replay behavior.
 See the [E6C4 engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6c4-engineering-to-data-additions).
+
+
+### Complete AC fault-site inventory and explicit-study applicability
+
+Installed AC v7 uses proof 1.24.0 and automatic AC basis and receipt v2. The
+existing fitted installation supplies expected port conductors independently of
+whether a submitted terminal or lead can be resolved. The receipt accounts for
+required bolted faults, declared resistive faults, and exact optional taps at
+each applicable physical location. It records a confirmed open contact
+separately from missing route evidence and from a physically absent conductor
+pair. A known unavailable source does not establish electrical isolation.
+
+An applicable explicit study covers its physical site and declares its
+independently supported electrical conditions, including authority for its
+current and dynamic envelope. The evaluator records commitments to the
+observed source and impedance premises separately from the study. It continues
+to check live equipment ratings, so a lower withstand limit cannot invalidate
+the studied prospective current or escape the separate withstand decision.
+The effective AC envelope retains reconciliation with partial and explicit
+results. Synchronized-assist input fault blocking consumes the complete
+applicable input inventory and checks each effective range or unresolved
+requirement against the exact published line and return contact basis.
+
+Versions before installed AC v7 reproduce their original interpretations on
+portable replay. See the [completion requirements in the engineering-to-data
+matrix](DC_SYSTEM_DESIGN.md#e6c4-completion-and-current-fault-qualification).

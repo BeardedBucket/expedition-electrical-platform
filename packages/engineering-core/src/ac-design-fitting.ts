@@ -12,6 +12,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import {
   usesAutomaticAcFaults,
+  usesCompleteAcFaults,
   usesBroaderAc,
   usesExactBroaderAc,
   usesCurrentAc,
@@ -496,17 +497,19 @@ export function fitAcSystem(
     );
   }
   return {
-    version: usesAutomaticAcFaults(input)
-      ? 'installed-ac-system.v6'
-      : usesExactBroaderAc(input)
-        ? 'installed-ac-system.v5'
-        : usesBroaderAc(input)
-          ? 'installed-ac-system.v4'
-          : requirements.conversion
-            ? 'installed-ac-system.v3'
-            : usesCurrentAc(input)
-              ? 'installed-ac-system.v2'
-              : 'installed-ac-system.v1',
+    version: usesCompleteAcFaults(input)
+      ? 'installed-ac-system.v7'
+      : usesAutomaticAcFaults(input)
+        ? 'installed-ac-system.v6'
+        : usesExactBroaderAc(input)
+          ? 'installed-ac-system.v5'
+          : usesBroaderAc(input)
+            ? 'installed-ac-system.v4'
+            : requirements.conversion
+              ? 'installed-ac-system.v3'
+              : usesCurrentAc(input)
+                ? 'installed-ac-system.v2'
+                : 'installed-ac-system.v1',
     arrangement,
     requirements,
     ...(usesAutomaticAcFaults(input) && input.automatic_ac_fault_basis

@@ -53,8 +53,22 @@ export interface AcFaultResponse {
       };
 }
 
+/** Numeric bounds are authority supplied by the independent study. The three
+ * commitments identify the particular modeled premises it was studied against.
+ * Unknown solver inputs are explicit in those premises, so an independent
+ * study can apply even when the automatic model is incomplete. */
+export interface AcFaultStudyConditions {
+  readonly frequency_hz: Range;
+  readonly ambient_c: Range;
+  readonly conductor_temperature_c: Range;
+  readonly maximum_clearing_s: number;
+  readonly source_response_digest: string;
+  readonly path_impedance_digest: string;
+  readonly interruption_assumptions_digest: string;
+}
+
 export interface AcAutomaticFaultBasis {
-  readonly version: 'automatic-ac-fault-basis.v1';
+  readonly version: 'automatic-ac-fault-basis.v1' | 'automatic-ac-fault-basis.v2';
   readonly assumption_id: string;
   readonly frequency_hz: Range;
   readonly conductor_temperature_c: Range;
@@ -94,6 +108,7 @@ export interface AcAutomaticFaultBasis {
   readonly explicit_studies?: readonly {
     readonly site_id: string;
     readonly scope_digest: string;
+    readonly electrical_conditions?: AcFaultStudyConditions;
     readonly study: AcFaultStudy;
   }[];
   /** The separately scoped return runs only to the declared physical tap. */
@@ -115,6 +130,7 @@ export interface AcAutomaticFaultBasis {
   /** Joint downstream assist evidence owns the specified fitted path scope. */
   readonly assist_output_study?: {
     readonly scope_digest: string;
+    readonly electrical_conditions?: AcFaultStudyConditions;
     readonly study: AcFaultStudy;
     readonly interruption: 'joint_envelope_through_total_clearing';
     /** Independent bound on each nonshared contributor path during the joint event,

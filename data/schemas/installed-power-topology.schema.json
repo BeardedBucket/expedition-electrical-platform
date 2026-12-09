@@ -2699,7 +2699,8 @@
             "installed-ac-system.v3",
             "installed-ac-system.v4",
             "installed-ac-system.v5",
-            "installed-ac-system.v6"
+            "installed-ac-system.v6",
+            "installed-ac-system.v7"
           ]
         },
         "arrangement": {
@@ -3111,7 +3112,8 @@
                   "installed-ac-system.v3",
                   "installed-ac-system.v4",
                   "installed-ac-system.v5",
-                  "installed-ac-system.v6"
+                  "installed-ac-system.v6",
+                  "installed-ac-system.v7"
                 ]
               }
             }
@@ -3178,7 +3180,7 @@
             "if": {
               "properties": {
                 "version": {
-                  "const": "installed-ac-system.v6"
+                  "enum": ["installed-ac-system.v6", "installed-ac-system.v7"]
                 }
               }
             },
@@ -3292,7 +3294,7 @@
             "properties": {
               "version": {
                 "not": {
-                  "const": "installed-ac-system.v6"
+                  "enum": ["installed-ac-system.v6", "installed-ac-system.v7"]
                 }
               }
             }
@@ -3300,6 +3302,45 @@
           "then": {
             "not": {
               "required": ["automatic_faults"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "installed-ac-system.v7"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "automatic_faults": {
+                "properties": {
+                  "basis": {
+                    "properties": {
+                      "version": {
+                        "const": "automatic-ac-fault-basis.v2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "automatic_faults": {
+                "properties": {
+                  "basis": {
+                    "properties": {
+                      "version": {
+                        "const": "automatic-ac-fault-basis.v1"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -5462,7 +5503,7 @@
       ],
       "properties": {
         "version": {
-          "const": "automatic-ac-fault-basis.v1"
+          "enum": ["automatic-ac-fault-basis.v1", "automatic-ac-fault-basis.v2"]
         },
         "assumption_id": {
           "type": "string",
@@ -5892,6 +5933,9 @@
               },
               "study": {
                 "$ref": "#/$defs/ac_site_fault_study"
+              },
+              "electrical_conditions": {
+                "$ref": "#/$defs/ac_fault_study_conditions"
               }
             }
           }
@@ -6004,8 +6048,122 @@
                   "minimum": 0
                 }
               }
+            },
+            "electrical_conditions": {
+              "$ref": "#/$defs/ac_fault_study_conditions"
             }
           }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "version": {
+                "const": "automatic-ac-fault-basis.v2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "explicit_studies": {
+                "items": {
+                  "required": ["electrical_conditions"]
+                }
+              },
+              "assist_output_study": {
+                "required": ["electrical_conditions"]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "explicit_studies": {
+                "items": {
+                  "not": {
+                    "required": ["electrical_conditions"]
+                  }
+                }
+              },
+              "assist_output_study": {
+                "not": {
+                  "required": ["electrical_conditions"]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ac_fault_study_conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frequency_hz",
+        "ambient_c",
+        "conductor_temperature_c",
+        "maximum_clearing_s",
+        "source_response_digest",
+        "path_impedance_digest",
+        "interruption_assumptions_digest"
+      ],
+      "properties": {
+        "frequency_hz": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "ambient_c": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          }
+        },
+        "conductor_temperature_c": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          }
+        },
+        "maximum_clearing_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "source_response_digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "path_impedance_digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "interruption_assumptions_digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
         }
       }
     }

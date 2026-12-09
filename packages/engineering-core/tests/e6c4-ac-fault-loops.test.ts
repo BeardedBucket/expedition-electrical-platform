@@ -8,10 +8,14 @@ import {
   passportDigest,
 } from '../src/engineering-passport.js';
 import type { EngineeringPassport } from '../src/engineering-passport-contracts.js';
-import type { evaluateInstalledAcFaults } from '../src/installed-ac-faults.js';
+import type {
+  evaluateInstalledAcFaults,
+  qualifyAcAssistBlocking,
+} from '../src/installed-ac-faults.js';
 import {
   acFaultBreaker,
   automaticAcReference,
+  completedAcReference,
   fixtureAcFaultStudy,
   range,
 } from './fixtures/e6c4-ac-fault-products.js';
@@ -700,5 +704,486 @@ describe('synchronous assist scoped participant and shared exposure', () => {
     expect(
       audit.decisions.find(({ id }) => id === 'installed-ac:assist-input-fault-isolation')?.status,
     ).toBe('unresolved');
+  }, 300_000);
+});
+
+function disposition(passport: EngineeringPassport, id: string) {
+  const matched = receipt(passport).receipt.dispositions?.find((row) => row.site_id === id);
+  expect(matched, id).toBeDefined();
+  return matched!;
+}
+
+function scopedStudy(
+  site: ReturnType<typeof readSite>,
+  study: ReturnType<typeof fixtureAcFaultStudy>,
+) {
+  return {
+    site_id: site.site_id,
+    scope_digest: site.scope_digest,
+    electrical_conditions: site.study_conditions!,
+    study,
+  };
+}
+
+function ordinaryChecks(passport: EngineeringPassport) {
+  return passport.decisions.filter(({ id }) => id.startsWith('installed-ac:operating.'));
+}
+
+const blockingId = 'installed-ac:assist-input-fault-isolation';
+const effectiveInputs = (passport: EngineeringPassport) => {
+  const decision = passport.decisions.find(({ id }) => id === blockingId)!;
+  return {
+    status: decision.status,
+    ...(decision.inputs as {
+      effective_input_faults: ReturnType<typeof qualifyAcAssistBlocking>['requirements'];
+      output_blocking_status: EngineeringPassport['decisions'][number]['status'];
+    }),
+  };
+};
+
+describe('E6C4 complete physical inventory and applicable study conditions', () => {
+  const input = completedAcReference('shore');
+  let design: Design;
+  let passport: EngineeringPassport;
+  const remote = 'shore/l1_neutral/ac.outlet.ac-fan/input';
+  const earth = 'shore/l1_pe/ac.outlet.ac-fan/input';
+  beforeAll(() => {
+    design = designDcSystems(input);
+    passport = point(design);
+  }, 300_000);
+
+  it('retains a separate required bolted obligation when only a declared resistive case is present', () => {
+    qualified(design);
+    expect(design.schema_version).toBe('dc-system-design-result.v20');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.24.0');
+    expect(readSite(passport, remote + '/short-neutral')).toMatchObject({
+      status: 'satisfied',
+      return: 'short-neutral',
+    });
+    const missing = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      return_taps: basis.return_taps?.map((tap) => ({ ...tap, case_id: 'declared-resistance' })),
+      cases: basis.cases.map((row) =>
+        row.id === 'l1_neutral'
+          ? {
+              ...row,
+              id: 'declared-resistance',
+              fault: { kind: 'resistive', resistance_ohm: range(0.02, 0.025) },
+            }
+          : row,
+      ),
+    }));
+    expect(ordinaryChecks(missing).length).toBeGreaterThan(0);
+    expect(ordinaryChecks(missing).every(({ status }) => status === 'satisfied')).toBe(true);
+    expect(readSite(missing, 'shore/declared-resistance/ac.outlet.ac-fan/input').status).toBe(
+      'satisfied',
+    );
+    expect(
+      disposition(missing, 'shore/@required-bolted:l1_neutral/ac.outlet.ac-fan/input'),
+    ).toMatchObject({
+      disposition: 'unresolved',
+      case_id: null,
+      fault_kind: 'bolted',
+      reason: 'required_bolted_case_missing',
+    });
+    expect(receipt(missing).status).toBe('unresolved');
+  });
+
+  it('rejects stale source, contact, bond and dynamic bounds on the same physical routes', () => {
+    const candidates = [remote, earth].map((id) => readSite(passport, id));
+    const withOriginalStudies = (basis: Basis): Basis => ({
+      ...basis,
+      explicit_studies: candidates.map((site) =>
+        scopedStudy(site, {
+          ...fixtureAcFaultStudy(basis.assumption_id),
+          prospective_a: range(545, 825),
+        }),
+      ),
+    });
+    const matching = changeBasis(passport, input.catalog, withOriginalStudies);
+    expect(readSite(matching, remote).study_electrical_match).toBe(true);
+    const revisedSource = changeBasis(passport, input.catalog, (basis) =>
+      withOriginalStudies({
+        ...basis,
+        sources: basis.sources.map((source) =>
+          source.response.kind === 'series_voltage_source'
+            ? {
+                ...source,
+                response: {
+                  ...source.response,
+                  internal: { ...source.response.internal, resistance_ohm: range(0.13, 0.17) },
+                },
+              }
+            : source,
+        ),
+      }),
+    );
+    const revisedContact = changeBasis(passport, input.catalog, (basis) =>
+      withOriginalStudies({
+        ...basis,
+        field_contacts: basis.field_contacts.map((row) => ({
+          ...row,
+          impedance: { ...row.impedance, reactance_ohm: range(0.00008, 0.00012) },
+        })),
+      }),
+    );
+    const revisedBond = changeBasis(passport, input.catalog, (basis) =>
+      withOriginalStudies({
+        ...basis,
+        passive_paths: basis.passive_paths.map((row) =>
+          row.relationship_id === 'bond'
+            ? { ...row, impedance: { ...row.impedance, resistance_ohm: range(0.001, 0.002) } }
+            : row,
+        ),
+      }),
+    );
+    const revisedDynamics = changeBasis(passport, input.catalog, (basis) =>
+      withOriginalStudies({
+        ...basis,
+        sources: basis.sources.map(({ dynamics: _missing, ...row }) => row),
+      }),
+    );
+    for (const [mutated, id] of [
+      [revisedSource, remote],
+      [revisedContact, remote],
+      [revisedBond, earth],
+      [revisedDynamics, remote],
+    ] as const) {
+      expect(readSite(mutated, id)).toMatchObject({
+        scope_digest: readSite(passport, id).scope_digest,
+        study_scope_matches: true,
+        study_electrical_match: false,
+        study: null,
+        status: 'unresolved',
+      });
+      expect(receipt(mutated).status).toBe('unresolved');
+    }
+    const independent = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      explicit_studies: [
+        scopedStudy(readSite(passport, remote), {
+          ...fixtureAcFaultStudy(basis.assumption_id),
+          prospective_a: range(1100, 1150),
+        }),
+      ],
+    }));
+    expect(readSite(independent, remote)).toMatchObject({
+      study_electrical_match: true,
+      effective: { prospective_a: { max: 1150 } },
+      status: 'blocked',
+    });
+  });
+
+  it('checks a fresh independent envelope with missing solver response and rejects fabricated v20 dispositions', () => {
+    const incompleteBasis = (basis: Basis, required: boolean): Basis => ({
+      ...basis,
+      cases: basis.cases.map((item) =>
+        item.id === 'l1_neutral' && !required
+          ? { ...item, qualification: 'automatic_or_scoped_study' }
+          : item,
+      ),
+      sources: basis.sources.filter(({ fault_class }) => fault_class !== 'l1_neutral'),
+    });
+    const unmodeled = changeBasis(passport, input.catalog, (basis) =>
+      incompleteBasis(basis, false),
+    );
+    const sampled = readSite(unmodeled, remote);
+    expect(sampled.automatic).toBeNull();
+    const independentlyMeasured = (required: boolean) =>
+      changeBasis(passport, input.catalog, (basis) => ({
+        ...incompleteBasis(basis, required),
+        // The fictional test supplies its own measured limits under the new
+        // source conditions. The stale study above remains a separate record.
+        explicit_studies: [
+          scopedStudy(sampled, {
+            ...fixtureAcFaultStudy(basis.assumption_id),
+            prospective_a: range(590, 750),
+          }),
+        ],
+      }));
+    expect(readSite(independentlyMeasured(false), remote)).toMatchObject({
+      automatic: null,
+      study_electrical_match: true,
+      effective: { prospective_a: range(590, 750) },
+      status: 'satisfied',
+    });
+    expect(readSite(independentlyMeasured(true), remote).status).toBe('unresolved');
+
+    const { passport_digest: _digest, ...body } = portable(passport);
+    const captured = body.decisions.find(({ id }) => id === auditId)!.inputs as {
+      receipt: { dispositions: { site_id: string }[] };
+      receipt_digest: string;
+    };
+    captured.receipt.dispositions = captured.receipt.dispositions.filter(
+      ({ site_id }) => site_id !== remote,
+    );
+    captured.receipt_digest = passportDigest(captured.receipt);
+    expect(() =>
+      parseEngineeringPassport(JSON.stringify({ ...body, passport_digest: passportDigest(body) })),
+    ).toThrow(/does not reproduce/);
+    const synthetic = portable(design);
+    const decision = point(synthetic).decisions.find(({ id }) => id === auditId)!;
+    (decision.inputs as { receipt: { dispositions: unknown[] } }).receipt.dispositions.pop();
+    expect(() => parseDcDesign(JSON.stringify(synthetic))).toThrow(/does not reproduce/);
+  }, 300_000);
+});
+
+describe('E6C4 completion retains split-phase and electronic fault obligations', () => {
+  it('accounts for a required L2-to-PE class separately from a missing neutral on a line-to-line branch', () => {
+    const input = completedAcReference('split');
+    const design = designDcSystems(input);
+    qualified(design);
+    const passport = point(design);
+    expect(
+      receipt(passport).receipt.dispositions?.some(
+        (row) =>
+          row.disposition === 'isolated' &&
+          row.reason === 'confirmed_open_contacts' &&
+          row.open_contacts?.length,
+      ),
+    ).toBe(true);
+    expect(disposition(passport, 'shore/l1_neutral/ac.outlet.line-to-line/input')).toMatchObject({
+      disposition: 'inapplicable',
+      reason: 'conductor_pair_outside_fitted_service',
+      status: 'satisfied',
+    });
+    const missing = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      cases: basis.cases.filter(({ fault_class }) => fault_class !== 'l2_pe'),
+    }));
+    expect(ordinaryChecks(missing).every(({ status }) => status === 'satisfied')).toBe(true);
+    expect(
+      disposition(missing, 'shore/@required-bolted:l2_pe/ac.outlet.l2-native/input'),
+    ).toMatchObject({
+      fault_class: 'l2_pe',
+      connection: 'connected',
+      disposition: 'unresolved',
+      status: 'unresolved',
+    });
+    expect(readSite(missing, 'shore/l1_l2/ac.outlet.line-to-line/input').status).toBe('satisfied');
+    expect(receipt(missing).status).toBe('unresolved');
+  }, 300_000);
+
+  it('keeps independent upper electronic exposure when the lower current is zero', () => {
+    const input = completedAcReference('inverter');
+    const design = designDcSystems(input);
+    qualified(design);
+    const passport = point(design);
+    const zero = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      sources: basis.sources.map((row) =>
+        row.response.kind === 'current_limited_output'
+          ? { ...row, response: { ...row.response, prospective_a: range(0, 105) } }
+          : row,
+      ),
+    }));
+    const examined = readSite(zero, 'inverter/l1_neutral/ac.outlet.ac-fan/input');
+    expect(examined).toMatchObject({
+      effective: { prospective_a: range(0, 105) },
+      effective_envelope_status: 'unresolved',
+    });
+    expect(examined.exposures.some(({ exposure }) => exposure?.maximum_a2s === 72)).toBe(true);
+    expect(receipt(zero).status).toBe('unresolved');
+  }, 300_000);
+});
+
+describe('E6C4 completion checks effective synchronous-assist blocking', () => {
+  const input = completedAcReference('assist');
+  let design: Design;
+  let passport: EngineeringPassport;
+  const source = 'shore/l1_neutral/ac.shore/source';
+  const downstream = 'shore/l1_neutral/ac.outlet.base/input/joint';
+  beforeAll(() => {
+    design = designDcSystems(input);
+    passport = point(design);
+  }, 300_000);
+
+  it('blocks the exact 600–950 A effective duty even when the 600–800 A automatic range and interruption fit', () => {
+    qualified(design);
+    const normal = effectiveInputs(passport);
+    expect(normal.status).toBe('satisfied');
+    expect(
+      normal.effective_input_faults.every(({ blocking_status }) => blocking_status === 'satisfied'),
+    ).toBe(true);
+    const protectedInput = 'shore/l1_neutral/ac.shore-protection/output';
+    const wider = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      explicit_studies: [source, protectedInput].map((id) =>
+        scopedStudy(readSite(passport, id), {
+          ...fixtureAcFaultStudy(basis.assumption_id, range(120, 120)),
+          prospective_a: range(650, 950),
+        }),
+      ),
+    }));
+    const exact = readSite(wider, source);
+    expect(exact.automatic?.prospective_a).toEqual(range(600, 800));
+    expect(exact.effective?.prospective_a).toEqual(range(600, 950));
+    expect(readSite(wider, protectedInput).protections).toEqual(
+      expect.arrayContaining([expect.objectContaining({ status: 'satisfied' })]),
+    );
+    expect(ordinaryChecks(wider).every(({ status }) => status === 'satisfied')).toBe(true);
+    expect(effectiveInputs(wider)).toMatchObject({
+      status: 'blocked',
+      output_blocking_status: 'satisfied',
+      effective_input_faults: expect.arrayContaining([
+        expect.objectContaining({
+          site_id: source,
+          blocking_status: 'blocked',
+          effective: expect.objectContaining({ prospective_a: range(600, 950) }),
+        }),
+      ]),
+    });
+  }, 300_000);
+
+  it('uses a separately established updated joint study and input fallback under missing automatic response', () => {
+    const withoutResponse = (basis: Basis): Basis => ({
+      ...basis,
+      cases: basis.cases.map((item) =>
+        item.id === 'l1_neutral' ? { ...item, qualification: 'automatic_or_scoped_study' } : item,
+      ),
+      sources: basis.sources.filter(
+        (row) => row.mode !== 'shore' || row.fault_class !== 'l1_neutral',
+      ),
+    });
+    const stale = changeBasis(passport, input.catalog, withoutResponse);
+    const original = receipt(passport).receipt;
+    const missing = receipt(stale).receipt;
+    expect(missing.joint_scope_digest).toBe(original.joint_scope_digest);
+    expect(missing.joint_study_conditions?.source_response_digest).not.toBe(
+      original.joint_study_conditions?.source_response_digest,
+    );
+    expect(readSite(stale, downstream).study).toBeNull();
+    expect(effectiveInputs(stale).effective_input_faults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          site_id: source,
+          effective: null,
+          blocking_status: 'unresolved',
+        }),
+      ]),
+    );
+    const updated = changeBasis(passport, input.catalog, (basis) => ({
+      ...withoutResponse(basis),
+      explicit_studies: missing.sites
+        .filter(
+          (row) =>
+            row.fault_class === 'l1_neutral' &&
+            row.interruption_state === 'independent_static_feed' &&
+            row.mode === 'shore',
+        )
+        .map((site) =>
+          scopedStudy(site, {
+            ...fixtureAcFaultStudy(basis.assumption_id, range(120, 120)),
+            prospective_a: range(580, 780),
+          }),
+        ),
+      // Independently established synthetic test of the revised source state.
+      // A fresh fault envelope and let-through are supplied for this condition.
+      assist_output_study: {
+        ...basis.assist_output_study!,
+        electrical_conditions: missing.joint_study_conditions!,
+        study: {
+          ...fixtureAcFaultStudy(basis.assumption_id, range(116, 124), 145),
+          prospective_a: range(560, 890),
+        },
+      },
+    }));
+    expect(readSite(updated, source)).toMatchObject({ automatic: null, status: 'satisfied' });
+    expect(readSite(updated, downstream).study?.prospective_a).toEqual(range(560, 890));
+    expect(effectiveInputs(updated)).toMatchObject({
+      status: 'satisfied',
+      effective_input_faults: expect.arrayContaining([
+        expect.objectContaining({
+          site_id: source,
+          blocking_status: 'satisfied',
+          effective: expect.objectContaining({ prospective_a: range(580, 780) }),
+        }),
+      ]),
+    });
+  }, 300_000);
+
+  it('retains an inactive energized branch, incomplete input upper duty, and separate shared withstand', () => {
+    const ac = passport.input.architecture.power_topology.ac_system!;
+    const inactive = ac.requirements.loads.find(
+      ({ id }) => !ac.point.active_load_ids.includes(id),
+    )!;
+    expect(inactive).toBeDefined();
+    const id = 'shore/l1_pe/ac.outlet.' + inactive.id + '/input/joint';
+    expect(disposition(passport, id)).toMatchObject({
+      connection: 'connected',
+      disposition: 'qualified',
+    });
+    const broken = change(passport, input.catalog, (system) => ({
+      ...system,
+      leads: system.leads.map((lead) =>
+        lead.id === 'ac.branch.' + inactive.id + '.output.protective_earth'
+          ? { ...lead, to: { ...lead.to, point_id: 'unmapped-protective-return' } }
+          : lead,
+      ),
+    }));
+    expect(ordinaryChecks(broken).every(({ status }) => status === 'satisfied')).toBe(true);
+    expect(disposition(broken, id)).toMatchObject({
+      connection: 'connected',
+      disposition: 'unresolved',
+      reason: 'return_or_unique_loop_unestablished',
+    });
+    expect(receipt(broken).status).not.toBe('satisfied');
+    const missingLine = change(passport, input.catalog, (system) => ({
+      ...system,
+      leads: system.leads.map((lead) =>
+        lead.id === 'ac.branch.' + inactive.id + '.output.ac_line'
+          ? { ...lead, to: { ...lead.to, point_id: 'unmapped-live-terminal' } }
+          : lead,
+      ),
+    }));
+    expect(ordinaryChecks(missingLine).every(({ status }) => status === 'satisfied')).toBe(true);
+    const missingSite = disposition(missingLine, id);
+    expect(missingSite).toMatchObject({
+      connection: 'unestablished',
+      disposition: 'unresolved',
+      reason: 'supply_path_unestablished',
+    });
+    expect(receipt(missingLine).receipt.sites.some(({ site_id }) => site_id === id)).toBe(false);
+    expect(receipt(missingLine).status).not.toBe('satisfied');
+
+    const partial = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      sources: basis.sources.map((row) =>
+        row.mode === 'shore' &&
+        row.fault_class === 'l1_neutral' &&
+        row.response.kind === 'series_voltage_source'
+          ? {
+              ...row,
+              response: {
+                kind: 'series_voltage_source',
+                internal: { resistance_ohm: range(0.12, 0.16) },
+              },
+            }
+          : row,
+      ),
+    }));
+    expect(effectiveInputs(partial).effective_input_faults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          site_id: source,
+          status: 'unresolved',
+          blocking_status: 'blocked',
+          effective: expect.objectContaining({ prospective_a: range(0, 1000) }),
+        }),
+      ]),
+    );
+
+    const weak = changeBasis(passport, input.catalog, (basis) => ({
+      ...basis,
+      passive_paths: basis.passive_paths.map((row) =>
+        row.relationship_id === 'branch.1.ac_line' ? { ...row, withstand_a2s: 100 } : row,
+      ),
+    }));
+    expect(readSite(weak, downstream).study).not.toBeNull();
+    expect(
+      readSite(weak, downstream).exposures.find(({ id }) => id === 'ac.panel/branch.1.ac_line'),
+    ).toMatchObject({ status: 'unresolved', zone: 'shared', exposure: { maximum_a2s: 140 } });
+    expect(effectiveInputs(weak).status).toBe('satisfied');
+    expect(receipt(weak).status).toBe('unresolved');
   }, 300_000);
 });

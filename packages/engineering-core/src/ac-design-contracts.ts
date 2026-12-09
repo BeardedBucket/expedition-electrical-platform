@@ -76,6 +76,11 @@ export interface AcSplitPhaseEquipment {
   };
 }
 
+export interface AcFaultBlockingConditions {
+  readonly power_factor: ComponentLibraryRange;
+  readonly dynamics: NonNullable<import('./ac-fault-contracts.js').AcProspectiveFault['dynamics']>;
+}
+
 export interface AcPowerAssistPublication {
   readonly mode_id: string;
   readonly external_sources: readonly ('shore' | 'generator')[];
@@ -103,6 +108,8 @@ export interface AcPowerAssistPublication {
     readonly input_prospective_a: ComponentLibraryRange;
     readonly output_prospective_a: ComponentLibraryRange;
     readonly maximum_clearing_s: number;
+    readonly input_fault_conditions?: AcFaultBlockingConditions;
+    readonly output_fault_conditions?: AcFaultBlockingConditions;
   };
 }
 
@@ -427,7 +434,8 @@ export interface InstalledAcSystem {
     | 'installed-ac-system.v3'
     | 'installed-ac-system.v4'
     | 'installed-ac-system.v5'
-    | 'installed-ac-system.v6';
+    | 'installed-ac-system.v6'
+    | 'installed-ac-system.v7';
   readonly automatic_faults?: import('./ac-fault-contracts.js').InstalledAutomaticAcFaults;
   readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
   readonly arrangement: AcArrangement;

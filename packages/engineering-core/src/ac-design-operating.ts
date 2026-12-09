@@ -12,6 +12,7 @@ import type {
 import {
   usesCurrentAc,
   usesAutomaticAcFaults,
+  usesCompleteAcFaults,
   usesBroaderAc,
   usesMissionDesign,
   type DcDesignInput,
@@ -373,7 +374,10 @@ export function validateAcRequirements(input: DcDesignInput) {
       !design ||
       !input.mission ||
       !input.fitted_operation ||
-      input.automatic_ac_fault_basis?.version !== 'automatic-ac-fault-basis.v1' ||
+      input.automatic_ac_fault_basis?.version !==
+        (usesCompleteAcFaults(input)
+          ? 'automatic-ac-fault-basis.v2'
+          : 'automatic-ac-fault-basis.v1') ||
       (design.split_phase && design.power_assist)
     )
       throw new TypeError(

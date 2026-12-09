@@ -1,5 +1,10 @@
 import { acTerminalRating } from './ac-design-fitting.js';
-import type { FittedAcConductor, FittedAcLead } from './ac-design-contracts.js';
+import type {
+  AcPowerAssistPublication,
+  AcSourceMode,
+  FittedAcConductor,
+  FittedAcLead,
+} from './ac-design-contracts.js';
 import {
   acFaultBandContains,
   acFaultBandUnion,
@@ -15,6 +20,7 @@ import {
   type AcFaultImpedance,
   type AcFaultResponse,
   type AcFaultStudy,
+  type AcFaultStudyConditions,
   type AcProspectiveFault,
 } from './ac-fault-contracts.js';
 import type {
@@ -41,6 +47,7 @@ interface Port {
   instance_id: string;
   port_role: string;
   points: Points;
+  expected_conductors?: readonly FittedAcConductor[];
 }
 export interface AcFaultFeed extends Port {
   mode: Mode;
@@ -50,6 +57,7 @@ export interface AcFaultFeed extends Port {
   frequency_hz?: Range;
   voltage_v?: Range;
   line_to_line_v?: Range;
+  supports_second_line?: boolean;
 }
 export interface AcFaultProtection {
   instance_id: string;
@@ -76,12 +84,15 @@ interface Installation {
   ) => AcFaultEdge[] | undefined;
   frequency_hz: number;
   ambient_c: number;
+  active_mode?: AcSourceMode;
+  open_contacts?: readonly AcFaultEdge[];
   assist?: {
     input: Port;
     output: Port;
     bypass: readonly AcFaultEdge[];
     external_mode: Mode;
     supplemental: AcFaultFeed;
+    blocking_publication?: AcPowerAssistPublication['input_fault_isolation'];
   };
 }
 interface Limit {
@@ -391,6 +402,109 @@ function evaluateProtection(
   };
 }
 
+function sourceResponse(input: Installation, feed: AcFaultFeed, faultClass: AcFaultClass) {
+  return unique(
+    input.basis.sources.filter(
+      (row) =>
+        row.source_instance_id === feed.instance_id &&
+        row.component_id === feed.component_id &&
+        row.port_id === feed.port_id &&
+        row.mode === feed.mode &&
+        row.fault_class === faultClass,
+    ),
+  );
+}
+
+function committedPremises(
+  input: Installation,
+  contributors: readonly AcFaultFeed[],
+  faultClass: AcFaultClass,
+  routes: readonly AcFaultEdge[],
+  parts: readonly Part[],
+  joint: boolean,
+) {
+  const sources = contributors.map((feed) => {
+    const claim = sourceResponse(input, feed, faultClass);
+    if (!claim) return { instance_id: feed.instance_id, mode: feed.mode, premise: null };
+    const { assumption_id, voltage_v, frequency_hz, available_s, dynamics, response } = claim;
+    let premise;
+    if (response.kind === 'current_limited_output') {
+      const { upper_exposure: _separateWithstandEvidence, ...electrical } = response;
+      premise = electrical;
+    } else premise = response;
+    return {
+      instance_id: feed.instance_id,
+      mode: feed.mode,
+      assumption_id,
+      voltage_v,
+      frequency_hz,
+      available_s,
+      dynamics,
+      premise,
+      established: input.project(assumption_id),
+    };
+  });
+  // Only electrical inputs participate. Protective and withstand ratings are
+  // evaluated on the live Passport record and can change independently.
+  return {
+    source_response_digest: passportDigest(portableAcFaultReceipt(sources)),
+    path_impedance_digest: passportDigest({
+      parts: parts
+        .filter(({ kind }) => kind !== 'terminal')
+        .map(({ id, kind, impedance }) => ({ id, kind, impedance: impedance ?? null })),
+      temperatures: routes.flatMap(({ id }) => {
+        const lead = input.leads.get(id);
+        return lead ? [{ id, temperature_c: lead.leg.conductor_temperature_c ?? null }] : [];
+      }),
+    }),
+    interruption_assumptions_digest: passportDigest({
+      source_mode: input.active_mode ?? null,
+      protection_contacts: routes
+        .filter(({ id }) => input.protective_contacts.has(id))
+        .map(({ id }) => id),
+      joint_blocking: joint ? (input.assist?.blocking_publication ?? null) : null,
+    }),
+  };
+}
+
+function studyConditions(
+  basis: Bases,
+  commitments: Pick<
+    AcFaultStudyConditions,
+    'source_response_digest' | 'path_impedance_digest' | 'interruption_assumptions_digest'
+  >,
+): AcFaultStudyConditions {
+  return {
+    frequency_hz: basis.frequency_hz,
+    ambient_c: basis.ambient_c,
+    conductor_temperature_c: basis.conductor_temperature_c,
+    maximum_clearing_s: basis.maximum_clearing_s,
+    ...commitments,
+  };
+}
+
+function studyConditionsMatch(
+  expected: AcFaultStudyConditions | undefined,
+  actual: AcFaultStudyConditions | undefined,
+) {
+  const covers = (outer: Range, inner: Range) =>
+    faultBand(outer, -Infinity) &&
+    faultBand(inner, -Infinity) &&
+    outer.min <= inner.min &&
+    outer.max >= inner.max;
+  return !!(
+    expected &&
+    actual &&
+    covers(expected.frequency_hz, actual.frequency_hz) &&
+    covers(expected.ambient_c, actual.ambient_c) &&
+    covers(expected.conductor_temperature_c, actual.conductor_temperature_c) &&
+    expected.maximum_clearing_s === actual.maximum_clearing_s &&
+    expected.source_response_digest === actual.source_response_digest &&
+    expected.path_impedance_digest === actual.path_impedance_digest &&
+    expected.interruption_assumptions_digest === actual.interruption_assumptions_digest
+  );
+}
+
 function evaluateSite(
   input: Installation,
   site: Port,
@@ -401,6 +515,7 @@ function evaluateSite(
   tap?: Tap,
   jointScopeVerified = false,
 ) {
+  const current = input.basis.version === 'automatic-ac-fault-basis.v2';
   const [pole, neutral] = acFaultConductors[item.fault_class];
   const line = site.points[pole];
   const counter = tap ? tap.id : site.points[neutral];
@@ -436,11 +551,12 @@ function evaluateSite(
   const contributorFeed = joint
     ? (input.feeds.find((row) => row.instance_id === feed.instance_id) ?? feed)
     : feed;
-  const contributors = [
+  const supplyingFeeds = [
     contributorFeed,
     ...possibleOtherSources,
     ...(joint && input.assist ? [input.assist.supplemental] : []),
-  ].map((row) => ({
+  ];
+  const contributors = supplyingFeeds.map((row) => ({
     instance_id: row.instance_id,
     component_id: row.component_id,
     port_id: row.port_id ?? null,
@@ -504,7 +620,16 @@ function evaluateSite(
     outgoing: outgoing ?? null,
     returning: returning ?? null,
     bond_id: returned?.bond_id ?? null,
-    tap: tap ?? null,
+    tap:
+      current && tap
+        ? {
+            id: tap.id,
+            assumption_id: tap.assumption_id,
+            return_lead_id: tap.return_lead_id,
+            lead_end: tap.lead_end,
+            length_m: tap.length_m,
+          }
+        : (tap ?? null),
     fitted_conductors: [
       ...fittedWiring(outgoing),
       ...fittedWiring(returning),
@@ -526,16 +651,7 @@ function evaluateSite(
   ]
     .filter(Boolean)
     .join('/');
-  const response = unique(
-    input.basis.sources.filter(
-      (row) =>
-        row.source_instance_id === feed.instance_id &&
-        row.component_id === feed.component_id &&
-        row.port_id === feed.port_id &&
-        row.mode === feed.mode &&
-        row.fault_class === item.fault_class,
-    ),
-  );
+  const response = sourceResponse(input, feed, item.fault_class);
   const requiredVoltage = item.fault_class === 'l1_l2' ? feed.line_to_line_v : feed.voltage_v;
   const frequency = feed.frequency_hz;
   const pairStatus = item.fault_class === 'l1_l2' ? input.line_pair(feed.mode) : 'satisfied';
@@ -581,7 +697,7 @@ function evaluateSite(
     series && response?.response.kind === 'series_voltage_source'
       ? response.response.internal.resistance_ohm.min + series.resistance_ohm.min
       : undefined;
-  const partial =
+  const partial: AcProspectiveFault | undefined =
     !solved && resistanceFloor && resistanceFloor > 0 && response
       ? {
           prospective_a: { min: 0, max: response.voltage_v.max / resistanceFloor },
@@ -589,8 +705,25 @@ function evaluateSite(
           maximum_clearing_s: Math.min(input.basis.maximum_clearing_s, response.available_s),
         }
       : undefined;
+  const additionalRoutes = [...(externalSupply ?? []), ...(externalReturn ?? [])];
+  const applicableConditions = current
+    ? studyConditions(
+        input.basis,
+        committedPremises(
+          input,
+          supplyingFeeds,
+          item.fault_class,
+          [...(outgoing ?? []), ...(returning ?? []), ...additionalRoutes],
+          [...parts, ...additionalRoutes.flatMap((edge) => physicalParts(input, edge))],
+          joint,
+        ),
+      )
+    : undefined;
   const studies = input.basis.explicit_studies?.filter((row) => row.site_id === site_id) ?? [];
   const scoped = unique(studies.filter((row) => row.scope_digest === scope_digest));
+  const applicableStudy =
+    scoped &&
+    (!current || studyConditionsMatch(scoped.electrical_conditions, applicableConditions));
   const jointStudy = input.basis.assist_output_study;
   const jointSelected =
     joint &&
@@ -599,13 +732,18 @@ function evaluateSite(
     jointStudy.interruption === 'joint_envelope_through_total_clearing'
       ? jointStudy.study
       : undefined;
-  const explicit = joint ? jointSelected : scoped?.study;
+  const explicit = joint ? jointSelected : applicableStudy ? scoped?.study : undefined;
   const jointConnectivity = !joint || (!!externalSupply && !!externalReturn);
   const applied =
     physical &&
     jointConnectivity &&
     pairStatus === 'satisfied' &&
-    studyValid(input, explicit, requiredVoltage, frequency)
+    studyValid(
+      input,
+      explicit,
+      current && sourceValid && !joint ? response.voltage_v : requiredVoltage,
+      frequency,
+    )
       ? explicit
       : undefined;
   const derived: AcProspectiveFault | undefined =
@@ -642,7 +780,11 @@ function evaluateSite(
       : (derived ??
         (applied && {
           ...applied,
-          maximum_clearing_s: Math.min(applied.maximum_clearing_s, input.basis.maximum_clearing_s),
+          maximum_clearing_s: Math.min(
+            applied.maximum_clearing_s,
+            input.basis.maximum_clearing_s,
+            current && sourceValid ? response.available_s : Infinity,
+          ),
         }));
   const partialConflict =
     partial && applied && applied.prospective_a.min > partial.prospective_a.max;
@@ -651,6 +793,14 @@ function evaluateSite(
     : partial
       ? {
           ...reconciled,
+          ...(current
+            ? {
+                working_voltage_v: acFaultBandUnion(
+                  reconciled.working_voltage_v,
+                  partial.working_voltage_v,
+                ),
+              }
+            : {}),
           prospective_a: {
             min: partialConflict ? 0 : reconciled.prospective_a.min,
             max: Math.max(reconciled.prospective_a.max, partial.prospective_a.max),
@@ -665,7 +815,7 @@ function evaluateSite(
     frequency,
     outgoing ?? [],
     returning ?? [],
-    response?.upstream_protection,
+    response?.upstream_protection ?? (current && !joint ? applied : undefined),
     sourceValid && solved?.applicable && response.response.kind === 'current_limited_output'
       ? response.response.upper_exposure
       : undefined,
@@ -726,6 +876,12 @@ function evaluateSite(
           ? 'shared'
           : 'independent';
     const published = input.basis.assist_output_study?.nonshared_let_through;
+    const independentExposure =
+      current &&
+      !joint &&
+      applied?.let_through &&
+      validExposure(applied.let_through) &&
+      applied.let_through;
     const exposure =
       zone === 'contributor' &&
       applied &&
@@ -735,7 +891,18 @@ function evaluateSite(
         ? published
         : zone === 'contributor'
           ? undefined
-          : evaluated.exposure;
+          : independentExposure && evaluated.exposure
+            ? {
+                maximum_a2s: Math.max(
+                  independentExposure.maximum_a2s,
+                  evaluated.exposure.maximum_a2s,
+                ),
+                maximum_clearing_s: Math.max(
+                  independentExposure.maximum_clearing_s,
+                  evaluated.exposure.maximum_clearing_s,
+                ),
+              }
+            : independentExposure || evaluated.exposure;
     const within =
       exposure && limit?.withstand_a2s !== undefined
         ? exposure.maximum_a2s <= limit.withstand_a2s
@@ -767,6 +934,21 @@ function evaluateSite(
       ]),
     };
   });
+  const envelopeStatus = statusOf([
+    physical && jointConnectivity && !possibleOtherSources.length ? 'satisfied' : 'unresolved',
+    pairStatus,
+    compared(conflict || partialConflict ? false : fault ? true : undefined),
+    compared(studies.length ? !!scoped && studies.length === 1 : true),
+    !joint && item.qualification === 'automatic_required' && !derived ? 'unresolved' : 'satisfied',
+    ...(current
+      ? [
+          compared(studies.length && !joint ? !!applied || undefined : true),
+          compared(
+            fault?.prospective_a.min && fault.dynamics && fault.power_factor ? true : undefined,
+          ),
+        ]
+      : []),
+  ]);
   return {
     ...scope,
     site_id,
@@ -784,16 +966,17 @@ function evaluateSite(
         ? !!scoped && studies.length === 1
         : undefined,
     effective: fault ?? null,
+    ...(current
+      ? {
+          study_conditions: applicableConditions,
+          effective_envelope_status: envelopeStatus,
+          study_electrical_match: joint || !studies.length ? undefined : !!applicableStudy,
+        }
+      : {}),
     protections: evaluated.protections,
     exposures,
     status: statusOf([
-      physical && jointConnectivity && !possibleOtherSources.length ? 'satisfied' : 'unresolved',
-      pairStatus,
-      compared(conflict || partialConflict ? false : fault ? true : undefined),
-      compared(studies.length ? !!scoped && studies.length === 1 : true),
-      !joint && item.qualification === 'automatic_required' && !derived
-        ? 'unresolved'
-        : 'satisfied',
+      envelopeStatus,
       joint && !validExposure(jointStudy?.nonshared_let_through) ? 'unresolved' : 'satisfied',
       evaluated.status,
       ...exposures.map(({ status }) => status),
@@ -801,8 +984,235 @@ function evaluateSite(
   };
 }
 
+type FaultSite = NonNullable<ReturnType<typeof evaluateSite>>;
+type FaultDisposition = {
+  site_id: string;
+  mode: Mode;
+  instance_id: string;
+  port_role: string;
+  fault_class: AcFaultClass;
+  case_id: string | null;
+  fault_kind: Case['fault']['kind'];
+  return_tap: string | null;
+  zone: 'independent' | 'assist_input' | 'assist_output';
+  connection: 'connected' | 'isolated' | 'unestablished';
+  disposition: 'qualified' | 'adverse' | 'unresolved' | 'isolated' | 'inapplicable';
+  reason: string;
+  status: PassportStatus;
+  open_contacts?: readonly string[];
+};
+
+function accountFaultSites(
+  input: Installation,
+  graph: readonly AcFaultEdge[],
+  feeds: readonly AcFaultFeed[],
+  joint: boolean,
+  jointScopeVerified = false,
+) {
+  const sites: FaultSite[] = [];
+  const dispositions: FaultDisposition[] = [];
+  const zone = joint ? 'assist_output' : input.assist ? 'assist_input' : 'independent';
+  const actualGraphs = input.open_contacts?.length ? [...graph, ...input.open_contacts] : graph;
+  const opened = new Set(input.open_contacts?.map(({ id }) => id));
+  const add = (
+    feed: AcFaultFeed,
+    site: Port,
+    faultClass: AcFaultClass,
+    item: Case | undefined,
+    tap: Tap | undefined,
+  ) => {
+    const [pole, second] = acFaultConductors[faultClass];
+    const expected = site.expected_conductors;
+    const target = site.points[pole];
+    const source = feed.points[pole];
+    const path = input.route(source, target, graph);
+    const disconnected =
+      !path && source && target ? input.route(source, target, actualGraphs) : undefined;
+    const openContacts = disconnected?.filter(({ id }) => opened.has(id)).map(({ id }) => id) ?? [];
+    const connection = path ? 'connected' : openContacts.length ? 'isolated' : 'unestablished';
+    const row = {
+      site_id: [
+        feed.mode,
+        item?.id ?? '@required-bolted:' + faultClass,
+        site.instance_id,
+        site.port_role,
+        joint ? 'joint' : undefined,
+        tap?.id,
+      ]
+        .filter(Boolean)
+        .join('/'),
+      mode: feed.mode,
+      instance_id: site.instance_id,
+      port_role: site.port_role,
+      fault_class: faultClass,
+      case_id: item?.id ?? null,
+      fault_kind: item?.fault.kind ?? ('bolted' as const),
+      return_tap: tap?.id ?? null,
+      zone,
+      connection,
+    } as const;
+    const record = (
+      disposition: FaultDisposition['disposition'],
+      reason: string,
+      status: PassportStatus,
+      opens?: readonly string[],
+    ) =>
+      dispositions.push({
+        ...row,
+        disposition,
+        reason,
+        status,
+        ...(opens ? { open_contacts: opens } : {}),
+      });
+    if (
+      (!tap && expected && (!expected.includes(pole) || !expected.includes(second))) ||
+      (feed.supports_second_line === false && (pole === 'ac_line_2' || second === 'ac_line_2'))
+    ) {
+      record(
+        tap ? 'unresolved' : 'inapplicable',
+        'conductor_pair_outside_fitted_service',
+        tap ? 'unresolved' : 'satisfied',
+      );
+      return;
+    }
+    if (feed.state === 'unavailable' && feed.mode === input.active_mode) {
+      record('adverse', 'selected_source_unavailable', 'blocked');
+      return;
+    }
+    if (feed.state === 'unavailable') {
+      // Supply availability excludes injection, but does not certify an open
+      // circuit. Other feeds still test their actual paths to these terminals.
+      record('inapplicable', 'source_unavailable', 'satisfied');
+      return;
+    }
+    if (openContacts.length) {
+      record('isolated', 'confirmed_open_contacts', 'satisfied', openContacts);
+      return;
+    }
+    if (
+      !path &&
+      input.assist?.bypass.length === 2 &&
+      input
+        .route(source, target, input.graph)
+        ?.some(({ id }) => input.assist!.bypass.some((edge) => edge.id === id))
+    ) {
+      // This is ownership of an assist study zone. The physically active
+      // bypass has a separate publication and complete input-blocking proof.
+      record('inapplicable', 'assigned_to_opposite_assist_zone', 'satisfied');
+      return;
+    }
+    if (!item) {
+      record('unresolved', 'required_bolted_case_missing', 'unresolved');
+      return;
+    }
+    if (!source || !target || (!tap && !site.points[second])) {
+      record('unresolved', 'required_physical_terminal_unestablished', 'unresolved');
+      return;
+    }
+    if (!path) {
+      record('unresolved', 'supply_path_unestablished', 'unresolved');
+      return;
+    }
+    const evaluated = evaluateSite(input, site, feed, item, graph, joint, tap, jointScopeVerified);
+    if (!evaluated) {
+      record('unresolved', 'fault_site_unestablished', 'unresolved');
+      return;
+    }
+    sites.push(evaluated);
+    record(
+      evaluated.status === 'satisfied'
+        ? 'qualified'
+        : evaluated.status === 'blocked'
+          ? 'adverse'
+          : 'unresolved',
+      evaluated.route_status !== 'satisfied'
+        ? 'return_or_unique_loop_unestablished'
+        : 'fault_application',
+      evaluated.status,
+    );
+  };
+  // The obligations come from the fitted port and source inventory. In
+  // particular, deleting a bolted declaration cannot shrink that inventory.
+  for (const feed of feeds)
+    for (const port of input.ports)
+      for (const faultClass of Object.keys(acFaultConductors) as AcFaultClass[]) {
+        const declared = input.basis.cases.filter((item) => item.fault_class === faultClass);
+        if (!declared.some((item) => item.fault.kind === 'bolted'))
+          add(feed, port, faultClass, undefined, undefined);
+        for (const item of declared) {
+          add(feed, port, faultClass, item, undefined);
+          for (const tap of input.basis.return_taps ?? [])
+            if (
+              tap.mode === feed.mode &&
+              tap.case_id === item.id &&
+              tap.instance_id === port.instance_id &&
+              tap.port_role === port.port_role
+            )
+              add(feed, port, faultClass, item, tap);
+        }
+      }
+  return { sites, dispositions };
+}
+
+/** Check blocking on every applicable envelope, even when its lower bound
+ * or a different required condition is unresolved. Missing duties stay in
+ * the inventory independently of the external interruption applications. */
+export function qualifyAcAssistBlocking(
+  publication: NonNullable<AcPowerAssistPublication['input_fault_isolation']>,
+  evidence: ReturnType<typeof evaluateInstalledAcFaults> | undefined,
+) {
+  const qualify = (
+    fault: AcProspectiveFault | null,
+    frequency: Range | null,
+    side: 'input' | 'output',
+  ) => {
+    if (!fault) return 'unresolved';
+    const allowed =
+      side === 'input' ? publication.input_prospective_a : publication.output_prospective_a;
+    const conditions =
+      side === 'input' ? publication.input_fault_conditions : publication.output_fault_conditions;
+    return statusOf([
+      compared(acFaultBandContains(publication.voltage_v, fault.working_voltage_v)),
+      compared(frequency ? acFaultBandContains(publication.frequency_hz, frequency) : undefined),
+      compared(
+        faultBand(fault.prospective_a, 0)
+          ? fault.prospective_a.max <= allowed.max &&
+              (fault.prospective_a.min > 0 ? fault.prospective_a.min >= allowed.min : true)
+          : undefined,
+      ),
+      compared(fault.prospective_a.min > 0 || undefined),
+      compared(fault.maximum_clearing_s <= publication.maximum_clearing_s),
+      compared(conditions && fault.dynamics ? conditions.dynamics === fault.dynamics : undefined),
+      compared(
+        conditions && fault.power_factor
+          ? acFaultBandContains(conditions.power_factor, fault.power_factor)
+          : undefined,
+      ),
+    ]);
+  };
+  const requirements = (evidence?.input_requirements ?? []).map((entry) => ({
+    ...entry,
+    blocking_status: statusOf([
+      entry.status,
+      qualify(entry.effective, entry.frequency_hz, 'input'),
+    ]),
+  }));
+  const joint = evidence?.combined_fault;
+  const output_status = qualify(joint ?? null, joint?.frequency_hz ?? null, 'output');
+  return {
+    requirements,
+    output_status,
+    status: statusOf([
+      requirements.length ? 'satisfied' : 'unresolved',
+      output_status,
+      ...requirements.map((row) => row.blocking_status),
+    ]),
+  };
+}
+
 export function evaluateInstalledAcFaults(input: Installation) {
   const { basis, assist } = input;
+  const current = basis.version === 'automatic-ac-fault-basis.v2';
   const requiredClasses = new Set<AcFaultClass>();
   // Applicable pairs follow physically fitted port ownership. A retained
   // spare terminal is not enough to create a fitted fault connection.
@@ -841,9 +1251,12 @@ export function evaluateInstalledAcFaults(input: Installation) {
     });
   const cut = new Set(assist?.bypass.map(({ id }) => id));
   const graph = assist ? input.graph.filter(({ id }) => !cut.has(id)) : input.graph;
-  const single = input.feeds
-    .filter(({ state }) => state !== 'unavailable')
-    .flatMap((feed) => input.ports.flatMap((port) => use(graph, port, feed, false)));
+  const singleInventory = current ? accountFaultSites(input, graph, input.feeds, false) : undefined;
+  const single =
+    singleInventory?.sites ??
+    input.feeds
+      .filter(({ state }) => state !== 'unavailable')
+      .flatMap((feed) => input.ports.flatMap((port) => use(graph, port, feed, false)));
   const external = assist && input.feeds.find(({ mode }) => mode === assist.external_mode);
   const combinedSites = (jointScopeVerified: boolean) =>
     assist && external
@@ -851,7 +1264,18 @@ export function evaluateInstalledAcFaults(input: Installation) {
           use(graph, port, { ...external, points: assist.output.points }, true, jointScopeVerified),
         )
       : [];
-  const joint = combinedSites(false);
+  const jointInventory = (verified: boolean) =>
+    current && assist && external
+      ? accountFaultSites(
+          input,
+          graph,
+          [{ ...external, points: assist.output.points }],
+          true,
+          verified,
+        )
+      : undefined;
+  const initialJoint = jointInventory(false);
+  const joint = initialJoint?.sites ?? combinedSites(false);
   const joint_scope_digest = joint.length
     ? passportDigest({
         input: assist!.input,
@@ -859,13 +1283,50 @@ export function evaluateInstalledAcFaults(input: Installation) {
         bypass: assist!.bypass,
         sites: joint.map(({ scope_digest }) => scope_digest),
         interruption: 'joint_envelope_through_total_clearing',
+        ...(initialJoint
+          ? {
+              required_sites: initialJoint.dispositions
+                .filter(
+                  ({ disposition }) => disposition !== 'inapplicable' && disposition !== 'isolated',
+                )
+                .map(({ site_id }) => site_id),
+            }
+          : {}),
       })
     : undefined;
+  const jointConditions =
+    initialJoint && joint.length
+      ? studyConditions(basis, {
+          source_response_digest: passportDigest(
+            joint.map((site) => site.study_conditions!.source_response_digest),
+          ),
+          path_impedance_digest: passportDigest(
+            joint.map((site) => site.study_conditions!.path_impedance_digest),
+          ),
+          interruption_assumptions_digest: passportDigest(
+            joint.map((site) => site.study_conditions!.interruption_assumptions_digest),
+          ),
+        })
+      : undefined;
   const jointlyScoped = !!(
-    joint_scope_digest && joint_scope_digest === basis.assist_output_study?.scope_digest
+    joint_scope_digest &&
+    joint_scope_digest === basis.assist_output_study?.scope_digest &&
+    (!current ||
+      (studyConditionsMatch(basis.assist_output_study?.electrical_conditions, jointConditions) &&
+        initialJoint?.dispositions.every(
+          (row) => row.status === 'satisfied' || row.reason === 'fault_application',
+        )))
   );
   const uniqueIds = (ids: readonly string[]) => new Set(ids).size === ids.length;
-  const sites = [...single, ...(jointlyScoped ? combinedSites(true) : joint)];
+  const finalJoint = jointlyScoped ? jointInventory(true) : initialJoint;
+  const sites = [
+    ...single,
+    ...(finalJoint?.sites ?? (jointlyScoped ? combinedSites(true) : joint)),
+  ];
+  const dispositions = [
+    ...(singleInventory?.dispositions ?? []),
+    ...(finalJoint?.dispositions ?? []),
+  ];
   const inventory = statusOf([
     compared(input.project(basis.assumption_id)),
     compared(
@@ -884,7 +1345,11 @@ export function evaluateInstalledAcFaults(input: Installation) {
         .filter(({ mode }) =>
           input.feeds.some((feed) => feed.mode === mode && feed.state !== 'unavailable'),
         )
-        .every(({ id }) => sites.some(({ tap }) => tap?.id === id)),
+        .every(({ id }) =>
+          current
+            ? dispositions.some(({ return_tap }) => return_tap === id)
+            : sites.some(({ tap }) => tap?.id === id),
+        ),
     ),
     compared(
       (basis.explicit_studies ?? [])
@@ -895,14 +1360,16 @@ export function evaluateInstalledAcFaults(input: Installation) {
         )
         .every(
           ({ site_id }) =>
-            sites.some((site) => site.site_id === site_id) ||
+            (current ? dispositions : sites).some((site) => site.site_id === site_id) ||
             !sites.some((site) => site.mode === site_id.split('/')[0]),
         ) || undefined,
     ),
     compared(
-      [...requiredClasses].every((faultClass) =>
-        basis.cases.some((item) => item.fault_class === faultClass),
-      ) || undefined,
+      current ||
+        [...requiredClasses].every((faultClass) =>
+          basis.cases.some((item) => item.fault_class === faultClass),
+        ) ||
+        undefined,
     ),
     compared(!assist || (assist.bypass.length === 2 && jointlyScoped) || undefined),
     ...input.feeds
@@ -910,15 +1377,37 @@ export function evaluateInstalledAcFaults(input: Installation) {
       .map(({ mode }) => compared(single.some((site) => site.mode === mode) || undefined)),
   ]);
   const receipt = {
-    version: 'automatic-ac-fault-receipt.v1',
+    version: current ? 'automatic-ac-fault-receipt.v2' : 'automatic-ac-fault-receipt.v1',
     source_inventory: input.feeds,
     sites,
     joint_scope_digest: joint_scope_digest ?? null,
-    inventory_status: inventory,
+    inventory_status: current
+      ? statusOf([inventory, ...dispositions.map(({ status }) => status)])
+      : inventory,
+    ...(current ? { dispositions, joint_study_conditions: jointConditions ?? null } : {}),
   };
   return {
     receipt,
-    status: statusOf([inventory, ...sites.map(({ status }) => status)]),
+    status: statusOf([receipt.inventory_status, ...sites.map(({ status }) => status)]),
+    input_requirements:
+      current && external
+        ? (singleInventory?.dispositions ?? [])
+            .filter(
+              (row) =>
+                row.mode === external.mode &&
+                row.disposition !== 'inapplicable' &&
+                row.disposition !== 'isolated',
+            )
+            .map((row) => {
+              const site = single.find(({ site_id }) => site_id === row.site_id);
+              return {
+                site_id: row.site_id,
+                status: site?.effective_envelope_status ?? row.status,
+                frequency_hz: external.frequency_hz ?? null,
+                effective: site?.effective ?? null,
+              };
+            })
+        : [],
     input_faults:
       assist && external
         ? single

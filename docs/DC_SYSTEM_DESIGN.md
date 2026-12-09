@@ -1363,3 +1363,63 @@ and earth modeling, protective selectivity, time-current interpretation,
 normative applicability, installation and real-product acceptance for
 subsequent work. Installation safety remains `not_evaluated` and the proposed
 policy remains inactive.
+
+
+### E6C4 completion and current fault qualification
+
+Design input `dc-system-design.v19` produces result `dc-system-design-result.v20`
+with installed AC v7, installed proof 1.24.0, and automatic AC basis and receipt
+v2. The existing 2.10.0 architecture generation, broader feeder v3 and fitted
+AC operating evidence v4 continue to own the same topology and operating states.
+The intermediate result v19 uses installed AC v6, proof 1.23.0 and fault basis
+and receipt v1. Its portable replay reproduces the interpretation it recorded.
+
+Every applicable source and physically fitted port has an explicit disposition.
+The installed installation inventory owns expected poles before any terminal or
+lead is resolved. A port can have an inapplicable conductor pair, an established
+open-contact cut, or unresolved geometry. It can also have a qualified or adverse
+fault application. The normal operating load list does not restrict this
+inventory. An inactive load can still have an energized branch, and zero normal
+source power does not establish an open circuit. A known unavailable source and
+a physically isolated contact have different trace reasons. Each physically
+applicable pair has an independent bolted obligation. A declared resistive case
+is evaluated separately and cannot replace a missing bolted case.
+
+An explicit study supplies its own current envelope, power factor, waveform and
+duration under an independently attributable project premise. Its physical
+commitment owns the fitted route, operating source, fault class and exact tap.
+The electrical applicability declaration carries the frequency and temperature
+bounds, required clearing duration, and commitments to the relevant source
+response, path impedance and interruption assumptions. The evaluator compares
+these separately from the physical scope. Its electrical commitments identify
+both known and unavailable model inputs. A study can therefore establish an
+envelope where a solver response is unavailable, provided the study independently
+covers those conditions and the selected case permits fallback. Its scope
+commitments are reproducible identities. The study and its attributable premise
+supply the engineering authority. A changed source model, fault-specific contact
+impedance, or operational condition requires demonstrated study applicability
+under the changed conditions. Withstand and other unrelated ratings are checked
+independently against the current equipment.
+
+In bounded synchronous assist, the input-blocking publication receives every
+applicable input duty, including reconciled and explicit envelopes, partial
+upper bounds, and unresolved requirements. The actual line and neutral bypass
+contacts remain tied to the publication. Frequency, voltage, current, fault
+power factor, dynamics, and clearing duration are evaluated for the input and
+joint output. In the completion regression the independent 650–950 A study
+reconciles with the automatic 600–800 A source range to give 600–950 A. This
+blocks a publication whose input limit is 850 A even when the automatic result,
+ordinary service and independently applicable interruption all pass. A separate
+regression keeps an upper duty when the lower bound remains unresolved.
+Shared and exclusive conductor let-through and withstand remain separately
+qualified.
+
+| Engineering-to-data addition | Authority and representation | Installed consumer and evidence |
+| --- | --- | --- |
+| Required fault-site coverage and exact conductor ownership | Expected port roles and poles from the fitted installation, actual physical contacts and terminal witnesses, admitted fault classes and bolted or resistive case identity. The case resistance is in Ω. | `automatic-ac-fault-receipt.v2` retains a row for each required case or missing bolted obligation with a qualified, adverse, unresolved, isolated or inapplicable disposition. It covers inactive energized branches, split-phase poles, source and protection boundaries, PE, and exact return taps. |
+| Physical and electrical scope of an independent study | Project-owned `AcFaultStudy` and `AcFaultStudyConditions`. Working voltage is in V RMS, prospective current in A RMS, frequency in Hz, temperature bounds in °C and clearing periods in seconds. The source response and loop R/X commitments distinguish missing calculator inputs from known changes. | The v2 passport checks physical and electrical applicability before reconciling a study. Same-route changes to winding response, field contact or bond impedance and source dynamics can hold qualification. A separate updated study and an exact independently measured fallback can qualify. |
+| Synchronized input and joint output fault blocking | Published equipment relationship IDs, applicable RMS voltage/current domains, frequency, power-factor and dynamic test conditions, and duration in seconds. The joint study retains its separately attributable source and interruption assumptions. | The installed blocking decision checks every required input envelope or unresolved entry against the exact contact publication. Shared and nonshared let-through in A²s remain separate from prospective AC current. |
+
+Installation safety remains `not_evaluated`. The proposed protection policy
+remains inactive. The completion stays within the documented bounded AC
+connection sites and deferred engineering scope.

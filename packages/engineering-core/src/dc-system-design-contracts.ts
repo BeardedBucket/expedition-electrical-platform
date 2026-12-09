@@ -331,7 +331,8 @@ export interface DcDesignInput {
     | 'dc-system-design.v15'
     | 'dc-system-design.v16'
     | 'dc-system-design.v17'
-    | 'dc-system-design.v18';
+    | 'dc-system-design.v18'
+    | 'dc-system-design.v19';
   readonly fitted_operation?: DcFittedOperationBasis;
   readonly mission?: DcDesignMission;
   readonly ac?: AcDesignRequirements;
@@ -410,8 +411,10 @@ export const usesExpandedFit = (input: DcDesignInput) =>
   usesBroaderAc(input) ||
   usesFittedOperation(input);
 
+export const usesCompleteAcFaults = (input: DcDesignInput) =>
+  input.schema_version === 'dc-system-design.v19';
 export const usesAutomaticAcFaults = (input: DcDesignInput) =>
-  input.schema_version === 'dc-system-design.v18';
+  input.schema_version === 'dc-system-design.v18' || usesCompleteAcFaults(input);
 export const usesExactBroaderAc = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v17' || usesAutomaticAcFaults(input);
 export const usesBroaderAc = (input: DcDesignInput) =>

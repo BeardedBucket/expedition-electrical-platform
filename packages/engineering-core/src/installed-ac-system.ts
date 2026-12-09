@@ -42,6 +42,7 @@ import { acFaultBandContains } from './ac-fault-arithmetic.js';
 import {
   evaluateInstalledAcFaults,
   portableAcFaultReceipt,
+  qualifyAcAssistBlocking,
   type AcFaultFeed,
   type AcFaultProtection,
 } from './installed-ac-faults.js';
@@ -171,7 +172,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const system = topology.ac_system;
   if (!system) return;
   const exact = system.version !== 'installed-ac-system.v1';
-  const automaticFaults = system.version === 'installed-ac-system.v6';
+  const completeFaults = system.version === 'installed-ac-system.v7';
+  const automaticFaults = completeFaults || system.version === 'installed-ac-system.v6';
   const exactBroader = automaticFaults || system.version === 'installed-ac-system.v5';
   const broader = system.version === 'installed-ac-system.v4' || exactBroader;
   const flexible = system.version === 'installed-ac-system.v3' || broader;
@@ -853,6 +855,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
 
   const bonds: Connection[] = [],
     contacts: Connection[] = [];
+  const openedContacts: Connection[] = [];
   const protectors: {
     instance: string;
     pole: 'ac_line' | 'ac_line_2';
@@ -934,17 +937,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         ]),
         'Static contact rows preserve conductor function. Switched PE is outside this installation model.',
       );
-      if (
-        !profile ||
-        !valid ||
-        (controlled && !configuration?.active_relationship_ids.includes(relationship.id))
-      )
-        continue;
+      if (!profile || !valid) continue;
       const contact = {
         id: key(id, relationship.id),
         from: key(id, first.id),
         to: key(id, second.id),
       };
+      if (controlled && !configuration?.active_relationship_ids.includes(relationship.id)) {
+        if (completeFaults && switched && isolated && neutralConsistent && !bond && !joinsEarth)
+          openedContacts.push(contact);
+        continue;
+      }
       if (bond) bonds.push(contact);
       else contacts.push(contact);
       if (kind === 'protection' && (a === 'ac_line' || a === 'ac_line_2') && a === b) {
@@ -1400,6 +1403,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const publication = mode === 'inverter' ? inverter?.split_phase?.supply : external?.split_phase;
     return {
       dual: publication?.connection === 'split_phase',
+      single: publication?.connection === 'l1_only',
       phase_angle_degrees: publication?.phase_angle_degrees,
       line_to_line_v: publication?.line_to_line_v,
       line_2_fault:
@@ -2159,6 +2163,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   ) => ({
     instance_id,
     port_role,
+    ...(completeFaults ? { expected_conductors: poles } : {}),
     points: Object.fromEntries(
       poles.flatMap((pole) => {
         const terminal = endpoint(instance_id, port_role, pole);
@@ -2179,7 +2184,25 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const port = faultPort(end.instance, end.port, conductorsFor(segment.duty));
         const id = key(end.instance, end.port);
         const prior = faultPorts.get(id);
-        faultPorts.set(id, prior ? { ...port, points: { ...prior.points, ...port.points } } : port);
+        faultPorts.set(
+          id,
+          prior
+            ? {
+                ...port,
+                points: { ...prior.points, ...port.points },
+                ...(completeFaults
+                  ? {
+                      expected_conductors: [
+                        ...new Set([
+                          ...(prior.expected_conductors ?? []),
+                          ...(port.expected_conductors ?? []),
+                        ]),
+                      ],
+                    }
+                  : {}),
+              }
+            : port,
+        );
       }
   const asFaultFeed = (
     entry: (typeof sourceEndpoints)[number],
@@ -2191,7 +2214,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       ...faultPort(
         entry.id,
         entry.port,
-        phase.dual ? faultPoles : faultPoles.filter((pole) => pole !== 'ac_line_2'),
+        phase.dual || (completeFaults && split && !phase.single)
+          ? faultPoles
+          : faultPoles.filter((pole) => pole !== 'ac_line_2'),
       ),
       mode: entry.mode,
       component_id: records.get(entry.id)!.id,
@@ -2200,6 +2225,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       voltage_v,
       frequency_hz,
       line_to_line_v: phase.dual ? phase.line_to_line_v : undefined,
+      ...(completeFaults ? { supports_second_line: !!split && !phase.single } : {}),
     };
   };
   let automatic: ReturnType<typeof evaluateInstalledAcFaults> | undefined;
@@ -2224,6 +2250,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       route: traceRoute,
       frequency_hz: design.frequency_hz,
       ambient_c: basis.ambient_c,
+      ...(completeFaults
+        ? {
+            active_mode: point.source,
+            open_contacts: !contactsUnknown && wires.length === leads.size ? openedContacts : [],
+          }
+        : {}),
       assist: joint,
     });
   };
@@ -2268,8 +2300,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           bypass: [...cut, ...neutralCut],
           supplemental: asFaultFeed(supplemental, 'available'),
           external_mode: point.source,
+          ...(completeFaults ? { blocking_publication: publication } : {}),
         });
       const auto = automatic as ReturnType<typeof evaluateInstalledAcFaults> | undefined;
+      const blocking =
+        completeFaults && publication ? qualifyAcAssistBlocking(publication, auto) : undefined;
       const explicit =
         sourceFault &&
         assist.combined_fault &&
@@ -2294,53 +2329,78 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   ? !reachable(neutralOut, graph, neutralCut[0]!.id).has(neutralIn)
                   : undefined,
               ),
-              compare(
-                automaticFaults
-                  ? auto?.combined_fault && auto.input_faults.length && envelope
-                    ? coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
-                      acFaultBandContains(
-                        publication.voltage_v,
-                        auto.combined_fault.working_voltage_v,
-                      ) &&
-                      acFaultBandContains(
-                        publication.output_prospective_a,
-                        auto.combined_fault.prospective_a,
-                      ) &&
-                      publication.maximum_clearing_s >= auto.combined_fault.maximum_clearing_s &&
-                      auto.input_faults.every(
-                        (fault) =>
-                          acFaultBandContains(publication.voltage_v, fault.working_voltage_v) &&
-                          acFaultBandContains(
-                            publication.input_prospective_a,
-                            fault.prospective_a,
-                          ) &&
-                          publication.maximum_clearing_s >= fault.maximum_clearing_s,
-                      )
-                    : undefined
-                  : explicit && envelope && sourceFault && assist.combined_fault
-                    ? coversAcRange(publication.voltage_v, sourceFault.working_voltage_v) &&
-                      coversAcRange(
-                        publication.voltage_v,
-                        assist.combined_fault.working_voltage_v,
-                      ) &&
-                      coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
-                      coversAcRange(publication.input_prospective_a, sourceFault.prospective_a) &&
-                      coversAcRange(
-                        publication.output_prospective_a,
-                        assist.combined_fault.prospective_a,
-                      ) &&
-                      publication.maximum_clearing_s >=
-                        Math.max(
-                          sourceFault.maximum_clearing_s,
-                          assist.combined_fault.maximum_clearing_s,
-                        )
-                    : undefined,
-              ),
+              ...(completeFaults
+                ? [
+                    blocking?.status ?? 'unresolved',
+                    compare(!contactsUnknown || undefined),
+                    compare(
+                      input && output && cut.length === 1
+                        ? !reachable(output, graph, cut[0]!.id).has(input)
+                        : undefined,
+                    ),
+                  ]
+                : [
+                    compare(
+                      automaticFaults
+                        ? auto?.combined_fault && auto.input_faults.length && envelope
+                          ? coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
+                            acFaultBandContains(
+                              publication.voltage_v,
+                              auto.combined_fault.working_voltage_v,
+                            ) &&
+                            acFaultBandContains(
+                              publication.output_prospective_a,
+                              auto.combined_fault.prospective_a,
+                            ) &&
+                            publication.maximum_clearing_s >=
+                              auto.combined_fault.maximum_clearing_s &&
+                            auto.input_faults.every(
+                              (fault) =>
+                                acFaultBandContains(
+                                  publication.voltage_v,
+                                  fault.working_voltage_v,
+                                ) &&
+                                acFaultBandContains(
+                                  publication.input_prospective_a,
+                                  fault.prospective_a,
+                                ) &&
+                                publication.maximum_clearing_s >= fault.maximum_clearing_s,
+                            )
+                          : undefined
+                        : explicit && envelope && sourceFault && assist.combined_fault
+                          ? coversAcRange(publication.voltage_v, sourceFault.working_voltage_v) &&
+                            coversAcRange(
+                              publication.voltage_v,
+                              assist.combined_fault.working_voltage_v,
+                            ) &&
+                            coversAcRange(publication.frequency_hz, envelope.frequency_hz) &&
+                            coversAcRange(
+                              publication.input_prospective_a,
+                              sourceFault.prospective_a,
+                            ) &&
+                            coversAcRange(
+                              publication.output_prospective_a,
+                              assist.combined_fault.prospective_a,
+                            ) &&
+                            publication.maximum_clearing_s >=
+                              Math.max(
+                                sourceFault.maximum_clearing_s,
+                                assist.combined_fault.maximum_clearing_s,
+                              )
+                          : undefined,
+                    ),
+                  ]),
             ]),
         'Synchronized operation requires independently established fault-current blocking on the exact line and return bypass contacts within both applicable fault studies.',
         {
           publication: publication ?? null,
           contact_ids: ids,
+          ...(completeFaults
+            ? {
+                effective_input_faults: blocking?.requirements ?? auto?.input_requirements ?? [],
+                output_blocking_status: blocking?.output_status ?? 'unresolved',
+              }
+            : {}),
           input_fault: sourceFault ?? null,
           output_fault: automaticFaults
             ? (auto?.combined_fault ?? null)
