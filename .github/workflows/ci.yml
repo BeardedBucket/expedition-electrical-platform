@@ -16,9 +16,10 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    # Hosted E6A run 47890555983 reached the 20-minute limit with one
-    # regression file still running. Allow time for the full suite to finish.
-    timeout-minutes: 30
+    # Hosted E6C4 run 48234158392 reached 30 minutes after 194 of 195
+    # regression files passed. Allow another 15 minutes for full-suite runner
+    # variance. Revisit the cap if measured suite times exceed this margin.
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
