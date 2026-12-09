@@ -19,7 +19,7 @@ import wholeInput from '../../../data/schemas/whole-system-input.schema.json' wi
 import input from '../../../data/schemas/recommendation-input.schema.json' with { type: 'json' };
 import policy from '../../../data/schemas/recommendation-policy.schema.json' with { type: 'json' };
 import result from '../../../data/schemas/recommendation.schema.json' with { type: 'json' };
-import { serializePassportValue } from './portable-json.js';
+import { assertPortableValue } from './portable-json.js';
 
 type Validator = ((v: unknown) => boolean) & {
   errors?: readonly { instancePath?: string; message?: string }[];
@@ -62,7 +62,7 @@ const validators = {
   dcDesign: ajv.compile(designInput),
 };
 export const assertRecommendationSchema = (value: unknown, kind: keyof typeof validators): void => {
-  serializePassportValue(value);
+  assertPortableValue(value);
   const validate = validators[kind];
   if (!validate(value))
     throw new TypeError(

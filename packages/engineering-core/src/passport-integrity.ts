@@ -12,7 +12,7 @@ import inputSchema from '../../../data/schemas/whole-system-input.schema.json' w
 import passportSchema from '../../../data/schemas/engineering-passport.schema.json' with { type: 'json' };
 
 export { passportDigest, serializePassportValue } from './portable-json.js';
-import { serializePassportValue } from './portable-json.js';
+import { assertPortableValue } from './portable-json.js';
 
 type Validator = ((value: unknown) => boolean) & {
   errors?: readonly { instancePath?: string; message?: string }[];
@@ -39,7 +39,7 @@ const validateInput = ajv.compile(inputSchema);
 const validatePassport = ajv.compile(passportSchema);
 
 export const assertPassportSchema = (value: unknown, kind: 'input' | 'passport'): void => {
-  serializePassportValue(value);
+  assertPortableValue(value);
   const validate = kind === 'input' ? validateInput : validatePassport;
   if (!validate(value))
     throw new TypeError(

@@ -8,7 +8,7 @@ import addFormats from 'ajv-formats';
 import inputSchema from '../../../data/schemas/architecture-generation-input.schema.json' with { type: 'json' };
 import policySchema from '../../../data/schemas/architecture-generation-policy.schema.json' with { type: 'json' };
 import resultSchema from '../../../data/schemas/architecture-generation.schema.json' with { type: 'json' };
-import { serializePassportValue } from './portable-json.js';
+import { assertPortableValue, serializePassportValue } from './portable-json.js';
 import type {
   ArchitectureGenerationInput,
   ArchitectureGenerationPolicy,
@@ -36,7 +36,7 @@ const validators = {
 };
 
 export const assertArchitectureSchema = (value: unknown, kind: keyof typeof validators): void => {
-  serializePassportValue(value);
+  assertPortableValue(value);
   const validate = validators[kind];
   if (!validate(value))
     throw new TypeError(

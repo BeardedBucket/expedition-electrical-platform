@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  designDcSystems,
-  parseDcDesign,
-  serializeDcDesign,
-  type DcDesignInput,
-} from '../src/dc-system-design.js';
+import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import {
   revisedFixture,
   sharedInverterReference,
@@ -156,7 +151,7 @@ describe('E6B independently bounded shared-current conductors', () => {
     );
     expect(quantities.map(({ leg }) => leg.length_m)).toEqual([0.5, 0.5, 0.5, 0.5]);
     expect(new Set(quantities.map(({ conductor_id }) => conductor_id)).size).toBe(4);
-    expect(parseDcDesign(serializeDcDesign(result))).toEqual(result);
+    expect(parseDcDesign(JSON.stringify(result))).toEqual(result);
   }, 300_000);
 
   it.each([

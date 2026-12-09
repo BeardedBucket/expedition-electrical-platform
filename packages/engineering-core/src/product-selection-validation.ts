@@ -11,7 +11,7 @@ import generation from '../../../data/schemas/architecture-generation.schema.jso
 import input from '../../../data/schemas/product-selection-input.schema.json' with { type: 'json' };
 import policy from '../../../data/schemas/product-selection-policy.schema.json' with { type: 'json' };
 import result from '../../../data/schemas/product-selection.schema.json' with { type: 'json' };
-import { serializePassportValue } from './portable-json.js';
+import { assertPortableValue } from './portable-json.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 
 type Validator = ((v: unknown) => boolean) & {
@@ -47,7 +47,7 @@ const validators = {
   result: ajv.compile(result),
 };
 export const assertSelectionSchema = (value: unknown, kind: keyof typeof validators): void => {
-  serializePassportValue(value);
+  assertPortableValue(value);
   const validate = validators[kind];
   if (!validate(value))
     throw new TypeError(

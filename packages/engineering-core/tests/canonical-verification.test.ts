@@ -13,6 +13,7 @@ import {
 import { evaluateProductSelection } from '../src/product-selection.js';
 import { converterProduct, selectionRequest } from './fixtures/selection.js';
 import { normalizeComponentLibraryRecord } from '../src/component-library.js';
+import { immutableEngineeringSnapshot } from '../src/evaluation-authority.js';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const eventFor = (record: Record<string, unknown>): CanonicalVerificationEvent => {
   const content: Omit<CanonicalVerificationEvent, 'id'> = {
@@ -103,6 +104,35 @@ describe('canonical verification and Phase 5 authority', () => {
       mutate(changed.engineering_verification_history[0] as unknown as Record<string, unknown>);
       expect(canonicalVerificationHistoryValid(changed)).toBe(false);
     }
+  });
+  it('reuses only owned snapshots of the exact record and verification history', () => {
+    const product = converterProduct();
+    const raw = copy({ ...product, engineering_verification_history: [eventFor(product)] });
+    const owned = immutableEngineeringSnapshot(raw);
+    const stale = immutableEngineeringSnapshot({ ...raw, manufacturer_revision: 'changed' });
+    const corruptRaw = copy(raw);
+    corruptRaw.engineering_verification_history[0] = {
+      ...corruptRaw.engineering_verification_history[0]!,
+      revision: 2,
+    };
+    const corrupt = immutableEngineeringSnapshot(corruptRaw);
+    expect(hasCurrentCanonicalVerification(raw)).toBe(true);
+    expect(hasCurrentCanonicalVerification(owned)).toBe(true);
+    expect(hasCurrentCanonicalVerification(stale)).toBe(false);
+    expect(hasCurrentCanonicalVerification(corrupt)).toBe(false);
+    const exactAgain = immutableEngineeringSnapshot(raw);
+    expect(hasCurrentCanonicalVerification(exactAgain)).toBe(true);
+    const shallow = Object.freeze(raw);
+    expect(hasCurrentCanonicalVerification(shallow)).toBe(true);
+    shallow.ports![0]!.power_w = 1;
+    expect(hasCurrentCanonicalVerification(shallow)).toBe(false);
+    expect(hasCurrentCanonicalVerification(stale)).toBe(false);
+    expect(hasCurrentCanonicalVerification(owned)).toBe(true);
+    expect(hasCurrentCanonicalVerification(corrupt)).toBe(false);
+    expect(owned).toEqual(exactAgain);
+    expect(evaluateProductSelection(selectionRequest([owned]))).toEqual(
+      evaluateProductSelection(selectionRequest([copy(exactAgain)])),
+    );
   });
   it('does not materialize empty or null unknowns in workflow records', () => {
     const record = {

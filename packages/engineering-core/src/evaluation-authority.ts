@@ -1,7 +1,12 @@
 import type { ComponentLibraryRecord } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
-import { passportDigest, serializePassportValue } from './portable-json.js';
+import {
+  immutablePortableSnapshot,
+  isOwnedPortableSnapshot,
+  passportDigest,
+  serializePassportValue,
+} from './portable-json.js';
 
 /** Simulation authority is an injected, process-local capability, never a field
  * accepted from a product or a substitute canonical verification event. The
@@ -47,13 +52,9 @@ const freeze = (v: unknown): void => {
     immutableOwned.add(v);
   }
 };
-/** Evaluation-owned, deeply immutable JSON copy. Only objects frozen through
- * this module are eligible for content-check memoization; freezing an untrusted
- * outer object cannot hide later nested mutations. No mutable caller is cached. */
+/** Evaluation-owned JSON copy with immutable nested engineering evidence. */
 export function immutableEngineeringSnapshot<T>(value: T): T {
-  const copy = JSON.parse(serializePassportValue(value)) as T;
-  freeze(copy);
-  return copy;
+  return immutablePortableSnapshot(value);
 }
 const same = (a: unknown, b: unknown) => serializePassportValue(a) === serializePassportValue(b);
 const closed = (v: object, keys: string[]) => {
@@ -224,7 +225,7 @@ export function assertEvaluationContext(
     const exact = context.declaration.records.find((c) => c.id === r.id);
     if (!exact || !same(exact, r))
       throw new TypeError('Catalog escaped immutable sandbox snapshot');
-    if (immutableOwned.has(r)) checked.add(r);
+    if (immutableOwned.has(r) || isOwnedPortableSnapshot(r)) checked.add(r);
   }
 }
 export function canUseEngineeringPath(

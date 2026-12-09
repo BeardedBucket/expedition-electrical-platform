@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  designDcSystems,
-  parseDcDesign,
-  serializeDcDesign,
-  type DcDesignInput,
-} from '../src/dc-system-design.js';
+import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import { proposeDcDispatch, type DcSourceEquipment } from '../src/dc-system-design-operating.js';
 import { planDcStorageAssembly, storageAssemblyDuty } from '../src/dc-system-design-storage.js';
@@ -643,7 +638,7 @@ describe('coordinated requirements-driven DC design', () => {
       true,
     );
     expect(result.schema_version).toBe('dc-system-design-result.v3');
-    expect(parseDcDesign(serializeDcDesign(result))).toEqual(result);
+    expect(parseDcDesign(JSON.stringify(result))).toEqual(result);
   });
 
   it('retains source-specific fault and charging-control holds when both chargers can serve the dispatch', () => {
