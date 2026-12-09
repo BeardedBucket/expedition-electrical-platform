@@ -58,15 +58,20 @@ function trace(
   let acDemandWh = 0;
   let acDeliveredWh = 0;
   let acUnservedWh = 0;
+  let automaticInterruptionWh = 0;
+  let automaticInterruptionH = 0;
   const unknownSources = new Set<string>();
   const intervals = dispatch.windows.map((window, i) => {
     const flow = acFlow(window);
     const { hours } = window.point;
     const unknown = unestablishedSources(input, window.point).filter((id) => !excluded(id));
     unknown.forEach((id) => unknownSources.add(id));
-    acDemandWh += (flow?.requested_w ?? 0) * hours;
+    const interruption = flow?.automatic_interruption;
+    automaticInterruptionWh += interruption?.requested_wh ?? 0;
+    automaticInterruptionH += interruption?.interrupted_h ?? 0;
+    acDemandWh += (flow?.requested_w ?? 0) * hours + (interruption?.requested_wh ?? 0);
     acDeliveredWh += (flow?.delivered_w ?? 0) * hours;
-    acUnservedWh += flow?.unserved_wh ?? 0;
+    acUnservedWh += (flow?.unserved_wh ?? 0) + (interruption?.requested_wh ?? 0);
     if (window.unserved_wh > 0 || (flow?.unserved_wh ?? 0) > 0) {
       firstUnserved ??= window.start_h;
       shortageHours += hours;
@@ -130,6 +135,12 @@ function trace(
     ac_demand_wh: acDemandWh,
     ac_delivered_wh: acDeliveredWh,
     ac_unserved_wh: acUnservedWh,
+    ...(automaticInterruptionH
+      ? {
+          tolerated_automatic_interruption_wh: automaticInterruptionWh,
+          automatic_interruption_h: automaticInterruptionH,
+        }
+      : {}),
     unknown_shortage: unknownShortage,
     known_shortage: knownShortage,
     useful_runtime:
@@ -354,7 +365,11 @@ export function assessProjectedDesignMission(
   const finiteStatus =
     mandatoryFittedEnergy === 'unresolved'
       ? 'unresolved'
-      : statusOf([adequacy(actual, mission.horizon_h), mandatoryFittedEnergy ?? 'satisfied']);
+      : statusOf([
+          adequacy(actual, mission.horizon_h),
+          mandatoryFittedEnergy ?? 'satisfied',
+          ...('automatic_interruption_h' in actual ? [electrical] : []),
+        ]);
   const evaluate = (dispatch: Dispatch, opts: MissionProjection) => {
     const energy = readTrace(dispatch, opts);
     // A complete electrical witness for every modeled window is independent of

@@ -1,6 +1,7 @@
 import {
   solarRequirement,
   usesCurrentAc,
+  usesCompletedPracticalAc,
   usesCompleteFittedProof,
 } from './dc-system-design-contracts.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
@@ -152,7 +153,7 @@ export function qualifyDcSource(
  * The shared trajectory later adds exact SOC boundaries to this inventory. */
 function operatingWindows(input: DcDesignInput, horizon?: number) {
   let elapsed = 0;
-  const ordinary = input.operating_cases.flatMap((point) => {
+  const authored = input.operating_cases.flatMap((point) => {
     let state = {
       ...point,
       charge_enabled: input.storage.operation?.charge_enabled,
@@ -167,6 +168,9 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
       return { state, start_h, end_h, interval_id: point.id };
     });
   });
+  const ordinary = usesCompletedPracticalAc(input)
+    ? automaticFallbackWindows(input, authored)
+    : authored;
   const schedule = input.fitted_operation?.scheduled_ac_events;
   const events = [...(schedule ?? [])]
     .sort((a, b) => a.at_h - b.at_h)
@@ -325,6 +329,103 @@ function operatingWindows(input: DcDesignInput, horizon?: number) {
   ).flat();
 }
 
+type FallbackWindow = {
+  readonly state: DcDesignOperatingCase & { readonly discharge_enabled?: boolean };
+  readonly start_h: number;
+  readonly end_h: number;
+  readonly interval_id: string;
+};
+
+/** Only a loss of the same requested external source triggers this bounded
+ * model. A deliberate source selection is an authored transition. The absent
+ * delivery occupies real time in the existing mission rather than reducing its
+ * demand or applying the inverter to the interruption interval. */
+function automaticFallbackWindows<T extends FallbackWindow>(
+  input: DcDesignInput,
+  authored: readonly T[],
+) {
+  const result: T[] = [];
+  let latched: NonNullable<NonNullable<T['state']['ac']>['automatic_fallback']> | undefined;
+  let prior: T | undefined;
+  for (const window of authored) {
+    const state = window.state;
+    const ac = state.ac;
+    const requested = ac?.source;
+    if (!ac || (requested !== 'shore' && requested !== 'generator')) {
+      latched = undefined;
+      result.push(window);
+      prior = window;
+      continue;
+    }
+    const transitions = (input.ac?.transitions ?? []).filter(
+      (row) =>
+        row.activation === 'automatic_on_source_loss' &&
+        row.from === requested &&
+        row.to === 'inverter' &&
+        row.automatic_operation?.readiness === 'battery_and_inverter_ready' &&
+        row.automatic_operation.restoration === 'explicit_selection' &&
+        row.load_ids.length === ac.active_load_ids.length &&
+        row.load_ids.every((id) => ac.active_load_ids.includes(id)),
+    );
+    const transition = transitions.length === 1 ? transitions[0] : undefined;
+    const publishedBound = transition?.automatic_operation?.maximum_interruption_ms;
+    const lost = ac.available_sources && !ac.available_sources.includes(requested);
+    const previous = prior?.state.ac;
+    const previouslyAvailable =
+      previous?.source === requested && previous.available_sources?.includes(requested);
+    const validBound =
+      publishedBound !== undefined &&
+      publishedBound > 0 &&
+      window.start_h + publishedBound / 3_600_000 < window.end_h;
+    if (
+      !input.mission ||
+      input.mission.repeat ||
+      !transition ||
+      !ac.available_sources ||
+      state.discharge_enabled !== true ||
+      ac.startup_load_id ||
+      (latched && latched.transition_id !== transition.id)
+    )
+      latched = undefined;
+    else if (!latched && lost && previouslyAvailable && validBound) {
+      latched = {
+        transition_id: transition.id,
+        phase: 'inverter',
+        triggered_h: window.start_h,
+        interruption_ms: publishedBound,
+        prior_available_sources: previous.available_sources!,
+      };
+      result.push({
+        ...window,
+        end_h: window.start_h + publishedBound / 3_600_000,
+        state: {
+          ...state,
+          ac: {
+            ...ac,
+            source: 'off',
+            active_load_ids: [],
+            charge_enabled: false,
+            automatic_fallback: { ...latched, phase: 'interruption' },
+          },
+        },
+      });
+    }
+    if (latched) {
+      const boundary = latched.triggered_h + latched.interruption_ms / 3_600_000;
+      result.push({
+        ...window,
+        start_h: Math.max(window.start_h, boundary),
+        state: {
+          ...state,
+          ac: { ...ac, source: 'inverter', charge_enabled: false, automatic_fallback: latched },
+        },
+      });
+    } else result.push(window);
+    prior = window;
+  }
+  return result;
+}
+
 type FittedOperation = ReturnType<typeof fittedDcOperation>;
 type FittedPoint = ReturnType<FittedOperation>;
 const batteryWatts = (point: FittedPoint) =>
@@ -356,11 +457,12 @@ export function proposeDcDispatch(
   storageStrings?: number,
   mission?: MissionDispatchOptions,
 ) {
+  const assistTimed = usesCompletedPracticalAc(input) && !!input.ac?.power_assist;
   const windows = operatingWindows(input, mission?.horizon_h).map((window) => {
     const state = mission?.normal_state?.(window.state) ?? window.state;
     const load_bus_w = loadPower(state);
     const activeStartup =
-      state.scheduled_event && state.ac?.source === 'inverter'
+      state.scheduled_event && (state.ac?.source === 'inverter' || assistTimed)
         ? input.ac?.loads.find(({ id }) => id === state.scheduled_event?.load_id)?.startup
         : undefined;
     const timedBatteryOnly =
@@ -670,8 +772,8 @@ export function proposeDcDispatch(
       return {
         point: { ...window.state, id: 'operating-point-' + (index + 1), hours },
         ...(usesCurrentAc(input) &&
-        window.state.ac?.source === 'inverter' &&
-        window.state.ac.startup_load_id &&
+        (window.state.ac?.source === 'inverter' || assistTimed) &&
+        window.state.ac?.startup_load_id &&
         input.storage.operation &&
         initialWh !== undefined &&
         accessibleWh !== undefined

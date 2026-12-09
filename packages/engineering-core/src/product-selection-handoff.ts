@@ -240,10 +240,13 @@ export const bindProductSelection = (
     installedAc &&
     (!acFeeder ||
       (acFeeder.version === 'broader-ac-feeder.v4'
-        ? 'installed-ac-system.v8'
+        ? installedAc.version === 'installed-ac-system.v9'
+          ? 'installed-ac-system.v9'
+          : 'installed-ac-system.v8'
         : acFeeder.version === 'broader-ac-feeder.v3'
-          ? installedAc.version === 'installed-ac-system.v8'
-            ? 'installed-ac-system.v8'
+          ? installedAc.version === 'installed-ac-system.v9' ||
+            installedAc.version === 'installed-ac-system.v8'
+            ? installedAc.version
             : installedAc.version === 'installed-ac-system.v7'
               ? 'installed-ac-system.v7'
               : 'installed-ac-system.v6'

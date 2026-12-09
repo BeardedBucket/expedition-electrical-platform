@@ -1516,3 +1516,64 @@ or recurrence projections.
 
 Installation safety remains `not_evaluated`. The proposed protection policy
 retains its inactive state.
+
+### E6D completion qualification
+
+Input `dc-system-design.v21` selects result `dc-system-design-result.v22`,
+installed AC v9 and installed proof 1.26.0. Intermediate v20 input and v21
+results retain installed AC v8 and proof 1.25.0, including the earlier
+unresolved same-phase result. Feeder versions, fitted measurements and
+automatic fault basis and receipt versions retain their established ownership.
+
+For a supported same-phase pair, the fault consumer reconstructs two unique
+outgoing and returning loops at every applicable bolted or declared resistive
+site. It checks the installed model, communication endpoints and configuration,
+including the exact common bond for PE faults. A source-side site can receive
+backfeed through both ordinary output protectors. The fitted protectors must
+authorize that direction. The scope and three electrical commitments identify
+the studied installation and operating premises. The separate study supplies
+prospective RMS current, working voltage, power factor, clearing time and
+let-through. It retains independently declared contributor bounds through
+redistribution and total clearing. Protection uses the rated interruption and
+clearing for each applicable route. The shared portions consume the joint
+exposure. Exclusive portions consume their applicable contributor exposure.
+Both sources retain separate source-side protection and DC obligations.
+
+An opposed timed configuration requires both members' exact timed group
+publication, individual W, VA and RMS A, and timed DC voltage, efficiency and
+current. A jointly supported rating can replace the ordinary output limit
+during the occurrence. The receiving voltage and duty of each physical DC
+terminal are independently reconstructed. Measured conductor and contact
+limits, protective ride-through and battery reserve remain mandatory. The
+same-phase timed mode holds until its own bounded operating proof is established.
+
+Timed split-phase assist uses the exact source and affected load pair in the
+equipment's timed publication. The bounded publication establishes unchanged
+external line caps and a charger already disabled before the event. The
+physical solve still derives synchronized injection, source and bypass duty,
+neutral, receiving voltage and route loss together. It does not take credit for
+instantaneous changes to a charger or a source envelope. Existing external
+and shared output limits remain active unless their exact boundary has
+applicable timed authority. Concurrent unsupported events and events spanning
+changes in supply or battery topology remain held.
+
+A finite automatic fallback may be requested from the same selected external
+source on a declared available-to-unavailable transition. Both the project and
+the exact switching record must authorize automatic response, readiness,
+break-before-make opening, and explicit restoration. The off configuration
+must physically separate the inverter output and deenergize the controlled
+connections while leaving PE intact. The following inverter interval retains
+its own live return and bond, source isolation, DC duty and fault proof.
+The modeled interruption uses the entire authorized bound and records its
+missed useful Wh and elapsed time. Load tolerance permits mission qualification
+of that declared interruption. It does not represent electrical delivery during
+the interruption. Authored mode changes and source-removal comparisons retain
+their existing semantics. Automatic restoration, profile repetition with this
+fallback, and live waveform behavior are outside this bounded authority.
+
+| Requirement                                    | Owner and units                                                                                                                                                                                    | Executable consumer                                                                                                          | Boundaries                                                                                                                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Same-phase common and exclusive fault exposure | Project's exact study supplies RMS A, V, frequency, power factor, seconds, A²s and interruption state under each fitted premise. Products own the reversible protection application and withstand. | `parallel_output_studies`, exact installed route qualification and required fault disposition inventory.                     | Two contributing instances, stale fit/electrical evidence, missing source-end protection, missing contributor and insufficient shared withstand. |
+| Coordinated timed output                       | Each member publishes its group W, VA and affected pairs, individual W, VA, RMS A and DC voltage/current limits, duration and recovery in seconds.                                                 | `AcCoordinationPublication.timed`, fitted split-phase solve, exact terminal and timed storage proofs.                        | Above continuous output, independently limited member, unavailable peer, unsupported overlap and insufficient shared recovery.                   |
+| Timed assist response                          | Equipment establishes unchanged source caps, disabled-charger precondition, affected pairs and seconds. Project establishes actual selected source state and occurrence.                           | `AcTimedSplitAssist`, signed assist solve, installed ride-through, battery and chronological proof.                          | Scheduled timed supplementation, existing charging reduction and recovery, missing authority, held source-boundary crossing.                     |
+| Bounded automatic fallback                     | Project supplies readiness, interruption in ms, loads and exact availability chronology. Equipment supplies its break-before-make control and open configuration.                                  | Automatic occurrence windows, installed exact switch and transition proof, physical post-transfer service and Wh accounting. | Nonzero interrupted duty, tighter tolerance, missing authority or unavailable fallback.                                                          |

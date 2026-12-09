@@ -97,7 +97,8 @@ export function fittedPowerAssistPoint(
     (system.version === 'installed-ac-system.v5' ||
       system.version === 'installed-ac-system.v6' ||
       system.version === 'installed-ac-system.v7' ||
-      system.version === 'installed-ac-system.v8') &&
+      system.version === 'installed-ac-system.v8' ||
+      system.version === 'installed-ac-system.v9') &&
     loads.some((row) => row.steady_power_model !== 'constant_real_power')
   )
     return unavailable(
@@ -168,7 +169,8 @@ export function fittedPowerAssistPoint(
     system.version === 'installed-ac-system.v5' ||
     system.version === 'installed-ac-system.v6' ||
     system.version === 'installed-ac-system.v7' ||
-    system.version === 'installed-ac-system.v8'
+    system.version === 'installed-ac-system.v8' ||
+    system.version === 'installed-ac-system.v9'
   ) {
     const injection = profile.injection;
     if (!injection) return unavailable('independently established common-output current injection');

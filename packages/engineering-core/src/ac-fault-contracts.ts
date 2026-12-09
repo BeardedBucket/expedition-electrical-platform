@@ -137,6 +137,19 @@ export interface AcAutomaticFaultBasis {
     readonly maximum_clearing_s: number;
     readonly working_voltage_v: number;
   }[];
+  /** Simultaneous exact-unit studies include contributor bounds through total
+   * clearing, including redistribution after one output interrupts. */
+  readonly parallel_output_studies?: readonly {
+    readonly site_id: string;
+    readonly scope_digest: string;
+    readonly electrical_conditions: AcFaultStudyConditions;
+    readonly interruption: 'joint_envelope_through_total_clearing';
+    readonly study: AcFaultStudy;
+    readonly contributors: readonly {
+      readonly instance_id: string;
+      readonly study: AcFaultStudy;
+    }[];
+  }[];
   /** Joint downstream assist evidence owns the specified fitted path scope. */
   readonly assist_output_study?: {
     readonly scope_digest: string;

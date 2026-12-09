@@ -93,7 +93,10 @@ export function fittedSplitPhasePoint(
 ) {
   const evaluate = (watts: number) =>
     splitPhaseDuty(system, point, catalog, measurements, plan, event, bankVoltage, watts);
-  if (system.version !== 'installed-ac-system.v8' || !plan.available_charger_input_w)
+  if (
+    (system.version !== 'installed-ac-system.v8' && system.version !== 'installed-ac-system.v9') ||
+    !plan.available_charger_input_w
+  )
     return evaluate(dispatchedChargerW ?? 0);
 
   const requested = plan.available_charger_input_w;
@@ -159,7 +162,8 @@ function splitPhaseDuty(
 ) {
   const { requirements: design, phase_assignments: assignments } = system;
   const split = design.split_phase!;
-  const practical = system.version === 'installed-ac-system.v8';
+  const completed = system.version === 'installed-ac-system.v9';
+  const practical = completed || system.version === 'installed-ac-system.v8';
   const cannot = (reason: string, status: PassportStatus = 'unresolved') => ({
     ...plan,
     ...(design.coordinated_inverters
@@ -257,27 +261,90 @@ function splitPhaseDuty(
           event?.status ? { ...event, status: event.status } : undefined,
         )
       : undefined;
+  const admitsTime = (
+    rating: { duration_s: number; minimum_repeat_interval_s: number } | undefined,
+  ) =>
+    Boolean(
+      rating &&
+      event &&
+      recovery !== undefined &&
+      event.duration_s > 0 &&
+      event.duration_s <= rating.duration_s &&
+      rating.minimum_repeat_interval_s > 0 &&
+      recovery >= rating.minimum_repeat_interval_s,
+    );
+  const coordinated = practical && plan.inversion && qualifyAcCoordination(system, point, catalog);
+  const primary = coordinated && coordinated.primary.profile?.inversion;
+  const secondary = coordinated && coordinated.secondary.profile?.inversion;
+  const groupEvents = completed &&
+    event &&
+    coordinated && [coordinated.primary.authority?.timed, coordinated.secondary.authority?.timed];
+  const eventConnection = runningLoads.find(({ load }) => load.id === event?.load_id)?.relation;
+  const simultaneousTimed =
+    groupEvents &&
+    [primary, secondary].every(
+      (unit, index) =>
+        unit &&
+        unit.timed_dc &&
+        admitsTime(unit.timed) &&
+        admitsTime(groupEvents[index]) &&
+        eventConnection &&
+        groupEvents[index]?.load_connections.includes(eventConnection),
+    );
+  const timedAssistUnit =
+    completed && grid && design.power_assist
+      ? qualifiedAcProfile(equipment.get('ac.combined'))
+      : undefined;
+  const externalAssist = timedAssistUnit?.power_assist?.timed_split_phase;
+  const assistTimedDc = externalAssist && timedAssistUnit?.inversion?.timed_dc;
+  const qualifiedAssistEvent =
+    externalAssist &&
+    assistTimedDc &&
+    eventConnection &&
+    externalAssist.load_connections.includes(eventConnection) &&
+    externalAssist.source === point.source &&
+    externalAssist.external_response === 'continuous_source_envelope' &&
+    externalAssist.charger_response === 'already_disabled' &&
+    point.charge_enabled === false &&
+    admitsTime(externalAssist) &&
+    admitsTime(timedAssistUnit?.inversion?.timed);
+  const nativeTimedAlternative =
+    completed &&
+    !coordinated &&
+    timed &&
+    inverterTimed &&
+    dcTimed &&
+    admitsTime(timed) &&
+    admitsTime(inverterTimed);
+  const effectiveTimedDc =
+    nativeTimedAlternative || !completed
+      ? dcTimed
+      : qualifiedAssistEvent
+        ? assistTimedDc
+        : undefined;
+  const fittedTimed = Boolean(timed || simultaneousTimed || qualifiedAssistEvent);
   const serviceTiming: PassportStatus =
     !point.startup_load_id && !event
       ? 'satisfied'
       : event?.status && event.status !== 'satisfied'
         ? event.status
-        : !timed || !inverterTimed || !dcTimed || !event || recovery === undefined
-          ? 'unresolved'
-          : compare(
-              event.duration_s <= timed.duration_s &&
-                event.duration_s <= inverterTimed.duration_s &&
-                recovery >= timed.minimum_repeat_interval_s &&
-                recovery >= inverterTimed.minimum_repeat_interval_s,
-            );
+        : completed && (coordinated || (grid && design.power_assist))
+          ? simultaneousTimed || qualifiedAssistEvent
+            ? 'satisfied'
+            : 'unresolved'
+          : !timed || !inverterTimed || !dcTimed || !event || recovery === undefined
+            ? 'unresolved'
+            : compare(
+                event.duration_s <= timed.duration_s &&
+                  event.duration_s <= inverterTimed.duration_s &&
+                  recovery >= timed.minimum_repeat_interval_s &&
+                  recovery >= inverterTimed.minimum_repeat_interval_s,
+              );
   const requiresL2 =
     loads.some(({ relation }) => relation !== 'l1_neutral') ||
     Boolean(charge && chargerPair !== 'l1_neutral');
-  const coordinated = practical && plan.inversion && qualifyAcCoordination(system, point, catalog);
   if (coordinated && coordinated.status !== 'satisfied')
     return cannot('exact two-unit operating and communication prerequisites', coordinated.status);
-  const primary = coordinated && coordinated.primary.profile?.inversion;
-  const secondary = coordinated && coordinated.secondary.profile?.inversion;
   const coordinatedV =
     primary &&
     secondary &&
@@ -385,7 +452,7 @@ function splitPhaseDuty(
     point,
     catalog,
     measurements,
-    Boolean(timed),
+    fittedTimed,
     (rating) =>
       Boolean(
         rating &&
@@ -518,8 +585,7 @@ function splitPhaseDuty(
       !secondary ||
       !coordinatedV ||
       !cancellation ||
-      event ||
-      point.startup_load_id ||
+      ((event || point.startup_load_id) && !simultaneousTimed) ||
       runningLoads.some(({ load }) => load.steady_power_model !== 'constant_real_power') ||
       !primary.output_frequency_hz ||
       !secondary.output_frequency_hz ||
@@ -565,7 +631,9 @@ function splitPhaseDuty(
         charger: false,
       })),
       [[], []],
-      [primary.rms_a, secondary.rms_a],
+      simultaneousTimed
+        ? [primary.timed!.rms_a, secondary.timed!.rms_a]
+        : [primary.rms_a, secondary.rms_a],
       coordinatedV,
     );
     if (!solution) return cannot('convergent shared neutral and paired output duty');
@@ -576,7 +644,9 @@ function splitPhaseDuty(
     groupFlow = coordinatedInverterIds.map((equipment_id, index) => {
       const ac_output_a = actual.loadA[index]!;
       const ac_output_w = ac_output_a * coordinatedV;
-      const dc_input_w = ac_output_w / groups[index]!.efficiency;
+      const unit = groups[index]!;
+      const dc_input_w =
+        ac_output_w / (simultaneousTimed ? unit.timed_dc!.minimum_efficiency : unit.efficiency);
       return {
         equipment_id,
         ac_output_a,
@@ -589,14 +659,23 @@ function splitPhaseDuty(
     if (
       groupFlow.some(
         (unit, index) =>
-          unit.ac_output_w > groups[index]!.real_w ||
-          unit.ac_output_va > groups[index]!.apparent_va ||
-          unit.dc_input_w / bankVoltage > groups[index]!.maximum_dc_a,
+          unit.ac_output_w >
+            (simultaneousTimed ? groups[index]!.timed!.real_w : groups[index]!.real_w) ||
+          unit.ac_output_va >
+            (simultaneousTimed ? groups[index]!.timed!.apparent_va : groups[index]!.apparent_va) ||
+          unit.dc_input_w / bankVoltage >
+            (simultaneousTimed
+              ? groups[index]!.timed_dc!.maximum_input_a
+              : groups[index]!.maximum_dc_a),
       ) ||
       groupFlow.reduce((sum, unit) => sum + unit.ac_output_w, 0) >
-        (coordinated.maximum_group_w ?? 0) ||
+        (simultaneousTimed && groupEvents
+          ? Math.min(...groupEvents.map((row) => row!.maximum_group_w))
+          : (coordinated.maximum_group_w ?? 0)) ||
       groupFlow.reduce((sum, unit) => sum + unit.ac_output_va, 0) >
-        (coordinated.maximum_group_va ?? 0)
+        (simultaneousTimed && groupEvents
+          ? Math.min(...groupEvents.map((row) => row!.maximum_group_va))
+          : (coordinated.maximum_group_va ?? 0))
     )
       return cannot('individual or aggregate coordinated inverter duty', 'blocked');
   }
@@ -621,8 +700,7 @@ function splitPhaseDuty(
       supply.l2_a === undefined ||
       gridPhase.l2_a === undefined ||
       !cancellation ||
-      event ||
-      point.startup_load_id ||
+      ((event || point.startup_load_id) && !qualifiedAssistEvent) ||
       runningLoads.some(({ load }) => load.steady_power_model !== 'constant_real_power')
     )
       return cannot(
@@ -697,6 +775,9 @@ function splitPhaseDuty(
     if (chargerW > 0 && solution.supplement.some((amps) => amps > assistRoundoff(amps)))
       return cannot('charge must reduce before supplemental operation', 'blocked');
     const actual = solution;
+    const inverterEnvelope = qualifiedAssistEvent ? inverter.timed! : inverter;
+    if (qualifiedAssistEvent && chargerW > 0)
+      return cannot('charger disconnected before the declared assist event', 'blocked');
     const receivingInput = [l1In, l2In].map(
       (sections) =>
         sendingV -
@@ -709,7 +790,11 @@ function splitPhaseDuty(
     const eq = (values: readonly number[]) => Math.abs(values[0]! - values[1]!);
     const max = (values: readonly number[]) => Math.max(...values);
     const outputW = actual.bypassW + actual.inverterW;
-    const passes = [assist.external_input, combined.shared_input].every(
+    const passes = [
+      assist.external_input,
+      combined.shared_input,
+      ...(completed ? [grid, published!.continuous] : []),
+    ].every(
       (rating) =>
         actual.externalW <= Math.min(rating.real_w, rating.apparent_va) &&
         max(actual.external) <= rating.rms_a,
@@ -732,8 +817,8 @@ function splitPhaseDuty(
         Math.min(
           assist.supplement.real_w,
           assist.supplement.apparent_va,
-          inverter.real_w,
-          inverter.apparent_va,
+          inverterEnvelope.real_w,
+          inverterEnvelope.apparent_va,
         ) ||
       outputW >
         Math.min(
@@ -744,7 +829,7 @@ function splitPhaseDuty(
         ) ||
       actual.bypassW > Math.min(combined.passthrough.real_w, combined.passthrough.apparent_va) ||
       max(actual.bypass) > combined.passthrough.rms_a ||
-      max(actual.supplement) > Math.min(assist.supplement.rms_a, inverter.rms_a) ||
+      max(actual.supplement) > Math.min(assist.supplement.rms_a, inverterEnvelope.rms_a) ||
       max(actual.loadA) > Math.min(assist.combined_output.rms_a, combined.continuous.rms_a)
     )
       return cannot(
@@ -837,7 +922,7 @@ function splitPhaseDuty(
       passive_loss_upper_w: a ** 2 * (section.passive_ohm ?? 0),
       status: dutyStatus(
         { min: cancellation ? minAbs(current) : 0, max: a },
-        timed ? section.timed_a : section.continuous_a,
+        fittedTimed ? section.timed_a : section.continuous_a,
       ),
     };
   });
@@ -888,7 +973,12 @@ function splitPhaseDuty(
     l2_a: cancellation ? l2 : { min: 0, max: l2.max },
     neutral_upper_a: magnitude(neutral),
   };
-  const ratings = [published?.split_phase?.supply, ...(grid ? [grid.split_phase] : [])];
+  // Native timed phase and aggregate ratings replace only the unit's output
+  // envelope. The external, fitted contact and conductor limits still apply.
+  const ratings = [
+    ...(nativeTimedAlternative ? [] : [published?.split_phase?.supply]),
+    ...(grid ? [grid.split_phase] : []),
+  ];
   const timeLimits =
     timed && inverterTimed
       ? [
@@ -917,18 +1007,20 @@ function splitPhaseDuty(
   const totalVa = solution?.externalW ?? usefulVa + chargerVa;
   const sourceLossW = solution ? 0 : losses;
   const sourceLossVa = solution ? 0 : apparent;
-  const aggregate = (coordinated ? [] : [published?.continuous, ...(grid ? [grid] : [])]).flatMap(
-    (rating) => [
-      dutyStatus({ min: totalW, max: totalW + sourceLossW }, rating?.real_w),
-      dutyStatus(
-        { min: cancellation ? totalVa : totalW, max: totalVa + sourceLossVa },
-        rating?.apparent_va,
-      ),
-      ...(practical
-        ? [dutyStatus(split_phase.l1_a, rating?.rms_a), dutyStatus(split_phase.l2_a, rating?.rms_a)]
-        : []),
-    ],
-  );
+  const aggregate = (
+    coordinated
+      ? []
+      : [...(nativeTimedAlternative ? [] : [published?.continuous]), ...(grid ? [grid] : [])]
+  ).flatMap((rating) => [
+    dutyStatus({ min: totalW, max: totalW + sourceLossW }, rating?.real_w),
+    dutyStatus(
+      { min: cancellation ? totalVa : totalW, max: totalVa + sourceLossVa },
+      rating?.apparent_va,
+    ),
+    ...(practical
+      ? [dutyStatus(split_phase.l1_a, rating?.rms_a), dutyStatus(split_phase.l2_a, rating?.rms_a)]
+      : []),
+  ]);
   const chargeRoute = routes.find((row) => row.charger);
   const chargeVoltage = chargeRoute && receiving.find(({ id }) => id === chargeRoute.load.id);
   const chargeLimits =
@@ -963,24 +1055,38 @@ function splitPhaseDuty(
       apparent,
     );
   const inversion = solution ? combined?.inversion : published?.inversion;
-  const efficiency = dcTimed?.minimum_efficiency ?? inversion?.efficiency;
-  const maxDcA = dcTimed?.maximum_input_a ?? inversion?.maximum_dc_a;
+  const efficiency = effectiveTimedDc?.minimum_efficiency ?? inversion?.efficiency;
+  const maxDcA = effectiveTimedDc?.maximum_input_a ?? inversion?.maximum_dc_a;
   const inversionLimits = groupFlow
     ? []
     : solution && maxDcA !== undefined && efficiency
       ? [compare(solution.inverterW / efficiency / bankVoltage <= maxDcA)]
       : plan.inversion
         ? [
-            dutyStatus({ min: useful, max: useful + losses }, published?.inversion?.real_w),
+            dutyStatus(
+              { min: useful, max: useful + losses },
+              nativeTimedAlternative ? inverterTimed.real_w : published?.inversion?.real_w,
+            ),
             dutyStatus(
               { min: cancellation ? usefulVa : useful, max: usefulVa + apparent },
-              published?.inversion?.apparent_va,
+              nativeTimedAlternative
+                ? inverterTimed.apparent_va
+                : published?.inversion?.apparent_va,
             ),
-            dutyStatus(split_phase.l1_a, published?.inversion?.rms_a),
-            dutyStatus(split_phase.l2_a, published?.inversion?.rms_a),
+            dutyStatus(
+              split_phase.l1_a,
+              nativeTimedAlternative ? inverterTimed.rms_a : published?.inversion?.rms_a,
+            ),
+            dutyStatus(
+              split_phase.l2_a,
+              nativeTimedAlternative ? inverterTimed.rms_a : published?.inversion?.rms_a,
+            ),
             compare(
               efficiency !== undefined && maxDcA !== undefined
-                ? (useful + losses) / efficiency / (dcTimed?.voltage_v.min ?? bankVoltage) <= maxDcA
+                ? (useful + losses) /
+                    efficiency /
+                    (effectiveTimedDc?.voltage_v.min ?? bankVoltage) <=
+                    maxDcA
                 : undefined,
             ),
           ]

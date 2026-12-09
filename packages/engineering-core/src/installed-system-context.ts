@@ -212,8 +212,20 @@ const practicalAcRuleData = {
   ],
 };
 freezeRuleData(practicalAcRuleData);
+const completedPracticalAcRuleData = {
+  ...practicalAcRuleData,
+  version: '1.26.0',
+  assumptions: [
+    ...practicalAcRuleData.assumptions,
+    'Parallel source fault duties, scheduled timed capabilities and automatic transfer depend on exact fitted evidence.',
+  ],
+};
+freezeRuleData(completedPracticalAcRuleData);
+const usesCompletedPracticalAcProof = (input: WholeSystemEvaluationInput) =>
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v9';
 const usesPracticalAcProof = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v8';
+  input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v8' ||
+  usesCompletedPracticalAcProof(input);
 const usesCompleteAcFaultProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v7';
 const usesAutomaticAcFaultProof = (input: WholeSystemEvaluationInput) =>
@@ -245,7 +257,9 @@ const usesExpandedFitProof = (input: WholeSystemEvaluationInput) =>
   );
 export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
-    ? 'installed-system-proof/1.25.0'
+    ? usesCompletedPracticalAcProof(input)
+      ? 'installed-system-proof/1.26.0'
+      : 'installed-system-proof/1.25.0'
     : usesCompleteAcFaultProof(input)
       ? 'installed-system-proof/1.24.0'
       : usesAutomaticAcFaultProof(input)
@@ -293,7 +307,9 @@ export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
                                       : WHOLE_SYSTEM_EVALUATOR_REVISION;
 export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
-    ? practicalAcRuleData
+    ? usesCompletedPracticalAcProof(input)
+      ? completedPracticalAcRuleData
+      : practicalAcRuleData
     : usesCompleteAcFaultProof(input)
       ? completeAcFaultRuleData
       : usesAutomaticAcFaultProof(input)

@@ -508,6 +508,7 @@ export function validateAcRequirements(input: DcDesignInput) {
     ].some((source) => source.id === acChargerSource) ||
     points.some(
       (point) =>
+        point.automatic_fallback !== undefined ||
         new Set(point.active_load_ids).size !== point.active_load_ids.length ||
         point.active_load_ids.some((id) => !ids.has(id)) ||
         (point.startup_load_id !== undefined &&

@@ -45,6 +45,7 @@ import {
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
   usesPracticalAc,
+  usesCompletedPracticalAc,
   usesBroaderAc,
   usesExactBroaderAc,
   solarRequirement,
@@ -404,7 +405,16 @@ function generate(
                 arrangement: ac.arrangement,
                 voltage_v: input.ac.voltage_v,
                 frequency_hz: input.ac.frequency_hz,
-                inverter_input_w: ac.flow?.inverter_input_w ?? 0,
+                // A held coordinated point supplies no exact per-unit load to
+                // architecture generation. Preserve the hold in the operating
+                // proof instead of passing a single-unit provisional demand.
+                inverter_input_w:
+                  usesCompletedPracticalAc(input) && input.ac.coordinated_inverters
+                    ? (ac.flow?.coordinated_inverters?.reduce(
+                        (sum, row) => sum + row.dc_input_w,
+                        0,
+                      ) ?? 0)
+                    : (ac.flow?.inverter_input_w ?? 0),
                 ...(input.ac.coordinated_inverters
                   ? {
                       coordinated_input_w: [
@@ -1269,7 +1279,13 @@ function evaluateCombination(
     const eta = acInverter?.inversion?.timed_dc?.minimum_efficiency;
     // Seed the stock search with scheduled service duty. The fitted replay
     // replaces this estimate with actual line, neutral and DC route losses.
-    if (event && load && plan.inversion && eta) {
+    if (
+      event &&
+      load &&
+      plan.inversion &&
+      eta &&
+      (!usesCompletedPracticalAc(input) || !input.ac.coordinated_inverters)
+    ) {
       const inverter_input_w = (plan.demand.real_w + event.real_w - load.running_w) / eta;
       return { ...plan, inverter_input_w, inverter_input_a: inverter_input_w / volts };
     }
@@ -1454,7 +1470,7 @@ function evaluateCombination(
       normal,
       window.dispatch.find((entry) => entry.source_id === acChargerSource)?.delivered_input_w,
     );
-    return (
+    const flow =
       proposedAc &&
       acOperatingFlow(
         !normal && excludeSource && window.point.ac?.source === excludeSource
@@ -1463,8 +1479,22 @@ function evaluateCombination(
         window.dispatch.find((entry) => entry.source_id === acChargerSource),
         window.load - window.servedLoad,
         window.point.hours,
-      )
-    );
+      );
+    const fallback = window.point.ac?.automatic_fallback;
+    if (!flow || fallback?.phase !== 'interruption') return flow;
+    const transition = input.ac?.transitions?.find(({ id }) => id === fallback.transition_id);
+    const requestedW =
+      input.ac?.loads
+        .filter(({ id }) => transition?.load_ids.includes(id))
+        .reduce((sum, load) => sum + load.running_w, 0) ?? 0;
+    return {
+      ...flow,
+      automatic_interruption: {
+        requested_wh: requestedW * window.point.hours,
+        interrupted_h: window.point.hours,
+        triggered_h: fallback.triggered_h,
+      },
+    };
   };
   if (operating && (!operating.trajectory.complete || !operating.windows.length))
     return {
@@ -1711,7 +1741,11 @@ function evaluateCombination(
     ? realizedStorage
     : storageProposal &&
       fitDcStorageInterconnections(input, bank, storageProposal, storageCases, choose);
-  const fittedAc = exactAcFitting ?? selectAcFitting();
+  // A fitted v21 search has already consumed this attempt's AC choices.
+  // A held fit must not replay the decision keys or change physical selection.
+  const fittedAc = usesCompletedPracticalAc(input)
+    ? exactAcFitting
+    : (exactAcFitting ?? selectAcFitting());
   if (input.ac && !fittedAc)
     return {
       house_voltage_v: volts,
@@ -2290,9 +2324,13 @@ function evaluateCombination(
           const ac = scenario.demand.ac!;
           const hours = scenario.demand.hours;
           return {
-            requested_ac_wh: sum.requested_ac_wh + ac.requested_w * hours,
+            requested_ac_wh:
+              sum.requested_ac_wh +
+              ac.requested_w * hours +
+              (ac.automatic_interruption?.requested_wh ?? 0),
             delivered_ac_wh: sum.delivered_ac_wh + ac.delivered_w * hours,
-            unserved_ac_wh: sum.unserved_ac_wh + ac.unserved_wh,
+            unserved_ac_wh:
+              sum.unserved_ac_wh + ac.unserved_wh + (ac.automatic_interruption?.requested_wh ?? 0),
             external_input_wh: sum.external_input_wh + ac.external_input_w * hours,
             inverter_input_wh: sum.inverter_input_wh + ac.delivered_inverter_input_w * hours,
             inverter_loss_wh: sum.inverter_loss_wh + ac.inverter_loss_w * hours,
@@ -2809,7 +2847,9 @@ function buildDcDesign(request: DcDesignInput) {
     .map((v) => evaluateVoltage(input, v));
   const body = {
     schema_version: usesPracticalAc(input)
-      ? ('dc-system-design-result.v21' as const)
+      ? usesCompletedPracticalAc(input)
+        ? ('dc-system-design-result.v22' as const)
+        : ('dc-system-design-result.v21' as const)
       : usesCompleteAcFaults(input)
         ? ('dc-system-design-result.v20' as const)
         : usesAutomaticAcFaults(input)
@@ -2925,7 +2965,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v18' &&
     result.schema_version !== 'dc-system-design-result.v19' &&
     result.schema_version !== 'dc-system-design-result.v20' &&
-    result.schema_version !== 'dc-system-design-result.v21'
+    result.schema_version !== 'dc-system-design-result.v21' &&
+    result.schema_version !== 'dc-system-design-result.v22'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   const reconstruction = buildDcDesign(result.input);
@@ -2956,7 +2997,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v18' &&
     result.schema_version !== 'dc-system-design-result.v19' &&
     result.schema_version !== 'dc-system-design-result.v20' &&
-    result.schema_version !== 'dc-system-design-result.v21'
+    result.schema_version !== 'dc-system-design-result.v21' &&
+    result.schema_version !== 'dc-system-design-result.v22'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

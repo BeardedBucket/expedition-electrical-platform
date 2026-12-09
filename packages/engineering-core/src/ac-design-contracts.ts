@@ -108,6 +108,26 @@ export interface AcSplitPhaseEquipment {
   };
 }
 
+/** A transient has its own source and load-pair applicability. In the bounded
+ * assist mode the source uses its unchanged line caps, and charging has
+ * already been disabled before the occurrence. */
+export interface AcTimedSplitAssist {
+  readonly source: 'shore' | 'generator';
+  readonly load_connections: readonly AcLoadConnection[];
+  readonly duration_s: number;
+  readonly minimum_repeat_interval_s: number;
+  readonly external_response: 'continuous_source_envelope';
+  readonly charger_response: 'already_disabled';
+}
+
+export interface AcTimedCoordination {
+  readonly load_connections: readonly AcLoadConnection[];
+  readonly duration_s: number;
+  readonly minimum_repeat_interval_s: number;
+  readonly maximum_group_w: number;
+  readonly maximum_group_va: number;
+}
+
 export interface AcFaultBlockingConditions {
   readonly power_factor: ComponentLibraryRange;
   readonly dynamics: NonNullable<import('./ac-fault-contracts.js').AcProspectiveFault['dynamics']>;
@@ -121,6 +141,7 @@ export interface AcPowerAssistPublication {
   readonly synchronization: 'tracks_selected_external_source';
   readonly export_control: 'prevents_reverse_power';
   readonly charging_response: 'reduce_then_restore';
+  readonly timed_split_phase?: AcTimedSplitAssist;
   readonly external_input: AcContinuousRating;
   readonly supplement: AcContinuousRating;
   readonly combined_output: AcContinuousRating;
@@ -172,6 +193,7 @@ export interface AcTransitionRequirement {
   readonly from: PoweredAcMode;
   readonly to: PoweredAcMode;
   readonly activation: 'scheduled' | 'automatic_on_source_loss';
+  readonly automatic_operation?: AcAutomaticFallbackAuthority;
   readonly load_ids: readonly string[];
   readonly required: boolean;
 }
@@ -184,7 +206,31 @@ export interface AcTransitionPublication {
   readonly to_configuration: string;
   readonly switching: 'break_before_make';
   readonly maximum_interruption_ms: number;
+  readonly automatic_control?: {
+    readonly trigger: 'selected_external_source_lost';
+    readonly open_configuration: string;
+    readonly inversion_path_id: string;
+    readonly inverter_separation: 'physical_open_inverter_output';
+    readonly readiness: 'battery_and_inverter_ready';
+    readonly restoration: 'explicit_selection';
+  };
 }
+
+export interface AcAutomaticFallbackAuthority {
+  /** The project may account for a conservative full interruption up to this witnessed bound. */
+  readonly maximum_interruption_ms: number;
+  readonly readiness: 'battery_and_inverter_ready';
+  readonly restoration: 'explicit_selection';
+}
+
+export interface AcAutomaticFallbackOccurrence {
+  readonly transition_id: string;
+  readonly phase: 'interruption' | 'inverter';
+  readonly triggered_h: number;
+  readonly interruption_ms: number;
+  readonly prior_available_sources: readonly ('shore' | 'generator')[];
+}
+
 export type AcArrangement = 'combined' | 'separate';
 export interface AcCoordinationRequirement {
   readonly assumption_id: string;
@@ -199,6 +245,7 @@ export interface AcCoordinationPublication {
   readonly configuration_id: string;
   readonly arrangement: AcCoordinationRequirement['arrangement'];
   readonly role: 'primary' | 'secondary';
+  readonly timed?: AcTimedCoordination;
   readonly compatible_peer_component_ids: readonly string[];
   readonly firmware_ids: readonly string[];
   readonly communication_component_id: string;
@@ -225,6 +272,7 @@ export interface AcOperatingState {
   /** When supplied, independently declares which external sources remain
    * available. Selection alone cannot override an explicit loss. */
   readonly available_sources?: readonly ('shore' | 'generator')[];
+  readonly automatic_fallback?: AcAutomaticFallbackOccurrence;
   readonly active_load_ids: readonly string[];
   readonly charge_enabled: boolean;
   readonly startup_load_id?: string;
@@ -523,6 +571,11 @@ export interface AcOperatingFlow {
   readonly load_a: number;
   readonly delivered_w: number;
   readonly unserved_wh: number;
+  readonly automatic_interruption?: {
+    readonly requested_wh: number;
+    readonly interrupted_h: number;
+    readonly triggered_h: number;
+  };
   readonly inverter_input_w: number;
   readonly inverter_input_a: number;
   readonly delivered_inverter_input_w: number;
@@ -568,7 +621,8 @@ export interface InstalledAcSystem {
     | 'installed-ac-system.v5'
     | 'installed-ac-system.v6'
     | 'installed-ac-system.v7'
-    | 'installed-ac-system.v8';
+    | 'installed-ac-system.v8'
+    | 'installed-ac-system.v9';
   readonly automatic_faults?: import('./ac-fault-contracts.js').InstalledAutomaticAcFaults;
   readonly phase_assignments?: Readonly<Record<string, AcLoadConnection>>;
   readonly charger_assignment?: AcLoadConnection;

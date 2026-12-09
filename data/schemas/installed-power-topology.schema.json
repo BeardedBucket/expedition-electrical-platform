@@ -1599,6 +1599,42 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]*$",
           "maxLength": 128
+        },
+        "automatic_fallback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transition_id",
+            "phase",
+            "triggered_h",
+            "interruption_ms",
+            "prior_available_sources"
+          ],
+          "properties": {
+            "transition_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "phase": {
+              "enum": ["interruption", "inverter"]
+            },
+            "triggered_h": {
+              "type": "number",
+              "minimum": 0
+            },
+            "interruption_ms": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "prior_available_sources": {
+              "type": "array",
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["shore", "generator"]
+              }
+            }
+          }
         }
       }
     },
@@ -2714,6 +2750,23 @@
               },
               "required": {
                 "type": "boolean"
+              },
+              "automatic_operation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["maximum_interruption_ms", "readiness", "restoration"],
+                "properties": {
+                  "maximum_interruption_ms": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "readiness": {
+                    "const": "battery_and_inverter_ready"
+                  },
+                  "restoration": {
+                    "const": "explicit_selection"
+                  }
+                }
               }
             }
           }
@@ -2851,7 +2904,8 @@
             "installed-ac-system.v5",
             "installed-ac-system.v6",
             "installed-ac-system.v7",
-            "installed-ac-system.v8"
+            "installed-ac-system.v8",
+            "installed-ac-system.v9"
           ]
         },
         "arrangement": {
@@ -3316,6 +3370,25 @@
                   }
                 }
               }
+            },
+            "automatic_interruption": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["requested_wh", "interrupted_h", "triggered_h"],
+              "properties": {
+                "requested_wh": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "interrupted_h": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "triggered_h": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
             }
           }
         },
@@ -3438,7 +3511,8 @@
                   "installed-ac-system.v5",
                   "installed-ac-system.v6",
                   "installed-ac-system.v7",
-                  "installed-ac-system.v8"
+                  "installed-ac-system.v8",
+                  "installed-ac-system.v9"
                 ]
               }
             }
@@ -3508,7 +3582,8 @@
                   "enum": [
                     "installed-ac-system.v6",
                     "installed-ac-system.v7",
-                    "installed-ac-system.v8"
+                    "installed-ac-system.v8",
+                    "installed-ac-system.v9"
                   ]
                 }
               }
@@ -3621,7 +3696,8 @@
                   "enum": [
                     "installed-ac-system.v6",
                     "installed-ac-system.v7",
-                    "installed-ac-system.v8"
+                    "installed-ac-system.v8",
+                    "installed-ac-system.v9"
                   ]
                 }
               }
@@ -3649,7 +3725,11 @@
           "if": {
             "properties": {
               "version": {
-                "enum": ["installed-ac-system.v7", "installed-ac-system.v8"]
+                "enum": [
+                  "installed-ac-system.v7",
+                  "installed-ac-system.v8",
+                  "installed-ac-system.v9"
+                ]
               }
             }
           },
@@ -6427,6 +6507,60 @@
             },
             "electrical_conditions": {
               "$ref": "#/$defs/ac_fault_study_conditions"
+            }
+          }
+        },
+        "parallel_output_studies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "site_id",
+              "scope_digest",
+              "electrical_conditions",
+              "interruption",
+              "study",
+              "contributors"
+            ],
+            "properties": {
+              "site_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scope_digest": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "electrical_conditions": {
+                "$ref": "#/$defs/ac_fault_study_conditions"
+              },
+              "interruption": {
+                "const": "joint_envelope_through_total_clearing"
+              },
+              "study": {
+                "$ref": "#/$defs/ac_site_fault_study"
+              },
+              "contributors": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["instance_id", "study"],
+                  "properties": {
+                    "instance_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._:-]*$",
+                      "maxLength": 128
+                    },
+                    "study": {
+                      "$ref": "#/$defs/ac_site_fault_study"
+                    }
+                  }
+                }
+              }
             }
           }
         }

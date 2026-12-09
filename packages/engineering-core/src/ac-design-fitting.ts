@@ -15,6 +15,7 @@ import {
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
   usesPracticalAc,
+  usesCompletedPracticalAc,
   usesBroaderAc,
   usesExactBroaderAc,
   usesCurrentAc,
@@ -596,7 +597,9 @@ export function fitAcSystem(
   }
   return {
     version: usesPracticalAc(input)
-      ? 'installed-ac-system.v8'
+      ? usesCompletedPracticalAc(input)
+        ? 'installed-ac-system.v9'
+        : 'installed-ac-system.v8'
       : usesCompleteAcFaults(input)
         ? 'installed-ac-system.v7'
         : usesAutomaticAcFaults(input)

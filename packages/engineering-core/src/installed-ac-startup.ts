@@ -30,7 +30,10 @@ export function evaluateInstalledAcStartup(
 ) {
   const { topology, request, decide, derive, componentFor, consume, edges } = context;
   const ac = topology.ac_system;
-  if (!ac || ac.version === 'installed-ac-system.v1' || ac.point.source !== 'inverter') return;
+  if (!ac || ac.version === 'installed-ac-system.v1') return;
+  const completed = ac.version === 'installed-ac-system.v9';
+  const assisted = completed && !!ac.flow.power_assist && ac.point.source !== 'inverter';
+  if (ac.point.source !== 'inverter' && !assisted) return;
   const load = ac.requirements.loads.find((entry) => entry.id === ac.point.startup_load_id);
   const startup = load?.startup;
   if (!load || startup?.kind !== 'event' || startup.real_w <= load.running_w) return;
@@ -86,13 +89,39 @@ export function evaluateInstalledAcStartup(
     !projectWitness(context, premise.assumption_id)
   )
     return;
-  const receivingFloor = timed.voltage_v.min;
+  const units = (completed ? ac.flow.coordinated_inverters : undefined) ?? [
+    {
+      equipment_id: profileId,
+      dc_input_w: completed
+        ? ac.flow.inverter_input_w
+        : (demand.real_w + startup.real_w - load.running_w) / timed.minimum_efficiency,
+    },
+  ];
+  const unitDuties = units.map(({ equipment_id, dc_input_w }) => {
+    const rating =
+      equipment_id === profileId
+        ? timed
+        : qualifiedAcProfile(componentFor(equipment_id))?.inversion?.timed_dc;
+    return {
+      equipment_id,
+      dc_input_w,
+      rating,
+      current_a: rating ? dc_input_w / rating.voltage_v.min : undefined,
+    };
+  });
+  const receivingFloor = Math.min(
+    ...unitDuties.map(({ rating }) => rating?.voltage_v.min ?? timed.voltage_v.min),
+  );
   const peakAcW = demand.real_w + startup.real_w - load.running_w;
-  const inverterW = peakAcW / timed.minimum_efficiency;
-  const inverterA = inverterW / receivingFloor;
+  const inverterW = units.reduce((sum, row) => sum + row.dc_input_w, 0);
+  const inverterA = unitDuties.reduce((sum, row) => sum + (row.current_a ?? 0), 0);
   const house = request.requirements.house_domain_id;
   const ordinary = powers.filter(
-    (route) => route.source_endpoint_id === house && route.route_id !== 'ac.coupling.inversion',
+    (route) =>
+      route.source_endpoint_id === house &&
+      (completed
+        ? !unitDuties.some(({ equipment_id }) => route.demand_endpoint_id === equipment_id + '.dc')
+        : route.route_id !== 'ac.coupling.inversion'),
   );
   const servicePaths = request.requirements.supplies;
   const otherLoads = ordinary.flatMap((route) => {
@@ -133,7 +162,9 @@ export function evaluateInstalledAcStartup(
     'duty',
     statusOf([
       acPredicate(handled || undefined),
-      acPredicate(inverterA <= timed.maximum_input_a),
+      ...unitDuties.map(({ current_a, rating }) =>
+        acPredicate(current_a === undefined ? undefined : current_a <= rating!.maximum_input_a),
+      ),
       acPredicate(active.length > 0),
       acPredicate(
         share === undefined
@@ -153,6 +184,15 @@ export function evaluateInstalledAcStartup(
       receiving_floor_v: receivingFloor,
       available_strings: active.length,
       maximum_string_fraction: share ?? null,
+      ...(completed
+        ? {
+            units: unitDuties.map(({ equipment_id, dc_input_w, current_a }) => ({
+              equipment_id,
+              dc_input_w,
+              current_a: current_a ?? null,
+            })),
+          }
+        : {}),
     },
     inverterFacts,
   );
@@ -163,7 +203,9 @@ export function evaluateInstalledAcStartup(
       inventory.accessible_capacity_wh;
   derive(
     'installed-ac:startup-inverter-power',
-    'coincident AC peak W / minimum qualified timed efficiency',
+    completed
+      ? 'sum of fitted inverter DC input power during the occurrence'
+      : 'coincident AC peak W / minimum qualified timed efficiency',
     { real_w: peakAcW, minimum_efficiency: timed.minimum_efficiency },
     inverterW,
     'W',
@@ -361,18 +403,22 @@ export function evaluateInstalledAcStartup(
       route.from === assembly.bank_binding_id &&
       route.to === house,
   );
-  const inverterRoute = servicePaths.find(
-    (route) =>
-      route.id === 'ac.coupling.inversion' &&
-      route.from === house &&
-      route.to === profileId + '.dc',
-  );
+  const inverterRoutes = unitDuties.map((unit) => ({
+    ...unit,
+    route: servicePaths.find(
+      (route) =>
+        (completed || route.id === 'ac.coupling.inversion') &&
+        route.from === house &&
+        route.to === unit.equipment_id + '.dc',
+    ),
+  }));
   const routedA = new Map<string, number>();
   const include = (ids: readonly string[], current: number) => {
     for (const id of ids) routedA.set(id, (routedA.get(id) ?? 0) + current);
   };
   if (storageRoute) include(storageRoute.edge_ids, bankA);
-  if (inverterRoute) include(inverterRoute.edge_ids, inverterA);
+  for (const { route, current_a } of inverterRoutes)
+    if (route && current_a !== undefined) include(route.edge_ids, current_a);
   for (const load of otherLoads)
     if (load.physicalRoute && load.current !== undefined)
       include(load.physicalRoute.edge_ids, load.current);
@@ -524,13 +570,9 @@ export function evaluateInstalledAcStartup(
       : undefined;
   };
   const firstDrop = wireDrop(storageRoute);
-  const lastDrop = wireDrop(inverterRoute);
-  const actualMin =
-    batteryMin !== undefined &&
-    stringDrops.length === active.length &&
-    firstDrop !== undefined &&
-    lastDrop !== undefined
-      ? batteryMin - Math.max(...stringDrops) - firstDrop - lastDrop
+  const supplyMin =
+    batteryMin !== undefined && stringDrops.length === active.length && firstDrop !== undefined
+      ? batteryMin - Math.max(...stringDrops) - firstDrop
       : undefined;
   for (const { route, physicalRoute, allowed } of otherLoads) {
     const branchDrop = wireDrop(physicalRoute);
@@ -549,21 +591,28 @@ export function evaluateInstalledAcStartup(
       { receiving_voltage_v: voltage ?? null, allowed_voltage_v: allowed ?? null },
     );
   }
-  scope(
-    'receiving-voltage',
-    acPredicate(
-      actualMin !== undefined && batteryMax !== undefined
-        ? coversAcRange(timed.voltage_v, { min: actualMin, max: batteryMax }) &&
-            actualMin >= receivingFloor
-        : undefined,
-    ),
-    'The inverter receiving interval subtracts the fitted worst string, storage feeder and inversion-pair drop from the loaded member publication.',
-    {
-      required_range_v: timed.voltage_v,
-      receiving_min_v: actualMin ?? null,
-      receiving_max_v: batteryMax ?? null,
-      storage_feeder_drop_v: firstDrop ?? null,
-      inverter_pair_drop_v: lastDrop ?? null,
-    },
-  );
+  for (const { equipment_id, rating, route } of inverterRoutes) {
+    const lastDrop = wireDrop(route);
+    // Preserve the historical subtraction order. The v8 proof and its
+    // portable digests retain the exact binary64 operation sequence.
+    const actualMin =
+      supplyMin !== undefined && lastDrop !== undefined ? supplyMin - lastDrop : undefined;
+    scope(
+      completed ? 'receiving-voltage.' + equipment_id : 'receiving-voltage',
+      acPredicate(
+        rating && actualMin !== undefined && batteryMax !== undefined
+          ? coversAcRange(rating.voltage_v, { min: actualMin, max: batteryMax }) &&
+              actualMin >= rating.voltage_v.min
+          : undefined,
+      ),
+      'The inverter receiving interval subtracts the fitted worst string, storage feeder and inversion-pair drop from the loaded member publication.',
+      {
+        required_range_v: rating?.voltage_v ?? null,
+        receiving_min_v: actualMin ?? null,
+        receiving_max_v: batteryMax ?? null,
+        storage_feeder_drop_v: firstDrop ?? null,
+        inverter_pair_drop_v: lastDrop ?? null,
+      },
+    );
+  }
 }

@@ -3980,6 +3980,44 @@
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "exclusiveMaximum": 1
+              },
+              "timed": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "load_connections",
+                  "duration_s",
+                  "minimum_repeat_interval_s",
+                  "maximum_group_w",
+                  "maximum_group_va"
+                ],
+                "properties": {
+                  "load_connections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                    }
+                  },
+                  "duration_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "minimum_repeat_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maximum_group_w": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "maximum_group_va": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
               }
             }
           }
@@ -4418,6 +4456,40 @@
               },
               "switching": {
                 "const": "break_before_make"
+              },
+              "automatic_control": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "trigger",
+                  "readiness",
+                  "restoration",
+                  "open_configuration",
+                  "inversion_path_id",
+                  "inverter_separation"
+                ],
+                "properties": {
+                  "trigger": {
+                    "const": "selected_external_source_lost"
+                  },
+                  "readiness": {
+                    "const": "battery_and_inverter_ready"
+                  },
+                  "restoration": {
+                    "const": "explicit_selection"
+                  },
+                  "open_configuration": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inversion_path_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inverter_separation": {
+                    "const": "physical_open_inverter_output"
+                  }
+                }
               }
             }
           }
@@ -5620,6 +5692,46 @@
                       "const": "published_rms_pf_test_conditions"
                     }
                   }
+                }
+              }
+            },
+            "timed_split_phase": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "load_connections",
+                "duration_s",
+                "minimum_repeat_interval_s",
+                "source",
+                "external_response",
+                "charger_response"
+              ],
+              "properties": {
+                "load_connections": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": ["l1_neutral", "l2_neutral", "l1_l2"]
+                  }
+                },
+                "duration_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minimum_repeat_interval_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "source": {
+                  "enum": ["shore", "generator"]
+                },
+                "external_response": {
+                  "const": "continuous_source_envelope"
+                },
+                "charger_response": {
+                  "const": "already_disabled"
                 }
               }
             }

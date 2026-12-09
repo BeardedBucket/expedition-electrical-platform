@@ -1,5 +1,5 @@
 import { planWithFittedAcLoss } from './ac-fitted-operation.js';
-import { verifyOccurrence } from './scheduled-service-occurrence.js';
+import { eventServiceInterval, verifyOccurrence } from './scheduled-service-occurrence.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type {
   AcOperatingState,
@@ -177,7 +177,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const system = topology.ac_system;
   if (!system) return;
   const exact = system.version !== 'installed-ac-system.v1';
-  const practical = system.version === 'installed-ac-system.v8';
+  const completed = system.version === 'installed-ac-system.v9';
+  const practical = completed || system.version === 'installed-ac-system.v8';
   const completeFaults = practical || system.version === 'installed-ac-system.v7';
   const automaticFaults = completeFaults || system.version === 'installed-ac-system.v6';
   const exactBroader = automaticFaults || system.version === 'installed-ac-system.v5';
@@ -334,6 +335,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       facts,
     );
   }
+  let qualifiedParallel = false;
   if (design.coordinated_inverters) {
     const link = instances.get(coordinationLinkId);
     if (link?.component_id !== selected.get(coordinationLinkId) || !link)
@@ -361,7 +363,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         maximum_group_va: group?.maximum_group_va ?? null,
       },
     );
-    if (design.coordinated_inverters.arrangement !== 'opposed_split_phase')
+    qualifiedParallel =
+      completed &&
+      group?.status === 'satisfied' &&
+      system.coordination_link !== undefined &&
+      design.coordinated_inverters.arrangement === 'same_phase_parallel';
+    if (
+      (!completed || !qualifiedParallel) &&
+      design.coordinated_inverters.arrangement !== 'opposed_split_phase'
+    )
       check(
         'coordination-fault-response',
         'unresolved',
@@ -410,6 +420,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       );
     for (const transition of design.transitions ?? []) {
       const { id, from, to, activation, load_ids: ids } = transition;
+      const automatic = completed && activation === 'automatic_on_source_loss';
       const applications = [...records].flatMap(([instance, record]) => {
         const profile = qualifiedAcProfile(record);
         if (
@@ -425,6 +436,18 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
               entry.to === to &&
               entry.activation === activation &&
               entry.switching === 'break_before_make' &&
+              (!automatic ||
+                (entry.automatic_control?.trigger === 'selected_external_source_lost' &&
+                  entry.automatic_control.readiness === 'battery_and_inverter_ready' &&
+                  entry.automatic_control.restoration === 'explicit_selection' &&
+                  entry.automatic_control.open_configuration === profile.mode_configurations?.off &&
+                  entry.automatic_control.inversion_path_id === profile.inversion?.path_id &&
+                  entry.automatic_control.inverter_separation === 'physical_open_inverter_output' &&
+                  record.switching?.configurations.some(
+                    (config) =>
+                      config.id === entry.automatic_control!.open_configuration &&
+                      !config.active_relationship_ids.length,
+                  ))) &&
               entry.from_configuration !== entry.to_configuration &&
               entry.from_configuration === profile.mode_configurations?.[from] &&
               entry.to_configuration === profile.mode_configurations?.[to] &&
@@ -438,8 +461,89 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         (id) => design.loads.find((load) => load.id === id)?.maximum_interruption_ms,
       );
       const span = applications.length === 1 ? applications[0]!.maximum_interruption_ms : undefined;
+      const occurrence = point.automatic_fallback;
+      const projectAutomatic = transition.automatic_operation;
+      const authorizedSpan = projectAutomatic?.maximum_interruption_ms;
+      const automaticStates = automatic
+        ? system.points.filter((state) => state.automatic_fallback?.transition_id === id)
+        : [];
+      const interrupting = automaticStates.filter(
+        (state) => state.automatic_fallback?.phase === 'interruption',
+      );
+      const served = automaticStates.filter(
+        (state) => state.automatic_fallback?.phase === 'inverter',
+      );
+      const triggerEstablished = Boolean(
+        from !== 'inverter' &&
+        to === 'inverter' &&
+        authorizedSpan !== undefined &&
+        authorizedSpan > 0 &&
+        projectAutomatic?.readiness === 'battery_and_inverter_ready' &&
+        projectAutomatic.restoration === 'explicit_selection' &&
+        interrupting.length > 0 &&
+        served.length > 0 &&
+        interrupting.every((state) => {
+          const witness = state.automatic_fallback!;
+          return (
+            state.source === 'off' &&
+            state.active_load_ids.length === 0 &&
+            state.available_sources &&
+            !state.available_sources.includes(from) &&
+            witness.prior_available_sources.includes(from) &&
+            witness.interruption_ms === authorizedSpan &&
+            served.some(
+              (other) =>
+                other.source === to &&
+                !other.charge_enabled &&
+                other.automatic_fallback?.triggered_h === witness.triggered_h &&
+                other.automatic_fallback.interruption_ms === authorizedSpan &&
+                other.active_load_ids.length === ids.length &&
+                ids.every((load) => other.active_load_ids.includes(load)),
+            )
+          );
+        }),
+      );
+      const missed = flow.automatic_interruption;
+      const expectedWatts = design.loads
+        .filter(({ id: load }) => ids.includes(load))
+        .reduce((sum, load) => sum + load.running_w, 0);
+      const interruptingPoint =
+        occurrence?.transition_id === id && occurrence.phase === 'interruption';
+      // The authored interruption can be subdivided by energy accounting.
+      // Comparing the window length allows one binary64 subtraction unit at
+      // the time origin without relaxing the equipment's interruption bound.
+      const dutyMatches = interruptingPoint
+        ? !!missed &&
+          system.hours > 0 &&
+          system.hours <= (authorizedSpan ?? 0) / 3_600_000 + Number.EPSILON &&
+          missed.triggered_h === occurrence.triggered_h &&
+          missed.interrupted_h === system.hours &&
+          missed.requested_wh === expectedWatts * system.hours &&
+          flow.delivered_w === 0 &&
+          flow.inverter_input_w === 0 &&
+          flow.external_input_w === 0
+        : missed === undefined || occurrence?.transition_id !== id;
       const status = statusOf([
         compare(project(transition.assumption_id) || undefined),
+        ...(automatic
+          ? [
+              compare(triggerEstablished || undefined),
+              compare(
+                span !== undefined && authorizedSpan !== undefined
+                  ? span > 0 && span <= authorizedSpan
+                  : undefined,
+              ),
+              compare(
+                tolerances.some((ms) => ms === undefined) || authorizedSpan === undefined
+                  ? undefined
+                  : tolerances.every((ms) => authorizedSpan <= ms!),
+              ),
+              compare(dutyMatches),
+              ...(occurrence?.transition_id === id && occurrence.phase === 'inverter'
+                ? [compare(topology.dc_dispatch?.discharge_enabled)]
+                : []),
+            ]
+          : []),
         compare(supports(from, ids) && supports(to, ids)),
         compare(
           span === undefined || tolerances.some((ms) => ms === undefined)
@@ -451,8 +555,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         transition,
         applications,
         tolerance_ms: tolerances.map((ms) => ms ?? null),
+        ...(automatic
+          ? {
+              trigger_established: triggerEstablished,
+              occurrence: occurrence ?? null,
+              missed: missed ?? null,
+            }
+          : {}),
       };
-      if (transition.required)
+      if (transition.required || (automatic && automaticStates.length > 0))
         check(
           'transition.' + id,
           status,
@@ -1184,6 +1295,31 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   // still retain the complete external-source fault obligations.
   // In bypass, the combined device's output is a conductive continuation
   // of the selected external feed, not an independent energizing port.
+  const offTransition =
+    completed && point.source === 'off' && point.automatic_fallback?.phase === 'interruption'
+      ? design.transitions?.find(
+          (row) =>
+            row.id === point.automatic_fallback!.transition_id &&
+            row.activation === 'automatic_on_source_loss',
+        )
+      : undefined;
+  const offIsolation =
+    offTransition &&
+    project(offTransition.assumption_id) &&
+    inverter?.transition_service?.filter(
+      (row) =>
+        row.activation === 'automatic_on_source_loss' &&
+        row.from === offTransition.from &&
+        row.to === offTransition.to &&
+        row.automatic_control?.open_configuration === inverter.mode_configurations?.off &&
+        row.automatic_control?.inversion_path_id === inverter.inversion?.path_id &&
+        row.automatic_control?.inverter_separation === 'physical_open_inverter_output' &&
+        inverterRecord?.switching?.configurations.some(
+          (config) =>
+            config.id === row.automatic_control!.open_configuration &&
+            !config.active_relationship_ids.length,
+        ),
+    );
   const independentInputs = activeInventory.filter(
     (entry) =>
       !(
@@ -1192,6 +1328,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         entry.mode === 'inverter' &&
         (!automaticFaults ||
           bypassIsolation?.length === 1 ||
+          (offIsolation && offIsolation.length === 1) ||
           (assist &&
             isExternal &&
             (exactAssist || exactSplitAssist || flow.power_assist?.state === 'supplementing'))) &&
@@ -1344,7 +1481,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
 
   const sourceModel = source && records.get(source.id);
-  const sourceRating = qualifiedAcProfile(sourceModel)?.continuous;
+  const physicalSourceProfile = qualifiedAcProfile(sourceModel);
+  const sourceRating =
+    completed &&
+    !isExternal &&
+    point.source === 'inverter' &&
+    fitted?.scheduled_event?.status === 'satisfied' &&
+    adjusted?.fitted_ac.status === 'satisfied' &&
+    'split_phase_transient' in adjusted.checks &&
+    adjusted.checks.split_phase_transient === 'satisfied'
+      ? physicalSourceProfile?.inversion?.timed
+      : physicalSourceProfile?.continuous;
   const supplyNeed = isExternal
     ? { w: flow.external_input_w, va: flow.external_input_va, a: flow.external_input_a }
     : { w: plan.demand.real_w, va: plan.demand.apparent_va, a: plan.demand.rms_a };
@@ -2434,10 +2581,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         );
       }
   const asFaultFeed = (
-    entry: (typeof sourceEndpoints)[number],
+    entry: {
+      mode: (typeof sourceEndpoints)[number]['mode'];
+      id: string;
+      port: 'output' | 'source';
+    },
     state: AcFaultFeed['state'],
   ): AcFaultFeed => {
-    const { voltage_v, frequency_hz } = feedVoltage(entry.mode) ?? {};
+    const member =
+      completed && entry.id === coordinatedInverterIds[1]
+        ? qualifiedAcProfile(records.get(entry.id))?.inversion
+        : undefined;
+    const { voltage_v, frequency_hz } = member
+      ? { voltage_v: member.output_voltage_v, frequency_hz: member.output_frequency_hz }
+      : (feedVoltage(entry.mode) ?? {});
     const phase = splitFeed(entry.mode);
     const primary = faultPort(
       entry.id,
@@ -2528,6 +2685,24 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         ? {
             active_mode: point.source,
             open_contacts: !contactsUnknown && wires.length === leads.size ? openedContacts : [],
+          }
+        : {}),
+      ...(qualifiedParallel &&
+      point.source === 'inverter' &&
+      design.coordinated_inverters &&
+      system.coordination_link &&
+      project(design.coordinated_inverters.assumption_id) &&
+      records.has(coordinatedInverterIds[1])
+        ? {
+            parallel: {
+              configuration: design.coordinated_inverters,
+              link: system.coordination_link,
+              primary_id: inverterId,
+              peer: asFaultFeed(
+                { mode: 'inverter', id: coordinatedInverterIds[1], port: 'output' },
+                'available',
+              ),
+            },
           }
         : {}),
       assist: joint,
@@ -2752,6 +2927,53 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         receipt_digest: digest ?? null,
         expected_receipt_digest: fittedFaults?.expected_receipt_digest ?? null,
       },
+    );
+  }
+  const timedEvent = fitted?.scheduled_event;
+  const serviceLoad =
+    timedEvent && design.loads.find((load) => load.id === timedEvent.load_id)?.startup;
+  const measuredSections =
+    adjusted && 'sections' in adjusted.fitted_ac ? adjusted.fitted_ac.sections : undefined;
+  if (
+    completed &&
+    split &&
+    timedEvent?.status === 'satisfied' &&
+    serviceLoad?.kind === 'event' &&
+    measuredSections &&
+    point.source !== 'off'
+  ) {
+    const interval = eventServiceInterval(serviceLoad.minimum_repeat_interval_s, timedEvent);
+    const protectedContacts = new Set(protectors.map(({ contact }) => contact.id));
+    const serviceProofs = measuredSections
+      .filter((section) => section.rms_current_upper_a > 0 && protectedContacts.has(section.id))
+      .map((section) => {
+        const application =
+          faultProtection.get([point.source, section.id, false].join('/'))?.application ??
+          (assistActive
+            ? faultProtection.get([point.source, section.id, true].join('/'))?.application
+            : undefined);
+        return {
+          id: section.id,
+          ...qualifyCircuitServiceEvent(
+            {
+              current_a: section.rms_current_upper_a,
+              duration_s: timedEvent.duration_s,
+              kind: 'repeating',
+              ...(interval === undefined ? {} : { minimum_interval_s: interval }),
+            },
+            [],
+            { application },
+          ),
+        };
+      });
+    check(
+      'split-phase-service-protection',
+      statusOf([
+        serviceProofs.length ? 'satisfied' : 'unresolved',
+        ...serviceProofs.map((row) => row.status),
+      ]),
+      'Each energized protective contact uses its own fitted coincident current, duration and recovery.',
+      { serviceProofs },
     );
   }
   const loads = [
