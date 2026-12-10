@@ -417,7 +417,9 @@ export const installedProofRevision = (
   records: Iterable<ComponentLibraryRecord>,
 ) =>
   input.architecture.power_topology.proposed_installation
-    ? 'installed-system-proof/1.30.0'
+    ? input.architecture.power_topology.proposed_installation.version === 'proposed-installation.v2'
+      ? 'installed-system-proof/1.31.0'
+      : 'installed-system-proof/1.30.0'
     : usesExpandedProtectionProof(input)
       ? 'installed-system-proof/1.29.0'
       : usesReconciledProtectionProof(input, records)
@@ -441,12 +443,25 @@ export function installedProofRuleData(
     return legacy;
   return {
     ...legacy,
-    version: practical ? '1.30.0' : expanded ? '1.29.0' : reconciled ? '1.28.0' : '1.27.0',
+    version: practical
+      ? practical.version === 'proposed-installation.v2'
+        ? '1.31.0'
+        : '1.30.0'
+      : expanded
+        ? '1.29.0'
+        : reconciled
+          ? '1.28.0'
+          : '1.27.0',
     assumptions: [
       ...('assumptions' in legacy ? legacy.assumptions : []),
       ...(practical
         ? [
             'Proposed installation findings and actual commissioning evidence have independent scope. Settings affecting electrical duty must bind the exact electrical premise.',
+          ]
+        : []),
+      ...(practical?.version === 'proposed-installation.v2'
+        ? [
+            'Outstanding purchase obligations, source-owned configuration and exact stable inspection scope are independently evaluated.',
           ]
         : []),
       'Declared project protection requirements and advisory margins have separate authority and qualification.',

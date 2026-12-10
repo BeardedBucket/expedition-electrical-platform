@@ -53,12 +53,24 @@ export type ElectricalSettingBinding =
   | { readonly kind: 'dc_charger_current' }
   | { readonly kind: 'dc_charger_voltage' };
 
+export interface InstallationSettingDependency {
+  /** Source-local names bind to the same exact fitted equipment instance. */
+  readonly setting_id: string;
+  readonly value: ConfigurationValue;
+  readonly when?: {
+    readonly proposed_value?: ConfigurationValue;
+    /** Static source modes in the fitted AC service contract. */
+    readonly source_modes?: readonly ('shore' | 'generator' | 'inverter' | 'off')[];
+  };
+}
+
 export interface InstallationSettingRequirement {
   readonly id: string;
   readonly setting:
     | { readonly kind: 'range'; readonly unit: string; readonly range: ComponentLibraryRange }
     | { readonly kind: 'choice'; readonly values: readonly ConfigurationValue[] };
   readonly factory_default?: ConfigurationValue;
+  readonly dependencies?: readonly InstallationSettingDependency[];
   readonly electrical_binding?: ElectricalSettingBinding;
 }
 
@@ -111,7 +123,8 @@ export interface InstallationTerminationRequirements {
 }
 
 export interface EquipmentInstallationPublication {
-  readonly version: 'equipment-installation-requirements.v1';
+  readonly version:
+    'equipment-installation-requirements.v1' | 'equipment-installation-requirements.v2';
   readonly source_ref_ids: readonly string[];
   readonly mounting?: { readonly orientations: readonly EquipmentOrientation[] };
   readonly thermal?: ThermalInstallationRequirements | 'not_applicable';
@@ -123,6 +136,11 @@ export interface EquipmentInstallationPublication {
   };
   readonly settings?: readonly InstallationSettingRequirement[];
   readonly inspection?: readonly CommissioningCheck[];
+  /** Independent limits for a measurement on this exact equipment. */
+  readonly inspection_measurement?: {
+    readonly unit: string;
+    readonly accepted_range: ComponentLibraryRange;
+  };
 }
 
 export interface InstallationLocation {
@@ -239,7 +257,7 @@ export interface CommissioningCriterion {
 }
 
 export interface ProposedInstallation {
-  readonly version: 'proposed-installation.v1';
+  readonly version: 'proposed-installation.v1' | 'proposed-installation.v2';
   readonly id: string;
   readonly assumption_id: string;
   readonly locations: readonly InstallationLocation[];

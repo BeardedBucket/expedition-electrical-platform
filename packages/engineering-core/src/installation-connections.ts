@@ -214,10 +214,7 @@ export function evaluatePracticalConnections(
     const endpointsAgree = endpointLocations.every(
       (place) => place !== undefined && route?.location_ids.includes(place),
     );
-    record(
-      'connection',
-      id,
-      'route',
+    const routeStatus =
       proposal === undefined || !route?.location_ids.length || !locatedEndpoints
         ? 'unresolved'
         : installedMatches &&
@@ -225,7 +222,12 @@ export function evaluatePracticalConnections(
             endpointsAgree &&
             route.location_ids.every((location) => locationIds.has(location))
           ? 'satisfied'
-          : 'blocked',
+          : 'blocked';
+    record(
+      'connection',
+      id,
+      'route',
+      routeStatus,
       'The proposed or measured one-way route must agree with the independently evaluated conductor and its declared grouping, environment and locations.',
     );
     if (authorized && route.length.kind === 'measured' && !installedMatches)
@@ -361,6 +363,7 @@ export function evaluatePracticalConnections(
       ...conductor,
       endpoints,
       route: route ?? null,
+      ...(plan.version === 'proposed-installation.v2' ? { route_status: routeStatus } : {}),
       resistance_ohm_per_m: resistance_per_m ?? null,
     };
   });

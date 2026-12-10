@@ -12,7 +12,10 @@
       "required": ["version", "source_ref_ids"],
       "properties": {
         "version": {
-          "const": "equipment-installation-requirements.v1"
+          "enum": [
+            "equipment-installation-requirements.v1",
+            "equipment-installation-requirements.v2"
+          ]
         },
         "source_ref_ids": {
           "type": "array",
@@ -383,6 +386,38 @@
                   }
                 ]
               },
+              "dependencies": {
+                "type": "array",
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["setting_id", "value"],
+                  "properties": {
+                    "setting_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                    "value": { "type": ["number", "string", "boolean"], "maxLength": 256 },
+                    "when": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "additionalProperties": false,
+                      "properties": {
+                        "proposed_value": {
+                          "type": ["number", "string", "boolean"],
+                          "maxLength": 256
+                        },
+                        "source_modes": {
+                          "type": "array",
+                          "uniqueItems": true,
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "items": { "enum": ["shore", "generator", "inverter", "off"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "factory_default": {
                 "type": ["number", "string", "boolean"],
                 "maxLength": 256
@@ -425,6 +460,20 @@
           },
           "minItems": 0,
           "maxItems": 64
+        },
+        "inspection_measurement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unit", "accepted_range"],
+          "properties": {
+            "unit": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "accepted_range": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+            }
+          }
         },
         "inspection": {
           "type": "array",

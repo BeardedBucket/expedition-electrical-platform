@@ -1,3 +1,4 @@
+import { acInstallationInventory, acSegmentConductors } from './ac-design-fitting.js';
 import { circuitLegResistance, circuitTerminationChecks } from './installed-circuit.js';
 import type { DcDesignInput } from './dc-system-design-contracts.js';
 import type { EngineeringPassport } from './engineering-passport-contracts.js';
@@ -18,21 +19,41 @@ export function conductorSizingAdvisories(
 ) {
   const receipt = passport.practical_installation;
   if (!receipt) return [];
+  const current = receipt.version === 'practical-installation-receipt.v2';
   const { topology, assumptions } = {
     topology: passport.input.architecture.power_topology,
     assumptions: passport.input.assumptions,
   };
   const project = (id: string) =>
     assumptions.some((row) => row.id === id && row.origin === 'project' && !!row.statement.trim());
+  const system = topology.ac_system;
+  const acSegments =
+    current && system
+      ? acInstallationInventory(system.requirements, system.arrangement).segments
+      : [];
+  const acceptedAssign = (
+    assignment: 'l1_neutral' | 'l2_neutral' | 'l1_l2' | undefined,
+    selection: { readonly allowed: readonly string[]; readonly fixed?: string } | undefined,
+  ) =>
+    Boolean(
+      assignment &&
+      selection?.allowed.includes(assignment) &&
+      (selection.fixed === undefined || selection.fixed === assignment),
+    );
   return receipt.conductors.flatMap((conductor) => {
     if (
-      conductor.route &&
-      conductor.route.length.kind !== 'unestablished' &&
-      project(conductor.route.assumption_id)
+      current
+        ? conductor.route_status === 'satisfied'
+        : conductor.route &&
+          conductor.route.length.kind !== 'unestablished' &&
+          project(conductor.route.assumption_id)
     )
       return [];
     if (conductor.factory_assembly_id) return [];
-    const matches = duties.filter(({ physical_id }) => physical_id === conductor.owner_id);
+    const matches = duties.filter(
+      ({ physical_id }) =>
+        physical_id === conductor.owner_id || (current && conductor.edge_ids.includes(physical_id)),
+    );
     const dc = matches.length > 0;
     const ac = topology.ac_system?.leads.find(({ id }) => id === conductor.id);
     const acDecision = ac && passport.decisions.find(({ id }) => id.endsWith(':wire.' + ac.id));
@@ -40,12 +61,60 @@ export function conductorSizingAdvisories(
     const current_a = dc
       ? Math.max(...matches.map(({ design_current_a }) => design_current_a))
       : (acCurrent ?? null);
+    const segment =
+      system &&
+      ac &&
+      acSegments.find(
+        ({ id, from, to, duty }) =>
+          ac.id === id + '.' + ac.conductor &&
+          ac.from.endpoint_id === from.instance &&
+          ac.to.endpoint_id === to.instance &&
+          acSegmentConductors(
+            system.requirements,
+            duty,
+            system.phase_assignments,
+            system.charger_assignment,
+          ).includes(ac.conductor),
+      );
+    const split = system?.requirements.split_phase;
+    const supportedSplit = split && project(split.assumption_id);
+    const duty = segment?.duty;
+    const branch =
+      typeof duty === 'object'
+        ? system?.requirements.loads.find(({ id }) => id === duty.branch)
+        : undefined;
+    const assignment = branch
+      ? system?.phase_assignments?.[branch.id]
+      : duty === 'charger'
+        ? system?.charger_assignment
+        : undefined;
+    const exactPair =
+      supportedSplit &&
+      acceptedAssign(
+        assignment,
+        branch ? branch.connection : duty === 'charger' ? split.charger_connection : undefined,
+      );
+    const acVoltage =
+      segment && system && project(system.requirements.installation.assumption_id)
+        ? !split
+          ? system.requirements.voltage_v
+          : exactPair
+            ? assignment === 'l1_l2'
+              ? split.line_to_line_v
+              : system.requirements.voltage_v
+            : null
+        : null;
+    const dcVoltages = new Set(matches.map(({ voltage_v }) => voltage_v));
     const voltage_v = dc
-      ? matches[0]!.voltage_v
+      ? current && dcVoltages.size !== 1
+        ? null
+        : matches[0]!.voltage_v
       : ac
-        ? (topology.ac_system?.requirements.split_phase?.line_to_line_v ??
-          topology.ac_system?.requirements.voltage_v ??
-          null)
+        ? current
+          ? acVoltage
+          : (topology.ac_system?.requirements.split_phase?.line_to_line_v ??
+            topology.ac_system?.requirements.voltage_v ??
+            null)
         : null;
     const circuit = topology.installed_circuits?.find(({ runs }) =>
       runs.some(({ wire_edge_id }) => conductor.edge_ids.includes(wire_edge_id)),
@@ -69,6 +138,12 @@ export function conductorSizingAdvisories(
             : cable.ac_impedance_ohm_per_m;
           const temperature = cable.conductor_temperature_c;
           if (!impedance || temperature === undefined) return [];
+          if (
+            current &&
+            cable.insulation_voltage_v !== undefined &&
+            cable.insulation_voltage_v < voltage_v
+          )
+            return [];
           const statuses = conductor.endpoints.flatMap((end) => {
             const {
               conductor_function: _physicalFunction,
@@ -121,8 +196,27 @@ export function conductorSizingAdvisories(
         circuit_drop_budget_v: budget_v,
         candidates,
         related_fitted_conductor_ids: receipt.conductors
-          .filter((peer) => peer.owner_id === conductor.owner_id && peer.id !== conductor.id)
+          .filter(
+            (peer) =>
+              peer.id !== conductor.id &&
+              (peer.owner_id === conductor.owner_id ||
+                (current &&
+                  (peer.edge_ids.includes(conductor.shared_fault_return_id ?? '') ||
+                    conductor.edge_ids.includes(peer.shared_fault_return_id ?? '') ||
+                    (peer.return_link_ids ?? []).some((id) =>
+                      conductor.return_link_ids?.includes(id),
+                    )))),
+          )
           .map(({ id }) => id),
+        ...(current
+          ? {
+              circuit_connection: exactPair ? assignment : null,
+              advisory_inputs:
+                voltage_v === null || current_a === null || budget_v === null
+                  ? ('unresolved' as const)
+                  : ('established' as const),
+            }
+          : {}),
         assumption:
           'Voltage drop for this conductor is the stated current times resistance or impedance per metre times its one-way distance. Other conductors and contacts have independent voltage-drop obligations.',
       },

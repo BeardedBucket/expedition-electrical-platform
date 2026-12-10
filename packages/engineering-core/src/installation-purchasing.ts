@@ -1,3 +1,4 @@
+import { projectWitness } from './circuit-demand-evidence.js';
 import { byKey, type RecordPracticalFinding } from './installation-placement.js';
 import type { evaluatePracticalConnections } from './installation-connections.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
@@ -37,10 +38,51 @@ export function installationPurchasing(
   conductors: ReturnType<typeof evaluatePracticalConnections>,
   record: RecordPracticalFinding,
 ) {
-  const retained = new Set([
-    ...plan.fixed_placements.map(({ instance_id }) => instance_id),
-    ...(plan.retained_instance_ids ?? []),
-  ]);
+  const current = plan.version === 'proposed-installation.v2';
+  const retained = new Set(
+    current
+      ? projectWitness(context, plan.assumption_id)
+        ? (plan.retained_instance_ids ?? [])
+        : []
+      : [
+          ...plan.fixed_placements.map(({ instance_id }) => instance_id),
+          ...(plan.retained_instance_ids ?? []),
+        ],
+  );
+  const outstanding: {
+    id: string;
+    owner_id: string;
+    kind: 'parts_publication' | 'required_part' | 'kit_constituent' | 'kit_allocation';
+    status: 'blocked' | 'unresolved';
+    component_id: string | null;
+    required_quantity: number | null;
+    installed_quantity: null;
+    purchase_quantity: 0 | null;
+    installed_mass_kg: null;
+    new_purchase_mass_kg: 0 | null;
+    basis: InstallationPurchaseBasis | null;
+  }[] = [];
+  function outstandingPart(
+    id: string,
+    owner_id: string,
+    kind: (typeof outstanding)[number]['kind'],
+    status: 'blocked' | 'unresolved',
+    part?: InstallationPartRequirement,
+  ) {
+    outstanding.push({
+      id,
+      owner_id,
+      kind,
+      status,
+      component_id: part?.component_id ?? null,
+      required_quantity: part?.quantity ?? null,
+      installed_quantity: null,
+      purchase_quantity: kind === 'kit_constituent' ? 0 : null,
+      installed_mass_kg: null,
+      new_purchase_mass_kg: kind === 'kit_constituent' ? 0 : null,
+      basis: bases.get(id) ?? null,
+    });
+  }
   const bases = byKey(plan.purchasing, ({ item_id }) => item_id, 'purchase item claim');
   const requirements = new Map<string, { owner: string; part: InstallationPartRequirement }>();
   const constituents = new Map<
@@ -71,6 +113,8 @@ export function installationPurchasing(
         'unresolved',
         'The complete required hardware and accessory publication is missing.',
       );
+    if (current && !asserted)
+      outstandingPart('parts-publication:' + owner, owner, 'parts_publication', 'unresolved');
     for (const part of asserted ?? []) addRequirement(owner, part);
     for (const [i, requirement] of (product.required_accessories ?? []).entries()) {
       const component_id = typeof requirement === 'string' ? requirement : requirement.id;
@@ -103,6 +147,8 @@ export function installationPurchasing(
         part,
         includedMass: publication?.kit?.mass_basis === 'assembly_includes_constituents',
       });
+      if (current && !part.component_id)
+        outstandingPart('kit:' + id, owner, 'kit_constituent', 'unresolved', part);
       if (!part.component_id)
         record(
           'procurement',
@@ -151,7 +197,17 @@ export function installationPurchasing(
       status,
       'The independently required part must have one exact fitted identity, quantity and acquisition source.',
     );
-    if (status !== 'satisfied' || !use) continue;
+    if (status !== 'satisfied' || !use) {
+      if (current)
+        outstandingPart(
+          'part:' + id,
+          owner,
+          'required_part',
+          status === 'blocked' ? 'blocked' : 'unresolved',
+          part,
+        );
+      continue;
+    }
     if (included) consumed.set(included, (consumed.get(included) ?? 0) + use.quantity);
     if (use.fitted_instance_id) {
       if (included) exactFittedUses.set(use.fitted_instance_id, included);
@@ -167,15 +223,22 @@ export function installationPurchasing(
       });
     }
   }
-  for (const [id, used] of consumed)
-    if (used > constituents.get(id)!.part.quantity)
-      record(
-        'procurement',
-        constituents.get(id)!.owner,
-        'overallocated:' + id,
-        'blocked',
-        'A kit can supply no more than its independently established constituent quantity.',
-      );
+  for (const [id, used] of consumed) {
+    const constituent = constituents.get(id)!;
+    if (used <= constituent.part.quantity) continue;
+    if (current)
+      outstandingPart('overallocated:' + id, constituent.owner, 'kit_allocation', 'blocked', {
+        ...constituent.part,
+        quantity: used - constituent.part.quantity,
+      });
+    record(
+      'procurement',
+      constituent.owner,
+      'overallocated:' + id,
+      'blocked',
+      'A kit can supply no more than its independently established constituent quantity.',
+    );
+  }
   for (const [id, use] of uses)
     if (!requirements.has(id))
       record(
@@ -253,8 +316,9 @@ export function installationPurchasing(
     }),
   ];
   const indexed = byKey(items, ({ id }) => id, 'installation inventory entry');
+  const outstandingIds = new Set(outstanding.map(({ id }) => id));
   for (const id of bases.keys())
-    if (!indexed.has(id))
+    if (!indexed.has(id) && !outstandingIds.has(id))
       record(
         'procurement',
         id,
@@ -264,14 +328,17 @@ export function installationPurchasing(
       );
   const eligibleBasis = (row: InstallationPurchaseBasis | undefined, unit: InventoryItem['unit']) =>
     row?.package?.unit === unit && row.package.quantity > 0 && !!row.source.reference.trim();
+  const conductorById = new Map(conductors.map((conductor) => [conductor.id, conductor]));
   const inventory = items.map((item) => {
     const basis = bases.get(item.id);
     const allowance = item.unit === 'm' ? (basis?.cut_allowance_m ?? 0) : 0;
     const knownLength =
       item.unit !== 'm' ||
-      conductors.some(
-        ({ id, route }) => id === item.id && route && route.length.kind !== 'unestablished',
-      );
+      (current
+        ? conductorById.get(item.id)?.route_status === 'satisfied'
+        : conductors.some(
+            ({ id, route }) => id === item.id && route && route.length.kind !== 'unestablished',
+          ));
     const purchase_quantity =
       item.acquisition !== 'new'
         ? 0
@@ -294,7 +361,9 @@ export function installationPurchasing(
       ? 0
       : item.known_install_mass_kg !== undefined
         ? item.known_install_mass_kg * item.installed_quantity
-        : basis?.installed_mass_per_unit_kg !== undefined && knownLength
+        : basis?.installed_mass_per_unit_kg !== undefined &&
+            knownLength &&
+            (!current || basis.source.reference.trim())
           ? basis.installed_mass_per_unit_kg * item.installed_quantity
           : null;
     const new_purchase_mass_kg =
@@ -309,6 +378,7 @@ export function installationPurchasing(
         : null;
     return {
       ...item,
+      installed_quantity: current && !knownLength ? null : item.installed_quantity,
       installed_quantity_established: knownLength,
       basis: basis ?? null,
       purchase_quantity,
@@ -323,6 +393,34 @@ export function installationPurchasing(
   const unknown_price_item_ids = inventory.flatMap(({ id, purchase_quantity, price }) =>
     purchase_quantity !== 0 && !price ? [id] : [],
   );
+  // Outstanding obligations count against completeness even when no physical
+  // row can be emitted. An unavailable quote can still explain a known price.
+  if (current)
+    unknown_price_item_ids.push(
+      ...outstanding.flatMap(({ id, purchase_quantity }) =>
+        purchase_quantity === null ? [id] : [],
+      ),
+    );
+  const unavailableIds = [
+    ...new Set([
+      ...inventory.flatMap(({ id, acquisition, basis }) =>
+        acquisition === 'new' && basis?.availability === 'unavailable' ? [id] : [],
+      ),
+      ...outstanding.flatMap(({ id, purchase_quantity, basis }) =>
+        purchase_quantity !== 0 && basis?.availability === 'unavailable' ? [id] : [],
+      ),
+    ]),
+  ];
+  if (current)
+    for (const id of unavailableIds)
+      if (outstandingIds.has(id))
+        record(
+          'procurement',
+          id,
+          'availability',
+          'blocked',
+          'A required purchase is reported unavailable.',
+        );
   const terms = byKey(
     plan.commercial_terms ?? [],
     ({ currency }) => currency,
@@ -338,21 +436,26 @@ export function installationPurchasing(
   return {
     inventory,
     kit,
-    installed_mass: nullableTotal(
-      inventory.map(({ id, installed_mass_kg }) => ({ id, value: installed_mass_kg })),
-    ),
+    ...(current
+      ? { outstanding_requirements: outstanding, unavailable_item_ids: unavailableIds }
+      : {}),
+    installed_mass: nullableTotal([
+      ...inventory.map(({ id, installed_mass_kg }) => ({ id, value: installed_mass_kg })),
+      ...outstanding.map(({ id }) => ({ id, value: null })),
+    ]),
     retained_mass: nullableTotal(
       inventory
         .filter(({ acquisition }) => acquisition === 'retained')
         .map(({ id, installed_mass_kg }) => ({ id, value: installed_mass_kg })),
     ),
-    new_purchase_mass: nullableTotal(
-      inventory.map(({ id, new_purchase_mass_kg }) => ({ id, value: new_purchase_mass_kg })),
-    ),
+    new_purchase_mass: nullableTotal([
+      ...inventory.map(({ id, new_purchase_mass_kg }) => ({ id, value: new_purchase_mass_kg })),
+      ...outstanding.map(({ id, new_purchase_mass_kg }) => ({ id, value: new_purchase_mass_kg })),
+    ]),
     cost: {
       known_subtotals: priced,
       unknown_item_ids: unknown_price_item_ids,
-      complete: unknown_price_item_ids.length === 0,
+      complete: unknown_price_item_ids.length === 0 && (!current || unavailableIds.length === 0),
       commercial_terms: [...terms.values()],
       totals_with_tax_and_shipping: priced.map(({ currency, amount }) => {
         const basis = terms.get(currency);
@@ -360,6 +463,7 @@ export function installationPurchasing(
           currency,
           amount:
             !unknown_price_item_ids.length &&
+            (!current || unavailableIds.length === 0) &&
             basis?.source_reference.trim() &&
             basis.shipping !== undefined &&
             basis.tax !== undefined

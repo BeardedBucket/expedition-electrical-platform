@@ -9,12 +9,14 @@ import {
   type PracticalStatus,
   type RecordPracticalFinding,
 } from './installation-placement.js';
+import { acInspectionScope, stableInspectionTopology } from './installation-inspection-scope.js';
 import { installationPurchasing } from './installation-purchasing.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { passportDigest } from './passport-integrity.js';
 import type {
   CommissioningCheck,
   CommissioningCriterion,
+  CommissioningEvidence,
   ConfigurationValue,
   ElectricalSettingBinding,
   EquipmentInstallationPublication,
@@ -72,7 +74,9 @@ function evaluateSettings(
   plan: ProposedInstallation,
   publications: ReadonlyMap<string, EquipmentInstallationPublication | undefined>,
   record: RecordPracticalFinding,
+  modes: NonNullable<ReturnType<typeof acInspectionScope>>['modes'] | undefined,
 ) {
+  const current = plan.version === 'proposed-installation.v2';
   const key = (instance: string, setting: string) => JSON.stringify([instance, setting]);
   const declared = byKey(
     plan.settings,
@@ -121,6 +125,22 @@ function evaluateSettings(
             : binding_status === 'inapplicable'
               ? 'satisfied'
               : binding_status;
+      const dependencies = current
+        ? (requirement.dependencies ?? []).map((dependency) => {
+            const { proposed_value, source_modes } = dependency.when ?? {};
+            const applicability =
+              proposed_value !== undefined && value === undefined
+                ? 'unresolved'
+                : proposed_value !== undefined && proposed_value !== value
+                  ? 'inapplicable'
+                  : source_modes && !modes?.length
+                    ? 'unresolved'
+                    : source_modes && !source_modes.some((mode) => modes?.includes(mode))
+                      ? 'inapplicable'
+                      : 'applicable';
+            return { ...dependency, applicability };
+          })
+        : [];
       return {
         id: idKey,
         instance_id: id,
@@ -128,6 +148,9 @@ function evaluateSettings(
         proposal: proposal ?? null,
         electrical_value: electrical_value ?? null,
         binding_status,
+        ...(current
+          ? { source_dependencies: dependencies, source_ref_ids: publication?.source_ref_ids ?? [] }
+          : {}),
         status,
       };
     });
@@ -143,7 +166,15 @@ function evaluateSettings(
         'No exact equipment-supported setting binds this proposal.',
       );
 
-  const states = new Map(rows.map(({ id, status }) => [id, status]));
+  const states = new Map(
+    rows.map(({ id, status, source_dependencies }) => [
+      id,
+      status === 'satisfied' &&
+      source_dependencies?.some(({ applicability }) => applicability === 'unresolved')
+        ? ('unresolved' as const)
+        : status,
+    ]),
+  );
   // Dependencies can span equipment. Only deterioration propagates, so a
   // cycle with exact consistent values can settle, and a rejected setting
   // reaches every electrical premise that depends on it indirectly.
@@ -151,7 +182,15 @@ function evaluateSettings(
   do {
     changed = false;
     for (const row of rows) {
-      for (const ref of row.proposal?.requires ?? []) {
+      const required = [
+        ...(row.proposal?.requires ?? []),
+        ...(row.source_dependencies ?? []).flatMap(({ applicability, setting_id, value }) =>
+          applicability === 'applicable'
+            ? [{ instance_id: row.instance_id, setting_id, value }]
+            : [],
+        ),
+      ];
+      for (const ref of required) {
         const related = byId.get(key(ref.instance_id, ref.setting_id));
         const supported = related && states.get(related.id);
         const value = related?.proposal?.proposed;
@@ -196,10 +235,62 @@ function evaluateSettings(
   });
 }
 
+/** Verified evidence depends on a matching project assertion outside the
+ * proposed plan. The digest binds the observation, not an inspector identity. */
+function currentInspectionStatus(
+  task: {
+    readonly check: CommissioningCheck;
+    readonly scope_established?: boolean;
+    readonly independent_measurement?: InspectionMeasurement;
+    readonly independent_measurement_required?: true;
+  },
+  evidence: CommissioningEvidence | undefined,
+  verified: boolean,
+  requirements: readonly InspectionMeasurement[],
+  proposedValue: ConfigurationValue | undefined,
+) {
+  if (!evidence) return 'planned' as const;
+  if (!verified || evidence.state === 'reported') return 'reported' as const;
+  if (evidence.state === 'adverse') return 'adverse' as const;
+  const reading = evidence.measurement;
+  const comparable = requirements.filter(({ unit }) => reading?.unit === unit);
+  if (
+    reading &&
+    comparable.some(
+      ({ accepted_range }) =>
+        rangeApplies(accepted_range, { min: reading.value, max: reading.value }) === 'blocked',
+    )
+  )
+    return 'adverse' as const;
+  if (task.check === 'configuration') {
+    if (evidence.actual_setting === undefined || proposedValue === undefined)
+      return 'reported' as const;
+    if (
+      evidence.actual_setting !== proposedValue ||
+      (reading && reading.value !== evidence.actual_setting)
+    )
+      return 'adverse' as const;
+  }
+  if (
+    task.scope_established === false ||
+    (task.independent_measurement_required && !task.independent_measurement) ||
+    (!requirements.length && task.check === 'measurement') ||
+    comparable.length !== requirements.length
+  )
+    return 'reported' as const;
+  return 'verified' as const;
+}
+
+type InspectionMeasurement = NonNullable<CommissioningCriterion['measurement']> & {
+  readonly authority:
+    'equipment_publication' | 'terminal_rating' | 'setting_publication' | 'project_criterion';
+};
+
 export function evaluatePracticalInstallation(
   context: InstalledSystemContext,
   plan: ProposedInstallation,
 ) {
+  const current = plan.version === 'proposed-installation.v2';
   const findings: PracticalFinding[] = [];
   const record: RecordPracticalFinding = (
     category,
@@ -230,6 +321,10 @@ export function evaluatePracticalInstallation(
       product.installation_requirements,
       [],
     );
+    if (!current && publication?.version === 'equipment-installation-requirements.v2')
+      throw new TypeError(
+        'Equipment installation requirements v2 need a proposed installation v2.',
+      );
     publications.set(
       id,
       publication?.source_ref_ids.every((id) => product.source_refs?.some((ref) => ref.id === id))
@@ -248,22 +343,84 @@ export function evaluatePracticalInstallation(
   const equipment = evaluatePlacement(context, plan, publications, record);
   const conductors = evaluatePracticalConnections(context, plan, publications, record);
   const purchasing = installationPurchasing(context, plan, publications, conductors, record);
-  const settings = evaluateSettings(context, plan, publications, record);
+  const acScope = current ? acInspectionScope(context) : undefined;
+  const settings = evaluateSettings(context, plan, publications, record, acScope?.modes);
   const { commissioning: _evidence, ...proposal } = plan;
+  const { purchasing: _quotes, commercial_terms: _fees, ...physicalProposal } = proposal;
+  const authorityIds = current
+    ? new Set([
+        plan.assumption_id,
+        ...plan.routes.map(({ assumption_id }) => assumption_id),
+        ...(plan.commissioning_criteria ?? []).map(({ assumption_id }) => assumption_id),
+        ...plan.locations.flatMap(
+          ({ thermal }) =>
+            thermal?.cooling_capacity?.map(({ assumption_id }) => assumption_id) ?? [],
+        ),
+        ...(context.topology.return_links ?? []).map(({ assumption_id }) => assumption_id),
+        ...(context.topology.installed_circuits ?? []).map(({ assumption_id }) => assumption_id),
+        ...(acScope
+          ? [
+              acScope.installation.assumption_id,
+              ...acScope.sources.map(({ assumption_id }) => assumption_id),
+              ...acScope.transitions.map(({ assumption_id }) => assumption_id),
+            ]
+          : []),
+      ])
+    : undefined;
   // Commit the evaluated physical fit, independently of chronological operating
   // state and of evidence submitted after the proposal was recorded.
   const proposed_installation_digest = passportDigest({
-    proposal,
+    proposal: current ? physicalProposal : proposal,
     components: [...publications.keys()].map((id) => {
       const record = context.componentFor(id);
       return { id, component_id: record.id, record_digest: context.digests.get(record.id)! };
     }),
-    conductors: conductors.map(({ id, endpoints, leg, edge_ids }) => ({
-      id,
-      endpoints,
-      leg,
-      edge_ids,
-    })),
+    conductors: conductors.map(
+      ({
+        id,
+        endpoints,
+        leg,
+        edge_ids,
+        return_link_ids,
+        shared_fault_return_id,
+        factory_assembly_id,
+        conductor,
+      }) => ({
+        id,
+        endpoints,
+        leg,
+        edge_ids,
+        ...(current
+          ? {
+              conductor,
+              return_link_ids: return_link_ids ?? [],
+              shared_fault_return_id: shared_fault_return_id ?? null,
+              factory_assembly_id: factory_assembly_id ?? null,
+            }
+          : {}),
+      }),
+    ),
+    ...(current
+      ? {
+          installed: stableInspectionTopology(context, acScope),
+          quantities: [...publications.keys()].map((instance) => ({
+            instance,
+            quantity: context.instances.get(instance)?.quantity ?? 1,
+          })),
+          configured: settings.map(
+            ({ id, proposal, electrical_value, status, source_dependencies }) => ({
+              id,
+              proposed_value: proposal?.proposed ?? null,
+              electrical_value,
+              status,
+              source_dependencies,
+            }),
+          ),
+          project_authority: context.request.assumptions
+            .filter(({ id }) => authorityIds?.has(id))
+            .map(({ id, origin, statement }) => ({ id, origin, statement })),
+        }
+      : {}),
     return_links: context.topology.return_links ?? [],
   });
   const inspection = new Map<
@@ -273,36 +430,117 @@ export function evaluatePracticalInstallation(
       check: CommissioningCheck;
       requirement: 'mandatory' | 'advisory';
       criterion?: CommissioningCriterion;
+      independent_measurement?: InspectionMeasurement;
+      independent_measurement_required?: true;
+      scope_established?: boolean;
     }
   >();
   const inspectionKey = (subject: string, check: string) => JSON.stringify([subject, check]);
-  function requireCheck(subject_id: string, check: CommissioningCheck) {
+  function requireCheck(
+    subject_id: string,
+    check: CommissioningCheck,
+    basis?: Pick<
+      NonNullable<ReturnType<typeof inspection.get>>,
+      'independent_measurement' | 'independent_measurement_required' | 'scope_established'
+    >,
+  ) {
     inspection.set(inspectionKey(subject_id, check), {
       subject_id,
       check,
       requirement: 'mandatory',
+      ...basis,
     });
   }
   for (const [id, publication] of publications) {
     requireCheck(id, 'orientation');
     requireCheck(id, 'mounting_clearance');
     for (const check of publication?.inspection ?? []) requireCheck(id, check);
+    if (current && publication?.inspection_measurement)
+      requireCheck(id, 'measurement', {
+        independent_measurement: {
+          ...publication.inspection_measurement,
+          authority: 'equipment_publication',
+        },
+        independent_measurement_required: true,
+      });
   }
   for (const row of conductors) {
-    requireCheck(row.id, 'route');
+    requireCheck(
+      row.id,
+      'route',
+      current ? { scope_established: row.route_status === 'satisfied' } : undefined,
+    );
     requireCheck(row.id, row.conductor === 'protective_earth' ? 'pe_continuity' : 'polarity');
     for (const terminal of row.endpoints) {
       const subject = row.id + ':' + terminal.endpoint_id;
       requireCheck(subject, 'terminal');
       if (terminal.installation_requirements?.torque_applicability !== 'not_applicable')
-        requireCheck(subject, 'torque');
+        requireCheck(
+          subject,
+          'torque',
+          current
+            ? {
+                independent_measurement_required: true,
+                ...(terminal.published_terminal_rating?.torque_nm
+                  ? {
+                      independent_measurement: {
+                        authority: 'terminal_rating',
+                        unit: 'N·m',
+                        accepted_range: terminal.published_terminal_rating.torque_nm,
+                      },
+                    }
+                  : {}),
+              }
+            : undefined,
+        );
     }
   }
   for (const circuit of context.topology.installed_circuits ?? [])
     requireCheck(circuit.protective_edge_id, 'protection');
   for (const contextRow of context.topology.bonding_contexts ?? [])
     requireCheck(contextRow.id, 'bonding_isolation');
-  for (const setting of settings) requireCheck(setting.id, 'configuration');
+  if (acScope) {
+    for (const { id, scope_established } of acScope.protection)
+      requireCheck(id, 'protection', { scope_established });
+    for (const mode of acScope.modes) {
+      requireCheck('ac-source-mode:' + mode, 'bonding_isolation', {
+        scope_established:
+          acScope.installation.bonding === 'one_active_bond' &&
+          (mode === 'shore' || mode === 'generator'
+            ? acScope.sources.some((source) => source.mode === mode && !!source.bonding)
+            : true),
+      });
+      for (const equipment of acScope.switching) {
+        const modeScope = equipment.modes.find((scope) => scope.mode === mode);
+        requireCheck(JSON.stringify(['ac-source-mode', mode, equipment.id]), 'bonding_isolation', {
+          scope_established:
+            equipment.controlled_relationship_ids.length === 0 || Boolean(modeScope?.configuration),
+        });
+      }
+    }
+  }
+  for (const setting of settings) {
+    const published = setting.requirement.setting;
+    requireCheck(
+      setting.id,
+      'configuration',
+      current
+        ? {
+            scope_established: setting.status === 'satisfied',
+            ...(published.kind === 'range'
+              ? {
+                  independent_measurement: {
+                    authority: 'setting_publication',
+                    unit: published.unit,
+                    accepted_range: published.range,
+                  },
+                  independent_measurement_required: true,
+                }
+              : {}),
+          }
+        : undefined,
+    );
+  }
   const subjects = new Set([...inspection.values()].map(({ subject_id }) => subject_id));
   const criteria = byKey(
     plan.commissioning_criteria ?? [],
@@ -311,12 +549,19 @@ export function evaluatePracticalInstallation(
   );
   const invalidCriteria: string[] = [];
   for (const [id, criterion] of criteria) {
+    const independent = inspection.get(id)?.independent_measurement;
+    const project = criterion.measurement;
     if (
       !subjects.has(criterion.subject_id) ||
       !projectWitness(context, criterion.assumption_id) ||
       !criterion.reference.trim() ||
-      (criterion.measurement &&
-        criterion.measurement.accepted_range.min > criterion.measurement.accepted_range.max)
+      (project &&
+        (project.accepted_range.min > project.accepted_range.max ||
+          (current &&
+            independent &&
+            (project.unit !== independent.unit ||
+              project.accepted_range.max < independent.accepted_range.min ||
+              project.accepted_range.min > independent.accepted_range.max))))
     ) {
       invalidCriteria.push(id);
       continue;
@@ -324,6 +569,7 @@ export function evaluatePracticalInstallation(
     // Project preferences may add tasks without weakening inspection
     // requirements derived from the equipment and the electrical topology.
     inspection.set(id, {
+      ...inspection.get(id),
       subject_id: criterion.subject_id,
       check: criterion.check,
       requirement: inspection.get(id)?.requirement ?? criterion.requirement,
@@ -346,7 +592,31 @@ export function evaluatePracticalInstallation(
       evidence &&
       projectWitness(context, evidence.assumption_id) &&
       evidence.proposed_installation_digest === proposed_installation_digest &&
-      !!evidence.reference.trim();
+      !!evidence.reference.trim() &&
+      (!current ||
+        context.assumptions.get(evidence.assumption_id)?.commissioning_evidence_digest ===
+          passportDigest(evidence));
+    if (current) {
+      const governing_measurements: InspectionMeasurement[] = [
+        ...(task.independent_measurement ? [task.independent_measurement] : []),
+        ...(task.criterion?.measurement
+          ? [{ ...task.criterion.measurement, authority: 'project_criterion' as const }]
+          : []),
+      ];
+      return {
+        id,
+        ...task,
+        governing_measurements,
+        status: currentInspectionStatus(
+          task,
+          evidence,
+          Boolean(verified),
+          governing_measurements,
+          setting?.proposal?.proposed,
+        ),
+        evidence: evidence ?? null,
+      };
+    }
     const scope = task.criterion?.measurement;
     const reading = evidence?.measurement;
     const compatibleUnit = !scope || reading?.unit === scope.unit;
@@ -384,7 +654,9 @@ export function evaluatePracticalInstallation(
     ),
   );
   return {
-    version: 'practical-installation-receipt.v1' as const,
+    version: current
+      ? ('practical-installation-receipt.v2' as const)
+      : ('practical-installation-receipt.v1' as const),
     plan_id: plan.id,
     proposed_installation_digest,
     status: {

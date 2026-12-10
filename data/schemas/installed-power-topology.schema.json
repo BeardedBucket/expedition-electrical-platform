@@ -1071,7 +1071,7 @@
       ],
       "properties": {
         "version": {
-          "const": "proposed-installation.v1"
+          "enum": ["proposed-installation.v1", "proposed-installation.v2"]
         },
         "id": {
           "type": "string",

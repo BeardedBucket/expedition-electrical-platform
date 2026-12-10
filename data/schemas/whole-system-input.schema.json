@@ -25,6 +25,7 @@
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "origin": { "enum": ["user", "project"] },
+          "commissioning_evidence_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
           "statement": { "type": "string", "minLength": 1 }
         }
       }

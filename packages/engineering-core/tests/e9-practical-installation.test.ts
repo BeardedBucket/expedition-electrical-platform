@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { evaluateInstalledSystem, parseEngineeringPassport } from '../src/engineering-passport.js';
+import { installationPreferenceFacts } from '../src/installation-recommendation.js';
 import { passportDigest } from '../src/passport-integrity.js';
 import type { EngineeringPassport } from '../src/engineering-passport-contracts.js';
-import type { ProposedInstallation } from '../src/practical-installation-contracts.js';
+import type {
+  CommissioningEvidence,
+  ProposedInstallation,
+} from '../src/practical-installation-contracts.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import {
   bundledPvAlternative,
   compactPanelAlternative,
   controlOutgoing,
   e9AcReference,
+  e9MixedSplitReference,
   e9PvReference,
+  publishedInstallationFixture,
   premise,
   primary,
   line,
@@ -30,17 +36,33 @@ function candidatePassport(input: DcDesignInput) {
   return { design, candidate, passport, receipt: passport.practical_installation };
 }
 
-function replay(passport: EngineeringPassport, plan: ProposedInstallation) {
-  const { architecture } = passport.input;
+function replay(
+  passport: EngineeringPassport,
+  plan: ProposedInstallation,
+  {
+    topology = passport.input.architecture.power_topology,
+    records = passport.component_bindings.map(({ record }) => record),
+    attest = [] as readonly CommissioningEvidence[],
+  } = {},
+) {
   return evaluateInstalledSystem(
     {
       ...passport.input,
+      assumptions: [
+        ...passport.input.assumptions,
+        ...attest.map((evidence) => ({
+          id: evidence.assumption_id,
+          origin: 'project' as const,
+          statement: 'Fictional independent inspection assertion',
+          commissioning_evidence_digest: passportDigest(evidence),
+        })),
+      ],
       architecture: {
-        ...architecture,
-        power_topology: { ...architecture.power_topology, proposed_installation: plan },
+        ...passport.input.architecture,
+        power_topology: { ...topology, proposed_installation: plan },
       },
     },
-    passport.component_bindings.map(({ record }) => record),
+    records,
   );
 }
 
@@ -96,8 +118,8 @@ describe('E9 practical installed acceptance', () => {
     { timeout: 120_000 },
     () => {
       const { design, candidate, receipt, passport } = integrated();
-      expect(design.schema_version).toBe('dc-system-design-result.v26');
-      expect(passport.evaluator_revision).toBe('installed-system-proof/1.30.0');
+      expect(design.schema_version).toBe('dc-system-design-result.v27');
+      expect(passport.evaluator_revision).toBe('installed-system-proof/1.31.0');
       expect(candidate.search.attempts[0]?.practical).toMatchObject({
         plan_id: 'orientation-adverse',
         proposed_installation: 'blocked',
@@ -131,7 +153,7 @@ describe('E9 practical installed acceptance', () => {
       expect(parseEngineeringPassport(JSON.stringify(passport)).passport_digest).toBe(
         passport.passport_digest,
       );
-      captureEngineeringProof('e9-b-ac-installation', design);
+      captureEngineeringProof('e9-complete-b-ac-installation', design);
     },
   );
 
@@ -194,7 +216,7 @@ describe('E9 practical installed acceptance', () => {
           JSON.stringify({ ...forged, passport_digest: passportDigest(forged) }),
         ),
       ).toThrow();
-      captureEngineeringProof('e9-d-adverse-installed', changed);
+      captureEngineeringProof('e9-complete-d-adverse-installed', changed);
     },
   );
 
@@ -282,7 +304,7 @@ describe('E9 practical installed acceptance', () => {
       expect(() =>
         parseDcDesign(JSON.stringify({ ...body, result_digest: passportDigest(body) })),
       ).toThrow();
-      captureEngineeringProof('e9-a-c-dc-pv-kit-installation', design);
+      captureEngineeringProof('e9-complete-a-c-dc-pv-kit-installation', design);
       const compact = compactPanelAlternative(input, plan);
       const alternate = candidatePassport(compact.input);
       expect(
@@ -305,7 +327,7 @@ describe('E9 practical installed acceptance', () => {
       expect(parseDcDesign(JSON.stringify(alternate.design)).result_digest).toBe(
         alternate.design.result_digest,
       );
-      captureEngineeringProof('e9-d-equipment-alternative', alternate.design);
+      captureEngineeringProof('e9-complete-d-equipment-alternative', alternate.design);
     },
   );
 
@@ -381,36 +403,51 @@ describe('E9 practical installed acceptance', () => {
         subject_id: primary,
         check: 'orientation' as const,
         state: 'independently_verified' as const,
-        assumption_id: premise,
+        assumption_id: 'fictional.actual-orientation',
         reference: 'Fictional physical inspection schedule',
         proposed_installation_digest: receipt.proposed_installation_digest,
       };
-      const reviewed = replay(passport, {
-        ...plan,
-        commissioning: [evidence],
-      }).practical_installation!;
+      const reviewed = replay(
+        passport,
+        {
+          ...plan,
+          commissioning: [evidence],
+        },
+        { attest: [evidence] },
+      ).practical_installation!;
       expect(
         reviewed.commissioning.find(
           ({ subject_id, check }) => subject_id === primary && check === 'orientation',
         )?.status,
       ).toBe('verified');
       expect(reviewed.status.actual_installation_verification).toBe('unresolved');
-      const adverseReading = replay(passport, {
-        ...plan,
-        commissioning: [
-          { ...evidence, check: 'measurement' as const, measurement: { value: 126, unit: 'V' } },
-        ],
-      }).practical_installation!;
+      const measured = {
+        ...evidence,
+        check: 'measurement' as const,
+        measurement: { value: 126, unit: 'V' },
+      };
+      const adverseReading = replay(
+        passport,
+        {
+          ...plan,
+          commissioning: [measured],
+        },
+        { attest: [measured] },
+      ).practical_installation!;
       expect(adverseReading.status.actual_installation_verification).toBe('blocked');
-      const shifted = replay(passport, {
-        ...plan,
-        commissioning: [evidence],
-        placements: plan.placements.map((row) =>
-          row.instance_id === primary
-            ? { ...row, origin_mm: [row.origin_mm[0] + 1, row.origin_mm[1], row.origin_mm[2]] }
-            : row,
-        ),
-      }).practical_installation!;
+      const shifted = replay(
+        passport,
+        {
+          ...plan,
+          commissioning: [evidence],
+          placements: plan.placements.map((row) =>
+            row.instance_id === primary
+              ? { ...row, origin_mm: [row.origin_mm[0] + 1, row.origin_mm[1], row.origin_mm[2]] }
+              : row,
+          ),
+        },
+        { attest: [evidence] },
+      ).practical_installation!;
       expect(
         shifted.commissioning.find(
           ({ subject_id, check }) => subject_id === primary && check === 'orientation',
@@ -452,7 +489,403 @@ describe('E9 practical installed acceptance', () => {
           ]),
         }),
       );
-      captureEngineeringProof('e9-d-bounded-design', held);
+      captureEngineeringProof('e9-complete-d-bounded-design', held);
+    },
+  );
+  it(
+    'keeps missing required parts, route authority and unavailable items visible to purchasing comparisons',
+    {
+      timeout: 120_000,
+    },
+    () => {
+      const { candidate, passport, receipt, plan } = integrated();
+      const option = candidate.scenarios[0]!.recommendation.options[0]!;
+      const completePlan: ProposedInstallation = {
+        ...plan,
+        fixed_placements: [
+          ...plan.fixed_placements,
+          plan.placements.find(({ instance_id }) => instance_id === primary)!,
+        ],
+        purchasing: receipt.purchasing.inventory.map(({ id, unit }) => ({
+          item_id: id,
+          source: { reference: 'Fictional complete purchase quote' },
+          package: { unit, quantity: 1 },
+          availability: 'available',
+          price: { currency: 'USD', per_package: 2 },
+          package_mass_kg: 0.1,
+          installed_mass_per_unit_kg: 0.05,
+        })),
+      };
+      const complete = replay(passport, completePlan).practical_installation!;
+      expect(complete.purchasing.cost.complete).toBe(true);
+      expect(complete.purchasing.installed_mass.total).toBeGreaterThan(0);
+      expect(complete.purchasing.inventory.find(({ id }) => id === primary)?.acquisition).toBe(
+        'new',
+      );
+      expect(installationPreferenceFacts(option, complete)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'purchase_cost', completeness: 'complete' }),
+          expect.objectContaining({ kind: 'weight', completeness: 'complete' }),
+        ]),
+      );
+
+      const instance = passport.input.architecture.installation.component_instances.find(
+        ({ id }) => id === primary,
+      )!;
+      const records = passport.component_bindings.map(({ record }) =>
+        record.id === instance.component_id
+          ? publishedInstallationFixture(record, {
+              installation_requirements: {
+                ...record.installation_requirements!,
+                required_parts: [{ id: 'unidentified-cover', kind: 'accessory', quantity: 1 }],
+              },
+            })
+          : record,
+      );
+      const adverse = replay(passport, completePlan, { records });
+      const purchasing = adverse.practical_installation!.purchasing;
+      const outstandingId = 'part:' + JSON.stringify([primary, 'unidentified-cover']);
+      expect(purchasing.outstanding_requirements).toContainEqual(
+        expect.objectContaining({
+          id: outstandingId,
+          component_id: null,
+          required_quantity: 1,
+          installed_quantity: null,
+          purchase_quantity: null,
+        }),
+      );
+      expect(purchasing.cost.known_subtotals).toEqual(complete.purchasing.cost.known_subtotals);
+      expect(purchasing.cost).toMatchObject({
+        complete: false,
+        unknown_item_ids: expect.arrayContaining([outstandingId]),
+      });
+      expect(purchasing.installed_mass).toMatchObject({
+        total: null,
+        known_subtotal: complete.purchasing.installed_mass.known_subtotal,
+        unknown_item_ids: expect.arrayContaining([outstandingId]),
+      });
+      expect(purchasing.new_purchase_mass).toMatchObject({
+        total: null,
+        unknown_item_ids: expect.arrayContaining([outstandingId]),
+      });
+      expect(installationPreferenceFacts(option, adverse.practical_installation!)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'purchase_cost', completeness: 'incomplete' }),
+          expect.objectContaining({ kind: 'weight', completeness: 'incomplete' }),
+        ]),
+      );
+
+      const unavailablePlan: ProposedInstallation = {
+        ...completePlan,
+        routes: completePlan.routes.map((route) =>
+          route.conductor_id === line
+            ? { ...route, assumption_id: 'missing.route.witness' }
+            : route.conductor_id === neutral
+              ? { ...route, location_ids: ['unavailable-location'] }
+              : route,
+        ),
+        purchasing: completePlan.purchasing.map((entry) =>
+          entry.item_id === primary ? { ...entry, availability: 'unavailable' } : entry,
+        ),
+      };
+      const unavailable = replay(passport, unavailablePlan).practical_installation!;
+      for (const id of [line, neutral]) {
+        expect(unavailable.purchasing.inventory.find((row) => row.id === id)).toMatchObject({
+          installed_quantity: null,
+          purchase_quantity: null,
+          installed_mass_kg: null,
+        });
+      }
+      expect(unavailable.purchasing.unavailable_item_ids).toContain(primary);
+      expect(unavailable.status.procurement).toBe('blocked');
+
+      const onlyUnavailable = candidatePassport({
+        ...integrated().design.input,
+        max_design_attempts: 1,
+        installation_alternatives: [
+          {
+            ...completePlan,
+            purchasing: unavailablePlan.purchasing,
+          },
+        ],
+      }).design.practical_recommendation!;
+      expect(onlyUnavailable.evaluated_options).toEqual([
+        expect.objectContaining({
+          electrical: 'satisfied',
+          proposed_installation: 'satisfied',
+          procurement: 'blocked',
+          unavailable_item_ids: [primary],
+        }),
+      ]);
+      expect(onlyUnavailable.preference_fronts).toEqual([]);
+
+      const { passport_digest: _, ...body } = adverse;
+      const forged = {
+        ...body,
+        practical_installation: {
+          ...adverse.practical_installation!,
+          purchasing: complete.purchasing,
+        },
+      };
+      expect(() =>
+        parseEngineeringPassport(
+          JSON.stringify({ ...forged, passport_digest: passportDigest(forged) }),
+        ),
+      ).toThrow();
+      captureEngineeringProof('e9-complete-purchasing-hold', adverse);
+    },
+  );
+
+  it(
+    'requires source-owned companion settings independently of proposal dependencies and installed observations',
+    {
+      timeout: 120_000,
+    },
+    () => {
+      const { passport, plan, receipt } = integrated();
+      const role = JSON.stringify([primary, 'coordination-role']);
+      const setting = (proof: EngineeringPassport) =>
+        proof.practical_installation!.settings.find(({ id }) => id === role);
+      expect(setting(passport)).toMatchObject({
+        status: 'satisfied',
+        source_dependencies: [
+          { setting_id: 'transfer-output', value: 'enabled', applicability: 'applicable' },
+        ],
+      });
+      expect(receipt.commissioning.find(({ subject_id }) => subject_id === role)?.status).toBe(
+        'planned',
+      );
+      const proposed = plan.settings.filter(
+        ({ instance_id, setting_id }) =>
+          instance_id !== primary || setting_id !== 'transfer-output',
+      );
+      expect(proposed.find(({ instance_id }) => instance_id === primary)?.requires).toBeUndefined();
+      expect(setting(replay(passport, { ...plan, settings: proposed }))?.status).toBe('unresolved');
+      const incompatible = replay(passport, {
+        ...plan,
+        settings: plan.settings.map((row) =>
+          row.instance_id === primary && row.setting_id === 'transfer-output'
+            ? { ...row, proposed: 'disabled' }
+            : row,
+        ),
+      });
+      expect(setting(incompatible)?.status).toBe('blocked');
+      expect(
+        incompatible.decisions.find(({ id }) => id === 'configured-premise:' + role)?.status,
+      ).toBe('blocked');
+
+      const component = plan.settings.find(
+        ({ instance_id }) => instance_id === primary,
+      )!.component_id;
+      const records = passport.component_bindings.map(({ record }) => {
+        if (record.id !== component) return record;
+        const publication = record.installation_requirements!;
+        return publishedInstallationFixture(record, {
+          installation_requirements: {
+            ...publication,
+            settings: publication.settings!.map((row) =>
+              row.id === 'coordination-role'
+                ? {
+                    ...row,
+                    dependencies: [{ setting_id: 'transfer-output', value: 'disabled' }],
+                  }
+                : row,
+            ),
+          },
+        });
+      });
+      const changed = replay(passport, plan, { records });
+      expect(setting(changed)?.status).toBe('blocked');
+      expect(changed.practical_installation!.proposed_installation_digest).not.toBe(
+        receipt.proposed_installation_digest,
+      );
+    },
+  );
+
+  it(
+    'binds inspections to stable protection and bonding scope and keeps independent quantities mandatory',
+    {
+      timeout: 120_000,
+    },
+    () => {
+      const { passport, plan, receipt } = integrated();
+      const topology = passport.input.architecture.power_topology;
+      const ac = topology.ac_system!;
+      const subject_id = 'ac-source-mode:inverter';
+      const evidence: CommissioningEvidence = {
+        subject_id,
+        check: 'bonding_isolation',
+        state: 'independently_verified',
+        assumption_id: 'fictional.bond-inspection',
+        reference: 'Fictional inspection sheet 12',
+        proposed_installation_digest: receipt.proposed_installation_digest,
+      };
+      const inspect = (proof: EngineeringPassport, subject: string, check: string) =>
+        proof.practical_installation!.commissioning.find(
+          (task) => task.subject_id === subject && task.check === check,
+        );
+      expect(inspect(passport, 'ac.branch-protection.l1-native', 'protection')?.status).toBe(
+        'planned',
+      );
+      const evidencePlan = { ...plan, commissioning: [evidence] };
+      const simplyAsserted = replay(passport, {
+        ...plan,
+        commissioning: [{ ...evidence, assumption_id: premise }],
+      });
+      expect(inspect(simplyAsserted, subject_id, evidence.check)?.status).toBe('reported');
+      const valid = replay(passport, evidencePlan, { attest: [evidence] });
+      expect(inspect(valid, subject_id, evidence.check)?.status).toBe('verified');
+      const changed = replay(passport, evidencePlan, {
+        attest: [evidence],
+        topology: {
+          ...topology,
+          ac_system: {
+            ...ac,
+            requirements: {
+              ...ac.requirements,
+              installation: {
+                ...ac.requirements.installation,
+                bonding: 'unresolved',
+              },
+            },
+          },
+        },
+      });
+      expect(changed.practical_installation!.conductors.map(({ id }) => id)).toEqual(
+        receipt.conductors.map(({ id }) => id),
+      );
+      expect(inspect(changed, subject_id, evidence.check)?.status).toBe('reported');
+      const changedCurrent = replay(passport, evidencePlan, {
+        attest: [evidence],
+        topology: {
+          ...topology,
+          ac_system: {
+            ...ac,
+            flow: { ...ac.flow, external_input_a: ac.flow.external_input_a + 1 },
+          },
+        },
+      });
+      expect(inspect(changedCurrent, subject_id, evidence.check)?.status).toBe('verified');
+
+      const torque = receipt.commissioning.find(
+        ({ check, independent_measurement }) => check === 'torque' && independent_measurement,
+      )!;
+      const range = torque.independent_measurement!.accepted_range;
+      const loose = {
+        ...plan,
+        commissioning_criteria: [
+          ...(plan.commissioning_criteria ?? []),
+          {
+            subject_id: torque.subject_id,
+            check: 'torque' as const,
+            requirement: 'advisory' as const,
+            assumption_id: premise,
+            reference: 'Fictional project criterion with a lower limit',
+            measurement: { unit: 'N·m', accepted_range: { min: range.min / 2, max: range.max } },
+          },
+        ],
+      };
+      const looseDigest = replay(passport, loose).practical_installation!
+        .proposed_installation_digest;
+      const reading: CommissioningEvidence = {
+        ...evidence,
+        subject_id: torque.subject_id,
+        check: 'torque',
+        assumption_id: 'fictional.torque-inspection',
+        proposed_installation_digest: looseDigest,
+      };
+      const measure = (m: CommissioningEvidence) =>
+        inspect(
+          replay(passport, { ...loose, commissioning: [m] }, { attest: [m] }),
+          torque.subject_id,
+          'torque',
+        );
+      expect(measure(reading)?.status).toBe('reported');
+      expect(
+        measure({ ...reading, measurement: { value: range.min, unit: 'lb-in' } })?.status,
+      ).toBe('reported');
+      expect(
+        measure({ ...reading, measurement: { value: range.min / 2, unit: 'N·m' } }),
+      ).toMatchObject({
+        status: 'adverse',
+        requirement: 'mandatory',
+        governing_measurements: [
+          expect.objectContaining({ authority: 'terminal_rating', accepted_range: range }),
+          expect.objectContaining({ authority: 'project_criterion' }),
+        ],
+      });
+      expect(measure({ ...reading, measurement: { value: range.min, unit: 'N·m' } })?.status).toBe(
+        'verified',
+      );
+      const { passport_digest: _, ...body } = changed;
+      const forged = { ...body, practical_installation: valid.practical_installation };
+      expect(() =>
+        parseEngineeringPassport(
+          JSON.stringify({ ...forged, passport_digest: passportDigest(forged) }),
+        ),
+      ).toThrow();
+    },
+  );
+
+  it(
+    'uses physical 120 V and 240 V branch pairs in mixed split-phase conductor advisories',
+    {
+      timeout: 150_000,
+    },
+    () => {
+      const { input, plan } = e9MixedSplitReference();
+      const load120 = input.ac!.loads.find(
+        ({ connection }) =>
+          connection?.fixed === 'l1_neutral' || connection?.fixed === 'l2_neutral',
+      )!;
+      const load240 = input.ac!.loads.find(({ connection }) => connection?.fixed === 'l1_l2')!;
+      expect(load120).toBeDefined();
+      expect(load240).toBeDefined();
+      const splitLines = [load120, load240].map(
+        ({ id, connection }) =>
+          'ac.branch.' +
+          id +
+          '.output.' +
+          (connection!.fixed === 'l2_neutral' ? 'ac_line_2' : 'ac_line'),
+      );
+      const routeMissing = {
+        ...plan,
+        routes: plan.routes.map((row) =>
+          splitLines.includes(row.conductor_id) || row.conductor_id === 'ac.main-feeder.ac_line'
+            ? { ...row, length: { kind: 'unestablished' as const } }
+            : row,
+        ),
+      };
+      const { design, candidate } = candidatePassport({
+        ...input,
+        installation_alternatives: [routeMissing],
+      });
+      const rows = candidate.practical!.conductor_sizing_advisories;
+      for (const [index, voltage] of [120, 240].entries()) {
+        const row = rows.find(({ conductor_id }) => conductor_id === splitLines[index]);
+        const related = index === 0 ? 'ac_neutral' : 'ac_line_2';
+        expect(row).toMatchObject({
+          voltage_v: voltage,
+          status: 'advisory_only',
+          advisory_inputs: 'established',
+          current_a: expect.any(Number),
+          related_fitted_conductor_ids: expect.arrayContaining([
+            expect.stringMatching(new RegExp('[.]' + related + '$')),
+          ]),
+        });
+        expect(row?.candidates[0]?.drop_v_per_m).toBeCloseTo(
+          row!.current_a! * row!.candidates[0]!.ohm_per_m,
+        );
+      }
+      expect(
+        rows.find(({ conductor_id }) => conductor_id === 'ac.main-feeder.ac_line'),
+      ).toMatchObject({
+        advisory_inputs: 'unresolved',
+        voltage_v: null,
+        candidates: [],
+      });
+      expect(parseDcDesign(JSON.stringify(design)).result_digest).toBe(design.result_digest);
+      captureEngineeringProof('e9-complete-mixed-split-phase-advisories', design);
     },
   );
 });

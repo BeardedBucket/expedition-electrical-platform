@@ -42,7 +42,9 @@
         "unresolved_commissioning_criteria"
       ],
       "properties": {
-        "version": { "const": "practical-installation-receipt.v1" },
+        "version": {
+          "enum": ["practical-installation-receipt.v1", "practical-installation-receipt.v2"]
+        },
         "plan_id": { "type": "string", "minLength": 1, "maxLength": 256 },
         "proposed_installation_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
         "status": {

@@ -4,6 +4,7 @@ import type {
   ProposedInstallation,
   Millimetres3,
 } from '../../src/practical-installation-contracts.js';
+import { coordinatedSplitReference } from './e6d-ac-products.js';
 import { qualifiedParallelReference } from './e6d-completion-products.js';
 import { designCorrectedPvRequirements } from './dc-design-products.js';
 import { verifySyntheticRecord } from './verification.js';
@@ -18,7 +19,7 @@ export const controlOutgoing = 'branch-protector.controls.out:positive';
 export const controlReturn = 'branch-protector.controls.out:negative';
 const origin: Millimetres3 = [0, 0, 0];
 
-function published(
+export function publishedInstallationFixture(
   record: ComponentLibraryRecord,
   override: Partial<ComponentLibraryRecord> = {},
 ): ComponentLibraryRecord {
@@ -35,7 +36,7 @@ function published(
     dimensions_mm: { x: 40, y: 30, z: 20 },
     weight_kg: 1.5,
     installation_requirements: {
-      version: 'equipment-installation-requirements.v1' as const,
+      version: 'equipment-installation-requirements.v2' as const,
       source_ref_ids: [locator.id],
       mounting: {
         orientations: [
@@ -101,10 +102,26 @@ function published(
                 id: 'coordination-role',
                 setting: { kind: 'choice' as const, values: ['primary', 'secondary'] },
                 electrical_binding: { kind: 'ac_coordination_role' as const },
+                dependencies: [
+                  {
+                    setting_id: 'transfer-output',
+                    value: 'enabled',
+                    when: { source_modes: ['inverter' as const] },
+                  },
+                ],
+              },
+              {
+                id: 'transfer-output',
+                setting: { kind: 'choice' as const, values: ['enabled', 'disabled'] },
               },
             ]
           : [],
       inspection: ['measurement' as const],
+      ...(record.ac_equipment?.role === 'inverter'
+        ? {
+            inspection_measurement: { unit: 'V', accepted_range: { min: 119, max: 121 } },
+          }
+        : {}),
     },
     ...override,
   });
@@ -115,7 +132,7 @@ function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: Propos
   if (!('scenarios' in designed) || !designed.scenarios || !designed.fitted_inventory)
     throw Error('The reference baseline must produce a fitted system: ' + designed.issue);
   const { equipment, conductors } = designed.fitted_inventory;
-  const catalog = base.catalog.map((record) => published(record));
+  const catalog = base.catalog.map((record) => publishedInstallationFixture(record));
   const placements = equipment.map(({ instance_id, component_id }, i) => ({
     instance_id,
     component_id,
@@ -124,7 +141,7 @@ function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: Propos
     origin_mm: [20 + 60 * i, 10, 0] as Millimetres3,
   }));
   const plan: ProposedInstallation = {
-    version: 'proposed-installation.v1',
+    version: 'proposed-installation.v2',
     id: 'ventilated-panel',
     assumption_id: premise,
     locations: [
@@ -150,6 +167,13 @@ function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: Propos
         instance_id === 'storage' ||
         (instance_id.startsWith('storage.string-') && instance_id.includes('.unit-')),
     ),
+    retained_instance_ids: placements
+      .filter(
+        ({ instance_id }) =>
+          instance_id === 'storage' ||
+          (instance_id.startsWith('storage.string-') && instance_id.includes('.unit-')),
+      )
+      .map(({ instance_id }) => instance_id),
     routes: conductors.map(({ conductor_id, leg }) => ({
       conductor_id,
       assumption_id: premise,
@@ -172,12 +196,15 @@ function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: Propos
     ),
     settings: placements
       .filter(({ instance_id }) => [primary, primary + '.secondary'].includes(instance_id))
-      .map(({ instance_id, component_id }) => ({
-        instance_id,
-        component_id,
-        setting_id: 'coordination-role',
-        proposed: instance_id === primary ? 'primary' : 'secondary',
-      })),
+      .flatMap(({ instance_id, component_id }) => [
+        {
+          instance_id,
+          component_id,
+          setting_id: 'coordination-role',
+          proposed: instance_id === primary ? 'primary' : 'secondary',
+        },
+        { instance_id, component_id, setting_id: 'transfer-output', proposed: 'enabled' },
+      ]),
     fitted_parts: [],
     purchasing: [
       ...equipment.map(({ instance_id }, i) => ({
@@ -200,6 +227,7 @@ function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: Propos
 }
 
 export const e9AcReference = () => preparedPlan(qualifiedParallelReference());
+export const e9MixedSplitReference = () => preparedPlan(coordinatedSplitReference());
 
 export function e9PvReference(): { input: DcDesignInput; plan: ProposedInstallation } {
   const base = designCorrectedPvRequirements(false, true);
@@ -217,7 +245,7 @@ export function e9PvReference(): { input: DcDesignInput; plan: ProposedInstallat
   const catalog = prepared.input.catalog.map((record) =>
     record.id !== kitOwner.component_id
       ? record
-      : published(record, {
+      : publishedInstallationFixture(record, {
           installation_requirements: {
             ...record.installation_requirements!,
             required_parts: [
@@ -360,11 +388,13 @@ export function compactPanelAlternative(input: DcDesignInput, plan: ProposedInst
   const pocket = 'controls-access-pocket';
   const placed = plan.placements.find(({ instance_id }) => instance_id === owner)!;
   const original = input.catalog.find(({ id }) => id === placed.component_id)!;
-  const compactPanel = published(
+  const compactPanel = publishedInstallationFixture(
     { ...original, id: 'fixture.aster.zz-e9-compact-panel', model: 'Fictional compact panel' },
     { dimensions_mm: { x: 40, y: 30, z: 20 } },
   );
-  const tallPanel = published(original, { dimensions_mm: { x: 40, y: 30, z: 120 } });
+  const tallPanel = publishedInstallationFixture(original, {
+    dimensions_mm: { x: 40, y: 30, z: 120 },
+  });
   const scopedRoutes = new Set(
     plan.terminations
       .filter(({ endpoint_id }) => endpoint_id === 'demand.controls' || endpoint_id === owner)

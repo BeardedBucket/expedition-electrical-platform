@@ -128,13 +128,15 @@ function unique(ids: readonly string[]) {
 function validate(input: DcDesignInput) {
   if (input.installation_alternatives) {
     const alternatives = input.installation_alternatives;
-    const fixed = serializePassportValue(alternatives[0]!.fixed_placements);
-    const retained = serializePassportValue(alternatives[0]!.retained_instance_ids ?? []);
+    const version = alternatives[0]?.version;
+    const fixed = serializePassportValue(alternatives[0]?.fixed_placements ?? []);
+    const retained = serializePassportValue(alternatives[0]?.retained_instance_ids ?? []);
     if (
       !usesExpandedFit(input) ||
       !unique(alternatives.map(({ id }) => id)) ||
       alternatives.some(
         (plan) =>
+          plan.version !== version ||
           serializePassportValue(plan.fixed_placements) !== fixed ||
           serializePassportValue(plan.retained_instance_ids ?? []) !== retained ||
           !unique(plan.routes.map(({ conductor_id }) => conductor_id)),
@@ -2898,6 +2900,28 @@ function evaluateCombination(
         purchasing: practicalReceipts[0]?.purchasing.cost ?? null,
         installed_mass: practicalReceipts[0]?.purchasing.installed_mass ?? null,
         readiness: practicalReceipts.map(({ status }) => status),
+        ...(input.active_installation.version === 'proposed-installation.v2'
+          ? {
+              procurement: practicalReceipts.length
+                ? statusOf(
+                    practicalReceipts.map(({ status }) =>
+                      status.procurement === 'blocked'
+                        ? 'blocked'
+                        : status.procurement === 'unresolved'
+                          ? 'unresolved'
+                          : 'satisfied',
+                    ),
+                  )
+                : ('unresolved' as const),
+              unavailable_item_ids: [
+                ...new Set(
+                  practicalReceipts.flatMap(
+                    ({ purchasing }) => purchasing.unavailable_item_ids ?? [],
+                  ),
+                ),
+              ],
+            }
+          : {}),
         routed_conductors:
           practicalReceipts[0]?.conductors.map(({ id, conductor, leg, route }) => ({
             id,
@@ -3094,7 +3118,9 @@ function buildDcDesign(request: DcDesignInput) {
                                           : ('dc-system-design-result.v2' as const);
   const body = {
     schema_version: input.installation_alternatives
-      ? ('dc-system-design-result.v26' as const)
+      ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
+        ? ('dc-system-design-result.v27' as const)
+        : ('dc-system-design-result.v26' as const)
       : input.protected_feeders ||
           input.ac?.standards_circuits ||
           input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
@@ -3188,7 +3214,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v23' &&
     result.schema_version !== 'dc-system-design-result.v24' &&
     result.schema_version !== 'dc-system-design-result.v25' &&
-    result.schema_version !== 'dc-system-design-result.v26'
+    result.schema_version !== 'dc-system-design-result.v26' &&
+    result.schema_version !== 'dc-system-design-result.v27'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3225,7 +3252,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v23' &&
     result.schema_version !== 'dc-system-design-result.v24' &&
     result.schema_version !== 'dc-system-design-result.v25' &&
-    result.schema_version !== 'dc-system-design-result.v26'
+    result.schema_version !== 'dc-system-design-result.v26' &&
+    result.schema_version !== 'dc-system-design-result.v27'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

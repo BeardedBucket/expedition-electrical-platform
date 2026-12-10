@@ -8,7 +8,7 @@ export function installationPreferenceFacts(
   option: SystemOption,
   receipt: Receipt,
 ): readonly TradeoffFact[] {
-  const { cost, installed_mass, inventory } = receipt.purchasing;
+  const { cost, installed_mass, inventory, outstanding_requirements } = receipt.purchasing;
   const knownCost =
     cost.complete && cost.known_subtotals.length === 1 ? cost.known_subtotals[0] : undefined;
   return option.facts
@@ -21,9 +21,11 @@ export function installationPreferenceFacts(
             ? { value: installed_mass.total, unit: 'kg', path: 'installed_mass' }
             : fact.kind === 'component_count'
               ? {
-                  value: inventory
-                    .filter(({ unit }) => unit === 'each')
-                    .reduce((sum, row) => sum + row.installed_quantity, 0),
+                  value: outstanding_requirements?.length
+                    ? null
+                    : inventory
+                        .filter(({ unit }) => unit === 'each')
+                        .reduce((sum, row) => sum + (row.installed_quantity ?? 0), 0),
                   unit: 'count',
                   path: 'inventory',
                 }
@@ -33,7 +35,7 @@ export function installationPreferenceFacts(
                       .filter(
                         ({ acquisition, unit }) => acquisition === 'retained' && unit === 'each',
                       )
-                      .reduce((sum, row) => sum + row.installed_quantity, 0),
+                      .reduce((sum, row) => sum + (row.installed_quantity ?? 0), 0),
                     unit: 'count',
                     path: 'inventory',
                   }
@@ -70,6 +72,8 @@ interface PracticalCandidateSummary {
   readonly plan_id: string;
   readonly electrical: 'satisfied' | 'blocked' | 'unresolved';
   readonly proposed_installation: 'satisfied' | 'blocked' | 'unresolved';
+  readonly procurement?: Receipt['status']['procurement'];
+  readonly unavailable_item_ids?: readonly string[];
   readonly preference_facts: readonly TradeoffFact[];
   readonly advisory_eligible: boolean;
 }
@@ -95,8 +99,11 @@ export function practicalRecommendation(
   );
   const eligible = checked
     .filter(
-      ({ electrical, proposed_installation, advisory_eligible }) =>
-        electrical === 'satisfied' && proposed_installation === 'satisfied' && advisory_eligible,
+      ({ electrical, proposed_installation, advisory_eligible, procurement }) =>
+        electrical === 'satisfied' &&
+        proposed_installation === 'satisfied' &&
+        advisory_eligible &&
+        procurement !== 'blocked',
     )
     .map(({ id, preference_facts }) => ({
       id,
@@ -111,13 +118,23 @@ export function practicalRecommendation(
       ? ('incomplete' as const)
       : ('evaluated_attempts' as const),
     evaluated_options: checked.map(
-      ({ id, plan_id, house_voltage_v, electrical, proposed_installation, advisory_eligible }) => ({
+      ({
         id,
         plan_id,
         house_voltage_v,
         electrical,
         proposed_installation,
         advisory_eligible,
+        procurement,
+        unavailable_item_ids,
+      }) => ({
+        id,
+        plan_id,
+        house_voltage_v,
+        electrical,
+        proposed_installation,
+        advisory_eligible,
+        ...(procurement === undefined ? {} : { procurement, unavailable_item_ids }),
       }),
     ),
     comparisons,

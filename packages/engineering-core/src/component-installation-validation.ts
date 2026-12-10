@@ -50,7 +50,40 @@ export function installationPublicationErrors(record: ComponentLibraryRecord): s
   duplicate(publication.required_parts, ({ id }) => id, 'required_parts');
   duplicate(publication.kit?.contents, ({ id }) => id, 'kit.contents');
   duplicate(publication.settings, ({ id }) => id, 'settings');
-  for (const { id, setting, factory_default } of publication.settings ?? []) {
+  const settings = new Map(publication.settings?.map((row) => [row.id, row]));
+  const supports = (
+    setting: NonNullable<typeof publication.settings>[number]['setting'],
+    value: unknown,
+  ) =>
+    setting.kind === 'choice'
+      ? setting.values.some((candidate) => candidate === value)
+      : typeof value === 'number' && value >= setting.range.min && value <= setting.range.max;
+  if (
+    publication.version === 'equipment-installation-requirements.v1' &&
+    (publication.inspection_measurement ||
+      publication.settings?.some(({ dependencies }) => dependencies !== undefined))
+  )
+    errors.push(
+      'Source-owned installation dependencies and measurements require equipment installation requirements v2',
+    );
+  ordered(
+    publication.inspection_measurement?.accepted_range,
+    'inspection_measurement.accepted_range',
+  );
+  for (const { id, setting, factory_default, dependencies } of publication.settings ?? []) {
+    for (const dependency of dependencies ?? []) {
+      const companion = settings.get(dependency.setting_id);
+      if (
+        !companion ||
+        dependency.setting_id === id ||
+        !supports(companion.setting, dependency.value) ||
+        (dependency.when?.proposed_value !== undefined &&
+          !supports(setting, dependency.when.proposed_value))
+      )
+        errors.push(
+          'installation_requirements.settings has an unsupported companion dependency: ' + id,
+        );
+    }
     if (setting.kind === 'range') {
       ordered(setting.range, 'settings.' + id + '.setting.range');
       if (
