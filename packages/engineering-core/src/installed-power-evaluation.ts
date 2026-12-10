@@ -14,6 +14,7 @@ import {
 } from './source-protection-coverage.js';
 import { evaluateAutomaticDcFaults } from './installed-dc-fault.js';
 import { evaluateDcSelectivity } from './installed-dc-selectivity.js';
+import { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
 import type { evaluateInstalledPvArrays } from './installed-pv-array.js';
@@ -482,8 +483,8 @@ export const evaluateInstalledPowerTopology = (
   if (standardsPlan) validateStandardsPlan(standardsPlan);
   if (request.requirements.project_default_policy)
     validateProjectDefault(request.requirements.project_default_policy);
-  // The backend owns policy execution and snapshot hashing. The canonical
-  // validator can still use circuit contracts in the browser package.
+  // The backend owns policy execution and exact combination hashing. The
+  // canonical validator also uses the circuit contracts in the browser.
   const connectivity = topology.automatic_dc_faults
     ? installedFaultConnectivity(context, assembly)
     : undefined;
@@ -502,10 +503,11 @@ export const evaluateInstalledPowerTopology = (
     evaluateStandardsSizing,
     resolveProjectDefault,
     electricalStandardsRegistry.version,
+    (circuit, application, evidence) =>
+      qualifyTestedDcProtectionCombination(context, circuit, application, automatic, evidence),
     qualifiedCarryByEdge,
     automatic?.overrides,
     automatic?.prospectiveCases,
-    automatic,
   );
   if (automatic) evaluateDcSelectivity(context, automatic, installedCircuits);
   if (standardsPlan) {

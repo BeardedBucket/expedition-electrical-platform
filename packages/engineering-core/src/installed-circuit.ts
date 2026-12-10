@@ -1,4 +1,4 @@
-import { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
+import type { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -649,10 +649,14 @@ export function evaluateInstalledCircuits(
   applyStandards: typeof evaluateStandardsSizing,
   resolveDefault: typeof resolveProjectDefault,
   registryVersion: string,
+  qualifyTestedCombination: (
+    circuit: InstalledCircuitWitness,
+    application: InterruptingApplication | undefined,
+    evidence: string[],
+  ) => ReturnType<typeof qualifyTestedDcProtectionCombination>,
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
   derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
   physicalFaultCases?: ReadonlyMap<string, readonly Range[]>,
-  dcStudy?: import('./installed-dc-fault.js').AutomaticDcFaultEvaluation,
 ) {
   const { topology, request, edges, bindings, componentFor, consume, decide, derive } = context;
   const results = new Map<
@@ -1028,7 +1032,7 @@ export function evaluateInstalledCircuits(
             faultEnclosureStatus(publication.prospective_a, physicalCases, floor),
           ])
         : 'unresolved';
-    const combination = qualifyTestedDcProtectionCombination(context, circuit, a, dcStudy, ids);
+    const combination = qualifyTestedCombination(circuit, a, ids);
     if (combination)
       check(
         'tested-combination',
