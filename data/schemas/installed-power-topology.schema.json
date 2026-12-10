@@ -10,7 +10,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "const": "fitted-route-refinement.v1"
+          "enum": ["fitted-route-refinement.v1", "fitted-route-refinement.v2"]
         },
         "selection_digest": {
           "type": "string",
@@ -37,6 +37,7 @@
               "domain_id": {
                 "$ref": "#/$defs/id"
               },
+              "to_domain_id": { "$ref": "#/$defs/id" },
               "edge_ids": {
                 "type": "array",
                 "items": {
@@ -2310,6 +2311,43 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "fixed_protection": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^ac\\.[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+          "additionalProperties": { "$ref": "#/$defs/id" }
+        },
+        "standards_circuits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 28,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["circuit_id", "protection_instance_id", "scope"],
+            "properties": {
+              "circuit_id": { "$ref": "#/$defs/id" },
+              "protection_instance_id": { "$ref": "#/$defs/id" },
+              "scope": { "enum": ["branch", "feeder", "shore", "generator_output"] }
+            }
+          }
+        },
+        "protection_selectivity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "kind"],
+          "properties": {
+            "version": {
+              "enum": [
+                "ac-protection-selectivity.v1",
+                "ac-protection-selectivity.v2",
+                "ac-protection-selectivity.v3"
+              ]
+            },
+            "assumption_id": { "$ref": "#/$defs/id" },
+            "kind": { "enum": ["required", "advisory"] }
+          }
+        },
         "fixed_equipment": {
           "type": "object",
           "additionalProperties": false,
@@ -3771,7 +3809,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "const": "fitted-route-refinement.v1"
+          "enum": ["fitted-route-refinement.v1", "fitted-route-refinement.v2"]
         },
         "selection_digest": {
           "type": "string",
@@ -3798,6 +3836,7 @@
               "domain_id": {
                 "$ref": "#/$defs/id"
               },
+              "to_domain_id": { "$ref": "#/$defs/id" },
               "edges": {
                 "type": "array",
                 "items": {
@@ -4475,6 +4514,25 @@
         }
       ]
     },
+    "correction_temperature_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      }
+    },
+    "correction_installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "current_carrying_conductors", "insulation_temperature_c"],
+      "properties": {
+        "environment": { "type": "string", "minLength": 1 },
+        "current_carrying_conductors": { "type": "integer", "minimum": 1 },
+        "insulation_temperature_c": { "type": "number" }
+      }
+    },
     "conductor_leg": {
       "type": "object",
       "required": ["material", "area_mm2", "length_m", "insulation_type"],
@@ -4577,6 +4635,60 @@
             "ampacity_a": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "ampacity_correction": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "installed", "publications"],
+              "properties": {
+                "version": { "const": "scoped-conductor-ampacity.v1" },
+                "installed": { "$ref": "#/$defs/correction_installation" },
+                "publications": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "assumption_id",
+                      "source",
+                      "material",
+                      "area_mm2",
+                      "insulation_type",
+                      "installation",
+                      "routing",
+                      "bundle_size",
+                      "ambient_c",
+                      "conductor_temperature_c",
+                      "terminal_temperature_basis_c",
+                      "factor",
+                      "base_ampacity_a"
+                    ],
+                    "properties": {
+                      "assumption_id": { "$ref": "#/$defs/id" },
+                      "source": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["url", "locator"],
+                        "properties": {
+                          "url": { "type": "string", "format": "uri" },
+                          "locator": { "type": "string", "minLength": 1 }
+                        }
+                      },
+                      "material": { "type": "string", "minLength": 1 },
+                      "area_mm2": { "type": "number", "exclusiveMinimum": 0 },
+                      "insulation_type": { "type": "string", "minLength": 1 },
+                      "installation": { "$ref": "#/$defs/correction_installation" },
+                      "routing": { "type": "string", "minLength": 1 },
+                      "bundle_size": { "type": "integer", "minimum": 1 },
+                      "ambient_c": { "$ref": "#/$defs/correction_temperature_range" },
+                      "conductor_temperature_c": { "$ref": "#/$defs/correction_temperature_range" },
+                      "terminal_temperature_basis_c": { "type": "number" },
+                      "base_ampacity_a": { "type": "number", "exclusiveMinimum": 0 },
+                      "factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+                    }
+                  }
+                }
+              }
             },
             "maximum_clearing_s": {
               "type": "number",
@@ -4696,6 +4808,46 @@
         }
       }
     },
+    "circuit_protection_design": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "assumption_id"],
+      "anyOf": [{ "required": ["conductor_ampacity_above_nominal"] }, { "required": ["margins"] }],
+      "properties": {
+        "version": { "const": "circuit-protection-design.v1" },
+        "assumption_id": { "$ref": "#/$defs/id" },
+        "conductor_ampacity_above_nominal": { "const": true },
+        "margins": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["method", "target", "fraction"],
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "enum": ["add_to_demand", "minimum_unused_capacity", "maximum_utilization"]
+              },
+              "target": {
+                "enum": ["conductor", "protective_device", "equipment", "source", "voltage_drop"]
+              },
+              "fraction": { "type": "number", "minimum": 0 }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "method": { "const": "minimum_unused_capacity" } } },
+                "then": { "properties": { "fraction": { "exclusiveMaximum": 1 } } }
+              },
+              {
+                "if": { "properties": { "method": { "const": "maximum_utilization" } } },
+                "then": { "properties": { "fraction": { "exclusiveMinimum": 0, "maximum": 1 } } }
+              }
+            ]
+          }
+        }
+      }
+    },
     "installed_circuit": {
       "type": "object",
       "required": [
@@ -4747,6 +4899,23 @@
           "type": "number",
           "minimum": 0
         },
+        "tested_protection_combination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["combination_id", "upstream_protective_edge_id", "assumption_id"],
+          "properties": {
+            "combination_id": {
+              "$ref": "#/$defs/id"
+            },
+            "upstream_protective_edge_id": {
+              "$ref": "#/$defs/id"
+            },
+            "assumption_id": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        },
+        "protection_design": { "$ref": "#/$defs/circuit_protection_design" },
         "preferred_current_headroom_fraction": {
           "type": "number",
           "minimum": 0,
@@ -5068,6 +5237,78 @@
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._-]*$"
             },
+            "feeder": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["distribution_endpoint_id", "demands"],
+              "properties": {
+                "captive_key": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "controller_instance_id",
+                    "control_id",
+                    "assumption_id",
+                    "couplings"
+                  ],
+                  "properties": {
+                    "controller_instance_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "control_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "assumption_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "couplings": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 24,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["output_id", "demand_id", "protective_edge_id"],
+                        "properties": {
+                          "output_id": {
+                            "$ref": "#/$defs/id"
+                          },
+                          "demand_id": {
+                            "$ref": "#/$defs/id"
+                          },
+                          "protective_edge_id": {
+                            "$ref": "#/$defs/id"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "return_tap_assumption_id": { "$ref": "#/$defs/id" },
+                "distribution_endpoint_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "demands": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 24,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["demand_id", "maximum_power_w"],
+                    "properties": {
+                      "demand_id": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "maximum_power_w": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "noncoincidence": {
               "type": "object",
               "properties": {
@@ -5264,9 +5505,28 @@
     "automatic_dc_fault_basis": {
       "type": "object",
       "additionalProperties": false,
+      "dependentSchemas": {
+        "selectivity": { "properties": { "version": { "const": "automatic-dc-fault-basis.v4" } } }
+      },
       "properties": {
         "version": {
-          "enum": ["automatic-dc-fault-basis.v1", "automatic-dc-fault-basis.v2"]
+          "enum": [
+            "automatic-dc-fault-basis.v1",
+            "automatic-dc-fault-basis.v2",
+            "automatic-dc-fault-basis.v3",
+            "automatic-dc-fault-basis.v4"
+          ]
+        },
+        "selectivity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "kind", "interruption"],
+          "properties": {
+            "version": { "const": "dc-protection-selectivity.v1" },
+            "assumption_id": { "$ref": "#/$defs/id" },
+            "kind": { "enum": ["required", "advisory"] },
+            "interruption": { "const": "radial_open_only" }
+          }
         },
         "branch_return_taps": {
           "type": "array",

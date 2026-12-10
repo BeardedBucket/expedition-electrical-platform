@@ -1567,6 +1567,48 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     });
   });
 
+  it('reads the service curve at the fitted current and independently applies recovery', () => {
+    const f = fixture('dc', 'breaker');
+    const demand = loadEnvelope(f);
+    const app = f.app();
+    const ride = app.ride_through!;
+    ride.minimum_repeat_interval_s = 0.5;
+    ride.service_curve = {
+      version: 'protective-device-service-curve.v1',
+      source_ref_ids: app.source_ref_ids,
+      locator: 'Fictional repeated service, figure one',
+      earliest_operation: [
+        {
+          interpolation: 'linear',
+          points: [
+            { current_a: 12, time_s: 0.08 },
+            { current_a: 16, time_s: 0.05 },
+          ],
+        },
+      ],
+    };
+    demand.timed_a = 14;
+    demand.timed_duration_s = 0.05;
+    demand.timed_kind = 'repeating';
+    demand.timed_minimum_interval_s = 0.4;
+    const proof = () => (sizing(f).output as { service_events: object[] }).service_events;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+    demand.timed_minimum_interval_s = 1;
+    expect(proof()).toMatchObject([
+      {
+        protector: 'satisfied',
+        protector_nonoperation: {
+          service_curve: { locator: 'Fictional repeated service, figure one' },
+        },
+      },
+    ]);
+    demand.timed_duration_s = 0.07;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+    demand.timed_duration_s = 0.05;
+    delete ride.service_curve;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+  });
+
   it('carries an explicit owner default through Phases 4/5/3 without a standards plan and seals the chosen version', () => {
     const f = fixture('dc', 'breaker', undefined, ownerProfile);
     f.circuit.sizing!.cases[0]!.loads[0]!.duty = {
@@ -1881,6 +1923,91 @@ describe('fitted branch protection and wiring in Phase 3', () => {
       content_sha256: 'ed0ef8d2cc1e94ee6bdfe0a7d819b7e795f1a6f4ac6c0a95a24710bfeceb239b',
       remainingFixtureValues:
         'Synthetic operating and fitted limits. No manufacturer or installation approval.',
+    });
+  });
+
+  it('sizes the common load once in every independently enforced operating state', () => {
+    const f = fixture('dc', 'breaker');
+    const intent = f.circuit.sizing!;
+    const ordinary = intent.cases[0]!;
+    const base = loadEnvelope(f);
+    base.continuous_a = 40;
+    const inputPort = f.sink.ports!.find(({ id }) => id === 'input')!;
+    const route = f.input.requirements.supplies.find(({ id }) => id === 'fitted-branch')!;
+    for (const [name, amperes] of [
+      ['second', 30],
+      ['common', 10],
+    ] as const) {
+      const from = route.to;
+      const binding = 'sink.' + name;
+      const edge = 'fixture-' + name;
+      f.sink.ports!.push({
+        ...inputPort,
+        id: name,
+        circuit_operating_envelopes: [{ ...base, id: name, continuous_a: amperes }],
+      });
+      f.topology.bindings.push({
+        id: binding,
+        instance_id: 'sink',
+        port_id: name,
+        domain_id: 'fitted',
+      });
+      f.topology.edges.push({ id: edge, kind: 'wire', from, to: binding });
+      route.to = binding;
+      route.edge_ids.push(edge);
+      ordinary.loads.push({ binding_id: binding, envelope_id: name });
+    }
+    f.circuit.continuous_load_a = 80;
+    f.app().continuous_a = 80;
+    intent.provisional_drop = {
+      kind: 'volts',
+      value: 0.05,
+      basis_voltage_v: 24,
+      assumption_id: 'circuit-design',
+    };
+    f.upstream.ports!.find(
+      ({ id }) => id === 'feed',
+    )!.circuit_operating_envelopes![0]!.continuous_a = 100;
+    expect(sizing(f)).toMatchObject({ output: { requirements: { continuous_required_a: 80 } } });
+
+    const independent = ordinary.loads.splice(1, 1)[0]!;
+    intent.cases.push({
+      id: 'second-state',
+      direction: 'forward',
+      sources: structuredClone(ordinary.sources),
+      loads: [independent, ordinary.loads[1]!],
+    });
+    expect(sizing(f)).toMatchObject({ output: { requirements: { continuous_required_a: null } } });
+    f.sink.operating_exclusion_controls = [
+      {
+        id: 'fixture-interlock',
+        kind: 'interlock',
+        source_ref_ids: ['fixture.manual'],
+        states: [
+          { id: 'first-and-common', enabled_outputs: ['input', 'common'] },
+          { id: 'second-and-common', enabled_outputs: ['second', 'common'] },
+        ],
+      },
+    ];
+    intent.noncoincidence = {
+      controller_instance_id: 'sink',
+      control_id: 'fixture-interlock',
+      assumption_id: 'circuit-design',
+      states: [
+        { case_id: ordinary.id, state_id: 'first-and-common' },
+        { case_id: 'second-state', state_id: 'second-and-common' },
+      ],
+      connections: ['input', 'second', 'common'].map((port) => ({
+        controller_binding_id: 'sink.' + port,
+        load_binding_id: 'sink.' + port,
+        wire_edge_ids: [],
+      })),
+    };
+    expect(sizing(f)).toMatchObject({
+      output: {
+        requirements: { continuous_required_a: 50 },
+        diversity: { method: 'interlock', connected_load_a: 80, design_case_maximum_a: 50 },
+      },
     });
   });
 

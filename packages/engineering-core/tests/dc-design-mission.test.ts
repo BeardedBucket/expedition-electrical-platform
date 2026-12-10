@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { designDcSystems, parseDcDesign } from '../src/dc-system-design.js';
 import type { DcDesignInput } from '../src/dc-system-design.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { missionAcReference, missionReference } from './fixtures/mission-design-products.js';
 
@@ -35,6 +36,50 @@ function findings(input: ReturnType<typeof fitted>['candidate']) {
     ).values(),
   ];
 }
+
+it('evaluates an advisory storage margin on compatible fitted missions with different capacity', () => {
+  const fixture = missionReference({
+    id: 'fictional-storage-capacity-advice',
+    horizon_h: 2,
+    initialAboveReserveWh: 800,
+  });
+  const basis = {
+    version: 'storage-reserve-margin.v1',
+    assumption_id: fixture.installation.assumption_id,
+    required_above_reserve_wh: 500,
+    preference: { method: 'add_to_demand', fraction: 0.2 },
+  } as const;
+  const output = fitted({
+    ...fixture,
+    storage: { ...fixture.storage, reserve_margin: basis },
+  });
+  const { artifact, candidate } = output;
+  captureEngineeringProof('e8-v24-storage-reserve-margin', artifact);
+  expect(artifact.schema_version).toBe('dc-system-design-result.v24');
+  expect(candidate.status).toBe('satisfied');
+  const margin = candidate.storage_reserve_margin!;
+  expect(margin).toMatchObject({
+    unit: 'Wh',
+    recommendation: 'within_preference',
+    preferred_capacity: 600,
+    mandatory_absolute_reserve_wh: candidate.energy.reserve_wh,
+  });
+  const narrowed = fitted({
+    ...fixture,
+    storage: {
+      ...fixture.storage,
+      maximum_soc: (margin.mandatory_absolute_reserve_wh! + 550) / margin.usable_storage_wh!,
+      initial_soc: (margin.mandatory_absolute_reserve_wh! + 520) / margin.usable_storage_wh!,
+      reserve_margin: basis,
+    },
+  });
+  expect(narrowed.candidate.status).toBe('satisfied');
+  expect(narrowed.candidate.storage_reserve_margin).toMatchObject({
+    recommendation: 'limited_headroom',
+    mandatory_absolute_reserve_wh: candidate.energy.reserve_wh,
+  });
+  expect(parseDcDesign(JSON.stringify(artifact)).result_digest).toBe(artifact.result_digest);
+}, 90_000);
 
 describe('E6A fitted mission adequacy', () => {
   it('fits battery and DC distribution without any charging equipment', () => {

@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import { qualifiedAcProfile } from './ac-design-fitting.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
@@ -184,6 +185,7 @@ function stringNetwork(
     const wireRows = [];
     for (const { leg, from, to } of string.wires) {
       const conductor = circuitLegResistance(leg, (id) => projectWitness(context, id));
+      const ampacity = correctedConductorAmpacity(leg, (id) => projectWitness(context, id));
       const contact = [from, to].map((term) =>
         basis.field_contacts.filter(
           (row) =>
@@ -201,6 +203,7 @@ function stringNetwork(
       });
       if (
         conductor === undefined ||
+        ampacity === undefined ||
         !leg.thermal ||
         !projectWitness(context, leg.thermal.assumption_id) ||
         contact.some((hits) => hits.length !== 1) ||
@@ -210,7 +213,7 @@ function stringNetwork(
       const contacts = contact.reduce((sum, hits) => sum + hits[0]!.resistance_ohm, 0);
       wireRows.push({
         resistance: conductor + contacts,
-        capacity: Math.min(leg.thermal.ampacity_a, ...(caps as number[])),
+        capacity: Math.min(ampacity, ...(caps as number[])),
       });
     }
     const protector = string.protector;

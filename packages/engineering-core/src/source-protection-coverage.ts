@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import {
   storagePhysicalBinding,
   type evaluateInstalledStorageAssembly,
@@ -670,9 +671,13 @@ function integralCheck(
     return 'unresolved';
   const legs = usesShortReturn ? [current] : [current, returning!];
   if (legs.some((leg) => leg.insulation_voltage_v === undefined)) return 'unresolved';
+  const ampacities = legs.map((leg) =>
+    correctedConductorAmpacity(leg, (id) => projectWitness(context, id)),
+  );
+  if (ampacities.some((limit) => limit === undefined)) return 'unresolved';
   const primaryStatus = legs.every(
-    (leg) =>
-      leg.thermal!.ampacity_a >= published.protected_conductor_minimum_a &&
+    (leg, index) =>
+      ampacities[index]! >= published.protected_conductor_minimum_a &&
       leg.insulation_voltage_v! >= claim.maximum_voltage_v &&
       leg.thermal!.maximum_clearing_s >= published.maximum_clearing_s &&
       leg.thermal!.withstand_a2s >= claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
@@ -903,7 +908,9 @@ function fullDutyParallelFit(
             !conditions?.length,
         )?.value;
         const ambient = original.thermal!.ambient_c;
-        const maximumNormal = Math.max(protectedCurrent, original.thermal!.ampacity_a);
+        const ampacity = correctedConductorAmpacity(original, (id) => projectWitness(context, id));
+        if (ampacity === undefined) return ['unresolved' as const];
+        const maximumNormal = Math.max(protectedCurrent, ampacity);
         return [
           typeof railCurrent === 'number' && typeof railVoltage === 'number'
             ? railCurrent >= maximumNormal && railVoltage >= voltage
@@ -939,6 +946,140 @@ export function installedFaultConnectivity(
     sources: discoverSources(context, assembly),
     verifiedOpen,
   };
+}
+
+/** The same feeder may protect conductors up to the next branch contact.
+ * The v4 fault proof owns the exact physical exposure of each section. The
+ * local short return of a positive line lead is a separate verified tap. */
+function feederApproachFit(
+  context: InstalledSystemContext,
+  automatic: AutomaticDcFaultEvaluation,
+  proof: NonNullable<ReturnType<ReturnType<typeof evaluateInstalledCircuits>['get']>>,
+  wireId: string,
+  runs: ReadonlyMap<string, FittedRunEvidence>,
+  physicalEndpoints: ReadonlyMap<string, string>,
+) {
+  const { run, conflict } = runs.get(wireId) ?? {};
+  const wire = context.edges.get(wireId);
+  const application = proof.protection_application?.application;
+  const workingVoltage = proof.circuit.fault && proof.circuit.working_voltage_v.max;
+  const nominal = application?.nominal_a ?? application?.continuous_a;
+  const dropScope = proof.circuit.sizing?.feeder?.distribution_endpoint_id;
+  if (
+    !dropScope ||
+    !run ||
+    conflict ||
+    wire?.kind !== 'wire' ||
+    run.parallel_feeder ||
+    workingVoltage === undefined ||
+    nominal === undefined ||
+    context.decisions.find(({ id }) => id === 'automatic-dc-faults')?.status !== 'satisfied'
+  )
+    return false;
+  const byCut = context.topology.installed_circuits ?? [];
+  const inScope = context.request.requirements.supplies.some(({ edge_ids }) => {
+    const feeder = edge_ids.indexOf(proof.circuit.protective_edge_id);
+    const at = edge_ids.indexOf(wireId);
+    if (feeder < 0 || at <= feeder) return false;
+    const approach = edge_ids.slice(feeder + 1, at + 1).map((id) => context.edges.get(id));
+    const next = edge_ids.slice(at + 1).find((id) => context.edges.get(id)?.kind !== 'wire');
+    return (
+      approach.every(
+        (edge, index) =>
+          edge?.kind === 'wire' && (index === 0 || edge.from === approach[index - 1]?.to),
+      ) &&
+      approach[0]?.to === dropScope &&
+      byCut.some((branch) => branch.protective_edge_id === next && !branch.sizing?.feeder)
+    );
+  });
+  if (!inScope) return false;
+  // Require actual fault exposure for the wire rather than borrowing the
+  // overall receipt from a graph whose fault sites do not include this run.
+  if (
+    !automatic.coordination_locations.some(
+      (site) =>
+        site.status === 'satisfied' &&
+        site.sources.some(({ path }) => path.some(({ id }) => id === wireId)),
+    )
+  )
+    return false;
+
+  const legFits = (
+    leg: typeof run.outgoing,
+    terminations: typeof run.terminations,
+    endIds: readonly string[],
+    conductor: 'positive' | 'negative',
+  ) => {
+    const ampacity = correctedConductorAmpacity(
+      leg,
+      (id) => projectWitness(context, id),
+      proof.circuit.ambient_c,
+    );
+    if (
+      ampacity === undefined ||
+      ampacity < nominal ||
+      (proof.circuit.protection_design?.conductor_ampacity_above_nominal && ampacity === nominal) ||
+      (leg.insulation_voltage_v ?? 0) < workingVoltage ||
+      endIds.length !== 2 ||
+      terminations?.length !== 2
+    )
+      return false;
+    return endIds.every((id) => {
+      const binding = context.bindings.get(physicalEndpoints.get(id) ?? id);
+      const attachment = terminations.find(
+        ({ endpoint_id, conductor: pole }) => endpoint_id === id && pole === conductor,
+      );
+      if (!binding || !attachment?.point_id) return false;
+      const model = context.componentFor(binding.instance_id);
+      const point = model.connection_points?.find(({ id }) => id === attachment.point_id);
+      const rating = point?.termination_rating;
+      const physical = model.physical_connection_model;
+      return !!(
+        point &&
+        rating &&
+        rating.source_ref_ids.every((id) => model.source_refs?.some((ref) => ref.id === id)) &&
+        !rating.additional_conditions?.length &&
+        context.canUse(model, 'connection_points.' + point.id) &&
+        context.canUse(model, 'physical_connection_model') &&
+        physical?.groups.some(
+          ({ port_id, terminal_ids }) =>
+            port_id === binding.port_id && terminal_ids.includes(point.id),
+        ) &&
+        physical?.terminals.some(
+          ({ point_id, conductor: pole }) => point_id === point.id && pole === conductor,
+        ) &&
+        Object.entries(
+          circuitTerminationChecks(
+            leg,
+            attachment,
+            rating,
+            workingVoltage,
+            'dc',
+            proof.circuit.ambient_c,
+            undefined,
+            nominal,
+          ),
+        ).every(([key, status]) => key === 'fault_withstand' || status === 'satisfied')
+      );
+    });
+  };
+  if (!legFits(run.outgoing, run.terminations, [wire.from, wire.to], 'positive')) return false;
+  if (run.fault_return_wire_edge_id) {
+    const branch = byCut.find((row) =>
+      row.runs.some(({ wire_edge_id }) => wire_edge_id === run.fault_return_wire_edge_id),
+    );
+    const branchEdge = context.edges.get(branch?.protective_edge_id ?? '');
+    return (
+      branchEdge?.kind === 'conductive' &&
+      branchEdge.from === wire.to &&
+      automatic.verifiedShortReturns.has(run.fault_return_wire_edge_id)
+    );
+  }
+  return !!(
+    run.return_leg &&
+    run.return_endpoints &&
+    legFits(run.return_leg, run.return_terminations, run.return_endpoints, 'negative')
+  );
 }
 
 export function evaluateSourceProtectionCoverage(
@@ -1002,6 +1143,20 @@ export function evaluateSourceProtectionCoverage(
     nodes: reachable(graph, r.source.endpoint, candidates).nodes,
   }));
   const wireCoverage = new Map<string, { status: PassportStatus; decision_id: string }[]>();
+  const nested =
+    topology.fitted_route_realization?.version === 'fitted-route-refinement.v2' &&
+    topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v4' &&
+    automatic;
+  const qualifiedLineLeads = new Map<string, boolean>();
+  const sideOf = new Map<string, ReturnType<typeof reachable>>();
+  const beforeContact = (endpoint: string, contact: string) => {
+    const key = JSON.stringify([endpoint, contact]);
+    const cached = sideOf.get(key);
+    if (cached) return cached;
+    const result = reachable(graph, endpoint, new Set([contact]));
+    sideOf.set(key, result);
+    return result;
+  };
   for (const item of reachableSources) {
     const { source, traversed } = item;
     const wires = [...traversed].filter((id) => edges.get(id)?.kind === 'wire').sort();
@@ -1028,10 +1183,25 @@ export function evaluateSourceProtectionCoverage(
       .filter((x) => x !== item && wires.some((w) => x.traversed.has(w)))
       .map((x) => x.source.endpoint);
     const rows = wires.map((id) => {
+      const contacts = nested
+        ? [...candidates].filter((edgeId) => traversed.has(edgeId)).sort()
+        : frontier;
       const proven = new Set(
-        frontier.filter((edgeId) => {
+        contacts.filter((edgeId) => {
           const proof = fitted.get(edgeId),
             edge = edges.get(edgeId)!;
+          const nearSide = nested ? beforeContact(source.endpoint, edgeId) : before;
+          const unexplainedFeed = nested
+            ? reachableSources.some(
+                ({ source: other }) =>
+                  beforeContact(other.endpoint, edgeId).nodes.has(edge.from) &&
+                  !proof?.circuit.fault?.feed_endpoints?.includes(other.endpoint),
+              )
+            : possibleSources.some(
+                (s) =>
+                  s.nodes.has(edge.from) &&
+                  !proof?.circuit.fault?.feed_endpoints?.includes(s.endpoint),
+              );
           if (
             !complete ||
             !proof ||
@@ -1039,22 +1209,33 @@ export function evaluateSourceProtectionCoverage(
             proof.sizing !== 'satisfied' ||
             !source.certain ||
             !proof.circuit.fault?.feed_endpoints?.includes(source.endpoint) ||
-            possibleSources.some(
-              (s) =>
-                s.nodes.has(edge.from) &&
-                !proof.circuit.fault!.feed_endpoints!.includes(s.endpoint),
-            ) ||
-            !proof.circuit.runs.some((r) => r.wire_edge_id === id)
+            unexplainedFeed
           )
             return false;
           const route = request.requirements.supplies.find((s) => s.id === proof.circuit.supply_id);
+          const owned = proof.circuit.runs.some((r) => r.wire_edge_id === id);
+          if (!owned) {
+            if (!nested || !proof.circuit.sizing?.feeder) return false;
+            const key = JSON.stringify([edgeId, id]);
+            if (!qualifiedLineLeads.has(key))
+              qualifiedLineLeads.set(
+                key,
+                feederApproachFit(context, nested, proof, id, runs, physicalEndpoints),
+              );
+            if (!qualifiedLineLeads.get(key)) return false;
+          }
           // A route fitted in one direction is no proof of the opposite fault
           // supply. Any alternate uncut route will still appear in the BFS.
           return (
-            !!route &&
-            before.nodes.has(edge.from) &&
-            !before.nodes.has(edge.to) &&
-            route.edge_ids.indexOf(id) > route.edge_ids.indexOf(edgeId)
+            nearSide.nodes.has(edge.from) &&
+            !nearSide.nodes.has(edge.to) &&
+            (owned
+              ? !!route && route.edge_ids.indexOf(id) > route.edge_ids.indexOf(edgeId)
+              : request.requirements.supplies.some(
+                  (path) =>
+                    path.edge_ids.includes(edgeId) &&
+                    path.edge_ids.indexOf(id) > path.edge_ids.indexOf(edgeId),
+                ))
           );
         }),
       );
@@ -1102,7 +1283,7 @@ export function evaluateSourceProtectionCoverage(
                 : uncut
                   ? 'uncovered_fault_path'
                   : 'unqualified_device_or_scope',
-        candidate_protective_edges: frontier,
+        candidate_protective_edges: contacts,
         qualified_protective_edges: [...proven],
         shared_fault_sources: feeds.filter((f) =>
           reachableSources.find((r) => r.source.endpoint === f)!.traversed.has(id),

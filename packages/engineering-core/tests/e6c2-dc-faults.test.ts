@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { ComponentLibraryRecord } from '../src/component-library.js';
+import { verifySyntheticRecord } from './fixtures/verification.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import { passportDigest } from '../src/portable-json.js';
@@ -8,6 +10,7 @@ import { solveDcFaultNetwork } from '../src/dc-fault-network.js';
 import { missionReference } from './fixtures/mission-design-products.js';
 import { designHighDutyRequirements } from './fixtures/dc-design-products.js';
 import { fittedPort, revisedFixture } from './fixtures/parallel-conductor-products.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 
 const range = (min: number, max = min) => ({ min, max });
 
@@ -297,6 +300,227 @@ describe('v2 physical DC fault qualification', () => {
   const site = (data: PhysicalReceipt, suffix: string) =>
     data.locations.find(({ location }) => location.endsWith(suffix))!;
   const cut = 'branch-protector.auxiliary-drive.device';
+
+  it('retains binding edition, exact exception witness and unresolved or physically inapplicable rule scope', () => {
+    const scope_id = 'fictional-marine-branch';
+    const premiseAssumption = 'fictional.marine-branch-rule-scope';
+    const ordinary = [
+      'covered_boat_manufacturing_scope',
+      'inboard_gasoline_engine',
+      'permanently_installed_circuit',
+      'ordinary_ungrounded_conductor',
+    ].map((id) => ({ id, value: true, assumption_id: premiseAssumption }));
+    const exclusions = [
+      'current_limiting_resistance_conductor',
+      'secondary_ignition_conductor',
+      'short_appliance_pigtail',
+      'cranking_motor_supply',
+    ].map((id) => ({ id, value: false, assumption_id: premiseAssumption }));
+    const plan = {
+      version: 'electrical-standards-plan.v2',
+      registry_version: 'expedition-2026-12-09.v2',
+      installation: { class: 'boat', country: 'US', assessment: 'new', date: '2026-12-09' },
+      selections: [{ profile_id: 'us-33cfr-183-i-2025', use: 'binding' }],
+      circuits: [
+        {
+          id: scope_id,
+          scope: 'branch',
+          domain: 'dc',
+          premises: [...ordinary, ...exclusions],
+        },
+      ],
+    } satisfies NonNullable<DcDesignInput['standards_plan']>;
+    const result = designDcSystems({
+      ...input,
+      assumptions: [
+        ...input.assumptions,
+        {
+          id: premiseAssumption,
+          origin: 'project',
+          statement:
+            'Fictional boat manufacturing and branch classification. The independently varied exception case uses the short final appliance lead in this fixture. No new regulatory applicability is asserted outside this synthetic branch.',
+        },
+      ],
+      installation: { ...input.installation, source_to_protector_length_m: 0.05 },
+      loads: input.loads.map((load) => ({
+        ...load,
+        branch_length_m: 0.17,
+        standards_circuit_id: scope_id,
+      })),
+      standards_plan: plan,
+    });
+    expect(result.schema_version).toBe('dc-system-design-result.v24');
+    captureEngineeringProof('e8-v24-standards-dispositions', result);
+    const installed = result.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    const ruleId = 'us-183-455-c1-low-voltage-cap';
+    const standardTrace = (proof: typeof installed) =>
+      proof.decisions.find(({ id }) => id === 'installed-standards:' + cut)?.output;
+    expect(standardTrace(installed)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'applied',
+          authority: 'binding',
+          adoption: expect.objectContaining({ country: 'US' }),
+        }),
+      ]),
+    });
+    const replay = (standards_plan: typeof plan) =>
+      evaluateInstalledSystem(
+        {
+          ...installed.input,
+          requirements: { ...installed.input.requirements, standards_plan },
+        },
+        input.catalog,
+      );
+    const pigtail = { ...exclusions[2]!, value: true };
+    const premises = [
+      ...ordinary,
+      ...exclusions.map((row) => (row.id === pigtail.id ? pigtail : row)),
+    ];
+    const excepted = replay({ ...plan, circuits: [{ ...plan.circuits[0]!, premises }] });
+    expect(standardTrace(excepted)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'exception_applies',
+          exception_premises: [pigtail],
+        }),
+      ]),
+    });
+    const missing = replay({ ...plan, circuits: [{ ...plan.circuits[0]!, premises: ordinary }] });
+    expect(standardTrace(missing)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({ id: ruleId, disposition: 'unresolved', exception_premises: [] }),
+      ]),
+    });
+    const unrelated = replay({ ...plan, installation: { ...plan.installation, class: 'rv' } });
+    expect(standardTrace(unrelated)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'inapplicable',
+          exception_premises: [],
+        }),
+      ]),
+    });
+  }, 90_000);
+
+  it('reconstructs declared branch ceiling and advisory margins from the fitted legs', () => {
+    const assumedBy = input.installation.assumption_id;
+    const catalog = input.catalog.map((record) => {
+      const spec = record.circuit_protection;
+      return spec?.kind !== 'breaker'
+        ? record
+        : revisedFixture(record, {
+            circuit_protection: {
+              ...spec,
+              applications: spec.applications.map((application) => ({
+                ...application,
+                nominal_a: application.nominal_a ?? application.continuous_a,
+              })),
+            },
+          });
+    });
+    const proposed = designDcSystems({
+      ...input,
+      catalog,
+      automatic_dc_fault_basis: {
+        ...input.automatic_dc_fault_basis!,
+        version: 'automatic-dc-fault-basis.v3',
+      },
+      loads: input.loads.map((load) => ({
+        ...load,
+        protection_design: {
+          version: 'circuit-protection-design.v1',
+          assumption_id: assumedBy,
+          conductor_ampacity_above_nominal: true,
+          margins: [
+            { target: 'conductor', method: 'add_to_demand', fraction: 0.2 },
+            { target: 'conductor', method: 'maximum_utilization', fraction: 0.8 },
+            { target: 'voltage_drop', method: 'maximum_utilization', fraction: 0.001 },
+          ],
+        },
+      })),
+    });
+    expect(proposed.schema_version).toBe('dc-system-design-result.v23');
+    captureEngineeringProof('e8-dc-branch-protection', proposed);
+    const proof = proposed.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    expect(proof.evaluator_revision).toBe('installed-system-proof/1.27.0');
+    const id = 'circuit:' + cut + ':project-conductor-protection-ceiling';
+    const solved = proof.decisions.find((decision) => decision.id === id)!;
+    expect(solved.status).toBe('satisfied');
+    expect(
+      proof.decisions.find(({ id }) => id === 'installed-design-margins:' + cut),
+    ).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        authority_established: true,
+        margins: expect.arrayContaining([
+          expect.objectContaining({ target: 'voltage_drop', recommendation: 'limited_headroom' }),
+        ]),
+      },
+    });
+    const { selected_nominal_ocpd_a: nominal } = solved.inputs as {
+      selected_nominal_ocpd_a: number;
+    };
+    const fitted = proof.input.architecture.power_topology;
+    const changed = evaluateInstalledSystem(
+      {
+        ...proof.input,
+        architecture: {
+          ...proof.input.architecture,
+          power_topology: {
+            ...fitted,
+            installed_circuits: fitted.installed_circuits!.map((circuit) =>
+              circuit.protective_edge_id !== cut
+                ? circuit
+                : {
+                    ...circuit,
+                    runs: circuit.runs.map((run) => ({
+                      ...run,
+                      return_leg: {
+                        ...run.return_leg!,
+                        thermal: { ...run.return_leg!.thermal!, ampacity_a: nominal },
+                      },
+                    })),
+                  },
+            ),
+          },
+        },
+      },
+      catalog,
+    );
+    expect(changed.decisions.find((decision) => decision.id === id)).toMatchObject({
+      status: 'blocked',
+      inputs: { corrected_ampacity_a: nominal, selected_nominal_ocpd_a: nominal },
+    });
+  }, 90_000);
+
+  it('carries exact branch standards scope through requirements-driven fitting and the Passport', () => {
+    const scope = 'fictional-transportable-branch';
+    const declaration = designDcSystems({
+      ...input,
+      loads: input.loads.map((load) => ({ ...load, standards_circuit_id: scope })),
+      standards_plan: {
+        version: 'electrical-standards-plan.v1',
+        registry_version: 'expedition-2026-12-09.v2',
+        installation: { class: 'mobile_transportable_unit', assessment: 'new', date: '2026-12-09' },
+        circuits: [{ id: scope, scope: 'branch', domain: 'dc' }],
+        selections: [{ profile_id: 'iec-60364-7-717-2026', use: 'binding' }],
+      },
+    });
+    const proof = declaration.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    captureEngineeringProof('e8-dc-standards-applicability-hold', declaration);
+    expect(proof.decisions.find(({ id }) => id === 'installed-standards:' + cut)).toMatchObject({
+      status: 'unresolved',
+      inputs: { scope_id: scope, scope_matches: true },
+      output: {
+        profiles: [{ scope: 'unresolved', adoption: null }],
+        applied_rules: [],
+      },
+    });
+  }, 90_000);
 
   it('qualifies independently placed line- and load-side fault connections', () => {
     const candidate = design.candidates[0]!;
@@ -600,6 +824,357 @@ describe('v2 physical DC fault qualification', () => {
     });
     expect(resistive.data.circuit_studies[0]?.coverage_digest).not.toBe(scope.coverage_digest);
     expect(resistive.decision.status).toBe('unresolved');
+  });
+
+  it('uses a wider exact protector study and withholds physical exposure without part bounds', () => {
+    const legacy = topology.automatic_dc_faults!;
+    const baseline = faultsOf(reprove({}));
+    const scope = {
+      protective_edge_id: cut,
+      coverage_digest: baseline.circuit_studies[0]!.coverage_digest!,
+    };
+    const explicit = range(8, 250);
+    const installed_circuits = narrowedExplicit(explicit);
+    const exact = reprove({
+      installed_circuits,
+      automatic_dc_faults: {
+        ...legacy,
+        basis: { ...legacy.basis, version: 'automatic-dc-fault-basis.v3' },
+        explicit_circuit_scopes: [scope],
+      },
+    });
+    const { decision, data } = receipt(exact);
+    expect(data).toMatchObject({ version: 'automatic-dc-fault-receipt.v3' });
+    expect(data.circuit_studies[0]).toMatchObject({
+      status: 'satisfied',
+      effective: explicit,
+    });
+    expect(data.circuit_studies[0]!.derived!.max).toBeLessThan(180);
+    expect(stage(exact, 'interruption')).toBe('unresolved');
+    expect(stage(exact, 'clearing')).toBe('unresolved');
+    expect(
+      data.physical_exposures.some(
+        (part) =>
+          'effective_exposure_status' in part && part.effective_exposure_status === 'unresolved',
+      ),
+    ).toBe(true);
+    expect(decision.status).toBe('unresolved');
+  });
+
+  it('holds an exact fitted 850 A application when 600–800 A reconstruction conflicts with 650–950 A', () => {
+    const { source: _source, distribution_groups: _groups, ...base } = input;
+    const bank = input.catalog.find(({ battery }) => battery)!;
+    const automatic = input.automatic_dc_fault_basis!;
+    const bankResponse = automatic.sources.find(({ component_id }) => component_id === bank.id)!;
+    const currentBand = bankResponse.response;
+    if (currentBand.kind !== 'resistive_voltage_source')
+      throw new Error('Expected the fictional battery model');
+    const catalog = input.catalog.map((record) => {
+      const spec = record.circuit_protection;
+      return spec?.kind !== 'breaker'
+        ? record
+        : revisedFixture(record, {
+            circuit_protection: {
+              ...spec,
+              applications: spec.applications.map((row) => ({
+                ...row,
+                interruption: { ...row.interruption, prospective_a: range(12, 850) },
+                total_clearing: { ...row.total_clearing!, prospective_a: range(12, 850) },
+              })),
+            },
+          });
+    });
+    // The short fictional feed makes the target interval physically possible:
+    // its loop resistance remains below 24 V / 800 A with positive battery resistance.
+    const generated = designDcSystems({
+      ...base,
+      catalog,
+      installation: {
+        ...base.installation,
+        feeder_length_m: 0.25,
+        converter_lead_length_m: 0.25,
+        source_to_protector_length_m: 0.05,
+      },
+      loads: base.loads.map((load) => ({ ...load, branch_length_m: 0.3 })),
+      automatic_dc_fault_basis: {
+        ...automatic,
+        version: 'automatic-dc-fault-basis.v4',
+        sources: [bankResponse],
+        coincident: [],
+      },
+    });
+    const proof = generated.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    const installed = proof.input;
+    const fitted = installed.architecture.power_topology;
+    const baseline = fitted.automatic_dc_faults!;
+    const contactStudy = (proof: ReturnType<typeof evaluateInstalledSystem>) =>
+      faultsOf(proof).circuit_studies.find(({ id }) => id === cut)!;
+    const original = contactStudy(proof).derived!;
+    const volts = bankResponse.voltage_v.max;
+    // Derive an independent fictional battery resistance from the stated
+    // loop geometry and target currents. The production solver then reruns
+    // every physical site and commits the resulting state inventory.
+    const internal_resistance_ohm = range(
+      currentBand.internal_resistance_ohm.min + volts / 800 - volts / original.max,
+      currentBand.internal_resistance_ohm.max + volts / 600 - volts / original.min,
+    );
+    const basis = {
+      ...baseline.basis,
+      sources: [{ ...bankResponse, response: { ...currentBand, internal_resistance_ohm } }],
+    };
+    const evaluate = (
+      automatic: typeof baseline,
+      installed_circuits = fitted.installed_circuits!,
+    ) =>
+      evaluateInstalledSystem(
+        {
+          ...installed,
+          architecture: {
+            ...installed.architecture,
+            power_topology: { ...fitted, automatic_dc_faults: automatic, installed_circuits },
+          },
+        },
+        catalog,
+      );
+    const reconstructed = evaluate({ ...baseline, basis });
+    const { derived, coverage_digest } = contactStudy(reconstructed);
+    expect(derived?.min).toBeCloseTo(600, 9);
+    expect(derived?.max).toBeCloseTo(800, 9);
+    expect(stage(reconstructed, 'interruption')).toBe('satisfied');
+    expect(stage(reconstructed, 'clearing')).toBe('satisfied');
+    const explicit = range(650, 950);
+    const changed = evaluate(
+      {
+        ...baseline,
+        basis,
+        explicit_circuit_scopes: [{ protective_edge_id: cut, coverage_digest: coverage_digest! }],
+      },
+      fitted.installed_circuits!.map((circuit) =>
+        circuit.protective_edge_id !== cut
+          ? circuit
+          : {
+              ...circuit,
+              fault: {
+                prospective_a: explicit,
+                dc_time_constant_ms: 1,
+                maximum_clearing_s: 0.002,
+                basis_id: basis.assumption_id,
+                feed_endpoints: ['storage.dc'],
+              },
+            },
+      ),
+    );
+    expect(contactStudy(changed)).toMatchObject({
+      status: 'unresolved',
+      current_evidence_disagrees: true,
+      effective: range(0, 950),
+      explicit: { prospective_a: explicit },
+      clearing_floor_status: 'unestablished',
+      upper_interruption_obligation_a: 950,
+    });
+    expect(stage(changed, 'interruption')).toBe('unresolved');
+    expect(stage(changed, 'clearing')).toBe('unresolved');
+    expect(faultsOf(changed).physical_exposures).toContainEqual(
+      expect.objectContaining({ effective_exposure_status: 'unresolved' }),
+    );
+  }, 90_000);
+
+  it('reconciles partially overlapping, disjoint and stale evidence through fitted contacts', () => {
+    const study = topology.automatic_dc_faults!;
+    const basis = { ...study.basis, version: 'automatic-dc-fault-basis.v4' as const };
+    const baseline = faultsOf(reprove({ automatic_dc_faults: { ...study, basis } }));
+    const original = baseline.circuit_studies.find(({ id }) => id === cut)!;
+    const derived = original.derived!;
+    const upper = 250;
+    const scope = { protective_edge_id: cut, coverage_digest: original.coverage_digest! };
+    const scoped = (prospective: Band, coverage = scope) =>
+      reprove({
+        installed_circuits: narrowedExplicit(prospective),
+        automatic_dc_faults: { ...study, basis, explicit_circuit_scopes: [coverage] },
+      });
+
+    for (const explicit of [range(derived.min + 1, upper), range(derived.max + 1, upper)]) {
+      const proof = scoped(explicit);
+      const data = faultsOf(proof);
+      expect(proof.evaluator_revision).toBe('installed-system-proof/1.28.0');
+      expect(data.version).toBe('automatic-dc-fault-receipt.v4');
+      expect(data.circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+        status: 'unresolved',
+        derived,
+        explicit: { prospective_a: explicit },
+        effective: range(0, upper),
+        upper_interruption_obligation_a: upper,
+        clearing_floor_status: 'unestablished',
+        current_evidence_disagrees: true,
+      });
+      expect(stage(proof, 'interruption')).toBe('unresolved');
+      expect(stage(proof, 'clearing')).toBe('unresolved');
+      expect(data.physical_exposures).toContainEqual(
+        expect.objectContaining({ effective_exposure_status: 'unresolved' }),
+      );
+    }
+
+    const covered = faultsOf(scoped(range(8, upper)));
+    expect(covered.circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+      status: 'satisfied',
+      effective: range(8, upper),
+      current_evidence_disagrees: false,
+      clearing_floor_status: 'established',
+    });
+    const stale = scoped(range(derived.min + 1, upper), {
+      ...scope,
+      coverage_digest: passportDigest('stale contact and source inventory'),
+    });
+    expect(faultsOf(stale).circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+      status: 'unresolved',
+      effective: derived,
+      upper_interruption_obligation_a: derived.max,
+      clearing_floor_status: 'established',
+    });
+  });
+
+  it('checks corrected cable alternatives in fitted branches and requalifies installed conditions', () => {
+    const cables: DcDesignInput['cables'] = input.cables.map(({ id, cable }) => {
+      const thermal = cable.thermal!;
+      const installed = {
+        environment: 'fictional ventilated compartment',
+        current_carrying_conductors: 1,
+        insulation_temperature_c: 90,
+      };
+      return {
+        id,
+        cable: {
+          ...cable,
+          thermal: {
+            ...thermal,
+            ampacity_correction: {
+              version: 'scoped-conductor-ampacity.v1',
+              installed,
+              publications: [
+                {
+                  assumption_id: thermal.assumption_id,
+                  source: {
+                    url: 'https://example.invalid/e8-conductor-premise',
+                    locator: 'Fictional continuous-duty result',
+                  },
+                  material: cable.material,
+                  area_mm2: cable.area_mm2,
+                  insulation_type: cable.insulation_type,
+                  installation: installed,
+                  routing: thermal.routing,
+                  bundle_size: thermal.bundle_size,
+                  ambient_c: range(thermal.ambient_c),
+                  conductor_temperature_c: range(cable.conductor_temperature_c!),
+                  terminal_temperature_basis_c: thermal.terminal_temperature_basis_c,
+                  base_ampacity_a: thermal.ampacity_a,
+                  factor: thermal.ampacity_a > 8 ? 1 : 0.5,
+                },
+              ],
+            },
+          },
+        },
+      };
+    });
+    const generated = designDcSystems({ ...input, cables });
+    captureEngineeringProof('e8-v24-scoped-conductor-correction', generated);
+    expect(generated.schema_version).toBe('dc-system-design-result.v24');
+    const candidate = generated.candidates[0]!;
+    expect(candidate.status).toBe('satisfied');
+    const proof = candidate.scenarios[0]!.recommendation.options[0]!.passport;
+    expect(proof.evaluator_revision).toBe('installed-system-proof/1.28.0');
+    const fitted = proof.input.architecture.power_topology;
+    const circuit = fitted.installed_circuits!.find(
+      ({ protective_edge_id }) => protective_edge_id === cut,
+    )!;
+    const outgoing = circuit.runs[0]!.outgoing;
+    const selected = outgoing.thermal!.ampacity_correction!;
+    const publication = selected.publications[0]!;
+    const id = 'circuit:' + cut + ':' + circuit.runs[0]!.wire_edge_id + '-outgoing-thermal';
+    expect(proof.decisions.find((row) => row.id === id)).toMatchObject({
+      status: 'satisfied',
+      inputs: { corrected_ampacity_a: publication.base_ampacity_a * publication.factor },
+    });
+
+    for (const correction of [
+      { ...selected, publications: [] },
+      { ...selected, installed: { ...selected.installed, environment: 'unmatched' } },
+      { ...selected, publications: [publication, { ...publication, factor: 0.5 }] },
+    ]) {
+      const updated = {
+        ...outgoing,
+        thermal: { ...outgoing.thermal!, ampacity_correction: correction },
+      };
+      const run = { ...circuit.runs[0]!, outgoing: updated };
+      const change = (row: typeof run) => (row.wire_edge_id === run.wire_edge_id ? run : row);
+      const result = evaluateInstalledSystem(
+        {
+          ...proof.input,
+          architecture: {
+            ...proof.input.architecture,
+            power_topology: {
+              ...fitted,
+              installed_circuits: fitted.installed_circuits!.map((row) =>
+                row === circuit ? { ...row, runs: row.runs.map(change) } : row,
+              ),
+              fitted_conductors: fitted.fitted_conductors?.map(change),
+            },
+          },
+        },
+        input.catalog,
+      );
+      expect(result.decisions.find((row) => row.id === id)).toMatchObject({
+        status: 'unresolved',
+        inputs: { corrected_ampacity_a: null },
+      });
+    }
+    expect(parseDcDesign(JSON.stringify(generated)).result_digest).toBe(generated.result_digest);
+  }, 90_000);
+
+  it('records nonapplicable DC series coordination and withholds it when a physical input is lost', () => {
+    const automatic = topology.automatic_dc_faults!;
+    const basis = {
+      ...automatic.basis,
+      version: 'automatic-dc-fault-basis.v4' as const,
+      selectivity: {
+        version: 'dc-protection-selectivity.v1',
+        kind: 'required',
+        assumption_id: automatic.basis.assumption_id,
+        interruption: 'radial_open_only',
+      } as const,
+    };
+    const id = 'installed-dc:protection-selectivity';
+    const decision = (data: ReturnType<typeof reprove>) =>
+      data.decisions.find((row) => row.id === id);
+    const proof = reprove({ automatic_dc_faults: { ...automatic, basis } });
+    expect(decision(proof)).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({ disposition: 'no_series_relationship', status: 'satisfied' }),
+        ]),
+      },
+    });
+    const held = reprove({
+      automatic_dc_faults: { ...automatic, basis: { ...basis, contacts: [] } },
+    });
+    expect(decision(held)).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({ disposition: 'fault_path_unresolved', status: 'unresolved' }),
+        ]),
+      },
+    });
+    const advisory = reprove({
+      automatic_dc_faults: {
+        ...automatic,
+        basis: { ...basis, contacts: [], selectivity: { ...basis.selectivity, kind: 'advisory' } },
+      },
+    });
+    expect(decision(advisory)).toMatchObject({
+      status: 'satisfied',
+      inputs: { status: 'unresolved' },
+    });
   });
 
   it('rejects altered physical ownership, contribution and successful receipt commitments', () => {
@@ -1353,3 +1928,1066 @@ describe('automatic installed DC fault loops', () => {
     expect(candidate.status).toBe('satisfied');
   }, 60_000);
 });
+
+function protectedFeederReference(): DcDesignInput {
+  const base = physicalFaultReference();
+  const load = base.loads[0]!;
+  const catalog = base.catalog.map((record) => {
+    if (record.product_role !== 'distribution_panel') return record;
+    return revisedFixture(record, {
+      ports: record.ports?.map((port) => ({
+        ...port,
+        circuit_operating_envelopes: port.circuit_operating_envelopes?.flatMap((row) =>
+          row.use === 'load'
+            ? [row, { ...row, id: 'fixture-load-rating', continuous_w: load.running_power_w }]
+            : [row],
+        ),
+      })),
+    });
+  });
+  const { distribution_groups: _groups, ...radial } = base;
+  const input: DcDesignInput = {
+    ...radial,
+    catalog,
+    storage: {
+      ...base.storage,
+      operation: { cell_temperature_c: 20, charge_enabled: true, discharge_enabled: true },
+    },
+    automatic_dc_fault_basis: {
+      ...base.automatic_dc_fault_basis!,
+      version: 'automatic-dc-fault-basis.v4',
+    },
+    assumptions: [
+      ...base.assumptions,
+      {
+        id: 'fictional.feeder-return-tap',
+        origin: 'project',
+        statement:
+          'The exact upstream feeder negative lug is exposed beside both positive breaker terminals. The downstream paired cable is excluded from those local bolted fault paths.',
+      },
+    ],
+    protected_feeders: [
+      {
+        feeder_id: 'main',
+        return_tap_assumption_id: 'fictional.feeder-return-tap',
+      },
+    ],
+    fitted_operation: {
+      assumption_id: base.installation.assumption_id,
+      field_contacts: [
+        {
+          mating_family: 'fictional compression terminal',
+          material: 'copper',
+          resistance_ohm: 0.0005,
+        },
+      ],
+      passive_contacts: catalog.flatMap((record) =>
+        (record.conductive_relationships ?? []).map(({ id }) => ({
+          component_id: record.id,
+          relationship_id: id,
+          resistance_ohm: 0.00025,
+        })),
+      ),
+      dc_loads: [
+        {
+          load_id: load.id,
+          behaviour: 'constant_power',
+          voltage_v: range(23, 25),
+        },
+      ],
+    },
+  };
+  return input;
+}
+describe('generated protected DC feeder', () => {
+  it('fits the feeder ahead of an independent branch and rechecks exact demand', () => {
+    const input = protectedFeederReference();
+    const load = input.loads[0]!;
+    const result = designDcSystems(input);
+    const candidate = result.candidates[0]!;
+    expect(result.schema_version).toBe('dc-system-design-result.v25');
+    if (!('scenarios' in candidate) || !candidate.scenarios?.length)
+      throw new Error(
+        JSON.stringify({
+          status: candidate.status,
+          issue: 'issue' in candidate ? candidate.issue : null,
+        }),
+      );
+    const proof = candidate.scenarios[0]!.recommendation.options[0]!.passport;
+    const feeder = proof.decisions.find(
+      ({ id }) => id === 'installed-sizing:feeder-protector.main.device',
+    );
+    expect(feeder).toMatchObject({
+      output: {
+        requirements: {
+          continuous_required_a: load.running_power_w / (24 - input.installation.maximum_drop_v),
+        },
+      },
+    });
+    expect(
+      candidate.status,
+      JSON.stringify(
+        {
+          adverse: proof.decisions
+            .filter(({ status }) => status !== 'satisfied')
+            .map(({ id, inputs, output }) => ({
+              id,
+              ...(id.startsWith('installed-zone:') ? { output } : {}),
+              ...(id.startsWith('source-protection:')
+                ? {
+                    held: (
+                      inputs as { coverage: { status: string; wire_edge_id: string }[] }
+                    ).coverage
+                      .filter(({ status }) => status !== 'satisfied')
+                      .map(({ wire_edge_id }) => wire_edge_id),
+                  }
+                : {}),
+            })),
+          mission: candidate.mission?.finite_duration.status,
+          physical: candidate.scenarios[0]?.physical_status,
+        },
+        null,
+        2,
+      ),
+    ).toBe('satisfied');
+  }, 90_000);
+});
+
+function threeLoadFeeder(interlocked: boolean): DcDesignInput {
+  const input = protectedFeederReference();
+  const loads = [40, 30, 10].map((amperes, index) => ({
+    id: ['compressor', 'drive', 'controls'][index]!,
+    voltage_v: 24,
+    running_power_w: amperes * 24,
+    branch_length_m: 1,
+    fixed_protector_id: 'fixture.e8-branch-' + amperes,
+  }));
+  const basis = input.automatic_dc_fault_basis!;
+  const referenceBreaker = input.catalog.find(
+    (record) => record.id === 'fixture.aster.breaker-24-27',
+  )!;
+  const protector = referenceBreaker.circuit_protection!;
+  if (protector.kind !== 'breaker') throw Error('Expected the fictional breaker publication.');
+  const breaker = (id: string, amperes: number) =>
+    revisedFixture(referenceBreaker, {
+      id,
+      model: id,
+      ports: referenceBreaker.ports?.map((port) => ({ ...port, current_a: amperes })),
+      connection_points: referenceBreaker.connection_points?.map((point) =>
+        point.termination_rating
+          ? { ...point, termination_rating: { ...point.termination_rating, continuous_a: 120 } }
+          : point,
+      ),
+      circuit_protection: {
+        ...protector,
+        applications: protector.applications.map((app) => ({
+          ...app,
+          nominal_a: amperes,
+          continuous_a: amperes,
+          overload_clearing: {
+            ...app.overload_clearing!,
+            prospective_a: range(92, 125),
+            maximum_s: 0.1,
+          },
+        })),
+      },
+    });
+  const feederModels = [breaker('fixture.e8-feeder-60', 60), breaker('fixture.e8-feeder-90', 90)];
+  const branchModels = [
+    breaker(loads[0]!.fixed_protector_id, 45),
+    breaker(loads[1]!.fixed_protector_id, 35),
+    breaker(loads[2]!.fixed_protector_id, 15),
+  ];
+  const rail = input.catalog.find((record) => record.id.endsWith('.main-rail-24'))!;
+  const loadModels = loads.map((load) =>
+    revisedFixture(rail, {
+      id: 'fixture.e8-appliance-' + load.id,
+      model: 'Fictional load ' + load.id,
+      ports: rail.ports?.map((port) => ({
+        ...port,
+        circuit_operating_envelopes: port.circuit_operating_envelopes?.map((row) =>
+          row.id === 'fixture-load-rating' ? { ...row, continuous_w: load.running_power_w } : row,
+        ),
+      })),
+    }),
+  );
+  const source = input.catalog.find((record) => record.battery)!;
+  const bank = revisedFixture(source, {
+    battery_discharge_service: { ...source.battery_discharge_service!, continuous_a: 100 },
+    ports: source.ports?.map((port) => ({
+      ...port,
+      current_a: 100,
+      circuit_operating_envelopes: port.circuit_operating_envelopes?.map((row) =>
+        row.use === 'source' ? { ...row, continuous_a: 100 } : row,
+      ),
+    })),
+    connection_points: source.connection_points?.map((point) =>
+      point.termination_rating
+        ? { ...point, termination_rating: { ...point.termination_rating, continuous_a: 120 } }
+        : point,
+    ),
+  });
+  const controllerId = 'fixture.e8-captive-key-control';
+  const owner = {
+    id: 'fixture.e8-captive-key-eng',
+    title: 'Fictional captive-key assembly and exact mechanical couplings',
+    url: 'https://example.invalid/e8/captive-key',
+  };
+  const links = [
+    { output_id: 'enable-compressor', load_id: loads[0]!.id },
+    { output_id: 'enable-drive', load_id: loads[1]!.id },
+  ];
+  const controller = verifySyntheticRecord({
+    id: controllerId,
+    manufacturer: 'Fictional Aster Circuit Works',
+    model: 'CK2',
+    category: 'mechanical interlock',
+    source_type: 'synthetic',
+    verification_status: 'verified',
+    source_refs: [owner],
+    operating_exclusion_controls: [
+      {
+        id: 'key-exchange',
+        kind: 'interlock',
+        source_ref_ids: [owner.id],
+        captive_key: {
+          couplings: links.map(({ output_id }, i) => ({
+            output_id,
+            component_id: branchModels[i]!.id,
+            relationship_id: 'series',
+          })),
+        },
+        states: [
+          { id: 'compressor-allowed', enabled_outputs: ['enable-compressor'] },
+          { id: 'drive-allowed', enabled_outputs: ['enable-drive'] },
+          { id: 'key-absent', enabled_outputs: [] },
+        ],
+      },
+    ],
+  } satisfies ComponentLibraryRecord);
+  const fresh = [...loadModels, ...feederModels, ...branchModels];
+  const catalog = [
+    ...input.catalog.filter((record) => !record.battery),
+    bank,
+    ...fresh,
+    controller,
+  ];
+  const stock = input.cables.find(({ cable }) => cable.thermal?.ampacity_a === 65)!;
+  const correctedStock = [
+    { id: 'corrected-feeder-small', area: 16, base: 100, factor: 0.7 },
+    { id: 'corrected-feeder-large', area: 25, base: 120, factor: 0.875 },
+  ].map(({ id, area, base, factor }) => {
+    const conductor = stock.cable;
+    const thermal = conductor.thermal!;
+    const installed = {
+      environment: 'fictional protected underfloor chase',
+      current_carrying_conductors: 2,
+      insulation_temperature_c: 90,
+    };
+    return {
+      id,
+      cable: {
+        ...conductor,
+        area_mm2: area,
+        thermal: {
+          ...thermal,
+          ampacity_a: base,
+          ampacity_correction: {
+            version: 'scoped-conductor-ampacity.v1' as const,
+            installed,
+            publications: [
+              {
+                assumption_id: thermal.assumption_id,
+                source: {
+                  url: 'https://example.invalid/e8/chase',
+                  locator: 'Fictional independent paired-conductor test, stock ' + id,
+                },
+                material: conductor.material,
+                area_mm2: area,
+                insulation_type: conductor.insulation_type,
+                installation: installed,
+                routing: thermal.routing,
+                bundle_size: thermal.bundle_size,
+                ambient_c: range(thermal.ambient_c),
+                conductor_temperature_c: range(conductor.conductor_temperature_c!),
+                terminal_temperature_basis_c: thermal.terminal_temperature_basis_c,
+                base_ampacity_a: base,
+                factor,
+              },
+            ],
+          },
+        },
+      },
+    };
+  });
+  const proofId = 'fictional.installed-captive-key-exchange';
+  const projectCeilingId = 'fictional.corrected-feeder-ceiling';
+  return {
+    ...input,
+    id: interlocked ? 'e8-captive-key-feeder' : 'e8-coincident-feeder',
+    catalog,
+    loads,
+    cables: [
+      ...input.cables.filter(({ cable }) => cable.thermal!.ampacity_a < 60),
+      ...correctedStock,
+    ],
+    mission: { horizon_h: 0.25 },
+    assumptions: [
+      ...input.assumptions,
+      {
+        id: proofId,
+        origin: 'project',
+        statement:
+          'This installation mounts CK2 with the specified captive key exchanged only in the disabled position. The compressor and drive breaker actuators have independent direct mechanical connections. With the transfer key absent both controlled breakers are held open. Loss of the stated assembly conditions withholds the reduced capacity claim.',
+      },
+      {
+        id: projectCeilingId,
+        origin: 'project',
+        statement:
+          'This fictional project requires continuous corrected ampacity above the nominal feeder breaker current, including the protected approach conductors.',
+      },
+    ],
+    protected_feeders: [
+      {
+        ...input.protected_feeders![0]!,
+        protection_design: {
+          version: 'circuit-protection-design.v1',
+          assumption_id: projectCeilingId,
+          conductor_ampacity_above_nominal: true,
+        },
+        ...(interlocked
+          ? {
+              interlock: {
+                component_id: controllerId,
+                control_id: 'key-exchange',
+                assumption_id: proofId,
+                couplings: links,
+              },
+            }
+          : {}),
+      },
+    ],
+    operating_cases: interlocked
+      ? [
+          {
+            ...input.operating_cases[0]!,
+            id: 'compressor-window',
+            hours: 0.125,
+            active_load_ids: ['compressor', 'controls'],
+          },
+          {
+            ...input.operating_cases[0]!,
+            id: 'drive-window',
+            hours: 0.125,
+            active_load_ids: ['drive', 'controls'],
+          },
+        ]
+      : [{ ...input.operating_cases[0]!, hours: 0.25, active_load_ids: loads.map(({ id }) => id) }],
+    installation: {
+      ...input.installation,
+      feeder_length_m: 0.6,
+      converter_lead_length_m: 0.3,
+      overload: { current_a: range(92, 125), maximum_clearing_s: 0.2 },
+    },
+    fitted_operation: {
+      ...input.fitted_operation!,
+      field_contacts: input.fitted_operation!.field_contacts.map((row) => ({
+        ...row,
+        resistance_ohm: 0.0001,
+      })),
+      passive_contacts: catalog.flatMap((record) =>
+        (record.conductive_relationships ?? []).map(({ id }) => ({
+          component_id: record.id,
+          relationship_id: id,
+          resistance_ohm: 0.00025,
+        })),
+      ),
+      dc_loads: loads.map(({ id }) => ({
+        load_id: id,
+        behaviour: 'constant_power',
+        voltage_v: range(23, 25),
+      })),
+    },
+    automatic_dc_fault_basis: {
+      ...basis,
+      branch_return_taps: loads.map(({ id }) => ({
+        load_id: id,
+        assumption_id: 'fictional.branch-return-tap',
+      })),
+      passive_paths: [
+        ...basis.passive_paths!,
+        ...fresh.flatMap((record) =>
+          (record.conductive_relationships ?? []).map(({ id }) => ({
+            ...basis.passive_paths!.find(
+              (item) =>
+                item.component_id === (record.circuit_protection ? referenceBreaker.id : rail.id) &&
+                item.relationship_id === id,
+            )!,
+            component_id: record.id,
+          })),
+        ),
+      ],
+    },
+  };
+}
+
+describe('bounded production feeder demand', () => {
+  it.each([false, true])(
+    'qualifies a fitted feeder with interlock %s',
+    (interlocked) => {
+      const input = threeLoadFeeder(interlocked);
+      const result = designDcSystems(input);
+      const candidate = result.candidates[0]!;
+      const proof = candidate.scenarios?.[0]?.recommendation.options[0]?.passport;
+      expect(
+        candidate.status,
+        JSON.stringify({
+          issue: 'issue' in candidate ? candidate.issue : undefined,
+          physical: candidate.scenarios?.[0]?.physical_status,
+          adverse: proof?.decisions
+            .filter(
+              ({ status, code }) => status !== 'satisfied' && code !== 'project_default_missing',
+            )
+            .map(({ id, message, code, output }) => ({ id, code, message, output })),
+        }),
+      ).toBe('satisfied');
+      captureEngineeringProof(
+        interlocked ? 'e8-v25-feeder-interlocked' : 'e8-v25-feeder-coincident',
+        result,
+      );
+      const feederSizing = proof!.decisions.find(
+        ({ id }) => id === 'installed-sizing:feeder-protector.main.device',
+      );
+      expect(feederSizing).toMatchObject({
+        status: 'satisfied',
+        output: {
+          selected_continuous_a: interlocked ? 60 : 90,
+          requirements: { continuous_required_a: (interlocked ? 1200 : 1920) / 23.5 },
+        },
+      });
+      expect(proof!.evaluator_revision).toBe('installed-system-proof/1.29.0');
+      const topology = proof!.input.architecture.power_topology;
+      const cut = 'feeder-protector.main.device';
+      const feeder = topology.installed_circuits!.find(
+        ({ protective_edge_id }) => protective_edge_id === cut,
+      )!;
+      expect(feeder.runs[0]!.outgoing.area_mm2).toBe(interlocked ? 16 : 25);
+      expect(
+        proof!.decisions.find(
+          ({ id }) => id === 'circuit:' + cut + ':project-conductor-protection-ceiling',
+        ),
+      ).toMatchObject({
+        status: 'satisfied',
+        inputs: { corrected_ampacity_a: interlocked ? 70 : 105 },
+      });
+      expect(findReceipt(proof!).decision.status).toBe('satisfied');
+      expect(new Set(topology.domains.map(({ nominal_voltage_v }) => nominal_voltage_v))).toEqual(
+        new Set([24, 48]),
+      );
+      const actual = proof!.decisions.find(({ id }) => id === 'fitted-dc-operating:storage')!
+        .inputs as {
+        protective_contact_duty: {
+          protective_edge_id: string;
+          current_a: number;
+          status: string;
+        }[];
+      };
+      const feederDuty = actual.protective_contact_duty.find(
+        ({ protective_edge_id }) => protective_edge_id === cut,
+      )!;
+      expect(feederDuty.status).toBe('satisfied');
+      expect(feederDuty.current_a).toBeGreaterThan(interlocked ? 50 : 80);
+      expect(feederDuty.current_a).toBeLessThan(interlocked ? 60 : 90);
+      expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
+
+      if (interlocked) {
+        const forged = JSON.parse(JSON.stringify(result));
+        forged.candidates[0].scenarios[0].recommendation.options[0].passport.input.architecture.power_topology.installed_circuits.find(
+          ({ protective_edge_id }: { protective_edge_id: string }) => protective_edge_id === cut,
+        ).sizing.feeder.captive_key.assumption_id = 'missing-assembly';
+        expect(() => parseDcDesign(JSON.stringify(forged))).toThrow(/does not reproduce/);
+        const withoutAuthority = evaluateInstalledSystem(
+          {
+            ...proof!.input,
+            assumptions: proof!.input.assumptions.filter(
+              ({ id }) => id !== 'fictional.installed-captive-key-exchange',
+            ),
+          },
+          input.catalog,
+        );
+        expect(withoutAuthority.decisions.find(({ id }) => id === feederSizing!.id)).toMatchObject({
+          status: 'unresolved',
+          output: { diversity: { method: 'unverified_concurrency', design_case_maximum_a: null } },
+        });
+        expect(findReceipt(withoutAuthority).decision.status).toBe('satisfied');
+      }
+    },
+    90_000,
+  );
+});
+
+describe('adverse feeder requirements', () => {
+  it('blocks an operating case that the installed key exchange prohibits', () => {
+    const input = threeLoadFeeder(true);
+    const result = designDcSystems({
+      ...input,
+      operating_cases: [
+        {
+          ...input.operating_cases[0]!,
+          hours: 0.25,
+          active_load_ids: input.loads.map(({ id }) => id),
+        },
+      ],
+    });
+    const candidate = result.candidates[0]!;
+    expect(candidate.search.attempts[0]?.status).toBe('blocked');
+    expect(
+      candidate.scenarios?.[0]?.recommendation.options[0]?.passport.decisions.find(
+        ({ id }) => id === 'installed-sizing:feeder-protector.main.device',
+      )?.status,
+    ).toBe('blocked');
+  }, 90_000);
+
+  it('preserves a fixed incompatible cable or protector in the attempted design', () => {
+    const input = threeLoadFeeder(false);
+    const main = input.protected_feeders![0]!;
+    for (const fixed of [
+      { fixed_cable_id: 'corrected-feeder-small' },
+      { fixed_protector_id: 'fixture.e8-feeder-60' },
+    ]) {
+      const result = designDcSystems({
+        ...input,
+        protected_feeders: [{ ...main, ...fixed }],
+      });
+      const candidate = result.candidates[0]!;
+      expect(candidate.status).not.toBe('satisfied');
+      expect(candidate.search.attempts[0]?.status).toBe('blocked');
+    }
+  }, 90_000);
+});
+
+it('returns an incomplete bounded search before a compatible feeder protector is tried', () => {
+  const input = threeLoadFeeder(false);
+  const healthy = input.catalog.find(({ id }) => id === 'fixture.e8-feeder-90')!;
+  const spec = healthy.circuit_protection!;
+  if (spec.kind !== 'breaker') throw Error('Expected the fictional breaker.');
+  const lowInterruption = revisedFixture(healthy, {
+    id: 'fixture.e8-feeder-85-low-interruption',
+    model: 'Fictional 85 A breaker with low interruption limit',
+    ports: healthy.ports?.map((row) => ({ ...row, current_a: 85 })),
+    circuit_protection: {
+      ...spec,
+      applications: spec.applications.map((row) => ({
+        ...row,
+        nominal_a: 85,
+        continuous_a: 85,
+        interruption: { ...row.interruption, prospective_a: range(12, 22) },
+        total_clearing: { ...row.total_clearing!, prospective_a: range(12, 22) },
+      })),
+    },
+  });
+  const prep = {
+    ...input,
+    catalog: [...input.catalog, lowInterruption],
+    automatic_dc_fault_basis: {
+      ...input.automatic_dc_fault_basis!,
+      passive_paths: [
+        ...input.automatic_dc_fault_basis!.passive_paths!,
+        ...input
+          .automatic_dc_fault_basis!.passive_paths!.filter(
+            ({ component_id }) => component_id === healthy.id,
+          )
+          .map((row) => ({ ...row, component_id: lowInterruption.id })),
+      ],
+    },
+    fitted_operation: {
+      ...input.fitted_operation!,
+      passive_contacts: [
+        ...input.fitted_operation!.passive_contacts!,
+        ...input
+          .fitted_operation!.passive_contacts!.filter(
+            ({ component_id }) => component_id === healthy.id,
+          )
+          .map((row) => ({ ...row, component_id: lowInterruption.id })),
+      ],
+    },
+  };
+  const first = designDcSystems({ ...prep, max_design_attempts: 1 }).candidates[0]!;
+  expect(first.status).toBe('unresolved');
+  expect(first.search.state).toBe('incomplete');
+  expect(first.search.attempts[0]!.status).toBe('blocked');
+  const alternative = designDcSystems({ ...prep, max_design_attempts: 2 }).candidates[0]!;
+  expect(alternative.status).toBe('satisfied');
+  expect(alternative.search.state).toBe('qualified');
+  expect(
+    alternative.scenarios![0]!.recommendation.options[0]!.passport.input.architecture.installation.component_instances?.find(
+      ({ id }) => id === 'feeder-protector.main',
+    )?.component_id,
+  ).toBe(healthy.id);
+}, 90_000);
+
+it.each(['forward', 'reverse', 'joint'] as const)(
+  'qualifies generated DC feeder/branch coordination in the %s reference',
+  (mode) => {
+    const joint = mode === 'joint';
+    const input = threeLoadFeeder(false);
+    const { source, ...storageOnly } = input;
+    const basis = input.automatic_dc_fault_basis!;
+    const catalog = input.catalog.map((record) => {
+      const spec = record.circuit_protection;
+      const feeder = record.id.startsWith('fixture.e8-feeder-');
+      if ((!feeder && !record.id.startsWith('fixture.e8-branch-')) || spec?.kind !== 'breaker')
+        return record;
+      const section = (time_s: number) => ({
+        interpolation: 'linear' as const,
+        points: [12, 180].map((current_a) => ({ current_a, time_s })),
+      });
+      return revisedFixture(record, {
+        circuit_protection: {
+          ...spec,
+          applications: spec.applications.map((row) => ({
+            ...row,
+            time_current: {
+              version: 'protective-device-time-current.v2',
+              source_ref_ids: row.source_ref_ids,
+              locator: 'Fictional specific application cold-to-fully-loaded timing envelope',
+              thermal_state: 'throughout_application',
+              conditions: row.interruption,
+              earliest_operation: [section(feeder ? 0.0014 : 0.00045)],
+              latest_total_clearing: [section(feeder ? 0.0019 : 0.00095)],
+            },
+          })),
+        },
+      });
+    });
+    const prepared: DcDesignInput = {
+      ...storageOnly,
+      ...(joint ? { source } : {}),
+      protected_feeders: input.protected_feeders?.map((feeder) => ({
+        ...feeder,
+        supply_contact: mode === 'reverse' ? 'load' : 'line',
+      })),
+      catalog,
+      operating_cases: input.operating_cases.map(({ source_available_w, ...point }) =>
+        joint ? { ...point, source_available_w } : point,
+      ),
+      automatic_dc_fault_basis: {
+        ...basis,
+        sources: joint
+          ? basis.sources
+          : basis.sources.filter(({ component_id }) =>
+              input.catalog.some((record) => record.id === component_id && record.battery),
+            ),
+        coincident: joint ? basis.coincident : [],
+        selectivity: {
+          version: 'dc-protection-selectivity.v1',
+          kind: 'required',
+          assumption_id: basis.assumption_id,
+          interruption: 'radial_open_only',
+        },
+      },
+    };
+    const result = designDcSystems(prepared);
+    const candidate = result.candidates[0]!;
+    const proof = candidate.scenarios?.[0]?.recommendation.options[0]?.passport;
+    const decision = proof?.decisions.find(
+      ({ id }) => id === 'installed-dc:protection-selectivity',
+    );
+    expect(decision).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({
+            comparisons: expect.arrayContaining([
+              expect.objectContaining({
+                upstream: expect.objectContaining({
+                  contact_id: 'feeder-protector.main.device',
+                  direction: mode === 'reverse' ? 'reverse' : 'forward',
+                }),
+                downstream: expect.objectContaining({
+                  contact_id: 'branch-protector.compressor.device',
+                }),
+                status: 'satisfied',
+              }),
+            ]),
+            status: 'satisfied',
+          }),
+        ]),
+      },
+    });
+    expect(candidate.status).toBe('satisfied');
+    if (joint) {
+      const obligations = (
+        decision!.inputs as {
+          obligations: readonly {
+            comparisons?: readonly {
+              active_source_ids: readonly string[];
+              source_currents: readonly { id: string; current: { min: number; max: number } }[];
+              upstream: { contact_id: string; current: { min: number; max: number } };
+              downstream: { contact_id: string; current: { min: number; max: number } };
+              status: string;
+            }[];
+          }[];
+        }
+      ).obligations;
+      const comparison = obligations
+        .flatMap(({ comparisons }) => comparisons ?? [])
+        .find(
+          (row) =>
+            row.active_source_ids.length === 2 &&
+            row.downstream.contact_id === 'branch-protector.compressor.device',
+        )!;
+      expect(comparison).toMatchObject({
+        status: 'satisfied',
+        active_source_ids: expect.arrayContaining(['charging.main.dc', 'storage.dc']),
+        source_currents: expect.arrayContaining([
+          expect.objectContaining({ id: 'charging.main.dc', current: range(25, 28) }),
+          expect.objectContaining({
+            id: 'storage.dc',
+            current: expect.objectContaining({ min: expect.any(Number), max: expect.any(Number) }),
+          }),
+        ]),
+      });
+      for (const contact of [comparison.upstream, comparison.downstream]) {
+        expect(contact.current.min).toBeGreaterThan(80);
+        expect(contact.current.max).toBeLessThan(100);
+      }
+      const topology = proof!.input.architecture.power_topology;
+      const automatic = topology.automatic_dc_faults!;
+      const held = evaluateInstalledSystem(
+        {
+          ...proof!.input,
+          architecture: {
+            ...proof!.input.architecture,
+            power_topology: {
+              ...topology,
+              automatic_dc_faults: { basis: { ...automatic.basis, coincident: [] } },
+            },
+          },
+        },
+        prepared.catalog,
+      );
+      expect(held.decisions.find(({ id }) => id === decision!.id)?.status).toBe('unresolved');
+    }
+    captureEngineeringProof('e8-v25-dc-selectivity-' + mode, result);
+  },
+  90_000,
+);
+
+it('executes adopted, advisory, exception, and conflicting rules at the fitted DC feeder', () => {
+  const base = threeLoadFeeder(false);
+  const id = 'fictional-dc-feeder-scope';
+  const premise = {
+    id: 'fixture-enclosed-takeoff',
+    value: false,
+    assumption_id: base.installation.assumption_id,
+  };
+  const plan: NonNullable<DcDesignInput['standards_plan']> = {
+    version: 'electrical-standards-plan.v2',
+    registry_version: 'e8-fictional-fixture.v1',
+    installation: {
+      country: 'ZZ',
+      date: '2026-04-01',
+      class: 'rv',
+      assessment: 'new',
+      authority: 'e8-fixture-authority',
+    },
+    circuits: [{ id, scope: 'feeder', domain: 'dc', nominal_voltage_v: 24, premises: [premise] }],
+    selections: [
+      { profile_id: 'fixture-installation-base', use: 'voluntary' },
+      { profile_id: 'fixture-installation-current', use: 'binding' },
+    ],
+    project_minimums: [
+      {
+        id: 'fixture-feeder-project-minimum',
+        circuit_id: id,
+        target: 'ocpd',
+        basis: 'project_requirement',
+        assumption_id: base.installation.assumption_id,
+        factors: { continuous: 1.04, noncontinuous: 1.04 },
+      },
+    ],
+    preferences: [{ circuit_id: id, fraction: 0.3, basis: 'selected_ocpd' }],
+  };
+  const input: DcDesignInput = {
+    ...base,
+    protected_feeders: base.protected_feeders!.map((row) => ({ ...row, standards_circuit_id: id })),
+    standards_plan: plan,
+  };
+  const result = designDcSystems(input);
+  const candidate = result.candidates[0]!;
+  const proof = candidate.scenarios![0]!.recommendation.options[0]!.passport;
+  const key = 'installed-standards:feeder-protector.main.device';
+  expect(candidate.status).toBe('satisfied');
+  expect(proof.decisions.find(({ id }) => id === key)).toMatchObject({
+    status: 'satisfied',
+    output: {
+      corrected_ampacity_a: 105,
+      protector_placement: { actual_m: 0.15, maximum_m: 0.2, status: 'satisfied' },
+      preferred: { target_corrected_ampacity_a: 117, meets: false },
+      ocpd: { project: [expect.objectContaining({ required_a: (1920 / 23.5) * 1.04 })] },
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'fixture-voluntary-takeoff',
+          disposition: 'adoption_precedence',
+        }),
+        expect.objectContaining({
+          id: 'fixture-mandatory-takeoff',
+          disposition: 'applied',
+          edition: 'fixture-2026',
+        }),
+      ]),
+    },
+  });
+  const withPlan = (change: Partial<NonNullable<DcDesignInput['standards_plan']>>) =>
+    evaluateInstalledSystem(
+      {
+        ...proof.input,
+        requirements: { ...proof.input.requirements, standards_plan: { ...plan, ...change } },
+      },
+      base.catalog,
+    ).decisions.find(({ id }) => id === key);
+  expect(
+    withPlan({ circuits: plan.circuits.map((scope) => ({ ...scope, premises: [] })) })?.status,
+  ).toBe('unresolved');
+  expect(
+    withPlan({
+      selections: [
+        ...plan.selections,
+        { profile_id: 'fixture-installation-conflict', use: 'binding' },
+      ],
+    }),
+  ).toMatchObject({
+    status: 'unresolved',
+    output: {
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'fixture-mandatory-takeoff',
+          disposition: 'conflicting_applicable_requirements',
+        }),
+      ]),
+    },
+  });
+  expect(
+    withPlan({
+      circuits: plan.circuits.map((scope) => ({
+        ...scope,
+        premises: [{ ...premise, value: true }],
+      })),
+    }),
+  ).toMatchObject({
+    output: {
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'fixture-mandatory-takeoff',
+          disposition: 'exception_applies',
+        }),
+      ]),
+    },
+  });
+  captureEngineeringProof('e8-v25-feeder-standards', result);
+}, 90_000);
+
+it('grants only the exact tested backup or selective combination on the installed DC branch', () => {
+  const base = threeLoadFeeder(false);
+  const first =
+    designDcSystems(base).candidates[0]!.scenarios![0]!.recommendation.options[0]!.passport;
+  const upstreamId = 'feeder-protector.main.device';
+  const downstreamId = 'branch-protector.compressor.device';
+  const applications = findReceipt(first).decision.inputs as {
+    circuit_studies: {
+      id: string;
+      coverage_digest: string;
+      status: string;
+    }[];
+  };
+  const arrangement = (id: string) =>
+    applications.circuit_studies.find((row) => row.id === id)!.coverage_digest;
+  const owner = base.catalog.find(({ id }) => id === 'fixture.e8-feeder-90')!;
+  const down = base.catalog.find(({ id }) => id === 'fixture.e8-branch-40')!;
+  const spec = down.circuit_protection!;
+  if (spec.kind !== 'breaker') throw Error('Expected the independently scoped compressor breaker.');
+  const contact = (component_id: string) => ({
+    component_id,
+    application_index: 0,
+    relationship_id: 'series',
+    supplied_port_id: 'line',
+    polarity: 'positive' as const,
+    poles_in_series: 1,
+  });
+  // The fitted study digest binds the independently authored bench envelope.
+  // The test numbers are fictional absolute limits, not inferred from this fit.
+  const publication: NonNullable<
+    ComponentLibraryRecord['tested_dc_protection_combinations']
+  >[number] = {
+    version: 'tested-dc-protection-combination.v1',
+    id: 'fixture-compressor-backup',
+    source_ref_ids: [owner.source_refs![0]!.id],
+    locator:
+      'Fictional paired test with the 90 A and 45 A breakers, installed runs and open-only house feed states',
+    upstream: contact(owner.id),
+    downstream: contact(down.id),
+    fitted_arrangement_digest: passportDigest({
+      upstream: arrangement(upstreamId),
+      downstream: arrangement(downstreamId),
+    }),
+    thermal_state: 'throughout_application',
+    ambient_c: range(20),
+    voltage_v: range(23, 25),
+    prospective_a: range(12, 180),
+    dc_time_constant_ms: range(0.9, 1.1),
+    behavior: 'backup',
+    permits_downstream_interruption_credit: true,
+    clearing: { maximum_s: 0.0015, maximum_a2s: 45 },
+    let_through: { maximum_peak_a: 110, maximum_a2s: 38 },
+    tested_assembly_withstand: { maximum_peak_a: 125, maximum_a2s: 50 },
+  };
+  const lowInterrupt = revisedFixture(down, {
+    circuit_protection: {
+      ...spec,
+      applications: spec.applications.map((app) => ({
+        ...app,
+        interruption: { ...app.interruption, prospective_a: range(12, 22) },
+        total_clearing: { ...app.total_clearing!, prospective_a: range(12, 22) },
+      })),
+    },
+  });
+  const catalogFor = (row?: typeof publication) =>
+    base.catalog.map((record) =>
+      record.id === down.id
+        ? lowInterrupt
+        : record.id === owner.id && row
+          ? revisedFixture(owner, { tested_dc_protection_combinations: [row] })
+          : record,
+    );
+  const input: DcDesignInput = {
+    ...base,
+    catalog: catalogFor(publication),
+    loads: base.loads.map((load) =>
+      load.id === 'compressor'
+        ? {
+            ...load,
+            tested_protection_combination: {
+              feeder_id: 'main',
+              combination_id: publication.id,
+              assumption_id: base.installation.assumption_id,
+            },
+          }
+        : load,
+    ),
+  };
+  const generated = designDcSystems(input);
+  const candidate = generated.candidates[0]!;
+  const proof = candidate.scenarios![0]!.recommendation.options[0]!.passport;
+  expect(
+    candidate.status,
+    JSON.stringify(
+      proof.decisions
+        .filter(({ status }) => status !== 'satisfied')
+        .map(({ id, status }) => [id, status]),
+    ),
+  ).toBe('satisfied');
+  const creditId = 'circuit:' + downstreamId + ':interruption';
+  const comboId = 'circuit:' + downstreamId + ':tested-combination';
+  expect(proof.decisions.find(({ id }) => id === creditId)).toMatchObject({
+    status: 'satisfied',
+    inputs: {
+      standalone_interruption: 'blocked',
+      combination: {
+        status: 'satisfied',
+        interruption_credit: true,
+        behavior: 'backup',
+      },
+    },
+  });
+  const changed = (row: typeof publication | undefined, catalog = catalogFor(row)) =>
+    evaluateInstalledSystem(proof.input, catalog).decisions;
+  const fail = (row: typeof publication | undefined) => {
+    const decisions = changed(row);
+    expect(decisions.find(({ id }) => id === creditId)?.status).toBe('blocked');
+    return decisions.find(({ id }) => id === comboId)?.status;
+  };
+  expect(fail(undefined)).toBe('unresolved');
+  expect(
+    fail({
+      ...publication,
+      downstream: { ...publication.downstream, component_id: 'fixture.wrong-device' },
+    }),
+  ).toBe('blocked');
+  expect(fail({ ...publication, voltage_v: range(12) })).toBe('blocked');
+  expect(fail({ ...publication, prospective_a: range(12, 22) })).toBe('blocked');
+  expect(
+    fail({
+      ...publication,
+      fitted_arrangement_digest: passportDigest('different fitted geometry'),
+    }),
+  ).toBe('blocked');
+  const { clearing: _clearing, ...missingClearing } = publication;
+  const { let_through: _exposure, ...missingExposure } = publication;
+  expect(fail(missingClearing)).toBe('unresolved');
+  expect(fail(missingExposure)).toBe('unresolved');
+  const weakTerminal = revisedFixture(lowInterrupt, {
+    connection_points: lowInterrupt.connection_points?.map((point) =>
+      point.termination_rating
+        ? { ...point, termination_rating: { ...point.termination_rating, continuous_a: 39 } }
+        : point,
+    ),
+  });
+  const weak = changed(
+    publication,
+    catalogFor(publication).map((record) =>
+      record.id === weakTerminal.id ? weakTerminal : record,
+    ),
+  );
+  expect(
+    weak.some(
+      ({ status, id }) =>
+        status === 'blocked' && id.startsWith('termination:' + downstreamId + ':'),
+    ),
+  ).toBe(true);
+  const reverse = designDcSystems({
+    ...input,
+    protected_feeders: input.protected_feeders!.map((row) => ({ ...row, supply_contact: 'load' })),
+  }).candidates[0]!;
+  expect(
+    reverse.scenarios![0]!.recommendation.options[0]!.passport.decisions.find(
+      ({ id }) => id === comboId,
+    )?.status,
+  ).toBe('blocked');
+  expect(parseDcDesign(JSON.stringify(generated)).result_digest).toBe(generated.result_digest);
+  captureEngineeringProof('e8-v25-tested-dc-backup', generated);
+  const selectiveInput: DcDesignInput = {
+    ...input,
+    catalog: catalogFor({ ...publication, behavior: 'selective' }),
+    automatic_dc_fault_basis: {
+      ...input.automatic_dc_fault_basis!,
+      selectivity: {
+        version: 'dc-protection-selectivity.v1',
+        kind: 'advisory',
+        assumption_id: input.automatic_dc_fault_basis!.assumption_id,
+        interruption: 'radial_open_only',
+      },
+    },
+  };
+  const selective = designDcSystems(selectiveInput);
+  const selected = selective.candidates[0]!.scenarios![0]!.recommendation.options[0]!.passport;
+  expect(selective.candidates[0]!.status).toBe('satisfied');
+  expect(
+    selected.decisions.find(({ id }) => id === 'installed-dc:protection-selectivity'),
+  ).toMatchObject({
+    status: 'satisfied',
+    inputs: {
+      obligations: expect.arrayContaining([
+        expect.objectContaining({
+          comparisons: expect.arrayContaining([
+            expect.objectContaining({
+              status: 'satisfied',
+              tested_selectivity: expect.objectContaining({ behavior: 'selective' }),
+            }),
+          ]),
+        }),
+      ]),
+    },
+  });
+  captureEngineeringProof('e8-v25-tested-dc-selectivity', selective);
+}, 120_000);

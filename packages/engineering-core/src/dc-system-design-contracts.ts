@@ -1,3 +1,4 @@
+import { hasCurrentTimeCurrentPublications } from './protective-device-time-current.js';
 import type { ParallelSharingBasis, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import type {
   AcDesignRequirements,
@@ -9,6 +10,8 @@ import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { ConductorLeg } from './installed-circuit.js';
 import type { ChargingControlPlan } from './charging-control.js';
 import type { PreferenceProfile, RecommendationContext } from './recommendation-contracts.js';
+
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 
 export interface DcDesignFault {
   readonly assumption_id: string;
@@ -102,6 +105,26 @@ export interface DcDesignDistributionGroup {
   readonly fixed_panel_id?: string;
 }
 
+/** One protected radial distribution run. Branch circuits retain their own
+ * protective contacts and fault duties. */
+export interface DcDesignProtectedFeeder {
+  readonly feeder_id: string;
+  /** Installed supplying contact as labeled by the device publication. */
+  readonly supply_contact?: 'line' | 'load';
+  /** Exact accessible return near both single-pole protector terminals. */
+  readonly return_tap_assumption_id?: string;
+  readonly interlock?: {
+    readonly component_id: string;
+    readonly control_id: string;
+    readonly assumption_id: string;
+    readonly couplings: readonly { readonly output_id: string; readonly load_id: string }[];
+  };
+  readonly fixed_protector_id?: string;
+  readonly fixed_cable_id?: string;
+  readonly protection_design?: import('./installed-circuit.js').CircuitProtectionDesign;
+  readonly standards_circuit_id?: string;
+}
+
 export interface DcDesignParallelFeeder {
   /** Main feeder or an explicit secondary distribution ID. */
   readonly feeder_id: string;
@@ -124,8 +147,17 @@ export interface DcDesignLoad {
   readonly voltage_v: number;
   readonly running_power_w: number;
   readonly branch_length_m: number;
+  /** Exact branch within the design's standards plan. */
+  readonly standards_circuit_id?: string;
+  readonly protection_design?: import('./installed-circuit.js').CircuitProtectionDesign;
   /** A retained exact branch breaker selected by the project in v14. */
   readonly fixed_protector_id?: string;
+  /** Exact published combination with the named installed feeder protector. */
+  readonly tested_protection_combination?: {
+    readonly feeder_id: string;
+    readonly combination_id: string;
+    readonly assumption_id: string;
+  };
   readonly requires_isolation?: boolean;
 }
 
@@ -314,6 +346,7 @@ export interface DcFittedOperationBasis {
 export interface DcDesignInput {
   readonly automatic_ac_fault_basis?: import('./ac-fault-contracts.js').AcAutomaticFaultBasis;
   readonly automatic_dc_fault_basis?: import('./dc-fault-contracts.js').AutomaticDcFaultBasis;
+  readonly standards_plan?: import('./standards-policy.js').StandardsPlan;
   readonly schema_version:
     | 'dc-system-design.v1'
     | 'dc-system-design.v2'
@@ -344,6 +377,14 @@ export interface DcDesignInput {
   readonly house_voltages_v: readonly number[];
   readonly operating_cases: readonly DcDesignOperatingCase[];
   readonly storage: {
+    /** Independently established storage-terminal energy for the declared
+     * mission, additional to its existing mandatory absolute reserve. */
+    readonly reserve_margin?: {
+      readonly version: 'storage-reserve-margin.v1';
+      readonly assumption_id: string;
+      readonly required_above_reserve_wh: number;
+      readonly preference: import('./operating-headroom.js').DesignCapacityMargin;
+    };
     readonly minimum_nominal_energy_wh: number;
     readonly initial_soc: number;
     readonly minimum_soc: number;
@@ -373,6 +414,7 @@ export interface DcDesignInput {
   /** Radial house-voltage secondary groups. Each load has one upstream feeder. */
   readonly distribution_groups?: readonly DcDesignDistributionGroup[];
   readonly parallel_feeders?: readonly DcDesignParallelFeeder[];
+  readonly protected_feeders?: readonly DcDesignProtectedFeeder[];
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;
@@ -430,8 +472,30 @@ export const usesBroaderAc = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v16' || usesExactBroaderAc(input);
 export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v15' ||
-  (usesBroaderAc(input) &&
-    input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v2');
+  (usesBroaderAc(input) && usesPhysicalDcFaultGeometry(input.automatic_dc_fault_basis));
+
+export const usesReconciledProtectionEvidence = (input: DcDesignInput) =>
+  input.standards_plan?.version === 'electrical-standards-plan.v2' ||
+  input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v4' ||
+  input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v2' ||
+  input.storage.reserve_margin !== undefined ||
+  input.cables.some(({ cable }) => cable.thermal?.ampacity_correction !== undefined) ||
+  hasCurrentTimeCurrentPublications(input.catalog);
+
+export const usesProtectionCoordination = (input: DcDesignInput) =>
+  input.standards_plan !== undefined ||
+  input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v3' ||
+  input.ac?.protection_selectivity !== undefined ||
+  input.ac?.fixed_protection !== undefined ||
+  input.loads.some((load) => load.protection_design !== undefined) ||
+  input.catalog.some(
+    (product) =>
+      product.circuit_protection &&
+      product.circuit_protection.kind !== 'fuse_holder' &&
+      product.circuit_protection.applications.some(
+        (app) => app.time_current !== undefined || app.ride_through?.service_curve !== undefined,
+      ),
+  );
 
 export const usesAutomaticDcFaults = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v14' || usesPhysicalDcFaultSites(input);

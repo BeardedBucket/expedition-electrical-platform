@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { qualifyCircuitServiceEvent } from './circuit-sizing.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
@@ -267,7 +268,7 @@ export function qualifiedSharedCurrent(
                   ? 'primary'
                   : fitted.additional_legs.find((item) => item.conductor === conductor)!.id,
               evidence_id: leg.thermal?.assumption_id ?? '',
-              current_a: leg.thermal?.ampacity_a ?? null,
+              current_a: correctedConductorAmpacity(leg, hasBasis) ?? null,
               service_transient: leg.thermal?.service_transient?.source.locator
                 ? leg.thermal.service_transient
                 : undefined,
@@ -295,7 +296,7 @@ export function qualifiedSharedCurrent(
         maximum_surviving_leg_ohm: bounds?.maximum_single_leg_ohm ?? null,
         maximum_fractions: bounds?.fractions ?? null,
         continuous_duty_a: currents ?? null,
-        continuous_ampacity_a: legs.map((leg) => leg.thermal?.ampacity_a ?? null),
+        continuous_ampacity_a: legs.map((leg) => correctedConductorAmpacity(leg, hasBasis) ?? null),
         loss_of_leg: survived,
         status: statusOf([
           points.length !== 2 ||
@@ -310,7 +311,7 @@ export function qualifiedSharedCurrent(
           ...legs.map((leg, i) =>
             leg.thermal && hasBasis(leg.thermal.assumption_id) && currents
               ? statusOf([
-                  limit(currents[i]!, leg.thermal.ampacity_a),
+                  limit(currents[i]!, correctedConductorAmpacity(leg, hasBasis)),
                   limit(sending, leg.insulation_voltage_v),
                 ])
               : ('unresolved' as const),
@@ -420,7 +421,7 @@ export function parallelFaultWithstand(
   return parallelPoles(context, run, aliases, evidence).map(({ conductor, legs, points }) => ({
     conductor,
     legs: legs.map((leg, index) => ({
-      ampacity_a: leg.thermal?.ampacity_a ?? null,
+      ampacity_a: correctedConductorAmpacity(leg, (id) => projectWitness(context, id)) ?? null,
       withstand_a2s: leg.thermal?.withstand_a2s ?? null,
       maximum_clearing_s: leg.thermal?.maximum_clearing_s ?? null,
       status: statusOf([

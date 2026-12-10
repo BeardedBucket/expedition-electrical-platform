@@ -56,15 +56,16 @@ const assertReproducible = (
     passport.component_bindings.map((b) => b.record),
     passport.evaluation_provenance,
   );
+  const records = passport.component_bindings.map(({ record }) => record);
   const { passport_digest: digest, ...body } = passport;
   if (passportDigest(body) !== digest) throw new TypeError('Passport integrity mismatch.');
-  if (passport.evaluator_revision !== installedProofRevision(passport.input))
+  if (passport.evaluator_revision !== installedProofRevision(passport.input, records))
     throw new TypeError('Unsupported evaluator revision.');
-  if (passport.rule_data_digest !== passportDigest(installedProofRuleData(passport.input)))
+  if (passport.rule_data_digest !== passportDigest(installedProofRuleData(passport.input, records)))
     throw new TypeError('Unsupported rule data snapshot.');
   const reproduced = evaluateInstalledSystem(
     passport.input,
-    passport.component_bindings.map((binding) => binding.record),
+    records,
     evaluationContext,
     projectPolicyAuthority,
   );
@@ -109,13 +110,14 @@ export const replayEngineeringPassport = (
   currentRuleData?: PassportRuleData,
   projectPolicyAuthority?: ProjectPolicyAuthority,
 ): PassportReplayResult => {
+  const boundRecords = passport.component_bindings.map(({ record }) => record);
   // External corpus comparison is authoritative for replay. Embedded snapshots
   // support offline inspection, not permission to ignore changed live records.
-  if (passport.evaluator_revision !== installedProofRevision(passport.input))
+  if (passport.evaluator_revision !== installedProofRevision(passport.input, boundRecords))
     return { ok: false, code: 'evaluator_changed', message: 'Evaluator revision changed.' };
   if (
     passport.rule_data_digest !==
-    passportDigest(currentRuleData ?? installedProofRuleData(passport.input))
+    passportDigest(currentRuleData ?? installedProofRuleData(passport.input, boundRecords))
   )
     return { ok: false, code: 'rule_data_changed', message: 'Rule data identity/content changed.' };
   const records = new Map<string, ComponentLibraryRecord>();

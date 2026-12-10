@@ -1,4 +1,6 @@
 import table from '../../../data/rules/us-33cfr-183-table5.v1.json' with { type: 'json' };
+import type { ConductorLeg } from './installed-circuit.js';
+import type { ComponentLibraryRange as Range } from './component-library.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 
 /** The installed declaration binds the identified leg to the assessed physical
@@ -26,6 +28,81 @@ table.group_factors.forEach(Object.freeze);
 Object.values(table).filter(Array.isArray).forEach(Object.freeze);
 Object.freeze(table);
 export const coastGuardTable5 = table;
+
+type InstalledCorrection = {
+  readonly environment: string;
+  readonly current_carrying_conductors: number;
+  readonly insulation_temperature_c: number;
+};
+export interface ConductorAmpacityCorrection {
+  readonly version: 'scoped-conductor-ampacity.v1';
+  readonly installed: InstalledCorrection;
+  readonly publications: readonly {
+    readonly assumption_id: string;
+    readonly source: { readonly url: string; readonly locator: string };
+    readonly material: string;
+    readonly area_mm2: number;
+    readonly insulation_type: string;
+    readonly installation: InstalledCorrection;
+    readonly routing: string;
+    readonly bundle_size: number;
+    readonly ambient_c: Range;
+    readonly conductor_temperature_c: Range;
+    readonly terminal_temperature_basis_c: number;
+    /** Explicit combined continuous-duty factor for these conditions. */
+    readonly factor: number;
+    readonly base_ampacity_a: number;
+  }[];
+}
+
+const within = (value: number, { min, max }: Range) => min <= value && value <= max;
+
+/** The underlying duty and the basis ownership stay independent from
+ * resistance, short-time withstand and terminal ratings. A correction is
+ * opt-in and applies only when one publication matches the installed scope. */
+export function correctedConductorAmpacity(
+  leg: Omit<ConductorLeg, 'length_m'>,
+  authorized: (id: string) => boolean,
+  ambient = leg.thermal?.ambient_c,
+): number | undefined {
+  const { thermal, conductor_temperature_c: temperature } = leg;
+  if (!thermal) return;
+  const correction = thermal.ampacity_correction;
+  if (!correction) return thermal.ampacity_a;
+
+  const { installed, publications } = correction;
+  if (
+    ambient !== thermal.ambient_c ||
+    temperature === undefined ||
+    temperature > installed.insulation_temperature_c ||
+    !authorized(thermal.assumption_id)
+  )
+    return;
+  const applicable = publications.filter(
+    (row) =>
+      row.base_ampacity_a === thermal.ampacity_a &&
+      row.material === leg.material &&
+      row.area_mm2 === leg.area_mm2 &&
+      row.insulation_type === leg.insulation_type &&
+      row.installation.environment === installed.environment &&
+      row.installation.insulation_temperature_c === installed.insulation_temperature_c &&
+      row.installation.current_carrying_conductors === installed.current_carrying_conductors &&
+      row.routing === thermal.routing &&
+      row.bundle_size === thermal.bundle_size &&
+      row.terminal_temperature_basis_c === thermal.terminal_temperature_basis_c &&
+      within(ambient, row.ambient_c) &&
+      within(temperature, row.conductor_temperature_c),
+  );
+  const claim = applicable.length === 1 ? applicable[0] : undefined;
+  if (
+    claim &&
+    authorized(claim.assumption_id) &&
+    Number.isFinite(claim.factor) &&
+    claim.factor > 0 &&
+    claim.factor <= 1
+  )
+    return thermal.ampacity_a * claim.factor;
+}
 
 /** The selected rule has already established statutory circuit scope. Table
  * Note 2 is preserved in the dataset and belongs to the separate >=50 V rule. */

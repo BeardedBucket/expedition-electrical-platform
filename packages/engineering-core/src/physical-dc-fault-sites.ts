@@ -217,8 +217,12 @@ export function physicalFaultSites(
       study.basis.branch_return_taps?.filter(
         ({ load_id }) => tap.protective_edge_id === 'branch-protector.' + load_id + '.device',
       ) ?? [];
-    const matchingStudy =
-      declaration.length === 1 && declaration[0]!.assumption_id === tap.assumption_id;
+    const feeder = context.topology.installed_circuits?.find(
+      ({ protective_edge_id }) => protective_edge_id === tap.protective_edge_id,
+    )?.sizing?.feeder;
+    const matchingStudy = feeder
+      ? feeder.return_tap_assumption_id === tap.assumption_id
+      : declaration.length === 1 && declaration[0]!.assumption_id === tap.assumption_id;
     if (
       cut?.kind !== 'conductive' ||
       after?.kind !== 'wire' ||

@@ -2,6 +2,59 @@
  * A margin cannot prove a rating, clear an UNKNOWN, or change selection truth.
  * Fraction uses (limit-actual)/limit; temperature uses an absolute degC gap. */
 import type { FunctionalCheckAuthority } from './engineering-functions.js';
+export type DesignCapacityMargin =
+  | { readonly method: 'add_to_demand'; readonly fraction: number }
+  | { readonly method: 'minimum_unused_capacity'; readonly fraction: number }
+  | { readonly method: 'maximum_utilization'; readonly fraction: number };
+
+/** Demand and capacity are numerically comparable in their supplied unit.
+ * A zero capacity has undefined utilization even when demand is also zero. */
+export function evaluateDesignCapacityMargin(
+  preference: DesignCapacityMargin,
+  demand: number | null,
+  capacity: number | null,
+  unit: 'A' | 'V' | 'Wh',
+) {
+  const fraction = preference.fraction;
+  if (
+    !Number.isFinite(fraction) ||
+    fraction < 0 ||
+    (preference.method === 'maximum_utilization' && (fraction === 0 || fraction > 1)) ||
+    (preference.method === 'minimum_unused_capacity' && fraction >= 1)
+  )
+    throw new TypeError('Invalid design capacity margin.');
+  const required =
+    demand === null || !Number.isFinite(demand) || demand < 0
+      ? null
+      : preference.method === 'add_to_demand'
+        ? demand * (1 + fraction)
+        : demand / (preference.method === 'maximum_utilization' ? fraction : 1 - fraction);
+  const preferred_capacity = required !== null && Number.isFinite(required) ? required : null;
+  const utilization =
+    demand !== null &&
+    Number.isFinite(demand) &&
+    demand >= 0 &&
+    capacity !== null &&
+    Number.isFinite(capacity) &&
+    capacity > 0
+      ? demand / capacity
+      : null;
+  return {
+    preference,
+    unit,
+    demand,
+    capacity,
+    preferred_capacity,
+    utilization: utilization !== null && Number.isFinite(utilization) ? utilization : null,
+    recommendation:
+      preferred_capacity === null || capacity === null || !Number.isFinite(capacity) || capacity < 0
+        ? 'unresolved'
+        : capacity >= preferred_capacity
+          ? 'within_preference'
+          : 'limited_headroom',
+  };
+}
+
 export interface OperatingHeadroomPreference {
   check_id: string;
   minimum_fraction?: number;

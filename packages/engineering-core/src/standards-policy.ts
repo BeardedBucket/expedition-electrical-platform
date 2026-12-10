@@ -1,6 +1,8 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import data from '../../../data/rules/electrical-standards-registry.v1.json' with { type: 'json' };
+import additions from '../../../data/rules/electrical-standards-registry.v2-additions.json' with { type: 'json' };
+import fictional from '../../../data/rules/electrical-standards-registry.e8-fictional.json' with { type: 'json' };
 import registrySchema from '../../../data/schemas/electrical-standards-registry.schema.json' with { type: 'json' };
 import planSchema from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
 import { passportDigest } from './portable-json.js';
@@ -94,7 +96,20 @@ assertRegistry(shippedRegistry);
 freeze(shippedRegistry);
 // Keep released snapshots here when introducing a later version. Selection
 // and replay address the version explicitly and never substitute a later one.
-const registries: readonly StandardsRegistry[] = [shippedRegistry];
+const newerRegistry: StandardsRegistry = {
+  version: additions.version,
+  profiles: [...shippedRegistry.profiles, ...(additions as StandardsRegistry).profiles],
+};
+assertRegistry(newerRegistry);
+freeze(newerRegistry);
+const fictionalRegistry = fictional as StandardsRegistry;
+assertRegistry(fictionalRegistry);
+freeze(fictionalRegistry);
+const registries: readonly StandardsRegistry[] = [
+  shippedRegistry,
+  newerRegistry,
+  fictionalRegistry,
+];
 export const electricalStandardsRegistry = shippedRegistry;
 
 export function validateProjectDefault(policy: ProjectDefaultPolicy) {
@@ -350,6 +365,9 @@ export interface StandardsSizingInput {
   readonly protected_ceiling_a: number | null;
   readonly selected_ocpd_a: number | null;
   readonly selected_ocpd_voltage_v: number | null;
+  /** Physical line lead between the immediately supplying takeoff and the
+   * exact protector. This is not a conductor temperature or circuit drop. */
+  readonly measured_takeoff_length_m?: number;
   readonly code_conductors?: {
     readonly outgoing: readonly TableConductor[];
     readonly returns: readonly TableConductor[];
@@ -457,6 +475,8 @@ export function evaluateStandardsSizing(
       scope: match(rule.applicability, plan.installation, circuit, authorized),
     }));
   });
+  const dispositions =
+    plan.version === 'electrical-standards-plan.v2' ? new Map<string, string>() : undefined;
   const policies = [...new Set(screened.map((e) => ruleKey(e.rule.effect)))];
   const applied = policies.flatMap((key) => {
     const relevant = screened.filter(
@@ -472,7 +492,26 @@ export function evaluateStandardsSizing(
       (c) =>
         !candidates.some((a) => a.scope === 'applicable' && a.rule.replaces?.includes(c.rule.id)),
     );
-    if (survivors.length === 1 && survivors[0]!.scope === 'applicable') return [survivors[0]!];
+    const winner =
+      survivors.length === 1 && survivors[0]!.scope === 'applicable' ? survivors[0] : undefined;
+    if (dispositions) {
+      const applicable = survivors.filter((row) => row.scope === 'applicable');
+      for (const row of relevant) {
+        dispositions.set(
+          row.rule.id,
+          !candidates.includes(row)
+            ? 'adoption_precedence'
+            : !survivors.includes(row)
+              ? 'superseded'
+              : row === winner
+                ? 'applied'
+                : row.scope === 'applicable' && applicable.length > 1
+                  ? 'conflicting_applicable_requirements'
+                  : 'unresolved',
+        );
+      }
+    }
+    if (winner) return [winner];
     if (candidates.length) obligations.add(`unresolved_rule_relationship:${key}`);
     return [];
   });
@@ -617,7 +656,18 @@ export function evaluateStandardsSizing(
       ...(limits ?? []).map((v) => compare(v, required)),
       ...(!limits?.length || applicability === 'unresolved' ? ['unresolved' as const] : []),
     ]);
+  const placementRule = applied.find((row) => row.rule.effect.kind === 'ocpd_max_takeoff_length')
+    ?.rule.effect;
+  const placement =
+    placementRule?.kind === 'ocpd_max_takeoff_length'
+      ? {
+          actual_m: input.measured_takeoff_length_m ?? null,
+          maximum_m: placementRule.maximum_m,
+          status: compare(placementRule.maximum_m, input.measured_takeoff_length_m ?? null),
+        }
+      : undefined;
   const checks = {
+    ...(placement ? { protector_placement: placement.status } : {}),
     conductor_ampacity: checkConductor(adjustedMinimum),
     ocpd_minimum: compare(nominal, ocpd.minimum_a),
     ocpd_upper_limit: statusOf([
@@ -694,6 +744,51 @@ export function evaluateStandardsSizing(
       lifecycle: p.profile?.lifecycle ?? null,
     })),
     screened_rules: screened.map((r) => ({ id: r.rule.id, scope: r.scope })),
+    ...(dispositions
+      ? {
+          rule_dispositions: selected.flatMap((entry) =>
+            (entry.profile?.rules ?? []).map((rule) => {
+              const row = screened.find(({ rule: candidate }) => candidate === rule);
+              // An authorized exclusion describes an exception only after
+              // all independent physical applicability conditions match.
+              const exception =
+                row?.scope === 'out_of_scope' &&
+                match(
+                  { ...rule.applicability, excluded_premises: undefined },
+                  plan.installation,
+                  circuit,
+                  authorized,
+                ) === 'applicable'
+                  ? (circuit.premises ?? []).filter(
+                      (premise) =>
+                        premise.value &&
+                        rule.applicability.excluded_premises?.includes(premise.id) &&
+                        authorized(premise.assumption_id),
+                    )
+                  : [];
+              return {
+                id: rule.id,
+                profile_id: entry.choice.profile_id,
+                edition: entry.profile!.edition,
+                source: rule.source,
+                adoption: entry.adoption ?? null,
+                authority: entry.adoption
+                  ? entry.choice.use
+                  : entry.runnable
+                    ? 'voluntary'
+                    : 'unresolved',
+                disposition: exception.length
+                  ? 'exception_applies'
+                  : (dispositions.get(rule.id) ??
+                    (entry.scope === 'out_of_scope' || row?.scope === 'out_of_scope'
+                      ? 'inapplicable'
+                      : 'unresolved')),
+                exception_premises: exception,
+              };
+            }),
+          ),
+        }
+      : {}),
     applied_rules: applied.map((r) => ({
       id: r.rule.id,
       edition: r.profile.edition,
@@ -761,6 +856,7 @@ export function evaluateStandardsSizing(
         }
       : null,
     checks,
+    ...(placement ? { protector_placement: placement } : {}),
     obligations: [...obligations].sort(),
   };
 }

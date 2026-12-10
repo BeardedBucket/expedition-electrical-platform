@@ -10,7 +10,15 @@ export const CIRCUIT_SCOPES = [
 ] as const;
 export type CircuitScope = (typeof CIRCUIT_SCOPES)[number];
 export type InstallationClass =
-  'rv' | 'van' | 'trailer' | 'park_model' | 'boat' | 'building' | 'workshop' | 'off_grid';
+  | 'rv'
+  | 'van'
+  | 'trailer'
+  | 'park_model'
+  | 'boat'
+  | 'building'
+  | 'workshop'
+  | 'off_grid'
+  | 'mobile_transportable_unit';
 export type Assessment = 'new' | 'modification' | 'existing';
 export type Duty = 'continuous' | 'noncontinuous' | 'unknown';
 export type SizingTarget = 'conductor' | 'ocpd';
@@ -119,7 +127,7 @@ export interface SizingRange {
 }
 
 export interface StandardsPlan {
-  readonly version: 'electrical-standards-plan.v1';
+  readonly version: 'electrical-standards-plan.v1' | 'electrical-standards-plan.v2';
   readonly registry_version: string;
   readonly installation: InstallationContext;
   readonly circuits: readonly StandardsCircuitScope[];
@@ -168,7 +176,8 @@ export type StandardRuleEffect =
       readonly basis_id: string;
       readonly factor: number;
     }
-  | { readonly kind: 'ocpd_min_nominal_voltage' };
+  | { readonly kind: 'ocpd_min_nominal_voltage' }
+  | { readonly kind: 'ocpd_max_takeoff_length'; readonly maximum_m: number };
 
 export interface StandardRule {
   readonly id: string;

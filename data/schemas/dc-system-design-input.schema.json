@@ -76,11 +76,36 @@
           "requires_isolation": {
             "type": "boolean"
           },
+          "tested_protection_combination": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["feeder_id", "combination_id", "assumption_id"],
+            "properties": {
+              "feeder_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "combination_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "assumption_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              }
+            }
+          },
+          "standards_circuit_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "protection_design": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/circuit_protection_design"
+          },
           "fixed_protector_id": {
             "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
           }
         }
       }
+    },
+    "standards_plan": {
+      "$ref": "urn:expedition-electrical-platform:schema:electrical-standards-plan"
     },
     "house_voltages_v": {
       "type": "array",
@@ -280,6 +305,37 @@
         "discharge_efficiency"
       ],
       "properties": {
+        "reserve_margin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "required_above_reserve_wh", "preference"],
+          "properties": {
+            "version": { "const": "storage-reserve-margin.v1" },
+            "assumption_id": { "type": "string", "minLength": 1 },
+            "required_above_reserve_wh": { "type": "number", "minimum": 0 },
+            "preference": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "fraction"],
+              "properties": {
+                "method": {
+                  "enum": ["add_to_demand", "minimum_unused_capacity", "maximum_utilization"]
+                },
+                "fraction": { "type": "number", "minimum": 0 }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "method": { "const": "minimum_unused_capacity" } } },
+                  "then": { "properties": { "fraction": { "exclusiveMaximum": 1 } } }
+                },
+                {
+                  "if": { "properties": { "method": { "const": "maximum_utilization" } } },
+                  "then": { "properties": { "fraction": { "exclusiveMinimum": 0, "maximum": 1 } } }
+                }
+              ]
+            }
+          }
+        },
         "minimum_nominal_energy_wh": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -1050,6 +1106,71 @@
         }
       }
     },
+    "protected_feeders": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feeder_id"],
+        "properties": {
+          "supply_contact": { "enum": ["line", "load"] },
+          "interlock": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["component_id", "control_id", "assumption_id", "couplings"],
+            "properties": {
+              "component_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "control_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "assumption_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "couplings": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["output_id", "load_id"],
+                  "properties": {
+                    "output_id": {
+                      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+                    },
+                    "load_id": {
+                      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "return_tap_assumption_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "feeder_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "fixed_protector_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "fixed_cable_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "standards_circuit_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "protection_design": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/circuit_protection_design"
+          }
+        }
+      }
+    },
     "parallel_feeders": {
       "type": "array",
       "minItems": 1,
@@ -1722,7 +1843,15 @@
       "then": {
         "properties": {
           "automatic_dc_fault_basis": {
-            "properties": { "version": { "const": "automatic-dc-fault-basis.v2" } }
+            "properties": {
+              "version": {
+                "enum": [
+                  "automatic-dc-fault-basis.v2",
+                  "automatic-dc-fault-basis.v3",
+                  "automatic-dc-fault-basis.v4"
+                ]
+              }
+            }
           }
         }
       },

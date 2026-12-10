@@ -1,3 +1,5 @@
+import type { InstalledPowerTopology } from './installed-power-topology.js';
+import { hasCurrentTimeCurrentPublications } from './protective-device-time-current.js';
 import {
   assertEvaluationContext,
   immutableEngineeringSnapshot,
@@ -10,6 +12,7 @@ import {
 } from './project-policy-authority.js';
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
@@ -236,8 +239,51 @@ const usesExactBroaderAcProof = (input: WholeSystemEvaluationInput) =>
 const usesBroaderAcProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v4';
 const usesPhysicalFaultSites = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.automatic_dc_faults?.basis.version ===
-  'automatic-dc-fault-basis.v2';
+  usesPhysicalDcFaultGeometry(input.architecture.power_topology.automatic_dc_faults?.basis);
+const hasInstalledAmpacityCorrection = (topology: InstalledPowerTopology) => {
+  const corrected = (leg: import('./installed-circuit.js').ConductorLeg | undefined) =>
+    leg?.thermal?.ampacity_correction !== undefined;
+  const runCorrected = (run: import('./installed-circuit.js').FittedConductorRun) =>
+    corrected(run.outgoing) ||
+    corrected(run.return_leg) ||
+    run.parallel_feeder?.additional_legs.some(({ leg }) => corrected(leg));
+  return (
+    topology.fitted_conductors?.some(runCorrected) ||
+    topology.installed_circuits?.some(({ runs }) => runs.some(runCorrected)) ||
+    topology.ac_system?.leads.some(({ leg }) => corrected(leg)) ||
+    topology.storage_assembly?.strings.some(({ wires }) =>
+      wires.some(({ leg }) => corrected(leg)),
+    ) ||
+    topology.pv_array?.strings.some(({ wires }) => wires.some(({ leg }) => corrected(leg))) ||
+    topology.pv_arrays?.some(({ strings }) =>
+      strings.some(({ wires }) => wires.some(({ leg }) => corrected(leg))),
+    )
+  );
+};
+const usesReconciledProtectionProof = (
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) => {
+  const topology = input.architecture.power_topology;
+  return (
+    topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v4' ||
+    topology.ac_system?.requirements.protection_selectivity?.version ===
+      'ac-protection-selectivity.v2' ||
+    input.requirements.standards_plan?.version === 'electrical-standards-plan.v2' ||
+    hasInstalledAmpacityCorrection(topology) ||
+    hasCurrentTimeCurrentPublications(records)
+  );
+};
+const usesIntegratedProtectionProof = (input: WholeSystemEvaluationInput) => {
+  const topology = input.architecture.power_topology;
+  return (
+    input.requirements.standards_plan?.registry_version === 'expedition-2026-12-09.v2' ||
+    topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v3' ||
+    topology.ac_system?.requirements.protection_selectivity !== undefined ||
+    topology.ac_system?.requirements.fixed_protection !== undefined ||
+    !!topology.installed_circuits?.some((circuit) => circuit.protection_design !== undefined)
+  );
+};
 const usesAutomaticFaultProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.automatic_dc_faults !== undefined;
 const usesCompleteFittedProof = (input: WholeSystemEvaluationInput) =>
@@ -256,7 +302,7 @@ const usesExpandedFitProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.fitted_conductors?.some(
     (run) => run.fault_return_wire_edge_id !== undefined || run.parallel_feeder !== undefined,
   );
-export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
+const historicalInstalledProofRevision = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
     ? usesCompletedPracticalAcProof(input)
       ? 'installed-system-proof/1.26.0'
@@ -306,7 +352,7 @@ export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
                                         input.architecture.power_topology.shared_dc_cables
                                       ? INSTALLED_STORAGE_EVALUATOR_REVISION
                                       : WHOLE_SYSTEM_EVALUATOR_REVISION;
-export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
+const historicalInstalledProofRuleData = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
     ? usesCompletedPracticalAcProof(input)
       ? completedPracticalAcRuleData
@@ -349,10 +395,68 @@ export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
                                   ? pvExactRuleData
                                   : input.architecture.power_topology.pv_array
                                     ? pvRuleData
-                                    : installedProofRevision(input) ===
+                                    : historicalInstalledProofRevision(input) ===
                                         INSTALLED_STORAGE_EVALUATOR_REVISION
                                       ? storageRuleData
                                       : installedSystemRuleData;
+
+const usesExpandedProtectionProof = (input: WholeSystemEvaluationInput) => {
+  const topology = input.architecture.power_topology;
+  return (
+    topology.installed_circuits?.some(
+      (circuit) => circuit.sizing?.feeder || circuit.tested_protection_combination,
+    ) ||
+    topology.ac_system?.requirements.standards_circuits !== undefined ||
+    topology.ac_system?.requirements.protection_selectivity?.version ===
+      'ac-protection-selectivity.v3'
+  );
+};
+
+export const installedProofRevision = (
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) =>
+  usesExpandedProtectionProof(input)
+    ? 'installed-system-proof/1.29.0'
+    : usesReconciledProtectionProof(input, records)
+      ? 'installed-system-proof/1.28.0'
+      : usesIntegratedProtectionProof(input)
+        ? 'installed-system-proof/1.27.0'
+        : historicalInstalledProofRevision(input);
+
+export function installedProofRuleData(
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) {
+  const legacy = historicalInstalledProofRuleData(input);
+  const reconciled = usesReconciledProtectionProof(input, records);
+  const feeder = input.architecture.power_topology.installed_circuits?.some(
+    (circuit) => circuit.sizing?.feeder,
+  );
+  const expanded = usesExpandedProtectionProof(input);
+  if (!expanded && !reconciled && !usesIntegratedProtectionProof(input)) return legacy;
+  return {
+    ...legacy,
+    version: expanded ? '1.29.0' : reconciled ? '1.28.0' : '1.27.0',
+    assumptions: [
+      ...('assumptions' in legacy ? legacy.assumptions : []),
+      'Declared project protection requirements and advisory margins have separate authority and qualification.',
+      'A wider exact DC protector study constrains clearing and interruption. Its aggregate current leaves per-part exposure unresolved until that duty is established.',
+      ...(feeder
+        ? [
+            'Protected radial feeder sizing reconstructs all connected load routes and exact installed operating envelopes.',
+          ]
+        : []),
+      ...(reconciled
+        ? [
+            'An exact conflicting DC envelope can increase the upper interruption duty while clearing and physical distribution remain unresolved.',
+            'Required AC selectivity accounts for fitted fault paths independently of whether timing comparisons were available.',
+            'Continuous ampacity corrections require matching installed conditions and leave fault withstand independent.',
+          ]
+        : []),
+    ],
+  };
+}
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>
@@ -410,7 +514,6 @@ export const createInstalledSystemContext = (
   if (request.requirements.operating_point && request.requirements.functional_engineering)
     request.requirements.functional_engineering.operating_point = 'electrical-operating-point.v1';
   const topology = request.architecture.power_topology;
-  const ruleData = installedProofRuleData(request);
   const installation = request.architecture.installation;
   const instances = unique(installation.component_instances ?? [], 'instance');
   const catalogById = unique(catalog, 'catalog component');
@@ -426,6 +529,7 @@ export const createInstalledSystemContext = (
       throw new TypeError(`Invalid component '${record.id}': ${validation.errors.join('; ')}`);
     components.set(record.id, immutableEngineeringSnapshot(record));
   }
+  const ruleData = installedProofRuleData(request, components.values());
   const validation = validateReferenceSystem(installation, {
     components: [...components.values()],
   });

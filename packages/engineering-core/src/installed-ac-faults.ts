@@ -1,6 +1,7 @@
 import { acTerminalRating } from './ac-design-fitting.js';
 import type {
   AcCoordinationRequirement,
+  AcDesignRequirements,
   InstalledAcSystem,
   AcPowerAssistPublication,
   AcSourceMode,
@@ -34,6 +35,12 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import { acFaultQualification, type InterruptingApplication } from './installed-circuit.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { passportDigest } from './portable-json.js';
+import {
+  checkTimeCurrentConsistency,
+  compareTimeCurrentSelectivity,
+  timeCurrentLowerBoundAt,
+  timeCurrentExtrema,
+} from './protective-device-time-current.js';
 
 export interface AcFaultEdge {
   id: string;
@@ -83,6 +90,7 @@ interface Installation {
   leads: ReadonlyMap<string, FittedAcLead>;
   records: ReadonlyMap<string, ComponentLibraryRecord>;
   protective_contacts: ReadonlySet<string>;
+  selectivity?: AcDesignRequirements['protection_selectivity'];
   protection: (mode: Mode, contact: string, joint: boolean) => AcFaultProtection | undefined;
   line_pair: (mode: Mode) => PassportStatus;
   project: (id: string) => boolean;
@@ -416,6 +424,294 @@ function evaluateProtection(
       interruption,
       compared(joint ? (published ? true : undefined) : true),
     ]),
+  };
+}
+
+interface ScopedParallelContactDuty {
+  readonly fault: AcProspectiveFault;
+  readonly frequency: Range;
+  readonly checks: ReturnType<typeof evaluateProtection>['protections'];
+}
+
+/** The exact parallel study separately bounds each output and the shared
+ * path through total clearing, including the allowed redistribution states.
+ * Worst-case release and operation bounds use different current intervals. */
+function parallelProtectionCoordination(
+  input: Installation,
+  mode: Mode,
+  paths: readonly (readonly AcFaultEdge[])[],
+  duties: ReadonlyMap<string, ScopedParallelContactDuty>,
+  contextEstablished: boolean,
+) {
+  const pairs = paths.flatMap((path) => {
+    const [downstream, ...upstream] = path
+      .filter(({ id }) => input.protective_contacts.has(id))
+      .reverse();
+    return downstream ? upstream.map((contact) => [downstream.id, contact.id] as const) : [];
+  });
+  const bounds = (id: string, kind: 'latest_total_clearing' | 'earliest_operation') => {
+    const duty = contextEstablished ? duties.get(id) : undefined;
+    const contact = input.protection(mode, id, false);
+    const publication = contact?.application.time_current;
+    if (
+      !duty ||
+      !contact ||
+      !publication ||
+      publication.thermal_state !== 'throughout_application' ||
+      !duty.checks.some((row) => row.contact_id === id && row.status === 'satisfied') ||
+      !contact.application.frequency_hz ||
+      !acFaultBandContains(contact.application.frequency_hz, duty.frequency) ||
+      acFaultQualification(publication.conditions, duty.fault, 'clearing') !== 'satisfied' ||
+      duty.fault.prospective_a.min <= 0
+    )
+      return null;
+    const current = duty.fault.prospective_a;
+    const conflict = checkTimeCurrentConsistency(current, publication);
+    const times = timeCurrentExtrema(current, publication[kind]);
+    const independentClearing = contact.application.total_clearing;
+    const contradictory =
+      conflict ||
+      (kind === 'earliest_operation' &&
+        times &&
+        independentClearing &&
+        times.max > independentClearing.maximum_s);
+    return {
+      contact_id: id,
+      instance_id: contact.instance_id,
+      component_id: input.records.get(contact.instance_id)?.id ?? null,
+      prospective_a: current,
+      prospective_fault: duty.fault,
+      source_ref_ids: publication.source_ref_ids,
+      locator: publication.locator,
+      consistency_conflict: contradictory || null,
+      time_s: contradictory ? null : (times ?? null),
+    };
+  };
+  const seen = new Set<string>();
+  const comparisons = pairs.flatMap(([downstream, upstream]) => {
+    const key = JSON.stringify([downstream, upstream]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const release = bounds(downstream, 'latest_total_clearing');
+    const operation = bounds(upstream, 'earliest_operation');
+    const releaseTime = release?.time_s;
+    const operationTime = operation?.time_s;
+    const status: PassportStatus =
+      !releaseTime || !operationTime
+        ? 'unresolved'
+        : releaseTime.max <= release!.prospective_fault.maximum_clearing_s &&
+            releaseTime.max < operationTime.min
+          ? 'satisfied'
+          : releaseTime.min >= operationTime.max ||
+              releaseTime.min > release!.prospective_fault.maximum_clearing_s
+            ? 'blocked'
+            : 'unresolved';
+    return [
+      {
+        downstream_contact_id: downstream,
+        upstream_contact_id: upstream,
+        downstream_duty: release,
+        upstream_duty: operation,
+        status,
+      },
+    ];
+  });
+  if (!comparisons.length) return;
+  return {
+    version: 'installed-ac-time-current-coordination.v3' as const,
+    authority: input.selectivity!.kind,
+    scope: 'exact_parallel_output_studies',
+    status: statusOf(comparisons.map(({ status }) => status)),
+    comparisons,
+  };
+}
+
+/** Each contact on the verified single-feed series line carries the same
+ * prospective current. A verified common-trip line-to-line loop has two
+ * matched poles per device. Joint contributions still require contact duties. */
+function seriesProtectionCoordination(
+  input: Installation,
+  mode: Mode,
+  faultClass: AcFaultClass,
+  fault: AcProspectiveFault | undefined,
+  frequency: Range | undefined,
+  outgoing: readonly AcFaultEdge[],
+  returning: readonly AcFaultEdge[],
+  contextEstablished: boolean,
+  joint: boolean,
+) {
+  const contacts = outgoing.filter(({ id }) => input.protective_contacts.has(id)).reverse();
+  const returnContacts =
+    faultClass === 'l1_l2' ? returning.filter(({ id }) => input.protective_contacts.has(id)) : [];
+  const revised =
+    !!input.selectivity && input.selectivity.version !== 'ac-protection-selectivity.v1';
+  const fitted = ({ id }: AcFaultEdge) => input.protection(mode, id, joint);
+  const application = (edge: AcFaultEdge) => fitted(edge)?.application;
+  const commonTrip = (a: AcFaultEdge | undefined, b: AcFaultEdge | undefined) => {
+    const first = a && fitted(a);
+    const second = b && fitted(b);
+    return !!(
+      first?.common_trip &&
+      second?.common_trip &&
+      first.instance_id === second.instance_id
+    );
+  };
+  // Each complete single-feed line-to-line loop carries the same series
+  // current on both live poles. Coupled operation needs two matched devices,
+  // each with actual contacts in the same downstream/upstream position.
+  const coupled =
+    faultClass === 'l1_l2' &&
+    contacts.length >= 2 &&
+    contacts.length === returnContacts.length &&
+    contacts.every((edge, index) => commonTrip(edge, returnContacts[index]));
+  const series =
+    revised && coupled
+      ? [contacts, returnContacts].flatMap(([downstream]) =>
+          [contacts, returnContacts].map((line) => [downstream!, ...line.slice(1)]),
+        )
+      : [contacts, returnContacts].filter((line) => line.length >= 2);
+  if (!series.length) return;
+  if (
+    !input.selectivity &&
+    !series.some((line) => line.some((edge) => application(edge)?.time_current))
+  )
+    return;
+  const revisedTiming =
+    revised ||
+    series.some((line) =>
+      line.some(
+        (edge) => application(edge)?.time_current?.version === 'protective-device-time-current.v2',
+      ),
+    );
+  const scope =
+    !contextEstablished || !fault || !frequency
+      ? 'effective_fault_scope_unresolved'
+      : joint || (faultClass === 'l1_l2' && !(revised && coupled))
+        ? 'joint_or_coupled_contact_duty_unresolved'
+        : faultClass === 'l1_l2'
+          ? 'single_feed_common_trip_series_loop'
+          : 'single_feed_series_line';
+  const curve = (application: InterruptingApplication | undefined) => {
+    const claim = application?.time_current;
+    const applicable =
+      claim &&
+      fault &&
+      frequency &&
+      (scope === 'single_feed_series_line' || scope === 'single_feed_common_trip_series_loop') &&
+      claim.thermal_state === 'throughout_application' &&
+      application?.frequency_hz &&
+      acFaultBandContains(application.frequency_hz, frequency) &&
+      acFaultQualification(claim.conditions, fault, 'clearing') === 'satisfied'
+        ? claim
+        : undefined;
+    if (
+      applicable &&
+      fault &&
+      (revised || applicable.version === 'protective-device-time-current.v2')
+    ) {
+      const disagreement = checkTimeCurrentConsistency(fault.prospective_a, applicable);
+      if (disagreement)
+        return {
+          conflict: {
+            ...disagreement,
+            curve_source_ref_ids: applicable.source_ref_ids,
+            curve_locator: applicable.locator,
+          },
+        };
+    }
+    const clearing = application?.total_clearing;
+    if (
+      !applicable ||
+      !fault ||
+      !clearing ||
+      !applicable.earliest_operation ||
+      acFaultQualification(clearing, fault, 'clearing') !== 'satisfied'
+    )
+      return { claim: applicable };
+    const current = fault.prospective_a;
+    // Every supported interpolation segment is monotone. Its greatest earliest
+    // response within this interval occurs at a clipped endpoint or a knot.
+    const candidates = [
+      current.min,
+      current.max,
+      ...applicable.earliest_operation.flatMap(({ points }) =>
+        points.map(({ current_a }) => current_a).filter((a) => current.min < a && a < current.max),
+      ),
+    ];
+    const conflict = candidates
+      .map((current_a) => ({
+        current_a,
+        earliest_operation_lower_s: timeCurrentLowerBoundAt(
+          applicable.earliest_operation!,
+          current_a,
+        ),
+      }))
+      .find(
+        ({ earliest_operation_lower_s }) =>
+          earliest_operation_lower_s !== undefined &&
+          earliest_operation_lower_s > clearing.maximum_s,
+      );
+    return conflict
+      ? {
+          conflict: {
+            ...conflict,
+            latest_total_clearing_s: clearing.maximum_s,
+            curve_source_ref_ids: applicable.source_ref_ids,
+            curve_locator: applicable.locator,
+            clearing_source_ref_ids: application?.source_ref_ids ?? [],
+          },
+        }
+      : { claim: applicable };
+  };
+  const comparisons = series.flatMap(([closest, ...upstream]) => {
+    const { claim: downstreamClaim, conflict: downstreamConflict } = curve(application(closest!));
+    return upstream.map((edge) => {
+      const { claim: upstreamClaim, conflict: upstreamConflict } = curve(application(edge));
+      const relationship =
+        fault &&
+        compareTimeCurrentSelectivity(
+          fault.prospective_a,
+          downstreamClaim?.latest_total_clearing,
+          upstreamClaim?.earliest_operation,
+        );
+      return {
+        downstream_contact_id: closest!.id,
+        upstream_contact_id: edge.id,
+        downstream_evidence: downstreamClaim
+          ? { source_ref_ids: downstreamClaim.source_ref_ids, locator: downstreamClaim.locator }
+          : null,
+        upstream_evidence: upstreamClaim
+          ? { source_ref_ids: upstreamClaim.source_ref_ids, locator: upstreamClaim.locator }
+          : null,
+        ...(upstreamConflict || downstreamConflict
+          ? {
+              timing_evidence_conflicts: {
+                upstream: upstreamConflict ?? null,
+                downstream: downstreamConflict ?? null,
+              },
+            }
+          : {}),
+        result: relationship ?? null,
+      };
+    });
+  });
+  const status: PassportStatus = statusOf(
+    comparisons.map(({ result }) =>
+      result?.status === 'full'
+        ? 'satisfied'
+        : result?.intervals.some(({ relation }) => relation === 'overlap_witness')
+          ? 'blocked'
+          : 'unresolved',
+    ),
+  );
+  return {
+    version: revisedTiming
+      ? 'installed-ac-time-current-coordination.v2'
+      : 'installed-ac-time-current-coordination.v1',
+    authority: input.selectivity?.kind ?? 'advisory',
+    scope,
+    status,
+    comparisons,
   };
 }
 
@@ -1190,6 +1486,70 @@ function evaluateSite(
         ]
       : []),
   ]);
+  const scopedParallel =
+    input.selectivity?.version === 'ac-protection-selectivity.v3' &&
+    !!parallel &&
+    item.fault_class !== 'l1_l2';
+  const parallelDuties = new Map<string, ScopedParallelContactDuty>();
+  if (scopedParallel && applied && frequency && parallelShared) {
+    for (const { contact_id } of parallelShared.protections)
+      parallelDuties.set(contact_id, {
+        fault: applied,
+        frequency,
+        checks: parallelShared.protections,
+      });
+    for (const row of parallelRows) {
+      const contributor = contributors.find(({ instance_id }) => instance_id === row.instance_id);
+      const contributorFrequency = contributor?.frequency_hz;
+      const study = row.study;
+      if (!study || !contributorFrequency || row.protection.status !== 'satisfied') continue;
+      for (const { contact_id } of row.protection.protections)
+        if (!parallelDuties.has(contact_id))
+          parallelDuties.set(contact_id, {
+            fault: study,
+            frequency: contributorFrequency,
+            checks: row.protection.protections,
+          });
+    }
+  }
+  const coordination = scopedParallel
+    ? parallelProtectionCoordination(
+        input,
+        feed.mode,
+        [outgoing ?? [], peerSupply ?? []],
+        parallelDuties,
+        envelopeStatus === 'satisfied' &&
+          parallelShared?.status === 'satisfied' &&
+          parallelRows.length === 2,
+      )
+    : seriesProtectionCoordination(
+        input,
+        feed.mode,
+        item.fault_class,
+        fault,
+        frequency,
+        outgoing ?? [],
+        returning ?? [],
+        envelopeStatus === 'satisfied',
+        joint || !!parallel,
+      );
+  const applicableContacts = [
+    (outgoing ?? []).filter(({ id }) => input.protective_contacts.has(id)),
+    item.fault_class === 'l1_l2'
+      ? (returning ?? []).filter(({ id }) => input.protective_contacts.has(id))
+      : [],
+  ];
+  const coordinationPath =
+    !physical ||
+    (item.fault_class === 'l1_l2' &&
+      applicableContacts[1]!.length === 0 &&
+      applicableContacts[0]!.length > 1)
+      ? 'unestablished'
+      : applicableContacts.some((line) => line.length > 1) ||
+          (scopedParallel &&
+            (peerSupply ?? []).filter(({ id }) => input.protective_contacts.has(id)).length > 1)
+        ? 'series'
+        : 'no_series_relationship';
   return {
     ...scope,
     site_id,
@@ -1215,6 +1575,10 @@ function evaluateSite(
         }
       : {}),
     protections: parallel ? (parallelShared?.protections ?? []) : evaluated.protections,
+    ...(coordination ? { time_current_coordination: coordination } : {}),
+    ...(input.selectivity && input.selectivity.version !== 'ac-protection-selectivity.v1'
+      ? { coordination_path: coordinationPath }
+      : {}),
     ...(parallel ? { parallel_contributions: parallelRows } : {}),
     exposures,
     status: statusOf([
@@ -1628,8 +1992,41 @@ export function evaluateInstalledAcFaults(input: Installation) {
       .filter(({ state }) => state !== 'unavailable')
       .map(({ mode }) => compared(single.some((site) => site.mode === mode) || undefined)),
   ]);
+  const selectivityInventory =
+    !!input.selectivity && input.selectivity.version !== 'ac-protection-selectivity.v1';
+  const coordinationSites = selectivityInventory
+    ? new Map(sites.map((site) => [site.site_id, site]))
+    : undefined;
+  const coordinationObligations = coordinationSites
+    ? dispositions.map((row) => {
+        const site = coordinationSites.get(row.site_id);
+        const comparison = site?.time_current_coordination;
+        const disposition =
+          row.disposition === 'isolated' || row.disposition === 'inapplicable'
+            ? row.disposition
+            : site?.coordination_path === 'no_series_relationship'
+              ? 'no_series_relationship'
+              : site?.coordination_path === 'series' && comparison
+                ? 'series_comparison'
+                : 'unresolved';
+        const status: PassportStatus =
+          disposition === 'series_comparison'
+            ? comparison!.status
+            : disposition === 'unresolved'
+              ? 'unresolved'
+              : 'satisfied';
+        return { site_id: row.site_id, mode: row.mode, disposition, status, reason: row.reason };
+      })
+    : undefined;
   const receipt = {
-    version: current ? 'automatic-ac-fault-receipt.v2' : 'automatic-ac-fault-receipt.v1',
+    version:
+      input.selectivity?.version === 'ac-protection-selectivity.v3' && current
+        ? 'automatic-ac-fault-receipt.v4'
+        : selectivityInventory && current
+          ? 'automatic-ac-fault-receipt.v3'
+          : current
+            ? 'automatic-ac-fault-receipt.v2'
+            : 'automatic-ac-fault-receipt.v1',
     source_inventory: input.feeds,
     sites,
     joint_scope_digest: joint_scope_digest ?? null,
@@ -1637,6 +2034,7 @@ export function evaluateInstalledAcFaults(input: Installation) {
       ? statusOf([inventory, ...dispositions.map(({ status }) => status)])
       : inventory,
     ...(current ? { dispositions, joint_study_conditions: jointConditions ?? null } : {}),
+    ...(coordinationObligations ? { coordination_obligations: coordinationObligations } : {}),
   };
   return {
     receipt,

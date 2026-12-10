@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "version": {
-      "const": "electrical-standards-plan.v1"
+      "enum": ["electrical-standards-plan.v1", "electrical-standards-plan.v2"]
     },
     "registry_version": {
       "type": "string",
@@ -14,7 +14,17 @@
       "type": "object",
       "properties": {
         "class": {
-          "enum": ["rv", "van", "trailer", "park_model", "boat", "building", "workshop", "off_grid"]
+          "enum": [
+            "rv",
+            "van",
+            "trailer",
+            "park_model",
+            "boat",
+            "building",
+            "workshop",
+            "off_grid",
+            "mobile_transportable_unit"
+          ]
         },
         "assessment": {
           "enum": ["new", "modification", "existing"]
@@ -221,7 +231,8 @@
                 "boat",
                 "building",
                 "workshop",
-                "off_grid"
+                "off_grid",
+                "mobile_transportable_unit"
               ]
             },
             "assessment": {

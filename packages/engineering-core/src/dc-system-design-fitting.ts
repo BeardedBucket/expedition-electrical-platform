@@ -1,3 +1,5 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
+import { captiveKeyStates } from './circuit-demand-evidence.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { calculateConductor, conversionPowerToCurrent } from './calculations.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -37,6 +39,7 @@ import type { InstalledReturnLink } from './installed-return-path.js';
 import type { FittedWiringHandoff, bindProductSelection } from './product-selection-handoff.js';
 import type { ProductSelectionResult } from './product-selection.js';
 import { rankDiscreteProtection } from './discrete-protection-selection.js';
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import {
   matingPoint,
   pvCableAssemblyFit,
@@ -132,13 +135,22 @@ function attachment(
   };
 }
 
+const correctionAuthority = (input: DcDesignInput, id: string) =>
+  input.assumptions.some(
+    (row) => row.id === id && row.origin === 'project' && row.statement.trim(),
+  );
+
 function proposeLead(
   wire: Wire,
   watts: number,
   volts: number,
   length_m: number,
   cables: readonly DcDesignCable[],
-  basis: DcDesignInput['installation'] & { readonly automaticFaultProof?: boolean },
+  basis: DcDesignInput['installation'] & {
+    readonly automaticFaultProof?: boolean;
+    readonly strictProtectionFloor?: boolean;
+    readonly correctionAuthority: (id: string) => boolean;
+  },
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
   to: Endpoint | undefined,
@@ -161,7 +173,7 @@ function proposeLead(
   const candidates = (applicableStock && applicableStock.length ? applicableStock : cables).map(
     (cable) => {
       const leg = cable.cable;
-      const thermal = leg.thermal;
+      const ampacity = correctedConductorAmpacity(leg, basis.correctionAuthority, basis.ambient_c);
       const resistance = leg.resistance;
       const current_a = watts / volts;
       const design_current_a = watts / (volts - basis.maximum_drop_v);
@@ -240,14 +252,16 @@ function proposeLead(
             ).mating_verified,
         );
       const checks = [
-        thermal &&
-          (thermal.ampacity_a < minimumProtectedCurrent ||
-          ((!parallel || positive) && thermal.ampacity_a < positiveA) ||
-          ((!parallel || negative) && thermal.ampacity_a < negativeA)
+        ampacity !== undefined
+          ? ampacity < minimumProtectedCurrent ||
+            (basis.strictProtectionFloor && ampacity === minimumProtectedCurrent) ||
+            ((!parallel || positive) && ampacity < positiveA) ||
+            ((!parallel || negative) && ampacity < negativeA)
             ? false
             : !parallel || (positive && negative)
               ? true
-              : undefined),
+              : undefined
+          : undefined,
         leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= volts,
         design_drop_v === null ? undefined : design_drop_v <= basis.maximum_drop_v,
       ];
@@ -507,6 +521,7 @@ export function fitDcDesign(
   const { fault, ...installation } = input.installation;
   const basis = {
     ...installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     automaticFaultProof: usesAutomaticDcFaults(input),
     ...(fault &&
     input.assumptions.some(
@@ -631,6 +646,23 @@ export function fitDcDesign(
     const group = input.distribution_groups?.find(
       (entry) => id === 'domain.distribution.secondary.' + entry.id,
     );
+    const ratedLoad = input.protected_feeders?.length
+      ? input.loads.find(
+          (load) => id === 'demand.' + load.id && load.voltage_v === point.nominal_voltage_v,
+        )
+      : undefined;
+    const fitPort = (port: NonNullable<ComponentLibraryRecord['ports']>[number]) =>
+      port.domain === 'dc' &&
+      port.direction === 'input' &&
+      voltageFits(port.voltage_v, point.nominal_voltage_v!) &&
+      (!ratedLoad ||
+        port.circuit_operating_envelopes?.some(
+          (row) =>
+            row.use === 'load' &&
+            row.continuous_w === ratedLoad.running_power_w &&
+            !row.additional_conditions?.length &&
+            !row.conversion,
+        ));
     const panels = [...input.catalog]
       .sort((a, b) => order(a.id, b.id))
       .filter(
@@ -638,20 +670,10 @@ export function fitDcDesign(
           r.product_role === 'distribution_panel' &&
           (!group?.fixed_panel_id || group.fixed_panel_id === r.id) &&
           hasCurrentCanonicalVerification(r) &&
-          r.ports?.some(
-            (p) =>
-              p.domain === 'dc' &&
-              p.direction === 'input' &&
-              voltageFits(p.voltage_v, point.nominal_voltage_v!),
-          ),
+          r.ports?.some(fitPort),
       );
     const record = choose('distribution:' + id, panels, (panel) => panel.id);
-    const port = record?.ports?.find(
-      (p) =>
-        p.domain === 'dc' &&
-        p.direction === 'input' &&
-        voltageFits(p.voltage_v, point.nominal_voltage_v!),
-    );
+    const port = record?.ports?.find(fitPort);
     if (!record || !port) {
       const fixedPanel =
         group?.fixed_panel_id && input.catalog.find(({ id }) => id === group.fixed_panel_id);
@@ -769,6 +791,7 @@ export function fitDcDesign(
     (wire) => [wire.from, wire.to].includes('storage.dc') && [wire.from, wire.to].includes('house'),
   );
   const pairedCable = new Map<string, DcDesignCable>();
+  const selectedFeederRatings = new Map<string, { nominal: number; strict: boolean }>();
 
   const wireFaults = new Map<string, DcDesignFault>();
   const reversePair = (wire: Wire) =>
@@ -828,7 +851,7 @@ export function fitDcDesign(
     // A declared load owns its branch duty even if its first scheduled use
     // falls after the finite mission. This sizes the physical branch only
     // and gives no operating credit to the untested upstream route.
-    const watts = Math.max(
+    let watts = Math.max(
       ...paired.map((other) => peaks.get(other.id) ?? 0),
       input.schema_version === 'dc-system-design.v9' || usesExpandedFit(input)
         ? (load?.running_power_w ?? 0)
@@ -841,6 +864,72 @@ export function fitDcDesign(
         (wire.from === 'domain.distribution.secondary.' + id &&
           wire.to === 'domain.distribution.house'),
     );
+    const mainFeeder = wire.from === 'house' && wire.to === 'domain.distribution.house';
+    const feeder = input.protected_feeders?.find(
+      ({ feeder_id }) => feeder_id === (mainFeeder ? 'main' : remoteGroup?.id),
+    );
+    const routes = feeder
+      ? requirements.supplies.filter((route) => route.edge_ids.includes(wire.id))
+      : [];
+    const feedersLoads = routes.flatMap((route) => {
+      const demand = input.loads.find(({ id }) => route.to === 'demand.' + id);
+      return demand ? [{ route, demand }] : [];
+    });
+    const interlock = feeder?.interlock;
+    const controller = interlock && input.catalog.find(({ id }) => id === interlock.component_id);
+    const mechanicalControl =
+      controller &&
+      hasCurrentCanonicalVerification(controller) &&
+      correctionAuthority(input, interlock!.assumption_id)
+        ? controller.operating_exclusion_controls?.find(({ id }) => id === interlock!.control_id)
+        : undefined;
+    const couplings = interlock?.couplings.map(({ output_id, load_id }) => ({
+      output_id,
+      demand_id: 'demand.' + load_id,
+    }));
+    const keyedStates =
+      interlock &&
+      captiveKeyStates(
+        mechanicalControl,
+        routes.map(({ to }) => to),
+        couplings!,
+      );
+    if (feeder) {
+      if (
+        mirroredWire ||
+        !feedersLoads.length ||
+        feedersLoads.length !== routes.length ||
+        feedersLoads.some(
+          ({ route, demand }) =>
+            demand.voltage_v !== volts ||
+            route.edge_ids
+              .slice(route.edge_ids.indexOf(wire.id) + 1)
+              .some((id) => graph.edges.find((edge) => edge.id === id)?.kind !== 'wire'),
+        )
+      )
+        return {
+          status: 'unresolved' as const,
+          issue:
+            'Protected feeder needs exact same-voltage radial load routes at ' + feeder.feeder_id,
+        };
+      // The operating schedule can exercise the feeder, but only the entire
+      // connected demand envelope can establish its coincident sizing duty.
+      if (interlock && !keyedStates)
+        return {
+          status: 'unresolved' as const,
+          issue:
+            'Feeder reduction needs exact fitted captive-key compatibility at ' + feeder.feeder_id,
+        };
+      watts = Math.max(
+        ...(keyedStates ?? [{ demandIds: routes.map(({ to }) => to) }]).map(({ demandIds }) =>
+          feedersLoads.reduce(
+            (total, { route, demand }) =>
+              total + (demandIds.includes(route.to) ? demand.running_power_w : 0),
+            0,
+          ),
+        ),
+      );
+    }
     const length =
       remoteGroup?.feeder_length_m ??
       load?.branch_length_m ??
@@ -885,15 +974,47 @@ export function fitDcDesign(
         : sourceFaults.get(reachableFeeds[0] ?? '')
       : undefined;
     if (localFault) wireFaults.set(wire.id, localFault);
+    // The generated radial feeder precedes its branch wiring. Use the last
+    // already selected feeder on each route to size its line-side approaches.
+    const upstreamFeeders = selectedFeederRatings.size
+      ? requirements.supplies.flatMap((route) => {
+          const wirePosition = route.edge_ids.indexOf(wire.id);
+          if (wirePosition < 0) return [];
+          return route.edge_ids
+            .slice(0, wirePosition)
+            .flatMap((id) => selectedFeederRatings.get(id) ?? [])
+            .slice(-1);
+        })
+      : [];
+    const approachFloor = Math.max(integralFloor, ...upstreamFeeders.map(({ nominal }) => nominal));
+    const strictApproach = upstreamFeeders.some(
+      ({ nominal, strict }) => nominal === approachFloor && strict,
+    );
     const branchFault = coordinated ? localFault : basis.fault;
     const wireBasis = localFault ? { ...basis, fault: localFault } : basis;
-    const fixed = usesAutomaticDcFaults(input) && load?.fixed_protector_id;
+    const fixed =
+      feeder?.fixed_protector_id ??
+      (usesAutomaticDcFaults(input) ? load?.fixed_protector_id : undefined);
     const inventory = fixed ? input.catalog.filter(({ id }) => id === fixed) : input.catalog;
-    const available = load ? breakerOptions(inventory, volts, basis.ambient_c) : [];
+    const reverseContact = feeder?.supply_contact === 'load';
+    const available =
+      load || feeder
+        ? breakerOptions(inventory, volts, basis.ambient_c).filter(
+            ({ rating }) => !reverseContact || rating.breaker?.direction === 'bidirectional',
+          )
+        : [];
+    const cableStock = feeder?.fixed_cable_id
+      ? input.cables.filter(({ id }) => id === feeder.fixed_cable_id)
+      : input.cables;
+    if (!cableStock.length)
+      return {
+        status: 'unresolved' as const,
+        issue: 'No stock evidence for fixed feeder cable ' + feeder?.fixed_cable_id,
+      };
     if (fixed && (!available.length || length <= basis.source_to_protector_length_m)) {
       const record = inventory[0];
       return {
-        issue: 'Retained branch protector cannot be fitted at ' + wire.id + ': ' + fixed,
+        issue: 'Retained protector cannot be fitted at ' + wire.id + ': ' + fixed,
         status:
           record && hasCurrentCanonicalVerification(record)
             ? ('blocked' as const)
@@ -911,7 +1032,10 @@ export function fitDcDesign(
     const current = watts / receivingVoltage;
     const cableCeiling = Math.max(
       0,
-      ...input.cables.map(({ cable }) => cable.thermal?.ampacity_a ?? 0),
+      ...cableStock.map(
+        ({ cable }) =>
+          correctedConductorAmpacity(cable, basis.correctionAuthority, basis.ambient_c) ?? 0,
+      ),
     );
     const screening = rankDiscreteProtection(
       available.map(({ rating }, index) => {
@@ -951,14 +1075,21 @@ export function fitDcDesign(
           option.rating,
         ]),
     );
-    if (!device || !load || length <= basis.source_to_protector_length_m) {
-      const mainFeeder = paired.some(
+    if (!device || (!load && !feeder) || length <= basis.source_to_protector_length_m) {
+      if (feeder || load?.protection_design || load?.standards_circuit_id)
+        return {
+          status: 'unresolved' as const,
+          issue:
+            'No exact fitted protection position for declared circuit requirements at ' +
+            (feeder?.feeder_id ?? load?.id),
+        };
+      const pairedMainFeeder = paired.some(
         (edge) => edge.from === 'house' && edge.to === 'domain.distribution.house',
       );
       const parallel = input.parallel_feeders?.find((entry) =>
         entry.equipment_binding
           ? [wire.from, wire.to].includes(entry.equipment_binding)
-          : entry.feeder_id === (mainFeeder ? 'main' : remoteGroup?.id),
+          : entry.feeder_id === (pairedMainFeeder ? 'main' : remoteGroup?.id),
       );
       const mode = parallel && feederModes.get(parallel.feeder_id);
       const sharing =
@@ -981,8 +1112,8 @@ export function fitDcDesign(
         volts,
         length,
         reused ? [reused] : input.cables,
-        wireBasis,
-        integralFloor,
+        strictApproach ? { ...wireBasis, strictProtectionFloor: true } : wireBasis,
+        approachFloor,
         from,
         to,
         choose,
@@ -1058,13 +1189,31 @@ export function fitDcDesign(
       );
       continue;
     }
-    const instance_id = 'branch-protector.' + load.id;
-    const line = { id: instance_id + '.line', instance_id, domain_id: d.id, port_id: device.line };
+    const strictFeeder =
+      !!feeder?.protection_design?.conductor_ampacity_above_nominal &&
+      correctionAuthority(input, feeder.protection_design.assumption_id);
+    if (feeder)
+      selectedFeederRatings.set(wire.id, {
+        nominal: device.rating.nominal_a ?? device.rating.continuous_a,
+        strict: strictFeeder,
+      });
+    const controllerId = interlock && 'feeder-interlock.' + feeder!.feeder_id;
+    if (controller && controllerId)
+      fittedInstances.push({ id: controllerId, status: 'selected', component_id: controller.id });
+    const instance_id = feeder
+      ? 'feeder-protector.' + feeder.feeder_id
+      : 'branch-protector.' + load!.id;
+    const line = {
+      id: instance_id + '.line',
+      instance_id,
+      domain_id: d.id,
+      port_id: reverseContact ? device.load : device.line,
+    };
     const output = {
       id: instance_id + '.load',
       instance_id,
       domain_id: d.id,
-      port_id: device.load,
+      port_id: reverseContact ? device.line : device.load,
     };
     const lineEnd = { binding: line, record: device.record };
     const outputEnd = { binding: output, record: device.record };
@@ -1085,12 +1234,16 @@ export function fitDcDesign(
       domain_id: d.id,
       from: wire.from,
       to: wire.to,
+      ...(feeder ? { to_domain_id: domain(wire.to).id } : {}),
       edges: [before, contact, after],
     });
-    const supply_id = 'supply.' + load.id;
+    const supply_id = feeder ? feedersLoads[0]!.route.id : 'supply.' + load!.id;
     const route = requirements.supplies.find((s) => s.id === supply_id)!;
+    const precedingEdges = feeder
+      ? route.edge_ids.slice(0, route.edge_ids.indexOf(wire.id))
+      : route.edge_ids;
     const upstream =
-      [...route.edge_ids].reverse().reduce<Endpoint | undefined>((prior, id) => {
+      [...precedingEdges].reverse().reduce<Endpoint | undefined>((prior, id) => {
         const edge = graph.edges.find((e) => e.id === id);
         return prior ?? (edge?.kind === 'power_path' ? endpoints.get(edge.to) : undefined);
       }, undefined) ??
@@ -1106,15 +1259,15 @@ export function fitDcDesign(
     // does not gain a second negative return to the remote supplying source.
     const radialBranch =
       usesAutomaticDcFaults(input) ||
-      input.distribution_groups?.some(({ load_ids }) => load_ids.includes(load.id));
+      input.distribution_groups?.some(({ load_ids }) => !!load && load_ids.includes(load.id));
     const beforeLead = proposeLead(
       before,
       watts,
       volts,
       basis.source_to_protector_length_m,
       input.cables,
-      wireBasis,
-      integralFloor,
+      strictApproach ? { ...wireBasis, strictProtectionFloor: true } : wireBasis,
+      approachFloor,
       from,
       lineEnd,
       choose,
@@ -1125,9 +1278,9 @@ export function fitDcDesign(
       watts,
       volts,
       length - basis.source_to_protector_length_m,
-      input.cables,
-      wireBasis,
-      device.rating.continuous_a,
+      cableStock,
+      strictFeeder ? { ...wireBasis, strictProtectionFloor: true } : wireBasis,
+      feeder ? (device.rating.nominal_a ?? device.rating.continuous_a) : device.rating.continuous_a,
       outputEnd,
       to,
       choose,
@@ -1165,6 +1318,39 @@ export function fitDcDesign(
       ?.circuit_operating_envelopes?.find(
         (e) => e.use === 'load' && !e.additional_conditions?.length,
       );
+    const feederLoads = feedersLoads.flatMap(({ route, demand }) => {
+      const endpoint = endpoints.get(route.to);
+      const envelope = endpoint?.record.ports
+        ?.find(({ id }) => id === endpoint.binding.port_id)
+        ?.circuit_operating_envelopes?.find(
+          (row) =>
+            row.use === 'load' &&
+            !row.additional_conditions?.length &&
+            row.continuous_w === demand.running_power_w &&
+            !row.conversion,
+        );
+      return endpoint && envelope
+        ? [
+            {
+              binding_id: endpoint.binding.id,
+              envelope_id: envelope.id,
+              project_demand_id: route.to,
+            },
+          ]
+        : [];
+    });
+    if (feeder && (!sourceEnvelope || !upstream || feederLoads.length !== feedersLoads.length))
+      return {
+        status: 'unresolved' as const,
+        issue:
+          'Feeder sizing needs exact source and connected load envelopes at ' + feeder.feeder_id,
+      };
+    if (load?.standards_circuit_id && (!sourceEnvelope || !loadEnvelope))
+      return {
+        status: 'unresolved' as const,
+        issue:
+          'Applicable standards sizing needs established branch operating envelopes at ' + load.id,
+      };
     installed_circuits.push({
       supply_id,
       protective_edge_id: contact.id,
@@ -1174,6 +1360,19 @@ export function fitDcDesign(
           ? (branchFault.working_voltage_v as DcDesignFault['working_voltage_v'])
           : { min: volts, max: volts },
       continuous_load_a: current,
+      ...(load?.tested_protection_combination
+        ? {
+            tested_protection_combination: {
+              combination_id: load.tested_protection_combination.combination_id,
+              upstream_protective_edge_id:
+                'feeder-protector.' + load.tested_protection_combination.feeder_id + '.device',
+              assumption_id: load.tested_protection_combination.assumption_id,
+            },
+          }
+        : {}),
+      ...((feeder ?? load)?.protection_design
+        ? { protection_design: (feeder ?? load)!.protection_design }
+        : {}),
       maximum_drop_v: basis.maximum_drop_v,
       ambient_c: basis.ambient_c,
       ...(branchFault
@@ -1196,40 +1395,100 @@ export function fitDcDesign(
         : { startup_duty: 'no_additional_demand' as const }),
       breaker: { poles_in_series: 1, polarity: 'positive' },
       runs: [run],
-      ...(upstream && sourceEnvelope && to && loadEnvelope
+      ...(feeder
         ? {
             sizing: {
-              project_scope: 'branch',
+              project_scope: 'feeder' as const,
+              feeder: {
+                distribution_endpoint_id: wire.to,
+                ...(feeder.return_tap_assumption_id
+                  ? { return_tap_assumption_id: feeder.return_tap_assumption_id }
+                  : {}),
+                ...(interlock && controllerId
+                  ? {
+                      captive_key: {
+                        controller_instance_id: controllerId,
+                        control_id: interlock.control_id,
+                        assumption_id: interlock.assumption_id,
+                        couplings: couplings!.map((spec) => ({
+                          ...spec,
+                          protective_edge_id:
+                            'branch-protector.' +
+                            spec.demand_id.slice('demand.'.length) +
+                            '.device',
+                        })),
+                      },
+                    }
+                  : {}),
+                demands: feedersLoads.map(({ route, demand }) => ({
+                  demand_id: route.to,
+                  maximum_power_w: demand.running_power_w,
+                })),
+              },
+              ...(feeder.standards_circuit_id
+                ? { standards_circuit_id: feeder.standards_circuit_id }
+                : {}),
               coverage_assumption_id: basis.assumption_id,
-              backfeed: 'excluded',
-              cases: [
-                {
-                  id: 'continuous-envelope',
-                  direction: 'forward',
-                  sources:
-                    upstream && sourceEnvelope
-                      ? [
-                          {
-                            binding_id:
-                              installedStorage && upstream.binding.id === 'storage.dc'
-                                ? installedStorage.rail.id
-                                : upstream.binding.id,
-                            envelope_id: sourceEnvelope.id,
-                          },
-                        ]
-                      : [],
-                  loads: [
-                    {
-                      binding_id: to.binding.id,
-                      envelope_id: loadEnvelope.id,
-                      project_demand_id: wire.to,
-                    },
-                  ],
-                },
-              ],
+              backfeed: 'excluded' as const,
+              cases: (
+                keyedStates ?? [
+                  { id: 'coincident-envelope', demandIds: routes.map(({ to }) => to) },
+                ]
+              ).map(({ id, demandIds }) => ({
+                id,
+                direction: 'forward' as const,
+                sources: [
+                  {
+                    binding_id:
+                      installedStorage && upstream!.binding.id === 'storage.dc'
+                        ? installedStorage.rail.id
+                        : upstream!.binding.id,
+                    envelope_id: sourceEnvelope!.id,
+                  },
+                ],
+                loads: feederLoads.filter(({ project_demand_id }) =>
+                  demandIds.includes(project_demand_id),
+                ),
+              })),
             },
           }
-        : {}),
+        : upstream && sourceEnvelope && to && loadEnvelope
+          ? {
+              sizing: {
+                project_scope: 'branch' as const,
+                ...(load?.standards_circuit_id
+                  ? { standards_circuit_id: load.standards_circuit_id }
+                  : {}),
+                coverage_assumption_id: basis.assumption_id,
+                backfeed: 'excluded',
+                cases: [
+                  {
+                    id: 'continuous-envelope',
+                    direction: 'forward',
+                    sources:
+                      upstream && sourceEnvelope
+                        ? [
+                            {
+                              binding_id:
+                                installedStorage && upstream.binding.id === 'storage.dc'
+                                  ? installedStorage.rail.id
+                                  : upstream.binding.id,
+                              envelope_id: sourceEnvelope.id,
+                            },
+                          ]
+                        : [],
+                    loads: [
+                      {
+                        binding_id: to.binding.id,
+                        envelope_id: loadEnvelope.id,
+                        project_demand_id: wire.to,
+                      },
+                    ],
+                  },
+                ],
+              },
+            }
+          : {}),
     });
   }
   const protectedRuns = new Set(
@@ -1298,7 +1557,9 @@ export function fitDcDesign(
     ...(segments.length
       ? {
           route_refinement: {
-            version: 'fitted-route-refinement.v1',
+            version: input.protected_feeders
+              ? 'fitted-route-refinement.v2'
+              : 'fitted-route-refinement.v1',
             selection_digest: selection.result_digest,
             candidate_id: candidate.id,
             segments,
@@ -1412,13 +1673,16 @@ export function fitDcDesign(
     : undefined;
   const physicalStudy = allocated.handoff.automatic_dc_faults;
   const tapBindings =
-    physicalStudy?.basis.version === 'automatic-dc-fault-basis.v2'
+    physicalStudy && usesPhysicalDcFaultGeometry(physicalStudy.basis)
       ? (allocated.handoff.installed_circuits ?? []).flatMap((circuit) => {
           const declaration = physicalStudy.basis.branch_return_taps?.filter(
             ({ load_id }) =>
               circuit.protective_edge_id === 'branch-protector.' + load_id + '.device',
           );
-          if (declaration?.length !== 1) return [];
+          const assumptionId =
+            circuit.sizing?.feeder?.return_tap_assumption_id ??
+            (declaration?.length === 1 ? declaration[0]!.assumption_id : undefined);
+          if (!assumptionId) return [];
           const run = circuit.runs[0];
           const terminal = run?.return_terminations?.find(
             ({ endpoint_id }) => endpoint_id === run.return_endpoints?.[0],
@@ -1430,7 +1694,7 @@ export function fitDcDesign(
                   negative_wire_edge_id: run.wire_edge_id,
                   negative_binding_id: terminal.endpoint_id,
                   negative_point_id: terminal.point_id,
-                  assumption_id: declaration[0]!.assumption_id,
+                  assumption_id: assumptionId,
                 },
               ]
             : [];
@@ -1479,6 +1743,7 @@ export function fitDcPvArray(
   if (volts <= routing.maximum_string_drop_v) return;
   const basis = {
     ...input.installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     assumption_id: routing.assumption_id,
     maximum_drop_v: routing.maximum_string_drop_v,
   };
@@ -1844,6 +2109,7 @@ export function fitDcStorageInterconnections(
   endpoints.set(hub, terminal);
   const basis = {
     ...input.installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     maximum_drop_v: routing.maximum_string_drop_v,
     ...(installed && combinedFault ? { fault: combinedFault } : {}),
   };

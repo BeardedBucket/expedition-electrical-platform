@@ -1,0 +1,199 @@
+{
+  "version": "e8-fictional-fixture.v1",
+  "profiles": [
+    {
+      "id": "fixture-installation-base",
+      "publisher": "Fictional E8 test authority",
+      "document": "Independent feeder and branch installation test rules",
+      "edition": "fixture-2025",
+      "lifecycle": "synthetic",
+      "source": {
+        "url": "https://example.invalid/expedition/e8-fixture-authority",
+        "locator": "fixture-2025"
+      },
+      "applicability": {
+        "countries": ["ZZ"],
+        "scopes": ["feeder", "branch", "shore", "generator_output"]
+      },
+      "open_obligations": [],
+      "rules": [
+        {
+          "id": "fixture-voluntary-takeoff",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"],
+            "excluded_premises": ["fixture-enclosed-takeoff"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-voluntary-takeoff"
+          },
+          "effect": {
+            "kind": "ocpd_max_takeoff_length",
+            "maximum_m": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "fixture-installation-current",
+      "publisher": "Fictional E8 test authority",
+      "document": "Independent feeder and branch installation test rules",
+      "edition": "fixture-2026",
+      "lifecycle": "synthetic",
+      "source": {
+        "url": "https://example.invalid/expedition/e8-fixture-authority",
+        "locator": "fixture-2026"
+      },
+      "applicability": {
+        "countries": ["ZZ"],
+        "scopes": ["feeder", "branch", "shore", "generator_output"]
+      },
+      "open_obligations": [],
+      "rules": [
+        {
+          "id": "fixture-conductor-minimum",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-conductor-minimum"
+          },
+          "effect": {
+            "kind": "load_multiplier",
+            "target": "conductor",
+            "factors": {
+              "continuous": 1,
+              "noncontinuous": 1
+            }
+          }
+        },
+        {
+          "id": "fixture-ocpd-minimum",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-ocpd-minimum"
+          },
+          "effect": {
+            "kind": "load_multiplier",
+            "target": "ocpd",
+            "factors": {
+              "continuous": 1,
+              "noncontinuous": 1
+            }
+          }
+        },
+        {
+          "id": "fixture-ocpd-voltage",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-ocpd-voltage"
+          },
+          "effect": {
+            "kind": "ocpd_min_nominal_voltage"
+          }
+        },
+        {
+          "id": "fixture-mandatory-takeoff",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"],
+            "excluded_premises": ["fixture-enclosed-takeoff"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-mandatory-takeoff"
+          },
+          "effect": {
+            "kind": "ocpd_max_takeoff_length",
+            "maximum_m": 0.2
+          }
+        },
+        {
+          "id": "fixture-dc-feeder-demand",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder"],
+            "domains": ["dc"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-dc-feeder-demand"
+          },
+          "effect": {
+            "kind": "demand_multiplier",
+            "fraction": 0.95
+          }
+        }
+      ],
+      "adoptions": [
+        {
+          "country": "ZZ",
+          "authority": "e8-fixture-authority",
+          "from": "2026-01-01",
+          "use": "binding",
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "Fictional adoption of fixture-2026"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fixture-installation-conflict",
+      "publisher": "Fictional E8 test authority",
+      "document": "Independent feeder and branch installation test rules",
+      "edition": "fixture-overlap",
+      "lifecycle": "synthetic",
+      "source": {
+        "url": "https://example.invalid/expedition/e8-fixture-authority",
+        "locator": "fixture-overlap"
+      },
+      "applicability": {
+        "countries": ["ZZ"],
+        "scopes": ["feeder", "branch", "shore", "generator_output"]
+      },
+      "open_obligations": [],
+      "rules": [
+        {
+          "id": "fixture-conflicting-takeoff",
+          "applicability": {
+            "countries": ["ZZ"],
+            "scopes": ["feeder", "branch", "shore", "generator_output"],
+            "excluded_premises": ["fixture-enclosed-takeoff"]
+          },
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "fixture-conflicting-takeoff"
+          },
+          "effect": {
+            "kind": "ocpd_max_takeoff_length",
+            "maximum_m": 0.1
+          }
+        }
+      ],
+      "adoptions": [
+        {
+          "country": "ZZ",
+          "authority": "e8-fixture-authority",
+          "from": "2026-01-01",
+          "use": "binding",
+          "source": {
+            "url": "https://example.invalid/expedition/e8-fixture-authority",
+            "locator": "Fictional adoption of fixture-overlap"
+          }
+        }
+      ]
+    }
+  ]
+}

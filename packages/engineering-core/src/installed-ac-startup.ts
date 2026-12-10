@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { acDemand, coversAcRange } from './ac-design-operating.js';
 import { acTerminalRating, qualifiedAcProfile } from './ac-design-fitting.js';
 import { acPredicate } from './ac-rating-applicability.js';
@@ -249,7 +250,9 @@ export function evaluateInstalledAcStartup(
       leg.thermal && projectWitness(context, leg.thermal.assumption_id) ? leg.thermal : undefined;
     return {
       owner: id,
-      current_a: rated?.ampacity_a ?? null,
+      current_a: rated
+        ? (correctedConductorAmpacity(leg, (id) => projectWitness(context, id)) ?? null)
+        : null,
       evidence_id: rated?.assumption_id ?? 'unestablished',
       ...(rated?.service_transient ? { service_transient: rated.service_transient } : {}),
     };

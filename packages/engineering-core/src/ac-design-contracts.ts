@@ -351,6 +351,22 @@ export interface AcDesignRequirements {
   /** Explicit physical conversion inventory on mission designs. Omitted by E5 artifacts. */
   readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
   readonly fixed_equipment?: Partial<Readonly<Record<AcEquipmentRole, string>>>;
+  /** Retained devices keyed by their exact fitted protective instance. */
+  readonly fixed_protection?: Readonly<Record<string, string>>;
+  /** Circuit identity in the selected standards plan and its exact fitted cut. */
+  readonly standards_circuits?: readonly {
+    readonly circuit_id: string;
+    readonly protection_instance_id: string;
+    readonly scope: 'branch' | 'feeder' | 'shore' | 'generator_output';
+  }[];
+  readonly protection_selectivity?: {
+    readonly version:
+      | 'ac-protection-selectivity.v1'
+      | 'ac-protection-selectivity.v2'
+      | 'ac-protection-selectivity.v3';
+    readonly assumption_id: string;
+    readonly kind: 'required' | 'advisory';
+  };
   readonly autonomous_required: boolean;
   readonly maximum_input_a: number;
   readonly maximum_charging_a: number;

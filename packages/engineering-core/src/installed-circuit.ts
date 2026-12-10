@@ -1,14 +1,25 @@
+import type { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
-import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
+import {
+  fittedDemandBinding,
+  fittedDistributionBinding,
+  fittedSupplyApproach,
+} from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
-import { evaluateOperatingHeadroom } from './operating-headroom.js';
+import {
+  evaluateDesignCapacityMargin,
+  evaluateOperatingHeadroom,
+  type DesignCapacityMargin,
+} from './operating-headroom.js';
 import {
   evaluateCircuitServiceEvent,
+  protectorNonoperationTime,
   sizeInstalledCircuit,
   type CircuitLimit,
   type CircuitSizingIntent,
@@ -23,6 +34,11 @@ import type {
 } from './standards-policy.js';
 import type { InstalledConductorTableWitness, TableConductor } from './conductor-ampacity.js';
 import { protectionPublicationObservations } from './authored-protection.js';
+import {
+  validTimeCurrentSections,
+  type TimeCurrentBounds,
+  type TimeCurrentSection,
+} from './protective-device-time-current.js';
 
 interface Range {
   readonly min: number;
@@ -89,7 +105,18 @@ export interface FaultQualification {
   readonly ac_fault_dynamics?: 'published_rms_pf_test_conditions';
 }
 
+/** Source-owned response bounds for the exact published application. The
+ * fault context is independent of the interruption and let-through evidence. */
+export interface PublishedTimeCurrent extends TimeCurrentBounds {
+  readonly version: 'protective-device-time-current.v1' | 'protective-device-time-current.v2';
+  readonly source_ref_ids: readonly string[];
+  readonly locator: string;
+  readonly thermal_state: 'throughout_application' | 'cold_start_only';
+  readonly conditions: FaultQualification;
+}
+
 export interface InterruptingApplication extends Application {
+  readonly time_current?: PublishedTimeCurrent;
   readonly use: 'primary' | 'supplemental';
   /** Published nameplate A; continuous_a is the qualified sustained envelope. */
   readonly nominal_a?: number;
@@ -115,6 +142,14 @@ export interface InterruptingApplication extends Application {
     readonly tested_current_a: Range;
     readonly minimum_s: number;
     readonly minimum_repeat_interval_s?: number;
+    /** Source-backed service envelope covering the same waveform and recovery
+     * conditions as this exact application, including prior loading. */
+    readonly service_curve?: {
+      readonly version: 'protective-device-service-curve.v1';
+      readonly source_ref_ids: readonly string[];
+      readonly locator: string;
+      readonly earliest_operation: readonly TimeCurrentSection[];
+    };
   };
   readonly breaker?: {
     readonly poles_in_series: number;
@@ -164,6 +199,7 @@ export interface ConductorLeg {
   };
   readonly ac_impedance_ohm_per_m?: number;
   readonly thermal?: {
+    readonly ampacity_correction?: import('./conductor-ampacity.js').ConductorAmpacityCorrection;
     readonly assumption_id: string;
     readonly ambient_c: number;
     readonly routing: string;
@@ -188,7 +224,18 @@ export interface Termination {
   readonly mating_verified?: boolean;
 }
 
+export interface CircuitProtectionDesign {
+  readonly version: 'circuit-protection-design.v1';
+  readonly assumption_id: string;
+  readonly conductor_ampacity_above_nominal?: true;
+  readonly margins?: readonly (DesignCapacityMargin & {
+    readonly target: 'conductor' | 'protective_device' | 'equipment' | 'source' | 'voltage_drop';
+  })[];
+}
+
 export interface InstalledCircuitWitness {
+  readonly tested_protection_combination?: import('./tested-dc-protection-combination.js').InstalledDcProtectionCombination;
+  readonly protection_design?: CircuitProtectionDesign;
   readonly sizing?: CircuitSizingIntent;
   readonly supply_id: string;
   readonly protective_edge_id: string;
@@ -470,11 +517,34 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
         );
       range(row.frequency_hz, p + '.frequency_hz');
       range(row.ride_through?.tested_current_a, p + '.ride_through');
+      const service = row.ride_through?.service_curve;
+      if (
+        service &&
+        (!owns(record, service.source_ref_ids) ||
+          !service.locator.trim() ||
+          !validTimeCurrentSections(service.earliest_operation))
+      )
+        errors.push(
+          p + '.ride_through.service_curve: service curve authority or coordinates invalid',
+        );
       fault(row.interruption, p + '.interruption');
       fault(row.total_clearing, p + '.total_clearing');
       fault(row.overload_clearing, p + '.overload_clearing');
       fault(row.pre_arcing, p + '.pre_arcing');
       fault(row.peak_let_through, p + '.peak_let_through');
+      const curves = row.time_current;
+      if (curves) {
+        const path = p + '.time_current';
+        if (!owns(record, curves.source_ref_ids) || !curves.locator.trim())
+          errors.push(path + ': exact curve source and locator are required');
+        fault(curves.conditions, path + '.conditions');
+        for (const [name, sections] of [
+          ['earliest_operation', curves.earliest_operation],
+          ['latest_total_clearing', curves.latest_total_clearing],
+        ] as const)
+          if (sections && !validTimeCurrentSections(sections))
+            errors.push(path + '.' + name + ': invalid ordered time-current sections');
+      }
       if (
         row.breaker &&
         !record.ports?.some(
@@ -579,6 +649,11 @@ export function evaluateInstalledCircuits(
   applyStandards: typeof evaluateStandardsSizing,
   resolveDefault: typeof resolveProjectDefault,
   registryVersion: string,
+  qualifyTestedCombination: (
+    circuit: InstalledCircuitWitness,
+    application: InterruptingApplication | undefined,
+    evidence: string[],
+  ) => ReturnType<typeof qualifyTestedDcProtectionCombination>,
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
   derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
   physicalFaultCases?: ReadonlyMap<string, readonly Range[]>,
@@ -592,6 +667,11 @@ export function evaluateInstalledCircuits(
       sizing: PassportStatus;
       circuit: InstalledCircuitWitness;
       deferred_exposures?: readonly string[];
+      tested_combination?: ReturnType<typeof qualifyTestedDcProtectionCombination>;
+      protection_application?: {
+        application: InterruptingApplication;
+        component_id: string;
+      };
     }
   >();
   const counts = new Map<string, number>();
@@ -677,7 +757,13 @@ export function evaluateInstalledCircuits(
         (e?.kind === 'conductive' &&
           topology.installed_circuits?.some((c) => c.protective_edge_id === e.id)),
     );
-    const downstream = after.slice(0, nextBoundary === -1 ? after.length : nextBoundary);
+    const feederDestination = circuit.sizing?.feeder?.distribution_endpoint_id;
+    const feederEnd =
+      feederDestination === undefined ? -1 : after.findIndex((e) => e?.to === feederDestination);
+    // The branch line-side wire follows the feeder's boundary on the same
+    // supply route. Its conductor remains an independent site in fault proof.
+    const end = nextBoundary < 0 ? after.length : nextBoundary;
+    const downstream = after.slice(0, feederEnd < 0 ? end : Math.min(end, feederEnd + 1));
     const upstreamExposures = sourceSide.map((e) => e!.id);
     const protectiveInstanceId = protective.instance_id;
     const declaredSourceInstances = new Set(
@@ -946,9 +1032,20 @@ export function evaluateInstalledCircuits(
             faultEnclosureStatus(publication.prospective_a, physicalCases, floor),
           ])
         : 'unresolved';
+    const combination = qualifyTestedCombination(circuit, a, ids);
+    if (combination)
+      check(
+        'tested-combination',
+        combination.status,
+        'Published combination authority applies only to exact installed contacts and reconstructed fault duties.',
+        combination,
+      );
+    const credit =
+      combination?.status === 'satisfied' &&
+      combination.interruption_credit &&
+      a?.use === 'primary';
     const interruptApplies = contextCovered(a?.interruption);
-    check(
-      'interruption',
+    const standaloneInterruption =
       automaticFault && a?.use !== 'supplemental'
         ? physicalCases
           ? physicalQualification(a?.interruption, false)
@@ -961,29 +1058,39 @@ export function evaluateInstalledCircuits(
                   ? false
                   : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
                 : undefined,
-          ),
+          );
+    check(
+      'interruption',
+      credit ? 'satisfied' : standaloneInterruption,
       'Primary interruption needs an applicable fault-current envelope and explicit source/loop evidence. Supplemental ratings cannot serve alone.',
-      fault ?? null,
+      credit
+        ? { fault, standalone_interruption: standaloneInterruption, combination }
+        : (fault ?? null),
     );
-    const clearing =
-      fault &&
-      a?.total_clearing &&
-      contextCovered(a.total_clearing) &&
-      spans(a.total_clearing.prospective_a, fault.prospective_a)
+    const clearing = credit
+      ? combination.clearing
+      : fault &&
+          a?.total_clearing &&
+          contextCovered(a.total_clearing) &&
+          spans(a.total_clearing.prospective_a, fault.prospective_a)
         ? a.total_clearing
         : undefined;
     check(
       'clearing',
-      automaticFault
-        ? statusOf([
-            physicalCases
-              ? physicalQualification(a?.total_clearing, true)
-              : dcFaultQualification(a?.total_clearing, automaticFault),
-            compare(
-              a?.total_clearing && fault && a.total_clearing.maximum_s <= fault.maximum_clearing_s,
-            ),
-          ])
-        : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
+      credit
+        ? 'satisfied'
+        : automaticFault
+          ? statusOf([
+              physicalCases
+                ? physicalQualification(a?.total_clearing, true)
+                : dcFaultQualification(a?.total_clearing, automaticFault),
+              compare(
+                a?.total_clearing &&
+                  fault &&
+                  a.total_clearing.maximum_s <= fault.maximum_clearing_s,
+              ),
+            ])
+          : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
       'Qualified total clearing over both credible fault bounds is required. Melting or unrelated test points cannot establish clearing.',
       clearing ?? null,
     );
@@ -1006,6 +1113,9 @@ export function evaluateInstalledCircuits(
       'Overload clearing uses an independently applicable envelope above continuous load.',
       overload ?? null,
     );
+    const inrushTime = circuit.inrush
+      ? protectorNonoperationTime(a, circuit.inrush.peak_a).minimum_s
+      : undefined;
     check(
       'inrush',
       compare(
@@ -1014,10 +1124,7 @@ export function evaluateInstalledCircuits(
             ? false
             : projectWitness(context, circuit.assumption_id) || undefined
           : circuit.inrush
-            ? (a?.ride_through &&
-                within(circuit.inrush.peak_a, a.ride_through.tested_current_a) &&
-                circuit.inrush.duration_s < a.ride_through.minimum_s) ||
-              undefined
+            ? (inrushTime !== undefined && circuit.inrush.duration_s < inrushTime) || undefined
             : undefined,
       ),
       circuit.startup_duty === undefined
@@ -1145,9 +1252,17 @@ export function evaluateInstalledCircuits(
             thermal.ambient_c === circuit.ambient_c
               ? thermal
               : undefined;
+          const ampacity =
+            rated && leg && (leg.parallel_count ?? 1) === 1
+              ? correctedConductorAmpacity(
+                  leg,
+                  (id) => projectWitness(context, id),
+                  circuit.ambient_c,
+                )
+              : undefined;
           limits.push({
             owner: wire.id + ':' + side,
-            current_a: rated && (leg?.parallel_count ?? 1) === 1 ? rated.ampacity_a : null,
+            current_a: ampacity ?? null,
             evidence_id: rated?.assumption_id ?? 'missing_conductor_basis',
             ...(rated?.service_transient &&
             projectWitness(context, rated.assumption_id) &&
@@ -1155,9 +1270,7 @@ export function evaluateInstalledCircuits(
               ? { service_transient: rated.service_transient }
               : {}),
           });
-          conductorRatings.push(
-            rated && (leg?.parallel_count ?? 1) === 1 ? rated.ampacity_a : null,
-          );
+          conductorRatings.push(ampacity ?? null);
           (side === 'outgoing' ? outgoingConductors : returnConductors).push({
             id: wire.id + ':' + side,
             ...(leg ? { material: leg.material } : {}),
@@ -1178,9 +1291,9 @@ export function evaluateInstalledCircuits(
                   : undefined,
               ),
               compare(
-                rated
-                  ? circuit.continuous_load_a <= rated.ampacity_a &&
-                      (ratedOcpd === undefined || ratedOcpd <= rated.ampacity_a)
+                ampacity !== undefined
+                  ? circuit.continuous_load_a <= ampacity &&
+                      (ratedOcpd === undefined || ratedOcpd <= ampacity)
                   : undefined,
               ),
               compare(
@@ -1193,7 +1306,9 @@ export function evaluateInstalledCircuits(
               ),
             ]),
             'Installed ampacity, insulation and fault withstand each need design evidence.',
-            leg ?? null,
+            leg?.thermal?.ampacity_correction
+              ? { leg, corrected_ampacity_a: ampacity ?? null }
+              : (leg ?? null),
           );
           if (
             !leg ||
@@ -1250,8 +1365,13 @@ export function evaluateInstalledCircuits(
         );
         const ends =
           run.return_endpoints?.map((id) => storagePhysicalBinding(context, id)?.instance_id) ?? [];
-        const downstreamInstance = (bindings.get(wire.to) ?? fittedDemandBinding(context, wire.to))
-          ?.instance_id;
+        const feederAnchor =
+          wire.to === feederDestination ? fittedDistributionBinding(context, wire.to) : undefined;
+        const downstreamInstance = (
+          bindings.get(wire.to) ??
+          fittedDemandBinding(context, wire.to) ??
+          feederAnchor
+        )?.instance_id;
         const branchInput = sourceSide.find(
           (edge) =>
             edge?.kind === 'wire' &&
@@ -1368,7 +1488,8 @@ export function evaluateInstalledCircuits(
               if (t.conductor !== requested) return incompatible();
               const binding =
                 storagePhysicalBinding(context, t.endpoint_id) ??
-                fittedDemandBinding(context, t.endpoint_id);
+                fittedDemandBinding(context, t.endpoint_id) ??
+                (t.endpoint_id === feederDestination ? feederAnchor : undefined);
               const model = binding ? componentFor(binding.instance_id) : undefined;
               const terminalDomain = binding && context.endpointDomain(binding.id);
               if (
@@ -1554,6 +1675,7 @@ export function evaluateInstalledCircuits(
     const shared = request.requirements.supplies.some(
       (s) =>
         s.id !== circuit.supply_id &&
+        (feederEnd < 0 || !s.edge_ids.includes(protective.id)) &&
         s.edge_ids.some((id) => {
           const e = edges.get(id);
           return (
@@ -1563,7 +1685,11 @@ export function evaluateInstalledCircuits(
     );
     const scopeId = circuit.sizing?.standards_circuit_id;
     const defaults = request.requirements.project_default_policy;
-    const explicitPlan = request.requirements.standards_plan;
+    const independentlyBound =
+      topology.fitted_route_realization?.version === 'fitted-route-refinement.v2' ||
+      topology.ac_system?.requirements.standards_circuits !== undefined;
+    const explicitPlan =
+      !independentlyBound || scopeId ? request.requirements.standards_plan : undefined;
     const scope: StandardsCircuitScope | undefined = explicitPlan
       ? explicitPlan.circuits.find((c) => c.id === scopeId)
       : defaults
@@ -1580,7 +1706,9 @@ export function evaluateInstalledCircuits(
             selections: [],
           }
         : undefined);
-    const target = bindings.get(supply.to);
+    const target = feederDestination
+      ? fittedDistributionBinding(context, feederDestination)
+      : bindings.get(supply.to);
     const distribution = target && componentFor(target.instance_id);
     const distributionBoundary =
       distribution &&
@@ -1678,6 +1806,13 @@ export function evaluateInstalledCircuits(
               protected_ceiling_a: sizing?.requirements.protected_ceiling_a ?? null,
               selected_ocpd_a: ratedOcpd ?? null,
               selected_ocpd_voltage_v: a?.working_voltage_v ?? null,
+              ...(explicitPlan && sourceSide[0]?.kind === 'wire'
+                ? {
+                    measured_takeoff_length_m: topology.fitted_conductors?.find(
+                      ({ wire_edge_id }) => wire_edge_id === sourceSide[0]!.id,
+                    )?.outgoing.length_m,
+                  }
+                : {}),
               code_conductors: { outgoing: outgoingConductors, returns: returnConductors },
               ...(defaults ? { project_default: defaults } : {}),
               ...(!explicitPlan && !context.projectInstallation
@@ -1718,6 +1853,109 @@ export function evaluateInstalledCircuits(
             projectCategoryKnown ? context.projectPolicyAuthority : undefined,
           )
         : undefined;
+    const projectDesign = circuit.protection_design;
+    if (projectDesign) {
+      const witnessed = projectWitness(context, projectDesign.assumption_id);
+      const knownLegs = conductorRatings.filter((rating): rating is number => rating !== null);
+      const knownConductor = knownLegs.length ? Math.min(...knownLegs) : null;
+      const conductorComplete =
+        protectionZoneInventoryKnown &&
+        knownLegs.length > 0 &&
+        knownLegs.length === conductorRatings.length;
+      const normativeConductor = standards?.corrected_ampacity_a ?? null;
+      const correctedAmpacity =
+        conductorComplete && knownConductor !== null
+          ? Math.min(knownConductor, normativeConductor ?? knownConductor)
+          : null;
+      const knownCorrected =
+        knownConductor !== null && normativeConductor !== null
+          ? Math.min(knownConductor, normativeConductor)
+          : (knownConductor ?? normativeConductor);
+      const nominal = a?.nominal_a;
+      if (projectDesign.conductor_ampacity_above_nominal)
+        check(
+          'project-conductor-protection-ceiling',
+          !witnessed || nominal === undefined
+            ? 'unresolved'
+            : knownCorrected !== null && knownCorrected <= nominal
+              ? 'blocked'
+              : correctedAmpacity === null
+                ? 'unresolved'
+                : 'satisfied',
+          'The declared project sizing premise requires each fitted protected conductor to exceed the documented nominal protective-device current.',
+          {
+            project_assumption_id: projectDesign.assumption_id,
+            corrected_ampacity_a: correctedAmpacity,
+            known_corrected_limit_a: knownCorrected,
+            selected_nominal_ocpd_a: nominal ?? null,
+            fitted_leg_limits_a: conductorRatings,
+          },
+        );
+
+      const requiredCurrent = sizing?.requirements.continuous_required_a ?? null;
+      const equipment = [...terminalPolicyLimits, ...passivePolicyLimits];
+      const equipmentRating =
+        protectionZoneInventoryKnown &&
+        equipment.length &&
+        equipment.every((n): n is number => n !== null)
+          ? Math.min(...equipment)
+          : null;
+      const currentLimits = {
+        conductor: correctedAmpacity,
+        protective_device: a?.continuous_a ?? null,
+        equipment: equipmentRating,
+      };
+      const margins = projectDesign.margins?.map(({ target, ...preference }) => {
+        if (target === 'source') {
+          return {
+            target,
+            cases: (sizing?.requirements.evaluations ?? []).map((row) => ({
+              case_id: row.id,
+              ...evaluateDesignCapacityMargin(
+                preference,
+                witnessed && requiredCurrent !== null ? row.load_demand_a : null,
+                row.source_capacity_a,
+                'A',
+              ),
+            })),
+          };
+        }
+        if (target === 'voltage_drop') {
+          return {
+            target,
+            ...evaluateDesignCapacityMargin(
+              preference,
+              witnessed && requiredCurrent !== null ? (fittedDropV ?? null) : null,
+              circuit.maximum_drop_v,
+              'V',
+            ),
+          };
+        }
+        return {
+          target,
+          ...evaluateDesignCapacityMargin(
+            preference,
+            witnessed ? requiredCurrent : null,
+            currentLimits[target],
+            'A',
+          ),
+        };
+      });
+      if (margins?.length)
+        decide(
+          `installed-design-margins:${protective.id}`,
+          'satisfied',
+          'advisory_design_margin',
+          'Configured advisory capacity preferences are calculated from the independently evaluated demand and fitted limits.',
+          {
+            project_assumption_id: projectDesign.assumption_id,
+            authority_established: witnessed,
+            margins,
+          },
+          sizing?.evidence ?? [],
+          [projectDesign.assumption_id].filter(trained),
+        );
+    }
     const standardsStatus =
       plan || scopeId
         ? decide(
@@ -1812,6 +2050,10 @@ export function evaluateInstalledCircuits(
       zone: zoneStatus,
       sizing: sizingStatus,
       circuit,
+      ...(combination ? { tested_combination: combination } : {}),
+      ...(a && external && a.use === 'primary'
+        ? { protection_application: { application: a, component_id: owned.id } }
+        : {}),
       ...(upstreamExposures.length &&
       !shared &&
       downstream.every((e) => e?.kind !== 'conductive') &&

@@ -7,6 +7,7 @@ import {
 } from '../src/standards-policy.js';
 import type {
   StandardRule,
+  StandardsCircuitScope,
   StandardsPlan,
   StandardsRegistry,
   StandardsSizingInput,
@@ -487,10 +488,21 @@ describe('governing standards and policy sizing', () => {
     expect(evaluate(elsewhere).ocpd.standards_a).toBe(85);
     const conflict = evaluate({
       ...plan,
+      version: 'electrical-standards-plan.v2',
       selections: [...plan.selections, { profile_id: 'overlap', use: 'voluntary' }],
     });
     expect(conflict.obligations).toContain('unresolved_rule_relationship:load_multiplier:ocpd');
     expect(conflict.ocpd.standards_a).toBe(null);
+    expect(conflict.rule_dispositions).toEqual(
+      expect.arrayContaining(
+        ['base-ocpd', 'other-ocpd'].map((id) =>
+          expect.objectContaining({
+            id,
+            disposition: 'conflicting_applicable_requirements',
+          }),
+        ),
+      ),
+    );
     const advisory = evaluate({
       ...plan,
       selections: [...plan.selections, { profile_id: 'overlap', use: 'advisory' }],
@@ -572,6 +584,52 @@ describe('recorded editions and real sourced scope', () => {
       real({ ...p, installation: { class: 'rv', assessment: 'existing', date: '2026-11-18' } })
         .obligations,
     ).toContain('jurisdiction_unresolved');
+  });
+
+  it('distinguishes habitation, transportable-unit and unresolved IEC applicability', () => {
+    const reviewed = (id: string, value: boolean) => ({
+      id,
+      value,
+      assumption_id: 'reviewed-basis',
+    });
+    const profiles = [
+      { profile_id: 'iec-60364-7-717-2026', use: 'voluntary' as const },
+      { profile_id: 'iec-60364-7-721-2017', use: 'voluntary' as const },
+    ];
+    const assess = (
+      installationClass: StandardsPlan['installation']['class'],
+      premises: NonNullable<StandardsCircuitScope['premises']>,
+    ) =>
+      evaluateStandardsSizing(
+        {
+          ...plan,
+          registry_version: 'expedition-2026-12-09.v2',
+          installation: { ...plan.installation, class: installationClass },
+          selections: profiles,
+          circuits: [{ ...scope, premises }],
+        },
+        { ...testInput, circuit: { ...scope, premises } },
+        authorize,
+      );
+    expect(assess('rv', [reviewed('caravan_habitation', true)])).toMatchObject({
+      profiles: [{ scope: 'out_of_scope' }, { scope: 'applicable' }],
+      applied_rules: [],
+    });
+    const transportable = [
+      'generating_set',
+      'pleasure_craft',
+      'caravan_habitation',
+      'automotive_purpose_circuit',
+    ].map((id) => reviewed(id, false));
+    expect(assess('mobile_transportable_unit', transportable)).toMatchObject({
+      profiles: [{ scope: 'applicable' }, { scope: 'out_of_scope' }],
+      obligations: expect.arrayContaining(['iec-60364-7-717-2026:national_adoption_unqualified']),
+      applied_rules: [],
+    });
+    expect(assess('mobile_transportable_unit', transportable.slice(0, -1))).toMatchObject({
+      profiles: [{ scope: 'unresolved' }, { scope: 'out_of_scope' }],
+      applied_rules: [],
+    });
   });
 
   it('preserves national adoption dates and historical editions', () => {

@@ -77,7 +77,8 @@
                     "boat",
                     "building",
                     "workshop",
-                    "off_grid"
+                    "off_grid",
+                    "mobile_transportable_unit"
                   ]
                 },
                 "uniqueItems": true
@@ -183,7 +184,8 @@
                           "boat",
                           "building",
                           "workshop",
-                          "off_grid"
+                          "off_grid",
+                          "mobile_transportable_unit"
                         ]
                       },
                       "uniqueItems": true
@@ -355,6 +357,15 @@
                         }
                       },
                       "required": ["kind"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "const": "ocpd_max_takeoff_length" },
+                        "maximum_m": { "type": "number", "minimum": 0 }
+                      },
+                      "required": ["kind", "maximum_m"],
                       "additionalProperties": false
                     }
                   ]

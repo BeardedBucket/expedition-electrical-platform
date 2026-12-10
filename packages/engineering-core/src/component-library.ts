@@ -549,6 +549,7 @@ export interface ComponentLibraryRecord {
   readonly conditional_engineering?: ConditionalEngineering;
   readonly operating_exclusion_controls?: readonly import('./circuit-demand-evidence.js').OperatingExclusionControl[];
   readonly circuit_protection?: CircuitProtectionSpecification;
+  readonly tested_dc_protection_combinations?: readonly import('./tested-dc-protection-combination.js').TestedDcProtectionCombination[];
   readonly engineering_profile?: EngineeringProfile;
   /** Explicit reviewed negative assertions, independent of an incomplete positive list. */
   readonly unsupported_capabilities?: readonly CapabilityType[];

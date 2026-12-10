@@ -1,8 +1,10 @@
 import { projectWitness } from './circuit-demand-evidence.js';
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import type { ComponentLibraryRange as Range } from './component-library.js';
 import type { AutomaticDcFaultBasis } from './dc-fault-contracts.js';
 import {
   addFaultBands,
+  conflictingCurrentDuty,
   faultBand,
   solveDcFaultNetwork,
   type FaultNetworkSource,
@@ -250,10 +252,12 @@ export function evaluateAutomaticDcFaults(
   const { topology, edges, decide } = context;
   const { basis } = fitted;
   const geometry = fittedFaultGeometry(context, basis, runs);
-  const sites =
-    basis.version === 'automatic-dc-fault-basis.v2'
-      ? physicalFaultSites(context, fitted, geometry, runs)
-      : undefined;
+  const retainsConflictingUpper = basis.version === 'automatic-dc-fault-basis.v4';
+  const reconcilesExplicitEnvelope =
+    retainsConflictingUpper || basis.version === 'automatic-dc-fault-basis.v3';
+  const sites = usesPhysicalDcFaultGeometry(basis)
+    ? physicalFaultSites(context, fitted, geometry, runs)
+    : undefined;
   const seconds = basis.required_maximum_clearing_s;
   const tau = basis.dc_time_constant_ms;
   const scopeQualified =
@@ -581,11 +585,22 @@ export function evaluateAutomaticDcFaults(
         if (
           id !== undefined &&
           cases.length &&
-          paths.some(({ protective_edge_id }) => protective_edge_id === id)
+          (retainsConflictingUpper
+            ? protective.has(id)
+            : paths.some(({ protective_edge_id }) => protective_edge_id === id))
         ) {
           const studies = circuitCases.get(id) ?? [];
           studies.push({ location_digest: locationDigest, cases });
           circuitCases.set(id, studies);
+          // Coordination requires duty at every fitted protective contact.
+          // Source coverage below still owns its nearest cut independently.
+          if (retainsConflictingUpper) {
+            const current = union(cases.map((row) => row.current));
+            circuitInputs.set(
+              id,
+              mergeExposure(circuitInputs.get(id), exposure(current, applicableFeeds(id))),
+            );
+          }
         }
       }
     }
@@ -617,7 +632,7 @@ export function evaluateAutomaticDcFaults(
           path.source_endpoint_id,
           mergeExposure(sourceTerminal.get(path.source_endpoint_id), sourceBound),
         );
-      if (path.protective_edge_id) {
+      if (path.protective_edge_id && !retainsConflictingUpper) {
         const current = states.flatMap(({ result }) =>
           result!.branches
             .filter(({ id, current }) => id === path.protective_edge_id && current.max > 0)
@@ -652,6 +667,7 @@ export function evaluateAutomaticDcFaults(
   });
 
   const conflicts: string[] = [];
+  const widerStudyLocations = new Set<string>();
   const overrides = new Map<string, InstalledCircuitWitness>();
   const prospectiveCases = new Map<string, readonly Range[]>();
   const studyAssessments: {
@@ -660,6 +676,11 @@ export function evaluateAutomaticDcFaults(
     coverage_digest: string | null;
     explicit: unknown;
     derived: Range | null;
+    effective?: Range | null;
+    current_evidence_disagrees?: boolean;
+    clearing_deadline_disagrees?: boolean;
+    upper_interruption_obligation_a?: number;
+    clearing_floor_status?: 'established' | 'unestablished';
     reason: string;
     cases?: unknown;
   }[] = [];
@@ -679,16 +700,29 @@ export function evaluateAutomaticDcFaults(
       );
       const explicit = circuit.fault ?? null;
       const bounds = cases?.length ? union(cases.map(({ current }) => current)) : null;
-      const conflict = !!(
+      const currentDisagrees = !!(
         explicit &&
         bounds &&
         selected &&
-        (!contains(explicit.prospective_a, bounds) ||
-          !contains(circuit.working_voltage_v, selected.voltage) ||
-          explicit.dc_time_constant_ms !== selected.timeConstantMs ||
-          explicit.maximum_clearing_s > selected.seconds ||
-          selected.feeds.some((source) => !explicit.feed_endpoints?.includes(source)))
+        !contains(explicit.prospective_a, bounds)
       );
+      const contactScopeDisagrees = !!(
+        explicit &&
+        bounds &&
+        selected &&
+        (!contains(circuit.working_voltage_v, selected.voltage) ||
+          explicit.dc_time_constant_ms !== selected.timeConstantMs ||
+          selected.feeds.some((source) => !explicit.feed_endpoints?.includes(source)) ||
+          (retainsConflictingUpper &&
+            explicit.feed_endpoints?.some((source) => !selected.feeds.includes(source))))
+      );
+      const clearingDisagrees = !!(
+        explicit &&
+        bounds &&
+        selected &&
+        explicit.maximum_clearing_s > selected.seconds
+      );
+      const conflict = currentDisagrees || contactScopeDisagrees || clearingDisagrees;
       if (conflict) conflicts.push(id);
       const exact = !!(
         coverage &&
@@ -697,6 +731,27 @@ export function evaluateAutomaticDcFaults(
         explicit &&
         projectWitness(context, explicit.basis_id)
       );
+      const applied = reconcilesExplicitEnvelope && exact && !conflict ? explicit : null;
+      // Exact contact and feed coverage can establish a larger interruption
+      // obligation while current evidence disagrees. Retain both observations.
+      // The resulting enclosure supplies neither a clearing floor nor a
+      // distribution of the additional duty to physical parts.
+      const conflictingDuty =
+        retainsConflictingUpper &&
+        exact &&
+        !contactScopeDisagrees &&
+        (currentDisagrees || clearingDisagrees)
+          ? explicit
+          : null;
+      const effective =
+        conflictingDuty && bounds
+          ? conflictingCurrentDuty(bounds, conflictingDuty.prospective_a)
+          : applied && bounds
+            ? union([bounds, applied.prospective_a])
+            : bounds;
+      const widened = applied && bounds && !contains(bounds, applied.prospective_a);
+      if (widened || conflictingDuty)
+        for (const { location } of cases ?? []) widerStudyLocations.add(location);
       const isolated = !explicit && !bounds && connectivity.verifiedOpen.has(id);
       const held = !isolated && (!bounds || bounds.min <= 0 || conflict || (explicit && !exact));
       studyAssessments.push({
@@ -705,27 +760,51 @@ export function evaluateAutomaticDcFaults(
         coverage_digest: coverage,
         explicit,
         derived: bounds,
+        ...(reconcilesExplicitEnvelope ? { effective } : {}),
+        ...(retainsConflictingUpper
+          ? {
+              current_evidence_disagrees: currentDisagrees,
+              clearing_deadline_disagrees: clearingDisagrees,
+              ...(effective ? { upper_interruption_obligation_a: effective.max } : {}),
+              clearing_floor_status:
+                effective && effective.min > 0 ? 'established' : 'unestablished',
+            }
+          : {}),
         ...(studies ? { cases: studies } : {}),
         reason: isolated
           ? 'verified open protector intersects no supplying path'
-          : conflict
-            ? 'supplied and reconstructed interruption states disagree'
-            : explicit && !exact
-              ? 'supplied study has no exact fitted fault-site and source scope'
-              : !bounds || bounds.min <= 0
-                ? 'lower clearing current is unestablished'
-                : 'derived current bounds cover all represented source states',
+          : conflictingDuty
+            ? 'exact study disagrees with the derived current or clearing deadline; the larger interruption obligation is retained'
+            : conflict
+              ? 'supplied and reconstructed interruption states disagree'
+              : explicit && !exact
+                ? 'supplied study has no exact fitted fault-site and source scope'
+                : !bounds || bounds.min <= 0
+                  ? 'lower clearing current is unestablished'
+                  : widened
+                    ? 'applicable explicit study widens the reconstructed branch envelope'
+                    : 'derived current bounds cover all represented source states',
       });
-      if (bounds && selected && cases) {
+      if (effective && selected && cases) {
         const original = cases.map(({ current }) => current);
-        prospectiveCases.set(id, original);
+        prospectiveCases.set(
+          id,
+          conflictingDuty
+            ? [...original, effective]
+            : widened
+              ? [...original, applied.prospective_a]
+              : original,
+        );
         overrides.set(id, {
           ...circuit,
           working_voltage_v: selected.voltage,
           fault: {
-            prospective_a: bounds,
+            prospective_a: effective,
             dc_time_constant_ms: selected.timeConstantMs,
-            maximum_clearing_s: selected.seconds,
+            maximum_clearing_s: Math.min(
+              selected.seconds,
+              applied?.maximum_clearing_s ?? selected.seconds,
+            ),
             basis_id: basis.assumption_id,
             feed_endpoints: selected.feeds,
           },
@@ -864,6 +943,9 @@ export function evaluateAutomaticDcFaults(
     const prospective = union(cases.map(({ current }) => current));
     const energy = prospective.max ** 2 * seconds;
     const limits = part.withstand_a2s;
+    // An exact protector study carries aggregate current bounds at its contact.
+    // Its expanded range supplies no per-part distribution or let-through claim.
+    const widerProtectorStudy = cases.some(({ location }) => widerStudyLocations.has(location));
     const energyStatus: PassportStatus =
       limits === undefined
         ? 'unresolved'
@@ -874,6 +956,7 @@ export function evaluateAutomaticDcFaults(
             : 'unresolved';
     const status = statusOf([
       energyStatus,
+      ...(widerProtectorStudy ? ['unresolved' as const] : []),
       part.geometry_status ?? 'satisfied',
       ...(part.kind === 'parallel_terminal_group'
         ? [
@@ -905,12 +988,19 @@ export function evaluateAutomaticDcFaults(
       working_duty_v: voltage,
       maximum_permitted_clearing_s: seconds,
       constant_current_upper_a2s: energy,
+      ...(widerProtectorStudy ? { effective_exposure_status: 'unresolved' as const } : {}),
       cases,
       status,
     };
   });
   const receipt = {
-    version: sites ? 'automatic-dc-fault-receipt.v2' : 'automatic-dc-fault-receipt.v1',
+    version: retainsConflictingUpper
+      ? 'automatic-dc-fault-receipt.v4'
+      : reconcilesExplicitEnvelope
+        ? 'automatic-dc-fault-receipt.v3'
+        : sites
+          ? 'automatic-dc-fault-receipt.v2'
+          : 'automatic-dc-fault-receipt.v1',
     ...(sites
       ? {
           evaluated_fault: basis.fault,
@@ -961,6 +1051,8 @@ export function evaluateAutomaticDcFaults(
     sourceTerminal,
     withstand,
     prospectiveCases,
+    coordination_locations: trace,
+    coordination_studies: studyAssessments,
     sourceDuties,
     verifiedShortReturns,
     receipt_digest: digest,

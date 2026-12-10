@@ -23,6 +23,7 @@ import { evaluateChargingBus } from './charging-control.js';
 import {
   assessDesignMission,
   assessProjectedDesignMission,
+  storageReserveMargin,
   unestablishedSources,
   type MissionProjection,
 } from './dc-design-mission.js';
@@ -42,6 +43,8 @@ import {
   usesCompleteFittedProof,
   usesAutomaticDcFaults,
   usesPhysicalDcFaultSites,
+  usesProtectionCoordination,
+  usesReconciledProtectionEvidence,
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
   usesPracticalAc,
@@ -117,6 +120,67 @@ function unique(ids: readonly string[]) {
 }
 
 function validate(input: DcDesignInput) {
+  const standardsCircuits = input.standards_plan?.circuits ?? [];
+  const protectedFeeders = input.protected_feeders ?? [];
+  if (
+    protectedFeeders.length &&
+    (input.automatic_dc_fault_basis?.version !== 'automatic-dc-fault-basis.v4' ||
+      !usesPhysicalDcFaultSites(input) ||
+      !usesFittedOperation(input) ||
+      !unique(protectedFeeders.map(({ feeder_id }) => feeder_id)) ||
+      protectedFeeders.some(
+        ({ feeder_id }) =>
+          (feeder_id === 'main'
+            ? !input.loads.length
+            : !input.distribution_groups?.some(({ id }) => id === feeder_id)) ||
+          input.parallel_feeders?.some((row) => row.feeder_id === feeder_id),
+      ))
+  )
+    throw new TypeError('Protected feeders require exact, distinct fitted radial feeder scopes.');
+  if (
+    input.loads.some(
+      ({ tested_protection_combination }) =>
+        tested_protection_combination &&
+        !protectedFeeders.some(
+          ({ feeder_id }) => feeder_id === tested_protection_combination.feeder_id,
+        ),
+    )
+  )
+    throw new TypeError('Tested protection requires its exact selected feeder scope.');
+
+  const scopedCircuits = [
+    ...input.loads.map((load) => ({ id: load.standards_circuit_id, scope: 'branch' })),
+    ...protectedFeeders.map((feeder) => ({ id: feeder.standards_circuit_id, scope: 'feeder' })),
+  ]
+    .filter(({ id }) => id !== undefined)
+    .map((row) => ({ ...row, domain: 'dc' }))
+    .concat(
+      (input.ac?.standards_circuits ?? []).map(({ circuit_id, scope }) => ({
+        id: circuit_id,
+        scope,
+        domain: 'ac',
+      })),
+    );
+  const scopedIds = scopedCircuits.map(({ id }) => id);
+  if (
+    (input.standards_plan && (!isInstalledDesign(input) || !scopedIds.length)) ||
+    new Set(scopedIds).size !== scopedIds.length ||
+    !unique(
+      (input.ac?.standards_circuits ?? []).map(
+        ({ protection_instance_id }) => protection_instance_id,
+      ),
+    ) ||
+    standardsCircuits.length !== scopedIds.length ||
+    standardsCircuits.some(
+      ({ id, scope, domain }) =>
+        !scopedCircuits.some(
+          (row) => row.id === id && row.scope === scope && row.domain === domain,
+        ),
+    )
+  )
+    throw new TypeError(
+      'Each design standards circuit must bind one exact fitted DC or AC protection requirement.',
+    );
   validateAcRequirements(input);
   const basis = input.installation;
   const sources = designSources(input);
@@ -291,7 +355,9 @@ function validate(input: DcDesignInput) {
       input.storage.discharge_efficiency,
     ].every((n) => positive(n) && n <= 1) ||
     input.loads.some(
-      (row) => ![row.voltage_v, row.running_power_w, row.branch_length_m].every(positive),
+      (row) =>
+        ![row.voltage_v, row.running_power_w, row.branch_length_m].every(positive) ||
+        (row.protection_design !== undefined && !isInstalledDesign(input)),
     ) ||
     input.operating_cases.some(
       (row) =>
@@ -352,6 +418,7 @@ function generate(
       requirements: {
         id: input.id,
         fixed_house_voltage_v: volts,
+        ...(input.standards_plan ? { standards_plan: input.standards_plan } : {}),
         ...(!usesMissionDesign(input) || input.loads.length
           ? {
               central_dc_feeder: {
@@ -2655,6 +2722,7 @@ function evaluateCombination(
       findings,
     };
   };
+  const storageMargin = storageReserveMargin(input, energy, store, electrical);
   const sourceIds = [
     ...designSources(input).map((source) => source.id),
     ...Object.keys(input.ac?.sources ?? {}),
@@ -2780,6 +2848,7 @@ function evaluateCombination(
     scenarios,
     energy,
     ...(mission ? { mission } : {}),
+    ...(storageMargin ? { storage_reserve_margin: storageMargin } : {}),
     ...(solar && solarArray
       ? {
           solar: {
@@ -2845,8 +2914,9 @@ function buildDcDesign(request: DcDesignInput) {
   const candidates = [...input.house_voltages_v]
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
-  const body = {
-    schema_version: usesPracticalAc(input)
+  const existingVersion = usesProtectionCoordination(input)
+    ? ('dc-system-design-result.v23' as const)
+    : usesPracticalAc(input)
       ? usesCompletedPracticalAc(input)
         ? ('dc-system-design-result.v22' as const)
         : ('dc-system-design-result.v21' as const)
@@ -2886,7 +2956,16 @@ function buildDcDesign(request: DcDesignInput) {
                                         ? ('dc-system-design-result.v4' as const)
                                         : input.schema_version === 'dc-system-design.v2'
                                           ? ('dc-system-design-result.v3' as const)
-                                          : ('dc-system-design-result.v2' as const),
+                                          : ('dc-system-design-result.v2' as const);
+  const body = {
+    schema_version:
+      input.protected_feeders ||
+      input.ac?.standards_circuits ||
+      input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+        ? ('dc-system-design-result.v25' as const)
+        : usesReconciledProtectionEvidence(input)
+          ? ('dc-system-design-result.v24' as const)
+          : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2966,7 +3045,10 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v19' &&
     result.schema_version !== 'dc-system-design-result.v20' &&
     result.schema_version !== 'dc-system-design-result.v21' &&
-    result.schema_version !== 'dc-system-design-result.v22'
+    result.schema_version !== 'dc-system-design-result.v22' &&
+    result.schema_version !== 'dc-system-design-result.v23' &&
+    result.schema_version !== 'dc-system-design-result.v24' &&
+    result.schema_version !== 'dc-system-design-result.v25'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -2999,7 +3081,10 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v19' &&
     result.schema_version !== 'dc-system-design-result.v20' &&
     result.schema_version !== 'dc-system-design-result.v21' &&
-    result.schema_version !== 'dc-system-design-result.v22'
+    result.schema_version !== 'dc-system-design-result.v22' &&
+    result.schema_version !== 'dc-system-design-result.v23' &&
+    result.schema_version !== 'dc-system-design-result.v24' &&
+    result.schema_version !== 'dc-system-design-result.v25'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;
