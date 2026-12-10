@@ -3656,6 +3656,243 @@
         }
       ]
     },
+    "tested_dc_protection_combinations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "id",
+          "source_ref_ids",
+          "locator",
+          "upstream",
+          "downstream",
+          "fitted_arrangement_digest",
+          "thermal_state",
+          "ambient_c",
+          "voltage_v",
+          "prospective_a",
+          "dc_time_constant_ms",
+          "behavior"
+        ],
+        "properties": {
+          "version": {
+            "const": "tested-dc-protection-combination.v1"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "source_ref_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            }
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "upstream": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "component_id",
+              "application_index",
+              "relationship_id",
+              "supplied_port_id",
+              "polarity",
+              "poles_in_series"
+            ],
+            "properties": {
+              "component_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "application_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "relationship_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "supplied_port_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "polarity": {
+                "enum": ["positive", "negative"]
+              },
+              "poles_in_series": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "holder_model_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              }
+            }
+          },
+          "downstream": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "component_id",
+              "application_index",
+              "relationship_id",
+              "supplied_port_id",
+              "polarity",
+              "poles_in_series"
+            ],
+            "properties": {
+              "component_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "application_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "relationship_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "supplied_port_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "polarity": {
+                "enum": ["positive", "negative"]
+              },
+              "poles_in_series": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "holder_model_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              }
+            }
+          },
+          "fitted_arrangement_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "thermal_state": {
+            "const": "throughout_application"
+          },
+          "ambient_c": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            }
+          },
+          "voltage_v": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            }
+          },
+          "prospective_a": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            }
+          },
+          "dc_time_constant_ms": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            }
+          },
+          "behavior": {
+            "enum": ["backup", "selective"]
+          },
+          "permits_downstream_interruption_credit": {
+            "const": true
+          },
+          "clearing": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["maximum_s", "maximum_a2s"],
+            "properties": {
+              "maximum_s": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_a2s": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "let_through": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["maximum_peak_a", "maximum_a2s"],
+            "properties": {
+              "maximum_peak_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_a2s": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "tested_assembly_withstand": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["maximum_peak_a", "maximum_a2s"],
+            "properties": {
+              "maximum_peak_a": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "maximum_a2s": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
     "operating_exclusion_controls": {
       "minItems": 1,
       "type": "array",
@@ -3668,6 +3905,37 @@
           },
           "kind": {
             "enum": ["manufacturer_modes", "interlock", "load_control"]
+          },
+          "captive_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["couplings"],
+            "properties": {
+              "couplings": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 128,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["output_id", "component_id", "relationship_id"],
+                  "properties": {
+                    "output_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "component_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "relationship_id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    }
+                  }
+                }
+              }
+            }
           },
           "source_ref_ids": {
             "minItems": 1,

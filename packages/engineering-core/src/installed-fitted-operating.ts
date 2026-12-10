@@ -11,6 +11,20 @@ import { checkFittedOperatingInventory } from './installed-fitted-operating-inve
 export function verifyInstalledFittedOperation(
   context: InstalledSystemContext,
   finding: (issue: string) => void,
+  protectiveDuty?: ReadonlyMap<
+    string,
+    {
+      readonly continuous_limit_a: number | null;
+      readonly fitted_design_limit_a: number;
+    }
+  >,
+  recordProtectionDuty?: (row: {
+    protective_edge_id: string;
+    current_a: number;
+    continuous_limit_a: number | null;
+    fitted_design_limit_a: number;
+    status: 'satisfied' | 'unresolved' | 'blocked';
+  }) => void,
 ) {
   const { topology } = context;
   const dispatch = topology.dc_dispatch;
@@ -164,6 +178,42 @@ export function verifyInstalledFittedOperation(
       }
     const solved = solveFittedDcRadial(root, edges, nodes);
     radials.push(solved);
+    const protectionStates =
+      protectiveDuty && solved.circuits
+        ? solved.circuits.flatMap(({ id, current_a }) => {
+            const section = edges
+              .flatMap(({ sections }) => sections)
+              .find((section) => section.id === id);
+            const device = section?.passive_device;
+            if (!device) return [];
+            const contact = [...context.edges.values()].find(
+              (edge) =>
+                edge.kind === 'conductive' &&
+                edge.instance_id === device.instance_id &&
+                edge.relationship_id === device.relationship_id,
+            );
+            const duty = contact && protectiveDuty.get(contact.id);
+            if (!contact || !duty) return [];
+            // The solved current includes prior losses and terminal voltage. It
+            // must also fit the selected protective contact, even if its field
+            // conductors and terminals carry more current independently.
+            const current = Math.abs(current_a);
+            const status =
+              current > duty.fitted_design_limit_a ||
+              (duty.continuous_limit_a !== null && current > duty.continuous_limit_a)
+                ? ('blocked' as const)
+                : duty.continuous_limit_a === null
+                  ? ('unresolved' as const)
+                  : ('satisfied' as const);
+            recordProtectionDuty?.({
+              protective_edge_id: contact.id,
+              current_a: current,
+              ...duty,
+              status,
+            });
+            return [status];
+          })
+        : [];
     if (
       root.id === 'storage.dc' &&
       solved.root_w !== undefined &&
@@ -177,7 +227,7 @@ export function verifyInstalledFittedOperation(
       if (Math.abs(current - declared) > 1e-7 * Math.max(1, Math.abs(current), Math.abs(declared)))
         return reject('storage root current differs from full service dispatch', 'blocked');
     }
-    return solved.status;
+    return statusOf([solved.status, ...protectionStates]);
   });
   if (dispatch.version === 'installed-dc-dispatch.v5') {
     if (fit.version !== 'fitted-dc-operating.v2') return 'blocked';

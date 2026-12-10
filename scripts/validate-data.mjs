@@ -25,6 +25,7 @@ const ruleSchemaByFilename = new Map([
   ['recommendation.json', 'recommendation-policy.schema.json'],
   ['electrical-standards-registry.v1.json', 'electrical-standards-registry.schema.json'],
   ['electrical-standards-registry.v2-additions.json', 'electrical-standards-registry.schema.json'],
+  ['electrical-standards-registry.e8-fictional.json', 'electrical-standards-registry.schema.json'],
   ['us-33cfr-183-table5.v1.json', 'conductor-ampacity-table.schema.json'],
 ]);
 

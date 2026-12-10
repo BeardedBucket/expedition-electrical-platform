@@ -176,7 +176,8 @@ export type StandardRuleEffect =
       readonly basis_id: string;
       readonly factor: number;
     }
-  | { readonly kind: 'ocpd_min_nominal_voltage' };
+  | { readonly kind: 'ocpd_min_nominal_voltage' }
+  | { readonly kind: 'ocpd_max_takeoff_length'; readonly maximum_m: number };
 
 export interface StandardRule {
   readonly id: string;

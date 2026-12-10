@@ -1589,4 +1589,9 @@ fallback, and live waveform behavior are outside this bounded authority.
 | Retain rule and exception authority | Selected edition, controlling adoption, physical scope and exact authorized exception premises. | Electrical standards plan v2 distinguishes applied, inapplicable, unresolved, superseded and conflicting rules in the installed decision. The checked-in standards snapshot and default policy retain their existing authority. |
 | Preserve curve ownership and portable interpretation | Exact source locator, contact application, thermal condition, independent earliest-operation and latest-clearing bounds and separately applicable uniform limit. | Curve evidence v2 selects portable design v24 and fitted proof 1.28.0. Contradiction or unsupported interpolation withholds the affected comparison. Historical interpretations remain reproducible. |
 
-See the [E8 scope and acceptance evidence](E8_PROTECTION_COORDINATION.md#continued-implementation-evidence).
+Protected DC feeder fitting, adopted feeder and single-phase AC sizing rules,
+and tested DC combinations use the existing requirement-to-installed replay
+boundary. Portable result v25 and installed proof 1.29.0 preserve the new
+decisions. The protected feeder is radial and within a single voltage domain.
+A converter may supply the boundary from a separate voltage domain. See the
+[E8 scope and acceptance evidence](E8_PROTECTION_COORDINATION.md#integrated-e8-references).

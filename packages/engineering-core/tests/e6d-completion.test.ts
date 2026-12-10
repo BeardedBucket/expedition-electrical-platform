@@ -4,12 +4,15 @@ import type { InstalledAcSystem } from '../src/ac-design-contracts.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
 import type { EngineeringPassport } from '../src/engineering-passport-contracts.js';
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
-import { designDcSystems, type DcDesignInput } from '../src/dc-system-design.js';
+import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
+import { fittedBasis } from './fixtures/e6c3-ac-products.js';
 import {
   aboveContinuousNativeReference,
   assistTimedReference,
   automaticFallbackReference,
   coordinatedTimedReference,
+  parallelStudyAt,
   qualifiedParallelReference,
 } from './fixtures/e6d-completion-products.js';
 import { fixtureAcFaultStudy, range } from './fixtures/e6c4-ac-fault-products.js';
@@ -456,3 +459,140 @@ describe('E6D completion qualification', () => {
     expect(decision(unavailable, transition)?.status).toBe('blocked');
   }, 240_000);
 });
+
+it('qualifies shared and contributor AC contact duties on the generated coordinated output', () => {
+  const base = qualifiedParallelReference();
+  const existing = base.catalog.find(
+    (record) =>
+      record.ac_equipment?.role === 'protection' && record.circuit_protection?.kind === 'breaker',
+  )!;
+  const spec = existing.circuit_protection!;
+  if (spec.kind !== 'breaker') throw Error('Expected the fictional coordinated breaker.');
+  const qualify = (id: string, first: number, last: number) =>
+    revisedFixture(existing, {
+      id,
+      model: id,
+      circuit_protection: {
+        ...spec,
+        applications: spec.applications.map((app) => {
+          const endpoint = (time_s: number) => ({
+            interpolation: 'linear' as const,
+            points: [40, 990].map((current_a) => ({ current_a, time_s })),
+          });
+          return {
+            ...app,
+            time_current: {
+              version: 'protective-device-time-current.v2',
+              source_ref_ids: app.source_ref_ids,
+              locator: 'Independent fictional AC timing tests for ' + id,
+              thermal_state: 'throughout_application',
+              conditions: app.interruption,
+              earliest_operation: [endpoint(first)],
+              latest_total_clearing: [endpoint(last)],
+            },
+          };
+        }),
+      },
+    });
+  const upstream = qualify(existing.id, 0.014, 0.021);
+  const branch = qualify('fixture.e8-parallel-branch-breaker', 0.005, 0.009);
+  const ac = base.ac!;
+  const plan: DcDesignInput = {
+    ...base,
+    id: 'fictional-ac-coordinated-contact-duty',
+    catalog: [...base.catalog.map((row) => (row.id === upstream.id ? upstream : row)), branch],
+    ac: {
+      ...ac,
+      fixed_protection: Object.fromEntries(
+        ac.loads.map(({ id }) => ['ac.branch-protection.' + id, branch.id]),
+      ),
+      protection_selectivity: {
+        version: 'ac-protection-selectivity.v3',
+        // Continuity on the load branches is a preference here. The source
+        // terminal paths can feed through peer output breakers in either order.
+        kind: 'advisory',
+        assumption_id: base.installation.assumption_id,
+      },
+    },
+    automatic_ac_fault_basis: {
+      ...base.automatic_ac_fault_basis!,
+      parallel_output_studies: [],
+      passive_paths: [
+        ...base.automatic_ac_fault_basis!.passive_paths,
+        ...base
+          .automatic_ac_fault_basis!.passive_paths.filter(
+            ({ component_id }) => component_id === existing.id,
+          )
+          .map((row) => ({ ...row, component_id: branch.id })),
+      ],
+    },
+  };
+  // Only the locator commitment is derived from the fit. The independent
+  // synthetic study supplies both the aggregate and contributor envelopes.
+  const provisional = designDcSystems({
+    ...plan,
+    fitted_operation: fittedBasis(plan),
+  }).candidates[0]!;
+  const held = provisional.scenarios![0]!.recommendation.options[0]!.passport;
+  const sites = inputsOf(held, faultId).receipt.sites;
+  const input: DcDesignInput = {
+    ...plan,
+    fitted_operation: fittedBasis(plan),
+    automatic_ac_fault_basis: {
+      ...plan.automatic_ac_fault_basis!,
+      parallel_output_studies: sites.map((site) =>
+        parallelStudyAt(base.installation.assumption_id, {
+          site_id: site.site_id,
+          scope_digest: site.scope_digest,
+          electrical_conditions: site.study_conditions,
+        }),
+      ),
+    },
+  };
+  const generated = designDcSystems(input);
+  const candidate = generated.candidates[0]!;
+  const proof = candidate.scenarios![0]!.recommendation.options[0]!.passport;
+  const selectivity = decision(proof, 'installed-ac:protection-selectivity');
+  expect(
+    candidate.status,
+    JSON.stringify(
+      proof.decisions
+        .filter(({ status }) => status !== 'satisfied')
+        .map(({ id, status }) => [id, status]),
+    ),
+  ).toBe('satisfied');
+  expect(selectivity).toMatchObject({
+    status: 'satisfied',
+    inputs: {
+      sites: expect.arrayContaining([
+        expect.objectContaining({
+          coordination: expect.objectContaining({
+            scope: 'exact_parallel_output_studies',
+            comparisons: expect.arrayContaining([
+              expect.objectContaining({
+                status: 'satisfied',
+                upstream_duty: expect.objectContaining({ prospective_a: range(150, 625) }),
+                downstream_duty: expect.objectContaining({ prospective_a: range(300, 900) }),
+              }),
+            ]),
+          }),
+        }),
+      ]),
+    },
+  });
+  expect(parseDcDesign(JSON.stringify(generated)).result_digest).toBe(generated.result_digest);
+  captureEngineeringProof('e8-v25-ac-parallel-selectivity', generated);
+  const lost = replay(proof, (system) =>
+    editFaults(system, (fitted) => ({
+      ...fitted,
+      parallel_output_studies: fitted.parallel_output_studies!.map((study) => ({
+        ...study,
+        contributors: study.contributors.map(() => study.contributors[0]!),
+      })),
+    })),
+  );
+  expect(decision(lost, faultId)?.status).toBe('unresolved');
+  expect(decision(lost, 'installed-ac:protection-selectivity')?.inputs).toMatchObject({
+    status: 'unresolved',
+  });
+}, 300_000);

@@ -76,6 +76,22 @@
           "requires_isolation": {
             "type": "boolean"
           },
+          "tested_protection_combination": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["feeder_id", "combination_id", "assumption_id"],
+            "properties": {
+              "feeder_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "combination_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "assumption_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              }
+            }
+          },
           "standards_circuit_id": {
             "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
           },
@@ -1086,6 +1102,71 @@
           },
           "charging_source_id": {
             "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          }
+        }
+      }
+    },
+    "protected_feeders": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feeder_id"],
+        "properties": {
+          "supply_contact": { "enum": ["line", "load"] },
+          "interlock": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["component_id", "control_id", "assumption_id", "couplings"],
+            "properties": {
+              "component_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "control_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "assumption_id": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+              },
+              "couplings": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["output_id", "load_id"],
+                  "properties": {
+                    "output_id": {
+                      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+                    },
+                    "load_id": {
+                      "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "return_tap_assumption_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "feeder_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "fixed_protector_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "fixed_cable_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "standards_circuit_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "protection_design": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/circuit_protection_design"
           }
         }
       }

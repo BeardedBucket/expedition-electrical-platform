@@ -10,7 +10,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "const": "fitted-route-refinement.v1"
+          "enum": ["fitted-route-refinement.v1", "fitted-route-refinement.v2"]
         },
         "selection_digest": {
           "type": "string",
@@ -37,6 +37,7 @@
               "domain_id": {
                 "$ref": "#/$defs/id"
               },
+              "to_domain_id": { "$ref": "#/$defs/id" },
               "edge_ids": {
                 "type": "array",
                 "items": {
@@ -2316,12 +2317,33 @@
           "propertyNames": { "pattern": "^ac\\.[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
           "additionalProperties": { "$ref": "#/$defs/id" }
         },
+        "standards_circuits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 28,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["circuit_id", "protection_instance_id", "scope"],
+            "properties": {
+              "circuit_id": { "$ref": "#/$defs/id" },
+              "protection_instance_id": { "$ref": "#/$defs/id" },
+              "scope": { "enum": ["branch", "feeder", "shore", "generator_output"] }
+            }
+          }
+        },
         "protection_selectivity": {
           "type": "object",
           "additionalProperties": false,
           "required": ["version", "assumption_id", "kind"],
           "properties": {
-            "version": { "enum": ["ac-protection-selectivity.v1", "ac-protection-selectivity.v2"] },
+            "version": {
+              "enum": [
+                "ac-protection-selectivity.v1",
+                "ac-protection-selectivity.v2",
+                "ac-protection-selectivity.v3"
+              ]
+            },
             "assumption_id": { "$ref": "#/$defs/id" },
             "kind": { "enum": ["required", "advisory"] }
           }
@@ -3787,7 +3809,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "const": "fitted-route-refinement.v1"
+          "enum": ["fitted-route-refinement.v1", "fitted-route-refinement.v2"]
         },
         "selection_digest": {
           "type": "string",
@@ -3814,6 +3836,7 @@
               "domain_id": {
                 "$ref": "#/$defs/id"
               },
+              "to_domain_id": { "$ref": "#/$defs/id" },
               "edges": {
                 "type": "array",
                 "items": {
@@ -4876,6 +4899,22 @@
           "type": "number",
           "minimum": 0
         },
+        "tested_protection_combination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["combination_id", "upstream_protective_edge_id", "assumption_id"],
+          "properties": {
+            "combination_id": {
+              "$ref": "#/$defs/id"
+            },
+            "upstream_protective_edge_id": {
+              "$ref": "#/$defs/id"
+            },
+            "assumption_id": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        },
         "protection_design": { "$ref": "#/$defs/circuit_protection_design" },
         "preferred_current_headroom_fraction": {
           "type": "number",
@@ -5197,6 +5236,78 @@
             "standards_circuit_id": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "feeder": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["distribution_endpoint_id", "demands"],
+              "properties": {
+                "captive_key": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "controller_instance_id",
+                    "control_id",
+                    "assumption_id",
+                    "couplings"
+                  ],
+                  "properties": {
+                    "controller_instance_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "control_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "assumption_id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "couplings": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 24,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["output_id", "demand_id", "protective_edge_id"],
+                        "properties": {
+                          "output_id": {
+                            "$ref": "#/$defs/id"
+                          },
+                          "demand_id": {
+                            "$ref": "#/$defs/id"
+                          },
+                          "protective_edge_id": {
+                            "$ref": "#/$defs/id"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "return_tap_assumption_id": { "$ref": "#/$defs/id" },
+                "distribution_endpoint_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "demands": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 24,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["demand_id", "maximum_power_w"],
+                    "properties": {
+                      "demand_id": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "maximum_power_w": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
             },
             "noncoincidence": {
               "type": "object",

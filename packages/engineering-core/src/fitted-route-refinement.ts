@@ -11,10 +11,13 @@ interface Segment {
   readonly from: string;
   readonly to: string;
   readonly domain_id: string;
+  /** A v2 radial DC distribution boundary retains its distinct domain ID.
+   * Only the final wire crosses it; all in-line contacts stay source-side. */
+  readonly to_domain_id?: string;
 }
 
 interface RouteOwner {
-  readonly version: 'fitted-route-refinement.v1';
+  readonly version: 'fitted-route-refinement.v1' | 'fitted-route-refinement.v2';
   readonly selection_digest: string;
   readonly candidate_id: string;
 }
@@ -47,6 +50,17 @@ export function fittedDemandBinding(context: InstalledSystemContext, endpoint: s
     (entry) => entry.endpoint_id === endpoint,
   );
   return context.bindings.get(anchor?.binding_id ?? '');
+}
+
+/** Resolve the field anchor of the exact distribution boundary. */
+export function fittedDistributionBinding(context: InstalledSystemContext, endpoint: string) {
+  if (!context.topology.fitted_route_realization || !context.domains.has(endpoint))
+    return undefined;
+  const anchor = context.topology.source_protection?.physical_endpoints?.find(
+    (entry) => entry.endpoint_id === endpoint,
+  );
+  const binding = context.bindings.get(anchor?.binding_id ?? '');
+  return binding?.domain_id === endpoint ? binding : undefined;
 }
 
 /** A Phase 4 load route can start at a bus while its storage feed is a
@@ -90,6 +104,26 @@ export function fittedSupplyApproach(
     cursor = edge.to;
   }
   return cursor === bus ? edges : [];
+}
+
+function validSegmentDomains(
+  topology: InstalledPowerTopology,
+  version: RouteOwner['version'],
+  segment: Segment,
+) {
+  if (segment.to_domain_id === undefined) return true;
+  if (version !== 'fitted-route-refinement.v2') return false;
+  const source = topology.domains.find(({ id }) => id === segment.domain_id);
+  const destination = topology.domains.find(({ id }) => id === segment.to_domain_id);
+  return (
+    source?.kind === 'dc' &&
+    destination?.kind === 'dc' &&
+    source.id !== destination.id &&
+    source.nominal_voltage_v !== undefined &&
+    source.nominal_voltage_v === destination.nominal_voltage_v &&
+    destination.id === segment.to &&
+    source.id === segment.from
+  );
 }
 
 function checkFittedReferences(
@@ -139,6 +173,8 @@ export function assertFittedRouteRealization(
     if (originals.has(id) || edges.has(id))
       fail(id, 'removed abstract edge cannot remain in the graph');
     originals.add(id);
+    if (!validSegmentDomains(topology, realization.version, segment))
+      fail(id, 'invalid equal-voltage radial distribution boundary');
     const chainIds = new Set(segment.edge_ids);
     if (
       topology.edges.some(
@@ -159,7 +195,10 @@ export function assertFittedRouteRealization(
         edge.from !== endpoint ||
         edge.kind !== (index % 2 === 0 ? 'wire' : 'conductive') ||
         domainOf(edge.from) !== segment.domain_id ||
-        domainOf(edge.to) !== segment.domain_id
+        domainOf(edge.to) !==
+          (index === segment.edge_ids.length - 1
+            ? (segment.to_domain_id ?? segment.domain_id)
+            : segment.domain_id)
       )
         fail(id, 'provenance disagrees with the concrete chain');
       concrete.add(key);
@@ -201,7 +240,8 @@ export function realizeFittedRoutes(
 ): WholeSystemEvaluationInput {
   requireClosed(refinement, ['version', 'selection_digest', 'candidate_id', 'segments'], 'request');
   if (
-    refinement.version !== 'fitted-route-refinement.v1' ||
+    (refinement.version !== 'fitted-route-refinement.v1' &&
+      refinement.version !== 'fitted-route-refinement.v2') ||
     refinement.selection_digest !== owner.selection_digest ||
     refinement.candidate_id !== owner.candidate_id
   )
@@ -237,7 +277,11 @@ export function realizeFittedRoutes(
 
   for (const segment of refinement.segments) {
     const id = segment.wire_edge_id;
-    requireClosed(segment, ['wire_edge_id', 'from', 'to', 'domain_id', 'edges'], id);
+    requireClosed(
+      segment,
+      ['wire_edge_id', 'from', 'to', 'domain_id', 'to_domain_id', 'edges'],
+      id,
+    );
     const edge = original.get(id);
     if (
       !edge ||
@@ -247,7 +291,8 @@ export function realizeFittedRoutes(
       edge.to !== segment.to ||
       !domains.has(segment.domain_id) ||
       domainOf(edge.from) !== segment.domain_id ||
-      domainOf(edge.to) !== segment.domain_id
+      domainOf(edge.to) !== (segment.to_domain_id ?? segment.domain_id) ||
+      !validSegmentDomains(topology, refinement.version, segment)
     )
       fail(id, 'expected a unique original wire with exact directed endpoints and domain');
     if (!requirements.supplies.some((route) => route.edge_ids.includes(id)))
@@ -279,7 +324,10 @@ export function realizeFittedRoutes(
       if (
         (index > 0 && chain[index - 1]?.to !== part.from) ||
         domainOf(part.from) !== segment.domain_id ||
-        domainOf(part.to) !== segment.domain_id ||
+        domainOf(part.to) !==
+          (index === chain.length - 1
+            ? (segment.to_domain_id ?? segment.domain_id)
+            : segment.domain_id) ||
         part.kind !== (index % 2 === 0 ? 'wire' : 'conductive')
       )
         fail(id, 'replacement must be continuous and stay in the original domain');

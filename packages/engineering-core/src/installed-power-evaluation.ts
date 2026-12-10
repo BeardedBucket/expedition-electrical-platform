@@ -505,12 +505,16 @@ export const evaluateInstalledPowerTopology = (
     qualifiedCarryByEdge,
     automatic?.overrides,
     automatic?.prospectiveCases,
+    automatic,
   );
   if (automatic) evaluateDcSelectivity(context, automatic, installedCircuits);
   if (standardsPlan) {
-    const installedScopeIds = new Set(
-      [...installedCircuits.values()].map((f) => f.circuit.sizing?.standards_circuit_id),
-    );
+    const installedScopeIds = new Set([
+      ...[...installedCircuits.values()].map((f) => f.circuit.sizing?.standards_circuit_id),
+      ...(topology.ac_system?.requirements.standards_circuits ?? []).map(
+        ({ circuit_id }) => circuit_id,
+      ),
+    ]);
     const missing = standardsPlan.circuits
       .filter((c) => !installedScopeIds.has(c.id))
       .map((c) => c.id);
@@ -833,13 +837,39 @@ export const evaluateInstalledPowerTopology = (
     );
     for (const [id, proof] of installedCircuits) {
       if (!proof.deferred_exposures) continue;
-      const checks = proof.deferred_exposures.flatMap((wire) =>
-        (
-          coverage.get(wire) ?? [
-            { status: 'unresolved' as const, decision_id: 'no_source_coverage:' + wire },
+      const checks = proof.deferred_exposures.flatMap<{
+        status: PassportStatus;
+        decision_id: string;
+        wire_edge_id?: string;
+        protective_edge_id?: string;
+      }>((edgeId) => {
+        const upstream =
+          topology.fitted_route_realization?.version === 'fitted-route-refinement.v2'
+            ? installedCircuits.get(edgeId)
+            : undefined;
+        if (upstream) {
+          // Every upstream wire still has its own source-coverage obligation.
+          // A series contact separately contributes its device and sizing checks.
+          return [
+            {
+              protective_edge_id: edgeId,
+              decision_id: 'installed-sizing:' + edgeId,
+              status: statusOf([
+                upstream.status,
+                upstream.sizing,
+                upstream.deferred_exposures?.every((id) => proof.deferred_exposures!.includes(id))
+                  ? 'satisfied'
+                  : upstream.zone,
+              ]),
+            },
+          ];
+        }
+        return (
+          coverage.get(edgeId) ?? [
+            { status: 'unresolved' as const, decision_id: 'no_source_coverage:' + edgeId },
           ]
-        ).map((check) => ({ wire_edge_id: wire, ...check })),
-      );
+        ).map((check) => ({ wire_edge_id: edgeId, ...check }));
+      });
       const status = statusOf(checks.map((check) => check.status));
       installedCircuits.set(id, { ...proof, zone: status });
       const index = context.decisions.findIndex(
@@ -1625,9 +1655,31 @@ export const evaluateInstalledPowerTopology = (
       ) {
         const source = fittedDispatch && context.assumptions.get(fittedDispatch.assumption_id);
         let finding: string | undefined;
-        const status = verifyInstalledFittedOperation(context, (issue) => {
-          finding = issue;
-        });
+        const feederProof =
+          topology.fitted_route_realization?.version === 'fitted-route-refinement.v2';
+        const protectionDuty = feederProof
+          ? new Map(
+              [...installedCircuits].map(([id, proof]) => [
+                id,
+                {
+                  continuous_limit_a:
+                    proof.protection_application?.application.continuous_a ?? null,
+                  fitted_design_limit_a: proof.circuit.continuous_load_a,
+                },
+              ]),
+            )
+          : undefined;
+        const contactDuties: Parameters<
+          NonNullable<Parameters<typeof verifyInstalledFittedOperation>[3]>
+        >[0][] = [];
+        const status = verifyInstalledFittedOperation(
+          context,
+          (issue) => {
+            finding = issue;
+          },
+          protectionDuty,
+          (row) => contactDuties.push(row),
+        );
         decide(
           'fitted-dc-operating:' + bank.id,
           status,
@@ -1635,7 +1687,11 @@ export const evaluateInstalledPowerTopology = (
           dispatch.version === 'installed-dc-dispatch.v5'
             ? 'The installed operating inventory independently reconciles the required routed sections, terminal loads, source inputs and battery terminal balance.'
             : 'The fitted operating contract carries the house-side circuit and terminal power adjustment.',
-          { fitted: fittedDispatch ?? null, ...(finding ? { finding } : {}) },
+          {
+            fitted: fittedDispatch ?? null,
+            ...(finding ? { finding } : {}),
+            ...(feederProof ? { protective_contact_duty: contactDuties } : {}),
+          },
           [],
           source && fittedDispatch ? [fittedDispatch.assumption_id] : [],
         );

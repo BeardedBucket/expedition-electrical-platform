@@ -121,19 +121,65 @@ function unique(ids: readonly string[]) {
 
 function validate(input: DcDesignInput) {
   const standardsCircuits = input.standards_plan?.circuits ?? [];
-  const scopedLoads = input.loads.flatMap(({ standards_circuit_id }) =>
-    standards_circuit_id ? [standards_circuit_id] : [],
-  );
+  const protectedFeeders = input.protected_feeders ?? [];
   if (
-    (input.standards_plan && (!isInstalledDesign(input) || !scopedLoads.length)) ||
-    new Set(scopedLoads).size !== scopedLoads.length ||
-    standardsCircuits.length !== scopedLoads.length ||
+    protectedFeeders.length &&
+    (input.automatic_dc_fault_basis?.version !== 'automatic-dc-fault-basis.v4' ||
+      !usesPhysicalDcFaultSites(input) ||
+      !usesFittedOperation(input) ||
+      !unique(protectedFeeders.map(({ feeder_id }) => feeder_id)) ||
+      protectedFeeders.some(
+        ({ feeder_id }) =>
+          (feeder_id === 'main'
+            ? !input.loads.length
+            : !input.distribution_groups?.some(({ id }) => id === feeder_id)) ||
+          input.parallel_feeders?.some((row) => row.feeder_id === feeder_id),
+      ))
+  )
+    throw new TypeError('Protected feeders require exact, distinct fitted radial feeder scopes.');
+  if (
+    input.loads.some(
+      ({ tested_protection_combination }) =>
+        tested_protection_combination &&
+        !protectedFeeders.some(
+          ({ feeder_id }) => feeder_id === tested_protection_combination.feeder_id,
+        ),
+    )
+  )
+    throw new TypeError('Tested protection requires its exact selected feeder scope.');
+
+  const scopedCircuits = [
+    ...input.loads.map((load) => ({ id: load.standards_circuit_id, scope: 'branch' })),
+    ...protectedFeeders.map((feeder) => ({ id: feeder.standards_circuit_id, scope: 'feeder' })),
+  ]
+    .filter(({ id }) => id !== undefined)
+    .map((row) => ({ ...row, domain: 'dc' }))
+    .concat(
+      (input.ac?.standards_circuits ?? []).map(({ circuit_id, scope }) => ({
+        id: circuit_id,
+        scope,
+        domain: 'ac',
+      })),
+    );
+  const scopedIds = scopedCircuits.map(({ id }) => id);
+  if (
+    (input.standards_plan && (!isInstalledDesign(input) || !scopedIds.length)) ||
+    new Set(scopedIds).size !== scopedIds.length ||
+    !unique(
+      (input.ac?.standards_circuits ?? []).map(
+        ({ protection_instance_id }) => protection_instance_id,
+      ),
+    ) ||
+    standardsCircuits.length !== scopedIds.length ||
     standardsCircuits.some(
-      ({ id, scope, domain }) => scope !== 'branch' || domain !== 'dc' || !scopedLoads.includes(id),
+      ({ id, scope, domain }) =>
+        !scopedCircuits.some(
+          (row) => row.id === id && row.scope === scope && row.domain === domain,
+        ),
     )
   )
     throw new TypeError(
-      'Each design standards circuit must bind one exact fitted DC branch requirement.',
+      'Each design standards circuit must bind one exact fitted DC or AC protection requirement.',
     );
   validateAcRequirements(input);
   const basis = input.installation;
@@ -2912,9 +2958,14 @@ function buildDcDesign(request: DcDesignInput) {
                                           ? ('dc-system-design-result.v3' as const)
                                           : ('dc-system-design-result.v2' as const);
   const body = {
-    schema_version: usesReconciledProtectionEvidence(input)
-      ? ('dc-system-design-result.v24' as const)
-      : existingVersion,
+    schema_version:
+      input.protected_feeders ||
+      input.ac?.standards_circuits ||
+      input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+        ? ('dc-system-design-result.v25' as const)
+        : usesReconciledProtectionEvidence(input)
+          ? ('dc-system-design-result.v24' as const)
+          : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2996,7 +3047,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v21' &&
     result.schema_version !== 'dc-system-design-result.v22' &&
     result.schema_version !== 'dc-system-design-result.v23' &&
-    result.schema_version !== 'dc-system-design-result.v24'
+    result.schema_version !== 'dc-system-design-result.v24' &&
+    result.schema_version !== 'dc-system-design-result.v25'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3031,7 +3083,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v21' &&
     result.schema_version !== 'dc-system-design-result.v22' &&
     result.schema_version !== 'dc-system-design-result.v23' &&
-    result.schema_version !== 'dc-system-design-result.v24'
+    result.schema_version !== 'dc-system-design-result.v24' &&
+    result.schema_version !== 'dc-system-design-result.v25'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

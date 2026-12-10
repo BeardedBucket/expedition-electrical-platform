@@ -80,9 +80,21 @@ export function evaluateDcSelectivity(
       const application = matched?.application;
       const curve = application?.time_current;
       const polarity = application?.breaker?.polarity;
-      const direction =
-        edge?.kind === 'conductive' && contact.child === edge.from ? 'forward' : 'reverse';
       const from = edge?.kind === 'conductive' && context.bindings.get(edge.from);
+      // A declared supply arrow is not the device's marked line contact.
+      // Proof v1.29 can deliberately fit a bidirectional device load-to-line.
+      const fittedSupply =
+        edge?.kind === 'conductive' ? context.bindings.get(contact.child) : undefined;
+      const direction =
+        context.topology.fitted_route_realization?.version === 'fitted-route-refinement.v2' &&
+        application?.breaker &&
+        fittedSupply
+          ? fittedSupply.port_id === application.breaker.line_port_id
+            ? 'forward'
+            : 'reverse'
+          : edge?.kind === 'conductive' && contact.child === edge.from
+            ? 'forward'
+            : 'reverse';
       const qualifiedDirection =
         application?.breaker &&
         from &&
@@ -148,8 +160,17 @@ export function evaluateDcSelectivity(
               )
             : null;
         const deadlineCovered = release !== undefined && release.max <= deadline;
-        const status: PassportStatus =
-          !release || !trip
+        const tested = circuits.get(downstream.id)?.tested_combination;
+        const testedSelective =
+          tested?.status === 'satisfied' &&
+          tested.behavior === 'selective' &&
+          tested.upstream_edge_id === upstream.id &&
+          circuits.get(downstream.id)?.status === 'satisfied' &&
+          circuits.get(upstream.id)?.status === 'satisfied' &&
+          tested.clearing.maximum_s <= deadline;
+        const status: PassportStatus = testedSelective
+          ? 'satisfied'
+          : !release || !trip
             ? 'unresolved'
             : release.min > deadline ||
                 (independent && release.min >= trip.max) ||
@@ -170,6 +191,7 @@ export function evaluateDcSelectivity(
             maximum_permitted_clearing_s: deadline,
             bounds_s: { earliest_operation: trip ?? null, latest_total_clearing: release ?? null },
             relation,
+            ...(testedSelective ? { tested_selectivity: tested } : {}),
             status,
           },
         ];

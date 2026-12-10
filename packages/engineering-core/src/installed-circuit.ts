@@ -1,9 +1,14 @@
+import { qualifyTestedDcProtectionCombination } from './tested-dc-protection-combination.js';
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import { storagePhysicalBinding } from './installed-storage-assembly.js';
-import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
+import {
+  fittedDemandBinding,
+  fittedDistributionBinding,
+  fittedSupplyApproach,
+} from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
@@ -229,6 +234,7 @@ export interface CircuitProtectionDesign {
 }
 
 export interface InstalledCircuitWitness {
+  readonly tested_protection_combination?: import('./tested-dc-protection-combination.js').InstalledDcProtectionCombination;
   readonly protection_design?: CircuitProtectionDesign;
   readonly sizing?: CircuitSizingIntent;
   readonly supply_id: string;
@@ -646,6 +652,7 @@ export function evaluateInstalledCircuits(
   qualifiedCarryByEdge: ReadonlyMap<string, number> = new Map(),
   derivedCircuits?: ReadonlyMap<string, InstalledCircuitWitness>,
   physicalFaultCases?: ReadonlyMap<string, readonly Range[]>,
+  dcStudy?: import('./installed-dc-fault.js').AutomaticDcFaultEvaluation,
 ) {
   const { topology, request, edges, bindings, componentFor, consume, decide, derive } = context;
   const results = new Map<
@@ -656,6 +663,7 @@ export function evaluateInstalledCircuits(
       sizing: PassportStatus;
       circuit: InstalledCircuitWitness;
       deferred_exposures?: readonly string[];
+      tested_combination?: ReturnType<typeof qualifyTestedDcProtectionCombination>;
       protection_application?: {
         application: InterruptingApplication;
         component_id: string;
@@ -745,7 +753,13 @@ export function evaluateInstalledCircuits(
         (e?.kind === 'conductive' &&
           topology.installed_circuits?.some((c) => c.protective_edge_id === e.id)),
     );
-    const downstream = after.slice(0, nextBoundary === -1 ? after.length : nextBoundary);
+    const feederDestination = circuit.sizing?.feeder?.distribution_endpoint_id;
+    const feederEnd =
+      feederDestination === undefined ? -1 : after.findIndex((e) => e?.to === feederDestination);
+    // The branch line-side wire follows the feeder's boundary on the same
+    // supply route. Its conductor remains an independent site in fault proof.
+    const end = nextBoundary < 0 ? after.length : nextBoundary;
+    const downstream = after.slice(0, feederEnd < 0 ? end : Math.min(end, feederEnd + 1));
     const upstreamExposures = sourceSide.map((e) => e!.id);
     const protectiveInstanceId = protective.instance_id;
     const declaredSourceInstances = new Set(
@@ -1014,9 +1028,20 @@ export function evaluateInstalledCircuits(
             faultEnclosureStatus(publication.prospective_a, physicalCases, floor),
           ])
         : 'unresolved';
+    const combination = qualifyTestedDcProtectionCombination(context, circuit, a, dcStudy, ids);
+    if (combination)
+      check(
+        'tested-combination',
+        combination.status,
+        'Published combination authority applies only to exact installed contacts and reconstructed fault duties.',
+        combination,
+      );
+    const credit =
+      combination?.status === 'satisfied' &&
+      combination.interruption_credit &&
+      a?.use === 'primary';
     const interruptApplies = contextCovered(a?.interruption);
-    check(
-      'interruption',
+    const standaloneInterruption =
       automaticFault && a?.use !== 'supplemental'
         ? physicalCases
           ? physicalQualification(a?.interruption, false)
@@ -1029,29 +1054,39 @@ export function evaluateInstalledCircuits(
                   ? false
                   : spans(a.interruption.prospective_a, fault.prospective_a) || undefined
                 : undefined,
-          ),
+          );
+    check(
+      'interruption',
+      credit ? 'satisfied' : standaloneInterruption,
       'Primary interruption needs an applicable fault-current envelope and explicit source/loop evidence. Supplemental ratings cannot serve alone.',
-      fault ?? null,
+      credit
+        ? { fault, standalone_interruption: standaloneInterruption, combination }
+        : (fault ?? null),
     );
-    const clearing =
-      fault &&
-      a?.total_clearing &&
-      contextCovered(a.total_clearing) &&
-      spans(a.total_clearing.prospective_a, fault.prospective_a)
+    const clearing = credit
+      ? combination.clearing
+      : fault &&
+          a?.total_clearing &&
+          contextCovered(a.total_clearing) &&
+          spans(a.total_clearing.prospective_a, fault.prospective_a)
         ? a.total_clearing
         : undefined;
     check(
       'clearing',
-      automaticFault
-        ? statusOf([
-            physicalCases
-              ? physicalQualification(a?.total_clearing, true)
-              : dcFaultQualification(a?.total_clearing, automaticFault),
-            compare(
-              a?.total_clearing && fault && a.total_clearing.maximum_s <= fault.maximum_clearing_s,
-            ),
-          ])
-        : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
+      credit
+        ? 'satisfied'
+        : automaticFault
+          ? statusOf([
+              physicalCases
+                ? physicalQualification(a?.total_clearing, true)
+                : dcFaultQualification(a?.total_clearing, automaticFault),
+              compare(
+                a?.total_clearing &&
+                  fault &&
+                  a.total_clearing.maximum_s <= fault.maximum_clearing_s,
+              ),
+            ])
+          : compare(clearing && fault && clearing.maximum_s <= fault.maximum_clearing_s),
       'Qualified total clearing over both credible fault bounds is required. Melting or unrelated test points cannot establish clearing.',
       clearing ?? null,
     );
@@ -1326,8 +1361,13 @@ export function evaluateInstalledCircuits(
         );
         const ends =
           run.return_endpoints?.map((id) => storagePhysicalBinding(context, id)?.instance_id) ?? [];
-        const downstreamInstance = (bindings.get(wire.to) ?? fittedDemandBinding(context, wire.to))
-          ?.instance_id;
+        const feederAnchor =
+          wire.to === feederDestination ? fittedDistributionBinding(context, wire.to) : undefined;
+        const downstreamInstance = (
+          bindings.get(wire.to) ??
+          fittedDemandBinding(context, wire.to) ??
+          feederAnchor
+        )?.instance_id;
         const branchInput = sourceSide.find(
           (edge) =>
             edge?.kind === 'wire' &&
@@ -1444,7 +1484,8 @@ export function evaluateInstalledCircuits(
               if (t.conductor !== requested) return incompatible();
               const binding =
                 storagePhysicalBinding(context, t.endpoint_id) ??
-                fittedDemandBinding(context, t.endpoint_id);
+                fittedDemandBinding(context, t.endpoint_id) ??
+                (t.endpoint_id === feederDestination ? feederAnchor : undefined);
               const model = binding ? componentFor(binding.instance_id) : undefined;
               const terminalDomain = binding && context.endpointDomain(binding.id);
               if (
@@ -1630,6 +1671,7 @@ export function evaluateInstalledCircuits(
     const shared = request.requirements.supplies.some(
       (s) =>
         s.id !== circuit.supply_id &&
+        (feederEnd < 0 || !s.edge_ids.includes(protective.id)) &&
         s.edge_ids.some((id) => {
           const e = edges.get(id);
           return (
@@ -1639,7 +1681,11 @@ export function evaluateInstalledCircuits(
     );
     const scopeId = circuit.sizing?.standards_circuit_id;
     const defaults = request.requirements.project_default_policy;
-    const explicitPlan = request.requirements.standards_plan;
+    const independentlyBound =
+      topology.fitted_route_realization?.version === 'fitted-route-refinement.v2' ||
+      topology.ac_system?.requirements.standards_circuits !== undefined;
+    const explicitPlan =
+      !independentlyBound || scopeId ? request.requirements.standards_plan : undefined;
     const scope: StandardsCircuitScope | undefined = explicitPlan
       ? explicitPlan.circuits.find((c) => c.id === scopeId)
       : defaults
@@ -1656,7 +1702,9 @@ export function evaluateInstalledCircuits(
             selections: [],
           }
         : undefined);
-    const target = bindings.get(supply.to);
+    const target = feederDestination
+      ? fittedDistributionBinding(context, feederDestination)
+      : bindings.get(supply.to);
     const distribution = target && componentFor(target.instance_id);
     const distributionBoundary =
       distribution &&
@@ -1754,6 +1802,13 @@ export function evaluateInstalledCircuits(
               protected_ceiling_a: sizing?.requirements.protected_ceiling_a ?? null,
               selected_ocpd_a: ratedOcpd ?? null,
               selected_ocpd_voltage_v: a?.working_voltage_v ?? null,
+              ...(explicitPlan && sourceSide[0]?.kind === 'wire'
+                ? {
+                    measured_takeoff_length_m: topology.fitted_conductors?.find(
+                      ({ wire_edge_id }) => wire_edge_id === sourceSide[0]!.id,
+                    )?.outgoing.length_m,
+                  }
+                : {}),
               code_conductors: { outgoing: outgoingConductors, returns: returnConductors },
               ...(defaults ? { project_default: defaults } : {}),
               ...(!explicitPlan && !context.projectInstallation
@@ -1991,6 +2046,7 @@ export function evaluateInstalledCircuits(
       zone: zoneStatus,
       sizing: sizingStatus,
       circuit,
+      ...(combination ? { tested_combination: combination } : {}),
       ...(a && external && a.use === 'primary'
         ? { protection_application: { application: a, component_id: owned.id } }
         : {}),

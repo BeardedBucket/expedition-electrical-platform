@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { designDcSystems, parseDcDesign } from '../src/dc-system-design.js';
+import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import { currentAcReference } from './fixtures/ac-design-products.js';
 import {
   evaluateInstalledSystem,
   parseEngineeringPassport,
@@ -483,6 +484,157 @@ describe('project selectivity through fitted equipment and independent replay', 
     expect(generated.candidates[0]!.status).toBe('satisfied');
     captureEngineeringProof('e8-v24-ac-required-selectivity', generated);
   }, 300_000);
+
+  it('qualifies required AC branch selectivity under separate shore and generator operating modes', () => {
+    const generator = proposed.catalog.find((row) => row.ac_equipment?.role === 'generator')!;
+    const external = currentAcReference().ac!.sources.generator!;
+    const shore = proposed.operating_cases[0]!;
+    const modes = ['shore', 'generator'] as const;
+    const input: DcDesignInput = {
+      ...proposed,
+      id: 'fictional-e8-ac-alternate-source-coordination',
+      schema_version: 'dc-system-design.v21',
+      mission: { horizon_h: 1 },
+      ac: {
+        ...proposed.ac,
+        fixed_protection: { ...fixed_protection, 'ac.generator-protection': source.id },
+        sources: { ...proposed.ac.sources, generator: external },
+        protection_selectivity: { ...requirement, version: 'ac-protection-selectivity.v3' },
+      },
+      operating_cases: modes.map((mode) => ({
+        ...shore,
+        id: 'mode-' + mode,
+        hours: 0.5,
+        ac: {
+          ...shore.ac!,
+          source: mode,
+          available_sources: ['shore', 'generator'],
+        },
+      })),
+      automatic_ac_fault_basis: {
+        ...proposed.automatic_ac_fault_basis,
+        sources: [
+          ...proposed.automatic_ac_fault_basis.sources,
+          ...proposed.automatic_ac_fault_basis.sources.map((response) => ({
+            ...response,
+            component_id: generator.id,
+            mode: 'generator' as const,
+            source_instance_id: 'ac.generator',
+            voltage_v: external.voltage_v,
+            response: {
+              kind: 'series_voltage_source' as const,
+              internal: { resistance_ohm: range(0.16, 0.2), reactance_ohm: range(0.1, 0.14) },
+            },
+          })),
+        ],
+      },
+    };
+    const result = designDcSystems({ ...input, fitted_operation: fittedBasis(input) });
+    const candidate = result.candidates[0]!;
+    const checks = candidate.scenarios?.map((row) => ({
+      source: row.demand.ac?.source,
+      decisions: row.recommendation.options[0]?.passport.decisions
+        .filter(({ status }) => status !== 'satisfied')
+        .map(({ id, status }) => [id, status]),
+    }));
+    expect(candidate.status, JSON.stringify(checks)).toBe('satisfied');
+    const proofs = candidate.scenarios!.map(
+      ({ recommendation }) => recommendation.options[0]!.passport,
+    );
+    expect(
+      proofs.map((proof) => proof.input.architecture.power_topology.ac_system?.point.source),
+    ).toEqual(modes);
+    expect(
+      new Set(
+        candidate.scenarios!.map(
+          ({ physical_configuration_digest }) => physical_configuration_digest,
+        ),
+      ).size,
+    ).toBe(1);
+    for (const [index, proof] of proofs.entries()) {
+      const mode = modes[index]!;
+      expect(
+        proof.decisions.find(({ id }) => id === 'installed-ac:protection-selectivity'),
+      ).toMatchObject({
+        status: 'satisfied',
+        inputs: {
+          obligations: expect.arrayContaining([
+            expect.objectContaining({
+              mode,
+              disposition: 'series_comparison',
+              status: 'satisfied',
+            }),
+          ]),
+        },
+      });
+    }
+    captureEngineeringProof('e8-v25-ac-multiple-source-modes', result);
+  }, 90_000);
+
+  it('executes the adopted sizing scope at the fitted AC branch and shore feeder', () => {
+    const standards: NonNullable<DcDesignInput['standards_plan']> = {
+      version: 'electrical-standards-plan.v2',
+      registry_version: 'e8-fictional-fixture.v1',
+      installation: {
+        country: 'ZZ',
+        date: '2026-04-01',
+        class: 'rv',
+        assessment: 'new',
+        authority: 'e8-fixture-authority',
+      },
+      circuits: [
+        { id: 'ac-shore-rule', scope: 'shore', domain: 'ac', nominal_voltage_v: 120, phases: 1 },
+        { id: 'ac-branch-rule', scope: 'branch', domain: 'ac', nominal_voltage_v: 120, phases: 1 },
+      ].map((scope) => ({
+        ...scope,
+        premises: [
+          {
+            id: 'fixture-enclosed-takeoff',
+            value: false,
+            assumption_id: proposed.installation.assumption_id,
+          },
+        ],
+      })) as NonNullable<DcDesignInput['standards_plan']>['circuits'],
+      selections: [{ profile_id: 'fixture-installation-current', use: 'binding' }],
+      preferences: [{ circuit_id: 'ac-branch-rule', fraction: 0.85, basis: 'selected_ocpd' }],
+    };
+    const current: DcDesignInput = {
+      ...proposed,
+      standards_plan: standards,
+      ac: {
+        ...proposed.ac,
+        standards_circuits: [
+          {
+            circuit_id: 'ac-shore-rule',
+            scope: 'shore',
+            protection_instance_id: 'ac.shore-protection',
+          },
+          {
+            circuit_id: 'ac-branch-rule',
+            scope: 'branch',
+            protection_instance_id: 'ac.branch-protection.ac-fan',
+          },
+        ],
+      },
+    };
+    const result = designDcSystems({ ...current, fitted_operation: fittedBasis(current) });
+    const candidate = result.candidates[0]!;
+    const proof = candidate.scenarios![0]!.recommendation.options[0]!.passport;
+    const scopes = proof.decisions.filter(({ id }) => id.startsWith('installed-ac:standards:'));
+    expect(candidate.status, JSON.stringify(scopes)).toBe('satisfied');
+    expect(scopes.map(({ status }) => status)).toEqual(['satisfied', 'satisfied']);
+    for (const scope of scopes)
+      expect(scope.output).toMatchObject({
+        protector_placement: { status: 'satisfied' },
+        rule_dispositions: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'fixture-dc-feeder-demand',
+            disposition: 'inapplicable',
+          }),
+        ]),
+      });
+    captureEngineeringProof('e8-v25-ac-standards', result);
+  }, 90_000);
 
   it('holds conflicting bounds from the exact fitted upstream application', () => {
     const contradictory = protector('source', 0.08, 0.025);

@@ -2,6 +2,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import data from '../../../data/rules/electrical-standards-registry.v1.json' with { type: 'json' };
 import additions from '../../../data/rules/electrical-standards-registry.v2-additions.json' with { type: 'json' };
+import fictional from '../../../data/rules/electrical-standards-registry.e8-fictional.json' with { type: 'json' };
 import registrySchema from '../../../data/schemas/electrical-standards-registry.schema.json' with { type: 'json' };
 import planSchema from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
 import { passportDigest } from './portable-json.js';
@@ -101,7 +102,14 @@ const newerRegistry: StandardsRegistry = {
 };
 assertRegistry(newerRegistry);
 freeze(newerRegistry);
-const registries: readonly StandardsRegistry[] = [shippedRegistry, newerRegistry];
+const fictionalRegistry = fictional as StandardsRegistry;
+assertRegistry(fictionalRegistry);
+freeze(fictionalRegistry);
+const registries: readonly StandardsRegistry[] = [
+  shippedRegistry,
+  newerRegistry,
+  fictionalRegistry,
+];
 export const electricalStandardsRegistry = shippedRegistry;
 
 export function validateProjectDefault(policy: ProjectDefaultPolicy) {
@@ -357,6 +365,9 @@ export interface StandardsSizingInput {
   readonly protected_ceiling_a: number | null;
   readonly selected_ocpd_a: number | null;
   readonly selected_ocpd_voltage_v: number | null;
+  /** Physical line lead between the immediately supplying takeoff and the
+   * exact protector. This is not a conductor temperature or circuit drop. */
+  readonly measured_takeoff_length_m?: number;
   readonly code_conductors?: {
     readonly outgoing: readonly TableConductor[];
     readonly returns: readonly TableConductor[];
@@ -645,7 +656,18 @@ export function evaluateStandardsSizing(
       ...(limits ?? []).map((v) => compare(v, required)),
       ...(!limits?.length || applicability === 'unresolved' ? ['unresolved' as const] : []),
     ]);
+  const placementRule = applied.find((row) => row.rule.effect.kind === 'ocpd_max_takeoff_length')
+    ?.rule.effect;
+  const placement =
+    placementRule?.kind === 'ocpd_max_takeoff_length'
+      ? {
+          actual_m: input.measured_takeoff_length_m ?? null,
+          maximum_m: placementRule.maximum_m,
+          status: compare(placementRule.maximum_m, input.measured_takeoff_length_m ?? null),
+        }
+      : undefined;
   const checks = {
+    ...(placement ? { protector_placement: placement.status } : {}),
     conductor_ampacity: checkConductor(adjustedMinimum),
     ocpd_minimum: compare(nominal, ocpd.minimum_a),
     ocpd_upper_limit: statusOf([
@@ -834,6 +856,7 @@ export function evaluateStandardsSizing(
         }
       : null,
     checks,
+    ...(placement ? { protector_placement: placement } : {}),
     obligations: [...obligations].sort(),
   };
 }

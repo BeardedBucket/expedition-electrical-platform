@@ -7,6 +7,7 @@ import { statusOf } from './nominal-domain-semantics.js';
 import { timeCurrentLowerBoundAt } from './protective-device-time-current.js';
 import { functionalUseSupportsPath } from './functional-path-use.js';
 import {
+  installedCaptiveKeyStates,
   projectWitness,
   verifyNoncoincidence,
   type InstalledNoncoincidence,
@@ -60,6 +61,17 @@ interface OperatingEndpoint {
   };
 }
 export interface CircuitSizingIntent {
+  /** Exact physical destination of the protected conductor. The remaining
+   * directed load routes behind this boundary establish demand independently. */
+  readonly feeder?: {
+    readonly distribution_endpoint_id: string;
+    readonly return_tap_assumption_id?: string;
+    readonly captive_key?: import('./circuit-demand-evidence.js').InstalledFeederInterlock;
+    readonly demands: readonly {
+      readonly demand_id: string;
+      readonly maximum_power_w: number;
+    }[];
+  };
   readonly project_scope?: CircuitScope;
   readonly standards_circuit_id?: string;
   readonly noncoincidence?: InstalledNoncoincidence;
@@ -464,6 +476,53 @@ export function sizeInstalledCircuit(
   const index = supply.edge_ids.indexOf(circuit.protective_edge_id);
   const path = supply.edge_ids.map((id) => context.edges.get(id)!);
   const protect = path[index]!;
+  const feeder = intent.feeder;
+  const feederRoutes = feeder
+    ? context.request.requirements.supplies.filter((route) =>
+        route.edge_ids.includes(circuit.protective_edge_id),
+      )
+    : [];
+  const feederDemands = new Map(feeder?.demands.map((row) => [row.demand_id, row.maximum_power_w]));
+  const feederBindings = new Set(
+    feederRoutes.flatMap((route) => {
+      const binding = fittedDemandBinding(context, route.to);
+      return binding ? [binding.id] : [];
+    }),
+  );
+  const feederComplete =
+    !feeder ||
+    (intent.project_scope === 'feeder' &&
+      feederRoutes.length > 0 &&
+      feederRoutes.length === feederBindings.size &&
+      feederRoutes.length === feederDemands.size &&
+      feederRoutes.length === feeder.demands.length &&
+      feederRoutes.every((route) => {
+        const maximum = feederDemands.get(route.to);
+        const demand = context.projectDemands.get(route.to);
+        const tail = route.edge_ids
+          .slice(route.edge_ids.indexOf(protect.id) + 1)
+          .map((id) => context.edges.get(id));
+        return (
+          maximum !== undefined &&
+          demand?.required_power_w !== undefined &&
+          demand.required_power_w === route.required_power_w &&
+          demand.required_power_w <= maximum &&
+          tail.some((edge) => edge?.to === feeder.distribution_endpoint_id) &&
+          tail.some((edge) =>
+            (context.topology.installed_circuits ?? []).some(
+              (branch) => branch.protective_edge_id === edge?.id && branch.supply_id === route.id,
+            ),
+          ) &&
+          tail.every((edge) => edge && edge.kind !== 'power_path') &&
+          tail.at(-1)?.to === route.to &&
+          tail.every((edge, i) => edge?.from === (i === 0 ? protect.to : tail[i - 1]?.to))
+        );
+      }) &&
+      intent.cases.every(({ loads }) =>
+        loads.every(({ binding_id }) => feederBindings.has(binding_id)),
+      ) &&
+      new Set(intent.cases.flatMap(({ loads }) => loads.map(({ binding_id }) => binding_id)))
+        .size === feederBindings.size);
   const domain = context.endpointDomain(protect.from);
   const assumptions = (id: string) => context.assumptions.has(id);
   const fittedDrop = circuitDrop(intent, fittedDropV, assumptions);
@@ -519,6 +578,7 @@ export function sizeInstalledCircuit(
     const fitted = fittedDemandBinding(context, endpoint);
     if (fitted) downstream.add(fitted.id);
   }
+  feederBindings.forEach((id) => downstream.add(id));
   const contiguous =
     path.every((edge, i) => edge.from === (i === 0 ? supply.from : path[i - 1]!.to)) &&
     path.at(-1)?.to === supply.to;
@@ -586,9 +646,11 @@ export function sizeInstalledCircuit(
       const minV =
         use === 'source'
           ? circuit.working_voltage_v.min
-          : drop.volts === null
-            ? undefined
-            : circuit.working_voltage_v.min - drop.volts;
+          : feeder
+            ? circuit.working_voltage_v.min - circuit.maximum_drop_v
+            : drop.volts === null
+              ? undefined
+              : circuit.working_voltage_v.min - drop.volts;
       if (minV === undefined) return undefined;
       if (
         minV <= 0 ||
@@ -648,16 +710,32 @@ export function sizeInstalledCircuit(
         if (
           use !== 'load' ||
           known.domain !== 'dc' ||
-          s.project_demand_id !== supply.to ||
-          fittedDemandBinding(context, supply.to)?.id !== binding.id ||
+          (feeder
+            ? !feederComplete ||
+              env.continuous_w !== feederDemands.get(s.project_demand_id) ||
+              known.circuit_operating_envelopes?.filter(
+                (row) =>
+                  row.use === 'load' &&
+                  row.continuous_w !== undefined &&
+                  !row.additional_conditions?.length,
+              ).length !== 1 ||
+              env.continuous_a !== undefined ||
+              env.conversion !== undefined
+            : s.project_demand_id !== supply.to) ||
+          fittedDemandBinding(context, s.project_demand_id)?.id !== binding.id ||
           demand?.required_power_w === undefined ||
-          demand.required_power_w !== supply.required_power_w ||
+          (!feeder &&
+            (demand.required_power_w !== supply.required_power_w || current !== undefined)) ||
           env.maximum_acceptance_a === undefined ||
-          current !== undefined ||
           s.setting
         )
           return undefined;
-        current = currentAtCircuitPort(undefined, demand.required_power_w, minV, 1);
+        current = currentAtCircuitPort(
+          undefined,
+          feeder ? feederDemands.get(s.project_demand_id) : demand.required_power_w,
+          minV,
+          1,
+        );
       }
       if (
         current === undefined ? env.maximum_acceptance_a === undefined : !Number.isFinite(current)
@@ -734,16 +812,44 @@ export function sizeInstalledCircuit(
       loads: c.loads.map((s) => resolve(s, 'load')),
     };
   });
-  const concurrency = verifyNoncoincidence(
-    context,
-    intent.noncoincidence,
-    intent.cases,
-    downstream,
-    evidence,
-  );
+  const captiveKey = feeder?.captive_key;
+  const keyed =
+    captiveKey && feederComplete
+      ? installedCaptiveKeyStates(
+          context,
+          captiveKey,
+          [...feederDemands.keys()],
+          protect.id,
+          evidence,
+        )
+      : undefined;
+  const keyedCasesExact =
+    keyed &&
+    keyed.states.length === intent.cases.length &&
+    keyed.states.every((state) => {
+      const entry = intent.cases.find(({ id }) => id === state.id);
+      return (
+        entry?.direction === 'forward' &&
+        entry.loads.length === state.demandIds.length &&
+        state.demandIds.every((id) => entry.loads.some((load) => load.project_demand_id === id))
+      );
+    });
+  if (keyed) {
+    const active = [...feederDemands.keys()].filter(
+      (id) => (context.projectDemands.get(id)?.required_power_w ?? 0) > 0,
+    );
+    if (!keyed.states.some((state) => active.every((id) => state.demandIds.includes(id))))
+      blocked = true;
+  }
+  const concurrency = captiveKey
+    ? keyed && keyedCasesExact
+      ? { kind: 'interlock' as const, ...keyed, installed_assumption_id: captiveKey.assumption_id }
+      : undefined
+    : verifyNoncoincidence(context, intent.noncoincidence, intent.cases, downstream, evidence);
   const covered =
     projectWitness(context, intent.coverage_assumption_id) &&
     !sharedSupply &&
+    feederComplete &&
     intent.backfeed === 'excluded' &&
     new Set(intent.cases.map((c) => c.id)).size === intent.cases.length;
   const complete = covered && concurrency !== undefined;

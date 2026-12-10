@@ -105,6 +105,26 @@ export interface DcDesignDistributionGroup {
   readonly fixed_panel_id?: string;
 }
 
+/** One protected radial distribution run. Branch circuits retain their own
+ * protective contacts and fault duties. */
+export interface DcDesignProtectedFeeder {
+  readonly feeder_id: string;
+  /** Installed supplying contact as labeled by the device publication. */
+  readonly supply_contact?: 'line' | 'load';
+  /** Exact accessible return near both single-pole protector terminals. */
+  readonly return_tap_assumption_id?: string;
+  readonly interlock?: {
+    readonly component_id: string;
+    readonly control_id: string;
+    readonly assumption_id: string;
+    readonly couplings: readonly { readonly output_id: string; readonly load_id: string }[];
+  };
+  readonly fixed_protector_id?: string;
+  readonly fixed_cable_id?: string;
+  readonly protection_design?: import('./installed-circuit.js').CircuitProtectionDesign;
+  readonly standards_circuit_id?: string;
+}
+
 export interface DcDesignParallelFeeder {
   /** Main feeder or an explicit secondary distribution ID. */
   readonly feeder_id: string;
@@ -132,6 +152,12 @@ export interface DcDesignLoad {
   readonly protection_design?: import('./installed-circuit.js').CircuitProtectionDesign;
   /** A retained exact branch breaker selected by the project in v14. */
   readonly fixed_protector_id?: string;
+  /** Exact published combination with the named installed feeder protector. */
+  readonly tested_protection_combination?: {
+    readonly feeder_id: string;
+    readonly combination_id: string;
+    readonly assumption_id: string;
+  };
   readonly requires_isolation?: boolean;
 }
 
@@ -388,6 +414,7 @@ export interface DcDesignInput {
   /** Radial house-voltage secondary groups. Each load has one upstream feeder. */
   readonly distribution_groups?: readonly DcDesignDistributionGroup[];
   readonly parallel_feeders?: readonly DcDesignParallelFeeder[];
+  readonly protected_feeders?: readonly DcDesignProtectedFeeder[];
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;

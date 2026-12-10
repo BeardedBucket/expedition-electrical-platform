@@ -33,6 +33,7 @@ import {
 } from './ac-design-operating.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { acFaultQualification, circuitTerminationChecks } from './installed-circuit.js';
+import { evaluateStandardsSizing } from './standards-policy.js';
 import {
   acOperatingRangeStatus,
   acRange,
@@ -2425,6 +2426,131 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   }
 
   const selectedFeed = evaluateFeedProtection(point.source, lineRoot, line, sourceFault);
+  const circuitScopes = design.standards_circuits ?? [];
+  for (const binding of circuitScopes) {
+    const plan = request.requirements.standards_plan;
+    const scope = plan?.circuits.find(({ id }) => id === binding.circuit_id);
+    const matched = protectors.filter(
+      ({ instance, pole }) => instance === binding.protection_instance_id && pole === 'ac_line',
+    );
+    const cut = matched.length === 1 ? matched[0] : undefined;
+    const role = cut && expected.roles.find(({ id }) => id === cut.instance);
+    const branch = role?.id.startsWith('ac.branch-protection.');
+    const physicalScope = branch
+      ? 'branch'
+      : role?.id === 'ac.shore-protection'
+        ? 'shore'
+        : role?.id === 'ac.generator-protection'
+          ? 'generator_output'
+          : 'feeder';
+    const routeToPanel = traceRoute(lineRoot, service('ac_line'), graph);
+    const branchRoute = (id: string) =>
+      traceRoute(lineRoot, endpoint('ac.outlet.' + id, 'input', 'ac_line'), graph);
+    const connected = cut
+      ? design.loads.flatMap((load) => {
+          const route = branchRoute(load.id);
+          const index = route?.findIndex(({ id }) => id === cut.contact.id) ?? -1;
+          return route && index >= 0 ? [{ load, route, index }] : [];
+        })
+      : [];
+    const placementRoute = traceRoute(lineRoot, cut?.input, graph);
+    const placementLead = placementRoute && leads.get(placementRoute.at(-1)?.id ?? '');
+    const sourceRange = feedVoltage(point.source);
+    const receivingV = sourceRange && sourceRange.voltage_v.min - basis.maximum_drop_v;
+    const applicable = !!(
+      exact &&
+      !split &&
+      !assist &&
+      !design.coordinated_inverters &&
+      cut &&
+      role?.kind === 'protection' &&
+      scope?.domain === 'ac' &&
+      scope.scope === binding.scope &&
+      (binding.scope === physicalScope || (!branch && binding.scope === 'feeder')) &&
+      (branch || routeToPanel?.some(({ id }) => id === cut.contact.id)) &&
+      (scope.phases === undefined || scope.phases === 1) &&
+      (scope.nominal_voltage_v === undefined || scope.nominal_voltage_v === design.voltage_v) &&
+      (scope.frequency_hz === undefined || scope.frequency_hz === design.frequency_hz) &&
+      (scope.ambient_c === undefined || scope.ambient_c === basis.ambient_c)
+    );
+    const app =
+      cut &&
+      (selectedFeed.protection.get(cut.contact.id)?.application ??
+        faultProtection.get([point.source, cut.contact.id, false].join('/'))?.application);
+    // Stop at each next protective boundary so that a smaller qualified
+    // branch conductor cannot become the feeder's continuous or device ceiling.
+    const downstream = new Set(
+      connected.flatMap(({ route, index }) => {
+        const ids: string[] = [];
+        for (const { id } of route.slice(index + 1)) {
+          if (protectors.some(({ contact }) => contact.id === id)) break;
+          if (leads.has(id)) ids.push(id.replace(/\.ac_line$/, ''));
+        }
+        return ids;
+      }),
+    );
+    const limits = [...downstream].flatMap((id) => fittedLimits.get(id) ?? []);
+    const conductors = limits.filter(({ owner }) => leads.has(owner));
+    const terminals = limits.filter(({ owner }) => !leads.has(owner));
+    const minimum = (rows: readonly CircuitLimit[]) =>
+      rows.length && rows.every((row) => row.current_a !== null)
+        ? Math.min(...rows.map(({ current_a }) => current_a!))
+        : null;
+    const demand =
+      receivingV &&
+      receivingV > 0 &&
+      connected.length &&
+      (branch || !design.conversion?.charger) &&
+      connected.every(({ load }) => load.power_factor !== undefined && load.power_factor > 0)
+        ? connected.map(({ load }) => ({
+            current_a: load.running_w / (load.power_factor! * receivingV),
+            duty: 'unknown' as const,
+          }))
+        : null;
+    const sizing =
+      applicable && plan && scope
+        ? evaluateStandardsSizing(
+            plan,
+            {
+              circuit: {
+                ...scope,
+                nominal_voltage_v: design.voltage_v,
+                phases: 1,
+                frequency_hz: design.frequency_hz,
+                ambient_c: basis.ambient_c,
+              },
+              cases: demand ? [{ id: 'connected-ac-envelope', loads: demand }] : null,
+              corrected_ampacity_a: minimum(conductors),
+              protected_ceiling_a: minimum(limits),
+              selected_ocpd_a: app?.continuous_a ?? null,
+              selected_nominal_ocpd_a: app?.nominal_a ?? null,
+              selected_ocpd_voltage_v: app?.working_voltage_v ?? null,
+              ...(placementLead ? { measured_takeoff_length_m: placementLead.leg.length_m } : {}),
+              terminal_limits_a: terminals.map(({ current_a }) => current_a),
+              terminal_applicability: terminals.length ? 'applicable' : 'unresolved',
+            },
+            project,
+            undefined,
+            context.projectPolicyAuthority,
+          )
+        : undefined;
+    decide(
+      'installed-ac:standards:' + binding.circuit_id,
+      sizing?.status ?? 'unresolved',
+      'installed_ac_standards_policy',
+      'The exact fitted cut and its protected line and neutral segments establish scope for selected standards sizing.',
+      {
+        binding,
+        mode: point.source,
+        contact_id: cut?.contact.id ?? null,
+        protected_segments: [...downstream],
+        scope_matches: applicable,
+      },
+      [],
+      [basis.assumption_id],
+      sizing,
+    );
+  }
   if (split) {
     const phase = splitFeed(point.source);
     if (phase.dual)
@@ -2961,7 +3087,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const obligations = result?.receipt.coordination_obligations;
     const status =
       authorized && result && result.receipt.inventory_status === 'satisfied'
-        ? selectivity.version === 'ac-protection-selectivity.v2'
+        ? selectivity.version !== 'ac-protection-selectivity.v1'
           ? obligations?.length
             ? statusOf(obligations.map((row) => row.status))
             : 'unresolved'
@@ -2977,7 +3103,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         authority_established: authorized,
         status,
         sites,
-        ...(selectivity.version === 'ac-protection-selectivity.v2'
+        ...(selectivity.version !== 'ac-protection-selectivity.v1'
           ? { obligations: obligations ?? [] }
           : {}),
       },

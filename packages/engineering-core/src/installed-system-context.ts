@@ -400,15 +400,29 @@ const historicalInstalledProofRuleData = (input: WholeSystemEvaluationInput) =>
                                       ? storageRuleData
                                       : installedSystemRuleData;
 
+const usesExpandedProtectionProof = (input: WholeSystemEvaluationInput) => {
+  const topology = input.architecture.power_topology;
+  return (
+    topology.installed_circuits?.some(
+      (circuit) => circuit.sizing?.feeder || circuit.tested_protection_combination,
+    ) ||
+    topology.ac_system?.requirements.standards_circuits !== undefined ||
+    topology.ac_system?.requirements.protection_selectivity?.version ===
+      'ac-protection-selectivity.v3'
+  );
+};
+
 export const installedProofRevision = (
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) =>
-  usesReconciledProtectionProof(input, records)
-    ? 'installed-system-proof/1.28.0'
-    : usesIntegratedProtectionProof(input)
-      ? 'installed-system-proof/1.27.0'
-      : historicalInstalledProofRevision(input);
+  usesExpandedProtectionProof(input)
+    ? 'installed-system-proof/1.29.0'
+    : usesReconciledProtectionProof(input, records)
+      ? 'installed-system-proof/1.28.0'
+      : usesIntegratedProtectionProof(input)
+        ? 'installed-system-proof/1.27.0'
+        : historicalInstalledProofRevision(input);
 
 export function installedProofRuleData(
   input: WholeSystemEvaluationInput,
@@ -416,14 +430,23 @@ export function installedProofRuleData(
 ) {
   const legacy = historicalInstalledProofRuleData(input);
   const reconciled = usesReconciledProtectionProof(input, records);
-  if (!reconciled && !usesIntegratedProtectionProof(input)) return legacy;
+  const feeder = input.architecture.power_topology.installed_circuits?.some(
+    (circuit) => circuit.sizing?.feeder,
+  );
+  const expanded = usesExpandedProtectionProof(input);
+  if (!expanded && !reconciled && !usesIntegratedProtectionProof(input)) return legacy;
   return {
     ...legacy,
-    version: reconciled ? '1.28.0' : '1.27.0',
+    version: expanded ? '1.29.0' : reconciled ? '1.28.0' : '1.27.0',
     assumptions: [
       ...('assumptions' in legacy ? legacy.assumptions : []),
       'Declared project protection requirements and advisory margins have separate authority and qualification.',
       'A wider exact DC protector study constrains clearing and interruption. Its aggregate current leaves per-part exposure unresolved until that duty is established.',
+      ...(feeder
+        ? [
+            'Protected radial feeder sizing reconstructs all connected load routes and exact installed operating envelopes.',
+          ]
+        : []),
       ...(reconciled
         ? [
             'An exact conflicting DC envelope can increase the upper interruption duty while clearing and physical distribution remain unresolved.',

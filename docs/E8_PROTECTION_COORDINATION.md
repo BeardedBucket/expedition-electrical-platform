@@ -50,4 +50,80 @@ Electrical standards plan v2 retains each selected rule's controlling edition an
 
 Result v24 owns the continued design interpretations. Proof 1.28.0 owns versioned fitted AC/DC coordination, corrected fitted ampacity and applicable fitted curve publications. The v23 design results and their historical proof versions remain supported. The four v23 checkpoint references retain their original compressed bytes and result digests.
 
-Requirements-driven interlock and feeder generation, a complete generated true two-device DC multi-source reference, exact series/backup rating credit, and expanded feeder and AC standards execution remain open for integrated acceptance. Synthetic project premises do not change the inactive production protection policy. Installation safety remains `not_evaluated`.
+The versioned requirements-driven fitter now creates an actual protected DC
+feeder at a radial equal-voltage distribution boundary. The concrete run, its
+branch approaches, the independent branch breakers, and the source leads retain
+separate protection obligations. The installed verifier derives the full
+downstream inventory from the fitted routes and rechecks the source envelopes,
+connected appliance envelopes, correction, nominal protection ceiling, field
+terminals, return geometry, and v4 fault sites. The source coverage calculation
+checks conductors up to the next fitted contact. A qualified upstream breaker
+cannot stand in for the downstream branch breaker. Paired reciprocal feeder
+realizations, including a downstream feeder-side source that needs a reciprocal
+charge path, remain outside this fitted route contract.
+
+The captive-key reference uses published mechanical coupling compatibility
+for exact breaker models and contacts. The fitted controller is a separate
+component instance. Every coupled appliance is identified through its
+independent protective route. Uncontrolled appliances remain coincident in
+every reachable key state, including the key-absent state. The project owns
+the installed exchange and mounting premise. Each actual operating point
+must fit a published state. A schedule does not give the sizing evaluator
+permission to exclude connected demand. The fault calculation still includes
+the independent branch sites even when an appliance draws zero operating
+current.
+
+At the 23.5 V receiving design bound, the fictional 1,920 W coincident and
+1,200 W key-permitted cases require 81.7021276596 A and 51.0638297872 A.
+The fitter selects 90 A and 60 A breakers with 25 mm² and 16 mm² paired
+stock, corrected to 105 A and 70 A. The independent operating proof
+reconstructs the current after fitted losses, and the mission reuses the
+same installation. The application uses distinct 48 V converter input and
+24 V output domains. A fixture-only board requirement applies a strict
+corrected-current ceiling to the nominal breaker rating. The five protected
+feeder scopes match the existing main plus four secondary distribution
+boundaries. The demand inventory limit follows the parent DC design's
+24-load bound.
+
+Proof 1.29.0 and result v25 retain the protected feeder and the optional
+parallel-output AC coordination interpretation. A bidirectional DC protector
+can be supplied through its physically marked load contact. Selectivity
+interprets direction against the publication for each exact contact.
+Automatic AC fault receipt v4 can use the existing E6D same-phase parallel
+studies for continuity. Independently supported contributor and shared
+intervals apply only to their exact fitted path through total clearing.
+The comparison uses the downstream latest clearing and upstream earliest
+operation independently at their respective intervals. Adverse coordination
+at peer-source terminals can remain an advisory result while basic fault
+interruption, clearing, and withstand remain mandatory.
+
+## Integrated E8 references
+
+| Reference | Fitted qualification |
+| --- | --- |
+| DC coordination | Forward and reverse installations use the marked contact and signed feed direction for the applicable protection application. The two-source reference solves both physical contact currents and retains each source contribution through the declared interruption state. Both sources in this reference join ahead of the two breakers. The comparison uses the independently reconstructed intervals even when the series leg carries the same current. |
+| AC coordination | AC selectivity v3 uses the existing exact E6D same-phase parallel studies through automatic AC receipt v4. The fictional exclusive contributor intervals are 150–625 A and the shared interval is 300–900 A. Separate operating points select shore and generator from the same fitted installation and qualify each applicable series relationship. |
+| Adopted rule execution | Standards plan v2 resolves the fictional adopted authority and applies it to the exact feeder or single-phase AC contact scope. It checks actual connected demand, corrected conductor ampacity, protective-device rating, independently rated components and protection placement. Adopted and voluntary rule dispositions, exact exceptions and conflicting applicable bounds remain visible alongside the distinct project and manufacturer obligations. |
+| Tested DC protection combinations | The downstream application gets conditional interruption credit only from an exact published pair and arrangement. Qualification binds the installed contact studies, supply orientation, polarity, poles, holder, application limits, ambient conditions, voltage, current range and time constant. Applicable total clearing and independent peak/A²s let-through and assembly withstand stay mandatory. Evidence for backup and evidence for tested selectivity carry separate claims. |
+
+The registry identified as `e8-fictional` has its own fictional jurisdiction and
+adopting authority. The existing production resolver loads it as a versioned
+reference to exercise adoption and exception premises. The applicable production
+registry and inactive project protection policy retain their existing authority.
+The AC standards slice applies to the supported single-phase feeder and branch.
+A broader rule requiring split-phase or assist-specific evidence remains
+unresolved until an applicable execution scope exists. Storage preferences retain
+the original mandatory reserve and mission threshold.
+
+For the tested DC pair, upstream interruption, conductor, holder, terminal, and
+physical exposure checks remain independently applicable. The published fit
+commitment scopes the conditional credit to the reconstructed arrangement. A
+changed fit, model, direction, voltage or prospective-current interval causes
+the combination qualification to withhold credit. The alternative-fitting
+reference also distinguishes an exhausted attempt budget from a fully evaluated
+incompatible fixed selection.
+
+Portable design result v25 and installed proof 1.29.0 own the expanded evidence.
+Automatic DC fault basis and receipt v4 and standards plan v2 continue to own
+their existing scope and provenance. Installation safety remains
+`not_evaluated`.
