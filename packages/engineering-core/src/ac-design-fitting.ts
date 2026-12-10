@@ -22,6 +22,7 @@ import {
   type DcDesignInput,
 } from './dc-system-design-contracts.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
+import { applyPhysicalRoute, declaredPhysicalRoute } from './physical-route.js';
 import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.js';
 import { circuitTerminationChecks } from './installed-circuit.js';
 import { logicalElectricalConnections } from './physical-connections.js';
@@ -566,6 +567,7 @@ export function fitAcSystem(
       conductor,
       from: fittedAcTermination(from, segment.from, conductor),
       to: fittedAcTermination(to, segment.to, conductor),
+      route: declaredPhysicalRoute(input, segment.id + '.' + conductor),
     }));
     if (mapped.some((pair) => !pair.from || !pair.to)) return;
     const compatible = stock.filter(
@@ -584,7 +586,7 @@ export function fitAcSystem(
               record.connection_points?.find((row) => row.id === term.point_id),
             );
             const { conductor_function: _function, ...checks } = circuitTerminationChecks(
-              { ...wire.cable, length_m: segment.length },
+              applyPhysicalRoute({ ...wire.cable, length_m: segment.length }, pair.route),
               term,
               rating,
               requirements.split_phase?.line_to_line_v ?? requirements.voltage_v,
@@ -604,13 +606,13 @@ export function fitAcSystem(
     );
     if (!cable) return;
     leads.push(
-      ...mapped.map(({ conductor, from, to }) => ({
+      ...mapped.map(({ conductor, from, to, route }) => ({
         id: segment.id + '.' + conductor,
         cable_id: cable.id,
         conductor,
         from: from!,
         to: to!,
-        leg: { ...cable.cable, length_m: segment.length },
+        leg: applyPhysicalRoute({ ...cable.cable, length_m: segment.length }, route),
       })),
     );
   }

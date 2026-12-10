@@ -5,6 +5,498 @@
   "type": "object",
   "required": ["id", "manufacturer", "model", "verification_status"],
   "properties": {
+    "installation_requirements": {
+      "$comment": "Bounds limit reviewed data expansion during installed and portable replay. They are not product limits.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "source_ref_ids"],
+      "properties": {
+        "version": {
+          "enum": [
+            "equipment-installation-requirements.v1",
+            "equipment-installation-requirements.v2"
+          ]
+        },
+        "source_ref_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "mounting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["orientations"],
+          "properties": {
+            "orientations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "body_axis_order", "surface_kinds", "clearances"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "body_axis_order": {
+                    "enum": ["xyz", "xzy", "yxz", "yzx", "zxy", "zyx"]
+                  },
+                  "surface_kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "minItems": 1,
+                    "maxItems": 32
+                  },
+                  "clearances": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["id", "purpose", "before_mm", "after_mm", "requirement"],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "purpose": {
+                          "enum": [
+                            "operation",
+                            "ventilation",
+                            "cable_entry",
+                            "connection_access",
+                            "fuse_replacement",
+                            "disconnect_access",
+                            "cover_removal",
+                            "equipment_removal",
+                            "control_access",
+                            "ventilation_maintenance"
+                          ]
+                        },
+                        "before_mm": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "after_mm": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "requirement": {
+                          "enum": ["mandatory", "advisory"]
+                        }
+                      }
+                    },
+                    "minItems": 0,
+                    "maxItems": 32
+                  }
+                }
+              },
+              "minItems": 0,
+              "maxItems": 32
+            }
+          }
+        },
+        "thermal": {
+          "oneOf": [
+            {
+              "const": "not_applicable"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["operating_ambient_c", "allowed_airflow", "allowed_enclosures"],
+              "properties": {
+                "operating_ambient_c": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "storage_ambient_c": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "allowed_airflow": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "minItems": 0,
+                  "maxItems": 32
+                },
+                "allowed_enclosures": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "minItems": 0,
+                  "maxItems": 32
+                },
+                "heat_rejection": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["mode_id", "maximum_w"],
+                    "properties": {
+                      "mode_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "maximum_w": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "minItems": 0,
+                  "maxItems": 32
+                },
+                "output_limits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["ambient_c", "maximum_w"],
+                    "properties": {
+                      "ambient_c": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["min", "max"],
+                        "properties": {
+                          "min": {
+                            "type": "number"
+                          },
+                          "max": {
+                            "type": "number"
+                          }
+                        }
+                      },
+                      "maximum_w": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "minItems": 0,
+                  "maxItems": 32
+                }
+              }
+            }
+          ]
+        },
+        "terminations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "point_id",
+              "construction",
+              "permitted_terminations",
+              "required_fasteners"
+            ],
+            "properties": {
+              "point_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "construction": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "connector_family": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "permitted_terminations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "minItems": 0,
+                "maxItems": 32
+              },
+              "required_fasteners": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/installationPartV1"
+                },
+                "minItems": 0,
+                "maxItems": 32
+              },
+              "minimum_bend_radius_mm": {
+                "type": "number",
+                "minimum": 0
+              },
+              "strain_relief_required": {
+                "type": "boolean"
+              },
+              "torque_applicability": {
+                "enum": ["required", "not_applicable"]
+              },
+              "mating_families": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "minItems": 0,
+                "maxItems": 32
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "required_parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/installationPartV1"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "kit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contents", "mass_basis"],
+          "properties": {
+            "contents": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/installationPartV1"
+              },
+              "minItems": 0,
+              "maxItems": 128
+            },
+            "mass_basis": {
+              "enum": ["assembly_includes_constituents", "assembly_excludes_constituents"]
+            }
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "setting"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "setting": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "unit", "range"],
+                    "properties": {
+                      "kind": {
+                        "const": "range"
+                      },
+                      "unit": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "range": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["min", "max"],
+                        "properties": {
+                          "min": {
+                            "type": "number"
+                          },
+                          "max": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "values"],
+                    "properties": {
+                      "kind": {
+                        "const": "choice"
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": ["number", "string", "boolean"],
+                          "maxLength": 256
+                        },
+                        "minItems": 1,
+                        "maxItems": 32
+                      }
+                    }
+                  }
+                ]
+              },
+              "dependencies": {
+                "type": "array",
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["setting_id", "value"],
+                  "properties": {
+                    "setting_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                    "value": { "type": ["number", "string", "boolean"], "maxLength": 256 },
+                    "when": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "additionalProperties": false,
+                      "properties": {
+                        "proposed_value": {
+                          "type": ["number", "string", "boolean"],
+                          "maxLength": 256
+                        },
+                        "source_modes": {
+                          "type": "array",
+                          "uniqueItems": true,
+                          "minItems": 1,
+                          "maxItems": 4,
+                          "items": { "enum": ["shore", "generator", "inverter", "off"] }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "factory_default": {
+                "type": ["number", "string", "boolean"],
+                "maxLength": 256
+              },
+              "electrical_binding": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "relationship_id"],
+                    "properties": {
+                      "kind": {
+                        "const": "switch_configuration"
+                      },
+                      "relationship_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind"],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "ac_input_current_limit",
+                          "ac_coordination_role",
+                          "dc_charger_current",
+                          "dc_charger_voltage"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "inspection_measurement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unit", "accepted_range"],
+          "properties": {
+            "unit": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "accepted_range": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": { "min": { "type": "number" }, "max": { "type": "number" } }
+            }
+          }
+        },
+        "inspection": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "orientation",
+              "mounting_clearance",
+              "route",
+              "terminal",
+              "torque",
+              "polarity",
+              "pe_continuity",
+              "bonding_isolation",
+              "protection",
+              "configuration",
+              "measurement"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 11
+        }
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]+$"
@@ -9545,6 +10037,30 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "installationPartV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "quantity", "kind"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "component_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "enum": ["mounting_hardware", "accessory", "termination", "factory_lead", "kit_part"]
+        }
+      }
+    },
     "protective_service_curve": {
       "type": "object",
       "additionalProperties": false,

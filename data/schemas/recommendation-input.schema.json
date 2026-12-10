@@ -166,6 +166,9 @@
                   },
                   "pv_arrays": {
                     "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/properties/pv_arrays"
+                  },
+                  "proposed_installation": {
+                    "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/proposed_installation"
                   }
                 }
               },

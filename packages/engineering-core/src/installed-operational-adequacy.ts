@@ -25,11 +25,7 @@ import {
   type OperationalCause,
   type OperationalAdequacy,
 } from './operational-plan.js';
-type Mutable<T> = T extends readonly (infer V)[]
-  ? Mutable<V>[]
-  : T extends object
-    ? { -readonly [K in keyof T]: Mutable<T[K]> }
-    : T;
+type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
 type Evaluate = (
   i: WholeSystemEvaluationInput,
   c: readonly ComponentLibraryRecord[],

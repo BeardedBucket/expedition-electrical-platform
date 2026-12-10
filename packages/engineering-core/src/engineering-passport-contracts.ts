@@ -20,6 +20,8 @@ export interface PassportAssumption {
   readonly id: string;
   readonly origin: 'user' | 'project';
   readonly statement: string;
+  /** A separately bound project assertion of the exact observed inspection. */
+  readonly commissioning_evidence_digest?: string;
 }
 
 /** Schedule attribution is independent of the endpoint's identity/domain/W locator.
@@ -234,6 +236,9 @@ export type PassportEnergyResult = {
 );
 
 export interface EngineeringPassport {
+  readonly practical_installation?: ReturnType<
+    typeof import('./practical-installation.js').evaluatePracticalInstallation
+  >;
   readonly operational_adequacy?: OperationalAdequacy;
   readonly evaluation_provenance?: EvaluationProvenance;
   readonly functional_engineering?: FunctionalEngineeringResult;

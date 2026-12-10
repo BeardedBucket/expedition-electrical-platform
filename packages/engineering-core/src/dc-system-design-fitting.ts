@@ -28,6 +28,7 @@ import type {
   DcDesignCable,
 } from './dc-system-design-contracts.js';
 import type {
+  ConductorLeg,
   InstalledCircuitWitness,
   FittedConductorRun,
   Termination,
@@ -47,6 +48,7 @@ import {
   type FittedDcCableAssembly,
 } from './pv-mating-assembly.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import { applyPhysicalRoute, declaredPhysicalRoute } from './physical-route.js';
 
 type Wire = Extract<InstalledPowerEdge, { kind: 'wire' }>;
 type Bound = ReturnType<typeof bindProductSelection>;
@@ -64,6 +66,9 @@ type Lead = {
   voltage_v: number;
   length_m: number;
   return_length_m: number;
+  fitted_positive?: ConductorLeg;
+  fitted_negative?: ConductorLeg;
+  cable_stock_id?: string;
   cable: DcDesignCable;
   drop_v: number | null;
   adequate?: boolean;
@@ -150,6 +155,9 @@ function proposeLead(
     readonly automaticFaultProof?: boolean;
     readonly strictProtectionFloor?: boolean;
     readonly correctionAuthority: (id: string) => boolean;
+    readonly practicalRoute?: (id: string) => ReturnType<typeof declaredPhysicalRoute>;
+    readonly physicalKey?: string;
+    readonly singleConductor?: boolean;
   },
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
@@ -167,16 +175,50 @@ function proposeLead(
     hasProjectBasis: (id: string) => boolean;
   },
 ): Lead {
+  const key = basis.physicalKey ?? wire.id;
+  const positiveRoute = basis.practicalRoute?.(basis.singleConductor ? key : key + ':positive');
+  const negativeRoute = return_length_m > 0 ? basis.practicalRoute?.(key + ':negative') : undefined;
   const applicableStock =
     parallel &&
     cables.filter(({ cable }) => appliesToParallelStock(cable, parallel.sharing.conductor_profile));
   const candidates = (applicableStock && applicableStock.length ? applicableStock : cables).map(
     (cable) => {
-      const leg = cable.cable;
+      const stock = cable.cable;
+      const fittedPositive =
+        positiveRoute && applyPhysicalRoute({ ...stock, length_m }, positiveRoute);
+      const fittedNegative =
+        negativeRoute && applyPhysicalRoute({ ...stock, length_m: return_length_m }, negativeRoute);
+      const leg = fittedPositive ?? stock;
+      const positiveLength = fittedPositive?.length_m ?? length_m;
+      const negativeLength = fittedNegative?.length_m ?? return_length_m;
       const ampacity = correctedConductorAmpacity(leg, basis.correctionAuthority, basis.ambient_c);
+      const negativeAmpacity =
+        return_length_m > 0 && (fittedPositive || fittedNegative)
+          ? correctedConductorAmpacity(
+              fittedNegative ?? stock,
+              basis.correctionAuthority,
+              basis.ambient_c,
+            )
+          : ampacity;
       const resistance = leg.resistance;
       const current_a = watts / volts;
       const design_current_a = watts / (volts - basis.maximum_drop_v);
+      const changedFit = fittedPositive || fittedNegative;
+      const positiveResistance = changedFit
+        ? circuitLegResistance({ ...leg, length_m: positiveLength }, basis.correctionAuthority)
+        : undefined;
+      const negativeResistance = changedFit
+        ? negativeLength === 0
+          ? 0
+          : circuitLegResistance(
+              { ...(fittedNegative ?? stock), length_m: negativeLength },
+              basis.correctionAuthority,
+            )
+        : undefined;
+      const fittedLoop =
+        positiveResistance !== undefined && negativeResistance !== undefined
+          ? positiveResistance + negativeResistance
+          : null;
       const drop =
         resistance && leg.conductor_temperature_c !== undefined
           ? calculateConductor({
@@ -192,23 +234,29 @@ function proposeLead(
             })
           : undefined;
       const pole = (conductor: 'positive' | 'negative', length: number) => {
+        if (!parallel || !parallel.hasProjectBasis(parallel.sharing.resistance_assumption_id))
+          return;
+        const primary = conductor === 'positive' ? leg : (fittedNegative ?? stock);
+        const count = conductor === 'positive' ? parallel.positive_count : parallel.negative_count;
+        const designLength = conductor === 'positive' ? length_m : return_length_m;
+        const legs = Array.from({ length: count }, (_, index) =>
+          index === 0 || !basis.practicalRoute
+            ? { ...primary, length_m: length }
+            : applyPhysicalRoute(
+                { ...stock, length_m: designLength },
+                basis.practicalRoute(key + '.parallel-' + conductor),
+              ),
+        );
         if (
-          !parallel ||
-          !parallel.hasProjectBasis(parallel.sharing.resistance_assumption_id) ||
-          !appliesToParallelStock(leg, parallel.sharing.conductor_profile) ||
-          leg.thermal?.ambient_c !== parallel.sharing.ambient_c
+          legs.some(
+            (leg) =>
+              !appliesToParallelStock(leg, parallel.sharing.conductor_profile) ||
+              leg.thermal?.ambient_c !== parallel.sharing.ambient_c,
+          )
         )
           return;
         return parallelPoleBounds(
-          Array.from(
-            {
-              length: conductor === 'positive' ? parallel.positive_count : parallel.negative_count,
-            },
-            () => ({
-              ...leg,
-              length_m: length,
-            }),
-          ),
+          legs,
           conductor === 'positive'
             ? parallel.sharing.positive_contacts
             : parallel.sharing.negative_contacts,
@@ -216,8 +264,8 @@ function proposeLead(
           parallel.hasProjectBasis,
         );
       };
-      const positive = pole('positive', length_m);
-      const negative = pole('negative', return_length_m);
+      const positive = pole('positive', positiveLength);
+      const negative = pole('negative', negativeLength);
       const positiveA = design_current_a * Math.max(...(positive?.fractions ?? [1]));
       const negativeA = design_current_a * Math.max(...(negative?.fractions ?? [1]));
       const loop =
@@ -226,16 +274,24 @@ function proposeLead(
         ? loop
           ? current_a * loop
           : null
-        : drop?.ok
-          ? drop.value.voltageDropV
-          : null;
+        : changedFit
+          ? fittedLoop === null
+            ? null
+            : current_a * fittedLoop
+          : drop?.ok
+            ? drop.value.voltageDropV
+            : null;
       const design_drop_v = parallel
         ? loop
           ? design_current_a * loop
           : null
-        : drop?.ok
-          ? design_current_a * drop.value.resistanceOhm
-          : null;
+        : changedFit
+          ? fittedLoop === null
+            ? null
+            : design_current_a * fittedLoop
+          : drop?.ok
+            ? design_current_a * drop.value.resistanceOhm
+            : null;
       const fit =
         from &&
         to &&
@@ -252,11 +308,11 @@ function proposeLead(
             ).mating_verified,
         );
       const checks = [
-        ampacity !== undefined
-          ? ampacity < minimumProtectedCurrent ||
+        ampacity !== undefined && negativeAmpacity !== undefined
+          ? Math.min(ampacity, negativeAmpacity) < minimumProtectedCurrent ||
             (basis.strictProtectionFloor && ampacity === minimumProtectedCurrent) ||
             ((!parallel || positive) && ampacity < positiveA) ||
-            ((!parallel || negative) && ampacity < negativeA)
+            ((!parallel || negative) && negativeAmpacity < negativeA)
             ? false
             : !parallel || (positive && negative)
               ? true
@@ -281,8 +337,11 @@ function proposeLead(
         design_current_a,
         design_drop_v,
         voltage_v: volts,
-        length_m,
-        return_length_m,
+        length_m: positiveLength,
+        return_length_m: negativeLength,
+        ...(fittedPositive ? { fitted_positive: fittedPositive } : {}),
+        ...(fittedNegative ? { fitted_negative: fittedNegative } : {}),
+        ...(basis.practicalRoute ? { cable_stock_id: cable.id } : {}),
         cable,
         drop_v,
         ...(parallel
@@ -442,7 +501,7 @@ function emitRun(
   returnFrom = from,
   returnTo = to,
 ): { run: FittedConductorRun; returnLink?: InstalledReturnLink } {
-  const leg = { ...lead.cable.cable, length_m: lead.length_m };
+  const leg = lead.fitted_positive ?? { ...lead.cable.cable, length_m: lead.length_m };
   const ends = [
     [lead.wire.from, from],
     [lead.wire.to, to],
@@ -467,8 +526,9 @@ function emitRun(
   const id = 'return.' + lead.wire.id;
   const run = {
     wire_edge_id: lead.wire.id,
+    ...(lead.cable_stock_id ? { cable_stock_id: lead.cable_stock_id } : {}),
     outgoing: leg,
-    return_leg: { ...leg, length_m: lead.return_length_m },
+    return_leg: lead.fitted_negative ?? { ...lead.cable.cable, length_m: lead.return_length_m },
     terminations,
     return_basis_id: basis.assumption_id,
   };
@@ -521,6 +581,9 @@ export function fitDcDesign(
   const { fault, ...installation } = input.installation;
   const basis = {
     ...installation,
+    ...(input.active_installation
+      ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id) }
+      : {}),
     correctionAuthority: (id: string) => correctionAuthority(input, id),
     automaticFaultProof: usesAutomaticDcFaults(input),
     ...(fault &&
@@ -1112,7 +1175,11 @@ export function fitDcDesign(
         volts,
         length,
         reused ? [reused] : input.cables,
-        strictApproach ? { ...wireBasis, strictProtectionFloor: true } : wireBasis,
+        {
+          ...wireBasis,
+          ...(strictApproach ? { strictProtectionFloor: true } : {}),
+          ...(input.active_installation ? { physicalKey: physicalId } : {}),
+        },
         approachFloor,
         from,
         to,
@@ -1165,7 +1232,12 @@ export function fitDcDesign(
                         {
                           id: physicalId + '.parallel-positive',
                           conductor: 'positive' as const,
-                          leg: run.outgoing,
+                          leg: applyPhysicalRoute(
+                            input.active_installation
+                              ? { ...lead.cable.cable, length_m: length }
+                              : run.outgoing,
+                            declaredPhysicalRoute(input, physicalId + '.parallel-positive'),
+                          ),
                           terminations: (run.terminations ?? []).map((term) => ({ ...term })),
                         },
                       ]
@@ -1175,7 +1247,12 @@ export function fitDcDesign(
                         {
                           id: physicalId + '.parallel-negative',
                           conductor: 'negative' as const,
-                          leg: run.return_leg,
+                          leg: applyPhysicalRoute(
+                            input.active_installation
+                              ? { ...lead.cable.cable, length_m: length }
+                              : run.return_leg,
+                            declaredPhysicalRoute(input, physicalId + '.parallel-negative'),
+                          ),
                           terminations: (run.return_terminations ?? []).map((term) => ({
                             ...term,
                           })),
@@ -1742,6 +1819,9 @@ export function fitDcPvArray(
   const current = envelope.per_string_isc_a ?? choice.reference_imp_a / choice.parallel_count;
   if (volts <= routing.maximum_string_drop_v) return;
   const basis = {
+    ...(input.active_installation
+      ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id), singleConductor: true }
+      : {}),
     ...input.installation,
     correctionAuthority: (id: string) => correctionAuthority(input, id),
     assumption_id: routing.assumption_id,
@@ -1942,7 +2022,7 @@ export function fitDcPvArray(
         volts,
         length,
         joint ? [joint.cable] : ordinaryCables,
-        basis,
+        joint ? { ...basis, practicalRoute: undefined } : basis,
         selected?.rating.continuous_a ?? 0,
         from,
         to,
@@ -1985,7 +2065,7 @@ export function fitDcPvArray(
       }
       fitted.push({
         wire_edge_id: id,
-        outgoing: { ...lead.cable.cable, length_m: length },
+        outgoing: lead.fitted_positive ?? { ...lead.cable.cable, length_m: length },
         terminations: [from, to].map((point, i) =>
           attachment(
             point,
@@ -2108,6 +2188,9 @@ export function fitDcStorageInterconnections(
   };
   endpoints.set(hub, terminal);
   const basis = {
+    ...(input.active_installation
+      ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id), singleConductor: true }
+      : {}),
     ...input.installation,
     correctionAuthority: (id: string) => correctionAuthority(input, id),
     maximum_drop_v: routing.maximum_string_drop_v,
@@ -2257,7 +2340,7 @@ export function fitDcStorageInterconnections(
       );
       fitted.push({
         wire_edge_id: wire.id,
-        outgoing: { ...cable.cable, length_m: lead.length_m },
+        outgoing: lead.fitted_positive ?? { ...cable.cable, length_m: lead.length_m },
         terminations,
       });
     }

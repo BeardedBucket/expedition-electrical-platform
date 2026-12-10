@@ -416,13 +416,17 @@ export const installedProofRevision = (
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) =>
-  usesExpandedProtectionProof(input)
-    ? 'installed-system-proof/1.29.0'
-    : usesReconciledProtectionProof(input, records)
-      ? 'installed-system-proof/1.28.0'
-      : usesIntegratedProtectionProof(input)
-        ? 'installed-system-proof/1.27.0'
-        : historicalInstalledProofRevision(input);
+  input.architecture.power_topology.proposed_installation
+    ? input.architecture.power_topology.proposed_installation.version === 'proposed-installation.v2'
+      ? 'installed-system-proof/1.31.0'
+      : 'installed-system-proof/1.30.0'
+    : usesExpandedProtectionProof(input)
+      ? 'installed-system-proof/1.29.0'
+      : usesReconciledProtectionProof(input, records)
+        ? 'installed-system-proof/1.28.0'
+        : usesIntegratedProtectionProof(input)
+          ? 'installed-system-proof/1.27.0'
+          : historicalInstalledProofRevision(input);
 
 export function installedProofRuleData(
   input: WholeSystemEvaluationInput,
@@ -434,12 +438,32 @@ export function installedProofRuleData(
     (circuit) => circuit.sizing?.feeder,
   );
   const expanded = usesExpandedProtectionProof(input);
-  if (!expanded && !reconciled && !usesIntegratedProtectionProof(input)) return legacy;
+  const practical = input.architecture.power_topology.proposed_installation;
+  if (!practical && !expanded && !reconciled && !usesIntegratedProtectionProof(input))
+    return legacy;
   return {
     ...legacy,
-    version: expanded ? '1.29.0' : reconciled ? '1.28.0' : '1.27.0',
+    version: practical
+      ? practical.version === 'proposed-installation.v2'
+        ? '1.31.0'
+        : '1.30.0'
+      : expanded
+        ? '1.29.0'
+        : reconciled
+          ? '1.28.0'
+          : '1.27.0',
     assumptions: [
       ...('assumptions' in legacy ? legacy.assumptions : []),
+      ...(practical
+        ? [
+            'Proposed installation findings and actual commissioning evidence have independent scope. Settings affecting electrical duty must bind the exact electrical premise.',
+          ]
+        : []),
+      ...(practical?.version === 'proposed-installation.v2'
+        ? [
+            'Outstanding purchase obligations, source-owned configuration and exact stable inspection scope are independently evaluated.',
+          ]
+        : []),
       'Declared project protection requirements and advisory margins have separate authority and qualification.',
       'A wider exact DC protector study constrains clearing and interruption. Its aggregate current leaves per-part exposure unresolved until that duty is established.',
       ...(feeder

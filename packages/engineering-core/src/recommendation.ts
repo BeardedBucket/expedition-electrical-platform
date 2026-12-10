@@ -95,6 +95,7 @@ export const evaluateRecommendation = (
           s.handoff.installed_pv,
           s.handoff.pv_modules,
           s.handoff.fitted_wiring?.route_refinement,
+          s.handoff.fitted_wiring?.proposed_installation,
           s.handoff.fitted_wiring?.installed_circuits,
           s.handoff.fitted_wiring?.connection_verifications,
           s.handoff.fitted_wiring?.pv_voltage_bases,

@@ -27,8 +27,8 @@ const comparableValue = (fact: TradeoffFact): number | boolean | undefined =>
  * decisive_tier identifies where comparison stopped rather than hiding lower facts.
  */
 export const compareSystemOptions = (
-  left: SystemOption,
-  right: SystemOption,
+  left: Pick<SystemOption, 'id' | 'facts' | 'engineering_status'>,
+  right: Pick<SystemOption, 'id' | 'facts' | 'engineering_status'>,
   profile: PreferenceProfile,
 ): PairwiseComparison => {
   if (left.engineering_status !== right.engineering_status || left.engineering_status === 'blocked')

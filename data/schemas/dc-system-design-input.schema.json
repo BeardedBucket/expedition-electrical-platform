@@ -19,6 +19,15 @@
     "recommendation_context"
   ],
   "properties": {
+    "installation_alternatives": {
+      "$comment": "The existing design-attempt ceiling is 16 per nominal voltage. This list cannot independently admit an unbounded set of full installation scenarios.",
+      "type": "array",
+      "items": {
+        "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/proposed_installation"
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
     "fitted_operation": {
       "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/fitted_operation_basis"
     },

@@ -1005,6 +1005,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       const id = segment.id + '.' + conductor;
       const lead = leads.get(id);
       if (!lead) throw new TypeError('A fitted AC conductor is missing from the required run.');
+      const route = context.topology.proposed_installation?.routes.find(
+        ({ conductor_id }) => conductor_id === id,
+      );
+      const routeLength =
+        route && project(route.assumption_id) && route.length.kind !== 'unestablished'
+          ? route.length.one_way_m
+          : segment.length;
       const continuous =
         split ||
         design.coordinated_inverters ||
@@ -1023,7 +1030,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         lead.conductor === conductor &&
         lead.from.conductor === acStockConductor(conductor) &&
         lead.to.conductor === acStockConductor(conductor) &&
-        lead.leg.length_m === segment.length;
+        lead.leg.length_m === routeLength;
       const fit = [lead.from, lead.to].flatMap((term) => {
         const record = records.get(term.endpoint_id);
         const rating =
@@ -1094,7 +1101,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       if ((conductor === 'ac_line' || conductor === 'ac_line_2') && from)
         lineDuty.set(from, continuous);
       if (conductor !== 'protective_earth' && lead.leg.ac_impedance_ohm_per_m !== undefined)
-        impedance.push(lead.leg.ac_impedance_ohm_per_m * segment.length);
+        impedance.push(lead.leg.ac_impedance_ohm_per_m * lead.leg.length_m);
     }
     const selectedDuty = duties(system, plan, point);
     if (impedance.length === 2)
