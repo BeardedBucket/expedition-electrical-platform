@@ -464,6 +464,8 @@ export function evaluateStandardsSizing(
       scope: match(rule.applicability, plan.installation, circuit, authorized),
     }));
   });
+  const dispositions =
+    plan.version === 'electrical-standards-plan.v2' ? new Map<string, string>() : undefined;
   const policies = [...new Set(screened.map((e) => ruleKey(e.rule.effect)))];
   const applied = policies.flatMap((key) => {
     const relevant = screened.filter(
@@ -479,7 +481,26 @@ export function evaluateStandardsSizing(
       (c) =>
         !candidates.some((a) => a.scope === 'applicable' && a.rule.replaces?.includes(c.rule.id)),
     );
-    if (survivors.length === 1 && survivors[0]!.scope === 'applicable') return [survivors[0]!];
+    const winner =
+      survivors.length === 1 && survivors[0]!.scope === 'applicable' ? survivors[0] : undefined;
+    if (dispositions) {
+      const applicable = survivors.filter((row) => row.scope === 'applicable');
+      for (const row of relevant) {
+        dispositions.set(
+          row.rule.id,
+          !candidates.includes(row)
+            ? 'adoption_precedence'
+            : !survivors.includes(row)
+              ? 'superseded'
+              : row === winner
+                ? 'applied'
+                : row.scope === 'applicable' && applicable.length > 1
+                  ? 'conflicting_applicable_requirements'
+                  : 'unresolved',
+        );
+      }
+    }
+    if (winner) return [winner];
     if (candidates.length) obligations.add(`unresolved_rule_relationship:${key}`);
     return [];
   });
@@ -701,6 +722,51 @@ export function evaluateStandardsSizing(
       lifecycle: p.profile?.lifecycle ?? null,
     })),
     screened_rules: screened.map((r) => ({ id: r.rule.id, scope: r.scope })),
+    ...(dispositions
+      ? {
+          rule_dispositions: selected.flatMap((entry) =>
+            (entry.profile?.rules ?? []).map((rule) => {
+              const row = screened.find(({ rule: candidate }) => candidate === rule);
+              // An authorized exclusion describes an exception only after
+              // all independent physical applicability conditions match.
+              const exception =
+                row?.scope === 'out_of_scope' &&
+                match(
+                  { ...rule.applicability, excluded_premises: undefined },
+                  plan.installation,
+                  circuit,
+                  authorized,
+                ) === 'applicable'
+                  ? (circuit.premises ?? []).filter(
+                      (premise) =>
+                        premise.value &&
+                        rule.applicability.excluded_premises?.includes(premise.id) &&
+                        authorized(premise.assumption_id),
+                    )
+                  : [];
+              return {
+                id: rule.id,
+                profile_id: entry.choice.profile_id,
+                edition: entry.profile!.edition,
+                source: rule.source,
+                adoption: entry.adoption ?? null,
+                authority: entry.adoption
+                  ? entry.choice.use
+                  : entry.runnable
+                    ? 'voluntary'
+                    : 'unresolved',
+                disposition: exception.length
+                  ? 'exception_applies'
+                  : (dispositions.get(rule.id) ??
+                    (entry.scope === 'out_of_scope' || row?.scope === 'out_of_scope'
+                      ? 'inapplicable'
+                      : 'unresolved')),
+                exception_premises: exception,
+              };
+            }),
+          ),
+        }
+      : {}),
     applied_rules: applied.map((r) => ({
       id: r.rule.id,
       edition: r.profile.edition,

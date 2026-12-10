@@ -488,10 +488,21 @@ describe('governing standards and policy sizing', () => {
     expect(evaluate(elsewhere).ocpd.standards_a).toBe(85);
     const conflict = evaluate({
       ...plan,
+      version: 'electrical-standards-plan.v2',
       selections: [...plan.selections, { profile_id: 'overlap', use: 'voluntary' }],
     });
     expect(conflict.obligations).toContain('unresolved_rule_relationship:load_multiplier:ocpd');
     expect(conflict.ocpd.standards_a).toBe(null);
+    expect(conflict.rule_dispositions).toEqual(
+      expect.arrayContaining(
+        ['base-ocpd', 'other-ocpd'].map((id) =>
+          expect.objectContaining({
+            id,
+            disposition: 'conflicting_applicable_requirements',
+          }),
+        ),
+      ),
+    );
     const advisory = evaluate({
       ...plan,
       selections: [...plan.selections, { profile_id: 'overlap', use: 'advisory' }],

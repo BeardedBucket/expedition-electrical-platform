@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "version": {
-      "const": "electrical-standards-plan.v1"
+      "enum": ["electrical-standards-plan.v1", "electrical-standards-plan.v2"]
     },
     "registry_version": {
       "type": "string",

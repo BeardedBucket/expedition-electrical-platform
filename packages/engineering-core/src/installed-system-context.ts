@@ -269,6 +269,7 @@ const usesReconciledProtectionProof = (
     topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v4' ||
     topology.ac_system?.requirements.protection_selectivity?.version ===
       'ac-protection-selectivity.v2' ||
+    input.requirements.standards_plan?.version === 'electrical-standards-plan.v2' ||
     hasInstalledAmpacityCorrection(topology) ||
     hasCurrentTimeCurrentPublications(records)
   );

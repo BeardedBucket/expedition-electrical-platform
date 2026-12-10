@@ -127,7 +127,7 @@ export interface SizingRange {
 }
 
 export interface StandardsPlan {
-  readonly version: 'electrical-standards-plan.v1';
+  readonly version: 'electrical-standards-plan.v1' | 'electrical-standards-plan.v2';
   readonly registry_version: string;
   readonly installation: InstallationContext;
   readonly circuits: readonly StandardsCircuitScope[];

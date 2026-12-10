@@ -299,6 +299,111 @@ describe('v2 physical DC fault qualification', () => {
     data.locations.find(({ location }) => location.endsWith(suffix))!;
   const cut = 'branch-protector.auxiliary-drive.device';
 
+  it('retains binding edition, exact exception witness and unresolved or physically inapplicable rule scope', () => {
+    const scope_id = 'fictional-marine-branch';
+    const premiseAssumption = 'fictional.marine-branch-rule-scope';
+    const ordinary = [
+      'covered_boat_manufacturing_scope',
+      'inboard_gasoline_engine',
+      'permanently_installed_circuit',
+      'ordinary_ungrounded_conductor',
+    ].map((id) => ({ id, value: true, assumption_id: premiseAssumption }));
+    const exclusions = [
+      'current_limiting_resistance_conductor',
+      'secondary_ignition_conductor',
+      'short_appliance_pigtail',
+      'cranking_motor_supply',
+    ].map((id) => ({ id, value: false, assumption_id: premiseAssumption }));
+    const plan = {
+      version: 'electrical-standards-plan.v2',
+      registry_version: 'expedition-2026-12-09.v2',
+      installation: { class: 'boat', country: 'US', assessment: 'new', date: '2026-12-09' },
+      selections: [{ profile_id: 'us-33cfr-183-i-2025', use: 'binding' }],
+      circuits: [
+        {
+          id: scope_id,
+          scope: 'branch',
+          domain: 'dc',
+          premises: [...ordinary, ...exclusions],
+        },
+      ],
+    } satisfies NonNullable<DcDesignInput['standards_plan']>;
+    const result = designDcSystems({
+      ...input,
+      assumptions: [
+        ...input.assumptions,
+        {
+          id: premiseAssumption,
+          origin: 'project',
+          statement:
+            'Fictional boat manufacturing and branch classification. The independently varied exception case uses the short final appliance lead in this fixture. No new regulatory applicability is asserted outside this synthetic branch.',
+        },
+      ],
+      installation: { ...input.installation, source_to_protector_length_m: 0.05 },
+      loads: input.loads.map((load) => ({
+        ...load,
+        branch_length_m: 0.17,
+        standards_circuit_id: scope_id,
+      })),
+      standards_plan: plan,
+    });
+    expect(result.schema_version).toBe('dc-system-design-result.v24');
+    captureEngineeringProof('e8-v24-standards-dispositions', result);
+    const installed = result.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    const ruleId = 'us-183-455-c1-low-voltage-cap';
+    const standardTrace = (proof: typeof installed) =>
+      proof.decisions.find(({ id }) => id === 'installed-standards:' + cut)?.output;
+    expect(standardTrace(installed)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'applied',
+          authority: 'binding',
+          adoption: expect.objectContaining({ country: 'US' }),
+        }),
+      ]),
+    });
+    const replay = (standards_plan: typeof plan) =>
+      evaluateInstalledSystem(
+        {
+          ...installed.input,
+          requirements: { ...installed.input.requirements, standards_plan },
+        },
+        input.catalog,
+      );
+    const pigtail = { ...exclusions[2]!, value: true };
+    const premises = [
+      ...ordinary,
+      ...exclusions.map((row) => (row.id === pigtail.id ? pigtail : row)),
+    ];
+    const excepted = replay({ ...plan, circuits: [{ ...plan.circuits[0]!, premises }] });
+    expect(standardTrace(excepted)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'exception_applies',
+          exception_premises: [pigtail],
+        }),
+      ]),
+    });
+    const missing = replay({ ...plan, circuits: [{ ...plan.circuits[0]!, premises: ordinary }] });
+    expect(standardTrace(missing)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({ id: ruleId, disposition: 'unresolved', exception_premises: [] }),
+      ]),
+    });
+    const unrelated = replay({ ...plan, installation: { ...plan.installation, class: 'rv' } });
+    expect(standardTrace(unrelated)).toMatchObject({
+      rule_dispositions: expect.arrayContaining([
+        expect.objectContaining({
+          id: ruleId,
+          disposition: 'inapplicable',
+          exception_premises: [],
+        }),
+      ]),
+    });
+  }, 90_000);
+
   it('reconstructs declared branch ceiling and advisory margins from the fitted legs', () => {
     const assumedBy = input.installation.assumption_id;
     const catalog = input.catalog.map((record) => {
@@ -772,6 +877,7 @@ describe('v2 physical DC fault qualification', () => {
               applications: spec.applications.map((row) => ({
                 ...row,
                 interruption: { ...row.interruption, prospective_a: range(12, 850) },
+                total_clearing: { ...row.total_clearing!, prospective_a: range(12, 850) },
               })),
             },
           });
@@ -833,6 +939,7 @@ describe('v2 physical DC fault qualification', () => {
     expect(derived?.min).toBeCloseTo(600, 9);
     expect(derived?.max).toBeCloseTo(800, 9);
     expect(stage(reconstructed, 'interruption')).toBe('satisfied');
+    expect(stage(reconstructed, 'clearing')).toBe('satisfied');
     const explicit = range(650, 950);
     const changed = evaluate(
       {

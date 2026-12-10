@@ -448,6 +448,7 @@ export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
   (usesBroaderAc(input) && usesPhysicalDcFaultGeometry(input.automatic_dc_fault_basis));
 
 export const usesReconciledProtectionEvidence = (input: DcDesignInput) =>
+  input.standards_plan?.version === 'electrical-standards-plan.v2' ||
   input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v4' ||
   input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v2' ||
   input.storage.reserve_margin !== undefined ||
