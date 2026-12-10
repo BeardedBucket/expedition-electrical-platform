@@ -395,6 +395,35 @@ describe('project selectivity through fitted equipment and independent replay', 
     );
   });
 
+  it('holds conflicting bounds from the exact fitted upstream application', () => {
+    const contradictory = protector('source', 0.08, 0.025);
+    const catalog = proposed.catalog.map((product) =>
+      product.id === source.id ? contradictory : product,
+    );
+    const independentlyEvaluated = evaluateInstalledSystem(passport.input, catalog);
+    expect(selectivity(independentlyEvaluated)).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        sites: expect.arrayContaining([
+          expect.objectContaining({
+            site_id: remoteId,
+            coordination: expect.objectContaining({
+              comparisons: [
+                expect.objectContaining({
+                  timing_evidence_conflicts: {
+                    upstream: expect.objectContaining({ latest_total_clearing_s: 0.025 }),
+                    downstream: null,
+                  },
+                  result: expect.objectContaining({ status: 'unresolved' }),
+                }),
+              ],
+            }),
+          }),
+        ]),
+      },
+    });
+  });
+
   it('requalifies changed source behavior and applies advisory authority independently', () => {
     const changedSource = protector('source', 0.007, 0.025);
     const changedCatalog = proposed.catalog.map((product) =>

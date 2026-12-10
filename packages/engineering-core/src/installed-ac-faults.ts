@@ -35,7 +35,10 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import { acFaultQualification, type InterruptingApplication } from './installed-circuit.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { passportDigest } from './portable-json.js';
-import { compareTimeCurrentSelectivity } from './protective-device-time-current.js';
+import {
+  compareTimeCurrentSelectivity,
+  timeCurrentLowerBoundAt,
+} from './protective-device-time-current.js';
 
 export interface AcFaultEdge {
   id: string;
@@ -455,7 +458,8 @@ function seriesProtectionCoordination(
         : 'single_feed_series_line';
   const curve = (application: InterruptingApplication | undefined) => {
     const claim = application?.time_current;
-    return claim &&
+    const applicable =
+      claim &&
       fault &&
       frequency &&
       scope === 'single_feed_series_line' &&
@@ -463,13 +467,56 @@ function seriesProtectionCoordination(
       application?.frequency_hz &&
       acFaultBandContains(application.frequency_hz, frequency) &&
       acFaultQualification(claim.conditions, fault, 'clearing') === 'satisfied'
-      ? claim
-      : undefined;
+        ? claim
+        : undefined;
+    const clearing = application?.total_clearing;
+    if (
+      !applicable ||
+      !fault ||
+      !clearing ||
+      !applicable.earliest_operation ||
+      acFaultQualification(clearing, fault, 'clearing') !== 'satisfied'
+    )
+      return { claim: applicable };
+    const current = fault.prospective_a;
+    // Every supported interpolation segment is monotone. Its greatest earliest
+    // response within this interval occurs at a clipped endpoint or a knot.
+    const candidates = [
+      current.min,
+      current.max,
+      ...applicable.earliest_operation.flatMap(({ points }) =>
+        points.map(({ current_a }) => current_a).filter((a) => current.min < a && a < current.max),
+      ),
+    ];
+    const conflict = candidates
+      .map((current_a) => ({
+        current_a,
+        earliest_operation_lower_s: timeCurrentLowerBoundAt(
+          applicable.earliest_operation!,
+          current_a,
+        ),
+      }))
+      .find(
+        ({ earliest_operation_lower_s }) =>
+          earliest_operation_lower_s !== undefined &&
+          earliest_operation_lower_s > clearing.maximum_s,
+      );
+    return conflict
+      ? {
+          conflict: {
+            ...conflict,
+            latest_total_clearing_s: clearing.maximum_s,
+            curve_source_ref_ids: applicable.source_ref_ids,
+            curve_locator: applicable.locator,
+            clearing_source_ref_ids: application?.source_ref_ids ?? [],
+          },
+        }
+      : { claim: applicable };
   };
   const comparisons = series.flatMap(([closest, ...upstream]) => {
-    const downstreamClaim = curve(application(closest!));
+    const { claim: downstreamClaim, conflict: downstreamConflict } = curve(application(closest!));
     return upstream.map((edge) => {
-      const upstreamClaim = curve(application(edge));
+      const { claim: upstreamClaim, conflict: upstreamConflict } = curve(application(edge));
       const relationship =
         fault &&
         compareTimeCurrentSelectivity(
@@ -486,6 +533,14 @@ function seriesProtectionCoordination(
         upstream_evidence: upstreamClaim
           ? { source_ref_ids: upstreamClaim.source_ref_ids, locator: upstreamClaim.locator }
           : null,
+        ...(upstreamConflict || downstreamConflict
+          ? {
+              timing_evidence_conflicts: {
+                upstream: upstreamConflict ?? null,
+                downstream: downstreamConflict ?? null,
+              },
+            }
+          : {}),
         result: relationship ?? null,
       };
     });

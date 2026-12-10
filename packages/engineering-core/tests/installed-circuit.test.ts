@@ -1926,6 +1926,91 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     });
   });
 
+  it('sizes the common load once in every independently enforced operating state', () => {
+    const f = fixture('dc', 'breaker');
+    const intent = f.circuit.sizing!;
+    const ordinary = intent.cases[0]!;
+    const base = loadEnvelope(f);
+    base.continuous_a = 40;
+    const inputPort = f.sink.ports!.find(({ id }) => id === 'input')!;
+    const route = f.input.requirements.supplies.find(({ id }) => id === 'fitted-branch')!;
+    for (const [name, amperes] of [
+      ['second', 30],
+      ['common', 10],
+    ] as const) {
+      const from = route.to;
+      const binding = 'sink.' + name;
+      const edge = 'fixture-' + name;
+      f.sink.ports!.push({
+        ...inputPort,
+        id: name,
+        circuit_operating_envelopes: [{ ...base, id: name, continuous_a: amperes }],
+      });
+      f.topology.bindings.push({
+        id: binding,
+        instance_id: 'sink',
+        port_id: name,
+        domain_id: 'fitted',
+      });
+      f.topology.edges.push({ id: edge, kind: 'wire', from, to: binding });
+      route.to = binding;
+      route.edge_ids.push(edge);
+      ordinary.loads.push({ binding_id: binding, envelope_id: name });
+    }
+    f.circuit.continuous_load_a = 80;
+    f.app().continuous_a = 80;
+    intent.provisional_drop = {
+      kind: 'volts',
+      value: 0.05,
+      basis_voltage_v: 24,
+      assumption_id: 'circuit-design',
+    };
+    f.upstream.ports!.find(
+      ({ id }) => id === 'feed',
+    )!.circuit_operating_envelopes![0]!.continuous_a = 100;
+    expect(sizing(f)).toMatchObject({ output: { requirements: { continuous_required_a: 80 } } });
+
+    const independent = ordinary.loads.splice(1, 1)[0]!;
+    intent.cases.push({
+      id: 'second-state',
+      direction: 'forward',
+      sources: structuredClone(ordinary.sources),
+      loads: [independent, ordinary.loads[1]!],
+    });
+    expect(sizing(f)).toMatchObject({ output: { requirements: { continuous_required_a: null } } });
+    f.sink.operating_exclusion_controls = [
+      {
+        id: 'fixture-interlock',
+        kind: 'interlock',
+        source_ref_ids: ['fixture.manual'],
+        states: [
+          { id: 'first-and-common', enabled_outputs: ['input', 'common'] },
+          { id: 'second-and-common', enabled_outputs: ['second', 'common'] },
+        ],
+      },
+    ];
+    intent.noncoincidence = {
+      controller_instance_id: 'sink',
+      control_id: 'fixture-interlock',
+      assumption_id: 'circuit-design',
+      states: [
+        { case_id: ordinary.id, state_id: 'first-and-common' },
+        { case_id: 'second-state', state_id: 'second-and-common' },
+      ],
+      connections: ['input', 'second', 'common'].map((port) => ({
+        controller_binding_id: 'sink.' + port,
+        load_binding_id: 'sink.' + port,
+        wire_edge_ids: [],
+      })),
+    };
+    expect(sizing(f)).toMatchObject({
+      output: {
+        requirements: { continuous_required_a: 50 },
+        diversity: { method: 'interlock', connected_load_a: 80, design_case_maximum_a: 50 },
+      },
+    });
+  });
+
   it.each(['manufacturer_modes', 'interlock', 'load_control'] as const)(
     'enforces %s states and rejects advisory-only noncoincidence',
     (kind) => {
