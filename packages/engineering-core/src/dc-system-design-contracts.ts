@@ -1,3 +1,4 @@
+import { hasCurrentTimeCurrentPublications } from './protective-device-time-current.js';
 import type { ParallelSharingBasis, SimultaneousDcFault } from './parallel-conductor-bounds.js';
 import type {
   AcDesignRequirements,
@@ -350,6 +351,14 @@ export interface DcDesignInput {
   readonly house_voltages_v: readonly number[];
   readonly operating_cases: readonly DcDesignOperatingCase[];
   readonly storage: {
+    /** Independently established storage-terminal energy for the declared
+     * mission, additional to its existing mandatory absolute reserve. */
+    readonly reserve_margin?: {
+      readonly version: 'storage-reserve-margin.v1';
+      readonly assumption_id: string;
+      readonly required_above_reserve_wh: number;
+      readonly preference: import('./operating-headroom.js').DesignCapacityMargin;
+    };
     readonly minimum_nominal_energy_wh: number;
     readonly initial_soc: number;
     readonly minimum_soc: number;
@@ -437,6 +446,13 @@ export const usesBroaderAc = (input: DcDesignInput) =>
 export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v15' ||
   (usesBroaderAc(input) && usesPhysicalDcFaultGeometry(input.automatic_dc_fault_basis));
+
+export const usesReconciledProtectionEvidence = (input: DcDesignInput) =>
+  input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v4' ||
+  input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v2' ||
+  input.storage.reserve_margin !== undefined ||
+  input.cables.some(({ cable }) => cable.thermal?.ampacity_correction !== undefined) ||
+  hasCurrentTimeCurrentPublications(input.catalog);
 
 export const usesProtectionCoordination = (input: DcDesignInput) =>
   input.standards_plan !== undefined ||

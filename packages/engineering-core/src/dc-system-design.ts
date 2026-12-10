@@ -23,6 +23,7 @@ import { evaluateChargingBus } from './charging-control.js';
 import {
   assessDesignMission,
   assessProjectedDesignMission,
+  storageReserveMargin,
   unestablishedSources,
   type MissionProjection,
 } from './dc-design-mission.js';
@@ -43,6 +44,7 @@ import {
   usesAutomaticDcFaults,
   usesPhysicalDcFaultSites,
   usesProtectionCoordination,
+  usesReconciledProtectionEvidence,
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
   usesPracticalAc,
@@ -2674,6 +2676,7 @@ function evaluateCombination(
       findings,
     };
   };
+  const storageMargin = storageReserveMargin(input, energy, store, electrical);
   const sourceIds = [
     ...designSources(input).map((source) => source.id),
     ...Object.keys(input.ac?.sources ?? {}),
@@ -2799,6 +2802,7 @@ function evaluateCombination(
     scenarios,
     energy,
     ...(mission ? { mission } : {}),
+    ...(storageMargin ? { storage_reserve_margin: storageMargin } : {}),
     ...(solar && solarArray
       ? {
           solar: {
@@ -2864,50 +2868,53 @@ function buildDcDesign(request: DcDesignInput) {
   const candidates = [...input.house_voltages_v]
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
+  const existingVersion = usesProtectionCoordination(input)
+    ? ('dc-system-design-result.v23' as const)
+    : usesPracticalAc(input)
+      ? usesCompletedPracticalAc(input)
+        ? ('dc-system-design-result.v22' as const)
+        : ('dc-system-design-result.v21' as const)
+      : usesCompleteAcFaults(input)
+        ? ('dc-system-design-result.v20' as const)
+        : usesAutomaticAcFaults(input)
+          ? ('dc-system-design-result.v19' as const)
+          : usesExactBroaderAc(input)
+            ? ('dc-system-design-result.v18' as const)
+            : usesBroaderAc(input)
+              ? ('dc-system-design-result.v17' as const)
+              : usesPhysicalDcFaultSites(input)
+                ? ('dc-system-design-result.v16' as const)
+                : usesAutomaticDcFaults(input)
+                  ? ('dc-system-design-result.v15' as const)
+                  : usesCompleteFittedProof(input)
+                    ? ('dc-system-design-result.v14' as const)
+                    : usesFittedOperation(input)
+                      ? ('dc-system-design-result.v13' as const)
+                      : input.schema_version === 'dc-system-design.v11'
+                        ? ('dc-system-design-result.v12' as const)
+                        : usesExpandedFit(input)
+                          ? ('dc-system-design-result.v11' as const)
+                          : usesProjectedMission(input)
+                            ? ('dc-system-design-result.v10' as const)
+                            : usesMissionDesign(input)
+                              ? ('dc-system-design-result.v9' as const)
+                              : usesCurrentAc(input)
+                                ? ('dc-system-design-result.v8' as const)
+                                : input.schema_version === 'dc-system-design.v6'
+                                  ? ('dc-system-design-result.v7' as const)
+                                  : input.schema_version === 'dc-system-design.v5'
+                                    ? ('dc-system-design-result.v6' as const)
+                                    : input.schema_version === 'dc-system-design.v4'
+                                      ? ('dc-system-design-result.v5' as const)
+                                      : input.schema_version === 'dc-system-design.v3'
+                                        ? ('dc-system-design-result.v4' as const)
+                                        : input.schema_version === 'dc-system-design.v2'
+                                          ? ('dc-system-design-result.v3' as const)
+                                          : ('dc-system-design-result.v2' as const);
   const body = {
-    schema_version: usesProtectionCoordination(input)
-      ? ('dc-system-design-result.v23' as const)
-      : usesPracticalAc(input)
-        ? usesCompletedPracticalAc(input)
-          ? ('dc-system-design-result.v22' as const)
-          : ('dc-system-design-result.v21' as const)
-        : usesCompleteAcFaults(input)
-          ? ('dc-system-design-result.v20' as const)
-          : usesAutomaticAcFaults(input)
-            ? ('dc-system-design-result.v19' as const)
-            : usesExactBroaderAc(input)
-              ? ('dc-system-design-result.v18' as const)
-              : usesBroaderAc(input)
-                ? ('dc-system-design-result.v17' as const)
-                : usesPhysicalDcFaultSites(input)
-                  ? ('dc-system-design-result.v16' as const)
-                  : usesAutomaticDcFaults(input)
-                    ? ('dc-system-design-result.v15' as const)
-                    : usesCompleteFittedProof(input)
-                      ? ('dc-system-design-result.v14' as const)
-                      : usesFittedOperation(input)
-                        ? ('dc-system-design-result.v13' as const)
-                        : input.schema_version === 'dc-system-design.v11'
-                          ? ('dc-system-design-result.v12' as const)
-                          : usesExpandedFit(input)
-                            ? ('dc-system-design-result.v11' as const)
-                            : usesProjectedMission(input)
-                              ? ('dc-system-design-result.v10' as const)
-                              : usesMissionDesign(input)
-                                ? ('dc-system-design-result.v9' as const)
-                                : usesCurrentAc(input)
-                                  ? ('dc-system-design-result.v8' as const)
-                                  : input.schema_version === 'dc-system-design.v6'
-                                    ? ('dc-system-design-result.v7' as const)
-                                    : input.schema_version === 'dc-system-design.v5'
-                                      ? ('dc-system-design-result.v6' as const)
-                                      : input.schema_version === 'dc-system-design.v4'
-                                        ? ('dc-system-design-result.v5' as const)
-                                        : input.schema_version === 'dc-system-design.v3'
-                                          ? ('dc-system-design-result.v4' as const)
-                                          : input.schema_version === 'dc-system-design.v2'
-                                            ? ('dc-system-design-result.v3' as const)
-                                            : ('dc-system-design-result.v2' as const),
+    schema_version: usesReconciledProtectionEvidence(input)
+      ? ('dc-system-design-result.v24' as const)
+      : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -2988,7 +2995,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v20' &&
     result.schema_version !== 'dc-system-design-result.v21' &&
     result.schema_version !== 'dc-system-design-result.v22' &&
-    result.schema_version !== 'dc-system-design-result.v23'
+    result.schema_version !== 'dc-system-design-result.v23' &&
+    result.schema_version !== 'dc-system-design-result.v24'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3022,7 +3030,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v20' &&
     result.schema_version !== 'dc-system-design-result.v21' &&
     result.schema_version !== 'dc-system-design-result.v22' &&
-    result.schema_version !== 'dc-system-design-result.v23'
+    result.schema_version !== 'dc-system-design-result.v23' &&
+    result.schema_version !== 'dc-system-design-result.v24'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

@@ -64,6 +64,12 @@ export function faultEnclosureStatus(
     ? 'unresolved'
     : 'satisfied';
 }
+/** Conflicting exact observations still establish an upper interruption
+ * obligation. Zero is an enclosure sentinel for an unestablished floor. */
+export const conflictingCurrentDuty = (derived: Range, explicit: Range): Range => ({
+  min: 0,
+  max: Math.max(derived.max, explicit.max),
+});
 const inside = (inner: Range, outer: Range) => inner.min >= outer.min && inner.max <= outer.max;
 
 const norton = (source: FaultNetworkSource) => {

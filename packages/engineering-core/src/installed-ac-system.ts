@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { planWithFittedAcLoss } from './ac-fitted-operation.js';
 import { eventServiceInterval, verifyOccurrence } from './scheduled-service-occurrence.js';
 import { projectWitness } from './circuit-demand-evidence.js';
@@ -1054,19 +1055,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         return Object.values(checks);
       });
       const thermal = lead.leg.thermal;
+      const ampacity = correctedConductorAmpacity(lead.leg, project, basis.ambient_c);
       if (conductor !== 'protective_earth')
         currentLimits.push({
           owner: lead.id,
           evidence_id: thermal?.assumption_id ?? 'unestablished',
-          current_a: thermal && project(thermal.assumption_id) ? thermal.ampacity_a : null,
+          current_a: thermal && project(thermal.assumption_id) ? (ampacity ?? null) : null,
           ...(thermal && project(thermal.assumption_id) && thermal.service_transient
             ? { service_transient: thermal.service_transient }
             : {}),
         });
       const carrying =
-        thermal && project(thermal.assumption_id)
+        thermal && ampacity !== undefined && project(thermal.assumption_id)
           ? thermal.ambient_c === basis.ambient_c &&
-            thermal.ampacity_a >= (conductor === 'protective_earth' ? 0 : continuous)
+            ampacity >= (conductor === 'protective_earth' ? 0 : continuous)
           : undefined;
       check(
         'wire.' + id,
@@ -2137,10 +2139,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                       .filter((conductor) => conductor === pole || conductor === 'ac_neutral')
                       .flatMap((conductor) => {
                         const lead = leads.get(segment.id + '.' + conductor)!;
+                        const ampacity = correctedConductorAmpacity(
+                          lead.leg,
+                          project,
+                          basis.ambient_c,
+                        );
                         return [
-                          compare(
-                            lead.leg.thermal ? lead.leg.thermal.ampacity_a >= ceiling : undefined,
-                          ),
+                          compare(ampacity === undefined ? undefined : ampacity >= ceiling),
                           ...[lead.from, lead.to].map((term) => {
                             const record = records.get(term.endpoint_id)!;
                             const rating = acTerminalRating(
@@ -2201,11 +2206,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                     const lead = leads.get(segment.id + '.' + conductor)!;
                     const thermal = lead.leg.thermal;
                     const current = conductor === 'protective_earth' ? 0 : protectionCeiling;
+                    const ampacity = correctedConductorAmpacity(lead.leg, project, basis.ambient_c);
                     return [
                       compare(
-                        thermal
+                        thermal && ampacity !== undefined
                           ? thermal.withstand_a2s >= letThrough &&
-                              thermal.ampacity_a >= current &&
+                              ampacity >= current &&
                               thermal.maximum_clearing_s >= maximumTime
                           : undefined,
                       ),
@@ -2952,16 +2958,29 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           : [],
       ) ?? [];
     const authorized = project(selectivity.assumption_id);
+    const obligations = result?.receipt.coordination_obligations;
     const status =
       authorized && result && result.receipt.inventory_status === 'satisfied'
-        ? statusOf(sites.map(({ coordination }) => coordination.status))
+        ? selectivity.version === 'ac-protection-selectivity.v2'
+          ? obligations?.length
+            ? statusOf(obligations.map((row) => row.status))
+            : 'unresolved'
+          : statusOf(sites.map(({ coordination }) => coordination.status))
         : 'unresolved';
     decide(
       'installed-ac:protection-selectivity',
       selectivity.kind === 'advisory' ? 'satisfied' : status,
       'installed_ac_protection_selectivity',
       'Project selectivity is evaluated against the reconstructed fault sites and exact protective contacts.',
-      { requirement: selectivity, authority_established: authorized, status, sites },
+      {
+        requirement: selectivity,
+        authority_established: authorized,
+        status,
+        sites,
+        ...(selectivity.version === 'ac-protection-selectivity.v2'
+          ? { obligations: obligations ?? [] }
+          : {}),
+      },
       [],
       [selectivity.assumption_id],
     );

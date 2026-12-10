@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
   evaluateEngineeringEnvelope,
@@ -587,6 +588,11 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     const faultEnergy = protector ? qualifiedClearing?.maximum_a2s : undefined;
     const conductorStates = physical.wires.map((wire, i) => {
       const thermal = wire.leg.thermal;
+      const ampacity = correctedConductorAmpacity(
+        wire.leg,
+        (id) => projectWitness(context, id),
+        array.ambient_c,
+      );
       const fitted = exact ? wire.connector_assembly : undefined;
       const cable = fitted ? componentFor(fitted.instance_id) : undefined;
       const publishedCable =
@@ -734,8 +740,9 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
           thermal &&
             projectWitness(context, thermal.assumption_id) &&
             thermal.ambient_c === array.ambient_c &&
-            normalA !== undefined
-            ? thermal.ampacity_a < Math.max(normalA, application?.continuous_a ?? 0)
+            normalA !== undefined &&
+            ampacity !== undefined
+            ? ampacity < Math.max(normalA, application?.continuous_a ?? 0)
               ? false
               : exact && protector && (faultEnergy === undefined || !qualifiedClearing)
                 ? undefined

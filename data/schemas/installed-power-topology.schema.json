@@ -2321,7 +2321,7 @@
           "additionalProperties": false,
           "required": ["version", "assumption_id", "kind"],
           "properties": {
-            "version": { "const": "ac-protection-selectivity.v1" },
+            "version": { "enum": ["ac-protection-selectivity.v1", "ac-protection-selectivity.v2"] },
             "assumption_id": { "$ref": "#/$defs/id" },
             "kind": { "enum": ["required", "advisory"] }
           }
@@ -4491,6 +4491,25 @@
         }
       ]
     },
+    "correction_temperature_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      }
+    },
+    "correction_installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "current_carrying_conductors", "insulation_temperature_c"],
+      "properties": {
+        "environment": { "type": "string", "minLength": 1 },
+        "current_carrying_conductors": { "type": "integer", "minimum": 1 },
+        "insulation_temperature_c": { "type": "number" }
+      }
+    },
     "conductor_leg": {
       "type": "object",
       "required": ["material", "area_mm2", "length_m", "insulation_type"],
@@ -4593,6 +4612,60 @@
             "ampacity_a": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "ampacity_correction": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "installed", "publications"],
+              "properties": {
+                "version": { "const": "scoped-conductor-ampacity.v1" },
+                "installed": { "$ref": "#/$defs/correction_installation" },
+                "publications": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "assumption_id",
+                      "source",
+                      "material",
+                      "area_mm2",
+                      "insulation_type",
+                      "installation",
+                      "routing",
+                      "bundle_size",
+                      "ambient_c",
+                      "conductor_temperature_c",
+                      "terminal_temperature_basis_c",
+                      "factor",
+                      "base_ampacity_a"
+                    ],
+                    "properties": {
+                      "assumption_id": { "$ref": "#/$defs/id" },
+                      "source": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["url", "locator"],
+                        "properties": {
+                          "url": { "type": "string", "format": "uri" },
+                          "locator": { "type": "string", "minLength": 1 }
+                        }
+                      },
+                      "material": { "type": "string", "minLength": 1 },
+                      "area_mm2": { "type": "number", "exclusiveMinimum": 0 },
+                      "insulation_type": { "type": "string", "minLength": 1 },
+                      "installation": { "$ref": "#/$defs/correction_installation" },
+                      "routing": { "type": "string", "minLength": 1 },
+                      "bundle_size": { "type": "integer", "minimum": 1 },
+                      "ambient_c": { "$ref": "#/$defs/correction_temperature_range" },
+                      "conductor_temperature_c": { "$ref": "#/$defs/correction_temperature_range" },
+                      "terminal_temperature_basis_c": { "type": "number" },
+                      "base_ampacity_a": { "type": "number", "exclusiveMinimum": 0 },
+                      "factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+                    }
+                  }
+                }
+              }
             },
             "maximum_clearing_s": {
               "type": "number",
@@ -5321,13 +5394,28 @@
     "automatic_dc_fault_basis": {
       "type": "object",
       "additionalProperties": false,
+      "dependentSchemas": {
+        "selectivity": { "properties": { "version": { "const": "automatic-dc-fault-basis.v4" } } }
+      },
       "properties": {
         "version": {
           "enum": [
             "automatic-dc-fault-basis.v1",
             "automatic-dc-fault-basis.v2",
-            "automatic-dc-fault-basis.v3"
+            "automatic-dc-fault-basis.v3",
+            "automatic-dc-fault-basis.v4"
           ]
+        },
+        "selectivity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "kind", "interruption"],
+          "properties": {
+            "version": { "const": "dc-protection-selectivity.v1" },
+            "assumption_id": { "$ref": "#/$defs/id" },
+            "kind": { "enum": ["required", "advisory"] },
+            "interruption": { "const": "radial_open_only" }
+          }
         },
         "branch_return_taps": {
           "type": "array",

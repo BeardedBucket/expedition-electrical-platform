@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
@@ -102,7 +103,7 @@ export interface FaultQualification {
 /** Source-owned response bounds for the exact published application. The
  * fault context is independent of the interruption and let-through evidence. */
 export interface PublishedTimeCurrent extends TimeCurrentBounds {
-  readonly version: 'protective-device-time-current.v1';
+  readonly version: 'protective-device-time-current.v1' | 'protective-device-time-current.v2';
   readonly source_ref_ids: readonly string[];
   readonly locator: string;
   readonly thermal_state: 'throughout_application' | 'cold_start_only';
@@ -193,6 +194,7 @@ export interface ConductorLeg {
   };
   readonly ac_impedance_ohm_per_m?: number;
   readonly thermal?: {
+    readonly ampacity_correction?: import('./conductor-ampacity.js').ConductorAmpacityCorrection;
     readonly assumption_id: string;
     readonly ambient_c: number;
     readonly routing: string;
@@ -654,6 +656,10 @@ export function evaluateInstalledCircuits(
       sizing: PassportStatus;
       circuit: InstalledCircuitWitness;
       deferred_exposures?: readonly string[];
+      protection_application?: {
+        application: InterruptingApplication;
+        component_id: string;
+      };
     }
   >();
   const counts = new Map<string, number>();
@@ -1207,9 +1213,17 @@ export function evaluateInstalledCircuits(
             thermal.ambient_c === circuit.ambient_c
               ? thermal
               : undefined;
+          const ampacity =
+            rated && leg && (leg.parallel_count ?? 1) === 1
+              ? correctedConductorAmpacity(
+                  leg,
+                  (id) => projectWitness(context, id),
+                  circuit.ambient_c,
+                )
+              : undefined;
           limits.push({
             owner: wire.id + ':' + side,
-            current_a: rated && (leg?.parallel_count ?? 1) === 1 ? rated.ampacity_a : null,
+            current_a: ampacity ?? null,
             evidence_id: rated?.assumption_id ?? 'missing_conductor_basis',
             ...(rated?.service_transient &&
             projectWitness(context, rated.assumption_id) &&
@@ -1217,9 +1231,7 @@ export function evaluateInstalledCircuits(
               ? { service_transient: rated.service_transient }
               : {}),
           });
-          conductorRatings.push(
-            rated && (leg?.parallel_count ?? 1) === 1 ? rated.ampacity_a : null,
-          );
+          conductorRatings.push(ampacity ?? null);
           (side === 'outgoing' ? outgoingConductors : returnConductors).push({
             id: wire.id + ':' + side,
             ...(leg ? { material: leg.material } : {}),
@@ -1240,9 +1252,9 @@ export function evaluateInstalledCircuits(
                   : undefined,
               ),
               compare(
-                rated
-                  ? circuit.continuous_load_a <= rated.ampacity_a &&
-                      (ratedOcpd === undefined || ratedOcpd <= rated.ampacity_a)
+                ampacity !== undefined
+                  ? circuit.continuous_load_a <= ampacity &&
+                      (ratedOcpd === undefined || ratedOcpd <= ampacity)
                   : undefined,
               ),
               compare(
@@ -1255,7 +1267,9 @@ export function evaluateInstalledCircuits(
               ),
             ]),
             'Installed ampacity, insulation and fault withstand each need design evidence.',
-            leg ?? null,
+            leg?.thermal?.ampacity_correction
+              ? { leg, corrected_ampacity_a: ampacity ?? null }
+              : (leg ?? null),
           );
           if (
             !leg ||
@@ -1977,6 +1991,9 @@ export function evaluateInstalledCircuits(
       zone: zoneStatus,
       sizing: sizingStatus,
       circuit,
+      ...(a && external && a.use === 'primary'
+        ? { protection_application: { application: a, component_id: owned.id } }
+        : {}),
       ...(upstreamExposures.length &&
       !shared &&
       downstream.every((e) => e?.kind !== 'conductive') &&

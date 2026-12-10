@@ -1,3 +1,5 @@
+import type { InstalledPowerTopology } from './installed-power-topology.js';
+import { hasCurrentTimeCurrentPublications } from './protective-device-time-current.js';
 import {
   assertEvaluationContext,
   immutableEngineeringSnapshot,
@@ -238,6 +240,39 @@ const usesBroaderAcProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v4';
 const usesPhysicalFaultSites = (input: WholeSystemEvaluationInput) =>
   usesPhysicalDcFaultGeometry(input.architecture.power_topology.automatic_dc_faults?.basis);
+const hasInstalledAmpacityCorrection = (topology: InstalledPowerTopology) => {
+  const corrected = (leg: import('./installed-circuit.js').ConductorLeg | undefined) =>
+    leg?.thermal?.ampacity_correction !== undefined;
+  const runCorrected = (run: import('./installed-circuit.js').FittedConductorRun) =>
+    corrected(run.outgoing) ||
+    corrected(run.return_leg) ||
+    run.parallel_feeder?.additional_legs.some(({ leg }) => corrected(leg));
+  return (
+    topology.fitted_conductors?.some(runCorrected) ||
+    topology.installed_circuits?.some(({ runs }) => runs.some(runCorrected)) ||
+    topology.ac_system?.leads.some(({ leg }) => corrected(leg)) ||
+    topology.storage_assembly?.strings.some(({ wires }) =>
+      wires.some(({ leg }) => corrected(leg)),
+    ) ||
+    topology.pv_array?.strings.some(({ wires }) => wires.some(({ leg }) => corrected(leg))) ||
+    topology.pv_arrays?.some(({ strings }) =>
+      strings.some(({ wires }) => wires.some(({ leg }) => corrected(leg))),
+    )
+  );
+};
+const usesReconciledProtectionProof = (
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) => {
+  const topology = input.architecture.power_topology;
+  return (
+    topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v4' ||
+    topology.ac_system?.requirements.protection_selectivity?.version ===
+      'ac-protection-selectivity.v2' ||
+    hasInstalledAmpacityCorrection(topology) ||
+    hasCurrentTimeCurrentPublications(records)
+  );
+};
 const usesIntegratedProtectionProof = (input: WholeSystemEvaluationInput) => {
   const topology = input.architecture.power_topology;
   return (
@@ -364,21 +399,37 @@ const historicalInstalledProofRuleData = (input: WholeSystemEvaluationInput) =>
                                       ? storageRuleData
                                       : installedSystemRuleData;
 
-export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
-  usesIntegratedProtectionProof(input)
-    ? 'installed-system-proof/1.27.0'
-    : historicalInstalledProofRevision(input);
+export const installedProofRevision = (
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) =>
+  usesReconciledProtectionProof(input, records)
+    ? 'installed-system-proof/1.28.0'
+    : usesIntegratedProtectionProof(input)
+      ? 'installed-system-proof/1.27.0'
+      : historicalInstalledProofRevision(input);
 
-export function installedProofRuleData(input: WholeSystemEvaluationInput) {
+export function installedProofRuleData(
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) {
   const legacy = historicalInstalledProofRuleData(input);
-  if (!usesIntegratedProtectionProof(input)) return legacy;
+  const reconciled = usesReconciledProtectionProof(input, records);
+  if (!reconciled && !usesIntegratedProtectionProof(input)) return legacy;
   return {
     ...legacy,
-    version: '1.27.0',
+    version: reconciled ? '1.28.0' : '1.27.0',
     assumptions: [
       ...('assumptions' in legacy ? legacy.assumptions : []),
       'Declared project protection requirements and advisory margins have separate authority and qualification.',
       'A wider exact DC protector study constrains clearing and interruption. Its aggregate current leaves per-part exposure unresolved until that duty is established.',
+      ...(reconciled
+        ? [
+            'An exact conflicting DC envelope can increase the upper interruption duty while clearing and physical distribution remain unresolved.',
+            'Required AC selectivity accounts for fitted fault paths independently of whether timing comparisons were available.',
+            'Continuous ampacity corrections require matching installed conditions and leave fault withstand independent.',
+          ]
+        : []),
     ],
   };
 }
@@ -439,7 +490,6 @@ export const createInstalledSystemContext = (
   if (request.requirements.operating_point && request.requirements.functional_engineering)
     request.requirements.functional_engineering.operating_point = 'electrical-operating-point.v1';
   const topology = request.architecture.power_topology;
-  const ruleData = installedProofRuleData(request);
   const installation = request.architecture.installation;
   const instances = unique(installation.component_instances ?? [], 'instance');
   const catalogById = unique(catalog, 'catalog component');
@@ -455,6 +505,7 @@ export const createInstalledSystemContext = (
       throw new TypeError(`Invalid component '${record.id}': ${validation.errors.join('; ')}`);
     components.set(record.id, immutableEngineeringSnapshot(record));
   }
+  const ruleData = installedProofRuleData(request, components.values());
   const validation = validateReferenceSystem(installation, {
     components: [...components.values()],
   });

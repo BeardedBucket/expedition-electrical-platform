@@ -9304,7 +9304,7 @@
       ],
       "properties": {
         "version": {
-          "const": "protective-device-time-current.v1"
+          "enum": ["protective-device-time-current.v1", "protective-device-time-current.v2"]
         },
         "source_ref_ids": {
           "type": "array",

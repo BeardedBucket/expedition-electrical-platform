@@ -73,7 +73,7 @@ export const evaluateInstalledSystem = (
     componentFor,
     endpointDomain,
   } = context;
-  const ruleData = installedProofRuleData(request);
+  const ruleData = installedProofRuleData(request, components.values());
   // Rule status is existing lifecycle metadata, not an execution/approval gate.
   // Keep it visible beside the scoped result; executing a draft never promotes it.
   if (ruleData.status !== 'approved')
@@ -482,7 +482,7 @@ export const evaluateInstalledSystem = (
   const body = {
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '2.0.0' as const,
-    evaluator_revision: installedProofRevision(request),
+    evaluator_revision: installedProofRevision(request, components.values()),
     input: request,
     input_digest: passportDigest(request),
     component_bindings: componentBindings,

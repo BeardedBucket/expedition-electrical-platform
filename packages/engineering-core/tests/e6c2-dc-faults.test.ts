@@ -754,6 +754,320 @@ describe('v2 physical DC fault qualification', () => {
     expect(decision.status).toBe('unresolved');
   });
 
+  it('holds an exact fitted 850 A application when 600–800 A reconstruction conflicts with 650–950 A', () => {
+    const { source: _source, distribution_groups: _groups, ...base } = input;
+    const bank = input.catalog.find(({ battery }) => battery)!;
+    const automatic = input.automatic_dc_fault_basis!;
+    const bankResponse = automatic.sources.find(({ component_id }) => component_id === bank.id)!;
+    const currentBand = bankResponse.response;
+    if (currentBand.kind !== 'resistive_voltage_source')
+      throw new Error('Expected the fictional battery model');
+    const catalog = input.catalog.map((record) => {
+      const spec = record.circuit_protection;
+      return spec?.kind !== 'breaker'
+        ? record
+        : revisedFixture(record, {
+            circuit_protection: {
+              ...spec,
+              applications: spec.applications.map((row) => ({
+                ...row,
+                interruption: { ...row.interruption, prospective_a: range(12, 850) },
+              })),
+            },
+          });
+    });
+    // The short fictional feed makes the target interval physically possible:
+    // its loop resistance remains below 24 V / 800 A with positive battery resistance.
+    const generated = designDcSystems({
+      ...base,
+      catalog,
+      installation: {
+        ...base.installation,
+        feeder_length_m: 0.25,
+        converter_lead_length_m: 0.25,
+        source_to_protector_length_m: 0.05,
+      },
+      loads: base.loads.map((load) => ({ ...load, branch_length_m: 0.3 })),
+      automatic_dc_fault_basis: {
+        ...automatic,
+        version: 'automatic-dc-fault-basis.v4',
+        sources: [bankResponse],
+        coincident: [],
+      },
+    });
+    const proof = generated.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    const installed = proof.input;
+    const fitted = installed.architecture.power_topology;
+    const baseline = fitted.automatic_dc_faults!;
+    const contactStudy = (proof: ReturnType<typeof evaluateInstalledSystem>) =>
+      faultsOf(proof).circuit_studies.find(({ id }) => id === cut)!;
+    const original = contactStudy(proof).derived!;
+    const volts = bankResponse.voltage_v.max;
+    // Derive an independent fictional battery resistance from the stated
+    // loop geometry and target currents. The production solver then reruns
+    // every physical site and commits the resulting state inventory.
+    const internal_resistance_ohm = range(
+      currentBand.internal_resistance_ohm.min + volts / 800 - volts / original.max,
+      currentBand.internal_resistance_ohm.max + volts / 600 - volts / original.min,
+    );
+    const basis = {
+      ...baseline.basis,
+      sources: [{ ...bankResponse, response: { ...currentBand, internal_resistance_ohm } }],
+    };
+    const evaluate = (
+      automatic: typeof baseline,
+      installed_circuits = fitted.installed_circuits!,
+    ) =>
+      evaluateInstalledSystem(
+        {
+          ...installed,
+          architecture: {
+            ...installed.architecture,
+            power_topology: { ...fitted, automatic_dc_faults: automatic, installed_circuits },
+          },
+        },
+        catalog,
+      );
+    const reconstructed = evaluate({ ...baseline, basis });
+    const { derived, coverage_digest } = contactStudy(reconstructed);
+    expect(derived?.min).toBeCloseTo(600, 9);
+    expect(derived?.max).toBeCloseTo(800, 9);
+    expect(stage(reconstructed, 'interruption')).toBe('satisfied');
+    const explicit = range(650, 950);
+    const changed = evaluate(
+      {
+        ...baseline,
+        basis,
+        explicit_circuit_scopes: [{ protective_edge_id: cut, coverage_digest: coverage_digest! }],
+      },
+      fitted.installed_circuits!.map((circuit) =>
+        circuit.protective_edge_id !== cut
+          ? circuit
+          : {
+              ...circuit,
+              fault: {
+                prospective_a: explicit,
+                dc_time_constant_ms: 1,
+                maximum_clearing_s: 0.002,
+                basis_id: basis.assumption_id,
+                feed_endpoints: ['storage.dc'],
+              },
+            },
+      ),
+    );
+    expect(contactStudy(changed)).toMatchObject({
+      status: 'unresolved',
+      current_evidence_disagrees: true,
+      effective: range(0, 950),
+      explicit: { prospective_a: explicit },
+      clearing_floor_status: 'unestablished',
+      upper_interruption_obligation_a: 950,
+    });
+    expect(stage(changed, 'interruption')).toBe('unresolved');
+    expect(stage(changed, 'clearing')).toBe('unresolved');
+    expect(faultsOf(changed).physical_exposures).toContainEqual(
+      expect.objectContaining({ effective_exposure_status: 'unresolved' }),
+    );
+  }, 90_000);
+
+  it('reconciles partially overlapping, disjoint and stale evidence through fitted contacts', () => {
+    const study = topology.automatic_dc_faults!;
+    const basis = { ...study.basis, version: 'automatic-dc-fault-basis.v4' as const };
+    const baseline = faultsOf(reprove({ automatic_dc_faults: { ...study, basis } }));
+    const original = baseline.circuit_studies.find(({ id }) => id === cut)!;
+    const derived = original.derived!;
+    const upper = 250;
+    const scope = { protective_edge_id: cut, coverage_digest: original.coverage_digest! };
+    const scoped = (prospective: Band, coverage = scope) =>
+      reprove({
+        installed_circuits: narrowedExplicit(prospective),
+        automatic_dc_faults: { ...study, basis, explicit_circuit_scopes: [coverage] },
+      });
+
+    for (const explicit of [range(derived.min + 1, upper), range(derived.max + 1, upper)]) {
+      const proof = scoped(explicit);
+      const data = faultsOf(proof);
+      expect(proof.evaluator_revision).toBe('installed-system-proof/1.28.0');
+      expect(data.version).toBe('automatic-dc-fault-receipt.v4');
+      expect(data.circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+        status: 'unresolved',
+        derived,
+        explicit: { prospective_a: explicit },
+        effective: range(0, upper),
+        upper_interruption_obligation_a: upper,
+        clearing_floor_status: 'unestablished',
+        current_evidence_disagrees: true,
+      });
+      expect(stage(proof, 'interruption')).toBe('unresolved');
+      expect(stage(proof, 'clearing')).toBe('unresolved');
+      expect(data.physical_exposures).toContainEqual(
+        expect.objectContaining({ effective_exposure_status: 'unresolved' }),
+      );
+    }
+
+    const covered = faultsOf(scoped(range(8, upper)));
+    expect(covered.circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+      status: 'satisfied',
+      effective: range(8, upper),
+      current_evidence_disagrees: false,
+      clearing_floor_status: 'established',
+    });
+    const stale = scoped(range(derived.min + 1, upper), {
+      ...scope,
+      coverage_digest: passportDigest('stale contact and source inventory'),
+    });
+    expect(faultsOf(stale).circuit_studies.find(({ id }) => id === cut)).toMatchObject({
+      status: 'unresolved',
+      effective: derived,
+      upper_interruption_obligation_a: derived.max,
+      clearing_floor_status: 'established',
+    });
+  });
+
+  it('checks corrected cable alternatives in fitted branches and requalifies installed conditions', () => {
+    const cables: DcDesignInput['cables'] = input.cables.map(({ id, cable }) => {
+      const thermal = cable.thermal!;
+      const installed = {
+        environment: 'fictional ventilated compartment',
+        current_carrying_conductors: 1,
+        insulation_temperature_c: 90,
+      };
+      return {
+        id,
+        cable: {
+          ...cable,
+          thermal: {
+            ...thermal,
+            ampacity_correction: {
+              version: 'scoped-conductor-ampacity.v1',
+              installed,
+              publications: [
+                {
+                  assumption_id: thermal.assumption_id,
+                  source: {
+                    url: 'https://example.invalid/e8-conductor-premise',
+                    locator: 'Fictional continuous-duty result',
+                  },
+                  material: cable.material,
+                  area_mm2: cable.area_mm2,
+                  insulation_type: cable.insulation_type,
+                  installation: installed,
+                  routing: thermal.routing,
+                  bundle_size: thermal.bundle_size,
+                  ambient_c: range(thermal.ambient_c),
+                  conductor_temperature_c: range(cable.conductor_temperature_c!),
+                  terminal_temperature_basis_c: thermal.terminal_temperature_basis_c,
+                  base_ampacity_a: thermal.ampacity_a,
+                  factor: thermal.ampacity_a > 8 ? 1 : 0.5,
+                },
+              ],
+            },
+          },
+        },
+      };
+    });
+    const generated = designDcSystems({ ...input, cables });
+    captureEngineeringProof('e8-v24-scoped-conductor-correction', generated);
+    expect(generated.schema_version).toBe('dc-system-design-result.v24');
+    const candidate = generated.candidates[0]!;
+    expect(candidate.status).toBe('satisfied');
+    const proof = candidate.scenarios[0]!.recommendation.options[0]!.passport;
+    expect(proof.evaluator_revision).toBe('installed-system-proof/1.28.0');
+    const fitted = proof.input.architecture.power_topology;
+    const circuit = fitted.installed_circuits!.find(
+      ({ protective_edge_id }) => protective_edge_id === cut,
+    )!;
+    const outgoing = circuit.runs[0]!.outgoing;
+    const selected = outgoing.thermal!.ampacity_correction!;
+    const publication = selected.publications[0]!;
+    const id = 'circuit:' + cut + ':' + circuit.runs[0]!.wire_edge_id + '-outgoing-thermal';
+    expect(proof.decisions.find((row) => row.id === id)).toMatchObject({
+      status: 'satisfied',
+      inputs: { corrected_ampacity_a: publication.base_ampacity_a * publication.factor },
+    });
+
+    for (const correction of [
+      { ...selected, publications: [] },
+      { ...selected, installed: { ...selected.installed, environment: 'unmatched' } },
+      { ...selected, publications: [publication, { ...publication, factor: 0.5 }] },
+    ]) {
+      const updated = {
+        ...outgoing,
+        thermal: { ...outgoing.thermal!, ampacity_correction: correction },
+      };
+      const run = { ...circuit.runs[0]!, outgoing: updated };
+      const change = (row: typeof run) => (row.wire_edge_id === run.wire_edge_id ? run : row);
+      const result = evaluateInstalledSystem(
+        {
+          ...proof.input,
+          architecture: {
+            ...proof.input.architecture,
+            power_topology: {
+              ...fitted,
+              installed_circuits: fitted.installed_circuits!.map((row) =>
+                row === circuit ? { ...row, runs: row.runs.map(change) } : row,
+              ),
+              fitted_conductors: fitted.fitted_conductors?.map(change),
+            },
+          },
+        },
+        input.catalog,
+      );
+      expect(result.decisions.find((row) => row.id === id)).toMatchObject({
+        status: 'unresolved',
+        inputs: { corrected_ampacity_a: null },
+      });
+    }
+    expect(parseDcDesign(JSON.stringify(generated)).result_digest).toBe(generated.result_digest);
+  }, 90_000);
+
+  it('records nonapplicable DC series coordination and withholds it when a physical input is lost', () => {
+    const automatic = topology.automatic_dc_faults!;
+    const basis = {
+      ...automatic.basis,
+      version: 'automatic-dc-fault-basis.v4' as const,
+      selectivity: {
+        version: 'dc-protection-selectivity.v1',
+        kind: 'required',
+        assumption_id: automatic.basis.assumption_id,
+        interruption: 'radial_open_only',
+      } as const,
+    };
+    const id = 'installed-dc:protection-selectivity';
+    const decision = (data: ReturnType<typeof reprove>) =>
+      data.decisions.find((row) => row.id === id);
+    const proof = reprove({ automatic_dc_faults: { ...automatic, basis } });
+    expect(decision(proof)).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({ disposition: 'no_series_relationship', status: 'satisfied' }),
+        ]),
+      },
+    });
+    const held = reprove({
+      automatic_dc_faults: { ...automatic, basis: { ...basis, contacts: [] } },
+    });
+    expect(decision(held)).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({ disposition: 'fault_path_unresolved', status: 'unresolved' }),
+        ]),
+      },
+    });
+    const advisory = reprove({
+      automatic_dc_faults: {
+        ...automatic,
+        basis: { ...basis, contacts: [], selectivity: { ...basis.selectivity, kind: 'advisory' } },
+      },
+    });
+    expect(decision(advisory)).toMatchObject({
+      status: 'satisfied',
+      inputs: { status: 'unresolved' },
+    });
+  });
+
   it('rejects altered physical ownership, contribution and successful receipt commitments', () => {
     const baseline = faultsOf(reprove({}));
     const { receipt_digest, expected_receipt_digest: _commitment, ...raw } = baseline;

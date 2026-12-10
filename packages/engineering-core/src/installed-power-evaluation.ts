@@ -13,6 +13,7 @@ import {
   installedFaultConnectivity,
 } from './source-protection-coverage.js';
 import { evaluateAutomaticDcFaults } from './installed-dc-fault.js';
+import { evaluateDcSelectivity } from './installed-dc-selectivity.js';
 import { fittedRunEvidence, installedContactTerminations } from './fitted-route-evidence.js';
 import { reconcileContactTerminations } from './contact-termination-basis.js';
 import type { evaluateInstalledPvArrays } from './installed-pv-array.js';
@@ -505,6 +506,7 @@ export const evaluateInstalledPowerTopology = (
     automatic?.overrides,
     automatic?.prospectiveCases,
   );
+  if (automatic) evaluateDcSelectivity(context, automatic, installedCircuits);
   if (standardsPlan) {
     const installedScopeIds = new Set(
       [...installedCircuits.values()].map((f) => f.circuit.sizing?.standards_circuit_id),

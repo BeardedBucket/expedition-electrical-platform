@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import type { AcOperatingState, InstalledAcSystem } from './ac-design-contracts.js';
 import { acPointConductor, acTerminalRating, qualifiedAcProfile } from './ac-design-fitting.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -74,16 +75,24 @@ export function measuredAcNetwork(
         )
       );
     });
+    // The measured network has no project witness resolver of its own.
+    // A corrected rating stays unresolved here until that authority is passed.
+    const ampacity = correctedConductorAmpacity(
+      lead.leg,
+      () => false,
+      design.installation.ambient_c,
+    );
     const continuous =
       ratings.every((rating) => rating && rating.continuous_a !== undefined) &&
-      lead.leg.thermal?.ambient_c === design.installation.ambient_c
-        ? Math.min(lead.leg.thermal.ampacity_a, ...ratings.map((rating) => rating!.continuous_a!))
+      lead.leg.thermal?.ambient_c === design.installation.ambient_c &&
+      ampacity !== undefined
+        ? Math.min(ampacity, ...ratings.map((rating) => rating!.continuous_a!))
         : undefined;
     const timed =
       scheduled && continuous !== undefined
         ? Math.min(
             Math.max(
-              lead.leg.thermal!.ampacity_a,
+              ampacity!,
               timely(lead.leg.thermal!.service_transient)
                 ? lead.leg.thermal!.service_transient!.maximum_a
                 : 0,

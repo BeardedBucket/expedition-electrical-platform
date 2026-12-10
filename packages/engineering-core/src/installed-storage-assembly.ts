@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
@@ -553,6 +554,11 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
         ]);
       });
       const thermal = leg.thermal;
+      const ampacity = correctedConductorAmpacity(
+        leg,
+        (id) => projectWitness(context, id),
+        proof.ambient_c,
+      );
       const rated =
         thermal &&
         projectWitness(context, thermal.assumption_id) &&
@@ -568,9 +574,9 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
           leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= workingV,
         ),
         compare(
-          rated && faultEnergy !== undefined && maxClearing !== undefined
+          rated && ampacity !== undefined && faultEnergy !== undefined && maxClearing !== undefined
             ? (leg.parallel_count ?? 1) === 1 &&
-                thermal!.ampacity_a >= minimum &&
+                ampacity >= minimum &&
                 thermal!.withstand_a2s >= faultEnergy &&
                 thermal!.maximum_clearing_s >=
                   Math.max(maxClearing, overloadClearing?.maximum_s ?? 0)

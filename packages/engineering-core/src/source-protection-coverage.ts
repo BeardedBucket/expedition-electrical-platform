@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import {
   storagePhysicalBinding,
   type evaluateInstalledStorageAssembly,
@@ -670,9 +671,13 @@ function integralCheck(
     return 'unresolved';
   const legs = usesShortReturn ? [current] : [current, returning!];
   if (legs.some((leg) => leg.insulation_voltage_v === undefined)) return 'unresolved';
+  const ampacities = legs.map((leg) =>
+    correctedConductorAmpacity(leg, (id) => projectWitness(context, id)),
+  );
+  if (ampacities.some((limit) => limit === undefined)) return 'unresolved';
   const primaryStatus = legs.every(
-    (leg) =>
-      leg.thermal!.ampacity_a >= published.protected_conductor_minimum_a &&
+    (leg, index) =>
+      ampacities[index]! >= published.protected_conductor_minimum_a &&
       leg.insulation_voltage_v! >= claim.maximum_voltage_v &&
       leg.thermal!.maximum_clearing_s >= published.maximum_clearing_s &&
       leg.thermal!.withstand_a2s >= claim.prospective_fault_a ** 2 * published.maximum_clearing_s,
@@ -903,7 +908,9 @@ function fullDutyParallelFit(
             !conditions?.length,
         )?.value;
         const ambient = original.thermal!.ambient_c;
-        const maximumNormal = Math.max(protectedCurrent, original.thermal!.ampacity_a);
+        const ampacity = correctedConductorAmpacity(original, (id) => projectWitness(context, id));
+        if (ampacity === undefined) return ['unresolved' as const];
+        const maximumNormal = Math.max(protectedCurrent, ampacity);
         return [
           typeof railCurrent === 'number' && typeof railVoltage === 'number'
             ? railCurrent >= maximumNormal && railVoltage >= voltage

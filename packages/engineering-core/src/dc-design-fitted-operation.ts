@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentLogicalPort } from './component-library.js';
@@ -89,8 +90,10 @@ export function fittedDcOperation(
     terms: readonly Termination[],
   ): FittedResistanceLeg | undefined {
     const r = fixedConductorResistance(leg, witness);
+    const ampacity = correctedConductorAmpacity(leg, witness, input.installation.ambient_c);
     if (
       r === undefined ||
+      ampacity === undefined ||
       !leg.thermal ||
       !witness(leg.thermal.assumption_id) ||
       leg.thermal.ambient_c !== input.installation.ambient_c ||
@@ -98,7 +101,7 @@ export function fittedDcOperation(
     )
       return;
     let contact = 0;
-    let ceiling = leg.thermal.ampacity_a;
+    let ceiling = ampacity;
     for (const term of terms) {
       const binding = bindingFor(term.endpoint_id);
       const record = instances.get(binding?.instance_id ?? term.endpoint_id);

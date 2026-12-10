@@ -289,6 +289,37 @@
         "discharge_efficiency"
       ],
       "properties": {
+        "reserve_margin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "required_above_reserve_wh", "preference"],
+          "properties": {
+            "version": { "const": "storage-reserve-margin.v1" },
+            "assumption_id": { "type": "string", "minLength": 1 },
+            "required_above_reserve_wh": { "type": "number", "minimum": 0 },
+            "preference": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "fraction"],
+              "properties": {
+                "method": {
+                  "enum": ["add_to_demand", "minimum_unused_capacity", "maximum_utilization"]
+                },
+                "fraction": { "type": "number", "minimum": 0 }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "method": { "const": "minimum_unused_capacity" } } },
+                  "then": { "properties": { "fraction": { "exclusiveMaximum": 1 } } }
+                },
+                {
+                  "if": { "properties": { "method": { "const": "maximum_utilization" } } },
+                  "then": { "properties": { "fraction": { "exclusiveMinimum": 0, "maximum": 1 } } }
+                }
+              ]
+            }
+          }
+        },
         "minimum_nominal_energy_wh": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -1732,7 +1763,13 @@
         "properties": {
           "automatic_dc_fault_basis": {
             "properties": {
-              "version": { "enum": ["automatic-dc-fault-basis.v2", "automatic-dc-fault-basis.v3"] }
+              "version": {
+                "enum": [
+                  "automatic-dc-fault-basis.v2",
+                  "automatic-dc-fault-basis.v3",
+                  "automatic-dc-fault-basis.v4"
+                ]
+              }
             }
           }
         }

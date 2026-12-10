@@ -3,9 +3,59 @@ import type { DcDesignInput, DcDesignOperatingCase } from './dc-system-design-co
 import type { proposeDcDispatch } from './dc-system-design-operating.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import type { EnergyStore, simulateEnergyTrajectory } from './operational-plan.js';
+import { evaluateDesignCapacityMargin } from './operating-headroom.js';
 
 type Dispatch = ReturnType<typeof proposeDcDispatch>;
 type Window = Dispatch['windows'][number];
+
+export function storageReserveMargin(
+  input: DcDesignInput,
+  energy: ReturnType<typeof simulateEnergyTrajectory>,
+  store: EnergyStore,
+  electrical: PassportStatus,
+) {
+  const margin = input.storage.reserve_margin;
+  if (!margin) return;
+  const authorized = input.assumptions.some(
+    (row) => row.id === margin.assumption_id && row.origin === 'project' && row.statement.trim(),
+  );
+  const complete = !!(
+    input.mission &&
+    electrical === 'satisfied' &&
+    energy.complete &&
+    energy.steps.length &&
+    store.nominal_wh !== undefined &&
+    store.usable_fraction !== undefined
+  );
+  // Accessible inventory can shrink when a string is isolated. This
+  // capacity preference uses the weakest fitted state and holds the existing
+  // absolute Wh reserve. The chronological mission verdict remains separate.
+  const usable = complete
+    ? energy.steps.reduce(
+        (available, step) => Math.min(available, step.accessible_capacity_wh ?? available),
+        store.nominal_wh! * store.usable_fraction!,
+      )
+    : null;
+  const reserve = energy.complete ? energy.reserve_wh : null;
+  const available =
+    usable !== null && reserve !== null
+      ? Math.max(0, usable * input.storage.maximum_soc - reserve)
+      : null;
+  return {
+    requirement: margin,
+    authority_established: authorized,
+    usable_storage_wh: usable,
+    maximum_soc: input.storage.maximum_soc,
+    mandatory_absolute_reserve_wh: reserve,
+    ...evaluateDesignCapacityMargin(
+      margin.preference,
+      authorized ? margin.required_above_reserve_wh : null,
+      available,
+      'Wh',
+    ),
+  };
+}
 
 export function missionProfileHours(input: DcDesignInput) {
   return input.operating_cases.reduce((hours, point) => hours + point.hours, 0);

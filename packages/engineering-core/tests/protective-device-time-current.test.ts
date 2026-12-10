@@ -1,6 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { designDcSystems, parseDcDesign } from '../src/dc-system-design.js';
-import { evaluateInstalledSystem, passportDigest } from '../src/engineering-passport.js';
+import {
+  evaluateInstalledSystem,
+  parseEngineeringPassport,
+  passportDigest,
+} from '../src/engineering-passport.js';
 import type { PublishedTimeCurrent } from '../src/installed-circuit.js';
 import type { evaluateInstalledAcFaults } from '../src/installed-ac-faults.js';
 import {
@@ -144,7 +148,11 @@ type Receipt = ReturnType<typeof evaluateInstalledAcFaults>['receipt'];
 const decisionId = 'installed-ac:automatic-faults';
 const remoteId = 'shore/l1_neutral/ac.outlet.ac-fan/input';
 const base = completedAcReference('shore');
-const curveCatalog = (thermal_state: PublishedTimeCurrent['thermal_state'], input = base) =>
+const curveCatalog = (
+  thermal_state: PublishedTimeCurrent['thermal_state'],
+  input = base,
+  version: PublishedTimeCurrent['version'] = 'protective-device-time-current.v1',
+) =>
   input.catalog.map((record) => {
     const spec = record.circuit_protection;
     if (spec?.kind !== 'breaker' || record.ac_equipment?.role !== 'protection') return record;
@@ -154,7 +162,7 @@ const curveCatalog = (thermal_state: PublishedTimeCurrent['thermal_state'], inpu
         applications: spec.applications.map((application) => ({
           ...application,
           time_current: {
-            version: 'protective-device-time-current.v1',
+            version,
             source_ref_ids: application.source_ref_ids,
             locator: 'Synthetic test sheet, bounded protective operation',
             thermal_state,
@@ -183,10 +191,12 @@ const curveCatalog = (thermal_state: PublishedTimeCurrent['thermal_state'], inpu
   });
 
 describe('time-current proof from the installed AC fault path', () => {
-  const catalog = curveCatalog('throughout_application');
+  const currentVersion = 'protective-device-time-current.v2';
+  const catalog = curveCatalog('throughout_application', base, currentVersion);
   let generated: ReturnType<typeof designDcSystems>;
   beforeAll(() => {
     generated = designDcSystems({ ...base, catalog });
+    captureEngineeringProof('e8-v24-curve-only', generated);
   }, 300_000);
 
   const read = (passport: ReturnType<typeof evaluateInstalledSystem>) => {
@@ -200,6 +210,14 @@ describe('time-current proof from the installed AC fault path', () => {
 
   it('retains adequate basic interruption and withstand when serial separation fails', () => {
     const site = read(passport());
+    expect(generated.schema_version).toBe('dc-system-design-result.v24');
+    expect(passport().evaluator_revision).toBe('installed-system-proof/1.28.0');
+    expect(
+      passport().input.architecture.power_topology.ac_system?.requirements.protection_selectivity,
+    ).toBeUndefined();
+    expect(parseEngineeringPassport(JSON.stringify(passport())).passport_digest).toBe(
+      passport().passport_digest,
+    );
     expect(site.status).toBe('satisfied');
     const comparison = site.time_current_coordination?.comparisons[0];
     expect(comparison).toMatchObject({
@@ -212,7 +230,10 @@ describe('time-current proof from the installed AC fault path', () => {
   });
 
   it('withholds the verdict on changed thermal authority and rejects forged portable output', () => {
-    const changed = evaluateInstalledSystem(passport().input, curveCatalog('cold_start_only'));
+    const changed = evaluateInstalledSystem(
+      passport().input,
+      curveCatalog('cold_start_only', base, currentVersion),
+    );
     expect(read(changed).time_current_coordination?.comparisons[0]?.result?.status).toBe(
       'unresolved',
     );
@@ -266,6 +287,57 @@ it('reports the two fitted split-phase line paths and neutral or PE returns inde
     expect(pe?.status).toBe('satisfied');
   }
   captureEngineeringProof('e8-ac-split-phase-advisory-selectivity', generated);
+
+  const topology = passport.input.architecture.power_topology;
+  const ac = topology.ac_system!;
+  const coupled = evaluateInstalledSystem(
+    {
+      ...passport.input,
+      architecture: {
+        ...passport.input.architecture,
+        power_topology: {
+          ...topology,
+          ac_system: {
+            ...ac,
+            requirements: {
+              ...ac.requirements,
+              protection_selectivity: {
+                ...ac.requirements.protection_selectivity!,
+                version: 'ac-protection-selectivity.v2',
+              },
+            },
+          },
+        },
+      },
+    },
+    catalog,
+  );
+  const coupledReceipt = coupled.decisions.find(({ id }) => id === decisionId)!.inputs as {
+    receipt: Receipt;
+  };
+  expect(coupledReceipt.receipt.version).toBe('automatic-ac-fault-receipt.v3');
+  const charger = coupledReceipt.receipt.sites.find(
+    ({ site_id }) => site_id === 'shore/l1_l2/ac.charger/input',
+  )!;
+  const coordination = charger.time_current_coordination!;
+  expect(coordination).toMatchObject({
+    scope: 'single_feed_common_trip_series_loop',
+    status: 'blocked',
+  });
+  expect(
+    coordination.comparisons.map(({ downstream_contact_id, upstream_contact_id }) => [
+      downstream_contact_id,
+      upstream_contact_id,
+    ]),
+  ).toEqual(
+    ['ac_line', 'ac_line_2'].flatMap((downstream) =>
+      ['ac_line', 'ac_line_2'].map((upstream) => [
+        'ac.charger-protection/through.' + downstream,
+        'ac.shore-protection/through.' + upstream,
+      ]),
+    ),
+  );
+  expect(charger.status).toBe('satisfied');
 }, 300_000);
 
 describe('project selectivity through fitted equipment and independent replay', () => {
@@ -395,6 +467,23 @@ describe('project selectivity through fitted equipment and independent replay', 
     );
   });
 
+  it('generates a portable v24 required-selectivity fit using the independent obligations', () => {
+    const current = {
+      ...proposed,
+      ac: {
+        ...proposed.ac,
+        protection_selectivity: {
+          ...requirement,
+          version: 'ac-protection-selectivity.v2' as const,
+        },
+      },
+    };
+    const generated = designDcSystems({ ...current, fitted_operation: fittedBasis(current) });
+    expect(generated.schema_version).toBe('dc-system-design-result.v24');
+    expect(generated.candidates[0]!.status).toBe('satisfied');
+    captureEngineeringProof('e8-v24-ac-required-selectivity', generated);
+  }, 300_000);
+
   it('holds conflicting bounds from the exact fitted upstream application', () => {
     const contradictory = protector('source', 0.08, 0.025);
     const catalog = proposed.catalog.map((product) =>
@@ -418,6 +507,141 @@ describe('project selectivity through fitted equipment and independent replay', 
                 }),
               ],
             }),
+          }),
+        ]),
+      },
+    });
+  });
+
+  it('reconstructs coordination obligations and holds a contradiction between curves alone', () => {
+    const installed = passport.input;
+    const topology = installed.architecture.power_topology;
+    const system = topology.ac_system!;
+    const revised = {
+      ...installed,
+      architecture: {
+        ...installed.architecture,
+        power_topology: {
+          ...topology,
+          ac_system: {
+            ...system,
+            requirements: {
+              ...system.requirements,
+              protection_selectivity: {
+                ...requirement,
+                version: 'ac-protection-selectivity.v2' as const,
+              },
+            },
+          },
+        },
+      },
+    };
+    const established = evaluateInstalledSystem(revised, proposed.catalog);
+    expect(established.evaluator_revision).toBe('installed-system-proof/1.28.0');
+    expect(selectivity(established)).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({
+            site_id: remoteId,
+            disposition: 'series_comparison',
+            status: 'satisfied',
+          }),
+          expect.objectContaining({ disposition: 'no_series_relationship', status: 'satisfied' }),
+          expect.objectContaining({ disposition: 'inapplicable', status: 'satisfied' }),
+        ]),
+      },
+    });
+    expect(parseEngineeringPassport(JSON.stringify(established)).passport_digest).toBe(
+      established.passport_digest,
+    );
+
+    const incompatible = protector('source', 0.02, 0.019);
+    const changedSpec = incompatible.circuit_protection!;
+    if (changedSpec.kind !== 'breaker') throw new Error('Expected fictional breaker');
+    expect(changedSpec.applications[0]!.total_clearing!.maximum_s).toBeGreaterThan(0.02);
+    const catalog = proposed.catalog.map((record) =>
+      record.id === source.id ? incompatible : record,
+    );
+    expect(selectivity(evaluateInstalledSystem(revised, catalog))).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({
+            site_id: remoteId,
+            disposition: 'series_comparison',
+            status: 'unresolved',
+          }),
+        ]),
+        sites: expect.arrayContaining([
+          expect.objectContaining({
+            site_id: remoteId,
+            coordination: expect.objectContaining({
+              comparisons: expect.arrayContaining([
+                expect.objectContaining({
+                  timing_evidence_conflicts: {
+                    upstream: expect.objectContaining({
+                      kind: 'contradictory_bounds',
+                      earliest_operation_lower_s: 0.02,
+                      latest_total_clearing_s: 0.019,
+                      curve_locator: expect.any(String),
+                    }),
+                    downstream: null,
+                  },
+                }),
+              ]),
+            }),
+          }),
+        ]),
+      },
+    });
+
+    const fitted = revised.architecture.power_topology.ac_system!;
+    const missingBolted: typeof revised = {
+      ...revised,
+      architecture: {
+        ...revised.architecture,
+        power_topology: {
+          ...revised.architecture.power_topology,
+          ac_system: {
+            ...fitted,
+            automatic_faults: {
+              ...fitted.automatic_faults!,
+              basis: {
+                ...fitted.automatic_faults!.basis,
+                cases: fitted.automatic_faults!.basis.cases.filter(
+                  ({ fault_class }) => fault_class !== 'l1_neutral',
+                ),
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(selectivity(evaluateInstalledSystem(missingBolted, proposed.catalog))).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({ reason: 'required_bolted_case_missing', status: 'unresolved' }),
+        ]),
+      },
+    });
+
+    const noCurves = revisedFixture(incompatible, {
+      circuit_protection: {
+        ...changedSpec,
+        applications: changedSpec.applications.map(({ time_current: _curves, ...app }) => app),
+      },
+    });
+    const missing = proposed.catalog.map((record) => (record.id === source.id ? noCurves : record));
+    expect(selectivity(evaluateInstalledSystem(revised, missing))).toMatchObject({
+      status: 'unresolved',
+      inputs: {
+        obligations: expect.arrayContaining([
+          expect.objectContaining({
+            site_id: remoteId,
+            disposition: 'series_comparison',
+            status: 'unresolved',
           }),
         ]),
       },

@@ -354,7 +354,7 @@ export interface AcDesignRequirements {
   /** Retained devices keyed by their exact fitted protective instance. */
   readonly fixed_protection?: Readonly<Record<string, string>>;
   readonly protection_selectivity?: {
-    readonly version: 'ac-protection-selectivity.v1';
+    readonly version: 'ac-protection-selectivity.v1' | 'ac-protection-selectivity.v2';
     readonly assumption_id: string;
     readonly kind: 'required' | 'advisory';
   };

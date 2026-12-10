@@ -1,3 +1,19 @@
+import type { ComponentLibraryRecord } from './component-library.js';
+
+export function hasCurrentTimeCurrentPublications(records: Iterable<ComponentLibraryRecord>) {
+  for (const { circuit_protection: protection } of records) {
+    if (
+      protection &&
+      protection.kind !== 'fuse_holder' &&
+      protection.applications.some(
+        (app) => app.time_current?.version === 'protective-device-time-current.v2',
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 export interface TimeCurrentPoint {
   /** Prospective amperes (RMS for AC) at the installed protective contact. */
   readonly current_a: number;
@@ -99,6 +115,77 @@ export function timeCurrentLowerBoundAt(
     const bound = boundsAt(section, current_a, current_a);
     if (bound) return bound.start * (1 - relativeArithmeticGuard);
   }
+}
+
+/** Both bounds describe the same device and applicable contact duty. On
+ * mixed transforms, require proof of ordering or leave consistency unresolved. */
+export function checkTimeCurrentConsistency(
+  { min, max }: TimeCurrentInterval,
+  { earliest_operation: earliest, latest_total_clearing: latest }: TimeCurrentBounds,
+) {
+  if (!earliest || !latest) return;
+  if (!validTimeCurrentSections(earliest) || !validTimeCurrentSections(latest)) {
+    return { kind: 'invalid_sections' as const };
+  }
+  const knots = [...earliest, ...latest].flatMap(({ points }) =>
+    points.map(({ current_a }) => current_a).filter((a) => min < a && a < max),
+  );
+  const boundaries = [...new Set([min, ...knots, max])].sort((a, b) => a - b);
+  const bound = (sections: readonly TimeCurrentSection[], start: number, end: number) =>
+    sections.map((section) => boundsAt(section, start, end)).find(Boolean);
+  const guardedLower = (seconds: number) => seconds * (1 - relativeArithmeticGuard);
+  for (const current_a of boundaries) {
+    const lower = bound(earliest, current_a, current_a)?.start;
+    const upper = bound(latest, current_a, current_a)?.start;
+    if (lower !== undefined && upper !== undefined && guardedLower(lower) > upper)
+      return {
+        kind: 'contradictory_bounds' as const,
+        current_a,
+        earliest_operation_lower_s: lower,
+        latest_total_clearing_s: upper,
+      };
+  }
+  for (let i = 1; i < boundaries.length; i++) {
+    const start = boundaries[i - 1]!;
+    const end = boundaries[i]!;
+    const lower = bound(earliest, start, end);
+    const upper = bound(latest, start, end);
+    if (!lower || !upper) continue;
+    // Identical transforms preserve the sign of the endpoint differences.
+    // Different transforms can cross within a span despite ordered endpoints.
+    if (
+      lower.interpolation !== upper.interpolation &&
+      Math.max(lower.start, lower.end) > Math.min(upper.start, upper.end)
+    )
+      return { kind: 'ordering_unestablished' as const, current_a: { min: start, max: end } };
+  }
+}
+
+/** Complete extrema across a single contact's independent prospective band.
+ * Interpolation is monotone within each supported segment. */
+export function timeCurrentExtrema(
+  { min, max }: TimeCurrentInterval,
+  sections: readonly TimeCurrentSection[] | undefined,
+) {
+  if (!sections || !validTimeCurrentSections(sections) || !positive(min) || max < min) return;
+  const knots = sections.flatMap(({ points }) =>
+    points.map(({ current_a }) => current_a).filter((a) => min < a && a < max),
+  );
+  const boundaries = [...new Set([min, ...knots, max])].sort((a, b) => a - b);
+  let earliest = Infinity;
+  let latest = 0;
+  for (let i = 0; i < Math.max(1, boundaries.length - 1); i++) {
+    const start = boundaries[i]!;
+    const end = boundaries[i + 1] ?? start;
+    const bound = sections.map((section) => boundsAt(section, start, end)).find(Boolean);
+    if (!bound) return;
+    earliest = Math.min(earliest, bound.start, bound.end);
+    latest = Math.max(latest, bound.start, bound.end);
+  }
+  return {
+    min: earliest * (1 - relativeArithmeticGuard),
+    max: latest * (1 + relativeArithmeticGuard),
+  };
 }
 
 export type TimeCurrentRelation =

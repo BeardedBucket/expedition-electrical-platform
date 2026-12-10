@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
@@ -86,12 +87,14 @@ export function verifyInstalledFittedOperation(
               : undefined;
           })
         : [];
+    const ampacity = correctedConductorAmpacity(leg, (id) => projectWitness(context, id));
     return (
+      ampacity !== undefined &&
       terminalLimits.every((limit) => limit !== undefined && entry.maximum_current_a <= limit) &&
       contacts.every((rows) => rows.length === 1) &&
       r === entry.conductor_ohm &&
       contacts.reduce((sum, rows) => sum + rows[0]!.resistance_ohm, 0) === entry.contact_ohm &&
-      entry.maximum_current_a <= leg.thermal.ampacity_a
+      entry.maximum_current_a <= ampacity
     );
   };
   const radials: ReturnType<typeof solveFittedDcRadial>[] = [];

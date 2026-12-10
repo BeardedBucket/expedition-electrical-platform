@@ -1,3 +1,4 @@
+import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { calculateConductor, conversionPowerToCurrent } from './calculations.js';
 import type { ComponentLibraryRecord } from './component-library.js';
@@ -133,13 +134,21 @@ function attachment(
   };
 }
 
+const correctionAuthority = (input: DcDesignInput, id: string) =>
+  input.assumptions.some(
+    (row) => row.id === id && row.origin === 'project' && row.statement.trim(),
+  );
+
 function proposeLead(
   wire: Wire,
   watts: number,
   volts: number,
   length_m: number,
   cables: readonly DcDesignCable[],
-  basis: DcDesignInput['installation'] & { readonly automaticFaultProof?: boolean },
+  basis: DcDesignInput['installation'] & {
+    readonly automaticFaultProof?: boolean;
+    readonly correctionAuthority: (id: string) => boolean;
+  },
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
   to: Endpoint | undefined,
@@ -162,7 +171,7 @@ function proposeLead(
   const candidates = (applicableStock && applicableStock.length ? applicableStock : cables).map(
     (cable) => {
       const leg = cable.cable;
-      const thermal = leg.thermal;
+      const ampacity = correctedConductorAmpacity(leg, basis.correctionAuthority, basis.ambient_c);
       const resistance = leg.resistance;
       const current_a = watts / volts;
       const design_current_a = watts / (volts - basis.maximum_drop_v);
@@ -241,14 +250,15 @@ function proposeLead(
             ).mating_verified,
         );
       const checks = [
-        thermal &&
-          (thermal.ampacity_a < minimumProtectedCurrent ||
-          ((!parallel || positive) && thermal.ampacity_a < positiveA) ||
-          ((!parallel || negative) && thermal.ampacity_a < negativeA)
+        ampacity !== undefined
+          ? ampacity < minimumProtectedCurrent ||
+            ((!parallel || positive) && ampacity < positiveA) ||
+            ((!parallel || negative) && ampacity < negativeA)
             ? false
             : !parallel || (positive && negative)
               ? true
-              : undefined),
+              : undefined
+          : undefined,
         leg.insulation_voltage_v === undefined ? undefined : leg.insulation_voltage_v >= volts,
         design_drop_v === null ? undefined : design_drop_v <= basis.maximum_drop_v,
       ];
@@ -508,6 +518,7 @@ export function fitDcDesign(
   const { fault, ...installation } = input.installation;
   const basis = {
     ...installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     automaticFaultProof: usesAutomaticDcFaults(input),
     ...(fault &&
     input.assumptions.some(
@@ -912,7 +923,10 @@ export function fitDcDesign(
     const current = watts / receivingVoltage;
     const cableCeiling = Math.max(
       0,
-      ...input.cables.map(({ cable }) => cable.thermal?.ampacity_a ?? 0),
+      ...input.cables.map(
+        ({ cable }) =>
+          correctedConductorAmpacity(cable, basis.correctionAuthority, basis.ambient_c) ?? 0,
+      ),
     );
     const screening = rankDiscreteProtection(
       available.map(({ rating }, index) => {
@@ -1496,6 +1510,7 @@ export function fitDcPvArray(
   if (volts <= routing.maximum_string_drop_v) return;
   const basis = {
     ...input.installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     assumption_id: routing.assumption_id,
     maximum_drop_v: routing.maximum_string_drop_v,
   };
@@ -1861,6 +1876,7 @@ export function fitDcStorageInterconnections(
   endpoints.set(hub, terminal);
   const basis = {
     ...input.installation,
+    correctionAuthority: (id: string) => correctionAuthority(input, id),
     maximum_drop_v: routing.maximum_string_drop_v,
     ...(installed && combinedFault ? { fault: combinedFault } : {}),
   };

@@ -36,6 +36,7 @@ import { acFaultQualification, type InterruptingApplication } from './installed-
 import { statusOf } from './nominal-domain-semantics.js';
 import { passportDigest } from './portable-json.js';
 import {
+  checkTimeCurrentConsistency,
   compareTimeCurrentSelectivity,
   timeCurrentLowerBoundAt,
 } from './protective-device-time-current.js';
@@ -426,8 +427,8 @@ function evaluateProtection(
 }
 
 /** Each contact on the verified single-feed series line carries the same
- * prospective current. Joint contributions and coupled poles need a separate
- * comparison that respects each contact's current and operating states. */
+ * prospective current. A verified common-trip line-to-line loop has two
+ * matched poles per device. Joint contributions still require contact duties. */
 function seriesProtectionCoordination(
   input: Installation,
   mode: Mode,
@@ -442,33 +443,81 @@ function seriesProtectionCoordination(
   const contacts = outgoing.filter(({ id }) => input.protective_contacts.has(id)).reverse();
   const returnContacts =
     faultClass === 'l1_l2' ? returning.filter(({ id }) => input.protective_contacts.has(id)) : [];
-  const series = [contacts, returnContacts].filter((line) => line.length >= 2);
+  const revised = input.selectivity?.version === 'ac-protection-selectivity.v2';
+  const fitted = ({ id }: AcFaultEdge) => input.protection(mode, id, joint);
+  const application = (edge: AcFaultEdge) => fitted(edge)?.application;
+  const commonTrip = (a: AcFaultEdge | undefined, b: AcFaultEdge | undefined) => {
+    const first = a && fitted(a);
+    const second = b && fitted(b);
+    return !!(
+      first?.common_trip &&
+      second?.common_trip &&
+      first.instance_id === second.instance_id
+    );
+  };
+  // Each complete single-feed line-to-line loop carries the same series
+  // current on both live poles. Coupled operation needs two matched devices,
+  // each with actual contacts in the same downstream/upstream position.
+  const coupled =
+    faultClass === 'l1_l2' &&
+    contacts.length >= 2 &&
+    contacts.length === returnContacts.length &&
+    contacts.every((edge, index) => commonTrip(edge, returnContacts[index]));
+  const series =
+    revised && coupled
+      ? [contacts, returnContacts].flatMap(([downstream]) =>
+          [contacts, returnContacts].map((line) => [downstream!, ...line.slice(1)]),
+        )
+      : [contacts, returnContacts].filter((line) => line.length >= 2);
   if (!series.length) return;
-  const application = ({ id }: AcFaultEdge) => input.protection(mode, id, joint)?.application;
   if (
     !input.selectivity &&
     !series.some((line) => line.some((edge) => application(edge)?.time_current))
   )
     return;
+  const revisedTiming =
+    revised ||
+    series.some((line) =>
+      line.some(
+        (edge) => application(edge)?.time_current?.version === 'protective-device-time-current.v2',
+      ),
+    );
   const scope =
     !contextEstablished || !fault || !frequency
       ? 'effective_fault_scope_unresolved'
-      : joint || faultClass === 'l1_l2'
+      : joint || (faultClass === 'l1_l2' && !(revised && coupled))
         ? 'joint_or_coupled_contact_duty_unresolved'
-        : 'single_feed_series_line';
+        : faultClass === 'l1_l2'
+          ? 'single_feed_common_trip_series_loop'
+          : 'single_feed_series_line';
   const curve = (application: InterruptingApplication | undefined) => {
     const claim = application?.time_current;
     const applicable =
       claim &&
       fault &&
       frequency &&
-      scope === 'single_feed_series_line' &&
+      (scope === 'single_feed_series_line' || scope === 'single_feed_common_trip_series_loop') &&
       claim.thermal_state === 'throughout_application' &&
       application?.frequency_hz &&
       acFaultBandContains(application.frequency_hz, frequency) &&
       acFaultQualification(claim.conditions, fault, 'clearing') === 'satisfied'
         ? claim
         : undefined;
+    if (
+      applicable &&
+      fault &&
+      (revised || applicable.version === 'protective-device-time-current.v2')
+    ) {
+      const disagreement = checkTimeCurrentConsistency(fault.prospective_a, applicable);
+      if (disagreement)
+        return {
+          conflict: {
+            ...disagreement,
+            curve_source_ref_ids: applicable.source_ref_ids,
+            curve_locator: applicable.locator,
+          },
+        };
+    }
     const clearing = application?.total_clearing;
     if (
       !applicable ||
@@ -555,7 +604,9 @@ function seriesProtectionCoordination(
     ),
   );
   return {
-    version: 'installed-ac-time-current-coordination.v1',
+    version: revisedTiming
+      ? 'installed-ac-time-current-coordination.v2'
+      : 'installed-ac-time-current-coordination.v1',
     authority: input.selectivity?.kind ?? 'advisory',
     scope,
     status,
@@ -1345,6 +1396,21 @@ function evaluateSite(
     envelopeStatus === 'satisfied',
     joint || !!parallel,
   );
+  const applicableContacts = [
+    (outgoing ?? []).filter(({ id }) => input.protective_contacts.has(id)),
+    item.fault_class === 'l1_l2'
+      ? (returning ?? []).filter(({ id }) => input.protective_contacts.has(id))
+      : [],
+  ];
+  const coordinationPath =
+    !physical ||
+    (item.fault_class === 'l1_l2' &&
+      applicableContacts[1]!.length === 0 &&
+      applicableContacts[0]!.length > 1)
+      ? 'unestablished'
+      : applicableContacts.some((line) => line.length > 1)
+        ? 'series'
+        : 'no_series_relationship';
   return {
     ...scope,
     site_id,
@@ -1371,6 +1437,9 @@ function evaluateSite(
       : {}),
     protections: parallel ? (parallelShared?.protections ?? []) : evaluated.protections,
     ...(coordination ? { time_current_coordination: coordination } : {}),
+    ...(input.selectivity?.version === 'ac-protection-selectivity.v2'
+      ? { coordination_path: coordinationPath }
+      : {}),
     ...(parallel ? { parallel_contributions: parallelRows } : {}),
     exposures,
     status: statusOf([
@@ -1784,8 +1853,38 @@ export function evaluateInstalledAcFaults(input: Installation) {
       .filter(({ state }) => state !== 'unavailable')
       .map(({ mode }) => compared(single.some((site) => site.mode === mode) || undefined)),
   ]);
+  const selectivityInventory = input.selectivity?.version === 'ac-protection-selectivity.v2';
+  const coordinationSites = selectivityInventory
+    ? new Map(sites.map((site) => [site.site_id, site]))
+    : undefined;
+  const coordinationObligations = coordinationSites
+    ? dispositions.map((row) => {
+        const site = coordinationSites.get(row.site_id);
+        const comparison = site?.time_current_coordination;
+        const disposition =
+          row.disposition === 'isolated' || row.disposition === 'inapplicable'
+            ? row.disposition
+            : site?.coordination_path === 'no_series_relationship'
+              ? 'no_series_relationship'
+              : site?.coordination_path === 'series' && comparison
+                ? 'series_comparison'
+                : 'unresolved';
+        const status: PassportStatus =
+          disposition === 'series_comparison'
+            ? comparison!.status
+            : disposition === 'unresolved'
+              ? 'unresolved'
+              : 'satisfied';
+        return { site_id: row.site_id, mode: row.mode, disposition, status, reason: row.reason };
+      })
+    : undefined;
   const receipt = {
-    version: current ? 'automatic-ac-fault-receipt.v2' : 'automatic-ac-fault-receipt.v1',
+    version:
+      selectivityInventory && current
+        ? 'automatic-ac-fault-receipt.v3'
+        : current
+          ? 'automatic-ac-fault-receipt.v2'
+          : 'automatic-ac-fault-receipt.v1',
     source_inventory: input.feeds,
     sites,
     joint_scope_digest: joint_scope_digest ?? null,
@@ -1793,6 +1892,7 @@ export function evaluateInstalledAcFaults(input: Installation) {
       ? statusOf([inventory, ...dispositions.map(({ status }) => status)])
       : inventory,
     ...(current ? { dispositions, joint_study_conditions: jointConditions ?? null } : {}),
+    ...(coordinationObligations ? { coordination_obligations: coordinationObligations } : {}),
   };
   return {
     receipt,

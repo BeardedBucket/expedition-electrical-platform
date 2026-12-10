@@ -23,7 +23,10 @@ export interface DcFaultSourcePremise {
 
 export interface AutomaticDcFaultBasis {
   readonly version:
-    'automatic-dc-fault-basis.v1' | 'automatic-dc-fault-basis.v2' | 'automatic-dc-fault-basis.v3';
+    | 'automatic-dc-fault-basis.v1'
+    | 'automatic-dc-fault-basis.v2'
+    | 'automatic-dc-fault-basis.v3'
+    | 'automatic-dc-fault-basis.v4';
   /** The design premise locates both single-pole breaker terminals beside the
    * named branch return connection. Fitting binds the actual rail terminal. */
   readonly branch_return_taps?: readonly {
@@ -31,6 +34,14 @@ export interface AutomaticDcFaultBasis {
     readonly assumption_id: string;
   }[];
   readonly assumption_id: string;
+  readonly selectivity?: {
+    readonly version: 'dc-protection-selectivity.v1';
+    readonly assumption_id: string;
+    readonly kind: 'required' | 'advisory';
+    /** States after opening remain within the qualified radial fault model.
+     * This does not grant restart, backfeed redistribution or waveform credit. */
+    readonly interruption: 'radial_open_only';
+  };
   /** Complete bounded design cases apply across the declared source state
    * and all temperatures covered by the installed conductor premise. */
   readonly conductor_temperature_c: Range;
@@ -76,7 +87,8 @@ export interface AutomaticDcFaultBasis {
 
 export const usesPhysicalDcFaultGeometry = (basis: AutomaticDcFaultBasis | undefined) =>
   basis?.version === 'automatic-dc-fault-basis.v2' ||
-  basis?.version === 'automatic-dc-fault-basis.v3';
+  basis?.version === 'automatic-dc-fault-basis.v3' ||
+  basis?.version === 'automatic-dc-fault-basis.v4';
 
 export interface InstalledBranchFaultTap {
   readonly protective_edge_id: string;
