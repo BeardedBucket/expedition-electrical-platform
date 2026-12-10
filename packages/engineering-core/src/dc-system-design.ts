@@ -897,18 +897,32 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
   const prioritizeFitted = input.mission
     ? (result: object) => ('mission' in result && result.mission !== undefined ? 1 : 0)
     : undefined;
+  // Give the exact equipment owning an automatic placement a turn before
+  // unrelated cable and protection alternatives consume the fit budget.
+  // Every retry still goes through electrical selection and installed proof.
+  const placementChoices = new Set(
+    input.installation_alternatives?.flatMap((plan) =>
+      (plan.placement_search ?? []).flatMap(({ instance_id }) =>
+        instance_id.startsWith('anchor.')
+          ? ['distribution:' + instance_id.slice('anchor.'.length)]
+          : ['role:' + instance_id, 'ac:equipment:' + instance_id],
+      ),
+    ),
+  );
   const prioritizeProtection =
     input.installation_alternatives || usesAutomaticDcFaults(input) || usesBroaderAc(input)
       ? (choice: string) =>
           choice.startsWith('installation:')
-            ? 4
-            : usesAutomaticAcFaults(input) &&
-                choice.startsWith('ac:equipment:') &&
-                choice.includes('-protection')
-              ? 3
-              : choice.startsWith('ac:line:')
-                ? 2
-                : Number(choice.startsWith('protector:'))
+            ? 5
+            : placementChoices.has(choice)
+              ? 4
+              : usesAutomaticAcFaults(input) &&
+                  choice.startsWith('ac:equipment:') &&
+                  choice.includes('-protection')
+                ? 3
+                : choice.startsWith('ac:line:')
+                  ? 2
+                  : Number(choice.startsWith('protector:'))
       : undefined;
   if (input.ac) {
     const design = input.ac;

@@ -7,6 +7,7 @@ import type { ProposedInstallation } from '../src/practical-installation-contrac
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import {
   bundledPvAlternative,
+  compactPanelAlternative,
   controlOutgoing,
   e9AcReference,
   e9PvReference,
@@ -150,12 +151,22 @@ describe('E9 practical installed acceptance', () => {
             ? { ...row, length: { kind: 'proposed', one_way_m: 19 } }
             : row,
         ),
+        terminations: plan.terminations.map((row) =>
+          row.conductor_id === line ? { ...row, point_id: 'unapproved-termination-point' } : row,
+        ),
         settings: plan.settings.map((row) =>
           row.instance_id === primary ? { ...row, proposed: 'secondary' } : row,
         ),
       });
       expect(changed.practical_installation?.status.thermal).toBe('blocked');
       expect(changed.practical_installation?.status.connection).toBe('blocked');
+      expect(changed.practical_installation?.findings).toContainEqual(
+        expect.objectContaining({
+          subject_id: expect.stringContaining(line),
+          id: expect.stringContaining('"termination"'),
+          status: 'blocked',
+        }),
+      );
       expect(changed.practical_installation?.status.configuration).toBe('blocked');
       const warm = replay(passport, {
         ...plan,
@@ -189,13 +200,23 @@ describe('E9 practical installed acceptance', () => {
 
   it(
     'reconstructs the fitted DC and PV equipment, factory leads and exact kit purchase quantities',
-    { timeout: 180_000 },
+    { timeout: 300_000 },
     () => {
       const { input, plan } = e9PvReference();
+      const bundled = bundledPvAlternative(plan);
+      const inadequateConduit: ProposedInstallation = {
+        ...bundled,
+        id: 'admissible-conduit-with-insufficient-ampacity',
+        routes: bundled.routes.map((route) =>
+          route.environment === 'fixture-conduit'
+            ? { ...route, environment: 'fixture-insulated-conduit' }
+            : route,
+        ),
+      };
       const { design, candidate, receipt, passport } = candidatePassport({
         ...input,
-        max_design_attempts: 2,
-        installation_alternatives: [plan, bundledPvAlternative(plan)],
+        max_design_attempts: 3,
+        installation_alternatives: [plan, bundled, inadequateConduit],
       });
       expect(receipt.voltage_domains.some(({ kind }) => kind === 'pv_dc')).toBe(true);
       expect(candidate.practical?.electrical).toBe('satisfied');
@@ -236,6 +257,11 @@ describe('E9 practical installed acceptance', () => {
           expect.objectContaining({ id: controlOutgoing, area_mm2: 4, length_basis: 'proposed' }),
         ]),
       });
+      expect(routed[2]).toMatchObject({
+        plan_id: inadequateConduit.id,
+        electrical: 'blocked',
+        proposed_installation: 'satisfied',
+      });
       const installed = passport.input.architecture.power_topology.proposed_installation!;
       const missing = replay(passport, {
         ...installed,
@@ -257,6 +283,29 @@ describe('E9 practical installed acceptance', () => {
         parseDcDesign(JSON.stringify({ ...body, result_digest: passportDigest(body) })),
       ).toThrow();
       captureEngineeringProof('e9-a-c-dc-pv-kit-installation', design);
+      const compact = compactPanelAlternative(input, plan);
+      const alternate = candidatePassport(compact.input);
+      expect(
+        alternate.candidate.status,
+        JSON.stringify(
+          alternate.candidate.search.attempts.map(({ choices, status }) => ({
+            panel: choices['distribution:demand.controls'],
+            status,
+          })),
+        ),
+      ).toBe('satisfied');
+      expect(alternate.candidate.search.attempts[0]?.status).toBe('unresolved');
+      expect(
+        alternate.receipt.equipment.find(({ instance_id }) => instance_id === compact.owner)
+          ?.placement,
+      ).toMatchObject({
+        component_id: compact.compactPanelId,
+        location_id: 'controls-access-pocket',
+      });
+      expect(parseDcDesign(JSON.stringify(alternate.design)).result_digest).toBe(
+        alternate.design.result_digest,
+      );
+      captureEngineeringProof('e9-d-equipment-alternative', alternate.design);
     },
   );
 
@@ -298,6 +347,35 @@ describe('E9 practical installed acceptance', () => {
             status: 'blocked',
           }),
         ]),
+      );
+      const undersized = replay(passport, {
+        ...plan,
+        locations: [
+          { ...locationPlan, volume: { ...locationPlan.volume, size_mm: [35, 100, 100] } },
+        ],
+      }).practical_installation!;
+      expect(undersized.findings).toContainEqual(
+        expect.objectContaining({
+          subject_id: primary,
+          id: expect.stringContaining('"body"'),
+          status: 'blocked',
+        }),
+      );
+      const fixed = plan.fixed_placements[0]!;
+      const shiftedFixed = replay(passport, {
+        ...plan,
+        placements: plan.placements.map((row) =>
+          row.instance_id === fixed.instance_id
+            ? { ...row, origin_mm: [row.origin_mm[0] + 1, row.origin_mm[1], row.origin_mm[2]] }
+            : row,
+        ),
+      }).practical_installation!;
+      expect(shiftedFixed.findings).toContainEqual(
+        expect.objectContaining({
+          subject_id: fixed.instance_id,
+          id: expect.stringContaining('"fixed"'),
+          status: 'blocked',
+        }),
       );
       const evidence = {
         subject_id: primary,

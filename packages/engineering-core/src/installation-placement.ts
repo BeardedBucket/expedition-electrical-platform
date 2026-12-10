@@ -246,7 +246,11 @@ export function evaluatePlacement(
     if (body && location && basis && placement?.component_id === product.id) {
       bodies.set(id, { location: location.id, box: body });
     } else if (location) unmodeled.add(location.id);
-    else if (!placement) for (const locationId of locations.keys()) unmodeled.add(locationId);
+    else if (!placement) {
+      const permitted = plan.placement_search?.find(({ instance_id }) => instance_id === id);
+      for (const locationId of permitted?.allowed_location_ids ?? locations.keys())
+        unmodeled.add(locationId);
+    }
     return {
       id,
       placement: placement ?? null,

@@ -282,6 +282,17 @@ export function e9PvReference(): { input: DcDesignInput; plan: ProposedInstallat
                 bundle_size: 2,
                 factor: 0.5,
               },
+              {
+                ...publication,
+                installation: {
+                  ...installed,
+                  environment: 'fixture-insulated-conduit',
+                  current_carrying_conductors: 2,
+                },
+                routing: 'conduit',
+                bundle_size: 2,
+                factor: 0.1,
+              },
             ],
           },
         },
@@ -341,5 +352,58 @@ export function bundledPvAlternative(plan: ProposedInstallation): ProposedInstal
           }
         : route,
     ),
+  };
+}
+
+export function compactPanelAlternative(input: DcDesignInput, plan: ProposedInstallation) {
+  const owner = 'anchor.demand.controls';
+  const pocket = 'controls-access-pocket';
+  const placed = plan.placements.find(({ instance_id }) => instance_id === owner)!;
+  const original = input.catalog.find(({ id }) => id === placed.component_id)!;
+  const compactPanel = published(
+    { ...original, id: 'fixture.aster.zz-e9-compact-panel', model: 'Fictional compact panel' },
+    { dimensions_mm: { x: 40, y: 30, z: 20 } },
+  );
+  const tallPanel = published(original, { dimensions_mm: { x: 40, y: 30, z: 120 } });
+  const scopedRoutes = new Set(
+    plan.terminations
+      .filter(({ endpoint_id }) => endpoint_id === 'demand.controls' || endpoint_id === owner)
+      .map(({ conductor_id }) => conductor_id),
+  );
+  const alternative: ProposedInstallation = {
+    ...plan,
+    id: 'compact-controls-panel',
+    locations: [
+      ...plan.locations.map((row) => ({
+        ...row,
+        volume: { ...row.volume, size_mm: [row.volume.size_mm[0], row.volume.size_mm[1], 200] },
+      })),
+      {
+        id: pocket,
+        surface_kind: 'cabinet-floor',
+        volume: { origin_mm: origin, size_mm: [100, 100, 80] },
+        obstructions: [],
+      },
+    ],
+    placements: plan.placements.filter(({ instance_id }) => instance_id !== owner),
+    placement_search: [{ instance_id: owner, allowed_location_ids: [pocket] }],
+    routes: plan.routes.map((row) =>
+      scopedRoutes.has(row.conductor_id)
+        ? { ...row, location_ids: [...row.location_ids, pocket] }
+        : row,
+    ),
+  };
+  return {
+    owner,
+    compactPanelId: compactPanel.id,
+    input: {
+      ...input,
+      catalog: [
+        ...input.catalog.map((row) => (row.id === tallPanel.id ? tallPanel : row)),
+        compactPanel,
+      ],
+      max_design_attempts: 2,
+      installation_alternatives: [alternative],
+    } satisfies DcDesignInput,
   };
 }

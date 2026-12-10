@@ -120,3 +120,27 @@ commissioning prerequisites for human review.
 | Settings and existing electrical premise                               | Published unit or supported choice, instance binding and dependencies | Reviewed equipment setting and project proposal, `evaluateSettings` and installed evaluators                      | Compatible, mismatched and missing settings                    |
 | Commissioning and field evidence                                       | Exact task, instance, point or conductor, proposal digest             | Project inspection evidence and installed receipt                                                                 | Planned, reported, independently verified and adverse          |
 | Structured connections and recommendation                              | Stable IDs, project preference and identified scopes                  | Installed topology, real fitted inventory and Phase 6 comparisons                                                 | Portable replay, independently checked mutations               |
+
+## Fictional production references
+
+The [E9 acceptance suite](../packages/engineering-core/tests/e9-practical-installation.test.ts)
+generates the electrical designs through the production entry point and
+independently reconstructs the portable outputs.
+
+- A and C share a 24 V house-system reference with separate converter and
+  photovoltaic domains. The controls conductor is 4 mm² on the 0.85 m open
+  route and 16 mm² on the 2 m qualified conduit route. The insulated conduit
+  permits physical fitting and blocks electrical qualification on available
+  ampacity. The exact designs retain factory cable assemblies, retained
+  battery units, one installed and one unused kit clip, and one separately
+  purchased three-piece pack for two required sleeves.
+- B retains the same-phase coordinated AC fault study at its qualified 2 m
+  line route. A fit with a 2.5 m line stays unresolved for fault qualification
+  because the study covers the original route. The selected ventilated panel
+  arrangement retains exact line, neutral and PE leads and supported
+  coordination settings.
+- D exercises the mounting envelope, service access, thermal derating,
+  settings, retained quantities and commissioning scope. A compact 12 V
+  distribution panel fits an allowed pocket with limited depth. A missing
+  route retains provisional one-way sizing guidance and leaves physical
+  installation applicability unresolved.
