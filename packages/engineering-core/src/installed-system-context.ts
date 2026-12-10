@@ -10,6 +10,7 @@ import {
 } from './project-policy-authority.js';
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
@@ -236,8 +237,17 @@ const usesExactBroaderAcProof = (input: WholeSystemEvaluationInput) =>
 const usesBroaderAcProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.ac_system?.version === 'installed-ac-system.v4';
 const usesPhysicalFaultSites = (input: WholeSystemEvaluationInput) =>
-  input.architecture.power_topology.automatic_dc_faults?.basis.version ===
-  'automatic-dc-fault-basis.v2';
+  usesPhysicalDcFaultGeometry(input.architecture.power_topology.automatic_dc_faults?.basis);
+const usesIntegratedProtectionProof = (input: WholeSystemEvaluationInput) => {
+  const topology = input.architecture.power_topology;
+  return (
+    input.requirements.standards_plan?.registry_version === 'expedition-2026-12-09.v2' ||
+    topology.automatic_dc_faults?.basis.version === 'automatic-dc-fault-basis.v3' ||
+    topology.ac_system?.requirements.protection_selectivity !== undefined ||
+    topology.ac_system?.requirements.fixed_protection !== undefined ||
+    !!topology.installed_circuits?.some((circuit) => circuit.protection_design !== undefined)
+  );
+};
 const usesAutomaticFaultProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.automatic_dc_faults !== undefined;
 const usesCompleteFittedProof = (input: WholeSystemEvaluationInput) =>
@@ -256,7 +266,7 @@ const usesExpandedFitProof = (input: WholeSystemEvaluationInput) =>
   input.architecture.power_topology.fitted_conductors?.some(
     (run) => run.fault_return_wire_edge_id !== undefined || run.parallel_feeder !== undefined,
   );
-export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
+const historicalInstalledProofRevision = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
     ? usesCompletedPracticalAcProof(input)
       ? 'installed-system-proof/1.26.0'
@@ -306,7 +316,7 @@ export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
                                         input.architecture.power_topology.shared_dc_cables
                                       ? INSTALLED_STORAGE_EVALUATOR_REVISION
                                       : WHOLE_SYSTEM_EVALUATOR_REVISION;
-export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
+const historicalInstalledProofRuleData = (input: WholeSystemEvaluationInput) =>
   usesPracticalAcProof(input)
     ? usesCompletedPracticalAcProof(input)
       ? completedPracticalAcRuleData
@@ -349,10 +359,29 @@ export const installedProofRuleData = (input: WholeSystemEvaluationInput) =>
                                   ? pvExactRuleData
                                   : input.architecture.power_topology.pv_array
                                     ? pvRuleData
-                                    : installedProofRevision(input) ===
+                                    : historicalInstalledProofRevision(input) ===
                                         INSTALLED_STORAGE_EVALUATOR_REVISION
                                       ? storageRuleData
                                       : installedSystemRuleData;
+
+export const installedProofRevision = (input: WholeSystemEvaluationInput) =>
+  usesIntegratedProtectionProof(input)
+    ? 'installed-system-proof/1.27.0'
+    : historicalInstalledProofRevision(input);
+
+export function installedProofRuleData(input: WholeSystemEvaluationInput) {
+  const legacy = historicalInstalledProofRuleData(input);
+  if (!usesIntegratedProtectionProof(input)) return legacy;
+  return {
+    ...legacy,
+    version: '1.27.0',
+    assumptions: [
+      ...('assumptions' in legacy ? legacy.assumptions : []),
+      'Declared project protection requirements and advisory margins have separate authority and qualification.',
+      'A wider exact DC protector study constrains clearing and interruption. Its aggregate current leaves per-part exposure unresolved until that duty is established.',
+    ],
+  };
+}
 
 export { statusOf, dcKind } from './nominal-domain-semantics.js';
 export const severityOf = (status: PassportStatus) =>

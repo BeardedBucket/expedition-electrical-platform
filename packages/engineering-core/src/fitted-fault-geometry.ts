@@ -1,6 +1,6 @@
 import type { ComponentLibraryRange as Range } from './component-library.js';
 import { addFaultBands, faultBand } from './dc-fault-network.js';
-import type { AutomaticDcFaultBasis } from './dc-fault-contracts.js';
+import { usesPhysicalDcFaultGeometry, type AutomaticDcFaultBasis } from './dc-fault-contracts.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedRunEvidence } from './fitted-route-evidence.js';
 import type { InstalledPowerEdge } from './installed-power-topology.js';
@@ -118,7 +118,7 @@ export function fittedFaultGeometry(
         if (
           !tie ||
           !relation?.[0] ||
-          (basis.version === 'automatic-dc-fault-basis.v2' &&
+          (usesPhysicalDcFaultGeometry(basis) &&
             tie.rail_layout !== 'terminal_spokes_to_common_node')
         )
           return;
@@ -126,7 +126,7 @@ export function fittedFaultGeometry(
           instance_id: instance,
           relationship_id: relation[0].id,
           evidence: tie,
-          ...(basis.version === 'automatic-dc-fault-basis.v2'
+          ...(usesPhysicalDcFaultGeometry(basis)
             ? { point_id: point.id, conductor: term.conductor }
             : {}),
         });

@@ -10,7 +10,15 @@ export const CIRCUIT_SCOPES = [
 ] as const;
 export type CircuitScope = (typeof CIRCUIT_SCOPES)[number];
 export type InstallationClass =
-  'rv' | 'van' | 'trailer' | 'park_model' | 'boat' | 'building' | 'workshop' | 'off_grid';
+  | 'rv'
+  | 'van'
+  | 'trailer'
+  | 'park_model'
+  | 'boat'
+  | 'building'
+  | 'workshop'
+  | 'off_grid'
+  | 'mobile_transportable_unit';
 export type Assessment = 'new' | 'modification' | 'existing';
 export type Duty = 'continuous' | 'noncontinuous' | 'unknown';
 export type SizingTarget = 'conductor' | 'ocpd';

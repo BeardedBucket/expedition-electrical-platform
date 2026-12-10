@@ -1,6 +1,7 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import data from '../../../data/rules/electrical-standards-registry.v1.json' with { type: 'json' };
+import additions from '../../../data/rules/electrical-standards-registry.v2-additions.json' with { type: 'json' };
 import registrySchema from '../../../data/schemas/electrical-standards-registry.schema.json' with { type: 'json' };
 import planSchema from '../../../data/schemas/electrical-standards-plan.schema.json' with { type: 'json' };
 import { passportDigest } from './portable-json.js';
@@ -94,7 +95,13 @@ assertRegistry(shippedRegistry);
 freeze(shippedRegistry);
 // Keep released snapshots here when introducing a later version. Selection
 // and replay address the version explicitly and never substitute a later one.
-const registries: readonly StandardsRegistry[] = [shippedRegistry];
+const newerRegistry: StandardsRegistry = {
+  version: additions.version,
+  profiles: [...shippedRegistry.profiles, ...(additions as StandardsRegistry).profiles],
+};
+assertRegistry(newerRegistry);
+freeze(newerRegistry);
+const registries: readonly StandardsRegistry[] = [shippedRegistry, newerRegistry];
 export const electricalStandardsRegistry = shippedRegistry;
 
 export function validateProjectDefault(policy: ProjectDefaultPolicy) {

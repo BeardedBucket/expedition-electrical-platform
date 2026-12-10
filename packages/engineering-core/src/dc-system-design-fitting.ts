@@ -37,6 +37,7 @@ import type { InstalledReturnLink } from './installed-return-path.js';
 import type { FittedWiringHandoff, bindProductSelection } from './product-selection-handoff.js';
 import type { ProductSelectionResult } from './product-selection.js';
 import { rankDiscreteProtection } from './discrete-protection-selection.js';
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import {
   matingPoint,
   pvCableAssemblyFit,
@@ -952,6 +953,12 @@ export function fitDcDesign(
         ]),
     );
     if (!device || !load || length <= basis.source_to_protector_length_m) {
+      if (load?.protection_design || load?.standards_circuit_id)
+        return {
+          status: 'unresolved' as const,
+          issue:
+            'No exact fitted protection position for declared branch requirements at ' + load.id,
+        };
       const mainFeeder = paired.some(
         (edge) => edge.from === 'house' && edge.to === 'domain.distribution.house',
       );
@@ -1165,6 +1172,12 @@ export function fitDcDesign(
       ?.circuit_operating_envelopes?.find(
         (e) => e.use === 'load' && !e.additional_conditions?.length,
       );
+    if (load.standards_circuit_id && (!sourceEnvelope || !loadEnvelope))
+      return {
+        status: 'unresolved' as const,
+        issue:
+          'Applicable standards sizing needs established branch operating envelopes at ' + load.id,
+      };
     installed_circuits.push({
       supply_id,
       protective_edge_id: contact.id,
@@ -1174,6 +1187,7 @@ export function fitDcDesign(
           ? (branchFault.working_voltage_v as DcDesignFault['working_voltage_v'])
           : { min: volts, max: volts },
       continuous_load_a: current,
+      ...(load.protection_design ? { protection_design: load.protection_design } : {}),
       maximum_drop_v: basis.maximum_drop_v,
       ambient_c: basis.ambient_c,
       ...(branchFault
@@ -1200,6 +1214,9 @@ export function fitDcDesign(
         ? {
             sizing: {
               project_scope: 'branch',
+              ...(load.standards_circuit_id
+                ? { standards_circuit_id: load.standards_circuit_id }
+                : {}),
               coverage_assumption_id: basis.assumption_id,
               backfeed: 'excluded',
               cases: [
@@ -1412,7 +1429,7 @@ export function fitDcDesign(
     : undefined;
   const physicalStudy = allocated.handoff.automatic_dc_faults;
   const tapBindings =
-    physicalStudy?.basis.version === 'automatic-dc-fault-basis.v2'
+    physicalStudy && usesPhysicalDcFaultGeometry(physicalStudy.basis)
       ? (allocated.handoff.installed_circuits ?? []).flatMap((circuit) => {
           const declaration = physicalStudy.basis.branch_return_taps?.filter(
             ({ load_id }) =>

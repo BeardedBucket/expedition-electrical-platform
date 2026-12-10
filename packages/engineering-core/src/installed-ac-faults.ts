@@ -1,6 +1,7 @@
 import { acTerminalRating } from './ac-design-fitting.js';
 import type {
   AcCoordinationRequirement,
+  AcDesignRequirements,
   InstalledAcSystem,
   AcPowerAssistPublication,
   AcSourceMode,
@@ -34,6 +35,7 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import { acFaultQualification, type InterruptingApplication } from './installed-circuit.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { passportDigest } from './portable-json.js';
+import { compareTimeCurrentSelectivity } from './protective-device-time-current.js';
 
 export interface AcFaultEdge {
   id: string;
@@ -83,6 +85,7 @@ interface Installation {
   leads: ReadonlyMap<string, FittedAcLead>;
   records: ReadonlyMap<string, ComponentLibraryRecord>;
   protective_contacts: ReadonlySet<string>;
+  selectivity?: AcDesignRequirements['protection_selectivity'];
   protection: (mode: Mode, contact: string, joint: boolean) => AcFaultProtection | undefined;
   line_pair: (mode: Mode) => PassportStatus;
   project: (id: string) => boolean;
@@ -416,6 +419,92 @@ function evaluateProtection(
       interruption,
       compared(joint ? (published ? true : undefined) : true),
     ]),
+  };
+}
+
+/** Each contact on the verified single-feed series line carries the same
+ * prospective current. Joint contributions and coupled poles need a separate
+ * comparison that respects each contact's current and operating states. */
+function seriesProtectionCoordination(
+  input: Installation,
+  mode: Mode,
+  faultClass: AcFaultClass,
+  fault: AcProspectiveFault | undefined,
+  frequency: Range | undefined,
+  outgoing: readonly AcFaultEdge[],
+  returning: readonly AcFaultEdge[],
+  contextEstablished: boolean,
+  joint: boolean,
+) {
+  const contacts = outgoing.filter(({ id }) => input.protective_contacts.has(id)).reverse();
+  const returnContacts =
+    faultClass === 'l1_l2' ? returning.filter(({ id }) => input.protective_contacts.has(id)) : [];
+  const series = [contacts, returnContacts].filter((line) => line.length >= 2);
+  if (!series.length) return;
+  const application = ({ id }: AcFaultEdge) => input.protection(mode, id, joint)?.application;
+  if (
+    !input.selectivity &&
+    !series.some((line) => line.some((edge) => application(edge)?.time_current))
+  )
+    return;
+  const scope =
+    !contextEstablished || !fault || !frequency
+      ? 'effective_fault_scope_unresolved'
+      : joint || faultClass === 'l1_l2'
+        ? 'joint_or_coupled_contact_duty_unresolved'
+        : 'single_feed_series_line';
+  const curve = (application: InterruptingApplication | undefined) => {
+    const claim = application?.time_current;
+    return claim &&
+      fault &&
+      frequency &&
+      scope === 'single_feed_series_line' &&
+      claim.thermal_state === 'throughout_application' &&
+      application?.frequency_hz &&
+      acFaultBandContains(application.frequency_hz, frequency) &&
+      acFaultQualification(claim.conditions, fault, 'clearing') === 'satisfied'
+      ? claim
+      : undefined;
+  };
+  const comparisons = series.flatMap(([closest, ...upstream]) => {
+    const downstreamClaim = curve(application(closest!));
+    return upstream.map((edge) => {
+      const upstreamClaim = curve(application(edge));
+      const relationship =
+        fault &&
+        compareTimeCurrentSelectivity(
+          fault.prospective_a,
+          downstreamClaim?.latest_total_clearing,
+          upstreamClaim?.earliest_operation,
+        );
+      return {
+        downstream_contact_id: closest!.id,
+        upstream_contact_id: edge.id,
+        downstream_evidence: downstreamClaim
+          ? { source_ref_ids: downstreamClaim.source_ref_ids, locator: downstreamClaim.locator }
+          : null,
+        upstream_evidence: upstreamClaim
+          ? { source_ref_ids: upstreamClaim.source_ref_ids, locator: upstreamClaim.locator }
+          : null,
+        result: relationship ?? null,
+      };
+    });
+  });
+  const status: PassportStatus = statusOf(
+    comparisons.map(({ result }) =>
+      result?.status === 'full'
+        ? 'satisfied'
+        : result?.intervals.some(({ relation }) => relation === 'overlap_witness')
+          ? 'blocked'
+          : 'unresolved',
+    ),
+  );
+  return {
+    version: 'installed-ac-time-current-coordination.v1',
+    authority: input.selectivity?.kind ?? 'advisory',
+    scope,
+    status,
+    comparisons,
   };
 }
 
@@ -1190,6 +1279,17 @@ function evaluateSite(
         ]
       : []),
   ]);
+  const coordination = seriesProtectionCoordination(
+    input,
+    feed.mode,
+    item.fault_class,
+    fault,
+    frequency,
+    outgoing ?? [],
+    returning ?? [],
+    envelopeStatus === 'satisfied',
+    joint || !!parallel,
+  );
   return {
     ...scope,
     site_id,
@@ -1215,6 +1315,7 @@ function evaluateSite(
         }
       : {}),
     protections: parallel ? (parallelShared?.protections ?? []) : evaluated.protections,
+    ...(coordination ? { time_current_coordination: coordination } : {}),
     ...(parallel ? { parallel_contributions: parallelRows } : {}),
     exposures,
     status: statusOf([

@@ -6,9 +6,14 @@ import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refine
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
-import { evaluateOperatingHeadroom } from './operating-headroom.js';
+import {
+  evaluateDesignCapacityMargin,
+  evaluateOperatingHeadroom,
+  type DesignCapacityMargin,
+} from './operating-headroom.js';
 import {
   evaluateCircuitServiceEvent,
+  protectorNonoperationTime,
   sizeInstalledCircuit,
   type CircuitLimit,
   type CircuitSizingIntent,
@@ -23,6 +28,11 @@ import type {
 } from './standards-policy.js';
 import type { InstalledConductorTableWitness, TableConductor } from './conductor-ampacity.js';
 import { protectionPublicationObservations } from './authored-protection.js';
+import {
+  validTimeCurrentSections,
+  type TimeCurrentBounds,
+  type TimeCurrentSection,
+} from './protective-device-time-current.js';
 
 interface Range {
   readonly min: number;
@@ -89,7 +99,18 @@ export interface FaultQualification {
   readonly ac_fault_dynamics?: 'published_rms_pf_test_conditions';
 }
 
+/** Source-owned response bounds for the exact published application. The
+ * fault context is independent of the interruption and let-through evidence. */
+export interface PublishedTimeCurrent extends TimeCurrentBounds {
+  readonly version: 'protective-device-time-current.v1';
+  readonly source_ref_ids: readonly string[];
+  readonly locator: string;
+  readonly thermal_state: 'throughout_application' | 'cold_start_only';
+  readonly conditions: FaultQualification;
+}
+
 export interface InterruptingApplication extends Application {
+  readonly time_current?: PublishedTimeCurrent;
   readonly use: 'primary' | 'supplemental';
   /** Published nameplate A; continuous_a is the qualified sustained envelope. */
   readonly nominal_a?: number;
@@ -115,6 +136,14 @@ export interface InterruptingApplication extends Application {
     readonly tested_current_a: Range;
     readonly minimum_s: number;
     readonly minimum_repeat_interval_s?: number;
+    /** Source-backed service envelope covering the same waveform and recovery
+     * conditions as this exact application, including prior loading. */
+    readonly service_curve?: {
+      readonly version: 'protective-device-service-curve.v1';
+      readonly source_ref_ids: readonly string[];
+      readonly locator: string;
+      readonly earliest_operation: readonly TimeCurrentSection[];
+    };
   };
   readonly breaker?: {
     readonly poles_in_series: number;
@@ -188,7 +217,17 @@ export interface Termination {
   readonly mating_verified?: boolean;
 }
 
+export interface CircuitProtectionDesign {
+  readonly version: 'circuit-protection-design.v1';
+  readonly assumption_id: string;
+  readonly conductor_ampacity_above_nominal?: true;
+  readonly margins?: readonly (DesignCapacityMargin & {
+    readonly target: 'conductor' | 'protective_device' | 'equipment' | 'source' | 'voltage_drop';
+  })[];
+}
+
 export interface InstalledCircuitWitness {
+  readonly protection_design?: CircuitProtectionDesign;
   readonly sizing?: CircuitSizingIntent;
   readonly supply_id: string;
   readonly protective_edge_id: string;
@@ -470,11 +509,34 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
         );
       range(row.frequency_hz, p + '.frequency_hz');
       range(row.ride_through?.tested_current_a, p + '.ride_through');
+      const service = row.ride_through?.service_curve;
+      if (
+        service &&
+        (!owns(record, service.source_ref_ids) ||
+          !service.locator.trim() ||
+          !validTimeCurrentSections(service.earliest_operation))
+      )
+        errors.push(
+          p + '.ride_through.service_curve: service curve authority or coordinates invalid',
+        );
       fault(row.interruption, p + '.interruption');
       fault(row.total_clearing, p + '.total_clearing');
       fault(row.overload_clearing, p + '.overload_clearing');
       fault(row.pre_arcing, p + '.pre_arcing');
       fault(row.peak_let_through, p + '.peak_let_through');
+      const curves = row.time_current;
+      if (curves) {
+        const path = p + '.time_current';
+        if (!owns(record, curves.source_ref_ids) || !curves.locator.trim())
+          errors.push(path + ': exact curve source and locator are required');
+        fault(curves.conditions, path + '.conditions');
+        for (const [name, sections] of [
+          ['earliest_operation', curves.earliest_operation],
+          ['latest_total_clearing', curves.latest_total_clearing],
+        ] as const)
+          if (sections && !validTimeCurrentSections(sections))
+            errors.push(path + '.' + name + ': invalid ordered time-current sections');
+      }
       if (
         row.breaker &&
         !record.ports?.some(
@@ -1006,6 +1068,9 @@ export function evaluateInstalledCircuits(
       'Overload clearing uses an independently applicable envelope above continuous load.',
       overload ?? null,
     );
+    const inrushTime = circuit.inrush
+      ? protectorNonoperationTime(a, circuit.inrush.peak_a).minimum_s
+      : undefined;
     check(
       'inrush',
       compare(
@@ -1014,10 +1079,7 @@ export function evaluateInstalledCircuits(
             ? false
             : projectWitness(context, circuit.assumption_id) || undefined
           : circuit.inrush
-            ? (a?.ride_through &&
-                within(circuit.inrush.peak_a, a.ride_through.tested_current_a) &&
-                circuit.inrush.duration_s < a.ride_through.minimum_s) ||
-              undefined
+            ? (inrushTime !== undefined && circuit.inrush.duration_s < inrushTime) || undefined
             : undefined,
       ),
       circuit.startup_duty === undefined
@@ -1718,6 +1780,109 @@ export function evaluateInstalledCircuits(
             projectCategoryKnown ? context.projectPolicyAuthority : undefined,
           )
         : undefined;
+    const projectDesign = circuit.protection_design;
+    if (projectDesign) {
+      const witnessed = projectWitness(context, projectDesign.assumption_id);
+      const knownLegs = conductorRatings.filter((rating): rating is number => rating !== null);
+      const knownConductor = knownLegs.length ? Math.min(...knownLegs) : null;
+      const conductorComplete =
+        protectionZoneInventoryKnown &&
+        knownLegs.length > 0 &&
+        knownLegs.length === conductorRatings.length;
+      const normativeConductor = standards?.corrected_ampacity_a ?? null;
+      const correctedAmpacity =
+        conductorComplete && knownConductor !== null
+          ? Math.min(knownConductor, normativeConductor ?? knownConductor)
+          : null;
+      const knownCorrected =
+        knownConductor !== null && normativeConductor !== null
+          ? Math.min(knownConductor, normativeConductor)
+          : (knownConductor ?? normativeConductor);
+      const nominal = a?.nominal_a;
+      if (projectDesign.conductor_ampacity_above_nominal)
+        check(
+          'project-conductor-protection-ceiling',
+          !witnessed || nominal === undefined
+            ? 'unresolved'
+            : knownCorrected !== null && knownCorrected <= nominal
+              ? 'blocked'
+              : correctedAmpacity === null
+                ? 'unresolved'
+                : 'satisfied',
+          'The declared project sizing premise requires each fitted protected conductor to exceed the documented nominal protective-device current.',
+          {
+            project_assumption_id: projectDesign.assumption_id,
+            corrected_ampacity_a: correctedAmpacity,
+            known_corrected_limit_a: knownCorrected,
+            selected_nominal_ocpd_a: nominal ?? null,
+            fitted_leg_limits_a: conductorRatings,
+          },
+        );
+
+      const requiredCurrent = sizing?.requirements.continuous_required_a ?? null;
+      const equipment = [...terminalPolicyLimits, ...passivePolicyLimits];
+      const equipmentRating =
+        protectionZoneInventoryKnown &&
+        equipment.length &&
+        equipment.every((n): n is number => n !== null)
+          ? Math.min(...equipment)
+          : null;
+      const currentLimits = {
+        conductor: correctedAmpacity,
+        protective_device: a?.continuous_a ?? null,
+        equipment: equipmentRating,
+      };
+      const margins = projectDesign.margins?.map(({ target, ...preference }) => {
+        if (target === 'source') {
+          return {
+            target,
+            cases: (sizing?.requirements.evaluations ?? []).map((row) => ({
+              case_id: row.id,
+              ...evaluateDesignCapacityMargin(
+                preference,
+                witnessed && requiredCurrent !== null ? row.load_demand_a : null,
+                row.source_capacity_a,
+                'A',
+              ),
+            })),
+          };
+        }
+        if (target === 'voltage_drop') {
+          return {
+            target,
+            ...evaluateDesignCapacityMargin(
+              preference,
+              witnessed && requiredCurrent !== null ? (fittedDropV ?? null) : null,
+              circuit.maximum_drop_v,
+              'V',
+            ),
+          };
+        }
+        return {
+          target,
+          ...evaluateDesignCapacityMargin(
+            preference,
+            witnessed ? requiredCurrent : null,
+            currentLimits[target],
+            'A',
+          ),
+        };
+      });
+      if (margins?.length)
+        decide(
+          `installed-design-margins:${protective.id}`,
+          'satisfied',
+          'advisory_design_margin',
+          'Configured advisory capacity preferences are calculated from the independently evaluated demand and fitted limits.',
+          {
+            project_assumption_id: projectDesign.assumption_id,
+            authority_established: witnessed,
+            margins,
+          },
+          sizing?.evidence ?? [],
+          [projectDesign.assumption_id].filter(trained),
+        );
+    }
     const standardsStatus =
       plan || scopeId
         ? decide(

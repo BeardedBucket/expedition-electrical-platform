@@ -53,6 +53,27 @@ type Segment = {
 type Role = { id: string; kind: AcEquipmentRole };
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+export function fixedAcEquipment(design: AcDesignRequirements, role: Role) {
+  if (role.id === 'ac.inverter.secondary')
+    return design.coordinated_inverters?.secondary.component_id;
+  const position =
+    role.kind === 'protection' && Object.hasOwn(design.fixed_protection ?? {}, role.id)
+      ? design.fixed_protection![role.id]
+      : undefined;
+  return position ?? design.fixed_equipment?.[role.kind];
+}
+
+export function fixedAcProtectionMatchesInventory(
+  design: AcDesignRequirements,
+  roles: readonly Role[],
+) {
+  return Object.entries(design.fixed_protection ?? {}).every(
+    ([id, component]) =>
+      roles.some((role) => role.id === id && role.kind === 'protection') &&
+      (!design.fixed_equipment?.protection || design.fixed_equipment.protection === component),
+  );
+}
+
 export function acInstallationInventory(design: AcDesignRequirements, arrangement: AcArrangement) {
   const roles: Role[] = [];
   const segments: Segment[] = [];
@@ -464,13 +485,11 @@ export function fitAcSystem(
   if (chargerConnection && !chargerAssignment) return;
   const assignments = Object.fromEntries(phaseAssignments);
   const inventory = acInstallationInventory(requirements, arrangement);
+  if (!fixedAcProtectionMatchesInventory(requirements, inventory.roles)) return;
   const fitted = new Map<string, ComponentLibraryRecord>();
   const equipment: FittedAcEquipment[] = [];
   for (const role of inventory.roles) {
-    const fixed =
-      role.id === 'ac.inverter.secondary'
-        ? requirements.coordinated_inverters?.secondary.component_id
-        : requirements.fixed_equipment?.[role.kind];
+    const fixed = fixedAcEquipment(requirements, role);
     const minimumEnds = inventory.segments.flatMap((segment) =>
       [segment.from, segment.to]
         .filter((end) => end.instance === role.id)

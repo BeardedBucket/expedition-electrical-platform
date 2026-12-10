@@ -22,7 +22,8 @@ export interface DcFaultSourcePremise {
 }
 
 export interface AutomaticDcFaultBasis {
-  readonly version: 'automatic-dc-fault-basis.v1' | 'automatic-dc-fault-basis.v2';
+  readonly version:
+    'automatic-dc-fault-basis.v1' | 'automatic-dc-fault-basis.v2' | 'automatic-dc-fault-basis.v3';
   /** The design premise locates both single-pole breaker terminals beside the
    * named branch return connection. Fitting binds the actual rail terminal. */
   readonly branch_return_taps?: readonly {
@@ -72,6 +73,10 @@ export interface AutomaticDcFaultBasis {
     readonly basis: 'full_current_on_any_surviving_leg';
   };
 }
+
+export const usesPhysicalDcFaultGeometry = (basis: AutomaticDcFaultBasis | undefined) =>
+  basis?.version === 'automatic-dc-fault-basis.v2' ||
+  basis?.version === 'automatic-dc-fault-basis.v3';
 
 export interface InstalledBranchFaultTap {
   readonly protective_edge_id: string;

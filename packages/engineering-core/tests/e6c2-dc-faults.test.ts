@@ -8,6 +8,7 @@ import { solveDcFaultNetwork } from '../src/dc-fault-network.js';
 import { missionReference } from './fixtures/mission-design-products.js';
 import { designHighDutyRequirements } from './fixtures/dc-design-products.js';
 import { fittedPort, revisedFixture } from './fixtures/parallel-conductor-products.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 
 const range = (min: number, max = min) => ({ min, max });
 
@@ -297,6 +298,122 @@ describe('v2 physical DC fault qualification', () => {
   const site = (data: PhysicalReceipt, suffix: string) =>
     data.locations.find(({ location }) => location.endsWith(suffix))!;
   const cut = 'branch-protector.auxiliary-drive.device';
+
+  it('reconstructs declared branch ceiling and advisory margins from the fitted legs', () => {
+    const assumedBy = input.installation.assumption_id;
+    const catalog = input.catalog.map((record) => {
+      const spec = record.circuit_protection;
+      return spec?.kind !== 'breaker'
+        ? record
+        : revisedFixture(record, {
+            circuit_protection: {
+              ...spec,
+              applications: spec.applications.map((application) => ({
+                ...application,
+                nominal_a: application.nominal_a ?? application.continuous_a,
+              })),
+            },
+          });
+    });
+    const proposed = designDcSystems({
+      ...input,
+      catalog,
+      automatic_dc_fault_basis: {
+        ...input.automatic_dc_fault_basis!,
+        version: 'automatic-dc-fault-basis.v3',
+      },
+      loads: input.loads.map((load) => ({
+        ...load,
+        protection_design: {
+          version: 'circuit-protection-design.v1',
+          assumption_id: assumedBy,
+          conductor_ampacity_above_nominal: true,
+          margins: [
+            { target: 'conductor', method: 'add_to_demand', fraction: 0.2 },
+            { target: 'conductor', method: 'maximum_utilization', fraction: 0.8 },
+            { target: 'voltage_drop', method: 'maximum_utilization', fraction: 0.001 },
+          ],
+        },
+      })),
+    });
+    expect(proposed.schema_version).toBe('dc-system-design-result.v23');
+    captureEngineeringProof('e8-dc-branch-protection', proposed);
+    const proof = proposed.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    expect(proof.evaluator_revision).toBe('installed-system-proof/1.27.0');
+    const id = 'circuit:' + cut + ':project-conductor-protection-ceiling';
+    const solved = proof.decisions.find((decision) => decision.id === id)!;
+    expect(solved.status).toBe('satisfied');
+    expect(
+      proof.decisions.find(({ id }) => id === 'installed-design-margins:' + cut),
+    ).toMatchObject({
+      status: 'satisfied',
+      inputs: {
+        authority_established: true,
+        margins: expect.arrayContaining([
+          expect.objectContaining({ target: 'voltage_drop', recommendation: 'limited_headroom' }),
+        ]),
+      },
+    });
+    const { selected_nominal_ocpd_a: nominal } = solved.inputs as {
+      selected_nominal_ocpd_a: number;
+    };
+    const fitted = proof.input.architecture.power_topology;
+    const changed = evaluateInstalledSystem(
+      {
+        ...proof.input,
+        architecture: {
+          ...proof.input.architecture,
+          power_topology: {
+            ...fitted,
+            installed_circuits: fitted.installed_circuits!.map((circuit) =>
+              circuit.protective_edge_id !== cut
+                ? circuit
+                : {
+                    ...circuit,
+                    runs: circuit.runs.map((run) => ({
+                      ...run,
+                      return_leg: {
+                        ...run.return_leg!,
+                        thermal: { ...run.return_leg!.thermal!, ampacity_a: nominal },
+                      },
+                    })),
+                  },
+            ),
+          },
+        },
+      },
+      catalog,
+    );
+    expect(changed.decisions.find((decision) => decision.id === id)).toMatchObject({
+      status: 'blocked',
+      inputs: { corrected_ampacity_a: nominal, selected_nominal_ocpd_a: nominal },
+    });
+  }, 90_000);
+
+  it('carries exact branch standards scope through requirements-driven fitting and the Passport', () => {
+    const scope = 'fictional-transportable-branch';
+    const declaration = designDcSystems({
+      ...input,
+      loads: input.loads.map((load) => ({ ...load, standards_circuit_id: scope })),
+      standards_plan: {
+        version: 'electrical-standards-plan.v1',
+        registry_version: 'expedition-2026-12-09.v2',
+        installation: { class: 'mobile_transportable_unit', assessment: 'new', date: '2026-12-09' },
+        circuits: [{ id: scope, scope: 'branch', domain: 'dc' }],
+        selections: [{ profile_id: 'iec-60364-7-717-2026', use: 'binding' }],
+      },
+    });
+    const proof = declaration.candidates[0]!.scenarios[0]!.recommendation.options[0]!.passport;
+    captureEngineeringProof('e8-dc-standards-applicability-hold', declaration);
+    expect(proof.decisions.find(({ id }) => id === 'installed-standards:' + cut)).toMatchObject({
+      status: 'unresolved',
+      inputs: { scope_id: scope, scope_matches: true },
+      output: {
+        profiles: [{ scope: 'unresolved', adoption: null }],
+        applied_rules: [],
+      },
+    });
+  }, 90_000);
 
   it('qualifies independently placed line- and load-side fault connections', () => {
     const candidate = design.candidates[0]!;
@@ -600,6 +717,41 @@ describe('v2 physical DC fault qualification', () => {
     });
     expect(resistive.data.circuit_studies[0]?.coverage_digest).not.toBe(scope.coverage_digest);
     expect(resistive.decision.status).toBe('unresolved');
+  });
+
+  it('uses a wider exact protector study and withholds physical exposure without part bounds', () => {
+    const legacy = topology.automatic_dc_faults!;
+    const baseline = faultsOf(reprove({}));
+    const scope = {
+      protective_edge_id: cut,
+      coverage_digest: baseline.circuit_studies[0]!.coverage_digest!,
+    };
+    const explicit = range(8, 250);
+    const installed_circuits = narrowedExplicit(explicit);
+    const exact = reprove({
+      installed_circuits,
+      automatic_dc_faults: {
+        ...legacy,
+        basis: { ...legacy.basis, version: 'automatic-dc-fault-basis.v3' },
+        explicit_circuit_scopes: [scope],
+      },
+    });
+    const { decision, data } = receipt(exact);
+    expect(data).toMatchObject({ version: 'automatic-dc-fault-receipt.v3' });
+    expect(data.circuit_studies[0]).toMatchObject({
+      status: 'satisfied',
+      effective: explicit,
+    });
+    expect(data.circuit_studies[0]!.derived!.max).toBeLessThan(180);
+    expect(stage(exact, 'interruption')).toBe('unresolved');
+    expect(stage(exact, 'clearing')).toBe('unresolved');
+    expect(
+      data.physical_exposures.some(
+        (part) =>
+          'effective_exposure_status' in part && part.effective_exposure_status === 'unresolved',
+      ),
+    ).toBe(true);
+    expect(decision.status).toBe('unresolved');
   });
 
   it('rejects altered physical ownership, contribution and successful receipt commitments', () => {

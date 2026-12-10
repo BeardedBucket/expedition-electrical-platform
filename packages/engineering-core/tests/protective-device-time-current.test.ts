@@ -1,0 +1,433 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { designDcSystems, parseDcDesign } from '../src/dc-system-design.js';
+import { evaluateInstalledSystem, passportDigest } from '../src/engineering-passport.js';
+import type { PublishedTimeCurrent } from '../src/installed-circuit.js';
+import type { evaluateInstalledAcFaults } from '../src/installed-ac-faults.js';
+import {
+  compareTimeCurrentSelectivity,
+  validTimeCurrentSections,
+  type TimeCurrentSection,
+} from '../src/protective-device-time-current.js';
+import { fittedBasis } from './fixtures/e6c3-ac-products.js';
+import { assignedChargerReference } from './fixtures/e6d-ac-products.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
+import { acDynamics, completedAcReference, range } from './fixtures/e6c4-ac-fault-products.js';
+import { revisedFixture } from './fixtures/parallel-conductor-products.js';
+
+const section = (
+  points: readonly (readonly [number, number])[],
+  interpolation: TimeCurrentSection['interpolation'] = 'linear',
+): TimeCurrentSection => ({
+  interpolation,
+  points: points.map(([current_a, time_s]) => ({ current_a, time_s })),
+});
+
+describe('bounded time-current interpretation', () => {
+  const fault = range(300, 600);
+  const earliest = [
+    section([
+      [300, 0.08],
+      [600, 0.08],
+    ]),
+  ];
+
+  it('qualifies strict separation over the entire requested fault interval', () => {
+    const latest = [
+      section([
+        [300, 0.04],
+        [600, 0.04],
+      ]),
+    ];
+    expect(compareTimeCurrentSelectivity(fault, latest, earliest)).toEqual({
+      prospective_a: fault,
+      status: 'full',
+      intervals: [{ current_a: fault, relation: 'separated' }],
+    });
+    expect(compareTimeCurrentSelectivity(fault, earliest, earliest).status).toBe('overlapping');
+  });
+
+  it('reports an interior witness and only credits completely bounded subintervals', () => {
+    const interior = [
+      section([
+        [300, 0.04],
+        [450, 0.09],
+        [525, 0.04],
+        [600, 0.04],
+      ]),
+    ];
+    const result = compareTimeCurrentSelectivity(fault, interior, earliest);
+    expect(result.status).toBe('partial');
+    expect(result.intervals.map(({ relation }) => relation)).toEqual([
+      'overlap_witness',
+      'overlap_witness',
+      'separated',
+    ]);
+    const gap = [
+      section([
+        [300, 0.04],
+        [390, 0.04],
+      ]),
+      section([
+        [405, 0.04],
+        [550, 0.04],
+      ]),
+    ];
+    expect(compareTimeCurrentSelectivity(fault, gap, earliest)).toMatchObject({
+      status: 'partial',
+      intervals: expect.arrayContaining([
+        { current_a: range(390, 405), relation: 'uncovered' },
+        { current_a: range(550, 600), relation: 'uncovered' },
+      ]),
+    });
+    const knots = [
+      section(
+        [
+          [300, 0.04],
+          [600, 0.04],
+        ],
+        'knots_only',
+      ),
+    ];
+    expect(compareTimeCurrentSelectivity(fault, knots, earliest).status).toBe('unresolved');
+  });
+
+  it('uses explicit interpolation and keeps unsupported mixed-axis ordering unresolved', () => {
+    const logarithmic = [
+      section(
+        [
+          [100, 0.1],
+          [10000, 0.001],
+        ],
+        'log_log',
+      ),
+    ];
+    const limit = [section([[1000, 0.015]], 'knots_only')];
+    expect(compareTimeCurrentSelectivity(range(1000, 1000), logarithmic, limit).status).toBe(
+      'full',
+    );
+    const d = [
+      section(
+        [
+          [300, 0.9],
+          [600, 0.03],
+        ],
+        'log_time',
+      ),
+    ];
+    const u = [
+      section(
+        [
+          [300, 1],
+          [600, 0.04],
+        ],
+        'linear',
+      ),
+    ];
+    expect(compareTimeCurrentSelectivity(fault, d, u).intervals[0]?.relation).toBe(
+      'unproven_separation',
+    );
+    expect(
+      validTimeCurrentSections([
+        section([
+          [600, 0.05],
+          [300, 0.04],
+        ]),
+      ]),
+    ).toBe(false);
+    expect(compareTimeCurrentSelectivity(range(0, 600), undefined, earliest).status).toBe(
+      'unresolved',
+    );
+  });
+});
+
+type Receipt = ReturnType<typeof evaluateInstalledAcFaults>['receipt'];
+const decisionId = 'installed-ac:automatic-faults';
+const remoteId = 'shore/l1_neutral/ac.outlet.ac-fan/input';
+const base = completedAcReference('shore');
+const curveCatalog = (thermal_state: PublishedTimeCurrent['thermal_state'], input = base) =>
+  input.catalog.map((record) => {
+    const spec = record.circuit_protection;
+    if (spec?.kind !== 'breaker' || record.ac_equipment?.role !== 'protection') return record;
+    return revisedFixture(record, {
+      circuit_protection: {
+        ...spec,
+        applications: spec.applications.map((application) => ({
+          ...application,
+          time_current: {
+            version: 'protective-device-time-current.v1',
+            source_ref_ids: application.source_ref_ids,
+            locator: 'Synthetic test sheet, bounded protective operation',
+            thermal_state,
+            conditions: {
+              prospective_a: range(40, 990),
+              voltage_v: range(100, 260),
+              ac_power_factor: range(0.45, 1),
+              ac_fault_dynamics: acDynamics,
+            },
+            earliest_operation: [
+              section([
+                [200, 0.01],
+                [990, 0.01],
+              ]),
+            ],
+            latest_total_clearing: [
+              section([
+                [200, 0.025],
+                [990, 0.025],
+              ]),
+            ],
+          },
+        })),
+      },
+    });
+  });
+
+describe('time-current proof from the installed AC fault path', () => {
+  const catalog = curveCatalog('throughout_application');
+  let generated: ReturnType<typeof designDcSystems>;
+  beforeAll(() => {
+    generated = designDcSystems({ ...base, catalog });
+  }, 300_000);
+
+  const read = (passport: ReturnType<typeof evaluateInstalledSystem>) => {
+    const inputs = passport.decisions.find(({ id }) => id === decisionId)?.inputs as {
+      receipt: Receipt;
+    };
+    return inputs.receipt.sites.find(({ site_id }) => site_id === remoteId)!;
+  };
+  const passport = () =>
+    generated.candidates[0]!.scenarios![0]!.recommendation.options[0]!.passport;
+
+  it('retains adequate basic interruption and withstand when serial separation fails', () => {
+    const site = read(passport());
+    expect(site.status).toBe('satisfied');
+    const comparison = site.time_current_coordination?.comparisons[0];
+    expect(comparison).toMatchObject({
+      downstream_contact_id: 'ac.branch-protection.ac-fan/through.ac_line',
+      upstream_contact_id: 'ac.shore-protection/through.ac_line',
+      result: { prospective_a: site.effective!.prospective_a, status: 'overlapping' },
+    });
+    const installed = evaluateInstalledSystem(passport().input, catalog);
+    expect(read(installed).time_current_coordination).toEqual(site.time_current_coordination);
+  });
+
+  it('withholds the verdict on changed thermal authority and rejects forged portable output', () => {
+    const changed = evaluateInstalledSystem(passport().input, curveCatalog('cold_start_only'));
+    expect(read(changed).time_current_coordination?.comparisons[0]?.result?.status).toBe(
+      'unresolved',
+    );
+    const portable = JSON.stringify(generated);
+    expect(parseDcDesign(portable).result_digest).toBe(generated.result_digest);
+    const { result_digest, ...body } = JSON.parse(portable) as typeof generated;
+    expect(result_digest).toBe(generated.result_digest);
+    const receipt = read(body.candidates[0]!.scenarios![0]!.recommendation.options[0]!.passport);
+    const comparison = receipt.time_current_coordination!.comparisons[0]!;
+    comparison.result!.status = 'full';
+    expect(() =>
+      parseDcDesign(JSON.stringify({ ...body, result_digest: passportDigest(body) })),
+    ).toThrow('does not reproduce');
+  }, 300_000);
+});
+
+it('reports the two fitted split-phase line paths and neutral or PE returns independently', () => {
+  const input = assignedChargerReference('l1_l2');
+  const catalog = curveCatalog('throughout_application', input);
+  const generated = designDcSystems({
+    ...input,
+    catalog,
+    ac: {
+      ...input.ac!,
+      protection_selectivity: {
+        version: 'ac-protection-selectivity.v1',
+        assumption_id: input.installation.assumption_id,
+        kind: 'advisory',
+      },
+    },
+  });
+  const candidate = generated.candidates[0]!;
+  expect(candidate.status).toBe('satisfied');
+  const passport = candidate.scenarios[0]!.recommendation.options[0]!.passport;
+  const { receipt } = passport.decisions.find(({ id }) => id === decisionId)!.inputs as {
+    receipt: Receipt;
+  };
+  for (const [line, load] of [
+    ['l1', 'l1-native'],
+    ['l2', 'l2-native'],
+  ]) {
+    const neutral = receipt.sites.find(
+      ({ site_id }) => site_id === 'shore/' + line + '_neutral/ac.outlet.' + load + '/input',
+    );
+    const pe = receipt.sites.find(
+      ({ site_id }) => site_id === 'shore/' + line + '_pe/ac.outlet.' + load + '/input',
+    );
+    expect(neutral?.returning?.some(({ id }) => id.endsWith('.ac_neutral'))).toBe(true);
+    expect(pe?.returning?.some(({ id }) => id.endsWith('.protective_earth'))).toBe(true);
+    expect(neutral?.time_current_coordination?.comparisons[0]?.result?.status).toBe('overlapping');
+    expect(pe?.status).toBe('satisfied');
+  }
+  captureEngineeringProof('e8-ac-split-phase-advisory-selectivity', generated);
+}, 300_000);
+
+describe('project selectivity through fitted equipment and independent replay', () => {
+  const template = base.catalog.find((record) => record.ac_equipment?.role === 'protection')!;
+  const record = curveCatalog('throughout_application').find(({ id }) => id === template.id)!;
+  const spec = record.circuit_protection!;
+  if (spec.kind !== 'breaker') throw new Error('Expected the fictional AC protector.');
+  const protector = (position: 'source' | 'branch', earliest: number, latest: number) =>
+    revisedFixture(record, {
+      id: template.id + '.' + position,
+      model: 'E8 fictional ' + position + ' protector',
+      circuit_protection: {
+        ...spec,
+        applications: spec.applications.map((application) => ({
+          ...application,
+          time_current: {
+            ...application.time_current!,
+            locator: 'Synthetic test sheet for the ' + position + ' protector',
+            earliest_operation: [
+              section([
+                [100, earliest],
+                [990, earliest],
+              ]),
+            ],
+            latest_total_clearing: [
+              section([
+                [100, latest],
+                [990, latest],
+              ]),
+            ],
+          },
+        })),
+      },
+    });
+  const source = protector('source', 0.018, 0.025);
+  const branch = protector('branch', 0.006, 0.01);
+  const alternatives = [source, branch];
+  const fixed_protection = {
+    'ac.shore-protection': source.id,
+    'ac.branch-protection.ac-fan': branch.id,
+  };
+  const basis = base.automatic_ac_fault_basis!;
+  const ac = base.ac!;
+  const requirement = {
+    version: 'ac-protection-selectivity.v1',
+    assumption_id: 'synthetic-selectivity-boundary',
+    kind: 'required',
+  } as const;
+  const proposed = {
+    ...base,
+    id: 'fictional-independent-source-and-branch-protection',
+    assumptions: [
+      ...base.assumptions,
+      {
+        id: requirement.assumption_id,
+        origin: 'project' as const,
+        statement:
+          'Required continuity for the fictional shore-source service, through declared fault states.',
+      },
+    ],
+    catalog: [...base.catalog.filter(({ id }) => id !== template.id), ...alternatives],
+    ac: { ...ac, fixed_protection, protection_selectivity: requirement },
+    automatic_ac_fault_basis: {
+      ...basis,
+      passive_paths: [
+        ...basis.passive_paths.filter(({ component_id }) => component_id !== template.id),
+        ...alternatives.flatMap(({ id }) =>
+          basis.passive_paths
+            .filter(({ component_id }) => component_id === template.id)
+            .map((path) => ({ ...path, component_id: id })),
+        ),
+      ],
+    },
+  };
+  let passport: ReturnType<typeof evaluateInstalledSystem>;
+  beforeAll(() => {
+    const generated = designDcSystems({ ...proposed, fitted_operation: fittedBasis(proposed) });
+    captureEngineeringProof('e8-ac-required-selectivity', generated);
+    const candidate = generated.candidates[0]!;
+    passport = candidate.scenarios![0]!.recommendation.options[0]!.passport;
+    const holds = passport.decisions
+      .filter(({ status }) => status !== 'satisfied')
+      .map(({ id, status, inputs }) => ({
+        id,
+        status,
+        ...(id === 'installed-ac:protection-selectivity'
+          ? {
+              result: (
+                inputs as {
+                  status: string;
+                  sites: { site_id: string; coordination: { status: string; scope: string } }[];
+                }
+              ).sites
+                .filter((site) => site.coordination.status !== 'satisfied')
+                .map(({ site_id, coordination }) => [
+                  site_id,
+                  coordination.status,
+                  coordination.scope,
+                ]),
+            }
+          : {}),
+      }));
+    expect(candidate.status, JSON.stringify({ issue: candidate.issue, holds })).toBe('satisfied');
+  }, 300_000);
+
+  const selectivity = (value: ReturnType<typeof evaluateInstalledSystem>) =>
+    value.decisions.find(({ id }) => id === 'installed-ac:protection-selectivity');
+
+  it('qualifies required selectivity for independently fixed source and branch devices', () => {
+    expect(selectivity(passport)?.status).toBe('satisfied');
+    expect(selectivity(passport)?.inputs).toMatchObject({
+      sites: expect.arrayContaining([
+        expect.objectContaining({
+          site_id: remoteId,
+          coordination: expect.objectContaining({ status: 'satisfied' }),
+        }),
+      ]),
+    });
+    const topology = passport.input.architecture.power_topology;
+    expect(topology.ac_system?.equipment).toEqual(
+      expect.arrayContaining(
+        Object.entries(fixed_protection).map(([instance_id, component_id]) => ({
+          instance_id,
+          component_id,
+        })),
+      ),
+    );
+  });
+
+  it('requalifies changed source behavior and applies advisory authority independently', () => {
+    const changedSource = protector('source', 0.007, 0.025);
+    const changedCatalog = proposed.catalog.map((product) =>
+      product.id === source.id ? changedSource : product,
+    );
+    const required = evaluateInstalledSystem(passport.input, changedCatalog);
+    expect(required.decisions.find(({ id }) => id === decisionId)?.status).toBe('satisfied');
+    expect(selectivity(required)?.status).toBe('blocked');
+    const input = passport.input;
+    const { power_topology } = input.architecture;
+    const system = power_topology.ac_system!;
+    const advisory = evaluateInstalledSystem(
+      {
+        ...input,
+        architecture: {
+          ...input.architecture,
+          power_topology: {
+            ...power_topology,
+            ac_system: {
+              ...system,
+              requirements: {
+                ...system.requirements,
+                protection_selectivity: { ...requirement, kind: 'advisory' },
+              },
+            },
+          },
+        },
+      },
+      changedCatalog,
+    );
+    expect(selectivity(advisory)).toMatchObject({
+      status: 'satisfied',
+      inputs: { requirement: { kind: 'advisory' }, status: 'blocked' },
+    });
+  });
+});

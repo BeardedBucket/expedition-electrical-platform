@@ -4,6 +4,7 @@ import type { InstalledSystemContext } from './installed-system-context.js';
 import type { InstalledCircuitWitness, InterruptingApplication } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import { timeCurrentLowerBoundAt } from './protective-device-time-current.js';
 import { functionalUseSupportsPath } from './functional-path-use.js';
 import {
   projectWitness,
@@ -101,6 +102,34 @@ export interface ServiceEvent {
   readonly minimum_interval_s?: number;
 }
 
+export function protectorNonoperationTime(
+  protector: InterruptingApplication | undefined,
+  current_a: number,
+): {
+  minimum_s?: number;
+  service_curve?: { source_ref_ids: readonly string[]; locator: string; minimum_s: number };
+} {
+  const basis = protector?.ride_through;
+  if (!basis || current_a < basis.tested_current_a.min || current_a > basis.tested_current_a.max)
+    return {};
+  const service = basis.service_curve;
+  const curveMinimum = service && timeCurrentLowerBoundAt(service.earliest_operation, current_a);
+  // Each asserted time is an independent lower bound on the same application.
+  // Preserve the uniform guarantee, including in gaps in the service curve.
+  return {
+    minimum_s: Math.max(basis.minimum_s, curveMinimum ?? basis.minimum_s),
+    ...(curveMinimum !== undefined
+      ? {
+          service_curve: {
+            source_ref_ids: service!.source_ref_ids,
+            locator: service!.locator,
+            minimum_s: curveMinimum,
+          },
+        }
+      : {}),
+  };
+}
+
 export function evaluateCircuitServiceEvent(
   event: ServiceEvent,
   limits: readonly CircuitLimit[],
@@ -108,6 +137,7 @@ export function evaluateCircuitServiceEvent(
 ) {
   const continuous = protector?.continuous_a;
   const nonoperation = protector?.ride_through;
+  const protectionTime = protectorNonoperationTime(protector, event.current_a);
   const coveredRecovery = (minimum: number | undefined) =>
     event.kind === 'single_event' ||
     (minimum !== undefined &&
@@ -129,13 +159,13 @@ export function evaluateCircuitServiceEvent(
   const protectorCovered =
     (continuous !== undefined && event.current_a <= continuous) ||
     (!!nonoperation &&
-      event.current_a >= nonoperation.tested_current_a.min &&
-      event.current_a <= nonoperation.tested_current_a.max &&
-      event.duration_s < nonoperation.minimum_s &&
+      protectionTime.minimum_s !== undefined &&
+      event.duration_s < protectionTime.minimum_s &&
       coveredRecovery(nonoperation.minimum_repeat_interval_s));
   return {
     event,
     protector: protectorCovered ? ('satisfied' as const) : ('unresolved' as const),
+    ...(protectionTime.service_curve ? { protector_nonoperation: protectionTime } : {}),
     equipment,
     status:
       protectorCovered && equipment.length && equipment.every((item) => item.covered)
@@ -165,18 +195,19 @@ export function qualifyCircuitServiceEvent(
     status: result.equipment[i]!.covered ? ('satisfied' as const) : rate(limit.service_transient),
   }));
   const nonoperation = protection?.application?.ride_through;
+  const minimum_s = result.protector_nonoperation?.minimum_s ?? nonoperation?.minimum_s;
   const protectiveStatus = !protection
     ? 'satisfied'
     : result.protector === 'satisfied'
       ? 'satisfied'
       : nonoperation &&
           (event.current_a < nonoperation.tested_current_a.min ||
-            event.duration_s >= nonoperation.minimum_s)
+            event.duration_s >= (minimum_s ?? nonoperation.minimum_s))
         ? 'blocked'
         : rate(
             nonoperation && {
               maximum_a: nonoperation.tested_current_a.max,
-              maximum_s: nonoperation.minimum_s,
+              maximum_s: minimum_s ?? nonoperation.minimum_s,
               ...(nonoperation.minimum_repeat_interval_s === undefined
                 ? {}
                 : {

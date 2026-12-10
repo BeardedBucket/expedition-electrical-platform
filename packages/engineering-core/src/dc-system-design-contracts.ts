@@ -10,6 +10,8 @@ import type { ConductorLeg } from './installed-circuit.js';
 import type { ChargingControlPlan } from './charging-control.js';
 import type { PreferenceProfile, RecommendationContext } from './recommendation-contracts.js';
 
+import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
+
 export interface DcDesignFault {
   readonly assumption_id: string;
   readonly prospective_a: { readonly min: number; readonly max: number };
@@ -124,6 +126,9 @@ export interface DcDesignLoad {
   readonly voltage_v: number;
   readonly running_power_w: number;
   readonly branch_length_m: number;
+  /** Exact branch within the design's standards plan. */
+  readonly standards_circuit_id?: string;
+  readonly protection_design?: import('./installed-circuit.js').CircuitProtectionDesign;
   /** A retained exact branch breaker selected by the project in v14. */
   readonly fixed_protector_id?: string;
   readonly requires_isolation?: boolean;
@@ -314,6 +319,7 @@ export interface DcFittedOperationBasis {
 export interface DcDesignInput {
   readonly automatic_ac_fault_basis?: import('./ac-fault-contracts.js').AcAutomaticFaultBasis;
   readonly automatic_dc_fault_basis?: import('./dc-fault-contracts.js').AutomaticDcFaultBasis;
+  readonly standards_plan?: import('./standards-policy.js').StandardsPlan;
   readonly schema_version:
     | 'dc-system-design.v1'
     | 'dc-system-design.v2'
@@ -430,8 +436,22 @@ export const usesBroaderAc = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v16' || usesExactBroaderAc(input);
 export const usesPhysicalDcFaultSites = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v15' ||
-  (usesBroaderAc(input) &&
-    input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v2');
+  (usesBroaderAc(input) && usesPhysicalDcFaultGeometry(input.automatic_dc_fault_basis));
+
+export const usesProtectionCoordination = (input: DcDesignInput) =>
+  input.standards_plan !== undefined ||
+  input.automatic_dc_fault_basis?.version === 'automatic-dc-fault-basis.v3' ||
+  input.ac?.protection_selectivity !== undefined ||
+  input.ac?.fixed_protection !== undefined ||
+  input.loads.some((load) => load.protection_design !== undefined) ||
+  input.catalog.some(
+    (product) =>
+      product.circuit_protection &&
+      product.circuit_protection.kind !== 'fuse_holder' &&
+      product.circuit_protection.applications.some(
+        (app) => app.time_current !== undefined || app.ride_through?.service_curve !== undefined,
+      ),
+  );
 
 export const usesAutomaticDcFaults = (input: DcDesignInput) =>
   input.schema_version === 'dc-system-design.v14' || usesPhysicalDcFaultSites(input);

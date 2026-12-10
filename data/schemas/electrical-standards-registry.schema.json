@@ -77,7 +77,8 @@
                     "boat",
                     "building",
                     "workshop",
-                    "off_grid"
+                    "off_grid",
+                    "mobile_transportable_unit"
                   ]
                 },
                 "uniqueItems": true
@@ -183,7 +184,8 @@
                           "boat",
                           "building",
                           "workshop",
-                          "off_grid"
+                          "off_grid",
+                          "mobile_transportable_unit"
                         ]
                       },
                       "uniqueItems": true

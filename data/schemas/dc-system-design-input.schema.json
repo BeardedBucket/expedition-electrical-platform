@@ -76,11 +76,20 @@
           "requires_isolation": {
             "type": "boolean"
           },
+          "standards_circuit_id": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
+          },
+          "protection_design": {
+            "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/circuit_protection_design"
+          },
           "fixed_protector_id": {
             "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
           }
         }
       }
+    },
+    "standards_plan": {
+      "$ref": "urn:expedition-electrical-platform:schema:electrical-standards-plan"
     },
     "house_voltages_v": {
       "type": "array",
@@ -1722,7 +1731,9 @@
       "then": {
         "properties": {
           "automatic_dc_fault_basis": {
-            "properties": { "version": { "const": "automatic-dc-fault-basis.v2" } }
+            "properties": {
+              "version": { "enum": ["automatic-dc-fault-basis.v2", "automatic-dc-fault-basis.v3"] }
+            }
           }
         }
       },

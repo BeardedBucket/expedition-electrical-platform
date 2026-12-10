@@ -1,0 +1,50 @@
+{
+  "version": "expedition-2026-12-09.v2",
+  "profiles": [
+    {
+      "id": "iec-60364-7-717-2026",
+      "publisher": "International Electrotechnical Commission",
+      "document": "IEC 60364-7-717",
+      "edition": "2026, edition 3",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://webstore.iec.ch/en/publication/78773",
+        "locator": "Publication scope and exclusions, edition 3.0, published 2026-01-29"
+      },
+      "applicability": {
+        "classes": ["mobile_transportable_unit"],
+        "excluded_premises": [
+          "generating_set",
+          "pleasure_craft",
+          "caravan_habitation",
+          "automotive_purpose_circuit"
+        ]
+      },
+      "open_obligations": [
+        "national_adoption_unqualified",
+        "normative_protection_requirements_unqualified"
+      ],
+      "rules": []
+    },
+    {
+      "id": "iec-60364-7-721-2017",
+      "publisher": "International Electrotechnical Commission",
+      "document": "IEC 60364-7-721",
+      "edition": "2017, edition 2",
+      "lifecycle": "published",
+      "source": {
+        "url": "https://webstore.iec.ch/en/publication/31016",
+        "locator": "Publication scope, edition 2.0"
+      },
+      "applicability": {
+        "classes": ["rv", "van", "trailer"],
+        "required_premises": ["caravan_habitation"]
+      },
+      "open_obligations": [
+        "national_adoption_unqualified",
+        "normative_protection_requirements_unqualified"
+      ],
+      "rules": []
+    }
+  ]
+}

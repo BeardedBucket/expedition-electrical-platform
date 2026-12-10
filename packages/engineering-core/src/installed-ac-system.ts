@@ -14,6 +14,8 @@ import {
   acStockConductor,
   acTerminalRating,
   fittedAcTermination,
+  fixedAcEquipment,
+  fixedAcProtectionMatchesInventory,
   qualifiedAcProfile,
 } from './ac-design-fitting.js';
 import { splitSignals } from './ac-split-phase.js';
@@ -281,6 +283,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       'The selected project mode must belong to the fitted combined inverter, charger and bypass.',
     );
   const expected = acInstallationInventory(design, arrangement);
+  if (design.fixed_protection)
+    check(
+      'fixed-protection',
+      compare(fixedAcProtectionMatchesInventory(design, expected.roles)),
+      'Each retained protector must match an exact protective position and the project equipment requirements.',
+      { fixed_protection: design.fixed_protection },
+    );
   const records = new Map<string, ComponentLibraryRecord>();
   const selected = new Map(system.equipment.map((r) => [r.instance_id, r.component_id]));
   if (
@@ -302,10 +311,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const profile = consume(record, 'ac_equipment', qualifiedAcProfile(record), facts);
     const source =
       role.kind === 'shore' || role.kind === 'generator' ? design.sources[role.kind] : undefined;
-    const fixed =
-      role.id === 'ac.inverter.secondary'
-        ? design.coordinated_inverters?.secondary.component_id
-        : design.fixed_equipment?.[role.kind];
+    const fixed = fixedAcEquipment(design, role);
     const extent = basis.equipment_extent_mm?.[role.kind];
     const dimensions = record.dimensions_mm;
     if (extent)
@@ -2672,6 +2678,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       leads,
       records,
       protective_contacts: new Set(protectors.map(({ contact }) => contact.id)),
+      selectivity: design.protection_selectivity,
       protection: (mode, id, combined) => faultProtection.get([mode, id, combined].join('/')),
       line_pair: (mode) => {
         const angle = splitFeed(mode).phase_angle_degrees;
@@ -2927,6 +2934,36 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         receipt_digest: digest ?? null,
         expected_receipt_digest: fittedFaults?.expected_receipt_digest ?? null,
       },
+    );
+  }
+  const selectivity = design.protection_selectivity;
+  if (selectivity) {
+    const result = automatic as ReturnType<typeof evaluateInstalledAcFaults> | undefined;
+    const sites =
+      result?.receipt.sites.flatMap((site) =>
+        site.time_current_coordination
+          ? [
+              {
+                site_id: site.site_id,
+                mode: site.mode,
+                coordination: site.time_current_coordination,
+              },
+            ]
+          : [],
+      ) ?? [];
+    const authorized = project(selectivity.assumption_id);
+    const status =
+      authorized && result && result.receipt.inventory_status === 'satisfied'
+        ? statusOf(sites.map(({ coordination }) => coordination.status))
+        : 'unresolved';
+    decide(
+      'installed-ac:protection-selectivity',
+      selectivity.kind === 'advisory' ? 'satisfied' : status,
+      'installed_ac_protection_selectivity',
+      'Project selectivity is evaluated against the reconstructed fault sites and exact protective contacts.',
+      { requirement: selectivity, authority_established: authorized, status, sites },
+      [],
+      [selectivity.assumption_id],
     );
   }
   const timedEvent = fitted?.scheduled_event;

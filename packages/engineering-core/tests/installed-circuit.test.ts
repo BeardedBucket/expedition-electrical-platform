@@ -1567,6 +1567,48 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     });
   });
 
+  it('reads the service curve at the fitted current and independently applies recovery', () => {
+    const f = fixture('dc', 'breaker');
+    const demand = loadEnvelope(f);
+    const app = f.app();
+    const ride = app.ride_through!;
+    ride.minimum_repeat_interval_s = 0.5;
+    ride.service_curve = {
+      version: 'protective-device-service-curve.v1',
+      source_ref_ids: app.source_ref_ids,
+      locator: 'Fictional repeated service, figure one',
+      earliest_operation: [
+        {
+          interpolation: 'linear',
+          points: [
+            { current_a: 12, time_s: 0.08 },
+            { current_a: 16, time_s: 0.05 },
+          ],
+        },
+      ],
+    };
+    demand.timed_a = 14;
+    demand.timed_duration_s = 0.05;
+    demand.timed_kind = 'repeating';
+    demand.timed_minimum_interval_s = 0.4;
+    const proof = () => (sizing(f).output as { service_events: object[] }).service_events;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+    demand.timed_minimum_interval_s = 1;
+    expect(proof()).toMatchObject([
+      {
+        protector: 'satisfied',
+        protector_nonoperation: {
+          service_curve: { locator: 'Fictional repeated service, figure one' },
+        },
+      },
+    ]);
+    demand.timed_duration_s = 0.07;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+    demand.timed_duration_s = 0.05;
+    delete ride.service_curve;
+    expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
+  });
+
   it('carries an explicit owner default through Phases 4/5/3 without a standards plan and seals the chosen version', () => {
     const f = fixture('dc', 'breaker', undefined, ownerProfile);
     f.circuit.sizing!.cases[0]!.loads[0]!.duty = {

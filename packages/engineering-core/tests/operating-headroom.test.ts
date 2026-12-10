@@ -1,9 +1,27 @@
 import { it, expect } from 'vitest';
-import { evaluateOperatingHeadroom } from '../src/operating-headroom.js';
+import {
+  evaluateDesignCapacityMargin,
+  evaluateOperatingHeadroom,
+} from '../src/operating-headroom.js';
 import { syntheticFunctionalProduct } from './fixtures/operational-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { evaluateFunctionalEngineering } from '../src/functional-engineering-evaluation.js';
 import type { FunctionalEngineeringContext } from '../src/engineering-functions.js';
+it('keeps added demand distinct from the same numerical spare-capacity preference', () => {
+  expect(
+    evaluateDesignCapacityMargin({ method: 'add_to_demand', fraction: 0.2 }, 68, 83, 'A'),
+  ).toMatchObject({ preferred_capacity: 81.6, recommendation: 'within_preference' });
+  expect(
+    evaluateDesignCapacityMargin({ method: 'maximum_utilization', fraction: 0.8 }, 68, 83, 'A'),
+  ).toMatchObject({ preferred_capacity: 85, recommendation: 'limited_headroom' });
+  expect(
+    evaluateDesignCapacityMargin({ method: 'minimum_unused_capacity', fraction: 0.2 }, 68, 83, 'A'),
+  ).toMatchObject({ preferred_capacity: 85, recommendation: 'limited_headroom' });
+  expect(
+    evaluateDesignCapacityMargin({ method: 'maximum_utilization', fraction: 0.8 }, null, 83, 'A'),
+  ).toMatchObject({ preferred_capacity: null, recommendation: 'unresolved' });
+});
+
 it('300A continuous at285A remains a hard YES with unmet20%preference', () => {
   expect(
     evaluateOperatingHeadroom(

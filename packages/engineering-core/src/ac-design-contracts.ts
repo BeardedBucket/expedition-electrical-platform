@@ -351,6 +351,13 @@ export interface AcDesignRequirements {
   /** Explicit physical conversion inventory on mission designs. Omitted by E5 artifacts. */
   readonly conversion?: { readonly inverter: boolean; readonly charger: boolean };
   readonly fixed_equipment?: Partial<Readonly<Record<AcEquipmentRole, string>>>;
+  /** Retained devices keyed by their exact fitted protective instance. */
+  readonly fixed_protection?: Readonly<Record<string, string>>;
+  readonly protection_selectivity?: {
+    readonly version: 'ac-protection-selectivity.v1';
+    readonly assumption_id: string;
+    readonly kind: 'required' | 'advisory';
+  };
   readonly autonomous_required: boolean;
   readonly maximum_input_a: number;
   readonly maximum_charging_a: number;

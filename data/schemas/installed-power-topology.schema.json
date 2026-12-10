@@ -2310,6 +2310,22 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "fixed_protection": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^ac\\.[a-z0-9][a-z0-9._:-]*$", "maxLength": 128 },
+          "additionalProperties": { "$ref": "#/$defs/id" }
+        },
+        "protection_selectivity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "assumption_id", "kind"],
+          "properties": {
+            "version": { "const": "ac-protection-selectivity.v1" },
+            "assumption_id": { "$ref": "#/$defs/id" },
+            "kind": { "enum": ["required", "advisory"] }
+          }
+        },
         "fixed_equipment": {
           "type": "object",
           "additionalProperties": false,
@@ -4696,6 +4712,46 @@
         }
       }
     },
+    "circuit_protection_design": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "assumption_id"],
+      "anyOf": [{ "required": ["conductor_ampacity_above_nominal"] }, { "required": ["margins"] }],
+      "properties": {
+        "version": { "const": "circuit-protection-design.v1" },
+        "assumption_id": { "$ref": "#/$defs/id" },
+        "conductor_ampacity_above_nominal": { "const": true },
+        "margins": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["method", "target", "fraction"],
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "enum": ["add_to_demand", "minimum_unused_capacity", "maximum_utilization"]
+              },
+              "target": {
+                "enum": ["conductor", "protective_device", "equipment", "source", "voltage_drop"]
+              },
+              "fraction": { "type": "number", "minimum": 0 }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "method": { "const": "minimum_unused_capacity" } } },
+                "then": { "properties": { "fraction": { "exclusiveMaximum": 1 } } }
+              },
+              {
+                "if": { "properties": { "method": { "const": "maximum_utilization" } } },
+                "then": { "properties": { "fraction": { "exclusiveMinimum": 0, "maximum": 1 } } }
+              }
+            ]
+          }
+        }
+      }
+    },
     "installed_circuit": {
       "type": "object",
       "required": [
@@ -4747,6 +4803,7 @@
           "type": "number",
           "minimum": 0
         },
+        "protection_design": { "$ref": "#/$defs/circuit_protection_design" },
         "preferred_current_headroom_fraction": {
           "type": "number",
           "minimum": 0,
@@ -5266,7 +5323,11 @@
       "additionalProperties": false,
       "properties": {
         "version": {
-          "enum": ["automatic-dc-fault-basis.v1", "automatic-dc-fault-basis.v2"]
+          "enum": [
+            "automatic-dc-fault-basis.v1",
+            "automatic-dc-fault-basis.v2",
+            "automatic-dc-fault-basis.v3"
+          ]
         },
         "branch_return_taps": {
           "type": "array",

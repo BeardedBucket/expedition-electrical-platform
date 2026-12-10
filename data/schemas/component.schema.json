@@ -2874,6 +2874,7 @@
                       }
                     }
                   },
+                  "time_current": { "$ref": "#/$defs/protective_time_current" },
                   "ride_through": {
                     "type": "object",
                     "required": ["tested_current_a", "minimum_s"],
@@ -2901,7 +2902,8 @@
                       "minimum_repeat_interval_s": {
                         "type": "number",
                         "exclusiveMinimum": 0
-                      }
+                      },
+                      "service_curve": { "$ref": "#/$defs/protective_service_curve" }
                     }
                   },
                   "nominal_a": {
@@ -3400,6 +3402,7 @@
                       }
                     }
                   },
+                  "time_current": { "$ref": "#/$defs/protective_time_current" },
                   "ride_through": {
                     "type": "object",
                     "required": ["tested_current_a", "minimum_s"],
@@ -3427,7 +3430,8 @@
                       "minimum_repeat_interval_s": {
                         "type": "number",
                         "exclusiveMinimum": 0
-                      }
+                      },
+                      "service_curve": { "$ref": "#/$defs/protective_service_curve" }
                     }
                   },
                   "breaker": {
@@ -9273,6 +9277,191 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "protective_service_curve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "source_ref_ids", "locator", "earliest_operation"],
+      "properties": {
+        "version": { "const": "protective-device-service-curve.v1" },
+        "source_ref_ids": { "$ref": "#/$defs/protective_time_current/properties/source_ref_ids" },
+        "locator": { "$ref": "#/$defs/protective_time_current/properties/locator" },
+        "earliest_operation": {
+          "$ref": "#/$defs/protective_time_current/properties/earliest_operation"
+        }
+      }
+    },
+    "protective_time_current": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "source_ref_ids", "locator", "thermal_state", "conditions"],
+      "anyOf": [
+        {
+          "required": ["earliest_operation"]
+        },
+        {
+          "required": ["latest_total_clearing"]
+        }
+      ],
+      "properties": {
+        "version": {
+          "const": "protective-device-time-current.v1"
+        },
+        "source_ref_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          }
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thermal_state": {
+          "enum": ["throughout_application", "cold_start_only"]
+        },
+        "conditions": {
+          "type": "object",
+          "required": ["prospective_a", "voltage_v"],
+          "additionalProperties": false,
+          "properties": {
+            "prospective_a": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "voltage_v": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "dc_time_constant_ms": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            },
+            "ac_power_factor": {
+              "type": "object",
+              "required": ["min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "ac_fault_dynamics": {
+              "const": "published_rms_pf_test_conditions"
+            }
+          }
+        },
+        "earliest_operation": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["interpolation", "points"],
+            "properties": {
+              "interpolation": {
+                "enum": ["linear", "log_current", "log_time", "log_log", "knots_only"]
+              },
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["current_a", "time_s"],
+                  "properties": {
+                    "current_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "time_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "latest_total_clearing": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["interpolation", "points"],
+            "properties": {
+              "interpolation": {
+                "enum": ["linear", "log_current", "log_time", "log_log", "knots_only"]
+              },
+              "points": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["current_a", "time_s"],
+                  "properties": {
+                    "current_a": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "time_s": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "electricalRangeOrValue": {
       "oneOf": [
         {
