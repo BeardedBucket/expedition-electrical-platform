@@ -344,6 +344,9 @@ export interface DcFittedOperationBasis {
 }
 
 export interface DcDesignInput {
+  readonly installation_alternatives?: readonly import('./practical-installation-contracts.js').ProposedInstallation[];
+  /** Internal search selection. The design input schema admits alternatives only. */
+  readonly active_installation?: import('./practical-installation-contracts.js').ProposedInstallation;
   readonly automatic_ac_fault_basis?: import('./ac-fault-contracts.js').AcAutomaticFaultBasis;
   readonly automatic_dc_fault_basis?: import('./dc-fault-contracts.js').AutomaticDcFaultBasis;
   readonly standards_plan?: import('./standards-policy.js').StandardsPlan;

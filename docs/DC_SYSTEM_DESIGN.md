@@ -1595,3 +1595,10 @@ boundary. Portable result v25 and installed proof 1.29.0 preserve the new
 decisions. The protected feeder is radial and within a single voltage domain.
 A converter may supply the boundary from a separate voltage domain. See the
 [E8 scope and acceptance evidence](E8_PROTECTION_COORDINATION.md#integrated-e8-references).
+
+## E9 practical installation engineering-to-data additions
+
+The design can fit and independently evaluate exact physical installation
+alternatives. It retains separate electrical, installation, procurement,
+settings and commissioning outcomes. See the
+[E9 engineering-to-data matrix](E9_PRACTICAL_INSTALLATION.md#engineering-to-data-requirements).

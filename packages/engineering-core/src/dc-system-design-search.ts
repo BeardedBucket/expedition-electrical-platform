@@ -17,9 +17,15 @@ export function searchDcDesign<
   evaluate: (choose: ChooseDesignOption) => T,
   reportPriority?: (result: T) => number,
   retryPriority?: (choice: string) => number,
+  compareInstallations = false,
 ) {
   const pending: Attempt[] = [{ choices: {}, remaining: [] }];
-  const tried: { choices: DesignChoices; status: T['status']; issue?: string }[] = [];
+  const tried: {
+    choices: DesignChoices;
+    status: T['status'];
+    issue?: string;
+    practical?: unknown;
+  }[] = [];
   const encountered = new Set<string>();
   let best: T | undefined;
   let winningChoices: DesignChoices = {};
@@ -54,14 +60,20 @@ export function searchDcDesign<
         (a, b) => retryPriority(b.remaining[0]!.key) - retryPriority(a.remaining[0]!.key),
       );
     pending.push(...children);
+    if (compareInstallations)
+      pending.sort(
+        (a, b) =>
+          (retryPriority?.(b.remaining[0]!.key) ?? 0) - (retryPriority?.(a.remaining[0]!.key) ?? 0),
+      );
     tried.push({
       choices: selected,
       status: result.status,
       ...(result.issue ? { issue: result.issue } : {}),
+      ...('practical' in result && result.practical ? { practical: result.practical } : {}),
     });
     if (
       !best ||
-      result.status === 'satisfied' ||
+      (result.status === 'satisfied' && best.status !== 'satisfied') ||
       (reportPriority?.(result) ?? 0) > (reportPriority?.(best) ?? 0) ||
       ((reportPriority?.(result) ?? 0) === (reportPriority?.(best) ?? 0) &&
         best.status === 'blocked' &&
@@ -70,7 +82,7 @@ export function searchDcDesign<
       best = result;
       winningChoices = selected;
     }
-    if (result.status === 'satisfied') break;
+    if (result.status === 'satisfied' && !compareInstallations) break;
   }
   if (!best) throw new Error('DC design search did not evaluate a candidate.');
   const state =
@@ -90,6 +102,7 @@ export function searchDcDesign<
       attempts: tried,
       selected: winningChoices,
       pending: pending.map(({ choices, remaining }) => ({ prefix: choices, remaining })),
+      ...(compareInstallations ? { coverage: pending.length ? 'incomplete' : 'exhausted' } : {}),
     },
   };
 }

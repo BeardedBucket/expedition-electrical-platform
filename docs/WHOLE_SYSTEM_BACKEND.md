@@ -845,3 +845,10 @@ bounded exact operating window, with alternate steady-state protection and
 actual undelivered AC demand recorded independently.
 
 See the [completion engineering-to-data matrix](DC_SYSTEM_DESIGN.md#e6d-completion-qualification).
+
+## E9 proposed installation proof
+
+Installed proof 1.30.0 reconstructs the exact proposed equipment placement,
+routed conductors, equipment settings, procurement requirements and
+commissioning evidence alongside the existing electrical proof. See the
+[E9 installation contract](E9_PRACTICAL_INSTALLATION.md).

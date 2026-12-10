@@ -234,6 +234,9 @@ export type PassportEnergyResult = {
 );
 
 export interface EngineeringPassport {
+  readonly practical_installation?: ReturnType<
+    typeof import('./practical-installation.js').evaluatePracticalInstallation
+  >;
   readonly operational_adequacy?: OperationalAdequacy;
   readonly evaluation_provenance?: EvaluationProvenance;
   readonly functional_engineering?: FunctionalEngineeringResult;

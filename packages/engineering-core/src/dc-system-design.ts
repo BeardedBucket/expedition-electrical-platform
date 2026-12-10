@@ -99,6 +99,12 @@ import {
 } from './product-selection.js';
 import { evaluateRecommendation } from './recommendation.js';
 import { fittedDesignInventory } from './dc-design-inventory.js';
+import { materializePlacement } from './installation-placement.js';
+import { conductorSizingAdvisories } from './installation-conductor-advisory.js';
+import {
+  installationPreferenceFacts,
+  practicalRecommendation,
+} from './installation-recommendation.js';
 import { assertRecommendationSchema } from './recommendation-validation.js';
 
 export type * from './dc-system-design-contracts.js';
@@ -120,6 +126,24 @@ function unique(ids: readonly string[]) {
 }
 
 function validate(input: DcDesignInput) {
+  if (input.installation_alternatives) {
+    const alternatives = input.installation_alternatives;
+    const fixed = serializePassportValue(alternatives[0]!.fixed_placements);
+    const retained = serializePassportValue(alternatives[0]!.retained_instance_ids ?? []);
+    if (
+      !usesExpandedFit(input) ||
+      !unique(alternatives.map(({ id }) => id)) ||
+      alternatives.some(
+        (plan) =>
+          serializePassportValue(plan.fixed_placements) !== fixed ||
+          serializePassportValue(plan.retained_instance_ids ?? []) !== retained ||
+          !unique(plan.routes.map(({ conductor_id }) => conductor_id)),
+      )
+    )
+      throw new TypeError(
+        'Installation alternatives require expanded fitting, unique identities and common fixed equipment.',
+      );
+  }
   const standardsCircuits = input.standards_plan?.circuits ?? [];
   const protectedFeeders = input.protected_feeders ?? [];
   if (
@@ -874,15 +898,17 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     ? (result: object) => ('mission' in result && result.mission !== undefined ? 1 : 0)
     : undefined;
   const prioritizeProtection =
-    usesAutomaticDcFaults(input) || usesBroaderAc(input)
+    input.installation_alternatives || usesAutomaticDcFaults(input) || usesBroaderAc(input)
       ? (choice: string) =>
-          usesAutomaticAcFaults(input) &&
-          choice.startsWith('ac:equipment:') &&
-          choice.includes('-protection')
-            ? 3
-            : choice.startsWith('ac:line:')
-              ? 2
-              : Number(choice.startsWith('protector:'))
+          choice.startsWith('installation:')
+            ? 4
+            : usesAutomaticAcFaults(input) &&
+                choice.startsWith('ac:equipment:') &&
+                choice.includes('-protection')
+              ? 3
+              : choice.startsWith('ac:line:')
+                ? 2
+                : Number(choice.startsWith('protector:'))
       : undefined;
   if (input.ac) {
     const design = input.ac;
@@ -955,6 +981,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
       },
       prioritizeFitted,
       prioritizeProtection,
+      !!input.installation_alternatives,
     );
   }
   if (groupAlternatives.length) {
@@ -986,6 +1013,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
       },
       prioritizeFitted,
       prioritizeProtection,
+      !!input.installation_alternatives,
     );
   }
   if (input.solar) {
@@ -1024,6 +1052,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
       },
       prioritizeFitted,
       prioritizeProtection,
+      !!input.installation_alternatives,
     );
   }
   const seed = input.operating_cases[0]!;
@@ -1064,6 +1093,7 @@ function evaluateVoltage(input: DcDesignInput, volts: number) {
     (choose) => evaluateCombination(input, volts, fixed, seedSelection, otherCases, choose),
     prioritizeFitted,
     prioritizeProtection,
+    !!input.installation_alternatives,
   );
 }
 
@@ -1078,6 +1108,16 @@ function evaluateCombination(
   acArrangement?: AcArrangement,
   selectedSolarGroups: readonly OrderedSolarArray[] = [],
 ) {
+  if (input.installation_alternatives) {
+    const active = choose('installation:plan', input.installation_alternatives, (plan) => plan.id);
+    if (!active)
+      return {
+        house_voltage_v: volts,
+        status: 'unresolved' as const,
+        issue: 'The requested physical installation alternative is unavailable.',
+      };
+    input = { ...input, active_installation: active };
+  }
   const choices = exactChoices(
     seedSelection,
     otherCases,
@@ -1863,6 +1903,24 @@ function evaluateCombination(
     demand.splice(0, demand.length, ...actual);
     operating = qualified;
   }
+  if (input.active_installation) {
+    const physical = [
+      ...(fittedBinding.input.architecture.installation.component_instances ?? []),
+      ...(fitting.handoff.component_instances ?? []),
+      ...(fittedSolar?.instances ?? []),
+      ...fittedSolarGroups.flatMap(({ fit }) => fit!.instances),
+    ].map(({ id, component_id }) => [id, component_id] as const);
+    const exact = new Map([
+      ...physical,
+      ...(fittedAc?.equipment ?? []).map(
+        ({ instance_id, component_id }) => [instance_id, component_id] as const,
+      ),
+    ]);
+    input = {
+      ...input,
+      active_installation: materializePlacement(input, input.active_installation, exact, choose),
+    };
+  }
   const { route_refinement, ...physicalHandoff } = fitting.handoff;
   const physical_configuration_digest = passportDigest({
     ...physicalHandoff,
@@ -1882,6 +1940,7 @@ function evaluateCombination(
     ...(storageProposal ? { storage_assembly: storageProposal } : {}),
     ...(intermediateStorage ? { storage_interconnections: intermediateStorage } : {}),
     route_segments: route_refinement?.segments ?? [],
+    ...(input.active_installation ? { proposed_installation: input.active_installation } : {}),
   });
   const actualAcPoints =
     input.fitted_operation && fittedAc
@@ -2096,6 +2155,9 @@ function evaluateCombination(
           handoff: {
             fitted_wiring: {
               ...wiring,
+              ...(input.active_installation
+                ? { proposed_installation: input.active_installation }
+                : {}),
               ...(fittedAc && item.point?.ac && item.row.ac
                 ? {
                     ac_system: {
@@ -2793,6 +2855,64 @@ function evaluateCombination(
           : []),
       ])
     : previousStatus;
+  const practicalReceipts = input.active_installation
+    ? scenarios.flatMap(({ recommendation }) => {
+        const receipt = recommendation.options[0]!.passport.practical_installation;
+        return receipt ? [receipt] : [];
+      })
+    : [];
+  const evaluated = practicalReceipts.map(({ status }) => status.practical);
+  const proposedStatus = evaluated.includes('blocked')
+    ? ('blocked' as const)
+    : evaluated.length > 0 &&
+        evaluated.every((value) => value === 'satisfied' || value === 'inapplicable')
+      ? ('satisfied' as const)
+      : ('unresolved' as const);
+  const practical = input.active_installation
+    ? {
+        plan_id: input.active_installation.id,
+        electrical: status,
+        proposed_installation: proposedStatus,
+        findings: [
+          ...new Map(
+            practicalReceipts
+              .flatMap(({ findings }) => findings)
+              .filter((finding) => finding.status === 'blocked' || finding.status === 'unresolved')
+              .map((finding) => [finding.id + ':' + finding.status, finding]),
+          ).values(),
+        ],
+        purchasing: practicalReceipts[0]?.purchasing.cost ?? null,
+        installed_mass: practicalReceipts[0]?.purchasing.installed_mass ?? null,
+        readiness: practicalReceipts.map(({ status }) => status),
+        routed_conductors:
+          practicalReceipts[0]?.conductors.map(({ id, conductor, leg, route }) => ({
+            id,
+            conductor,
+            one_way_m: leg.length_m,
+            area_mm2: leg.area_mm2,
+            length_basis: route?.length.kind ?? 'unestablished',
+          })) ?? [],
+        advisory_eligible: scenarios.every(({ recommendation }) =>
+          recommendation.options[0]!.recommendation_exclusions.every(
+            ({ owner }) => owner !== 'advisory',
+          ),
+        ),
+        preference_facts:
+          practicalReceipts[0] && scenarios[0]
+            ? installationPreferenceFacts(
+                scenarios[0].recommendation.options[0]!,
+                practicalReceipts[0],
+              )
+            : [],
+        conductor_sizing_advisories: scenarios[0]
+          ? conductorSizingAdvisories(
+              input,
+              scenarios[0].recommendation.options[0]!.passport,
+              fitting.proposed,
+            )
+          : [],
+      }
+    : undefined;
   const physicalStorage =
     realizedStorage?.installed &&
     statusOf(
@@ -2806,7 +2926,8 @@ function evaluateCombination(
     );
   return {
     house_voltage_v: volts,
-    status,
+    status: practical ? statusOf([status, proposedStatus]) : status,
+    ...(practical ? { practical } : {}),
     ...(input.solar && status !== 'satisfied'
       ? {
           issue:
@@ -2958,10 +3079,11 @@ function buildDcDesign(request: DcDesignInput) {
                                           ? ('dc-system-design-result.v3' as const)
                                           : ('dc-system-design-result.v2' as const);
   const body = {
-    schema_version:
-      input.protected_feeders ||
-      input.ac?.standards_circuits ||
-      input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+    schema_version: input.installation_alternatives
+      ? ('dc-system-design-result.v26' as const)
+      : input.protected_feeders ||
+          input.ac?.standards_circuits ||
+          input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
         ? ('dc-system-design-result.v25' as const)
         : usesReconciledProtectionEvidence(input)
           ? ('dc-system-design-result.v24' as const)
@@ -2982,6 +3104,9 @@ function buildDcDesign(request: DcDesignInput) {
     installation_safety: 'not_evaluated' as const,
     input,
     candidates,
+    ...(input.installation_alternatives
+      ? { practical_recommendation: practicalRecommendation(candidates, input.preference) }
+      : {}),
     ...(input.mission
       ? {
           mission_recommendation: candidates.map((candidate) => ({
@@ -3048,7 +3173,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v22' &&
     result.schema_version !== 'dc-system-design-result.v23' &&
     result.schema_version !== 'dc-system-design-result.v24' &&
-    result.schema_version !== 'dc-system-design-result.v25'
+    result.schema_version !== 'dc-system-design-result.v25' &&
+    result.schema_version !== 'dc-system-design-result.v26'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3084,7 +3210,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v22' &&
     result.schema_version !== 'dc-system-design-result.v23' &&
     result.schema_version !== 'dc-system-design-result.v24' &&
-    result.schema_version !== 'dc-system-design-result.v25'
+    result.schema_version !== 'dc-system-design-result.v25' &&
+    result.schema_version !== 'dc-system-design-result.v26'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

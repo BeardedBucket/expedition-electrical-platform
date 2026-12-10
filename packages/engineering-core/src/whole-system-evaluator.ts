@@ -22,6 +22,7 @@ import {
 import { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { evaluateInstalledAcSystem } from './installed-ac-system.js';
 import { evaluateInstalledAcStartup } from './installed-ac-startup.js';
+import { evaluatePracticalInstallation } from './practical-installation.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
@@ -119,12 +120,13 @@ export const evaluateInstalledSystem = (
           verification_status: component.verification_status,
         },
       );
-    warnings.push({
-      code: 'installed_envelope_unresolved',
-      instance_id: instance.id,
-      message:
-        'Physical dimensions, if present in the snapshot, do not establish mounted envelope, ventilation or access clearances.',
-    });
+    if (!topology.proposed_installation)
+      warnings.push({
+        code: 'installed_envelope_unresolved',
+        instance_id: instance.id,
+        message:
+          'Physical dimensions, if present in the snapshot, do not establish mounted envelope, ventilation or access clearances.',
+      });
     if (component.advisory_refs?.length)
       warnings.push({
         code: 'advisory_review_required',
@@ -436,6 +438,9 @@ export const evaluateInstalledSystem = (
       context,
     );
   }
+  const practical =
+    topology.proposed_installation &&
+    evaluatePracticalInstallation(context, topology.proposed_installation);
   const energyStatus = energy.status;
   const status = statusOf(decisions.map((decision) => decision.status));
   const subsystem = {
@@ -495,6 +500,7 @@ export const evaluateInstalledSystem = (
     decisions,
     calculations,
     ...(functional ? { functional_engineering: functional } : {}),
+    ...(practical ? { practical_installation: practical } : {}),
     result: {
       status,
       assertion_scope: instantaneous

@@ -18,6 +18,7 @@ import {
 } from './installed-circuit.js';
 import { engineeringProfileErrors, type EngineeringProfile } from './engineering-profile.js';
 import { physicalConnectionErrors, type PhysicalConnectionModel } from './physical-connections.js';
+import { installationPublicationErrors } from './component-installation-validation.js';
 import {
   isPowerTerminal,
   publishedTerminalAssignments,
@@ -589,6 +590,7 @@ export interface ComponentLibraryRecord {
   readonly weight_kg?: number | null;
   readonly service_clearances_mm?: ComponentLibraryServiceClearancesMm | null;
   readonly orientation_constraint?: OrientationConstraint | null;
+  readonly installation_requirements?: import('./practical-installation-contracts.js').EquipmentInstallationPublication;
   readonly interfaces?: readonly string[];
   readonly interaction_endpoints?: readonly ComponentInteractionEndpoint[];
   readonly physical_connectors?: readonly ComponentPhysicalConnector[];
@@ -1890,6 +1892,7 @@ export const validateComponentLibraryRecord = (
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
   semanticErrors.push(...physicalConnectionErrors(record));
+  semanticErrors.push(...installationPublicationErrors(record));
   semanticErrors.push(
     ...circuitProtectionErrors(record),
     ...conditionalEngineeringErrors(record),

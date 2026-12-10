@@ -20,6 +20,102 @@
     "passport_digest"
   ],
   "properties": {
+    "practical_installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "plan_id",
+        "proposed_installation_digest",
+        "status",
+        "equipment",
+        "conductors",
+        "return_links",
+        "voltage_domains",
+        "bindings",
+        "physical_edges",
+        "settings",
+        "commissioning",
+        "unbound_commissioning_evidence",
+        "purchasing",
+        "findings",
+        "unresolved_commissioning_criteria"
+      ],
+      "properties": {
+        "version": { "const": "practical-installation-receipt.v1" },
+        "plan_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "proposed_installation_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "placement",
+            "thermal",
+            "connection",
+            "configuration",
+            "procurement",
+            "practical",
+            "commissioning_prerequisites",
+            "actual_installation_verification"
+          ],
+          "properties": {
+            "placement": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "thermal": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "connection": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "configuration": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "procurement": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "practical": {
+              "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+            },
+            "commissioning_prerequisites": { "enum": ["established", "unresolved"] },
+            "actual_installation_verification": { "enum": ["satisfied", "blocked", "unresolved"] }
+          }
+        },
+        "equipment": { "type": "array", "items": { "type": "object" } },
+        "conductors": { "type": "array", "items": { "type": "object" } },
+        "return_links": { "type": "array", "items": { "type": "object" } },
+        "voltage_domains": { "type": "array", "items": { "type": "object" } },
+        "bindings": { "type": "array", "items": { "type": "object" } },
+        "physical_edges": { "type": "array", "items": { "type": "object" } },
+        "settings": { "type": "array", "items": { "type": "object" } },
+        "commissioning": { "type": "array", "items": { "type": "object" } },
+        "unbound_commissioning_evidence": { "type": "array", "items": { "type": "object" } },
+        "purchasing": { "type": "object" },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "subject_id", "category", "requirement", "status", "reason"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 2048 },
+              "subject_id": { "type": "string", "minLength": 1, "maxLength": 2048 },
+              "category": {
+                "enum": ["placement", "thermal", "connection", "procurement", "configuration"]
+              },
+              "requirement": { "enum": ["mandatory", "advisory"] },
+              "status": {
+                "enum": ["satisfied", "blocked", "unresolved", "inapplicable", "not_evaluated"]
+              },
+              "reason": { "type": "string", "minLength": 1, "maxLength": 2048 }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 16000
+        },
+        "unresolved_commissioning_criteria": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "schema_version": { "const": "2.0.0" },
     "evaluator_revision": { "type": "string" },
     "input": { "$ref": "urn:expedition-electrical-platform:schema:whole-system-input" },

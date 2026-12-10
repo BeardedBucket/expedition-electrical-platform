@@ -284,6 +284,8 @@ export interface FittedParallelFeeder {
 }
 
 export interface FittedConductorRun {
+  /** Exact stock identity for installation purchasing. Leg evidence owns the electrical ratings. */
+  readonly cable_stock_id?: string;
   /** Retained when a design selects a single-conductor alternative. */
   readonly fault_exposure?: {
     readonly scope: 'concurrent_feeds';
