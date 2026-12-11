@@ -506,11 +506,7 @@ export class FileIngestionJobStore implements IngestionJobStore {
   }
 
   async save(job: IngestionJob, expectedVersion: string): Promise<string> {
-    if (
-      !validJob(job, job.id) ||
-      (job.preparation?.status === 'review_ready' &&
-        (!validStoredReview(job.preparation) || isHistoricalIngestionReview(job)))
-    )
+    if (!validJob(job, job.id) || isHistoricalIngestionReview(job))
       throw new Error('Invalid job schema or state.');
     await mkdir(this.root, { recursive: true });
     let lock;
@@ -731,6 +727,8 @@ export class FileIngestionJobStore implements IngestionJobStore {
         )
       )
         throw new Error('Reviewed semantic decision history is immutable and append-only.');
+      if (job.preparation?.status === 'review_ready' && !validStoredReview(job.preparation))
+        throw new Error('Invalid stored review interpretation or historical review snapshot.');
       if (artifactDigest(previous.job.intake) !== artifactDigest(job.intake))
         throw new Error('Original product intake is immutable.');
       const previousPreparations = previous.job.preparation_recovery_history ?? [];

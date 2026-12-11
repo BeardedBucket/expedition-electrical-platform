@@ -8,10 +8,14 @@ import type { IngestionJob } from '../src/job-service.js';
 import {
   artifactDigest,
   artifactReference,
+  buildProductionProductCandidate,
+  buildProductionReviewPackage,
+  prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
   validateProductionArtifactSchema,
   type ReviewedSemanticDecision,
 } from '@expedition/ingestion';
+import { resolutionAdapter } from '../../ingestion/tests/fixtures/source-resolution.js';
 import * as replacement from '../src/file-replacement.js';
 
 const replaceJobRecord = replacement.replaceJobRecord;
@@ -71,7 +75,7 @@ const makeDecision = (
         ),
       }
     : {}),
-  proposal_ref: decisionReference('semantic_proposal', 'semantic-proposal.test', 'a'),
+  proposal_ref: decisionReference('semantic_proposal', `semantic-proposal.${'a'.repeat(24)}`, 'a'),
   fact_refs: [decisionReference('qualified_fact', 'qualified-fact.test', 'b')],
   input_snapshot: `sha256:${'d'.repeat(64)}`,
   outcome: 'evidence_only',
@@ -80,24 +84,30 @@ const makeDecision = (
   validation_policy_version: 'reviewed-semantic.v1',
 });
 
-const durableReviewJob = (decisions?: readonly ReviewedSemanticDecision[]): IngestionJob =>
-  ({
-    ...job,
-    state: 'review_ready',
+function withSemanticHistory(
+  current: IngestionJob,
+  decisions?: readonly ReviewedSemanticDecision[],
+): IngestionJob {
+  const preparation = current.preparation;
+  if (preparation?.status !== 'review_ready') throw new Error('Expected a synthetic review.');
+  const bridge = buildProductionProductCandidate({
+    ...preparation,
+    facts: preparation.qualified_facts,
+    reviewed_semantic_decisions: decisions,
+  });
+  const review_package = buildProductionReviewPackage({ ...preparation, bridge });
+  const { reviewed_semantic_decisions: _history, ...withoutHistory } = bridge;
+  return {
+    ...current,
     preparation: {
-      status: 'review_ready',
-      intake: job.intake,
-      review_package: {},
-      bridge: {
-        ...(decisions === undefined ? {} : { reviewed_semantic_decisions: decisions }),
-        reviewed_semantic_interpretation: {
-          input_snapshot: `sha256:${'d'.repeat(64)}`,
-          entries: [],
-          stale_decision_refs: [],
-        },
-      },
+      ...preparation,
+      review_package,
+      // Exercise the older producer shape with an interpretation and absent
+      // optional history while still using the production interpretation.
+      bridge: decisions === undefined ? (withoutHistory as typeof bridge) : bridge,
     },
-  }) as unknown as IngestionJob;
+  };
+}
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'job-store-replacement-'));
@@ -120,7 +130,13 @@ async function setupSemanticHistory(decisions?: readonly ReviewedSemanticDecisio
   const root = await mkdtemp(join(tmpdir(), 'job-store-semantic-history-'));
   roots.push(root);
   const store = new FileIngestionJobStore(root);
-  const current = durableReviewJob(decisions);
+  const preparation = await prepareProductionIngestReview({
+    intake: job.intake,
+    adapter: resolutionAdapter({
+      html: '<html><body><h1>Example Model EX-1</h1><p>Example product information.</p></body></html>',
+    }),
+  });
+  const current = withSemanticHistory({ ...job, state: 'review_ready', preparation }, decisions);
   for (const decision of decisions ?? [])
     expect(validateProductionArtifactSchema(decision)).toEqual([]);
   await store.create(current);
@@ -258,16 +274,7 @@ describe('job-store atomic replacement and cleanup', () => {
     const first = makeDecision(1, 'decision.one');
     const second = makeDecision(2, 'decision.two', 'operator.corrected', first);
     const { store, current, version } = await setupSemanticHistory([first]);
-    const appended = {
-      ...current,
-      preparation: {
-        ...current.preparation!,
-        bridge: {
-          ...current.preparation!.bridge,
-          reviewed_semantic_decisions: [first, second],
-        },
-      },
-    } as IngestionJob;
+    const appended = withSemanticHistory(current, [first, second]);
 
     await store.save(appended, version);
     const reloaded = await store.load(job.id);
@@ -345,13 +352,7 @@ describe('job-store atomic replacement and cleanup', () => {
 
     const first = makeDecision(1, 'decision.legacy-first');
     expect(validateProductionArtifactSchema(first)).toEqual([]);
-    const appended = {
-      ...loadedLegacy,
-      preparation: {
-        ...loadedLegacy.preparation,
-        bridge: { ...loadedLegacy.preparation.bridge, reviewed_semantic_decisions: [first] },
-      },
-    };
+    const appended = withSemanticHistory(loadedLegacy, [first]);
     await store.save(appended, nextVersion);
     const reloaded = await store.load(job.id);
     expect(

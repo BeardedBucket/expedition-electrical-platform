@@ -1,5 +1,8 @@
 import {
+  buildReviewedSemanticInterpretation,
+  deterministicSerialize,
   matchesHistoricalReviewSnapshot,
+  reviewedSemanticInputSnapshot,
   type ReviewReadyProductionIngest,
 } from '@expedition/ingestion';
 import type { IngestionJob } from './job-service.js';
@@ -20,23 +23,30 @@ export function validStoredReview(preparation: ReviewReadyProductionIngest): boo
   const { bridge, review_package: review } = preparation;
   if (!Object.hasOwn(bridge, 'reviewed_semantic_interpretation'))
     return matchesHistoricalReviewSnapshot(preparation, review);
-  const interpretation = bridge.reviewed_semantic_interpretation;
+  const decisions = bridge.reviewed_semantic_decisions;
+  // A present interpretation must replay from the retained inputs, including
+  // proposal and decision references. Earlier records could omit the history
+  // property when empty. Replay accepts that form without changing its bytes.
+  if (Object.hasOwn(bridge, 'reviewed_semantic_decisions') && !Array.isArray(decisions))
+    return false;
+  const inputs = {
+    intake: preparation.intake,
+    reconciliation: preparation.reconciliation,
+    source_acquisitions: preparation.source_acquisitions,
+    facts: preparation.qualified_facts,
+    proposals: preparation.proposals,
+    decisions,
+  };
+  const expected = buildReviewedSemanticInterpretation(inputs);
   return (
-    !!interpretation &&
-    typeof interpretation.input_snapshot === 'string' &&
-    // Some producers stored the interpretation before writing optional
-    // decision history. Those jobs still have a current interpretation.
-    (!Object.hasOwn(bridge, 'reviewed_semantic_decisions') ||
-      Array.isArray(bridge.reviewed_semantic_decisions)) &&
-    Array.isArray(interpretation.stale_decision_refs) &&
-    Array.isArray(interpretation.entries) &&
-    interpretation.entries.every(
-      (entry) =>
-        entry &&
-        typeof entry.proposal_id === 'string' &&
-        typeof entry.automatic_target === 'string' &&
-        typeof entry.automatic_disposition === 'string' &&
-        typeof entry.state === 'string',
-    )
+    deterministicSerialize(bridge.reviewed_semantic_interpretation) ===
+      deterministicSerialize(expected) &&
+    // Package construction reads the bridge's copies. They must bind the same
+    // facts and proposals that the operator view and decision service use.
+    reviewedSemanticInputSnapshot({
+      ...inputs,
+      facts: bridge.qualified_facts,
+      proposals: bridge.proposals,
+    }) === expected.input_snapshot
   );
 }
