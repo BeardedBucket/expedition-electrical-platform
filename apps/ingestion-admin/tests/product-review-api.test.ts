@@ -2,6 +2,7 @@
 import { mkdtemp, rm, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -21,6 +22,7 @@ import {
   productReviewLifecycleSnapshot,
 } from '@expedition/ingestion-runtime';
 import type { SemanticDecisionRequest } from '@expedition/ingestion-runtime';
+import { serializeJob } from '../../../packages/ingestion-runtime/src/codec.js';
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -104,6 +106,131 @@ async function fixture(
   };
   return { root, canonical, service, url: `${url}/${id}`, id, job, detail, human, selections };
 }
+
+function withoutReviewedInterpretation(job: Awaited<ReturnType<IngestionJobService['getJob']>>) {
+  const p = job.preparation;
+  if (p?.status !== 'review_ready') throw new Error('Expected a synthetic review-ready job');
+  const {
+    reviewed_semantic_interpretation: _interpretation,
+    reviewed_semantic_decisions: _decisions,
+    ...bridge
+  } = p.bridge;
+  return { ...job, preparation: { ...p, bridge } };
+}
+
+function historicalReviewJob(job: Awaited<ReturnType<IngestionJobService['getJob']>>) {
+  const old = withoutReviewedInterpretation(job);
+  const { bridge, intake, reconciliation, review_package } = old.preparation;
+  const sort = <T>(values: readonly T[], key: (item: T) => string) =>
+    [...values].sort((a, b) => key(a).localeCompare(key(b)));
+  // 1.0 before reviewed semantic adjudication. The fixture binds the original
+  // digest shape independently of the current validation implementation.
+  const snapshot = artifactDigest({
+    intake: artifactDigest(intake),
+    reconciliation,
+    proposals: sort(bridge.proposals, (p) => p.id),
+    qualified_facts: sort(bridge.qualified_facts, (f) => f.id),
+    candidate: bridge.candidate,
+    projected_proposal_ids: sort(bridge.projected_proposal_ids, (id) => id),
+    non_projected: sort(bridge.non_projected, (item) => item.proposal_id),
+    proposal_fact_ids: Object.fromEntries(
+      Object.entries(bridge.proposal_fact_ids).map(([id, ids]) => [id, sort(ids, (i) => i)]),
+    ),
+    sources: sort(bridge.sources, (s) => s.id),
+    facts: sort(bridge.facts, (f) => f.id),
+    normalized_facts: sort(bridge.normalized_facts, (f) => f.fact.id),
+  });
+  const { id: _id, schema_version, artifact_kind, ...oldContent } = review_package;
+  const content = { ...oldContent, semantic_snapshot: snapshot };
+  return {
+    ...old,
+    preparation: {
+      ...old.preparation,
+      review_package: {
+        schema_version,
+        artifact_kind,
+        id: `review-package.${artifactDigest(content).slice(7, 31)}`,
+        ...content,
+      },
+    },
+  };
+}
+
+async function writePreservedFixture(path: string, job: unknown) {
+  // Match the existing tagged payload and SHA-256 envelope without going
+  // through the current create/save entry points.
+  const payload = serializeJob(job);
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const raw = JSON.stringify({ digest, payload }) + '\n';
+  await writeFile(path, raw);
+  return raw;
+}
+
+it('opens a preserved historical review as evidence with no current review authority', async () => {
+  let principal: string | undefined = 'test-human';
+  const f = await fixture(true, false, () => principal);
+  const old = historicalReviewJob(f.job);
+  const destination = join(f.root, 'jobs', `${f.id}.json`);
+  const raw = await writePreservedFixture(destination, old);
+
+  const response = await fetch(f.url);
+  expect(response.status).toBe(200);
+  const detail = await response.json();
+  expect(detail.summary.state).toBe('review_ready');
+  expect(detail.historical_review).toBe('missing_current_interpretation');
+  expect(detail.semantic_review).toBeUndefined();
+  expect(detail.product_review).toBeUndefined();
+  expect(detail.human_adjudication.editable).toBe(false);
+  expect(detail.sources).toEqual(
+    expect.arrayContaining([expect.objectContaining({ uri: input.official_product_uri })]),
+  );
+  expect(detail.facts.length).toBeGreaterThan(0);
+  expect(detail.review_package.semantic_snapshot).toBe(
+    old.preparation.review_package.semantic_snapshot,
+  );
+  expect(detail.preparation_recovery).toBeUndefined();
+
+  principal = undefined;
+  expect((await post(f.url + '/review/approve', f.human)).status).toBe(403);
+  principal = 'test-human';
+  expect((await post(f.url + '/review/approve', f.human)).status).toBe(409);
+  expect((await post(f.url + '/finalize', { write: true })).status).toBe(409);
+  expect(
+    (
+      await post(f.url + '/preparation/reopen', {
+        expected_review_snapshot: reviewPackageSnapshot(old.preparation.review_package),
+      })
+    ).status,
+  ).toBe(409);
+  expect(await readFile(destination, 'utf8')).toBe(raw);
+  expect(await readdir(f.canonical)).toEqual([]);
+});
+
+it('rejects a checksummed current review with missing or malformed interpretation', async () => {
+  const f = await fixture();
+  const current = f.job.preparation;
+  if (current?.status !== 'review_ready') throw new Error('Expected a synthetic review-ready job');
+  expect(f.detail.semantic_review).toBeDefined();
+  const destination = join(f.root, 'jobs', `${f.id}.json`);
+  for (const record of [
+    withoutReviewedInterpretation(f.job),
+    {
+      ...f.job,
+      preparation: {
+        ...current,
+        bridge: { ...current.bridge, reviewed_semantic_interpretation: null },
+      },
+    },
+  ]) {
+    const raw = await writePreservedFixture(destination, record);
+    const response = await fetch(f.url);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'invalid_ingestion_job_record' },
+    });
+    expect(await readFile(destination, 'utf8')).toBe(raw);
+  }
+});
 it('rejects body-selected human identities and scoped worker admission or verification', async () => {
   let principal: string | undefined = 'test-worker';
   const f = await fixture(true, false, () => principal);

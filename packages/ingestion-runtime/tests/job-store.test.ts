@@ -90,6 +90,11 @@ const durableReviewJob = (decisions?: readonly ReviewedSemanticDecision[]): Inge
       review_package: {},
       bridge: {
         ...(decisions === undefined ? {} : { reviewed_semantic_decisions: decisions }),
+        reviewed_semantic_interpretation: {
+          input_snapshot: `sha256:${'d'.repeat(64)}`,
+          entries: [],
+          stale_decision_refs: [],
+        },
       },
     },
   }) as unknown as IngestionJob;

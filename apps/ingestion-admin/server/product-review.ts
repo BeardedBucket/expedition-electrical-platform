@@ -7,7 +7,12 @@ import {
   type ProductionApproval,
 } from '@expedition/ingestion';
 import type { IngestionJob } from '@expedition/ingestion-runtime';
-import { DEFER_REASONS, productReviewLifecycleSnapshot } from '@expedition/ingestion-runtime';
+import {
+  DEFER_REASONS,
+  HISTORICAL_REVIEW_READ_ONLY,
+  isHistoricalIngestionReview,
+  productReviewLifecycleSnapshot,
+} from '@expedition/ingestion-runtime';
 import { randomUUID } from 'node:crypto';
 import { readComponentSchema } from '@expedition/engineering-core';
 
@@ -33,6 +38,8 @@ export function constructApproval(
 ): ProductionApproval {
   if (job.state !== 'review_ready' || job.preparation?.status !== 'review_ready')
     throw new ProductReviewError(409, `Cannot review job in state ${job.state}.`);
+  if (isHistoricalIngestionReview(job))
+    throw new ProductReviewError(409, HISTORICAL_REVIEW_READ_ONLY);
   const allowed = [
     'reviewer_id',
     'reviewed_decisions',

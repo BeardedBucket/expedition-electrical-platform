@@ -5,6 +5,7 @@ import {
   isResumedPreparationRecoveryEligible,
   productReviewLifecycleSnapshot,
   ingestionJobVersion,
+  isHistoricalIngestionReview,
 } from '@expedition/ingestion-runtime';
 import type {
   ArtifactReference,
@@ -97,7 +98,7 @@ const operatorIssues = (issues: readonly { code: string; path: string; message: 
 
 export function productReviewView(job: IngestionJob) {
   const p = job.preparation;
-  if (p?.status !== 'review_ready') return undefined;
+  if (p?.status !== 'review_ready' || isHistoricalIngestionReview(job)) return undefined;
   const effective = (id: string) =>
     p.bridge.reviewed_semantic_interpretation.entries.find((e) => e.proposal_id === id);
   const proposalViews = (field: string, qualifiedId?: string) =>
@@ -318,21 +319,30 @@ export const batchDetail = (batch: {
 export const jobDetail = (job: IngestionJob) => {
   const p = job.preparation;
   const r = p?.status === 'review_ready' ? p : undefined;
-  const profileSuggestions = r
-    ? suggestEngineeringProfileSources(r.intake, r.document_extractions, r.qualified_facts)
+  const historical = isHistoricalIngestionReview(job);
+  const currentReview = historical ? undefined : r;
+  const profileSuggestions = currentReview
+    ? suggestEngineeringProfileSources(
+        currentReview.intake,
+        currentReview.document_extractions,
+        currentReview.qualified_facts,
+      )
     : [];
   const candidate = r?.bridge.candidate;
   const pkg = r?.review_package;
   const productReview = productReviewView(job);
-  const semanticCompletion = r
-    ? evaluateSemanticReviewCompletion(r.proposals, r.bridge.reviewed_semantic_interpretation)
+  const semanticCompletion = currentReview
+    ? evaluateSemanticReviewCompletion(
+        currentReview.proposals,
+        currentReview.bridge.reviewed_semantic_interpretation,
+      )
     : undefined;
   const semanticDecisionViews =
-    r?.bridge.reviewed_semantic_decisions?.map((decision) => ({
+    currentReview?.bridge.reviewed_semantic_decisions?.map((decision) => ({
       id: decision.id,
       proposal_id: decision.proposal_ref.reference,
       revision: decision.revision,
-      active: r.bridge.reviewed_semantic_interpretation.entries.some(
+      active: currentReview.bridge.reviewed_semantic_interpretation.entries.some(
         (entry) =>
           entry.proposal_id === decision.proposal_ref.reference &&
           entry.decision_ref?.reference === decision.id,
@@ -351,23 +361,25 @@ export const jobDetail = (job: IngestionJob) => {
         (reference) => reference.reference,
       ),
     })) ?? [];
-  const semanticReview = r
+  const semanticReview = currentReview
     ? {
         complete: semanticCompletion?.complete,
         required_dispositions: semanticCompletion?.required_dispositions,
-        expected_review_snapshot: reviewPackageSnapshot(r.review_package),
-        interpretation: r.bridge.reviewed_semantic_interpretation.entries.map((entry) => ({
-          proposal_id: entry.proposal_id,
-          state: entry.state,
-          automatic_target: entry.automatic_target,
-          automatic_disposition: entry.automatic_disposition,
-          ...(entry.automatic_value !== undefined
-            ? { automatic_value: entry.automatic_value }
-            : {}),
-          ...(entry.target ? { target: entry.target } : {}),
-          ...(entry.value !== undefined ? { value: entry.value } : {}),
-          ...(entry.normalized_unit ? { normalized_unit: entry.normalized_unit } : {}),
-        })),
+        expected_review_snapshot: reviewPackageSnapshot(currentReview.review_package),
+        interpretation: currentReview.bridge.reviewed_semantic_interpretation.entries.map(
+          (entry) => ({
+            proposal_id: entry.proposal_id,
+            state: entry.state,
+            automatic_target: entry.automatic_target,
+            automatic_disposition: entry.automatic_disposition,
+            ...(entry.automatic_value !== undefined
+              ? { automatic_value: entry.automatic_value }
+              : {}),
+            ...(entry.target ? { target: entry.target } : {}),
+            ...(entry.value !== undefined ? { value: entry.value } : {}),
+            ...(entry.normalized_unit ? { normalized_unit: entry.normalized_unit } : {}),
+          }),
+        ),
         decisions: semanticDecisionViews,
         work: (() => {
           const requiredIds = new Set(
@@ -376,7 +388,7 @@ export const jobDetail = (job: IngestionJob) => {
             ),
           );
           const interpretationById = new Map(
-            r.bridge.reviewed_semantic_interpretation.entries.map((entry) => [
+            currentReview.bridge.reviewed_semantic_interpretation.entries.map((entry) => [
               entry.proposal_id,
               entry,
             ]),
@@ -385,7 +397,7 @@ export const jobDetail = (job: IngestionJob) => {
             ...(productReview?.fields.flatMap((field) => field.proposals) ?? []),
             ...(productReview?.qualified_values?.flatMap((assertion) => assertion.proposals) ?? []),
           ];
-          const items = r.proposals.map((proposal) => {
+          const items = currentReview.proposals.map((proposal) => {
             const interpretation = interpretationById.get(proposal.id);
             const projectedField = productReview?.fields.find((field) =>
               field.proposals.some(
@@ -530,6 +542,7 @@ export const jobDetail = (job: IngestionJob) => {
       : undefined;
   return {
     summary: jobSummary(job),
+    ...(historical ? { historical_review: 'missing_current_interpretation' as const } : {}),
     authored_review: job.authored_draft_imports?.length
       ? (() => {
           const entry = job.authored_draft_imports.at(-1)!;
@@ -544,6 +557,7 @@ export const jobDetail = (job: IngestionJob) => {
             proposal_digest: entry.proposal_digest,
             preparation_digest: entry.preparation_digest,
             editable:
+              !historical &&
               !job.approval &&
               !job.finalization_request &&
               ['review_ready', 'preparation_failed'].includes(job.state) &&
@@ -615,7 +629,7 @@ export const jobDetail = (job: IngestionJob) => {
       ? {
           product_review_lifecycle: {
             expected_lifecycle_snapshot: productReviewLifecycleSnapshot(job),
-            resumable: job.state === 'review_deferred',
+            resumable: !historical && job.state === 'review_deferred',
             history: (job.product_review_history ?? []).map((event) =>
               event.action === 'deferred'
                 ? {
@@ -931,6 +945,7 @@ export const jobDetail = (job: IngestionJob) => {
           human_adjudication: {
             ...(profileSuggestions.length ? { profile_suggestions: profileSuggestions } : {}),
             editable:
+              !historical &&
               job.state === 'review_ready' &&
               !job.approval &&
               !job.finalization_request &&

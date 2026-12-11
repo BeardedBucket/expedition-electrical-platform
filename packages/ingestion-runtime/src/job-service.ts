@@ -154,6 +154,10 @@ import { assertJsonInput, deserializeJob, serializeJob } from './codec.js';
 import { JobStoreConflictError, type IngestionJobStore } from './job-store.js';
 import { isPreparationRecoveryEligible, PreparationRecoveryError } from './preparation-recovery.js';
 import {
+  HISTORICAL_REVIEW_READ_ONLY,
+  isHistoricalIngestionReview,
+} from './review-compatibility.js';
+import {
   DEFER_REASONS,
   isResumedPreparationRecoveryEligible,
   productReviewLifecycleSnapshot,
@@ -611,8 +615,11 @@ export class IngestionJobService {
     }
   }
 
-  private readVersionedJob(id: string) {
-    return this.dependencies.store.loadVersioned(id);
+  private async readVersionedJob(id: string) {
+    const record = await this.dependencies.store.loadVersioned(id);
+    if (isHistoricalIngestionReview(record.job))
+      throw new JobStoreConflictError(HISTORICAL_REVIEW_READ_ONLY);
+    return record;
   }
 
   private semanticProposalFacts(
@@ -675,6 +682,8 @@ export class IngestionJobService {
     job: IngestionJob,
     expectedReviewSnapshot: string,
   ): ReviewReadyProductionIngest {
+    if (isHistoricalIngestionReview(job))
+      throw new SemanticDecisionError(409, HISTORICAL_REVIEW_READ_ONLY);
     if (
       job.state !== 'review_ready' ||
       job.preparation?.status !== 'review_ready' ||
@@ -947,7 +956,9 @@ export class IngestionJobService {
     expectedLifecycleSnapshot?: string,
   ): Promise<IngestionJob> {
     return this.exclusive(id, async () => {
-      const { job, version } = await this.readVersionedJob(id);
+      // Recovery archives the exact old preparation. It does not reinterpret
+      // it or start capture and still requires the existing lifecycle binding.
+      const { job, version } = await this.dependencies.store.loadVersioned(id);
       if (
         (!isPreparationRecoveryEligible(job) && !isResumedPreparationRecoveryEligible(job)) ||
         job.preparation?.status !== 'review_ready' ||

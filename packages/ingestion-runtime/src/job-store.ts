@@ -14,6 +14,11 @@ import { replaceJobRecord } from './file-replacement.js';
 import { isPreparationRecoveryEligible } from './preparation-recovery.js';
 import { DEFER_REASONS, isResumedPreparationRecoveryEligible } from './product-review-lifecycle.js';
 import {
+  HISTORICAL_REVIEW_READ_ONLY,
+  isHistoricalIngestionReview,
+  validStoredReview,
+} from './review-compatibility.js';
+import {
   artifactDigest,
   assertAcceptedSourceResolution,
   validateProductIntake,
@@ -44,6 +49,8 @@ export interface VersionedIngestionJob {
 export class JobStoreConflictError extends Error {
   readonly status = 409;
 }
+
+export class InvalidIngestionJobRecord extends Error {}
 
 const validId = (id: string): boolean => /^[0-9a-f-]{36}$/.test(id);
 const encodeRecord = (job: IngestionJob): string => {
@@ -190,6 +197,7 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
         !Number.isFinite(Date.parse(recovery.requested_at)) ||
         recovery.method !== 'local_operator' ||
         recovery.preparation?.status !== 'review_ready' ||
+        !validStoredReview(recovery.preparation) ||
         artifactDigest(recovery.preparation.intake) !== artifactDigest(job.intake) ||
         (!isPreparationRecoveryEligible({
           ...job,
@@ -454,7 +462,12 @@ export class FileIngestionJobStore implements IngestionJobStore {
   }
 
   async create(job: IngestionJob): Promise<void> {
-    if (!validJob(job, job.id)) throw new Error('Invalid job schema or state.');
+    if (
+      !validJob(job, job.id) ||
+      (job.preparation?.status === 'review_ready' &&
+        (!validStoredReview(job.preparation) || isHistoricalIngestionReview(job)))
+    )
+      throw new Error('Invalid job schema or state.');
     const path = this.path(job.id);
     await mkdir(this.root, { recursive: true });
     const file = await open(path, 'wx');
@@ -482,14 +495,23 @@ export class FileIngestionJobStore implements IngestionJobStore {
     try {
       const { value, version } = decodeRecord(raw);
       if (!validJob(value, id)) throw new Error('Invalid job schema or state.');
+      if (value.preparation?.status === 'review_ready' && !validStoredReview(value.preparation))
+        throw new Error('Invalid stored review interpretation or historical review snapshot.');
       return { job: value, version };
     } catch (error) {
-      throw new Error(`Corrupt ingestion job ${id}: ${(error as Error).message}`);
+      throw new InvalidIngestionJobRecord(
+        `Corrupt ingestion job ${id}: ${(error as Error).message}`,
+      );
     }
   }
 
   async save(job: IngestionJob, expectedVersion: string): Promise<string> {
-    if (!validJob(job, job.id)) throw new Error('Invalid job schema or state.');
+    if (
+      !validJob(job, job.id) ||
+      (job.preparation?.status === 'review_ready' &&
+        (!validStoredReview(job.preparation) || isHistoricalIngestionReview(job)))
+    )
+      throw new Error('Invalid job schema or state.');
     await mkdir(this.root, { recursive: true });
     let lock;
     try {
@@ -507,6 +529,16 @@ export class FileIngestionJobStore implements IngestionJobStore {
         throw new JobStoreConflictError(
           `Ingestion job ${job.id} changed since it was loaded; reload before updating.`,
         );
+      // The existing archive transition is the only write allowed on a
+      // historical preparation. The CAS and recovery check below still require
+      // the exact stored preparation, review snapshot and an eligible state.
+      if (
+        isHistoricalIngestionReview(previous.job) &&
+        (job.state !== 'created' ||
+          (job.preparation_recovery_history?.length ?? 0) !==
+            (previous.job.preparation_recovery_history?.length ?? 0) + 1)
+      )
+        throw new JobStoreConflictError(HISTORICAL_REVIEW_READ_ONLY);
       if (previous.job.authored_admission) {
         if (
           serializeJob(previous.job.authored_admission) !== serializeJob(job.authored_admission) ||

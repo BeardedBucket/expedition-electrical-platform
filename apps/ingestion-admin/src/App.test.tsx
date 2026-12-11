@@ -50,6 +50,24 @@ const detail: OperatorJobDetail = {
   semantic_review: undefined,
   diagnostics: [],
 };
+
+it('shows the saved historical state and review limitation without approval controls', async () => {
+  window.location.hash = `#/jobs/${id}`;
+  const api = client();
+  vi.mocked(api.get).mockResolvedValue({
+    ...detail,
+    historical_review: 'missing_current_interpretation',
+  });
+  render(<App client={api} />);
+  expect(await screen.findByText(/The current semantic interpretation is missing/)).toBeVisible();
+  expect(screen.getByText('review_ready')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Sources' }));
+  expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Review status' }));
+  expect(screen.getByRole('heading', { name: 'Retained review package' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /approve|finalize|publish/i })).toBeNull();
+  expect(api.review).not.toHaveBeenCalled();
+});
 const client = (): OperatorApi => ({
   authoredFactReview: vi.fn(),
   humanEvidence: vi.fn(),

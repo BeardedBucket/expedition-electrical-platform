@@ -54,6 +54,19 @@ new code or schema support.
 can use resume. Batch preparation skips deferred children and has no review
 decision or resume authority.
 
+### Historical review-ready records
+
+The pre-adjudication producer and the current producer both used job schema
+`1.0`. The durable reader verifies the older review-package identity and
+semantic snapshot before showing a record with an absent interpretation.
+The saved lifecycle state, sources, facts and review package remain visible.
+These jobs have no current semantic review or publication authority. A current
+record with a missing or malformed interpretation fails stored-record validation.
+
+An eligible historical empty preparation still offers the existing explicit
+archive operation. Its snapshot and the store's compare-and-swap bind the exact
+old preparation. Starting a new preparation remains a separate operator action.
+
 This separate maintainer workspace uses React/Vite for the browser and Node's built-in HTTP server for the API. The configurator remains separate. Node-only ingestion code runs through `IngestionJobService` and `FileIngestionJobStore`; the browser imports only erased DTO types. No new framework or database is required.
 
 From the repository root, run:

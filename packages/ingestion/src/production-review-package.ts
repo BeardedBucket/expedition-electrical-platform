@@ -43,6 +43,62 @@ const sourceReference = (reference: ArtifactReference): SourceReference => {
   return reference;
 };
 
+const reviewSemanticInputs = (
+  { intake, reconciliation, bridge }: ProductionReviewPackageInput,
+  resolutionBinding: { readonly source_resolution?: ReviewPackage['source_resolution'] },
+) => ({
+  ...resolutionBinding,
+  intake: artifactDigest(intake),
+  reconciliation,
+  proposals: ordered(bridge.proposals, (proposal) => proposal.id),
+  qualified_facts: ordered(bridge.qualified_facts, (fact) => fact.id),
+  candidate: bridge.candidate,
+  projected_proposal_ids: ordered(bridge.projected_proposal_ids, (id) => id),
+  non_projected: ordered(bridge.non_projected, (item) => item.proposal_id),
+  proposal_fact_ids: Object.fromEntries(
+    Object.entries(bridge.proposal_fact_ids)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([id, ids]) => [id, ordered(ids, (item) => item)]),
+  ),
+  sources: ordered(bridge.sources, (source) => source.id),
+  facts: ordered(bridge.facts, (fact) => fact.id),
+  normalized_facts: ordered(bridge.normalized_facts, (fact) => fact.fact.id),
+});
+
+/** The producer before 3086c1d sealed the automatic bridge with the same 1.0
+ * schema label. The original snapshot distinguishes its records from current
+ * records that lost their interpretation. It conveys no current authority. */
+export const matchesHistoricalReviewSnapshot = (
+  input: ProductionReviewPackageInput,
+  review: ReviewPackage,
+): boolean => {
+  const { bridge, source_resolution: source } = input;
+  if (
+    Object.hasOwn(bridge, 'reviewed_semantic_interpretation') ||
+    Object.hasOwn(bridge, 'reviewed_semantic_decisions') ||
+    Object.hasOwn(review, 'reviewed_semantic_decision_refs') ||
+    review.schema_version !== PRODUCTION_SCHEMA_VERSION ||
+    review.artifact_kind !== 'review_package'
+  )
+    return false;
+  const resolutionBinding = source
+    ? {
+        source_resolution: artifactReference(
+          'source_resolution',
+          source,
+          source.id,
+          source.schema_version,
+        ),
+      }
+    : {};
+  const { id, schema_version: _schema, artifact_kind: _kind, ...content } = review;
+  return (
+    same(review.source_resolution, resolutionBinding.source_resolution) &&
+    id === `review-package.${artifactDigest(content).slice(7, 31)}` &&
+    review.semantic_snapshot === artifactDigest(reviewSemanticInputs(input, resolutionBinding))
+  );
+};
+
 /** Assemble existing production results without interpreting or approving their evidence. */
 export const buildProductionReviewPackage = (
   input: ProductionReviewPackageInput,
@@ -59,8 +115,8 @@ export const buildProductionReviewPackage = (
         ),
       }
     : {};
-  const proposals = ordered(bridge.proposals, (proposal) => proposal.id);
-  const facts = ordered(bridge.qualified_facts, (fact) => fact.id);
+  const semanticInputs = reviewSemanticInputs(input, resolutionBinding);
+  const { proposals, qualified_facts: facts, non_projected: nonProjected } = semanticInputs;
   const factByDigest = new Map(facts.map((fact) => [artifactDigest(fact), fact]));
   const proposalIds = new Set(proposals.map((proposal) => proposal.id));
   const reviewedDecisions = ordered(bridge.reviewed_semantic_decisions, (item) => item.id);
@@ -246,7 +302,6 @@ export const buildProductionReviewPackage = (
       fail();
   }
 
-  const nonProjected = ordered(bridge.non_projected, (item) => item.proposal_id);
   const sourceRefs: SourceReference[] = [
     ...new Map(
       [
@@ -256,22 +311,7 @@ export const buildProductionReviewPackage = (
     ).values(),
   ];
   const semanticSnapshot = artifactDigest({
-    ...resolutionBinding,
-    intake: artifactDigest(intake),
-    reconciliation,
-    proposals,
-    qualified_facts: facts,
-    candidate: bridge.candidate,
-    projected_proposal_ids: ordered(bridge.projected_proposal_ids, (id) => id),
-    non_projected: nonProjected,
-    proposal_fact_ids: Object.fromEntries(
-      Object.entries(bridge.proposal_fact_ids)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([id, ids]) => [id, ordered(ids, (item) => item)]),
-    ),
-    sources: ordered(bridge.sources, (source) => source.id),
-    facts: ordered(bridge.facts, (fact) => fact.id),
-    normalized_facts: ordered(bridge.normalized_facts, (fact) => fact.fact.id),
+    ...semanticInputs,
     reviewed_semantic_interpretation: bridge.reviewed_semantic_interpretation,
     reviewed_semantic_decisions: reviewedDecisions,
   });
