@@ -1,3 +1,5 @@
+import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
+
 export interface AssistResistiveSection {
   readonly id: string;
   readonly resistance_ohm: number;
@@ -30,7 +32,7 @@ export function solveAssistNetwork(
   loads: readonly AssistResistiveLoad[],
   chargerLimitW: number,
   dispatchedChargerW?: number,
-  operatingModel?: 'ac-power-assist-operating-model.v2',
+  operatingModel?: DcFittedOperationBasis['operating_model'],
 ) {
   const loadWatts = sum(loads.map((load) => load.watts));
   const resistances = loads.map((load) =>
@@ -78,7 +80,7 @@ export function solveAssistNetwork(
   // that contact and the inverter injects the balance at the output node.
   // Keep the historical interpretation unless the design selects v2.
   const cappedService =
-    !atCap && operatingModel === 'ac-power-assist-operating-model.v2'
+    !atCap && operatingModel === 'fitted-operating-model.v2'
       ? serviceAt(cappedOutputV, 0)
       : undefined;
   const serviceAtLimit = atCap ?? cappedService;

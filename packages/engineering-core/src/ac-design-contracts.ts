@@ -339,8 +339,6 @@ export interface AcDesignRequirements {
   readonly power_assist?: {
     readonly assumption_id: string;
     readonly mode_id: string;
-    /** Selects the revised single-phase common-output solve for new evidence. */
-    readonly operating_model?: 'ac-power-assist-operating-model.v2';
     /** Independently applicable downstream study for the synchronized mode. */
     readonly combined_fault?: AcFaultBasis;
   };

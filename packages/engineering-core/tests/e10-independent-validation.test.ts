@@ -7,8 +7,10 @@ import {
   passportDigest,
 } from '../src/engineering-passport.js';
 import { solveFittedDcRadial } from '../src/fitted-operating-losses.js';
+import { missionBatteryLimit } from '../src/mission-storage.js';
 import { physicalPowerAssistReference } from './fixtures/e6c3-ac-products.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
+import { revisedFixture } from './fixtures/parallel-conductor-products.js';
 
 function assistWithResistiveBypass(): DcDesignInput {
   const input = physicalPowerAssistReference();
@@ -17,15 +19,22 @@ function assistWithResistiveBypass(): DcDesignInput {
   return {
     ...input,
     id: 'fictional-assist-with-voltage-limited-pass-through',
-    ac: {
-      ...input.ac!,
-      power_assist: {
-        ...input.ac!.power_assist!,
-        operating_model: 'ac-power-assist-operating-model.v2',
-      },
-    },
+    catalog: input.catalog.map((record) =>
+      record.battery
+        ? revisedFixture(record, {
+            ports: record.ports?.map((port) => ({
+              ...port,
+              current_a: 40,
+              circuit_operating_envelopes: port.circuit_operating_envelopes?.map((range) =>
+                range.use === 'source' ? { ...range, continuous_a: 40 } : range,
+              ),
+            })),
+          })
+        : record,
+    ),
     fitted_operation: {
       ...basis,
+      operating_model: 'fitted-operating-model.v2',
       passive_contacts: basis.passive_contacts!.map((contact) =>
         contact.component_id === combined.id &&
         ['bypass.ac_line', 'bypass.ac_neutral'].includes(contact.relationship_id)
@@ -37,6 +46,31 @@ function assistWithResistiveBypass(): DcDesignInput {
 }
 
 describe('E10 independent engineering validation', () => {
+  it('bounds bank discharge by the independently limiting member port', () => {
+    const record = physicalPowerAssistReference().catalog.find(({ battery }) => !!battery)!;
+    const point = {
+      port_id: record.battery_discharge_service!.port_id,
+      cell_temperature_c: 20,
+      soc: { min: 0.2, max: 0.6 },
+      nominal_bank_voltage_v: 48,
+      maximum_feeder_drop_v: 0,
+      series_count: 2,
+      active_strings: 2,
+      maximum_string_fraction: 0.6,
+    };
+    expect(missionBatteryLimit(record, point)).toMatchObject({ member_a: 60, maximum_bank_a: 100 });
+    // The limiting series member sees its string's full current. At the
+    // published worst-case 60% share, a 30 A port bounds the bank at 50 A.
+    expect(
+      missionBatteryLimit(record, { ...point, enforce_port_current_limit: true }),
+    ).toMatchObject({
+      status: 'satisfied',
+      member_a: 30,
+      maximum_bank_a: 50,
+      maximum_bus_w: 2400,
+    });
+  });
+
   it('keeps nominal converter sizing separate from fitted receiving voltage and current', () => {
     const root = { id: 'source', voltage_v: 24 };
     const leg = { conductor_ohm: 0.03125, contact_ohm: 0.0078125, maximum_current_a: 10 };
@@ -115,7 +149,7 @@ describe('E10 independent engineering validation', () => {
       loads,
       0,
       undefined,
-      'ac-power-assist-operating-model.v2',
+      'fitted-operating-model.v2',
     );
     // The assisted output is 114 V at the 10 A source cap, giving a
     // 112.40 V high-voltage root for this independently specified branch.
@@ -126,30 +160,10 @@ describe('E10 independent engineering validation', () => {
       10,
     );
     expect(
-      solveAssistNetwork(
-        120,
-        113,
-        0.1,
-        0.5,
-        10,
-        loads,
-        0,
-        undefined,
-        'ac-power-assist-operating-model.v2',
-      ),
+      solveAssistNetwork(120, 113, 0.1, 0.5, 10, loads, 0, undefined, 'fitted-operating-model.v2'),
     ).toBeUndefined();
     expect(
-      solveAssistNetwork(
-        120,
-        111,
-        0.1,
-        0.5,
-        10,
-        loads,
-        100,
-        1,
-        'ac-power-assist-operating-model.v2',
-      ),
+      solveAssistNetwork(120, 111, 0.1, 0.5, 10, loads, 100, 1, 'fitted-operating-model.v2'),
     ).toMatchObject({ failure: 'charger dispatch exceeds the physically shared input' });
   });
 
@@ -208,6 +222,7 @@ describe('E10 independent engineering validation', () => {
     expect(assist?.inverter_output_w).toBeCloseTo(outputV * (independent.total - 15), 9);
     expect(flow?.inverter_input_w).toBeCloseTo((outputV * (independent.total - 15)) / 0.9, 9);
     const candidate = result.candidates[0]!;
+    expect(candidate.status).toBe('satisfied');
     const index = candidate.scenarios!.indexOf(service!);
     const energy = candidate.fitted_energy![index]!;
     expect(energy.useful_ac_wh).toBe(600);
@@ -231,6 +246,21 @@ describe('E10 independent engineering validation', () => {
     ).toBeCloseTo(0, 6);
     const passport = service!.recommendation.options[0]!.passport;
     expect(passport.evaluator_revision).toBe('installed-system-proof/1.32.0');
+    expect(passport.result.status).toBe('satisfied');
+    const originalBattery = physicalPowerAssistReference().catalog.find(
+      ({ battery }) => !!battery,
+    )!;
+    const records = passport.component_bindings.map(({ record }) => record);
+    const limited = evaluateInstalledSystem(
+      passport.input,
+      records.map((record) => (record.id === originalBattery.id ? originalBattery : record)),
+    );
+    expect(
+      limited.decisions.find(({ id }) => id === 'mission-battery-discharge:storage'),
+    ).toMatchObject({
+      status: 'blocked',
+      inputs: { limit: { member_a: 30, logical_port_ceiling_a: 30, maximum_bus_w: 720 } },
+    });
     const topology = passport.input.architecture.power_topology;
     const acSystem = topology.ac_system!;
     const changedRequest = {
@@ -255,10 +285,7 @@ describe('E10 independent engineering validation', () => {
         },
       },
     };
-    const installed = evaluateInstalledSystem(
-      changedRequest,
-      passport.component_bindings.map(({ record }) => record),
-    );
+    const installed = evaluateInstalledSystem(changedRequest, records);
     expect(installed.decisions.find(({ id }) => id === 'installed-ac:dispatch')?.status).toBe(
       'blocked',
     );

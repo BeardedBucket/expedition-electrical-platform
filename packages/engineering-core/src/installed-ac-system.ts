@@ -189,8 +189,6 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   const broader = system.version === 'installed-ac-system.v4' || exactBroader;
   const flexible = system.version === 'installed-ac-system.v3' || broader;
   const { arrangement, requirements: design, point, flow, phase_assignments: assignments } = system;
-  if (design.power_assist?.operating_model !== undefined && (!exactBroader || design.split_phase))
-    throw new TypeError('The capped-bypass operating model requires fitted single-phase assist.');
   if (
     !practical &&
     (design.coordinated_inverters ||

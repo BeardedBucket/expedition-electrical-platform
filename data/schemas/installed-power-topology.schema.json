@@ -2030,6 +2030,9 @@
     "fitted_operation_basis": {
       "type": "object",
       "properties": {
+        "operating_model": {
+          "const": "fitted-operating-model.v2"
+        },
         "assumption_id": {
           "type": "string",
           "minLength": 1
@@ -3644,9 +3647,6 @@
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._:-]*$",
               "maxLength": 128
-            },
-            "operating_model": {
-              "const": "ac-power-assist-operating-model.v2"
             },
             "combined_fault": {
               "$ref": "#/$defs/ac_fault_basis"

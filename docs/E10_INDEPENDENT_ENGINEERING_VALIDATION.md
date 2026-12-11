@@ -123,14 +123,38 @@ test withholds support and charging during supplementation is rejected.
 The new operating point still goes through the full installed current,
 voltage, loss, authority and protection checks.
 
-The correction is selected by the exact scoped input
-`power_assist.operating_model: ac-power-assist-operating-model.v2`, for an
-exact fitted single-phase design. The corresponding artifacts use
+The correction is selected by `fitted_operation.operating_model` set to
+`fitted-operating-model.v2`. This interpretation changes the assist calculation
+for exact fitted single-phase designs. The corresponding artifacts use
 `dc-system-design-result.v28`, `installed-system-proof/1.32.0` and Passport
 schema `2.0.0`. Historical requests without the selector use the original
 interpretation. The selected mode is part of the installed request, rule
 snapshot and each portable commitment. Split-phase assist, restoration
 and arbitrary source paralleling use their existing scope.
+
+## E10-02 · Favorable installed discharge above a battery port ceiling
+
+**Impact.** An installed Passport accepted a battery duty above an independently
+limiting logical port. The requirements-driven fitter still held the candidate
+on its attachment check. This was incorrect favorable installed qualification.
+
+**Reproduction.** The E10 assist interval's independent fitted current was
+30.268 A at the 24 V battery terminal, about 726.421 W. A verified fictional
+battery combined a 60 A member discharge publication and a 30 A absolute
+logical-port limit, so the applicable port boundary was 720 W at 24 V.
+The prior installed consumer treated the discharge publication alone as the
+current ceiling. E10 replays otherwise identical fitted input with the 30 A
+publication and requires the installed discharge decision to block. The
+separate positive reference uses a 40 A port with the same 60 A service.
+
+**Correction.** The fitted v2 interpretation uses the lower of the exact
+published service and the applicable absolute logical port limit in both dispatch
+and installed verification. The per-member limit applies before taking the
+independently supported highest string share. In the analytical case each
+series member carries its string current. Two strings with a 60% maximum
+share and a 30 A member port can establish a 50 A bank limit, or 2,400 W
+at the stated 48 V. A timed publication still requires its exact duration
+and recovery evidence, and cannot override an absolute port ceiling.
 
 ## Evidence required for later reconciliation
 

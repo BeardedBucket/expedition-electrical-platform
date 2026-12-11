@@ -1489,6 +1489,8 @@ function evaluateCombination(
         : undefined;
     return missionBatteryLimit(bank, {
       port_id: storageProof?.witness.interfaces.dc ?? '',
+      enforce_port_current_limit:
+        input.fitted_operation?.operating_model === 'fitted-operating-model.v2',
       ...(input.storage.operation
         ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
         : {}),
@@ -3117,19 +3119,20 @@ function buildDcDesign(request: DcDesignInput) {
                                           ? ('dc-system-design-result.v3' as const)
                                           : ('dc-system-design-result.v2' as const);
   const body = {
-    schema_version: input.ac?.power_assist?.operating_model
-      ? ('dc-system-design-result.v28' as const)
-      : input.installation_alternatives
-        ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
-          ? ('dc-system-design-result.v27' as const)
-          : ('dc-system-design-result.v26' as const)
-        : input.protected_feeders ||
-            input.ac?.standards_circuits ||
-            input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
-          ? ('dc-system-design-result.v25' as const)
-          : usesReconciledProtectionEvidence(input)
-            ? ('dc-system-design-result.v24' as const)
-            : existingVersion,
+    schema_version:
+      input.fitted_operation?.operating_model === 'fitted-operating-model.v2'
+        ? ('dc-system-design-result.v28' as const)
+        : input.installation_alternatives
+          ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
+            ? ('dc-system-design-result.v27' as const)
+            : ('dc-system-design-result.v26' as const)
+          : input.protected_feeders ||
+              input.ac?.standards_circuits ||
+              input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+            ? ('dc-system-design-result.v25' as const)
+            : usesReconciledProtectionEvidence(input)
+              ? ('dc-system-design-result.v24' as const)
+              : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)

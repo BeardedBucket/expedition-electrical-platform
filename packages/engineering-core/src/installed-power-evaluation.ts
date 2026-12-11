@@ -1543,6 +1543,9 @@ export const evaluateInstalledPowerTopology = (
         );
         const facts: string[] = [];
         consume(record, 'battery_discharge_service', record.battery_discharge_service, facts);
+        const enforcePortCurrent =
+          fittedDispatch?.basis?.operating_model === 'fitted-operating-model.v2';
+        if (enforcePortCurrent && port) consume(record, 'ports', record.ports, facts);
         const event = context.topology.ac_system?.fitted_operating?.scheduled_event;
         const service =
           event &&
@@ -1557,6 +1560,7 @@ export const evaluateInstalledPowerTopology = (
             ? undefined
             : missionBatteryLimit(record, {
                 port_id: port.port_id,
+                enforce_port_current_limit: enforcePortCurrent,
                 ...(basis.cell_temperature_c === undefined
                   ? {}
                   : { cell_temperature_c: basis.cell_temperature_c }),

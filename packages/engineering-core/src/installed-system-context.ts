@@ -412,11 +412,20 @@ const usesExpandedProtectionProof = (input: WholeSystemEvaluationInput) => {
   );
 };
 
+const usesReconciledFittedOperatingProof = (input: WholeSystemEvaluationInput) => {
+  const topology = input.architecture.power_topology;
+  return (
+    topology.dc_dispatch?.fitted_operating?.basis?.operating_model ===
+      'fitted-operating-model.v2' ||
+    topology.ac_system?.fitted_operating?.basis.operating_model === 'fitted-operating-model.v2'
+  );
+};
+
 export const installedProofRevision = (
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) =>
-  input.architecture.power_topology.ac_system?.requirements.power_assist?.operating_model
+  usesReconciledFittedOperatingProof(input)
     ? 'installed-system-proof/1.32.0'
     : input.architecture.power_topology.proposed_installation
       ? input.architecture.power_topology.proposed_installation.version ===
@@ -436,14 +445,14 @@ export function installedProofRuleData(
   records: Iterable<ComponentLibraryRecord>,
 ) {
   const rules = establishedInstalledProofRuleData(input, records);
-  if (!input.architecture.power_topology.ac_system?.requirements.power_assist?.operating_model)
-    return rules;
+  if (!usesReconciledFittedOperatingProof(input)) return rules;
   return {
     ...rules,
     version: '1.32.0',
     assumptions: [
       ...('assumptions' in rules ? rules.assumptions : []),
       'Fitted single-phase assist reconstructs receiving voltage using current capped at the physical bypass.',
+      'Storage discharge respects the exact member logical port current ceiling as well as its service and sharing limits.',
     ],
   };
 }
