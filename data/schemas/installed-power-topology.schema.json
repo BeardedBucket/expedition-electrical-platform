@@ -2030,6 +2030,9 @@
     "fitted_operation_basis": {
       "type": "object",
       "properties": {
+        "operating_model": {
+          "enum": ["fitted-operating-model.v2", "fitted-operating-model.v3"]
+        },
         "assumption_id": {
           "type": "string",
           "minLength": 1

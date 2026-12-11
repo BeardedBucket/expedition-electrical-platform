@@ -39,7 +39,7 @@ import {
   passportDigest,
   serializePassportValue,
 } from './passport-integrity.js';
-import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import { evaluateInstalledSnapshot } from './whole-system-evaluator.js';
 import { installedProofRevision, installedProofRuleData } from './installed-system-context.js';
 
 const assertReproducible = (
@@ -63,7 +63,7 @@ const assertReproducible = (
     throw new TypeError('Unsupported evaluator revision.');
   if (passport.rule_data_digest !== passportDigest(installedProofRuleData(passport.input, records)))
     throw new TypeError('Unsupported rule data snapshot.');
-  const reproduced = evaluateInstalledSystem(
+  const reproduced = evaluateInstalledSnapshot(
     passport.input,
     records,
     evaluationContext,
@@ -113,13 +113,25 @@ export const replayEngineeringPassport = (
   const boundRecords = passport.component_bindings.map(({ record }) => record);
   // External corpus comparison is authoritative for replay. Embedded snapshots
   // support offline inspection, not permission to ignore changed live records.
-  if (passport.evaluator_revision !== installedProofRevision(passport.input, boundRecords))
-    return { ok: false, code: 'evaluator_changed', message: 'Evaluator revision changed.' };
-  if (
-    passport.rule_data_digest !==
-    passportDigest(currentRuleData ?? installedProofRuleData(passport.input, boundRecords))
-  )
-    return { ok: false, code: 'rule_data_changed', message: 'Rule data identity/content changed.' };
+  try {
+    if (passport.evaluator_revision !== installedProofRevision(passport.input, boundRecords))
+      return { ok: false, code: 'evaluator_changed', message: 'Evaluator revision changed.' };
+    if (
+      passport.rule_data_digest !==
+      passportDigest(currentRuleData ?? installedProofRuleData(passport.input, boundRecords))
+    )
+      return {
+        ok: false,
+        code: 'rule_data_changed',
+        message: 'Rule data identity/content changed.',
+      };
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'invalid_passport',
+      message: error instanceof Error ? error.message : 'Invalid passport.',
+    };
+  }
   const records = new Map<string, ComponentLibraryRecord>();
   for (const record of catalog) {
     if (records.has(record.id))

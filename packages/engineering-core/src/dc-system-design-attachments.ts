@@ -12,6 +12,7 @@ import { statusOf } from './nominal-domain-semantics.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
+import { overlappingFittedReturns } from './fitted-return-ownership.js';
 
 type Endpoint = {
   binding: InstalledPowerBinding;
@@ -45,7 +46,7 @@ type Decision = {
     current_a: number | null;
     status: PassportStatus;
   }[];
-  aggregate_a: number;
+  aggregate_a: number | null;
   relationship_id: string | null;
   rating_a: number | null;
   reason: string;
@@ -127,7 +128,11 @@ export function checkDcAttachments(
   basis: DcDesignInstallationBasis,
   choose: ChooseDesignOption,
   independentlyCheckedFault = false,
+  requireExactReturnOwnership = false,
 ): { decisions: Decision[]; handoff: FittedWiringHandoff } {
+  const overlappingReturns = requireExactReturnOwnership
+    ? overlappingFittedReturns(handoff)
+    : undefined;
   const allRuns = [
     ...(handoff.fitted_conductors ?? []),
     ...(handoff.installed_circuits ?? []).flatMap((circuit) => circuit.runs),
@@ -246,18 +251,22 @@ export function checkDcAttachments(
     const maxVoltage = Math.max(
       ...rows.map(({ lead }) => lead.fault?.working_voltage_v.max ?? lead.voltage_v),
     );
-    const aggregate = Math.max(
-      0,
-      ...rows[0]!.lead.case_currents_a.map((_, index) =>
-        Math.max(
-          ...[true, false].map((entering) =>
-            rows
-              .filter((row) => row.entering === entering && !row.lead.excludes_aggregate)
-              .reduce((sum, row) => sum + row.lead.case_currents_a[index]!, 0),
+    const unknownReturnDuty =
+      conductor === 'negative' && rows.some(({ lead }) => overlappingReturns?.has(lead.wire.id));
+    const aggregate = unknownReturnDuty
+      ? null
+      : Math.max(
+          0,
+          ...rows[0]!.lead.case_currents_a.map((_, index) =>
+            Math.max(
+              ...[true, false].map((entering) =>
+                rows
+                  .filter((row) => row.entering === entering && !row.lead.excludes_aggregate)
+                  .reduce((sum, row) => sum + row.lead.case_currents_a[index]!, 0),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
     // Reserve the two explicitly permitted positions together. Ordinary
     // conductors can still take other points on the same rated relationship.
     const reserved = new Map<string, string>();
@@ -359,14 +368,18 @@ export function checkDcAttachments(
     const absoluteCurrent =
       typeof port?.current_a === 'number' ? port.current_a : port?.current_a?.max;
     const portStatus =
-      absoluteCurrent !== undefined && aggregate > absoluteCurrent ? 'blocked' : 'satisfied';
+      aggregate === null
+        ? 'unresolved'
+        : absoluteCurrent !== undefined && aggregate > absoluteCurrent
+          ? 'blocked'
+          : 'satisfied';
     const distribution =
       attachments.length < 2
         ? 'satisfied'
-        : (rating !== null && aggregate > rating) ||
+        : (rating !== null && aggregate !== null && aggregate > rating) ||
             (voltageRating !== null && maxVoltage > voltageRating)
           ? 'blocked'
-          : rail && rating !== null && voltageRating !== null
+          : rail && rating !== null && voltageRating !== null && aggregate !== null
             ? 'satisfied'
             : 'unresolved';
     decisions.push({
@@ -378,8 +391,9 @@ export function checkDcAttachments(
       aggregate_a: aggregate,
       relationship_id: rail?.id ?? null,
       rating_a: rating,
-      reason:
-        'Independent rated terminals and, where shared, an exact rated internal conductive group.',
+      reason: unknownReturnDuty
+        ? 'Distinct return conductors share endpoints without an established radial current allocation.'
+        : 'Independent rated terminals and, where shared, an exact rated internal conductive group.',
     });
   }
   const allocate = (run: FittedConductorRun) => ({

@@ -14,6 +14,10 @@ import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-l
 import { validateComponentLibraryRecord } from './component-library.js';
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
+import {
+  currentFittedOperatingModel,
+  installedFittedOperatingModel,
+} from './fitted-operating-model.js';
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import { assertPortableValue } from './portable-json.js';
@@ -412,11 +416,14 @@ const usesExpandedProtectionProof = (input: WholeSystemEvaluationInput) => {
   );
 };
 
-export const installedProofRevision = (
+export function installedProofRevision(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
-) =>
-  input.architecture.power_topology.proposed_installation
+) {
+  const model = installedFittedOperatingModel(input.architecture.power_topology);
+  if (model === currentFittedOperatingModel) return 'installed-system-proof/1.33.0';
+  if (model === 'fitted-operating-model.v2') return 'installed-system-proof/1.32.0';
+  return input.architecture.power_topology.proposed_installation
     ? input.architecture.power_topology.proposed_installation.version === 'proposed-installation.v2'
       ? 'installed-system-proof/1.31.0'
       : 'installed-system-proof/1.30.0'
@@ -427,8 +434,33 @@ export const installedProofRevision = (
         : usesIntegratedProtectionProof(input)
           ? 'installed-system-proof/1.27.0'
           : historicalInstalledProofRevision(input);
+}
 
 export function installedProofRuleData(
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) {
+  const rules = establishedInstalledProofRuleData(input, records);
+  const model = installedFittedOperatingModel(input.architecture.power_topology);
+  if (!model) return rules;
+  const current = model === currentFittedOperatingModel;
+  return {
+    ...rules,
+    version: current ? '1.33.0' : '1.32.0',
+    assumptions: [
+      ...('assumptions' in rules ? rules.assumptions : []),
+      'Fitted single-phase assist reconstructs receiving voltage using current capped at the physical bypass.',
+      'Storage discharge respects the exact member logical port current ceiling as well as its service and sharing limits.',
+      ...(current
+        ? [
+            'Current fitted AC and DC proofs use one operating interpretation. Unsupported parallel return ownership cannot establish fitted operating qualification.',
+          ]
+        : []),
+    ],
+  };
+}
+
+function establishedInstalledProofRuleData(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) {

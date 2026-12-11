@@ -1,5 +1,6 @@
 import type { ComponentLibraryRecord } from '../../src/component-library.js';
-import { designDcSystems, type DcDesignInput } from '../../src/dc-system-design.js';
+import type { DcDesignInput } from '../../src/dc-system-design.js';
+import { designHistoricalDcSystems } from './historical-operating-evaluation.js';
 import type {
   ProposedInstallation,
   Millimetres3,
@@ -128,7 +129,7 @@ export function publishedInstallationFixture(
 }
 
 function preparedPlan(base: DcDesignInput): { input: DcDesignInput; plan: ProposedInstallation } {
-  const designed = designDcSystems(base).candidates[0]!;
+  const designed = designHistoricalDcSystems(base).candidates[0]!;
   if (!('scenarios' in designed) || !designed.scenarios || !designed.fitted_inventory)
     throw Error('The reference baseline must produce a fitted system: ' + designed.issue);
   const { equipment, conductors } = designed.fitted_inventory;

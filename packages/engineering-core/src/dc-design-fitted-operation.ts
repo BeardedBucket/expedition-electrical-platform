@@ -1,4 +1,6 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
+import { currentFittedOperatingModel } from './fitted-operating-model.js';
+import { overlappingFittedReturns } from './fitted-return-ownership.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentLogicalPort } from './component-library.js';
@@ -35,6 +37,9 @@ export function fittedDcOperation(
   },
 ) {
   const scope = input.fitted_operation!;
+  const uncertainReturnOwnership =
+    scope.operating_model === currentFittedOperatingModel &&
+    overlappingFittedReturns(fitting.handoff).size > 0;
   const installed = bound.input.architecture;
   const graph = installed.power_topology;
   const witness = (id: string) =>
@@ -614,6 +619,8 @@ export function fittedDcOperation(
     };
   }
   return (row: DcDemandCase, options?: Activity) => {
+    if (uncertainReturnOwnership)
+      return { status: 'unresolved' as const, reason: 'overlapping_fitted_return_runs' };
     let extra = new Map<string, number>();
     // Conversion domains close in dependency order. Eight sweeps cover
     // the bounded generated DC architecture. A cross-domain feedback loop

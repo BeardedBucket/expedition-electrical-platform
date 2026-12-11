@@ -226,6 +226,7 @@ export function fittedPowerAssistPoint(
       })),
       chargeLimitW,
       dispatchedChargerW,
+      measurements.operating_model,
     );
     if (!operating)
       return unavailable('a stable common AC operating point within the receiving-voltage floor');

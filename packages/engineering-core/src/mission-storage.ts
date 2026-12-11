@@ -4,6 +4,7 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 
 export interface MissionBatteryPoint {
   readonly port_id: string;
+  readonly enforce_port_current_limit?: boolean;
   readonly cell_temperature_c?: number;
   readonly soc: ComponentLibraryRange;
   readonly nominal_bank_voltage_v: number;
@@ -74,7 +75,16 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
       timed.minimum_repeat_interval_s! < service.timed!.minimum_repeat_interval_s!)
   )
     return noCredit('blocked', 'member_discharge_event_outside_recovery_or_duration');
-  const member = timed ? service.timed!.maximum_a : service.continuous_a;
+  const dischargeA = timed ? service.timed!.maximum_a : service.continuous_a;
+  const logicalPortCurrent = point.enforce_port_current_limit
+    ? record.ports?.find(({ id }) => id === point.port_id)?.current_a
+    : undefined;
+  const portCeiling =
+    typeof logicalPortCurrent === 'number' ? logicalPortCurrent : logicalPortCurrent?.max;
+  // The discharge publication establishes service at the stated conditions.
+  // An independently applicable absolute port limit still bounds each member
+  // before its current is projected through the supported string share.
+  const member = portCeiling === undefined ? dischargeA : Math.min(dischargeA, portCeiling);
   const maximum_bank_a = member / fraction;
   // Energy dispatch credits the receiving side at the published minimum loaded
   // member voltage, less the project's fitted feeder drop allowance. Terminal
@@ -85,6 +95,7 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
     maximum_bus_w: maximum_bank_a * receivingV,
     maximum_bank_a,
     member_a: member,
+    ...(portCeiling === undefined ? {} : { logical_port_ceiling_a: portCeiling }),
     receiving_floor_v: receivingV,
   };
 }

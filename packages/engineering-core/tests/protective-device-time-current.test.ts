@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
-import { currentAcReference } from './fixtures/ac-design-products.js';
 import {
-  evaluateInstalledSystem,
-  parseEngineeringPassport,
-  passportDigest,
-} from '../src/engineering-passport.js';
+  designHistoricalDcSystems as designDcSystems,
+  evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
+} from './fixtures/historical-operating-evaluation.js';
+import { parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import { currentAcReference } from './fixtures/ac-design-products.js';
+import { parseEngineeringPassport, passportDigest } from '../src/engineering-passport.js';
 import type { PublishedTimeCurrent } from '../src/installed-circuit.js';
 import type { evaluateInstalledAcFaults } from '../src/installed-ac-faults.js';
 import {
