@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import {
+  designHistoricalDcSystems as designDcSystems,
+  evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
+} from './fixtures/historical-operating-evaluation.js';
+import { parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { proposeDcDispatch } from '../src/dc-system-design-operating.js';
 import {
   solveFittedAcSeries,
@@ -8,7 +12,6 @@ import {
 } from '../src/fitted-operating-losses.js';
 import { missionAcReference, missionReference } from './fixtures/mission-design-products.js';
 import { currentAcReference, elevatedStartupReference } from './fixtures/ac-design-products.js';
-import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import type { WholeSystemEvaluationInput } from '../src/engineering-passport-contracts.js';
 import { revisedFixture, sharedInverterReference } from './fixtures/parallel-conductor-products.js';
 

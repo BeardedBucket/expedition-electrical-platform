@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  designHistoricalDcSystems as designDcSystems,
+  evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
+} from './fixtures/historical-operating-evaluation.js';
 import type { AcEquipmentProfile, InstalledAcSystem } from '../src/ac-design-contracts.js';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
-import { evaluateInstalledSystem } from '../src/engineering-passport.js';
+import { parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import type { WholeSystemEvaluationInput } from '../src/engineering-passport-contracts.js';
 import {
   nativeSplitPhaseReference,

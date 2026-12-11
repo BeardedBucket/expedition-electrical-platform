@@ -5,6 +5,7 @@ import { calculateConductor, conversionPowerToCurrent } from './calculations.js'
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
+import { currentFittedOperatingModel } from './fitted-operating-model.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
 import {
@@ -1678,6 +1679,7 @@ export function fitDcDesign(
     basis,
     choose,
     usesAutomaticDcFaults(input),
+    input.fitted_operation?.operating_model === currentFittedOperatingModel,
   );
   const physical_circuits = coordinated
     ? Array.from(new Set(proposed.map((lead) => lead.physical_id)), (physical_id) => {

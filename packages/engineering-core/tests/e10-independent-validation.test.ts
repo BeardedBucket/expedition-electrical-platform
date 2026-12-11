@@ -1,15 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { solveAssistNetwork } from '../src/ac-assist-network.js';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import {
+  designDcSystems,
+  parseDcDesign,
+  serializeDcDesign,
+  type DcDesignInput,
+} from '../src/dc-system-design.js';
+import type { DcFittedOperationBasis } from '../src/dc-system-design-contracts.js';
 import {
   evaluateInstalledSystem,
   parseEngineeringPassport,
   passportDigest,
+  serializeEngineeringPassport,
 } from '../src/engineering-passport.js';
 import { solveFittedDcRadial } from '../src/fitted-operating-losses.js';
+import {
+  currentFittedOperatingModel,
+  exactOperatingSnapshot,
+} from '../src/fitted-operating-model.js';
 import { missionBatteryLimit } from '../src/mission-storage.js';
+import { replayRecommendation } from '../src/recommendation.js';
+import { evaluateInstalledSnapshot } from '../src/whole-system-evaluator.js';
+import { designCorrectedPvRequirements } from './fixtures/dc-design-products.js';
 import { physicalPowerAssistReference } from './fixtures/e6c3-ac-products.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
+import { missionReference } from './fixtures/mission-design-products.js';
 import { revisedFixture } from './fixtures/parallel-conductor-products.js';
 
 function assistWithResistiveBypass(): DcDesignInput {
@@ -34,13 +49,65 @@ function assistWithResistiveBypass(): DcDesignInput {
     ),
     fitted_operation: {
       ...basis,
-      operating_model: 'fitted-operating-model.v2',
       passive_contacts: basis.passive_contacts!.map((contact) =>
         contact.component_id === combined.id &&
         ['bypass.ac_line', 'bypass.ac_neutral'].includes(contact.relationship_id)
           ? { ...contact, resistance_ohm: 0.1 }
           : contact,
       ),
+    },
+  };
+}
+
+function converterReference(): DcDesignInput {
+  const { source: _source, solar: _solar, ...base } = designCorrectedPvRequirements();
+  const load = { ...base.loads.find(({ id }) => id === 'controls')!, running_power_w: 120 };
+  const battery = missionReference({
+    id: 'available-battery',
+    horizon_h: 0.25,
+    initialAboveReserveWh: 300,
+  });
+  const catalog = base.catalog.map((record) => {
+    if (record.battery) return battery.catalog.find(({ battery }) => !!battery)!;
+    if (record.id !== 'fixture.aster.dc_to_dc_conversion-24-12') return record;
+    return revisedFixture(record, {
+      ports: record.ports?.map((port) => ({
+        ...port,
+        voltage_v: port.id === 'in' ? { min: 23, max: 25 } : { min: 11, max: 13 },
+      })),
+    });
+  });
+  return {
+    ...base,
+    catalog,
+    storage: battery.storage,
+    fixed_equipment: battery.fixed_equipment,
+    id: 'fictional-e10-installed-120-w-dc-converter',
+    schema_version: 'dc-system-design.v13',
+    loads: [load],
+    mission: { horizon_h: 0.25 },
+    operating_cases: [
+      { id: 'steady', hours: 0.25, active_load_ids: [load.id], requested_charge_a: 0 },
+    ],
+    fitted_operation: {
+      assumption_id: base.installation.assumption_id,
+      field_contacts: [
+        {
+          mating_family: 'fictional compression terminal',
+          material: 'copper',
+          resistance_ohm: 0.0005,
+        },
+      ],
+      passive_contacts: catalog.flatMap((record) =>
+        (record.conductive_relationships ?? []).map(({ id }) => ({
+          component_id: record.id,
+          relationship_id: id,
+          resistance_ohm: 0.00025,
+        })),
+      ),
+      dc_loads: [
+        { load_id: load.id, behaviour: 'constant_power', voltage_v: { min: 11, max: 13 } },
+      ],
     },
   };
 }
@@ -169,8 +236,13 @@ describe('E10 independent engineering validation', () => {
 
   it('can supplement when driving the complete service through the bypass misses the voltage floor', () => {
     const input = assistWithResistiveBypass();
+    expect(() => designDcSystems({ ...input, schema_version: 'dc-system-design.v16' })).toThrow(
+      /exact common-output design contract/,
+    );
     const result = designDcSystems(input);
-    expect(result.schema_version).toBe('dc-system-design-result.v28');
+    expect(input.fitted_operation!.operating_model).toBeUndefined();
+    expect(result.schema_version).toBe('dc-system-design-result.v29');
+    expect(result.input.fitted_operation!.operating_model).toBe(currentFittedOperatingModel);
     const service = result.candidates[0]!.scenarios?.find(
       ({ demand }) => demand.ac?.requested_w === 2400,
     );
@@ -245,24 +317,115 @@ describe('E10 independent engineering validation', () => {
         energy.battery_delta_wh,
     ).toBeCloseTo(0, 6);
     const passport = service!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.32.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.33.0');
     expect(passport.result.status).toBe('satisfied');
     const originalBattery = physicalPowerAssistReference().catalog.find(
       ({ battery }) => !!battery,
     )!;
     const records = passport.component_bindings.map(({ record }) => record);
-    const limited = evaluateInstalledSystem(
-      passport.input,
-      records.map((record) => (record.id === originalBattery.id ? originalBattery : record)),
+    const topology = passport.input.architecture.power_topology;
+    const acSystem = topology.ac_system!;
+    const dcDispatch = topology.dc_dispatch!;
+    expect(acSystem.fitted_operating!.basis.operating_model).toBe(currentFittedOperatingModel);
+    expect(dcDispatch.fitted_operating!.basis!.operating_model).toBe(currentFittedOperatingModel);
+    const basis = (
+      original: DcFittedOperationBasis,
+      model: DcFittedOperationBasis['operating_model'],
+    ) => {
+      const { operating_model: _prior, ...measurements } = original;
+      return model === undefined ? measurements : { ...measurements, operating_model: model };
+    };
+    const withModels = (
+      ac: DcFittedOperationBasis['operating_model'],
+      dc: DcFittedOperationBasis['operating_model'],
+    ) => ({
+      ...passport.input,
+      architecture: {
+        ...passport.input.architecture,
+        power_topology: {
+          ...topology,
+          ac_system: {
+            ...acSystem,
+            fitted_operating: {
+              ...acSystem.fitted_operating!,
+              basis: basis(acSystem.fitted_operating!.basis, ac),
+            },
+          },
+          dc_dispatch: {
+            ...dcDispatch,
+            fitted_operating: {
+              ...dcDispatch.fitted_operating!,
+              basis: basis(dcDispatch.fitted_operating!.basis!, dc),
+            },
+          },
+        },
+      },
+    });
+    const omitted = withModels(undefined, undefined);
+    const limitedRecords = records.map((record) =>
+      record.id === originalBattery.id ? originalBattery : record,
     );
+    const limited = evaluateInstalledSystem(omitted, limitedRecords);
     expect(
       limited.decisions.find(({ id }) => id === 'mission-battery-discharge:storage'),
     ).toMatchObject({
       status: 'blocked',
       inputs: { limit: { member_a: 30, logical_port_ceiling_a: 30, maximum_bus_w: 720 } },
     });
-    const topology = passport.input.architecture.power_topology;
-    const acSystem = topology.ac_system!;
+    expect(limited.result.status).toBe('blocked');
+    expect(limited.evaluator_revision).toBe('installed-system-proof/1.33.0');
+    expect(evaluateInstalledSystem(omitted, records)).toEqual(passport);
+    const recommendation = service!.recommendation;
+    const oldSelectors = omitted.architecture.power_topology;
+    expect(
+      replayRecommendation(recommendation, {
+        ...recommendation.input,
+        sources: recommendation.input.sources.map((source) => ({
+          ...source,
+          handoff: {
+            ...source.handoff,
+            fitted_wiring: {
+              ...source.handoff.fitted_wiring,
+              ac_system: oldSelectors.ac_system,
+              dc_dispatch: oldSelectors.dc_dispatch,
+            },
+          },
+        })),
+      }).result_digest,
+    ).toBe(recommendation.result_digest);
+    expect(() =>
+      evaluateInstalledSystem(withModels(currentFittedOperatingModel, undefined), limitedRecords),
+    ).toThrow(/operating models must agree/);
+    expect(() =>
+      evaluateInstalledSystem(
+        withModels('fitted-operating-model.v2', currentFittedOperatingModel),
+        limitedRecords,
+      ),
+    ).toThrow(/operating models must agree/);
+    const { basis: _removedBasis, ...withoutDcBasis } = dcDispatch.fitted_operating!;
+    expect(() =>
+      evaluateInstalledSystem(
+        {
+          ...passport.input,
+          architecture: {
+            ...passport.input.architecture,
+            power_topology: {
+              ...topology,
+              dc_dispatch: { ...dcDispatch, fitted_operating: withoutDcBasis },
+            },
+          },
+        },
+        limitedRecords,
+      ),
+    ).toThrow(/operating models must agree|requires its exact basis/);
+    const intermediate = evaluateInstalledSnapshot(
+      withModels('fitted-operating-model.v2', 'fitted-operating-model.v2'),
+      records,
+    );
+    expect(intermediate.evaluator_revision).toBe('installed-system-proof/1.32.0');
+    const historical = parseEngineeringPassport(serializeEngineeringPassport(intermediate));
+    expect(historical).toEqual(intermediate);
+    expect(evaluateInstalledSystem(historical.input, records)).toEqual(passport);
     const changedRequest = {
       ...passport.input,
       architecture: {
@@ -290,14 +453,85 @@ describe('E10 independent engineering validation', () => {
       'blocked',
     );
     const { passport_digest: _digest, ...body } = passport;
+    const downgrade = { ...body, input: omitted };
+    expect(() =>
+      parseEngineeringPassport(
+        JSON.stringify({ ...downgrade, passport_digest: passportDigest(downgrade) }),
+      ),
+    ).toThrow(/Unsupported evaluator revision/);
     const forged = { ...body, input: changedRequest };
     expect(() =>
       parseEngineeringPassport(
         JSON.stringify({ ...forged, passport_digest: passportDigest(forged) }),
       ),
     ).toThrow(/does not reproduce/);
-    expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
-    captureEngineeringProof('e10-capped-bypass-assist', result);
-    captureEngineeringProof('e10-capped-bypass-installed', passport);
+    expect(parseDcDesign(serializeDcDesign(result)).result_digest).toBe(result.result_digest);
+    captureEngineeringProof('e10-current-capped-bypass-assist', result);
+    captureEngineeringProof('e10-current-capped-bypass-installed', passport);
+    captureEngineeringProof('e10-current-battery-port-limited-installed', limited);
   }, 300_000);
+
+  it('retains separate converter returns and withholds an unestablished aggregate', () => {
+    const input = converterReference();
+    const stored = designDcSystems(input, exactOperatingSnapshot);
+    const prior = parseDcDesign(JSON.stringify(stored)).candidates[0]!.scenarios![0]!;
+    const historicalPassport = prior.recommendation.options[0]!.passport;
+    const topology = historicalPassport.input.architecture.power_topology;
+    const runs = [
+      ...topology.fitted_conductors!,
+      ...topology.installed_circuits!.flatMap(({ runs }) => runs),
+    ];
+    const feeder = runs.find(({ wire_edge_id }) => wire_edge_id === 'e5')!;
+    const approach = runs.find(
+      ({ wire_edge_id }) => wire_edge_id === 'branch-protector.controls.in',
+    )!;
+    const load = runs.find(({ wire_edge_id }) => wire_edge_id === 'branch-protector.controls.out')!;
+    expect(feeder.return_endpoints).toEqual(approach.return_endpoints);
+    expect(feeder.return_link_ids).not.toEqual(approach.return_link_ids);
+    expect(load.return_endpoints).toEqual([feeder.return_endpoints![0], 'anchor.demand.controls']);
+    expect(
+      prior.attachment_decisions.find(
+        ({ binding_id, conductor }) =>
+          conductor === 'negative' && binding_id === feeder.return_endpoints![0],
+      ),
+    ).toMatchObject({ status: 'blocked', aggregate_a: expect.closeTo((3 * 120) / 11.5) });
+    expect(
+      prior.fitted_operation?.domains?.find(({ root_id }) => root_id.endsWith('.output'))
+        ?.terminals?.[0],
+    ).toMatchObject({
+      voltage_v: expect.closeTo(11.75239, 5),
+      current_a: expect.closeTo(10.210688, 5),
+    });
+
+    const current = designDcSystems(input);
+    const c = current.candidates[0]!;
+    const scenario = c.scenarios![0]!;
+    expect(c.status).toBe('unresolved');
+    const attachment = scenario.attachment_decisions.find(
+      ({ binding_id, conductor }) =>
+        conductor === 'negative' && binding_id === feeder.return_endpoints![0],
+    );
+    expect(attachment).toMatchObject({ status: 'unresolved', aggregate_a: null });
+    expect(attachment?.attachments).toHaveLength(3);
+    expect(scenario.fitted_operation).toMatchObject({
+      status: 'unresolved',
+      reason: 'overlapping_fitted_return_runs',
+    });
+    const reevaluated = evaluateInstalledSystem(
+      historicalPassport.input,
+      historicalPassport.component_bindings.map(({ record }) => record),
+    );
+    expect(reevaluated.evaluator_revision).toBe('installed-system-proof/1.33.0');
+    expect(reevaluated.input.architecture.power_topology.ac_system).toBeUndefined();
+    expect(
+      reevaluated.decisions.find(({ id }) => id === 'fitted-dc-operating:storage')?.status,
+    ).toBe('unresolved');
+    expect(parseDcDesign(JSON.stringify(current)).result_digest).toBe(current.result_digest);
+    const { result_digest: _digest, ...body } = current;
+    const downgrade = { ...body, input: stored.input };
+    expect(() =>
+      parseDcDesign(JSON.stringify({ ...downgrade, result_digest: passportDigest(downgrade) })),
+    ).toThrow(/does not reproduce/);
+    captureEngineeringProof('e10-current-converter-return-hold', current);
+  }, 150_000);
 });

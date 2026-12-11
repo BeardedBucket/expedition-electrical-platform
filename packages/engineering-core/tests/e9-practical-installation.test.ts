@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
-import { evaluateInstalledSystem, parseEngineeringPassport } from '../src/engineering-passport.js';
+import {
+  designHistoricalDcSystems as designDcSystems,
+  evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
+} from './fixtures/historical-operating-evaluation.js';
+import { parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import { parseEngineeringPassport } from '../src/engineering-passport.js';
 import { installationPreferenceFacts } from '../src/installation-recommendation.js';
 import { passportDigest } from '../src/passport-integrity.js';
 import type { EngineeringPassport } from '../src/engineering-passport-contracts.js';

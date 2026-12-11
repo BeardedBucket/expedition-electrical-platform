@@ -5,6 +5,7 @@ import {
 } from './conditional-engineering.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { missionBatteryLimit } from './mission-storage.js';
+import { usesCorrectedFittedOperatingModel } from './fitted-operating-model.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import { verifyInstalledFittedOperation } from './installed-fitted-operating.js';
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
@@ -1543,8 +1544,9 @@ export const evaluateInstalledPowerTopology = (
         );
         const facts: string[] = [];
         consume(record, 'battery_discharge_service', record.battery_discharge_service, facts);
-        const enforcePortCurrent =
-          fittedDispatch?.basis?.operating_model === 'fitted-operating-model.v2';
+        const enforcePortCurrent = usesCorrectedFittedOperatingModel(
+          fittedDispatch?.basis?.operating_model,
+        );
         if (enforcePortCurrent && port) consume(record, 'ports', record.ports, facts);
         const event = context.topology.ac_system?.fitted_operating?.scheduled_event;
         const service =

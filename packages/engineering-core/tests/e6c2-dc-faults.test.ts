@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  designHistoricalDcSystems as designDcSystems,
+  evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
+} from './fixtures/historical-operating-evaluation.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
-import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
-import { evaluateInstalledSystem } from '../src/engineering-passport.js';
+import { parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { passportDigest } from '../src/portable-json.js';
 import type { WholeSystemEvaluationInput } from '../src/engineering-passport-contracts.js';
 import type { InstalledPowerTopology } from '../src/installed-power-topology.js';

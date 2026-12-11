@@ -28,6 +28,11 @@ import {
   type MissionProjection,
 } from './dc-design-mission.js';
 import { missionBatteryLimit } from './mission-storage.js';
+import {
+  currentFittedOperatingModel,
+  exactOperatingSnapshot,
+  usesCorrectedFittedOperatingModel,
+} from './fitted-operating-model.js';
 import { fittedDcOperation } from './dc-design-fitted-operation.js';
 import { planWithFittedAcLoss } from './ac-fitted-operation.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
@@ -1489,8 +1494,9 @@ function evaluateCombination(
         : undefined;
     return missionBatteryLimit(bank, {
       port_id: storageProof?.witness.interfaces.dc ?? '',
-      enforce_port_current_limit:
-        input.fitted_operation?.operating_model === 'fitted-operating-model.v2',
+      enforce_port_current_limit: usesCorrectedFittedOperatingModel(
+        input.fitted_operation?.operating_model,
+      ),
       ...(input.storage.operation
         ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
         : {}),
@@ -2343,7 +2349,8 @@ function evaluateCombination(
     };
     const proofId = input.mission ? passportDigest(recommendationInput) : undefined;
     const recommendation =
-      (proofId && repeatedProofs.get(proofId)) || evaluateRecommendation(recommendationInput);
+      (proofId && repeatedProofs.get(proofId)) ||
+      evaluateRecommendation(recommendationInput, undefined, exactOperatingSnapshot);
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
     const normative = passport.decisions.filter((d) => d.code === 'project_default_missing');
@@ -3052,7 +3059,10 @@ function evaluateCombination(
 
 /** Portable producer for a proposed DC design. Phase 6 continues to own
  * recommendation, and its passports independently evaluate the emitted graph. */
-export function designDcSystems(request: DcDesignInput) {
+export function designDcSystems(
+  request: DcDesignInput,
+  reconstruction?: typeof exactOperatingSnapshot,
+) {
   if (request.schema_version === 'dc-system-design.v12')
     throw new TypeError(
       'Fitted design v12 is available through historical replay. Current independent fitted qualification requires v13.',
@@ -3065,13 +3075,29 @@ export function designDcSystems(request: DcDesignInput) {
     throw new TypeError(
       'AC design v6 is available through historical artifact replay. Current AC qualification requires v7.',
     );
-  return buildDcDesign(request);
+  return buildDcDesign(request, reconstruction !== exactOperatingSnapshot);
 }
 
-function buildDcDesign(request: DcDesignInput) {
+function buildDcDesign(request: DcDesignInput, current = false) {
   assertRecommendationSchema(request, 'dcDesign');
-  const input = JSON.parse(serializePassportValue(request)) as DcDesignInput;
+  const snapshot = JSON.parse(serializePassportValue(request)) as DcDesignInput;
+  const input =
+    current && snapshot.fitted_operation
+      ? {
+          ...snapshot,
+          fitted_operation: {
+            ...snapshot.fitted_operation,
+            operating_model: currentFittedOperatingModel,
+          },
+        }
+      : snapshot;
   validate(input);
+  if (
+    input.fitted_operation?.operating_model === currentFittedOperatingModel &&
+    input.ac?.power_assist &&
+    !usesExactBroaderAc(input)
+  )
+    throw new TypeError('Current fitted assist requires the exact common-output design contract.');
   const candidates = [...input.house_voltages_v]
     .sort((a, b) => a - b)
     .map((v) => evaluateVoltage(input, v));
@@ -3120,19 +3146,21 @@ function buildDcDesign(request: DcDesignInput) {
                                           : ('dc-system-design-result.v2' as const);
   const body = {
     schema_version:
-      input.fitted_operation?.operating_model === 'fitted-operating-model.v2'
-        ? ('dc-system-design-result.v28' as const)
-        : input.installation_alternatives
-          ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
-            ? ('dc-system-design-result.v27' as const)
-            : ('dc-system-design-result.v26' as const)
-          : input.protected_feeders ||
-              input.ac?.standards_circuits ||
-              input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
-            ? ('dc-system-design-result.v25' as const)
-            : usesReconciledProtectionEvidence(input)
-              ? ('dc-system-design-result.v24' as const)
-              : existingVersion,
+      input.fitted_operation?.operating_model === currentFittedOperatingModel
+        ? ('dc-system-design-result.v29' as const)
+        : input.fitted_operation?.operating_model === 'fitted-operating-model.v2'
+          ? ('dc-system-design-result.v28' as const)
+          : input.installation_alternatives
+            ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
+              ? ('dc-system-design-result.v27' as const)
+              : ('dc-system-design-result.v26' as const)
+            : input.protected_feeders ||
+                input.ac?.standards_circuits ||
+                input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+              ? ('dc-system-design-result.v25' as const)
+              : usesReconciledProtectionEvidence(input)
+                ? ('dc-system-design-result.v24' as const)
+                : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -3221,7 +3249,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v25' &&
     result.schema_version !== 'dc-system-design-result.v26' &&
     result.schema_version !== 'dc-system-design-result.v27' &&
-    result.schema_version !== 'dc-system-design-result.v28'
+    result.schema_version !== 'dc-system-design-result.v28' &&
+    result.schema_version !== 'dc-system-design-result.v29'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3260,7 +3289,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v25' &&
     result.schema_version !== 'dc-system-design-result.v26' &&
     result.schema_version !== 'dc-system-design-result.v27' &&
-    result.schema_version !== 'dc-system-design-result.v28'
+    result.schema_version !== 'dc-system-design-result.v28' &&
+    result.schema_version !== 'dc-system-design-result.v29'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

@@ -11,7 +11,8 @@ import type {
 } from './engineering-passport-contracts.js';
 import { evaluateSystem } from './system-evaluation.js';
 import { passportDigest, serializePassportValue } from './passport-integrity.js';
-import { digestPortableText } from './portable-json.js';
+import { assertPortableValue, digestPortableText } from './portable-json.js';
+import { currentFittedHandoff } from './fitted-operating-model.js';
 import {
   createInstalledSystemContext,
   statusOf,
@@ -34,8 +35,28 @@ export {
   WHOLE_SYSTEM_EVALUATOR_REVISION,
 } from './installed-system-context.js';
 
-/** Pure synchronous backend composition over canonical product data and existing core primitives. */
 export const evaluateInstalledSystem = (
+  input: WholeSystemEvaluationInput,
+  catalog: readonly ComponentLibraryRecord[],
+  evaluationContext?: EngineeringEvaluationContext,
+  projectPolicyAuthority?: ProjectPolicyAuthority,
+): EngineeringPassport => {
+  assertPortableValue(input);
+  const topology = input.architecture.power_topology;
+  const current = currentFittedHandoff(topology);
+  return evaluateInstalledSnapshot(
+    current === topology
+      ? input
+      : { ...input, architecture: { ...input.architecture, power_topology: current } },
+    catalog,
+    evaluationContext,
+    projectPolicyAuthority,
+  );
+};
+
+/** Internal exact evaluation. The caller owns either current admission or
+ * verified artifact reconstruction. Nested operational points use the same snapshot. */
+export const evaluateInstalledSnapshot = (
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   evaluationContext?: EngineeringEvaluationContext,
@@ -47,7 +68,7 @@ export const evaluateInstalledSystem = (
       input,
       catalog,
       evaluationContext,
-      evaluateInstalledSystem,
+      evaluateInstalledSnapshot,
       projectPolicyAuthority,
     );
   }

@@ -306,7 +306,7 @@ export interface DcDesignMission {
 export interface DcFittedOperationBasis {
   readonly assumption_id: string;
   /** Selects the current fitted operating interpretation while preserving exact legacy replay. */
-  readonly operating_model?: 'fitted-operating-model.v2';
+  readonly operating_model?: 'fitted-operating-model.v2' | 'fitted-operating-model.v3';
   /** Resistance of each fitted field contact under the declared routing and ambient. */
   readonly field_contacts: readonly {
     readonly mating_family: string;

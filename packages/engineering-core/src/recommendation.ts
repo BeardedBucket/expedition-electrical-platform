@@ -11,6 +11,12 @@ import type {
 import { assertRecommendationSchema } from './recommendation-validation.js';
 import { validateSelectionForHandoff } from './product-selection.js';
 import { assertExactDemandSchedules } from './product-selection-handoff.js';
+import {
+  currentFittedHandoff,
+  currentFittedOperatingModel,
+  exactOperatingSnapshot,
+  installedFittedOperatingModel,
+} from './fitted-operating-model.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   canonicalChoice,
@@ -69,6 +75,7 @@ const handoffWork = (value: unknown, budget: number): number => {
 export const evaluateRecommendation = (
   input: RecommendationInput,
   policy: RecommendationPolicy = recommendationPolicy,
+  reconstruction?: typeof exactOperatingSnapshot,
 ): RecommendationResult => {
   assertRecommendationSchema(input, 'input');
   assertRecommendationSchema(policy, 'policy');
@@ -179,10 +186,16 @@ export const evaluateRecommendation = (
   const snapshot = JSON.parse(serializePassportValue(input)) as RecommendationInput;
   const policySnapshot = JSON.parse(serializePassportValue(policy)) as RecommendationPolicy;
   const sources = snapshot.sources
-    .map((source, index) => ({
-      ...source,
-      selection: validateSelectionForHandoff(input.sources[index]!.selection),
-    }))
+    .map((source, index) => {
+      const wiring = source.handoff.fitted_wiring;
+      const fitted =
+        wiring && reconstruction !== exactOperatingSnapshot ? currentFittedHandoff(wiring) : wiring;
+      return {
+        ...source,
+        ...(fitted !== wiring ? { handoff: { ...source.handoff, fitted_wiring: fitted } } : {}),
+        selection: validateSelectionForHandoff(input.sources[index]!.selection),
+      };
+    })
     .sort((a, b) => stableCompare(a.selection.result_digest, b.selection.result_digest));
   unique(
     sources.map((s) => s.selection.result_digest),
@@ -395,7 +408,7 @@ const reconstruct = (value: unknown): RecommendationResult => {
   const result = value as RecommendationResult;
   const { result_digest: digest, ...body } = result;
   if (passportDigest(body) !== digest) throw new TypeError('Recommendation integrity mismatch.');
-  const reproduced = evaluateRecommendation(result.input, result.policy);
+  const reproduced = evaluateRecommendation(result.input, result.policy, exactOperatingSnapshot);
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Recommendation does not reproduce from exact authoritative inputs.');
   return reproduced;
@@ -409,7 +422,14 @@ export const replayRecommendation = (
   input: RecommendationInput,
   policy: RecommendationPolicy = recommendationPolicy,
 ): RecommendationResult => {
-  const live = evaluateRecommendation(input, policy);
+  // Reapply current admission to equivalent requests for a current artifact.
+  // An older artifact continues to compare its own exact historical handoff.
+  const current = result.input.sources.some(
+    ({ handoff }) =>
+      handoff.fitted_wiring &&
+      installedFittedOperatingModel(handoff.fitted_wiring) === currentFittedOperatingModel,
+  );
+  const live = evaluateRecommendation(input, policy, current ? undefined : exactOperatingSnapshot);
   if (live.input_digest !== result.input_digest || live.policy_digest !== result.policy_digest)
     throw new TypeError('Recommendation replay selection/choice/profile/context/policy changed.');
   return reconstruct(result);

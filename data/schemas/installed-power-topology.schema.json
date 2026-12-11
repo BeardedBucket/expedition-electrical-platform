@@ -2031,7 +2031,7 @@
       "type": "object",
       "properties": {
         "operating_model": {
-          "const": "fitted-operating-model.v2"
+          "enum": ["fitted-operating-model.v2", "fitted-operating-model.v3"]
         },
         "assumption_id": {
           "type": "string",

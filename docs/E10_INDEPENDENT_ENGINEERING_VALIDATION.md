@@ -14,11 +14,12 @@ authority and operating evidence and reconstructs applicable decisions.
 embedded inputs. A digest detects changed content. The calculation, source
 authority and physical scope establish the engineering result.
 
-The matrix identifies production evidence and the independent checks used for
-comparison. An analytical check applies to the stated fixture envelope.
-Where a row relies on production regression and evidence mutations, those
-checks establish behavior within the stated premises and sampled cases. The model permits a wider set of
-topologies, product publications and numerical inputs.
+The matrix identifies existing production regression coverage reviewed during
+E10 and the production consumers it exercises. The independent calculations
+below use stated electrical premises and compare the result with observed
+production or installed output. The findings record newly reproduced
+counterexamples and regression tests. These checks cover the stated
+conditions and sampled configurations.
 
 | Requirement and applicable premise | Production and installed consumers | Validation and remaining evidence |
 | --- | --- | --- |
@@ -52,17 +53,13 @@ topologies, product publications and numerical inputs.
   terminal and a separate 23.75 V receiving floor. Reversing the modeled edge
   changes the direction of its reported current. Sending power and losses are
   invariant. Removing the return withholds the solution. [Electrical energy and power](https://openstax.org/books/university-physics-volume-2/pages/9-5-electrical-energy-and-power)
-- The complete 120 W converter scenario has 28.5 mΩ on the 24 V side and
-  24.25 mΩ on the 12 V side from its fitted sections. Separate branch
-  quadratics predict 23.817 V / 6.431 A at the converter input and
-  11.752 V / 10.211 A at the load. The battery supplies 154.339 W. Of
-  that, 120 W reaches the load, 30.632 W is converter heat, and 3.707 W is
-  in the two fitted circuits. The installed operating decision reproduced
-  both domains. The overall historical v13 proposal stays unresolved with
-  a blocked negative attachment check. Its conservative sizing groups
-  three 10.435 A attachments against a 30 A output port. This operating
-  comparison uses fitted resistance inputs and establishes no independent
-  physical attachment rating or alternate return topology.
+- The historical 120 W converter calculation has 28.5 mΩ on the 24 V side
+  and 24.25 mΩ on the 12 V side in the submitted radial model. Separate
+  branch quadratics reproduce 23.817 V / 6.431 A at the converter input
+  and 11.752 V / 10.211 A at the load. This model gives 154.339 W
+  battery-terminal demand, 30.632 W of converter heat and 3.707 W of
+  circuit losses. These quantities establish the power balance of that
+  model. The physical return disposition below governs qualification.
 - Coincident nominal demand is `40 + 30 + 10 = 80 A`. The captive-key
   arrangement makes it `max(40, 30) + 10 = 50 A`. At the independently
   declared 23.5 V sizing floor the fitted feeder obligations are
@@ -123,14 +120,12 @@ test withholds support and charging during supplementation is rejected.
 The new operating point still goes through the full installed current,
 voltage, loss, authority and protection checks.
 
-The correction is selected by `fitted_operation.operating_model` set to
-`fitted-operating-model.v2`. This interpretation changes the assist calculation
-for exact fitted single-phase designs. The corresponding artifacts use
-`dc-system-design-result.v28`, `installed-system-proof/1.32.0` and Passport
-schema `2.0.0`. Historical requests without the selector use the original
-interpretation. The selected mode is part of the installed request, rule
-snapshot and each portable commitment. Split-phase assist, restoration
-and arbitrary source paralleling use their existing scope.
+The intermediate E10 interpretation was selected by
+`fitted_operation.operating_model` set to `fitted-operating-model.v2`.
+It retains result v28, installed proof 1.32.0 and Passport schema 2.0.0
+for exact reconstruction. The current interpretation below retains the
+assist correction. Split-phase assist, restoration and arbitrary source
+paralleling use their existing scope.
 
 ## E10-02 · Favorable installed discharge above a battery port ceiling
 
@@ -147,7 +142,7 @@ current ceiling. E10 replays otherwise identical fitted input with the 30 A
 publication and requires the installed discharge decision to block. The
 separate positive reference uses a 40 A port with the same 60 A service.
 
-**Correction.** The fitted v2 interpretation uses the lower of the exact
+**Correction.** The corrected fitted interpretation uses the lower of the exact
 published service and the applicable absolute logical port limit in both dispatch
 and installed verification. The per-member limit applies before taking the
 independently supported highest string share. In the analytical case each
@@ -155,6 +150,59 @@ series member carries its string current. Two strings with a 60% maximum
 share and a 30 A member port can establish a 50 A bank limit, or 2,400 W
 at the stated 48 V. A timed publication still requires its exact duration
 and recovery evidence, and cannot override an absolute port ceiling.
+
+## Current assessment and historical reconstruction
+
+`designDcSystems` selects `fitted-operating-model.v3` for a fitted request
+with an omitted selector or the intermediate selector. Its portable result
+is `dc-system-design-result.v29`. Ordinary installed evaluation and new
+recommendation handoffs also select v3. When AC and DC fitted bases both
+apply, either both arrive without an explicit selector or their selectors
+must agree. An incomplete applicable fitted DC basis cannot qualify by
+borrowing an AC revision. An absent subsystem has no selector requirement.
+The installed proof records `installed-system-proof/1.33.0` under Passport
+schema 2.0.0. Current fitted DC evaluation requires dispatch v5 and current
+fitted assist requires the exact common-output contract. Older fitted
+contracts remain available through artifact reconstruction.
+
+The portable codecs rebuild an artifact from its embedded, versioned input
+and compare the reconstructed result. Earlier artifacts keep the original
+interpretation, including v28 and proof 1.32.0. Recomputing an altered
+artifact hash cannot turn a current result into a historical one. To
+reevaluate an old installation, pass its fitted input and the applicable
+catalog to current installed evaluation. This retains the physical graph
+and checks the submitted operating witness under the current model.
+Submitting an earlier design's requirements to the public designer
+instead requests a new current design and may change the fit. Milestone
+regressions that pin an earlier contract retain their historical evaluation
+and existing assertions. The E10 cases exercise the default current public
+entries.
+
+## E10-03 · Converter return ownership
+
+The historical design uses input v13 and result v14. The 12 V converter's
+`out.negative.2` and `out.negative.1` terminate distinct 0.5 m returns
+owned by `e5` and `branch-protector.controls.in`. Both land on separate
+negative terminals of the distribution anchor. The 1.5 m
+`branch-protector.controls.out` return runs from the load directly to
+`out.negative` at the converter. The three conductors consume three
+physical terminations. They do not represent three independent loads.
+
+The allocated 10.435 A on each follows the same 120 W load at the 11.5 V
+sizing floor. Adding the three rows yields 31.304 A against the converter's
+30 A logical port. That sum does not establish physical overcurrent. In
+the recorded return graph the first two conductors share endpoints, and the
+load uses a third path without the distribution return acting in series.
+The radial operating solver cannot establish individual duty for this fit
+from the authored return inventory. An exact radial return or supported
+sharing evidence must establish the actual current allocation before
+granting attachment and operating qualification.
+
+The current design retains the three attachments and reports the negative
+aggregate as unresolved. The fitted operating proof also withholds
+qualification. The historical trace retains its blocked attachment and
+the original arithmetic. The separately pinned result v13 remains subject
+to exact replay.
 
 ## Evidence required for later reconciliation
 
@@ -180,7 +228,8 @@ still needs the applicable reviewed publications and installed evidence.
 ## Preservation
 
 Replay uses the recorded compressed-byte SHA-256 and result digest for the
-67 historical portable artifacts. It reproduces the other 11 commitments
+67 historical portable artifacts and three intermediate E10 references.
+It reproduces the other 11 commitments
 from their named historical fixtures and accepted interpretations. The sealed
 check independently compares 18 canonical raw-byte identities, 14 current
 verification histories, 23 Phase 4 and Phase 5 digest pairs and 30 installed

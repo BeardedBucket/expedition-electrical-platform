@@ -1,4 +1,5 @@
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
+import { usesCorrectedFittedOperatingModel } from './fitted-operating-model.js';
 
 export interface AssistResistiveSection {
   readonly id: string;
@@ -80,7 +81,7 @@ export function solveAssistNetwork(
   // that contact and the inverter injects the balance at the output node.
   // Keep the historical interpretation unless the design selects v2.
   const cappedService =
-    !atCap && operatingModel === 'fitted-operating-model.v2'
+    !atCap && usesCorrectedFittedOperatingModel(operatingModel)
       ? serviceAt(cappedOutputV, 0)
       : undefined;
   const serviceAtLimit = atCap ?? cappedService;

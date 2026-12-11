@@ -7,6 +7,8 @@ import { circuitLegResistance } from './installed-circuit.js';
 import { solveFittedDcRadial } from './fitted-operating-losses.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { checkFittedOperatingInventory } from './installed-fitted-operating-inventory.js';
+import { currentFittedOperatingModel } from './fitted-operating-model.js';
+import { overlappingFittedReturns } from './fitted-return-ownership.js';
 
 export function verifyInstalledFittedOperation(
   context: InstalledSystemContext,
@@ -33,6 +35,11 @@ export function verifyInstalledFittedOperation(
     if (dispatch?.version === 'installed-dc-dispatch.v5') finding(subject);
     return status;
   };
+  if (
+    fit?.basis?.operating_model === currentFittedOperatingModel &&
+    overlappingFittedReturns(topology).size > 0
+  )
+    return reject('overlapping fitted return runs lack exact current ownership', 'unresolved');
   const physicalEndpoints = new Map([
     ...(topology.source_protection?.physical_endpoints ?? []).map(
       ({ endpoint_id, binding_id }) => [endpoint_id, binding_id] as const,
