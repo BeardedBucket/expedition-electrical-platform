@@ -3117,17 +3117,19 @@ function buildDcDesign(request: DcDesignInput) {
                                           ? ('dc-system-design-result.v3' as const)
                                           : ('dc-system-design-result.v2' as const);
   const body = {
-    schema_version: input.installation_alternatives
-      ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
-        ? ('dc-system-design-result.v27' as const)
-        : ('dc-system-design-result.v26' as const)
-      : input.protected_feeders ||
-          input.ac?.standards_circuits ||
-          input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
-        ? ('dc-system-design-result.v25' as const)
-        : usesReconciledProtectionEvidence(input)
-          ? ('dc-system-design-result.v24' as const)
-          : existingVersion,
+    schema_version: input.ac?.power_assist?.operating_model
+      ? ('dc-system-design-result.v28' as const)
+      : input.installation_alternatives
+        ? input.installation_alternatives[0]?.version === 'proposed-installation.v2'
+          ? ('dc-system-design-result.v27' as const)
+          : ('dc-system-design-result.v26' as const)
+        : input.protected_feeders ||
+            input.ac?.standards_circuits ||
+            input.ac?.protection_selectivity?.version === 'ac-protection-selectivity.v3'
+          ? ('dc-system-design-result.v25' as const)
+          : usesReconciledProtectionEvidence(input)
+            ? ('dc-system-design-result.v24' as const)
+            : existingVersion,
     stage: 'proposed_design' as const,
     catalog_scope: input.catalog.every((record) => record.source_type === 'synthetic')
       ? ('synthetic_catalog' as const)
@@ -3215,7 +3217,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v24' &&
     result.schema_version !== 'dc-system-design-result.v25' &&
     result.schema_version !== 'dc-system-design-result.v26' &&
-    result.schema_version !== 'dc-system-design-result.v27'
+    result.schema_version !== 'dc-system-design-result.v27' &&
+    result.schema_version !== 'dc-system-design-result.v28'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3253,7 +3256,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v24' &&
     result.schema_version !== 'dc-system-design-result.v25' &&
     result.schema_version !== 'dc-system-design-result.v26' &&
-    result.schema_version !== 'dc-system-design-result.v27'
+    result.schema_version !== 'dc-system-design-result.v27' &&
+    result.schema_version !== 'dc-system-design-result.v28'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

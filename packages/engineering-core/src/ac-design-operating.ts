@@ -15,6 +15,7 @@ import {
   usesAutomaticAcFaults,
   usesCompleteAcFaults,
   usesBroaderAc,
+  usesExactBroaderAc,
   usesMissionDesign,
   usesPracticalAc,
   type DcDesignInput,
@@ -408,6 +409,11 @@ export function validateAcRequirements(input: DcDesignInput) {
       'Broader AC requires one exact AC architecture and fitted chronological evidence.',
     );
   if (!design) return;
+  if (
+    design.power_assist?.operating_model !== undefined &&
+    (!usesExactBroaderAc(input) || design.split_phase)
+  )
+    throw new TypeError('The capped-bypass operating model requires fitted single-phase assist.');
   const coordination = design.coordinated_inverters;
   if (!coordination && acPointInventory(input).some((point) => point.coordination))
     throw new TypeError(

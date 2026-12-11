@@ -30,6 +30,7 @@ export function solveAssistNetwork(
   loads: readonly AssistResistiveLoad[],
   chargerLimitW: number,
   dispatchedChargerW?: number,
+  operatingModel?: 'ac-power-assist-operating-model.v2',
 ) {
   const loadWatts = sum(loads.map((load) => load.watts));
   const resistances = loads.map((load) =>
@@ -70,11 +71,25 @@ export function solveAssistNetwork(
   };
   const atCapV = sending - currentLimit * incomingR;
   const atCap = serviceAt(atCapV, bypassR);
-  if (!atCap) return;
-  const supplement = atCap.total > currentLimit + assistRoundoff(currentLimit);
-  const availableChargerW = supplement
-    ? 0
-    : Math.min(chargerLimitW, Math.max(0, (currentLimit - atCap.total) * atCapV));
+  const cappedOutputV = atCapV - currentLimit * bypassR;
+  // A hypothetical unassisted solution sends all load current through the
+  // bypass, which can violate the floor precisely because the source is
+  // insufficient. In assist, only the capped external current traverses
+  // that contact and the inverter injects the balance at the output node.
+  // Keep the historical interpretation unless the design selects v2.
+  const cappedService =
+    !atCap && operatingModel === 'ac-power-assist-operating-model.v2'
+      ? serviceAt(cappedOutputV, 0)
+      : undefined;
+  const serviceAtLimit = atCap ?? cappedService;
+  if (!serviceAtLimit) return;
+  const supplement = serviceAtLimit.total > currentLimit + assistRoundoff(currentLimit);
+  // Only the passive solve can establish shared input headroom for charging.
+  if (!atCap && !supplement) return;
+  const availableChargerW =
+    atCap && !supplement
+      ? Math.min(chargerLimitW, Math.max(0, (currentLimit - atCap.total) * atCapV))
+      : 0;
   const chargeW = dispatchedChargerW ?? availableChargerW;
   if (
     !Number.isFinite(chargeW) ||
@@ -86,12 +101,11 @@ export function solveAssistNetwork(
       availableChargerW,
     } as const;
   if (supplement) {
-    const outputV = atCapV - currentLimit * bypassR;
-    const service = serviceAt(outputV, 0);
+    const service = cappedService ?? serviceAt(cappedOutputV, 0);
     if (!service || service.total < currentLimit) return;
     return {
       inputV: atCapV,
-      outputV,
+      outputV: cappedOutputV,
       inputA: currentLimit,
       bypassA: currentLimit,
       chargerA: 0,

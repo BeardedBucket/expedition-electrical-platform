@@ -416,19 +416,39 @@ export const installedProofRevision = (
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) =>
-  input.architecture.power_topology.proposed_installation
-    ? input.architecture.power_topology.proposed_installation.version === 'proposed-installation.v2'
-      ? 'installed-system-proof/1.31.0'
-      : 'installed-system-proof/1.30.0'
-    : usesExpandedProtectionProof(input)
-      ? 'installed-system-proof/1.29.0'
-      : usesReconciledProtectionProof(input, records)
-        ? 'installed-system-proof/1.28.0'
-        : usesIntegratedProtectionProof(input)
-          ? 'installed-system-proof/1.27.0'
-          : historicalInstalledProofRevision(input);
+  input.architecture.power_topology.ac_system?.requirements.power_assist?.operating_model
+    ? 'installed-system-proof/1.32.0'
+    : input.architecture.power_topology.proposed_installation
+      ? input.architecture.power_topology.proposed_installation.version ===
+        'proposed-installation.v2'
+        ? 'installed-system-proof/1.31.0'
+        : 'installed-system-proof/1.30.0'
+      : usesExpandedProtectionProof(input)
+        ? 'installed-system-proof/1.29.0'
+        : usesReconciledProtectionProof(input, records)
+          ? 'installed-system-proof/1.28.0'
+          : usesIntegratedProtectionProof(input)
+            ? 'installed-system-proof/1.27.0'
+            : historicalInstalledProofRevision(input);
 
 export function installedProofRuleData(
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) {
+  const rules = establishedInstalledProofRuleData(input, records);
+  if (!input.architecture.power_topology.ac_system?.requirements.power_assist?.operating_model)
+    return rules;
+  return {
+    ...rules,
+    version: '1.32.0',
+    assumptions: [
+      ...('assumptions' in rules ? rules.assumptions : []),
+      'Fitted single-phase assist reconstructs receiving voltage using current capped at the physical bypass.',
+    ],
+  };
+}
+
+function establishedInstalledProofRuleData(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) {
