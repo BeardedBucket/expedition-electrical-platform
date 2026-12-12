@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -112,14 +112,122 @@ const makeProductionReady = async (): Promise<ReviewReadyProductionIngest> => {
 };
 
 describe('batch runtime service', () => {
+  it('resumes the original ordered jobs after an interrupted creation and concurrent restart', async () => {
+    const storageRoot = await root();
+    const jobsRoot = join(storageRoot, 'jobs');
+    const batchesRoot = join(storageRoot, 'batches');
+    const store = new FileIngestionJobStore(jobsRoot);
+    const create = store.create.bind(store);
+    vi.spyOn(store, 'create').mockImplementation(async (job) => {
+      if (job.intake.id === 'intake.second') throw new Error('interrupted child creation');
+      await create(job);
+    });
+    const preparationRequest = vi.fn(() => {
+      throw new Error('Creation must not prepare jobs');
+    });
+    const runtime = (jobStore: FileIngestionJobStore) =>
+      new IngestionBatchService({
+        store: new FileIngestionBatchStore(batchesRoot),
+        jobService: new IngestionJobService({ store: jobStore, preparationRequest }),
+      });
+    await expect(runtime(store).createBatch([intake('first'), intake('second')])).rejects.toThrow(
+      'was reserved',
+    );
+    const restartedStore = new FileIngestionJobStore(jobsRoot);
+    const restarted = runtime(restartedStore);
+    const [pending] = await restarted.listBatches();
+    expect(pending).toMatchObject({ state: 'creation_pending', requested_count: 2, jobs: [] });
+    await expect(restarted.prepareBatch(pending.id)).rejects.toThrow('creation_pending');
+    const [firstId, secondId] = pending.job_ids;
+    const firstPath = join(jobsRoot, `${firstId}.json`);
+    const before = await readFile(firstPath);
+    expect(await restartedStore.listJobIds()).toEqual([firstId]);
+    const completed = await Promise.all([
+      restarted.completeBatchCreation(pending.id),
+      runtime(new FileIngestionJobStore(jobsRoot)).completeBatchCreation(pending.id),
+    ]);
+    for (const result of completed)
+      expect(result).toMatchObject({ state: 'pending', job_ids: [firstId, secondId] });
+    expect(await readFile(firstPath)).toEqual(before);
+    expect(await restartedStore.listJobIds()).toEqual([firstId, secondId].sort());
+    expect(await restarted.listBatches()).toHaveLength(1);
+    expect(preparationRequest).not.toHaveBeenCalled();
+  });
+
+  it('preserves reservation ownership across collisions and an already advanced child', async () => {
+    const storageRoot = await root();
+    const jobs = new FileIngestionJobStore(join(storageRoot, 'jobs'));
+    const batches = new FileIngestionBatchStore(join(storageRoot, 'batches'));
+    const batchId = randomUUID();
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    const at = '2026-09-10T00:00:00.000Z';
+    const plan = {
+      batch: {
+        schema_version: '1.0' as const,
+        id: batchId,
+        created_at: at,
+        updated_at: at,
+        job_ids: [firstId, secondId],
+        requested_count: 2,
+      },
+      intakes: [intake('first'), intake('second')],
+    };
+    const childService = new IngestionJobService({
+      store: jobs,
+      preparationRequest: () => {
+        throw new Error('Simulated preparation failure');
+      },
+    });
+    const service = new IngestionBatchService({ store: batches, jobService: childService });
+    await batches.reserveCreation(plan);
+    await expect(
+      batches.reserveCreation({ ...plan, intakes: [intake('different'), intake('second')] }),
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await batches.findCreation(batchId)).toEqual(plan);
+    await childService.createJob(plan.intakes[0], { id: firstId, createdAt: at, batchId });
+    await expect(childService.prepareJob(firstId)).resolves.toMatchObject({
+      state: 'preparation_failed',
+    });
+    const firstPath = join(jobs.root, `${firstId}.json`);
+    const before = await readFile(firstPath);
+    const completed = await service.completeBatchCreation(batchId);
+    expect(completed).toMatchObject({
+      state: 'mixed',
+      jobs: [
+        { id: firstId, state: 'preparation_failed' },
+        { id: secondId, state: 'created' },
+      ],
+    });
+    expect(await readFile(firstPath)).toEqual(before);
+
+    const foreignId = randomUUID();
+    const collisionBatch = randomUUID();
+    await childService.createJob(intake('foreign'), { id: foreignId, batchId, createdAt: at });
+    const foreignPath = join(jobs.root, `${foreignId}.json`);
+    const foreignBefore = await readFile(foreignPath);
+    await batches.reserveCreation({
+      batch: { ...plan.batch, id: collisionBatch, job_ids: [foreignId], requested_count: 1 },
+      intakes: [intake('different')],
+    });
+    await expect(service.completeBatchCreation(collisionBatch)).rejects.toThrow(
+      'different creation request',
+    );
+    expect(await service.getBatch(collisionBatch)).toMatchObject({
+      state: 'creation_pending',
+      jobs: [],
+    });
+    expect(await readFile(foreignPath)).toEqual(foreignBefore);
+  });
+
   it('creates and reads a persistent batch in order', async () => {
     const storageRoot = await root();
     const created = new Map<string, IngestionJob>();
     const fakeJobService = {
-      createJob: vi.fn(async (input: ProductIntake) => {
+      createJob: vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
         const job = {
           schema_version: '1.0',
-          id: randomUUID(),
+          id: reservation.id,
           created_at: '2026-09-10T00:00:00.000Z',
           updated_at: '2026-09-10T00:00:00.000Z',
           intake: input,
@@ -164,10 +272,10 @@ describe('batch runtime service', () => {
     const created = new Map<string, IngestionJob>();
     const prepareCalls: string[] = [];
     const fakeJobService = {
-      createJob: vi.fn(async (input: ProductIntake) => {
+      createJob: vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
         const job = {
           schema_version: '1.0',
-          id: randomUUID(),
+          id: reservation.id,
           created_at: '2026-09-10T00:00:00.000Z',
           updated_at: '2026-09-10T00:00:00.000Z',
           intake: input,
@@ -227,10 +335,10 @@ describe('batch runtime service', () => {
       return updated;
     });
     const fakeJobService = {
-      createJob: vi.fn(async (input: ProductIntake) => {
+      createJob: vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
         const job = {
           schema_version: '1.0',
-          id: randomUUID(),
+          id: reservation.id,
           created_at: '2026-09-10T00:00:00.000Z',
           updated_at: '2026-09-10T00:00:00.000Z',
           intake: input,
@@ -460,10 +568,10 @@ describe('batch runtime service', () => {
   it('rejects invalid batch boundaries before creating any jobs', async () => {
     const storageRoot = await root();
     const created = new Map<string, IngestionJob>();
-    const createJobImpl = vi.fn(async (input: ProductIntake) => {
+    const createJobImpl = vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
       const job = {
         schema_version: '1.0',
-        id: randomUUID(),
+        id: reservation.id,
         created_at: '2026-09-10T00:00:00.000Z',
         updated_at: '2026-09-10T00:00:00.000Z',
         intake: input,
@@ -503,9 +611,9 @@ describe('batch runtime service', () => {
 
   it('allows a configured service limit to narrow but never widen the hard limit', async () => {
     const storageRoot = await root();
-    const createJob = vi.fn(async (input: ProductIntake) => ({
+    const createJob = vi.fn(async (input: ProductIntake, reservation: { id: string }) => ({
       schema_version: '1.0',
-      id: randomUUID(),
+      id: reservation.id,
       created_at: '2026-09-10T00:00:00.000Z',
       updated_at: '2026-09-10T00:00:00.000Z',
       intake: input,
@@ -554,10 +662,10 @@ describe('batch runtime service', () => {
     const storageRoot = await root();
     const created = new Map<string, IngestionJob>();
     const fakeJobService = {
-      createJob: vi.fn(async (input: ProductIntake) => {
+      createJob: vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
         const job = {
           schema_version: '1.0',
-          id: randomUUID(),
+          id: reservation.id,
           created_at: '2026-09-10T00:00:00.000Z',
           updated_at: '2026-09-10T00:00:00.000Z',
           intake: input,
@@ -601,10 +709,10 @@ describe('batch runtime service', () => {
     const submitApproval = vi.fn();
     const finalizeJob = vi.fn();
     const fakeJobService = {
-      createJob: vi.fn(async (input: ProductIntake) => {
+      createJob: vi.fn(async (input: ProductIntake, reservation: { id: string }) => {
         const job = {
           schema_version: '1.0',
-          id: randomUUID(),
+          id: reservation.id,
           created_at: '2026-09-10T00:00:00.000Z',
           updated_at: '2026-09-10T00:00:00.000Z',
           intake: input,

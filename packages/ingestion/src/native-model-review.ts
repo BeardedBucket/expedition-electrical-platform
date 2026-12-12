@@ -58,10 +58,21 @@ export function prepareNativeModelReview(input: {
   )
     return undefined;
   let observations: ReturnType<typeof nativeModelGridObservations>;
+  let orderCode: string | undefined;
   try {
     observations = nativeModelGridObservations(source.body.bytes, intake.product_model);
   } catch {
-    return undefined;
+    orderCode = intake.manufacturer_part_number;
+    if (!orderCode) return undefined;
+    try {
+      observations = nativeModelGridObservations(
+        source.body.bytes,
+        intake.product_model,
+        orderCode,
+      );
+    } catch {
+      return undefined;
+    }
   }
   if (!observations.length) return undefined;
   const sourceText = (n: unknown): string => {
@@ -94,7 +105,8 @@ export function prepareNativeModelReview(input: {
     (b) =>
       b.kind === 'table' &&
       b.cells?.some(
-        (c) => c.row === 1 && c.kind === 'header' && c.value.trim() === intake.product_model,
+        (c) =>
+          c.row === 1 && c.kind === 'header' && c.value.trim() === observations[0].model_literal,
       ),
   );
   const records: SourceOwnedSpecification[] = observations.map((o) => ({
@@ -102,8 +114,8 @@ export function prepareNativeModelReview(input: {
     label: o.label,
     value: o.value,
     statement: `${o.label} ${o.value}`,
-    identity: o.model_literal,
-    identity_kind: 'exact_product',
+    identity: orderCode ?? o.model_literal,
+    identity_kind: orderCode ? 'exact_mpn_or_sku' : 'exact_product',
     label_locator: `utf8:${o.label_start_byte}:${o.label_end_byte}`,
     // Bridge native byte ownership to the ordinary extractor's already retained
     // DOM coordinates. Row and DOM-cell ordinal come from the source tree, not
@@ -132,7 +144,7 @@ export function prepareNativeModelReview(input: {
       status: 'extracted',
       warnings: [],
       extractor: 'native-model-review',
-      extractor_version: '1.0.0',
+      extractor_version: orderCode ? '2.0.0' : '1.0.0',
       blocks: records.map((r) => ({
         id: `native-model-row.${artifactDigest(r).slice(7, 31)}`,
         kind: 'structured',
@@ -173,16 +185,17 @@ export function prepareNativeModelReview(input: {
         raw_value: r.value,
         raw_identifier: r.identity,
         applicability: {
-          kind: 'exact_product',
+          kind: r.identity_kind,
           value: r.identity,
-          reason:
-            'native-model-review.v1: literal exact header and source-declared HTML spans; full context retained, retail MPN/revision and semantic interpretation unresolved',
+          reason: orderCode
+            ? 'native-model-review.v2: model and exact order code in source header; full context retained, hardware applicability and semantic interpretation require review'
+            : 'native-model-review.v1: literal exact header and source-declared HTML spans; full context retained, retail MPN/revision and semantic interpretation unresolved',
         },
         conditions: [r.containing_context],
       },
       evidence: [
-        evidence('subject', r.identity, r.identity_locator),
-        evidence('applicability', r.identity, r.identity_locator),
+        evidence('subject', observations[0].model_literal, r.identity_locator),
+        evidence('applicability', observations[0].model_literal, r.identity_locator),
         evidence('label', r.label, r.label_locator),
         evidence('value', r.value, r.value_locator),
         evidence(
@@ -192,7 +205,7 @@ export function prepareNativeModelReview(input: {
         ),
       ],
       qualifier: 'native-model-review',
-      qualifier_version: '1.0.0',
+      qualifier_version: orderCode ? '2.0.0' : '1.0.0',
       qualification_state: 'structurally_supported',
     }),
   );

@@ -6,6 +6,27 @@ const elements = (n: Node): Element[] =>
 const content = (n: Node): string =>
   'value' in n ? n.value : 'childNodes' in n ? n.childNodes.map(content).join('') : '';
 const text = (n: Node) => content(n).replace(/\s+/g, ' ').trim();
+
+// Numeric superscript markers remain in the retained header. They do not form
+// part of an order code. Other superscript content can be part of the identity.
+const headerText = (n: Node): string => {
+  if ('tagName' in n && n.tagName === 'sup' && /^\(\d+\)$/.test(text(n))) return '';
+  return 'value' in n ? n.value : 'childNodes' in n ? n.childNodes.map(headerText).join('') : '';
+};
+
+function orderCodeHeader(cell: Element) {
+  const source = headerText(cell).replace(/\s+/g, ' ').trim();
+  const parsed = /^(.+) \(([A-Z0-9-]+(?:(?:, | and )[A-Z0-9-]+)*)\)$/i.exec(source);
+  return parsed && { model: parsed[1], codes: parsed[2].split(/, | and /) };
+}
+
+function columnSpan(cell: Element): number {
+  const raw = cell.attrs.find((attribute) => attribute.name === 'colspan')?.value ?? '1';
+  const span = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(span))
+    throw new Error('Malformed source span');
+  return span;
+}
 export interface NativeModelGridObservation {
   label: string;
   value: string;
@@ -33,6 +54,7 @@ export interface NativeModelGridObservation {
 export function nativeModelGridObservations(
   bytes: Uint8Array,
   exactSourceModel: string,
+  exactOrderCode?: string,
 ): NativeModelGridObservation[] {
   const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const doc = parse(html, { sourceCodeLocationInfo: true });
@@ -42,11 +64,16 @@ export function nativeModelGridObservations(
     elements(n).forEach(walk);
   };
   walk(doc);
+  const matches = (cell: Element) => {
+    if (!exactOrderCode) return text(cell) === exactSourceModel;
+    const candidate = orderCodeHeader(cell);
+    return candidate?.model === exactSourceModel && candidate.codes.includes(exactOrderCode);
+  };
   const candidates = tables.filter((t) => {
     const first = elements(t).flatMap((e) =>
       e.tagName === 'tr' ? [e] : ['thead', 'tbody'].includes(e.tagName) ? elements(e) : [],
     )[0];
-    return first && elements(first).filter((c) => text(c) === exactSourceModel).length === 1;
+    return first && elements(first).filter(matches).length === 1;
   });
   if (candidates.length !== 1) throw new Error('Unique exact source-model header table required');
   const table = candidates[0]!;
@@ -63,7 +90,10 @@ export function nativeModelGridObservations(
     header.some(
       (c) =>
         c.tagName !== 'th' ||
-        c.attrs.some((a) => ['rowspan', 'colspan'].includes(a.name) && a.value !== '1'),
+        c.attrs.some(
+          (a) =>
+            (a.name === 'rowspan' || (!exactOrderCode && a.name === 'colspan')) && a.value !== '1',
+        ),
     ) ||
     new Set(header.map(text)).size !== header.length
   )
@@ -81,8 +111,22 @@ export function nativeModelGridObservations(
         !/^(?:models?|sku|variants?|parameters?|specifications?)$/i.test(firstLabel)
   )
     throw new Error('Non-owning or unsupported model header class');
-  const index = header.findIndex((c) => text(c) === exactSourceModel);
-  if (index < 1) throw new Error('Model must own a value column');
+  const index = header.findIndex(matches);
+  if (
+    index < 1 ||
+    columnSpan(header[0]!) !== 1 ||
+    (exactOrderCode &&
+      header
+        .flatMap((cell) => orderCodeHeader(cell)?.codes ?? [])
+        .filter((code) => code === exactOrderCode).length !== 1)
+  )
+    throw new Error('Model must own a unique value column');
+  const boundaries = [0];
+  for (const cell of header) boundaries.push(boundaries.at(-1)! + columnSpan(cell));
+  const width = boundaries.at(-1)!;
+  if (!Number.isSafeInteger(width)) throw new Error('Invalid header width');
+  const start = boundaries[index]!;
+  const end = boundaries[index + 1]!;
   const model = header[index]!,
     modelLoc = model.sourceCodeLocation,
     tableLoc = table.sourceCodeLocation;
@@ -103,15 +147,18 @@ export function nativeModelGridObservations(
     let column = 0;
     let selected: Element | undefined;
     for (const c of cells) {
-      const raw = c.attrs.find((a) => a.name === 'colspan')?.value ?? '1';
-      if (!/^[1-9]\d*$/.test(raw)) throw new Error('Malformed source span');
-      const span = Number(raw);
-      if (!Number.isSafeInteger(span) || span > header.length)
-        throw new Error('Span outside source columns');
-      if (column <= index && index < column + span) selected = c;
+      const span = columnSpan(c);
+      if (span > width - column) throw new Error('Span outside source columns');
+      if (
+        column <= start &&
+        end <= column + span &&
+        boundaries.includes(column) &&
+        boundaries.includes(column + span)
+      )
+        selected = c;
       column += span;
     }
-    if (column !== header.length) throw new Error('Ragged source row');
+    if (column !== width) throw new Error('Ragged source row');
     const label = text(cells[0]!);
     if (
       !label ||
@@ -119,9 +166,13 @@ export function nativeModelGridObservations(
       /^(?:models?|sku|part number)$/i.test(label)
     )
       throw new Error('Repeated/competing model axis');
-    // Full-width rows are context only. They are never selected as values; all
-    // returned rows preserve full table context rather than guessed note scope.
-    if (cells.length === 1) continue;
+    // An unlabeled full-width divider can introduce an accessory or another
+    // product. The SKU-qualified shape owns only rows under its initial axis.
+    // Later sections still survive in the extraction and containing context.
+    if (cells.length === 1) {
+      if (exactOrderCode) break;
+      continue;
+    }
     if (!selected || selected === cells[0]) throw new Error('No independent value ownership');
     const loc = selected.sourceCodeLocation;
     const labelLoc = cells[0]!.sourceCodeLocation;

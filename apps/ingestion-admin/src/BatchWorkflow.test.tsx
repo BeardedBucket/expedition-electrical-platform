@@ -239,6 +239,20 @@ describe('batch operator workflow', () => {
     ).toHaveAttribute('href', '#/jobs/dddddddd-dddd-dddd-dddd-dddddddddddd');
   });
 
+  it('offers explicit creation recovery before preparation', async () => {
+    const pending = detail(batch({ state: 'creation_pending', jobs: [], job_count: 0 }));
+    const complete = detail(batch());
+    const client = apiClient({
+      getBatch: vi.fn().mockResolvedValueOnce(pending).mockResolvedValue(complete),
+      completeBatchCreation: vi.fn().mockResolvedValue(complete),
+    });
+    render(<BatchPage id={batchId} client={client} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish creating jobs' }));
+    expect(client.completeBatchCreation).toHaveBeenCalledWith(batchId);
+    expect(client.prepareBatch).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Prepare batch' })).toBeEnabled();
+  });
+
   it('shows missing-batch and prepare request errors without inventing child states', async () => {
     const missing = apiClient({
       getBatch: vi.fn().mockRejectedValue(new Error('Batch not found')),

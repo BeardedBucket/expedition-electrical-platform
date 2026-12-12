@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   artifactDigest,
+  auditProductionIngestCoverage,
   prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
   type CapturedSource,
@@ -91,6 +92,173 @@ const linked = {
 };
 
 describe('production ingest review preparation', () => {
+  it('reports exact-edition extraction, ownership, mapping and missing material context independently', async () => {
+    const result = await prepareProductionIngestReview({
+      intake,
+      profile: modelProfile,
+      adapter: adapter(linked),
+    });
+    const nominal = {
+      id: 'voltage',
+      source: { uri: documentUri, content_digest: source(documentUri, table()).content_hash },
+      assertion: { text: '24 V' },
+      source_label: 'nominal voltage',
+      source_value: '24 V',
+      applicability: 'EX-1',
+      consumer: { name: 'domain binding', target: 'electrical.nominal_voltage_v' },
+    };
+    const audit = auditProductionIngestCoverage(result, [
+      nominal,
+      { ...nominal, id: 'condition', material_context: [{ text: 'Only at full load' }] },
+      { ...nominal, id: 'wrong-variant', applicability: 'EX-2' },
+      {
+        ...nominal,
+        id: 'new-edition',
+        source: { ...nominal.source, content_digest: 'sha256:' + '0'.repeat(64) },
+      },
+    ]);
+    const [exact, restricted, wrong, changed] = audit.observations;
+    expect(audit.review_snapshot).toBeDefined();
+    expect(exact.acquisition).toBe('exact_edition');
+    expect(exact.assertion_extracted).toBe(true);
+    expect(exact.complete_context_fact_ids).toHaveLength(1);
+    expect(exact.projected_to_consumer_target).toBe(true);
+    expect(exact.consumer_evaluation).toBeUndefined();
+    expect(restricted.exact_applicability_fact_ids).toEqual(exact.exact_applicability_fact_ids);
+    expect(restricted.material_context_extracted).toEqual([false]);
+    expect(restricted.complete_context_fact_ids).toEqual([]);
+    expect(restricted.projected_to_consumer_target).toBe(false);
+    expect(restricted.proposals[0]).toMatchObject({ projected: true, context_bound: false });
+    expect(restricted.projection_findings).toMatchObject([{ issue: 'unbound_claim_context' }]);
+    expect(wrong.exact_applicability_fact_ids).toEqual([]);
+    expect(changed).toMatchObject({ acquisition: 'different_bytes', assertion_extracted: false });
+    expect(audit.coverage.replayed_consumer).toEqual({ expected: 4, observed: 0 });
+    const fragmentOnly = {
+      ...result,
+      qualified_facts: result.qualified_facts.map((fact) => ({
+        ...fact,
+        metadata: { ...fact.metadata, raw_value: '24 V 12 V' },
+      })),
+    };
+    const fragmentAudit = auditProductionIngestCoverage(fragmentOnly, [nominal]);
+    expect(fragmentAudit.observations[0].qualified_fact_ids).toEqual([]);
+    expect(fragmentAudit.observations[0].produced_findings).toMatchObject([
+      { issue: 'value_mismatch' },
+    ]);
+  });
+
+  it('retains unrelated table context and flags overbroad variant and value claims without projection credit', async () => {
+    const html = `<html><body><h1>Specifications</h1><table>
+      <tr><th></th><th>Example Model (EX-1)</th><th>Example Other (EX-2)</th></tr>
+      <tr><td>Supply voltage</td><td>24 VDC, only with accessory K</td><td>12 VDC</td></tr>
+      <tr><td colspan="3">Fan noise measured at full load</td></tr>
+      </table></body></html>`;
+    const result = await run({ [productUri]: html });
+    const supply = {
+      id: 'inline',
+      source: { uri: productUri, content_digest: source(productUri, html).content_hash },
+      assertion: { text: '24 VDC' },
+      source_label: 'Supply voltage',
+      source_value: '24 VDC, only with accessory K',
+      applicability: 'EX-1',
+      material_context: [{ text: 'only with accessory K', scope: 'value' as const }],
+    };
+    const report = auditProductionIngestCoverage(result, [
+      supply,
+      { ...supply, id: 'elsewhere', material_context: [{ text: 'at full load' }] },
+      { ...supply, id: 'wrong-value', source_value: '48 VDC' },
+      { ...supply, id: 'wrong-variant', applicability: 'EX-2' },
+    ]);
+    const [inline, elsewhere, wrongValue, wrongVariant] = report.observations;
+    expect(inline.complete_context_fact_ids).toHaveLength(1);
+    expect(elsewhere.material_context_extracted).toEqual([true]);
+    expect(elsewhere.complete_context_fact_ids).toEqual([]);
+    expect(wrongValue.produced_findings).toMatchObject([{ issue: 'value_mismatch' }]);
+    expect(wrongVariant.produced_findings).toMatchObject([{ issue: 'variant_mismatch' }]);
+  });
+
+  it('retains conflicting edition claims even when the newer publication explicitly names its predecessor', async () => {
+    const currentUri = 'https://example.test/docs/current.html';
+    const statement = 'EX-1 edition B supersedes edition A for units with suffix K.';
+    const newHtml = table('nominal voltage', '12 V').replace(
+      '</body>',
+      `<p>${statement}</p></body>`,
+    );
+    const result = await prepareProductionIngestReview({
+      intake,
+      profile: modelProfile,
+      adapter: adapter({
+        [productUri]: productPage(
+          `<a href="${documentUri}">Old specifications</a><a href="${currentUri}">New specifications</a>`,
+        ),
+        [documentUri]: table(),
+        [currentUri]: newHtml,
+      }),
+    });
+    const citation = result.document_extractions
+      .flatMap((d) => d.blocks)
+      .find((b) => b.content === statement);
+    const older = { uri: documentUri, content_digest: source(documentUri, table()).content_hash };
+    const newer = { uri: currentUri, content_digest: source(currentUri, newHtml).content_hash };
+    const inventory = [
+      { id: 'old', source: older, assertion: { text: '24 V' }, source_value: '24 V' },
+      { id: 'new', source: newer, assertion: { text: '12 V' }, source_value: '12 V' },
+    ].map((entry) => ({
+      ...entry,
+      source_label: 'nominal voltage',
+      applicability: 'EX-1',
+      comparison_key: 'nominal',
+    }));
+    expect(citation?.locator.path).toBeDefined();
+    const report = auditProductionIngestCoverage(result, inventory, {
+      revision_claims: [
+        {
+          older,
+          newer,
+          assertion: { text: statement, locator: { path: citation?.locator.path } },
+          applicability: 'EX-1 suffix K',
+        },
+      ],
+    });
+    expect(report.revisions[0].status).toBe('explicit_statement_retained');
+    expect(report.conflicts).toEqual([['old', 'new']]);
+    expect(report.coverage.exact_publications).toEqual({ expected: 2, observed: 2 });
+    expect(result.status).toBe('review_ready');
+    if (result.status !== 'review_ready') return;
+    expect(result.bridge.projected_proposal_ids).toEqual([]);
+    expect(result.bridge.non_projected).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: 'Conflicting normalized claims for the same canonical field',
+        }),
+      ]),
+    );
+  });
+
+  it('retains an exact order-code column with contextual review and leaves later sections unassigned', async () => {
+    const html = `<html><body><h1>Specifications</h1><table>
+      <tr><th></th><th>Example Model<sup>(1)</sup> (EX-1 and EX-1B)</th><th colspan="2">Example Next (EX-2)</th></tr>
+      <tr><td>Supply voltage</td><td colspan="3">8 to 70 VDC</td></tr>
+      <tr><td colspan="4">Accessories</td></tr>
+      <tr><td>Supply voltage</td><td colspan="3">5 VDC</td></tr>
+      </table><p>(1) Verify the current hardware edition.</p></body></html>`;
+    const result = await run({ [productUri]: html });
+    expect(result.status).toBe('review_ready');
+    const owned = result.qualified_facts.filter((fact) => fact.qualifier === 'native-model-review');
+    expect(owned).toHaveLength(1);
+    expect(owned[0]).toMatchObject({
+      qualifier_version: '2.0.0',
+      metadata: { raw_value: '8 to 70 VDC', applicability: { value: 'EX-1' } },
+    });
+    expect(owned[0].metadata.conditions?.[0]).toContain('current hardware edition');
+    if (result.status === 'review_ready') expect(result.bridge.projected_proposal_ids).toEqual([]);
+    const wrong = await prepareProductionIngestReview({
+      intake: { ...intake, manufacturer_part_number: 'EX-100' },
+      adapter: adapter({ [productUri]: html }),
+    });
+    expect(wrong.qualified_facts).toHaveLength(0);
+  });
+
   it('projects exact model evidence without fabricating MPN or rewriting intake', async () => {
     const urlOnly = { ...intake };
     delete urlOnly.manufacturer_part_number;

@@ -200,6 +200,11 @@ The Batches navigation uses the existing batch API to create one durable group f
 
 A batch is only an orchestration/grouping layer: its children remain the authoritative individual jobs. Prepare invokes the existing child preparation flow; it neither approves nor finalizes children, writes canonical data, nor retries failed or reviewed children. Mixed child outcomes and exact lifecycle states stay visible, and each child links to its existing job review route. Approval, rejection, defer, and finalization remain available only in the individual job workflow.
 
+An interrupted creation remains visible as `creation_pending`. Open the existing
+batch and select **Finish creating jobs** to replay its saved plan. This resumes
+the reserved job IDs and returns the published group before preparation begins.
+See [batch recovery and evidence coverage](../../docs/MANUFACTURER_INGESTION_RECONCILIATION.md#operator-audit-and-batch-recovery).
+
 ## Maintainer/operator runbook
 
 ### Single-product workflow
