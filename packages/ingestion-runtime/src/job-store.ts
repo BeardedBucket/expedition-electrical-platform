@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { deserializeJob, serializeJob } from './codec.js';
 import { rebuildHumanPreparation } from './human-review.js';
 import type { IngestionJob } from './job-service.js';
-import { replaceJobRecord } from './file-replacement.js';
+import { publishNewRecord, replaceJobRecord } from './file-replacement.js';
 import { isPreparationRecoveryEligible } from './preparation-recovery.js';
 import { DEFER_REASONS, isResumedPreparationRecoveryEligible } from './product-review-lifecycle.js';
 import {
@@ -140,6 +140,12 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
   )
     return false;
   if (validateProductIntake(job.intake).length) return false;
+  if (
+    job.batch_creation_digest !== undefined &&
+    (typeof job.batch_creation_digest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(job.batch_creation_digest))
+  )
+    return false;
   const attempts = job.source_resolution_attempts ?? [];
   if (!Array.isArray(attempts)) return false;
   try {
@@ -470,6 +476,10 @@ export class FileIngestionJobStore implements IngestionJobStore {
       throw new Error('Invalid job schema or state.');
     const path = this.path(job.id);
     await mkdir(this.root, { recursive: true });
+    if (job.batch_creation_digest) {
+      await publishNewRecord(path, encodeRecord(job));
+      return;
+    }
     const file = await open(path, 'wx');
     try {
       await file.writeFile(encodeRecord(job), 'utf8');
@@ -525,6 +535,8 @@ export class FileIngestionJobStore implements IngestionJobStore {
         throw new JobStoreConflictError(
           `Ingestion job ${job.id} changed since it was loaded; reload before updating.`,
         );
+      if (previous.job.batch_creation_digest !== job.batch_creation_digest)
+        throw new Error('Job batch creation binding is immutable.');
       // The existing archive transition is the only write allowed on a
       // historical preparation. The CAS and recovery check below still require
       // the exact stored preparation, review snapshot and an eligible state.

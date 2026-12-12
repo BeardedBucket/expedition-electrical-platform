@@ -2,12 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { validateProductIntake, type ProductIntake } from '@expedition/ingestion';
 import { IngestionJobService, type IngestionJob, type IngestionJobState } from './job-service.js';
 import { MAX_INGESTION_BATCH_SIZE } from './batch-contract.js';
-import type { IngestionBatch, IngestionBatchStore } from './batch-store.js';
+import type { BatchCreation, IngestionBatch, IngestionBatchStore } from './batch-store.js';
+import { assertJsonInput, deserializeJob, serializeJob } from './codec.js';
 
 export { MAX_INGESTION_BATCH_SIZE } from './batch-contract.js';
 
 export type IngestionBatchState =
-  'pending' | 'preparing' | 'review_ready' | 'failed' | 'approved' | 'finalized' | 'mixed';
+  | 'creation_pending'
+  | 'pending'
+  | 'preparing'
+  | 'review_ready'
+  | 'failed'
+  | 'approved'
+  | 'finalized'
+  | 'mixed';
 
 export interface IngestionBatchChildSummary {
   readonly id: string;
@@ -43,6 +51,15 @@ export interface IngestionBatchRuntimeDependencies {
   readonly now?: () => string;
   readonly newId?: () => string;
   readonly maxBatchSize?: number;
+}
+
+export class BatchCreationPendingError extends Error {
+  constructor(
+    readonly batchId: string,
+    cause: unknown,
+  ) {
+    super(`Batch ${batchId} was reserved. Open it to finish creating its jobs.`, { cause });
+  }
 }
 
 const isInitialPreparationEligible = (state: IngestionJobState): boolean => state === 'created';
@@ -122,30 +139,82 @@ export class IngestionBatchService {
     for (const intake of intakes) {
       const issues = validateProductIntake(intake);
       if (issues.length) throw new Error(`Invalid product intake in batch: ${issues.join('; ')}`);
+      assertJsonInput(intake);
     }
     const now = this.timestamp();
-    const jobIds: string[] = [];
-    for (const intake of intakes) {
-      const job = await this.dependencies.jobService.createJob(intake);
-      jobIds.push(job.id);
-    }
     const batch: IngestionBatch = {
       schema_version: '1.0',
       id: (this.dependencies.newId ?? randomUUID)(),
       created_at: now,
       updated_at: now,
-      job_ids: jobIds,
-      requested_count: jobIds.length,
+      job_ids: intakes.map(() => randomUUID()),
+      requested_count: intakes.length,
     };
-    await this.dependencies.store.create(batch);
+    // Snapshot the request before yielding so a caller cannot mutate the intake
+    // after it has been reserved. Readers see pending creation without running it.
+    const creation = { batch, intakes: deserializeJob(serializeJob(intakes)) as ProductIntake[] };
+    await this.dependencies.store.reserveCreation(creation);
+    try {
+      return await this.finishCreation(creation);
+    } catch (error) {
+      throw new BatchCreationPendingError(batch.id, error);
+    }
+  }
+
+  private async finishCreation({
+    batch,
+    intakes,
+  }: BatchCreation): Promise<IngestionBatchReadModel> {
+    for (const [index, intake] of intakes.entries()) {
+      const id = batch.job_ids[index];
+      const job = await this.dependencies.jobService.createJob(intake, {
+        id,
+        batchId: batch.id,
+        createdAt: batch.created_at,
+      });
+      if (job.id !== id) throw new Error('Created job does not match the reserved job ID.');
+    }
+    try {
+      await this.dependencies.store.create(batch);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const existing = await this.dependencies.store.load(batch.id);
+      if (
+        existing.created_at !== batch.created_at ||
+        existing.job_ids.length !== batch.job_ids.length ||
+        existing.job_ids.some((id, index) => id !== batch.job_ids[index])
+      )
+        throw new Error('Published batch differs from its reserved creation plan.');
+    }
     return this.getBatch(batch.id);
   }
 
+  async completeBatchCreation(id: string): Promise<IngestionBatchReadModel> {
+    const published = await this.dependencies.store.find(id);
+    if (published) return this.getBatch(id);
+    const creation = await this.dependencies.store.findCreation(id);
+    if (!creation) throw new Error(`Unknown ingestion batch ID: ${id}`);
+    return this.finishCreation(creation);
+  }
+
   async getBatch(id: string): Promise<IngestionBatchReadModel> {
-    const batch = await this.dependencies.store.load(id);
+    const batch = await this.dependencies.store.find(id);
+    if (!batch) {
+      const creation = await this.dependencies.store.findCreation(id);
+      if (!creation) throw new Error(`Unknown ingestion batch ID: ${id}`);
+      return this.summarize(creation.batch, [], 'creation_pending');
+    }
     const jobs = await Promise.all(
       batch.job_ids.map(async (jobId) => this.dependencies.jobService.getJob(jobId)),
     );
+    return this.summarize(batch, jobs, summarizeBatchState(jobs));
+  }
+
+  private summarize(
+    batch: IngestionBatch,
+    jobs: readonly IngestionJob[],
+    state: IngestionBatchState,
+  ): IngestionBatchReadModel {
     const counts = {
       source_resolution_required: jobs.filter((job) => job.state === 'source_resolution_required')
         .length,
@@ -173,7 +242,7 @@ export class IngestionBatchService {
     };
     const summary: IngestionBatchReadModel = {
       ...batch,
-      state: summarizeBatchState(jobs),
+      state,
       job_count: jobs.length,
       counts,
       jobs: jobs.map((job) => ({ id: job.id, state: job.state })),
@@ -182,12 +251,19 @@ export class IngestionBatchService {
   }
 
   async listBatches(): Promise<readonly IngestionBatchReadModel[]> {
+    const pending = await this.dependencies.store.listPendingCreationIds();
     const batches = await this.dependencies.store.list();
-    return Promise.all(batches.map((batch) => this.getBatch(batch.id)));
+    const ids = [...new Set([...pending, ...batches.map((batch) => batch.id)])].sort();
+    return Promise.all(ids.map((id) => this.getBatch(id)));
   }
 
   async prepareBatch(id: string): Promise<IngestionBatchReadModel> {
-    const batch = await this.dependencies.store.load(id);
+    const batch = await this.dependencies.store.find(id);
+    if (!batch) {
+      if (await this.dependencies.store.findCreation(id))
+        throw new Error('Cannot prepare batch in state creation_pending.');
+      throw new Error(`Unknown ingestion batch ID: ${id}`);
+    }
     for (const jobId of batch.job_ids) {
       const job = await this.dependencies.jobService.getJob(jobId);
       if (isInitialPreparationEligible(job.state)) {

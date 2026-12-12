@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { validateProductIntake, type ProductIntake } from '@expedition/ingestion';
 import { MAX_INGESTION_BATCH_SIZE } from './batch-contract.js';
 import { deserializeJob, serializeJob } from './codec.js';
-import { replaceJobRecord } from './file-replacement.js';
+import { publishNewRecord, replaceJobRecord } from './file-replacement.js';
 
 export interface IngestionBatch {
   readonly schema_version: '1.0';
@@ -14,19 +15,44 @@ export interface IngestionBatch {
   readonly requested_count: number;
 }
 
+export interface BatchCreation {
+  readonly batch: IngestionBatch;
+  readonly intakes: readonly ProductIntake[];
+}
+
 export interface IngestionBatchStore {
+  reserveCreation(creation: BatchCreation): Promise<void>;
+  findCreation(id: string): Promise<BatchCreation | undefined>;
+  listPendingCreationIds(): Promise<readonly string[]>;
   create(batch: IngestionBatch): Promise<void>;
+  find(id: string): Promise<IngestionBatch | undefined>;
   load(id: string): Promise<IngestionBatch>;
   save(batch: IngestionBatch): Promise<void>;
   list(): Promise<readonly IngestionBatch[]>;
 }
 
 const validId = (id: string): boolean => /^[0-9a-f-]{36}$/.test(id);
-const encodeRecord = (batch: IngestionBatch): string => {
+const encodeRecord = (batch: IngestionBatch | BatchCreation): string => {
   const payload = serializeJob(batch);
   const digest = createHash('sha256').update(payload).digest('hex');
   return JSON.stringify({ digest, payload }) + '\n';
 };
+
+const creationSuffix = '.creating';
+
+function validCreation(value: unknown, id: string): value is BatchCreation {
+  if (!value || typeof value !== 'object') return false;
+  const creation = value as Partial<BatchCreation>;
+  return (
+    validBatch(creation.batch, id) &&
+    Array.isArray(creation.intakes) &&
+    creation.intakes.length === creation.batch.requested_count &&
+    creation.intakes.every(
+      (intake) =>
+        validateProductIntake(intake).length === 0 && intake.artifact_kind === 'product_intake',
+    )
+  );
+}
 const decodeRecord = (raw: string): unknown => {
   const envelope = JSON.parse(raw) as { digest?: unknown; payload?: unknown };
   if (
@@ -71,43 +97,71 @@ export class FileIngestionBatchStore implements IngestionBatchStore {
     return join(this.root, `${id}.json`);
   }
 
-  async list(): Promise<readonly IngestionBatch[]> {
+  private creationPath(id: string): string {
+    if (!validId(id)) throw new Error(`Invalid ingestion batch ID: ${id}`);
+    return join(this.root, `${id}${creationSuffix}`);
+  }
+
+  async reserveCreation(creation: BatchCreation): Promise<void> {
+    const { id } = creation.batch;
+    if (!validCreation(creation, id)) throw new Error('Invalid batch creation plan.');
+    await mkdir(this.root, { recursive: true });
+    if (await this.find(id)) throw new Error(`Batch already exists: ${id}`);
+    await publishNewRecord(this.creationPath(id), encodeRecord(creation));
+  }
+
+  async findCreation(id: string): Promise<BatchCreation | undefined> {
+    const raw = await readOptionalRecord(this.creationPath(id));
+    if (raw === undefined) return undefined;
+    const value = decodeRecord(raw);
+    if (!validCreation(value, id)) throw new Error(`Invalid batch creation plan: ${id}`);
+    return value;
+  }
+
+  async listPendingCreationIds(): Promise<readonly string[]> {
+    const names = new Set(await this.recordNames());
+    return [...names]
+      .filter((name) => name.endsWith(creationSuffix))
+      .map((name) => name.slice(0, -creationSuffix.length))
+      .filter((id) => validId(id) && !names.has(`${id}.json`))
+      .sort();
+  }
+
+  private async recordNames(): Promise<string[]> {
     try {
-      const entries = await readdir(this.root, { withFileTypes: true });
-      const ids = entries
-        .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-        .map((entry) => entry.name.slice(0, -5))
-        .filter(validId)
-        .sort();
-      return Promise.all(ids.map((id) => this.load(id)));
+      return (await readdir(this.root, { withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
   }
 
+  async list(): Promise<readonly IngestionBatch[]> {
+    const ids = (await this.recordNames())
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => name.slice(0, -5))
+      .filter(validId)
+      .sort();
+    return Promise.all(ids.map((id) => this.load(id)));
+  }
+
   async create(batch: IngestionBatch): Promise<void> {
     if (!validBatch(batch, batch.id)) throw new Error('Invalid batch schema or state.');
-    const path = this.path(batch.id);
     await mkdir(this.root, { recursive: true });
-    const file = await open(path, 'wx');
-    try {
-      await file.writeFile(encodeRecord(batch), 'utf8');
-      await file.sync();
-    } finally {
-      await file.close();
-    }
+    await publishNewRecord(this.path(batch.id), encodeRecord(batch));
   }
 
   async load(id: string): Promise<IngestionBatch> {
-    let raw: string;
-    try {
-      raw = await readFile(this.path(id), 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-        throw new Error(`Unknown ingestion batch ID: ${id}`);
-      throw error;
-    }
+    const batch = await this.find(id);
+    if (!batch) throw new Error(`Unknown ingestion batch ID: ${id}`);
+    return batch;
+  }
+
+  async find(id: string): Promise<IngestionBatch | undefined> {
+    const raw = await readOptionalRecord(this.path(id));
+    if (raw === undefined) return undefined;
     try {
       const value = decodeRecord(raw);
       if (!validBatch(value, id)) throw new Error('Invalid batch schema or state.');
@@ -137,5 +191,14 @@ export class FileIngestionBatchStore implements IngestionBatchStore {
     } finally {
       await rm(temporary, { force: true });
     }
+  }
+}
+
+async function readOptionalRecord(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }

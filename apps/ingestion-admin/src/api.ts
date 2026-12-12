@@ -203,6 +203,8 @@ export const api = {
     batchRequest<IngestionBatchDetail>('', 'POST', inputs.map(intakeRecord)),
   listBatches: () => batchRequest<{ batches: IngestionBatchSummary[] }>(''),
   getBatch: (id: string) => batchRequest<IngestionBatchDetail>(`/${encodeURIComponent(id)}`),
+  completeBatchCreation: (id: string) =>
+    batchRequest<IngestionBatchDetail>(`/${encodeURIComponent(id)}/complete-creation`, 'POST'),
   prepareBatch: (id: string) =>
     batchRequest<IngestionBatchDetail>(`/${encodeURIComponent(id)}/prepare`, 'POST'),
   prepare: (id: string) => request<OperatorJobDetail>(`/${encodeURIComponent(id)}/prepare`, 'POST'),

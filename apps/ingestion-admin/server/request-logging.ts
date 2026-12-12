@@ -48,7 +48,9 @@ export function requestContext(
     /^\/api\/ingestion\/jobs\/([^/]+)(\/prepare|\/review\/(?:approve|reject|defer|resume)|\/finalize)?$/.exec(
       pathname,
     );
-  const batchMatch = /^\/api\/ingestion\/batches\/([^/]+)(\/prepare)?$/.exec(pathname);
+  const batchMatch = /^\/api\/ingestion\/batches\/([^/]+)(\/(?:prepare|complete-creation))?$/.exec(
+    pathname,
+  );
   return {
     request_id: requestId,
     method,
@@ -75,7 +77,9 @@ export function requestContext(
                 ? 'finalize'
                 : 'prepare'
             : batchMatch?.[2] && method === 'POST'
-              ? 'prepare'
+              ? batchMatch[2] === '/complete-creation'
+                ? 'create'
+                : 'prepare'
               : jobMatch && !jobMatch[2] && method === 'GET'
                 ? 'get'
                 : batchMatch && !batchMatch[2] && method === 'GET'

@@ -33,7 +33,10 @@ import {
 import { parseExactUnitValue, resolveUnit } from './units.js';
 import { reviewedSemanticContext } from './semantic-context.js';
 import { replaySemanticAssertion, recognizeSemanticAssertion } from './semantic-rules.js';
-import type { QualifiedFactWholeIntakeReconciliationResult } from './reconciliation.js';
+import {
+  reconcileProductFacts,
+  type QualifiedFactWholeIntakeReconciliationResult,
+} from './reconciliation.js';
 import { isQualificationProvenance } from './qualified-context.js';
 import { previewHumanMapping } from './human-adjudication.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
@@ -196,8 +199,8 @@ export const buildProductionProductCandidate = (
   const qualifiedFacts = [...input.facts].sort((a, b) => a.id.localeCompare(b.id));
   const factsByDigest = new Map(qualifiedFacts.map((fact) => [artifactDigest(fact), fact]));
   const sources = new Map<string, ProductSource>();
-  const projectedFacts: ProductFact[] = [];
-  const normalizedFacts: NormalizedProductFact[] = [];
+  let projectedFacts: ProductFact[] = [];
+  let normalizedFacts: NormalizedProductFact[] = [];
   const projected: string[] = [];
   const nonProjected: ProductionProjectionDiagnostic[] = [];
   const proposalFactIds: Record<string, readonly string[]> = {};
@@ -577,6 +580,57 @@ export const buildProductionProductCandidate = (
     proposalFactIds[proposal.id] = staged.map((item) => item.fact.id).sort();
     effectiveTargets.set(proposal.id, effectiveTarget);
   }
+  const identity = {
+    manufacturer: input.intake.manufacturer,
+    model: input.intake.product_model,
+    ...(input.intake.manufacturer_part_number
+      ? { manufacturer_part_number: input.intake.manufacturer_part_number }
+      : {}),
+  };
+  const candidateId = `production-candidate.${artifactDigest(input.intake).slice(7, 31)}`;
+  // The source reconciler can keep two official documents in separate source
+  // scopes. Candidate reconciliation compares their normalized contributions
+  // to the same canonical field. Resolve that partition before derivations:
+  // a conflicting contribution cannot serve as an arbitrary winning input.
+  const direct = normalizedFacts.filter(
+    (fact) =>
+      fact.target_kind === 'canonical' &&
+      fact.canonical_field !== 'engineering_profile' &&
+      !fact.fact.qualified_value,
+  );
+  const directConflicts = new Set(
+    reconcileProductFacts({
+      candidate_id: candidateId,
+      identity,
+      sources: [...sources.values()],
+      facts: projectedFacts,
+      normalized_facts: direct,
+    })
+      .conflicts.filter((issue) => issue.code === 'reconciliation_value_conflict')
+      .map((issue) => issue.field),
+  );
+  const withheldFacts = new Set<string>();
+  for (const proposal of orderedProposals) {
+    if (!directConflicts.has(effectiveTargets.get(proposal.id)) || !projected.includes(proposal.id))
+      continue;
+    const entry = interpretationByProposal.get(proposal.id);
+    if (entry?.state === 'human_mapped' ? entry.qualified_value : proposal.qualified_value)
+      continue;
+    for (const id of proposalFactIds[proposal.id]) withheldFacts.add(id);
+    delete proposalFactIds[proposal.id];
+    effectiveTargets.delete(proposal.id);
+    projected.splice(projected.indexOf(proposal.id), 1);
+    nonProjected.push({
+      proposal_id: proposal.id,
+      reason: 'Conflicting normalized claims for the same canonical field',
+    });
+  }
+  if (withheldFacts.size) {
+    projectedFacts = projectedFacts.filter((fact) => !withheldFacts.has(fact.id));
+    normalizedFacts = normalizedFacts.filter((fact) => !withheldFacts.has(fact.fact.id));
+    const retainedSourceIds = new Set(projectedFacts.map((fact) => fact.source_id));
+    for (const id of sources.keys()) if (!retainedSourceIds.has(id)) sources.delete(id);
+  }
   const derivedFields: Record<string, ProductDerivation> = {};
   let platformDerivedSource: ProductSource | undefined;
   for (const proposal of orderedProposals.filter((item) => item.derivation)) {
@@ -747,14 +801,8 @@ export const buildProductionProductCandidate = (
   }
   let candidate = projectedFacts.length
     ? buildProductCandidate({
-        id: `production-candidate.${artifactDigest(input.intake).slice(7, 31)}`,
-        identity: {
-          manufacturer: input.intake.manufacturer,
-          model: input.intake.product_model,
-          ...(input.intake.manufacturer_part_number
-            ? { manufacturer_part_number: input.intake.manufacturer_part_number }
-            : {}),
-        },
+        id: candidateId,
+        identity,
         sources: candidateSources,
         facts: projectedFacts,
         normalized_facts: normalizedFacts,
@@ -767,13 +815,14 @@ export const buildProductionProductCandidate = (
     candidate = {
       ...candidate,
       ...(Object.keys(derivedFields).length ? { derived_fields: derivedFields } : {}),
-      ...(inconsistent
+      ...(inconsistent || directConflicts.size
         ? {
             promotion_status: 'blocked',
             review_status: 'pending',
             review_reasons: [
               ...(candidate.review_reasons ?? []),
-              'published_derived_inconsistency',
+              ...(inconsistent ? ['published_derived_inconsistency'] : []),
+              ...(directConflicts.size ? ['reconciliation_value_conflict'] : []),
             ],
           }
         : {}),

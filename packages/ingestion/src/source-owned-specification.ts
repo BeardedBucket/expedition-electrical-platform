@@ -33,9 +33,11 @@ export function readSourceOwnedSpecification(
     citation.quote !== block.content ||
     block.kind !== 'structured' ||
     document.status !== 'extracted' ||
-    !['source-product-html:3.0.0', 'native-model-review:1.0.0'].includes(
-      `${document.extractor}:${document.extractor_version}`,
-    )
+    ![
+      'source-product-html:3.0.0',
+      'native-model-review:1.0.0',
+      'native-model-review:2.0.0',
+    ].includes(`${document.extractor}:${document.extractor_version}`)
   )
     throw new Error('Choose the complete retained source-owned specification record');
   const raw: unknown = JSON.parse(block.content);
