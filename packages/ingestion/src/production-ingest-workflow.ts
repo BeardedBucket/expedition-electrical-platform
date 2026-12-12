@@ -42,6 +42,8 @@ export interface ProductionIngestWorkflowRequest {
   readonly profile?: SourceAcquisitionRequest['profile'];
   readonly policy?: SourceAcquisitionRequest['policy'];
   readonly expected_content?: SourceAcquisitionRequest['expected_content'];
+  /** Explicit historical replay with the accepted PR #83 qualification and proposal rules. */
+  readonly preparation_revision?: 'manufacturer-reconciliation.v1' | 'qualification-automation.v1';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -84,6 +86,7 @@ export const prepareProductionIngestReview = async (
     throw new Error(
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
+  const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
   const acquisition = await acquireOfficialSources(request);
   const source_acquisitions = acquisition.artifact ? [acquisition.artifact] : [];
   const captured = [
@@ -144,12 +147,16 @@ export const prepareProductionIngestReview = async (
       },
     );
     document_extractions.push(extraction);
-    const qualification = qualifyDocumentExtraction(extraction, {
-      ...(request.intake.manufacturer_part_number
-        ? { manufacturer_part_number: request.intake.manufacturer_part_number }
-        : {}),
-      product_model: request.intake.product_model,
-    });
+    const qualification = qualifyDocumentExtraction(
+      extraction,
+      {
+        ...(request.intake.manufacturer_part_number
+          ? { manufacturer_part_number: request.intake.manufacturer_part_number }
+          : {}),
+        product_model: request.intake.product_model,
+      },
+      { pdf_layout_version: archived ? '1.0.0' : '2.0.0' },
+    );
     qualifications.push(qualification);
     qualified_facts.push(...qualification.facts);
     // Keep native correction records even when ordinary qualification produced
@@ -162,6 +169,7 @@ export const prepareProductionIngestReview = async (
         acquisition: acquisition.artifact,
         document: extraction,
         intake: request.intake,
+        qualifySupplyRange: !archived,
       });
       if (nativeReview) {
         document_extractions.push(nativeReview.document);
@@ -215,11 +223,10 @@ export const prepareProductionIngestReview = async (
     facts: qualified_facts,
     source_acquisitions,
   });
-  const proposals = buildProductionSemanticProposals({
-    facts: qualified_facts,
-    source_acquisitions,
-    reconciliation,
-  });
+  const proposals = buildProductionSemanticProposals(
+    { facts: qualified_facts, source_acquisitions, reconciliation },
+    archived ? 'semantic-assertions.v7' : undefined,
+  );
   const bridge = buildProductionProductCandidate({
     intake: request.intake,
     captures,

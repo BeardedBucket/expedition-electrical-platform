@@ -34,6 +34,7 @@ interface Relationship {
   identity: Item[];
   sections: Item[];
   proof: string;
+  model?: string;
   unresolved?: string;
 }
 const words = (items: readonly Item[]) =>
@@ -316,11 +317,56 @@ function paintedRelationships(
 function ruledRelationships(
   layout: PdfSourceLayout,
   target: DocumentQualificationTarget,
+  allowModelAndCodeHeader: boolean,
 ): Relationship[] {
-  const titles = layout.items.filter((i) => literalIdentity([i], target));
+  const model = target.product_model?.trim();
+  const modelAndCode = (item: Item) => {
+    if (!allowModelAndCodeHeader || !model || !item.text.startsWith(`${model} (`)) return false;
+    const code = item.text.slice(model.length + 1);
+    return (
+      /^\([A-Za-z0-9][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*\)$/.test(code) &&
+      layout.items.filter((peer) => sameLine(peer, item)).length === 2 &&
+      layout.items.some(
+        (peer) =>
+          /^(?:model|product|type)$/i.test(peer.text) &&
+          peer.x + peer.width < item.x &&
+          sameLine(peer, item),
+      )
+    );
+  };
+  const titles = layout.items.filter((i) => literalIdentity([i], target) || modelAndCode(i));
   if (titles.length !== 1) return [];
   const identity = titles[0];
-  const rules = layout.rules.filter((r) => r.ink > 0 && r.a[1] === r.b[1] && r.a[1] < identity.y);
+  const explicitHeader = modelAndCode(identity);
+  const horizontal = layout.rules.filter((r) => r.ink > 0 && r.a[1] === r.b[1]);
+  let rules = horizontal.filter((r) => r.a[1] < identity.y);
+  if (explicitHeader) {
+    const left = layout.items.find((item) => item !== identity && sameLine(item, identity))!;
+    const encloses = (rule: (typeof horizontal)[number]) =>
+      Math.min(rule.a[0], rule.b[0]) <= left.x &&
+      Math.max(rule.a[0], rule.b[0]) >= identity.x + identity.width;
+    const above = horizontal
+      .filter((rule) => rule.a[1] >= glyphTop(identity) && encloses(rule))
+      .sort((a, b) => a.a[1] - b.a[1])[0];
+    const below = horizontal
+      .filter((rule) => rule.a[1] <= glyphBottom(identity) && encloses(rule))
+      .sort((a, b) => b.a[1] - a.a[1])[0];
+    const width = (rule: (typeof horizontal)[number]) =>
+      [Math.min(rule.a[0], rule.b[0]), Math.max(rule.a[0], rule.b[0])].join(',');
+    if (!above || !below || width(above) !== width(below)) return [];
+    const height = above.a[1] - below.a[1];
+    rules = [below];
+    const lower = horizontal
+      .filter((rule) => rule.a[1] < below.a[1] && width(rule) === width(below))
+      .sort((a, b) => b.a[1] - a.a[1]);
+    for (const rule of lower) {
+      const last = rules.at(-1)!;
+      // Match the source's repeated row height within its painted line width.
+      // A new inter-table gap or resized row terminates this ownership run.
+      if (Math.abs(last.a[1] - rule.a[1] - height) > last.ink + rule.ink) break;
+      rules.push(rule);
+    }
+  }
   const regions: Region[] = [];
   for (const top of rules) {
     const left = Math.min(top.a[0], top.b[0]),
@@ -342,7 +388,12 @@ function ruledRelationships(
         glyphBottom(i) >= below.a[1] - below.ink / 2 &&
         glyphTop(i) <= top.a[1] + top.ink / 2,
     );
-    if (items.length && items.every((i) => i.height < identity.height))
+    if (
+      items.length &&
+      items.every(
+        (i) => i.height < identity.height || (explicitHeader && i.height === identity.height),
+      )
+    )
       regions.push({
         left: l,
         right: h,
@@ -403,8 +454,16 @@ function ruledRelationships(
         value: r.value,
         identity: [identity],
         sections: heading?.items ?? [],
-        proof:
-          'unique literal page title, painted horizontal row bounds and repeated disjoint label/value seam',
+        ...(explicitHeader
+          ? {
+              model,
+              unresolved:
+                'Model-owned specification row; measurement conditions and document-level applicability require review.',
+            }
+          : {}),
+        proof: explicitHeader
+          ? 'explicit model and order-code row, painted horizontal row bounds and repeated disjoint label/value seam'
+          : 'unique literal page title, painted horizontal row bounds and repeated disjoint label/value seam',
       };
     });
 }
@@ -530,6 +589,7 @@ export function qualifyPdfLayout(
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   target: DocumentQualificationTarget,
+  version: '1.0.0' | '2.0.0' = '2.0.0',
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -539,8 +599,25 @@ export function qualifyPdfLayout(
   // A rotated anchor inside a proposed row rejects that row conservatively.
   const active = { ...layout, items: layout.items.filter((i) => i.upright) };
   const painted = paintedRelationships(active, target);
-  const ruled = painted.length ? [] : ruledRelationships(active, target);
   const aligned = alignedRelationships(active, target);
+  // A name printed in a model axis cannot also own the entire page as a
+  // standalone title. Otherwise the open-table seam joins all sibling cells
+  // into one exact value. Recognize the axis even when its rows cannot be
+  // partitioned. The original glyphs and sibling cells remain in extraction.
+  const familyAxis =
+    version === '2.0.0' &&
+    active.items.some(
+      (identity) =>
+        literalIdentity([identity], target) &&
+        active.items.some(
+          (peer) =>
+            peer !== identity &&
+            sameLine(peer, identity) &&
+            /^[A-Za-z][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$/.test(peer.text),
+        ),
+    );
+  const ruled =
+    painted.length || familyAxis ? [] : ruledRelationships(active, target, version === '2.0.0');
   const relationships = [
     ...painted,
     ...ruled,
@@ -647,6 +724,41 @@ export function qualifyPdfLayout(
           relevant.push(...group.items);
       } else unknown.push(...group.items);
     }
+    if (version === '2.0.0' && aligned.includes(r) && /^(?:nominal |rated )power$/i.test(label)) {
+      // Close the cross-reference through another row in the same model column
+      // and a caption in the same captured edition. The graph itself remains
+      // unparsed. Its threshold, applicable operating domain and available
+      // reduced power cannot be recovered from the caption or note alone.
+      const inputNotes = aligned
+        .filter((row) => row.identity[0] === r.identity[0])
+        .map((row) => /^(?:input )?voltage range Note\.?\s*(\d+)$/i.exec(words(row.label))?.[1])
+        .filter(Boolean);
+      const candidates = noteGroups.filter(({ items }) => {
+        const note =
+          /^(\d+)\.\s*Derating may be needed under low input voltage\.\s*Please check the derating curve for more details\.$/i.exec(
+            words(items),
+          );
+        return note && inputNotes.includes(note[1]);
+      });
+      if (
+        candidates.length === 1 &&
+        !r.sections.some((section) => /^input$/i.test(section.text)) &&
+        aligned.some(
+          (row) => row.identity[0] === r.identity[0] && /^DC VOLTAGE$/i.test(words(row.label)),
+        ) &&
+        document.blocks.some(
+          (item) =>
+            item.locator.kind === 'pdf' &&
+            /^output derating\s+vs\.?\s+input voltage$/i.test(item.content?.trim() ?? ''),
+        )
+      ) {
+        relevant.push(...candidates[0].items);
+        for (const item of candidates[0].items) {
+          const index = unknown.indexOf(item);
+          if (index >= 0) unknown.splice(index, 1);
+        }
+      }
+    }
     const base = buildQualifiedFactArtifact({
       source_capture: document.source_capture,
       source_acquisition: document.source_acquisition,
@@ -659,14 +771,19 @@ export function qualifyPdfLayout(
         raw_identifier: words(r.identity),
         applicability: {
           kind: 'exact_product',
-          value: words(r.identity),
+          value: r.model ?? words(r.identity),
           reason: `${PDF_SOURCE_LAYOUT}: ${r.proof}; no SKU attestation`,
         },
         ...(value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)
           ? { duration: value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)![1] }
           : {}),
-        ...(unknown.length
-          ? { alternative_interpretations: ['Source note scope is unresolved.'] }
+        ...(unknown.length || r.unresolved
+          ? {
+              alternative_interpretations: [
+                ...(unknown.length ? ['Source note scope is unresolved.'] : []),
+                ...(r.unresolved ? [r.unresolved] : []),
+              ],
+            }
           : {}),
       },
       evidence: [
@@ -695,7 +812,7 @@ export function qualifyPdfLayout(
         },
       ],
       qualifier: PDF_SOURCE_LAYOUT,
-      qualifier_version: '1.0.0',
+      qualifier_version: version,
       qualification_state: 'structurally_supported',
     });
     // Literal tuple fan-out is source selection, not a calculated dimension or

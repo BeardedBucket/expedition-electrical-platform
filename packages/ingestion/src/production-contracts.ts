@@ -1580,19 +1580,26 @@ const qualifyFromBlock = (
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   target: DocumentQualificationTarget,
-  qualifiers: { readonly qualifier: string; readonly qualifier_version: string },
+  qualifiers: {
+    readonly qualifier: string;
+    readonly qualifier_version: string;
+    readonly pdf_layout_version: '1.0.0' | '2.0.0';
+  },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
   const diagnostics: QualificationDiagnostic[] = [];
 
   if (block.kind === 'structured' && block.locator.kind === 'pdf') {
     if (block.locator.section === PDF_SOURCE_LAYOUT)
-      return { facts: [...qualifyPdfLayout(document, block, target)], diagnostics };
+      return {
+        facts: [...qualifyPdfLayout(document, block, target, qualifiers.pdf_layout_version)],
+        diagnostics,
+      };
     const replacement = document.blocks
       .filter(
         (b) => b.locator.page === block.locator.page && b.locator.section === PDF_SOURCE_LAYOUT,
       )
-      .flatMap((b) => qualifyPdfLayout(document, b, target));
+      .flatMap((b) => qualifyPdfLayout(document, b, target, qualifiers.pdf_layout_version));
     // Select the newer confirmed relationship for the same source row instead
     // of feeding F both a scoped interpretation and v1's all-page unknown note.
     // Unrecovered rows continue through v1; historical artifacts are unchanged.
@@ -1953,7 +1960,11 @@ const qualifyFromBlock = (
 export const qualifyDocumentExtraction = (
   document: DocumentExtractionArtifact,
   target: DocumentQualificationTarget = {},
-  qualifiers: { readonly qualifier?: string; readonly qualifier_version?: string } = {},
+  qualifiers: {
+    readonly qualifier?: string;
+    readonly qualifier_version?: string;
+    readonly pdf_layout_version?: '1.0.0' | '2.0.0';
+  } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
     Record<
@@ -2076,6 +2087,7 @@ export const qualifyDocumentExtraction = (
     const options = {
       qualifier: qualifiers.qualifier ?? 'production-qualified-fact',
       qualifier_version: qualifiers.qualifier_version ?? PRODUCTION_SCHEMA_VERSION,
+      pdf_layout_version: qualifiers.pdf_layout_version ?? ('2.0.0' as const),
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation

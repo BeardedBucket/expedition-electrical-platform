@@ -43,6 +43,7 @@ export interface NativeModelGridObservation {
   source_row: number;
   value_dom_column: number;
   source_conditions: string[];
+  referenced_notes?: { text: string; start_byte: number; end_byte: number }[];
 }
 
 /** Native exact-column authoring experiment v1. Only one flat table, one source
@@ -55,6 +56,7 @@ export function nativeModelGridObservations(
   bytes: Uint8Array,
   exactSourceModel: string,
   exactOrderCode?: string,
+  retainDeviceSections = false,
 ): NativeModelGridObservation[] {
   const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const doc = parse(html, { sourceCodeLocationInfo: true });
@@ -133,6 +135,7 @@ export function nativeModelGridObservations(
   if (!modelLoc || !tableLoc) throw new Error('Missing source offsets');
   const byte = (offset: number) => Buffer.byteLength(html.slice(0, offset), 'utf8');
   const observations: NativeModelGridObservation[] = [];
+  const notes = new Map<string, { text: string; start_byte: number; end_byte: number }[]>();
   for (const row of rows.slice(1)) {
     const cells = elements(row);
     if (
@@ -144,6 +147,26 @@ export function nativeModelGridObservations(
       )
     )
       throw new Error('Unsupported row structure');
+    // Some publishers put an explicitly marked note in a two-cell row with a
+    // blank label and no declared colspan. Recognize only that shape. An
+    // unmarked ragged row still invalidates the table's model axis.
+    const noteCell = cells.length === 2 && !text(cells[0]) ? cells[1] : undefined;
+    if (retainDeviceSections && noteCell && /^\*+\S/.test(text(noteCell))) {
+      const loc = noteCell.sourceCodeLocation;
+      if (!loc) throw new Error('Missing footnote offsets');
+      const noteText = text(noteCell);
+      const markers = [...noteText.matchAll(/(?:^|\s)(\*+)(?=\S)/g)];
+      markers.forEach((marker, index) => {
+        const mark = marker[1];
+        const record = {
+          text: noteText.slice(marker.index, markers[index + 1]?.index).trim(),
+          start_byte: byte(loc.startOffset),
+          end_byte: byte(loc.endOffset),
+        };
+        notes.set(mark, [...(notes.get(mark) ?? []), record]);
+      });
+      continue;
+    }
     let column = 0;
     let selected: Element | undefined;
     for (const c of cells) {
@@ -170,10 +193,24 @@ export function nativeModelGridObservations(
     // product. The SKU-qualified shape owns only rows under its initial axis.
     // Later sections still survive in the extraction and containing context.
     if (cells.length === 1) {
+      // Known device-interface headings can continue the explicit SKU axis.
+      // Unrecognized dividers (including accessory product headings) close it.
+      // A section title never adds peer compatibility or protocol semantics.
+      if (
+        retainDeviceSections &&
+        /^(?:communication (?:ports|interfaces)|i\s*\/?\s*o)$/i.test(label)
+      )
+        continue;
       if (exactOrderCode) break;
       continue;
     }
-    if (!selected || selected === cells[0]) throw new Error('No independent value ownership');
+    if (!selected || selected === cells[0]) {
+      // A partial model span can leave one observation unresolved without
+      // invalidating independently bounded rows under the same header.
+      if (retainDeviceSections && columnSpan(cells[0]) === 1) continue;
+      throw new Error('No independent value ownership');
+    }
+    if (retainDeviceSections && !text(selected)) continue;
     const loc = selected.sourceCodeLocation;
     const labelLoc = cells[0]!.sourceCodeLocation;
     if (!loc || !labelLoc) throw new Error('Missing value/label offsets');
@@ -196,6 +233,14 @@ export function nativeModelGridObservations(
         'Full containing table, section headings and footnotes require independent human qualification',
       ],
     });
+  }
+  for (const observation of observations) {
+    const marks = [...`${observation.label} ${observation.value}`.matchAll(/\*+(?=\s|$)/g)];
+    const linked = marks.flatMap(([mark]) => {
+      const candidates = notes.get(mark);
+      return candidates?.length === 1 ? candidates : [];
+    });
+    if (linked.length) observation.referenced_notes = linked;
   }
   return observations;
 }

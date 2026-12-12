@@ -1,0 +1,137 @@
+import {
+  parseSourceGroundedDraft,
+  type SourceGroundedDraft,
+} from '@expedition/engineering-core/source-grounded-draft';
+import { artifactDigest, deterministicSerialize } from './production-contracts.js';
+import { buildProductionProductCandidate } from './production-candidate-bridge.js';
+import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
+import { parseContextualMeasurement } from './qualified-values.js';
+
+/** Bind a projected, explicit DC input envelope to the existing installed
+ * source-draft consumer. The project still owns the instance and applied
+ * voltage. No port, operating demand or reviewed product status is inferred. */
+export function bindProductionSupplyDraft(
+  preparation: ProductionIngestWorkflowResult,
+  proposalId: string,
+  componentId: string,
+): SourceGroundedDraft | undefined {
+  if (preparation.status !== 'review_ready') return undefined;
+  const { intake, proposals, captures, reconciliation, source_acquisitions, qualified_facts } =
+    preparation;
+  const rebuilt = buildProductionProductCandidate({
+    intake,
+    proposals,
+    captures,
+    reconciliation,
+    source_acquisitions,
+    facts: qualified_facts,
+  });
+  if (
+    artifactDigest(rebuilt) !== artifactDigest(preparation.bridge) ||
+    !rebuilt.candidate ||
+    !rebuilt.projected_proposal_ids.includes(proposalId)
+  )
+    return undefined;
+
+  const proposal = proposals.find((item) => item.id === proposalId);
+  const assertion = proposal?.qualified_value;
+  if (
+    proposal?.disposition !== 'mapped' ||
+    assertion?.target !== 'electrical.input_voltage_range_v' ||
+    assertion.qualifiers.electrical_domain !== 'dc' ||
+    !proposal.fact_refs?.length ||
+    !rebuilt.candidate.qualified_value_evidence?.[assertion.id]?.length ||
+    !Array.isArray(rebuilt.candidate.component_data.qualified_values) ||
+    !rebuilt.candidate.component_data.qualified_values.some(
+      (value) => deterministicSerialize(value) === deterministicSerialize(assertion),
+    )
+  )
+    return undefined;
+
+  const sources = new Map<string, SourceGroundedDraft['sources'][number]>();
+  const facts: SourceGroundedDraft['facts'] = [];
+  for (const reference of proposal.fact_refs) {
+    const fact = qualified_facts.find((item) => item.id === reference.reference);
+    const original = fact?.metadata.raw_value;
+    // This adapter supports source endpoints already expressed in volts.
+    // The consumer draft has no contextual range conversion for mV or kV.
+    if (
+      !fact ||
+      artifactDigest(fact) !== reference.digest ||
+      typeof original !== 'string' ||
+      !/\d\s*V\s*DC$/i.test(original) ||
+      fact.metadata.conditions?.length ||
+      fact.evidence?.some((item) => item.role === 'qualifier')
+    )
+      return undefined;
+    const measurement = parseContextualMeasurement(
+      assertion.target,
+      original,
+      fact.metadata.source_unit,
+    );
+    if (deterministicSerialize(measurement?.value) !== deterministicSerialize(assertion.value))
+      return undefined;
+    const capture = captures.find((item) => artifactDigest(item) === fact.source_capture.digest);
+    const uri = capture?.final_uri ?? capture?.requested_uri;
+    const subject = fact.evidence?.find((item) => item.role === 'subject')?.locator?.path;
+    const locator = fact.evidence?.find((item) => item.role === 'value')?.locator?.path;
+    if (
+      !capture?.content_digest ||
+      !uri ||
+      !subject ||
+      !locator ||
+      capture.source_provenance?.publisher !== intake.manufacturer
+    )
+      return undefined;
+    const sourceId = `production-supply.${fact.source_capture.digest.slice(7, 31)}`;
+    sources.set(sourceId, {
+      id: sourceId,
+      url: uri,
+      publisher: intake.manufacturer,
+      retrieved_at: capture.retrieved_at,
+      content_digest: capture.content_digest,
+      document_revision: null,
+      model: intake.product_model,
+      identity_locator: subject,
+      rights: 'metadata_and_limited_facts_only',
+      redistribution_grant: 'not_established',
+    });
+    facts.push({
+      id: fact.id,
+      quantity: 'input_voltage_range',
+      basis: 'operating',
+      mode: 'supply',
+      direction: 'input',
+      electrical_domain: 'dc',
+      original: {
+        value: deterministicSerialize(assertion.value),
+        unit: 'V',
+        presentation: 'source_value_reconstruction',
+        source_literal: original,
+      },
+      normalized: { value: assertion.value, unit: 'V' },
+      normalization: 'identity',
+      source_id: sourceId,
+      locator,
+      context_digest: capture.content_digest,
+      conditions: [],
+      unresolved_conditions: [],
+      disposition: 'typed_consumer',
+    });
+  }
+  return parseSourceGroundedDraft({
+    version: 'source-grounded-draft.v2',
+    authority: 'codex_prepared_unreviewed',
+    product: {
+      id: componentId,
+      manufacturer: intake.manufacturer,
+      model: intake.product_model,
+      manufacturer_part_number: intake.manufacturer_part_number ?? null,
+      hardware_revision: null,
+    },
+    intended_use: 'Provisional installed DC supply comparison from a production candidate',
+    sources: [...sources.values()],
+    facts,
+    holds: ['Source review and installed circuit qualification remain required.'],
+  });
+}

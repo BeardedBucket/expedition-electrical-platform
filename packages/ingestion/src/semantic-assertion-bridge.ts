@@ -15,7 +15,7 @@ import {
 } from './semantic-rules.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 
-export const SEMANTIC_BRIDGE_REVISION = 'production-semantic-bridge.v12';
+export const SEMANTIC_BRIDGE_REVISION = 'production-semantic-bridge.v13';
 
 /** Source-native F remains immutable diagnostic evidence. This comparison is a
  * separately versioned semantic comparison: it knows the concept, applicability
@@ -39,6 +39,7 @@ export const buildSemanticAssertionProposals = (
     }[]
   >();
   const covered = new Set<string>();
+  const rangeProposals = new Set<string>();
   for (const fact of input.facts) {
     const assertion = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
     if (!assertion || !scoped.has(fact.id)) continue;
@@ -47,6 +48,24 @@ export const buildSemanticAssertionProposals = (
     const prior = legacy.find(
       (p) => !p.derivation && p.fact_refs?.some((r) => r.reference === fact.id),
     );
+    const qualifiers = prior?.qualified_value?.qualifiers;
+    // The existing structured target preserves both endpoints and explicit
+    // electrical domain. The generic input-voltage assertion uses a different
+    // target. Prefer the exact DC range only after ordinary qualification and
+    // reconciliation have already produced its context-preserving proposal.
+    if (
+      interpreter === SEMANTIC_RULE_INTERPRETER &&
+      prior?.disposition === 'mapped' &&
+      prior.target === 'electrical.input_voltage_range_v' &&
+      qualifiers &&
+      'electrical_domain' in qualifiers &&
+      qualifiers.electrical_domain === 'dc' &&
+      /^supply voltage$/i.test(fact.metadata.source_label ?? '') &&
+      assertion.review_required_reasons.every((reason) => reason === 'value_or_unit_unresolved')
+    ) {
+      rangeProposals.add(prior.id);
+      continue;
+    }
     const legacyEquivalent =
       prior?.target === assertion.target &&
       (assertion.projection === 'scalar' ||
@@ -143,7 +162,9 @@ export const buildSemanticAssertionProposals = (
                   ? 'production-semantic-bridge.v10'
                   : interpreter === 'semantic-assertions.v6'
                     ? 'production-semantic-bridge.v11'
-                    : SEMANTIC_BRIDGE_REVISION,
+                    : interpreter === 'semantic-assertions.v7'
+                      ? 'production-semantic-bridge.v12'
+                      : SEMANTIC_BRIDGE_REVISION,
         rationale: `Semantic comparison ${comparison}; F retained independently; ${reasons.join('; ') || 'exact concept, unit dimension, applicability and source conditions preserved'}`,
       },
       input_artifact_digests: [
@@ -166,12 +187,27 @@ export const buildSemanticAssertionProposals = (
   // If a legacy group contains both replaced and unsupported observations, the
   // entire source group remains visible instead of silently discarding a member.
   return [
-    ...legacy.filter(
-      (p) =>
-        p.derivation ||
-        !p.fact_refs?.length ||
-        !p.fact_refs.every((r) => covered.has(r.reference ?? '')),
-    ),
+    ...legacy
+      .filter(
+        (p) =>
+          p.derivation ||
+          !p.fact_refs?.length ||
+          !p.fact_refs.every((r) => covered.has(r.reference ?? '')),
+      )
+      .map((p) => {
+        if (!rangeProposals.has(p.id)) return p;
+        const { id, ...previous } = p;
+        const content = {
+          ...previous,
+          provenance: {
+            ...p.provenance,
+            rule_version: SEMANTIC_BRIDGE_REVISION,
+            rationale: `${p.provenance.rationale}; exact DC supply uses the structured input-range target`,
+          },
+        };
+        void id;
+        return { ...content, id: `semantic-proposal.${artifactDigest(content).slice(7, 31)}` };
+      }),
     ...proposals,
   ].sort((a, b) => a.id.localeCompare(b.id));
 };

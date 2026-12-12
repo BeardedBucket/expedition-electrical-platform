@@ -49,6 +49,20 @@ export interface ExpectedProductionFact {
       readonly instance_id: string;
       readonly quantity: string;
       readonly source_fact_id: string;
+      /** Independent execution witness. The historical inventory deliberately
+       * remains immutable and its selector-only results are a separate baseline. */
+      readonly installed_witness?: {
+        readonly component_id: string;
+        readonly model: string;
+        readonly part_number: string | null;
+        readonly hardware_revision: string | null;
+        readonly original: JsonValue;
+        readonly normalized: JsonValue;
+        readonly basis: string;
+        readonly conditions: JsonValue;
+        readonly unresolved_conditions: JsonValue;
+        readonly requirement: JsonValue;
+      };
     };
   };
 }

@@ -1,12 +1,14 @@
 # Greenfield ingestion ownership and acceptance
 
-Fresh production ingestion uses `semantic-assertions.v6` and
+This campaign used `semantic-assertions.v6` and
 `production-semantic-bridge.v11`. The old v3/v8 pressure corpus remains a separate
 regression. Its persisted observations do not acquire new context typing.
 Archived v2, v3, v4 and v5 rules replay with their original descriptor digests and
 grammars; current rules never silently reinterpret an existing reviewed artifact.
 The pressure replay command accepts an explicit `--interpreter=semantic-assertions.v3`
 for that frozen regression and reports the interpreter used.
+See [manufacturer qualification automation](MANUFACTURER_QUALIFICATION_AUTOMATION.md)
+for fresh production preparation and archived replay.
 
 ## Native source ownership
 
