@@ -12,7 +12,13 @@ import {
   operatorPolicy,
   createProductionOperatorService,
 } from '../server/runtime.js';
-import { fixtureService, fixturePreparation, input, intake } from './fixtures.js';
+import {
+  fixtureService,
+  fixturePreparation,
+  input,
+  intake,
+  maintenanceFixture,
+} from './fixtures.js';
 import { errorDiagnostic, type RequestContext } from '../server/request-logging.js';
 
 const roots: string[] = [];
@@ -48,8 +54,16 @@ async function root() {
 async function start(
   service: OperatorService,
   suggestions?: Parameters<typeof createOperatorApi>[2],
+  maintenance?: Parameters<typeof createOperatorApi>[5],
 ) {
-  const server = createOperatorApi(service, undefined, suggestions);
+  const server = createOperatorApi(
+    service,
+    undefined,
+    suggestions,
+    undefined,
+    undefined,
+    maintenance,
+  );
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -64,6 +78,41 @@ const post = (url: string, body?: unknown) =>
   });
 
 describe('operator HTTP API and durable DTO boundary', () => {
+  it('authorizes explicit batch recovery before invoking any child operation', async () => {
+    const batchId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const principal = vi.fn<() => string | undefined>().mockReturnValue(undefined);
+    const getBatch = vi.fn().mockResolvedValue({
+      id: batchId,
+      job_count: 0,
+      requested_count: 1,
+      state: 'creation_pending',
+      jobs: [],
+      counts: {},
+    });
+    const completeBatchCreation = vi.fn().mockImplementation(() => getBatch());
+    const prepareBatch = vi.fn();
+    const service = Object.assign(fixtureService(await root()), {
+      getBatch,
+      completeBatchCreation,
+      prepareBatch,
+    });
+    const url = (await start(service, undefined, maintenanceFixture(principal))).replace(
+      '/jobs',
+      '/batches',
+    );
+    expect((await fetch(`${url}/${batchId}`)).status).toBe(200);
+    expect(completeBatchCreation).not.toHaveBeenCalled();
+    expect(
+      (await post(`${url}/${batchId}/complete-creation`, { principal: 'test-worker' })).status,
+    ).toBe(403);
+    expect(completeBatchCreation).not.toHaveBeenCalled();
+    principal.mockReturnValue('test-worker');
+    expect((await post(`${url}/${batchId}/complete-creation`)).status).toBe(200);
+    expect(completeBatchCreation).toHaveBeenCalledTimes(1);
+    expect(completeBatchCreation).toHaveBeenCalledWith(batchId);
+    expect(prepareBatch).not.toHaveBeenCalled();
+  });
+
   it('downloads only registered authored bytes with inert content and rejects mutation', async () => {
     const service = fixtureService(await root());
     const source = vi.fn().mockResolvedValue({

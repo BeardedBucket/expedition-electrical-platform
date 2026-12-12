@@ -195,3 +195,157 @@ denominators beside time, unresolved outcomes and human review workload.
 Prioritize owner review of exact reference-system evidence and compact applicable
 manufacturer publications for capture holds. Keep variant collisions and
 unproven protection or control dependencies visible through qualification.
+
+## Completion cohort
+
+The [independent fact inventory](manufacturer-coverage-inventory.json) covers
+selected electrical ratings, conditions, product ownership and installation
+dependencies required by the matrix. Source URLs and digests pin the editions.
+The inventory was selected from the publications and retained E1 source
+evidence before measuring extractor results. Its scope is deliberately a
+sample of inspectable claims and graphical observations from eight product
+groups. Coverage denominators describe those rows only.
+
+The audit counts required publication availability separately from pinned
+publication identity. An observation can appear in the extraction without
+belonging to the selected product. A restriction can appear in the same
+document without qualifying the value. Claim-level coverage requires an
+explicit label/value binding for inline context or a precisely located
+qualifier whose evidence references the same claim's capture or extraction.
+Whole-table or surrounding context stays available for review. A matched
+normalized claim additionally compares the target, value and exact typed
+qualifiers. Projected proposals with missing context or differing
+normalization remain visible as audit findings. A mismatch warrants review
+of the source locus and editorial context before calling it a false assertion.
+
+The audit can replay the existing portable engineering envelope and installed
+source-draft evaluation. Execution credit requires a specific replayed check
+with the exact model, publisher URL, bytes and fact reference. A source
+adjudication, candidate field or manually authored expected target alone earns
+no execution credit. Missing schema representation is an explicit review
+disposition. An unsupported semantic mapping, a projected value with
+unresolved applicability, a source-only observation and an unavailable
+publication have different review consequences. The operator audit preserves
+and exposes those states.
+
+```powershell
+node scripts/audit-production-ingest-coverage.mjs <absolute-job-root> <job-id> <absolute-inventory-json> <group> [absolute-replay-artifact]
+```
+
+### Acquisition and extraction
+
+Five new local draft jobs exercised exact primary publications, with zero
+linked candidate captures on each request. Acquisition and processing took
+19.17 seconds in total across the five serial runs. The observed times include
+creation, acquisition, extraction, preparation and durable persistence for each
+job.
+
+| Publication | Exact capture and processing | Production extraction and qualification |
+| --- | --- | --- |
+| Samlex Rev0.82 EVO manual | Same archived digest, 9,105,019 bytes in 4.08 s | Partial, 10,905 blocks across 132 pages, zero qualified observations. |
+| Newpowa exact datasheet | Same archived digest, 2,846,213 bytes in 2.93 s | 127 blocks across two pages, zero automatically qualified observations. |
+| MEAN WELL DDR-120 specification | Same archived digest, 1,604,234 bytes in 3.00 s | 1,367 blocks across nine pages, 54 qualified observations and zero projections. The scoped inventory flagged a DC-voltage observation that joined sibling-column values under the selected model. |
+| Cerbo GX MK2/MK3 datasheet | `93bcadcebc7c0344dc6da012dd801f1196b9d3a64e7d0b0d00aa4913688d2eee`, 508,785 bytes in 0.76 s | 229 blocks across two pages, zero qualified observations. The alternate independently republishes exact MK2/MK3 order codes. |
+| BLUETTI Quick Start Guide v1.0 | `5b70b407d6b0da60924d97be7ce437f5a3cb72f5b4b35c320eaae066683bcb0c`, 18,508,776 bytes in 8.40 s | 463 blocks across two pages, zero qualified observations. Both pages were independently rendered and inspected. |
+
+The smaller RV5 publication captures at the existing transport and parser
+limits. Page 1 separates the RV5 hub, B4810 battery, Epanel, Epad and PV100 FX
+kit sections. The wiring diagram and page 2 distinguish the hub's AC/DC power
+paths from the battery and panel communication links. The mounting diagrams
+include a mobile-use warning adjacent to the wall-mount instructions. Its
+scope needs direct manufacturer clarification before extending it to other
+mounting arrangements. Asterisks identify optional purchases in the kit list.
+The diagram separately identifies the connections used in the illustrated
+configuration. Its parts list does not establish operating prerequisites
+across all supported configurations. The drawing leaves package
+variants, mandatory relationships in other configurations, protocol versions and
+loss-of-link behavior unresolved. The manual's original failed byte-limit
+attempt remains in its original draft. Neither parser nor transport limits
+were increased. [Quick Start Guide](https://s4.bluettipower.com/bluetti/purchasePageBiz/2025/09/RV5%20Quick%20Start%20Guide-1759160142458-4541.pdf)
+
+The Cerbo HTML still stops at the first full-width divider. The later
+VE.Direct span crosses a partial variant header, and full-width accessory
+headings reuse labels from the device section. The alternate PDF corroborates
+the source layout but retained no automatically qualified facts. On the exact
+HTML seed, the bounded native reader reproduces two owned rows where the
+original durable preparation yielded zero. Ambiguous communication rows remain
+visible as source observations. [Cerbo datasheet](https://www.victronenergy.com/upload/documents/Datasheet-Cerbo-GX-GX-Touch-EN-.pdf)
+
+The controlled two-edition test exposed a candidate assembly failure when two
+otherwise mapped propositions normalize to conflicting values for the same
+field. The existing product reconciler now withholds both before any derived
+target can use them. The source facts and both proposals remain in the review
+package. The audit also retains a cited, explicitly scoped supersession
+statement in the controlled test. Same-URL changed bytes and different revision
+labels alone establish no applicable supersession in the manufacturer cohort.
+
+### Measured coverage against the independent inventory
+
+Across the cohort, nine of ten requested publications were acquired.
+All nine editions with pinned digests matched. Cerbo's alternative PDF was
+acquired in a separate job. It supplies no extractable claims in the Cerbo
+HTML preparation and earns no credit there. The unavailable tenth publication
+was the RV5 full manual, for which no content digest was established.
+
+| Primary audited publication | Extracted observations | Exact ownership | Bound material context | Interpretation present | Expected target projected | Exact consumer check replayed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Samlex manual | 5/6 | 0/6 | — | 0/6 | — | 0/6 |
+| Newpowa datasheet | 4/5 | 0/5 | — | 0/4 | — | 2/4 |
+| MEAN WELL specification | 5/5 | 2/5 | 0/1 | 2/5 | — | 3/5 |
+| Epoch B24100A-C page | 5/5 | 4/5 | 1/1 | 3/3 | — | 0/3 |
+| Blue Sea 6006 instructions | 4/4 | 0/4 | — | 0/2 | — | 0/2 |
+| Ekrano specifications | 5/5 | 5/5 | 2/2 | 4/4 | 1/2 | 1/4 |
+| Cerbo specifications, saved preparation | 5/5 | 0/5 | 0/1 | 0/4 | 0/1 | 1/4 |
+| RV5 Quick Start Guide | 6/6 | 0/6 | 0/1 | 0/2 | — | 0/2 |
+| Total, saved preparations plus the Epoch and Blue Sea source replays | **39/41** | **11/41** | **3/6** | **9/30** | **1/3** | **7/30** |
+
+The isolated Cerbo replay changes the scoped ownership count to 2/5 and
+interpretation presence to 1/4. Its two automatic proposals remain unresolved.
+The two independently specified qualified supply normalizations for Ekrano and
+Cerbo matched 0/2 in production interpretation. Ekrano's projected display
+consumption is a separate observation and earned no installed-consumer credit.
+The MEAN WELL output-voltage audit retained one correctly owned 12 V claim
+and flagged a second fact whose value incorrectly joined six sibling cells.
+One correct citation fragment cannot satisfy the audit for that mixed value.
+The conditional 120 W observation lacked a bound operating restriction.
+
+The seven replayed consumer checks come from independent provisional source
+drafts and the portable PV envelope. Direct AC, System C and communication
+comparisons are reported below. They carry no automatic replay credit in this
+audit until a supported replay artifact binds the exact claim to its output.
+
+### Production consumer comparisons
+
+| Evidence | Actual consumer and observed outcome | Governing hold |
+| --- | --- | --- |
+| EVO-2212 Rev0.82 branch and shared input ratings | `planAcPoint` used the retained 18 A pass-through branch, 15 A charger branch and 33 A combined boundaries. A fictional 120 V, 12 A load compared satisfied, a 19 A load exceeded the branch, and removing the branch rating held unresolved. Hypothetical selected-source settings of 26 A and 32 A yielded charger input budgets of 1,680 W and 1,800 W at the same 12 A load. The production AC range comparison accepted 60 Hz under the selected 60 Hz output publication and rejected 50 Hz under that same setting. | The AC profile is a provisional comparison. Its load, source, power factor, loss and environment are declared project test values. The factory current default supplies no installed setting. The published enabled neutral relay still needs the installed mode, quick-disconnect, protective-earth and return-path witnesses. The exact E1 draft retains that claim for review. |
+| NPA200S-12J Voc coefficient and exact controller limit | The current engineering envelope used the archived −0.36 %/K coefficient and 24.34 V reference Voc against the exact SmartSolar SCC075015060R 75 V absolute limit. Two series calculated 54.814 V and compared eligible for that limit. Three series calculated 82.221 V and blocked. | The −10 °C to +25 °C coefficient validity range and zero uncertainty were explicitly fictional sensitivity premises. Removing the assumed domain held cold Voc unresolved. Hot Vmp, current/connector fit and installation remain open. The datasheet Pmax coefficient has no Vmp authority. |
+| DDR-120B-12 with Epoch B24100A-C and Blue Sea 6006 | The fitted radial solver accepted the 24 V input and 12 V output test circuits, blocked the same input fed at 12 V and held an omitted return unresolved. The return evaluator accepted the declared isolated conductor and blocked substitution of protective earth. Epoch source duty accepted 60 A and blocked 130 A in the continuous comparison; missing operating applicability held it. Blue Sea's closed 300 A contact result required the explicitly matched terminal witness; a changed conductor withheld the rating. | Projected radial input/load values and conductor/contact resistances belong to the project scenarios. The contact result conveys no interrupting or clearing authority. Replaying all seven exact System C requests through the current Passport held both sides unresolved with separate device candidates and blocked the output with missing protection, an inapplicable AC device, a passive holder or a supplemental-only fuse. |
+| Ekrano and Cerbo MK2 supply | A manually checked, unverified source draft for each exact publication fed `evaluateInstalledSourceDrafts`. The exact input-range check compared eligible at 12 V and blocked at 72 V. Both source proof artifacts replayed from exact snapshots. | The production mapper still withholds a projected executable supply field for the tested publications. Display-conditioned consumption uses an existing evidence representation; the current installed consumer does not infer a baseline load from it. VE.Bus, VE.Can and relay claims need exact peers, settings and topology. The unsupported generator-start requirement returned `unknown`. Loss-of-link behavior remains unestablished. |
+| RV5 hub and kit | The compact official publication now supplies exact draft evidence for review of kit scope and physically distinct power and communication interfaces. | No executable hub or mandatory control dependency was established. The drawing requires claim-level graphic ownership, and verified consumer criteria for the exact peers remain to be supplied. |
+
+Manual intervention consisted of selecting independent source loci, checking
+the E1 fact/edition bindings, inspecting both RV5 pages, reconstructing the GX
+supply values in unverified sidecars, and authoring the project diagnostic
+premises. The standalone source-evidence and envelope proofs exercised existing
+consumers directly. A complete fitted AC assessment still needs a supported,
+applicable profile including exact terminal and bond evidence. A fully
+authoritative PV evaluation still needs the real coefficient domain, Vmp
+evidence and exact fitted connection conditions. No new engineering decision
+semantics are introduced.
+
+The existing [real-product E1 regression](../packages/engineering-core/tests/e1-real-product-acceptance.test.ts)
+also runs these canonical models through the fitted handoff and Passport.
+Its inverter case evaluates the exact Samlex connection roles and blocks a
+neutral assignment to protective earth. Its PV case applies exact controller
+operating limits and holds unresolved cold-array and tracker evidence. Its
+System C cases distinguish an exact DC protection candidate from the AC
+device on the converter output. Those regression premises remain separate from
+the provisional source-proof comparisons above.
+
+For the next run, take a bounded cohort of exact model families with one
+manufacturer table/PDF edition pair and one control accessory publication per
+family. Define independent expected loci and qualifiers before capture.
+Prioritize source extraction where the audit shows values from neighboring
+variants and where an attached restriction changes the applicable consumer
+result. Review the disagreement queue before adding another source family.

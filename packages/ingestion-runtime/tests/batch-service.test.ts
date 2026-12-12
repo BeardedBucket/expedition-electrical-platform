@@ -154,6 +154,72 @@ describe('batch runtime service', () => {
     expect(preparationRequest).not.toHaveBeenCalled();
   });
 
+  it('preserves reservation ownership across collisions and an already advanced child', async () => {
+    const storageRoot = await root();
+    const jobs = new FileIngestionJobStore(join(storageRoot, 'jobs'));
+    const batches = new FileIngestionBatchStore(join(storageRoot, 'batches'));
+    const batchId = randomUUID();
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    const at = '2026-09-10T00:00:00.000Z';
+    const plan = {
+      batch: {
+        schema_version: '1.0' as const,
+        id: batchId,
+        created_at: at,
+        updated_at: at,
+        job_ids: [firstId, secondId],
+        requested_count: 2,
+      },
+      intakes: [intake('first'), intake('second')],
+    };
+    const childService = new IngestionJobService({
+      store: jobs,
+      preparationRequest: () => {
+        throw new Error('Simulated preparation failure');
+      },
+    });
+    const service = new IngestionBatchService({ store: batches, jobService: childService });
+    await batches.reserveCreation(plan);
+    await expect(
+      batches.reserveCreation({ ...plan, intakes: [intake('different'), intake('second')] }),
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await batches.findCreation(batchId)).toEqual(plan);
+    await childService.createJob(plan.intakes[0], { id: firstId, createdAt: at, batchId });
+    await expect(childService.prepareJob(firstId)).resolves.toMatchObject({
+      state: 'preparation_failed',
+    });
+    const firstPath = join(jobs.root, `${firstId}.json`);
+    const before = await readFile(firstPath);
+    const completed = await service.completeBatchCreation(batchId);
+    expect(completed).toMatchObject({
+      state: 'mixed',
+      jobs: [
+        { id: firstId, state: 'preparation_failed' },
+        { id: secondId, state: 'created' },
+      ],
+    });
+    expect(await readFile(firstPath)).toEqual(before);
+
+    const foreignId = randomUUID();
+    const collisionBatch = randomUUID();
+    await childService.createJob(intake('foreign'), { id: foreignId, batchId, createdAt: at });
+    const foreignPath = join(jobs.root, `${foreignId}.json`);
+    const foreignBefore = await readFile(foreignPath);
+    await batches.reserveCreation({
+      batch: { ...plan.batch, id: collisionBatch, job_ids: [foreignId], requested_count: 1 },
+      intakes: [intake('different')],
+    });
+    await expect(service.completeBatchCreation(collisionBatch)).rejects.toThrow(
+      'different creation request',
+    );
+    expect(await service.getBatch(collisionBatch)).toMatchObject({
+      state: 'creation_pending',
+      jobs: [],
+    });
+    expect(await readFile(foreignPath)).toEqual(foreignBefore);
+  });
+
   it('creates and reads a persistent batch in order', async () => {
     const storageRoot = await root();
     const created = new Map<string, IngestionJob>();

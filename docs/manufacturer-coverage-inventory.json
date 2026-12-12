@@ -1,0 +1,686 @@
+{
+  "scope": "Pilot observations selected from exact publications and the E1–E10 requirements before audit. Numerical values are source-side expectations. An observation is not an approval or a complete document inventory.",
+  "groups": {
+    "samlex": {
+      "source": {
+        "uri": "https://samlexamerica.com/wp-content/uploads/2025/02/11025-EVO-2212-3012-2224-4024-0326-Lrez.pdf",
+        "content_digest": "sha256:23df0d2727e9f35278efcb9ffbc0e9f60e6d2169c3698a2bfe3fab08d15bd95d"
+      },
+      "applicability": "EVO-2212",
+      "observations": [
+        {
+          "id": "pass-through-current",
+          "source_label": "Rated AC Pass Through Current",
+          "source_value": "18 A",
+          "assertion": {
+            "text": "18",
+            "locator": {
+              "page": 55
+            }
+          },
+          "consumer": {
+            "name": "Fitted AC pass-through duty",
+            "check": {
+              "instance_id": "device",
+              "quantity": "ac_passthrough_current",
+              "source_fact_id": "pass-through.rated"
+            }
+          }
+        },
+        {
+          "id": "combined-input",
+          "source_label": "Total rated AC input current",
+          "source_value": "33 A",
+          "assertion": {
+            "text": "33",
+            "locator": {
+              "page": 55
+            }
+          },
+          "consumer": {
+            "name": "Fitted shared AC input",
+            "check": {
+              "instance_id": "device",
+              "quantity": "input_current_max",
+              "source_fact_id": "input.total.rated"
+            }
+          }
+        },
+        {
+          "id": "charger-branch",
+          "source_label": "Rated AC Side Charging Current",
+          "source_value": "15 A",
+          "assertion": {
+            "text": "15",
+            "locator": {
+              "page": 55
+            }
+          },
+          "consumer": {
+            "name": "Fitted charger input",
+            "check": {
+              "instance_id": "device",
+              "quantity": "charger_ac_input_current",
+              "source_fact_id": "input.charger.rated"
+            }
+          }
+        },
+        {
+          "id": "output-frequency",
+          "source_label": "Output frequency",
+          "source_value": "60 Hz",
+          "assertion": {
+            "text": "59.9",
+            "locator": {
+              "page": 127
+            }
+          },
+          "consumer": {
+            "name": "Fitted AC output frequency",
+            "check": {
+              "instance_id": "device",
+              "quantity": "output_frequency_hz",
+              "source_fact_id": "inversion.frequency.60hz"
+            }
+          }
+        },
+        {
+          "id": "bonding",
+          "source_label": "Neutral to chassis bonding relay",
+          "source_value": "K4",
+          "assertion": {
+            "text": "K4",
+            "locator": {
+              "page": 62
+            }
+          },
+          "consumer": {
+            "name": "Installed neutral and bond",
+            "check": {
+              "instance_id": "device",
+              "quantity": "neutral_bond_inverting",
+              "source_fact_id": "inversion.neutral.relay.enabled"
+            }
+          }
+        },
+        {
+          "id": "factory-setting",
+          "source_label": "GRID / GEN maximum current",
+          "source_value": "30 A",
+          "assertion": {
+            "text": "30",
+            "locator": {
+              "page": 55
+            }
+          },
+          "consumer": {
+            "name": "Installed selected-source current",
+            "check": {
+              "instance_id": "device",
+              "quantity": "configured_source_current_factory_setting",
+              "source_fact_id": "source.setting.factory"
+            }
+          }
+        }
+      ]
+    },
+    "newpowa": {
+      "source": {
+        "uri": "https://drive.usercontent.google.com/download?id=1yT8sPQbFYYelvBh11GVK-J6JNUusNvak&export=download",
+        "content_digest": "sha256:8b864f2734eaf346ed4bf337f5994d1ef63aa51313ba8804a98992c72d3e04b7"
+      },
+      "applicability": "NPA200S-12J",
+      "observations": [
+        {
+          "id": "voc",
+          "source_label": "Open-circuit voltage",
+          "source_value": "24.34 V",
+          "assertion": {
+            "text": "24.34",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "PV reference voltage",
+            "check": {
+              "instance_id": "tracker",
+              "quantity": "absolute_cold_voc",
+              "source_fact_id": "draft.p25.pv_voc.3"
+            }
+          }
+        },
+        {
+          "id": "voc-coefficient",
+          "source_label": "Temperature coefficient of Voc",
+          "source_value": "-0.36 %/K",
+          "assertion": {
+            "text": "-0.36",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "PV cell-temperature envelope",
+            "check": {
+              "instance_id": "tracker",
+              "quantity": "absolute_cold_voc",
+              "source_fact_id": "stc.voc.temperature-coefficient"
+            }
+          }
+        },
+        {
+          "id": "vmp",
+          "source_label": "Voltage at Pmax",
+          "source_value": "20.74 V",
+          "assertion": {
+            "text": "20.74",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "PV operating voltage",
+            "check": {
+              "instance_id": "module",
+              "quantity": "pv_vmp",
+              "source_fact_id": "draft.p25.pv_vmp.1"
+            }
+          }
+        },
+        {
+          "id": "isc",
+          "source_label": "Short-circuit current",
+          "source_value": "10.31 A",
+          "assertion": {
+            "text": "10.31",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "PV tracker short-circuit duty",
+            "check": {
+              "instance_id": "module",
+              "quantity": "pv_isc",
+              "source_fact_id": "draft.p25.pv_isc.4"
+            }
+          }
+        },
+        {
+          "id": "lead-pair",
+          "source_label": "Dimensioned rear view",
+          "source_value": "junction box",
+          "assertion": {
+            "text": "junction box"
+          }
+        }
+      ]
+    },
+    "meanwell": {
+      "source": {
+        "uri": "https://www.meanwell.com/Upload/PDF/DDR-120/DDR-120-SPEC.PDF",
+        "content_digest": "sha256:0d9b59264c0c5cbae8101d60b858e9169814921c71c067b450c312b670180327"
+      },
+      "applicability": "DDR-120B-12",
+      "observations": [
+        {
+          "id": "input-range",
+          "source_label": "VOLTAGE RANGE",
+          "source_value": "16.8 - 33.6 V",
+          "assertion": {
+            "text": "16.8"
+          },
+          "consumer": {
+            "name": "Fitted DC input",
+            "check": {
+              "instance_id": "converter",
+              "quantity": "input_voltage_range",
+              "source_fact_id": "draft.p22.input_voltage_range.0"
+            }
+          }
+        },
+        {
+          "id": "output-nominal",
+          "source_label": "DC VOLTAGE",
+          "source_value": "12V",
+          "assertion": {
+            "text": "12V",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "Fitted DC output",
+            "check": {
+              "instance_id": "converter",
+              "quantity": "output_voltage_range",
+              "source_fact_id": "draft.p22.output_voltage_range.1"
+            }
+          }
+        },
+        {
+          "id": "conditional-output",
+          "source_label": "RATED POWER",
+          "source_value": "120W",
+          "assertion": {
+            "text": "120W",
+            "locator": {
+              "page": 2
+            }
+          },
+          "material_context": [
+            {
+              "text": "21.6"
+            }
+          ],
+          "consumer": {
+            "name": "Fitted converter duty",
+            "check": {
+              "instance_id": "converter",
+              "quantity": "output_power",
+              "source_fact_id": "draft.p22.output_power.3"
+            }
+          }
+        },
+        {
+          "id": "input-terminal",
+          "source_label": "Input terminal block",
+          "source_value": "TB1",
+          "assertion": {
+            "text": "TB1"
+          },
+          "consumer": {
+            "name": "Fitted input return"
+          }
+        },
+        {
+          "id": "output-terminal",
+          "source_label": "Output terminal block",
+          "source_value": "TB2",
+          "assertion": {
+            "text": "TB2"
+          },
+          "consumer": {
+            "name": "Fitted output return"
+          }
+        }
+      ]
+    },
+    "epoch": {
+      "source": {
+        "uri": "https://www.epochbatteries.com/products/24v-100ah-marine-lithium-battery",
+        "content_digest": "sha256:6d1a190082916816ca92c6e748711a34c2242a950883c5b3fb0a2c83cb7bc9f3"
+      },
+      "applicability": "B24100A-C",
+      "observations": [
+        {
+          "id": "identity",
+          "source_label": "SKU",
+          "source_value": "B24100A-C",
+          "assertion": {
+            "text": "B24100A-C"
+          }
+        },
+        {
+          "id": "capacity",
+          "source_label": "Ah Capacity",
+          "source_value": "100Ah",
+          "assertion": {
+            "text": "100Ah"
+          }
+        },
+        {
+          "id": "discharge",
+          "source_label": "Max Continuous Discharge Amps",
+          "source_value": "120A",
+          "assertion": {
+            "text": "120A"
+          },
+          "consumer": {
+            "name": "Battery source duty"
+          }
+        },
+        {
+          "id": "peak",
+          "source_label": "Max Discharge Peak Current Amps",
+          "source_value": "200A (60 Seconds)",
+          "assertion": {
+            "text": "200A"
+          },
+          "material_context": [
+            {
+              "text": "60 Seconds",
+              "scope": "value"
+            }
+          ],
+          "consumer": {
+            "name": "Timed battery source duty"
+          }
+        },
+        {
+          "id": "voltage",
+          "source_label": "Operating Voltage Range",
+          "source_value": "20 - 29.2V",
+          "assertion": {
+            "text": "29.2V"
+          },
+          "consumer": {
+            "name": "Battery input domain"
+          }
+        }
+      ]
+    },
+    "bluesea": {
+      "source": {
+        "uri": "https://d2pyqmyd3fw2i.cloudfront.net/files/resources/instructions/6006_web_version.pdf",
+        "content_digest": "sha256:1618923f816efde20d21492fc4b756e113831098cbcb18abea7329b3e71b1f83"
+      },
+      "applicability": "6006",
+      "observations": [
+        {
+          "id": "continuous-duty",
+          "source_label": "Continuous Rating",
+          "source_value": "300A",
+          "assertion": {
+            "text": "300"
+          },
+          "consumer": {
+            "name": "Closed contact carry"
+          }
+        },
+        {
+          "id": "intermittent",
+          "source_label": "Intermittent Rating",
+          "source_value": "500A",
+          "assertion": {
+            "text": "500"
+          }
+        },
+        {
+          "id": "torque",
+          "source_label": "Terminal Stud Torque",
+          "source_value": "120 in-lb",
+          "assertion": {
+            "text": "120"
+          },
+          "consumer": {
+            "name": "Fitted terminal witness"
+          }
+        },
+        {
+          "id": "terminal-size",
+          "source_label": "Terminal Stud Size",
+          "source_value": "3/8 in",
+          "assertion": {
+            "text": "3/8"
+          }
+        }
+      ]
+    },
+    "ekrano": {
+      "source": {
+        "uri": "https://www.victronenergy.com/media/pg/Ekrano_GX/en/technical-specifications.html",
+        "content_digest": "sha256:0c92150571262fb8d5c2580f3ce4b930483cacd101f682c7af3296c84872fa2f"
+      },
+      "applicability": "Ekrano GX",
+      "observations": [
+        {
+          "id": "supply",
+          "source_label": "Supply voltage",
+          "source_value": "8 - 70V DC",
+          "assertion": {
+            "text": "8 - 70V DC"
+          },
+          "semantic": {
+            "target": "electrical.input_voltage_range_v",
+            "value": {
+              "min": 8,
+              "max": 70
+            },
+            "qualifiers": {
+              "electrical_domain": "dc"
+            }
+          },
+          "consumer": {
+            "name": "Installed DC input envelope",
+            "target": "electrical.input_voltage_range_v",
+            "check": {
+              "instance_id": "ekrano",
+              "quantity": "input_voltage_range",
+              "source_fact_id": "published.supply"
+            }
+          }
+        },
+        {
+          "id": "display-demand",
+          "source_label": "Power draw display on (100% brightness)",
+          "source_value": "6.2W @ 12V | 6.6W @ 24V |7.4W @ 48V",
+          "assertion": {
+            "text": "6.2W @ 12V"
+          },
+          "material_context": [
+            {
+              "text": "100% brightness",
+              "scope": "label",
+              "locator": {
+                "row": 3,
+                "column": 1
+              }
+            }
+          ],
+          "consumer": {
+            "name": "Display-mode electrical demand",
+            "target": "electrical.power_consumption_w"
+          }
+        },
+        {
+          "id": "relay",
+          "source_label": "Relay",
+          "source_value": "2 x NO/NC [2] DC up to 30VDC: 3A AC: 1A, 125VAC",
+          "assertion": {
+            "text": "2 x NO/NC",
+            "locator": {
+              "row": 5,
+              "column": 2
+            }
+          },
+          "consumer": {
+            "name": "Installed control relationship"
+          }
+        },
+        {
+          "id": "vebus",
+          "source_label": "VE.Bus (always isolated)",
+          "source_value": "1 bus with 2 paralleled RJ45 sockets",
+          "assertion": {
+            "text": "1 bus with 2 paralleled RJ45 sockets"
+          },
+          "consumer": {
+            "name": "Installed VE.Bus relationship"
+          }
+        },
+        {
+          "id": "body",
+          "source_label": "Outer dimensions (h x w x d)",
+          "source_value": "124 x 187 x 29.8 mm | 4.88 x 7.36 x 1.17 in (without connectors and mounting accessories)",
+          "assertion": {
+            "text": "124 x 187 x 29.8 mm"
+          },
+          "material_context": [
+            {
+              "text": "without connectors and mounting accessories",
+              "scope": "value"
+            }
+          ]
+        }
+      ]
+    },
+    "cerbo": {
+      "source": {
+        "uri": "https://www.victronenergy.com/media/pg/Cerbo_GX/en/technical-specifications.html",
+        "content_digest": "sha256:9d7cf6748765ba8a994d80db9ea86e74b5a9df432d79decd62d1da35898f2942"
+      },
+      "applicability": "BPP900450110",
+      "observations": [
+        {
+          "id": "supply",
+          "source_label": "Supply voltage",
+          "source_value": "8 - 70V DC",
+          "assertion": {
+            "text": "8 - 70V DC"
+          },
+          "semantic": {
+            "target": "electrical.input_voltage_range_v",
+            "value": {
+              "min": 8,
+              "max": 70
+            },
+            "qualifiers": {
+              "electrical_domain": "dc"
+            }
+          },
+          "consumer": {
+            "name": "Installed DC input envelope",
+            "target": "electrical.input_voltage_range_v",
+            "check": {
+              "instance_id": "cerbo",
+              "quantity": "input_voltage_range",
+              "source_fact_id": "published.supply"
+            }
+          }
+        },
+        {
+          "id": "mounting",
+          "source_label": "Mounting",
+          "source_value": "Wall or DIN rail (35mm)(2)",
+          "assertion": {
+            "text": "Wall or DIN rail"
+          }
+        },
+        {
+          "id": "ve-direct-count",
+          "source_label": "VE.Direct ports (always isolated)",
+          "source_value": "3 (max. possible VE.Direct devices: 15)(3)",
+          "assertion": {
+            "text": "devices: 15"
+          },
+          "material_context": [
+            {
+              "text": "15",
+              "scope": "value"
+            }
+          ],
+          "consumer": {
+            "name": "Installed VE.Direct monitoring"
+          }
+        },
+        {
+          "id": "vebus",
+          "source_label": "VE.Bus (always isolated)",
+          "source_value": "2 paralleled RJ45 sockets",
+          "assertion": {
+            "text": "2 paralleled RJ45 sockets"
+          },
+          "consumer": {
+            "name": "Installed VE.Bus relationship"
+          }
+        },
+        {
+          "id": "ve-can1",
+          "source_label": "VE.Can 1",
+          "source_value": "Yes - isolated",
+          "assertion": {
+            "text": "Yes - isolated"
+          },
+          "consumer": {
+            "name": "Installed VE.Can peer relationship"
+          }
+        }
+      ],
+      "required_publications": [
+        {
+          "uri": "https://www.victronenergy.com/upload/documents/Datasheet-Cerbo-GX-GX-Touch-EN-.pdf",
+          "content_digest": "sha256:93bcadcebc7c0344dc6da012dd801f1196b9d3a64e7d0b0d00aa4913688d2eee"
+        }
+      ]
+    },
+    "rv5": {
+      "source": {
+        "uri": "https://s4.bluettipower.com/bluetti/purchasePageBiz/2025/09/RV5%20Quick%20Start%20Guide-1759160142458-4541.pdf",
+        "content_digest": "sha256:5b70b407d6b0da60924d97be7ce437f5a3cb72f5b4b35c320eaae066683bcb0c"
+      },
+      "applicability": "RV5",
+      "observations": [
+        {
+          "id": "hub",
+          "source_label": "RV5 mounting kit",
+          "source_value": "RV5",
+          "assertion": {
+            "text": "RV5"
+          }
+        },
+        {
+          "id": "battery",
+          "source_label": "Battery set",
+          "source_value": "B4810",
+          "assertion": {
+            "text": "B4810"
+          }
+        },
+        {
+          "id": "distribution",
+          "source_label": "Distribution panel",
+          "source_value": "Epanel",
+          "assertion": {
+            "text": "Epanel"
+          }
+        },
+        {
+          "id": "user-control",
+          "source_label": "Control display",
+          "source_value": "Epad",
+          "assertion": {
+            "text": "Epad"
+          }
+        },
+        {
+          "id": "separate-link",
+          "source_label": "Communication configuration",
+          "source_value": "Communication configuration",
+          "assertion": {
+            "text": "Communication configuration",
+            "locator": {
+              "page": 2
+            }
+          },
+          "consumer": {
+            "name": "Installed RV5 control dependency"
+          }
+        },
+        {
+          "id": "mounting-limit",
+          "source_label": "Mounting caution",
+          "source_value": "Use in mobile conditions",
+          "assertion": {
+            "text": "Use in mobile conditions",
+            "locator": {
+              "page": 2
+            }
+          },
+          "material_context": [
+            {
+              "text": "strictly prohibited"
+            }
+          ],
+          "consumer": {
+            "name": "Practical installation scope"
+          }
+        }
+      ],
+      "required_uris": [
+        "https://s4.bluettipower.com/bluetti/purchasePageBiz/2025/09/RV5%C2%A0User%20Manual%20US%20EN-1759160161231-e9c8.pdf"
+      ]
+    }
+  }
+}
