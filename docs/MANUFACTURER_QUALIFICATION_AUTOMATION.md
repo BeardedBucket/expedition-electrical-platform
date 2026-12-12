@@ -23,32 +23,34 @@ reconstruction dispatches to the recorded bridge revision.
 
 These measures have distinct denominators. The accepted column includes the
 saved preparations, the earlier Epoch and Blue Sea source replays, and seven
-independent engineering receipts. The scoped columns rerun both revisions
+independent engineering receipts. The paired column reruns both revisions
 with the same retained publications and preparation conditions. Cerbo's saved
 preparation had zero exact facts. Its isolated old revision already recovered
 two of the five inventory observations, so two further gains belong to the
 qualification change. The new audit uses a stronger execution witness, which
 prevents combining its results with the historical seven.
 
-| Measure                                            |            PR #83 accepted |                                                                  Paired replay of covered rows, old → current |
+| Measure                                            |            PR #83 accepted |                                                                                  Paired replay, old → current |
 | -------------------------------------------------- | -------------------------: | ------------------------------------------------------------------------------------------------------------: |
-| Required publication acquisition                   |                       9/10 |                                                                                                     7/8 → 7/8 |
-| Exact acquired publication identity                |                        9/9 |                                                                                                     7/7 → 7/7 |
-| Extracted observations                             |                      39/41 |                                                                                                 30/32 → 30/32 |
-| Exact model ownership                              |                      11/41 |                                                                                                  9/32 → 11/32 |
-| Material restrictions bound by the fixed inventory |                        3/6 |                                                                                                     2/5 → 2/5 |
-| Semantic interpretation present                    |                       9/30 |                                                                                                   7/25 → 9/25 |
+| Required publication acquisition                   |                       9/10 |                                                                                                   9/10 → 9/10 |
+| Exact acquired publication identity                |                        9/9 |                                                                                                     9/9 → 9/9 |
+| Extracted observations                             |                      39/41 |                                                                                                 39/41 → 39/41 |
+| Exact model ownership                              |                      11/41 |                                                                                                 13/41 → 15/41 |
+| Material restrictions bound by the fixed inventory |                        3/6 |                                                                                                     3/6 → 3/6 |
+| Semantic interpretation present                    |                       9/30 |                                                                                                 10/30 → 12/30 |
 | Expected DC supply normalization                   |                        0/2 |                                                                                                     0/2 → 2/2 |
 | Expected candidate projection                      |                        1/3 |                                                                                                     1/3 → 3/3 |
 | Exact consumer execution                           | 7/30 under the prior audit | Two automatic supply claims exercised and exactly replayed with independently specified installed comparisons |
 
-The paired rows cover Samlex, Newpowa, MEAN WELL, Ekrano, Cerbo and the RV5
-Quick Start Guide. The alternative Cerbo PDF is a separate edition and
-preparation with no exact facts. The full RV5 manual remains unavailable in
-the fixed baseline. The Epoch page currently returns different bytes from
-the pinned edition. The archived Blue Sea bytes match the pinned digest
-but have a different recorded hostname. The inventory's literal hostname did
-not resolve during this run. The paired comparison uses neither substitution.
+The paired runs cover all 41 observations. The alternative Cerbo PDF is a
+separate edition and preparation with no exact facts. The full RV5 manual
+remains unavailable in the fixed baseline. The Epoch page now serves
+different bytes, and the older Blue Sea hostname did not resolve during this
+run. Both comparisons used the original archived bytes whose digests and
+publication URLs are bound by the preserved source records. Epoch retained
+61 facts and 17 projections in both runs. Blue Sea retained six facts and
+zero projections in both runs. The unchanged inventory credits only its
+exact inventoried loci.
 
 - MEAN WELL `DDR-120B-12` qualification retains the model-owned 12 V output.
   The mixed six-variant observation loses exact authority and sibling text
@@ -115,7 +117,8 @@ three digests.
 
 All four inventoried HTML rows acquired exact ownership. The 25 A charge
 rating and 120 V PV open-circuit limit reached qualified candidate
-representation. The battery range and the 350 W, 12 V battery, 45 °C
+representation. The same candidate retained the separately labeled 98% peak
+efficiency as a qualified fraction of 0.98. The battery range and the 350 W, 12 V battery, 45 °C
 operating point remain unresolved. The power row retains its matching
 manufacturer note about input oversizing and current limiting. The comparison
 found no value or variant mismatch at the inventoried HTML loci. The three
