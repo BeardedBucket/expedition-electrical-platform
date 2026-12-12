@@ -206,13 +206,20 @@ export function Review({
             </p>
           ) : null}
           <h2>Human review</h2>
-          <p>
-            {job.product_review ? reviewable.length : 'Unknown'} ordinary fields and{' '}
-            {job.product_review ? qualified.length : 'Unknown'} qualified assertions are selectable
-            for human review. {display(job.review_package?.unresolved_count)} review package items
-            remain unresolved.
-          </p>
-          {reviewable.length || qualified.length ? (
+          {job.historical_review ? (
+            <p>
+              {display(job.review_package?.unresolved_count)} unresolved items in the retained
+              review package.
+            </p>
+          ) : (
+            <p>
+              {job.product_review ? reviewable.length : 'Unknown'} ordinary fields and{' '}
+              {job.product_review ? qualified.length : 'Unknown'} qualified assertions are
+              selectable for human review. {display(job.review_package?.unresolved_count)} review
+              package items remain unresolved.
+            </p>
+          )}
+          {job.historical_review ? null : reviewable.length || qualified.length ? (
             <ul>
               {reviewable.map((field) => (
                 <li key={field.path}>
@@ -242,21 +249,23 @@ export function Review({
           ) : null}
           <h2>Next action</h2>
           <p>
-            {s.state === 'created'
-              ? 'Start preparation.'
-              : s.state === 'review_ready'
-                ? reviewable.length || qualified.length
-                  ? 'Inspect source evidence, then make an explicit human decision in Reviewable fields.'
-                  : 'Inspect unresolved evidence; defer or reject the review if it cannot be resolved.'
-                : s.state === 'approved'
-                  ? 'A separate confirmed finalization action is available in Reviewable fields.'
-                  : s.state === 'review_deferred'
-                    ? 'Product review is paused. Explicitly resume it in Reviewable fields when ready; no automatic re-preparation occurs.'
-                    : s.state === 'preparation_failed'
-                      ? 'Inspect Diagnostics and Sources. This failed preparation is not eligible for approval.'
-                      : s.state === 'source_resolution_required'
-                        ? 'Provide an official source candidate.'
-                        : 'Inspect the current job state and diagnostics.'}
+            {job.historical_review
+              ? 'Inspect the retained review package and source evidence.'
+              : s.state === 'created'
+                ? 'Start preparation.'
+                : s.state === 'review_ready'
+                  ? reviewable.length || qualified.length
+                    ? 'Inspect source evidence, then make an explicit human decision in Reviewable fields.'
+                    : 'Inspect unresolved evidence; defer or reject the review if it cannot be resolved.'
+                  : s.state === 'approved'
+                    ? 'A separate confirmed finalization action is available in Reviewable fields.'
+                    : s.state === 'review_deferred'
+                      ? 'Product review is paused. Explicitly resume it in Reviewable fields when ready; no automatic re-preparation occurs.'
+                      : s.state === 'preparation_failed'
+                        ? 'Inspect Diagnostics and Sources. This failed preparation is not eligible for approval.'
+                        : s.state === 'source_resolution_required'
+                          ? 'Provide an official source candidate.'
+                          : 'Inspect the current job state and diagnostics.'}
           </p>
         </section>
       )}
@@ -796,6 +805,12 @@ function JobPage({
       ))}
       {job ? (
         <>
+          {job.historical_review && (
+            <p className="empty">
+              Historical preparation. The saved lifecycle state and evidence are preserved. The
+              current semantic interpretation is missing, so review and publication are unavailable.
+            </p>
+          )}
           <nav className="review-nav" aria-label="Job review sections">
             {(
               [
@@ -818,7 +833,9 @@ function JobPage({
                 {item === 'authored'
                   ? `Authored facts (${job.authored_review?.facts.length ?? 0})`
                   : item === 'reviewable'
-                    ? 'Reviewable fields'
+                    ? job.historical_review
+                      ? 'Review status'
+                      : 'Reviewable fields'
                     : item === 'evidence'
                       ? 'Evidence / facts'
                       : item[0].toUpperCase() + item.slice(1)}
@@ -840,12 +857,18 @@ function JobPage({
           {section !== 'reviewable' && section !== 'authored' && (
             <Review job={job} section={section} />
           )}
-          {job.candidate && (
+          {job.candidate && !job.historical_review && (
             <div hidden={section !== 'reviewable'}>
               <ProductReview key={job.summary.id} job={job} client={client} onUpdate={setJob} />
             </div>
           )}
-          {section === 'reviewable' && !job.candidate && (
+          {section === 'reviewable' && job.historical_review && (
+            <section>
+              <h2>Retained review package</h2>
+              <Values value={job.review_package} />
+            </section>
+          )}
+          {section === 'reviewable' && !job.candidate && !job.historical_review && (
             <section>
               <h2>Reviewable fields</h2>
               <p>Candidate projection is not available; no product approval action is available.</p>

@@ -2,6 +2,7 @@
 import { mkdtemp, rm, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -21,6 +22,7 @@ import {
   productReviewLifecycleSnapshot,
 } from '@expedition/ingestion-runtime';
 import type { SemanticDecisionRequest } from '@expedition/ingestion-runtime';
+import { serializeJob } from '../../../packages/ingestion-runtime/src/codec.js';
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -104,6 +106,191 @@ async function fixture(
   };
   return { root, canonical, service, url: `${url}/${id}`, id, job, detail, human, selections };
 }
+
+function withoutReviewedInterpretation(job: Awaited<ReturnType<IngestionJobService['getJob']>>) {
+  const p = job.preparation;
+  if (p?.status !== 'review_ready') throw new Error('Expected a synthetic review-ready job');
+  const {
+    reviewed_semantic_interpretation: _interpretation,
+    reviewed_semantic_decisions: _decisions,
+    ...bridge
+  } = p.bridge;
+  return { ...job, preparation: { ...p, bridge } };
+}
+
+function historicalReviewJob(job: Awaited<ReturnType<IngestionJobService['getJob']>>) {
+  const old = withoutReviewedInterpretation(job);
+  const { bridge, intake, reconciliation, review_package } = old.preparation;
+  const sort = <T>(values: readonly T[], key: (item: T) => string) =>
+    [...values].sort((a, b) => key(a).localeCompare(key(b)));
+  // 1.0 before reviewed semantic adjudication. The fixture binds the original
+  // digest shape independently of the current validation implementation.
+  const snapshot = artifactDigest({
+    intake: artifactDigest(intake),
+    reconciliation,
+    proposals: sort(bridge.proposals, (p) => p.id),
+    qualified_facts: sort(bridge.qualified_facts, (f) => f.id),
+    candidate: bridge.candidate,
+    projected_proposal_ids: sort(bridge.projected_proposal_ids, (id) => id),
+    non_projected: sort(bridge.non_projected, (item) => item.proposal_id),
+    proposal_fact_ids: Object.fromEntries(
+      Object.entries(bridge.proposal_fact_ids).map(([id, ids]) => [id, sort(ids, (i) => i)]),
+    ),
+    sources: sort(bridge.sources, (s) => s.id),
+    facts: sort(bridge.facts, (f) => f.id),
+    normalized_facts: sort(bridge.normalized_facts, (f) => f.fact.id),
+  });
+  const { id: _id, schema_version, artifact_kind, ...oldContent } = review_package;
+  const content = { ...oldContent, semantic_snapshot: snapshot };
+  return {
+    ...old,
+    preparation: {
+      ...old.preparation,
+      review_package: {
+        schema_version,
+        artifact_kind,
+        id: `review-package.${artifactDigest(content).slice(7, 31)}`,
+        ...content,
+      },
+    },
+  };
+}
+
+async function writePreservedFixture(path: string, job: unknown) {
+  // Match the existing tagged payload and SHA-256 envelope without going
+  // through the current create/save entry points.
+  const payload = serializeJob(job);
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const raw = JSON.stringify({ digest, payload }) + '\n';
+  await writeFile(path, raw);
+  return raw;
+}
+
+it('opens a preserved historical review as evidence with no current review authority', async () => {
+  let principal: string | undefined = 'test-human';
+  const f = await fixture(true, false, () => principal);
+  const old = historicalReviewJob(f.job);
+  const destination = join(f.root, 'jobs', `${f.id}.json`);
+  const raw = await writePreservedFixture(destination, old);
+
+  const response = await fetch(f.url);
+  expect(response.status).toBe(200);
+  const detail = await response.json();
+  expect(detail.summary.state).toBe('review_ready');
+  expect(detail.historical_review).toBe('missing_current_interpretation');
+  expect(detail.semantic_review).toBeUndefined();
+  expect(detail.product_review).toBeUndefined();
+  expect(detail.human_adjudication.editable).toBe(false);
+  expect(detail.sources).toEqual(
+    expect.arrayContaining([expect.objectContaining({ uri: input.official_product_uri })]),
+  );
+  expect(detail.facts.length).toBeGreaterThan(0);
+  expect(detail.review_package.semantic_snapshot).toBe(
+    old.preparation.review_package.semantic_snapshot,
+  );
+  expect(detail.preparation_recovery).toBeUndefined();
+
+  principal = undefined;
+  expect((await post(f.url + '/review/approve', f.human)).status).toBe(403);
+  principal = 'test-human';
+  expect((await post(f.url + '/review/approve', f.human)).status).toBe(409);
+  expect((await post(f.url + '/finalize', { write: true })).status).toBe(409);
+  expect(
+    (
+      await post(f.url + '/preparation/reopen', {
+        expected_review_snapshot: reviewPackageSnapshot(old.preparation.review_package),
+      })
+    ).status,
+  ).toBe(409);
+  expect(await readFile(destination, 'utf8')).toBe(raw);
+  expect(await readdir(f.canonical)).toEqual([]);
+});
+
+it('rejects a checksummed current review with missing or malformed interpretation', async () => {
+  const f = await fixture();
+  const current = f.job.preparation;
+  if (current?.status !== 'review_ready') throw new Error('Expected a synthetic review-ready job');
+  expect(f.detail.semantic_review).toBeDefined();
+  const destination = join(f.root, 'jobs', `${f.id}.json`);
+  const interpretation = current.bridge.reviewed_semantic_interpretation;
+  const [entry, ...remaining] = interpretation.entries;
+  expect(entry).toBeDefined();
+  const withInterpretation = (value: unknown) => ({
+    ...f.job,
+    preparation: {
+      ...current,
+      bridge: { ...current.bridge, reviewed_semantic_interpretation: value },
+    },
+  });
+  for (const record of [
+    withoutReviewedInterpretation(f.job),
+    withInterpretation(null),
+    withInterpretation({
+      ...interpretation,
+      entries: [{ ...entry, state: 'bogus' }, ...remaining],
+    }),
+    withInterpretation({
+      ...interpretation,
+      entries: [{ ...entry, automatic_disposition: 'bogus' }, ...remaining],
+    }),
+    withInterpretation({ ...interpretation, input_snapshot: `sha256:${'0'.repeat(64)}` }),
+    withInterpretation({ ...interpretation, entries: [entry, entry, ...remaining] }),
+    withInterpretation({
+      ...interpretation,
+      entries: [{ ...entry, decision_ref: current.review_package.intake }, ...remaining],
+    }),
+  ]) {
+    const raw = await writePreservedFixture(destination, record);
+    const response = await fetch(f.url);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'invalid_ingestion_job_record' },
+    });
+    expect(await readFile(destination, 'utf8')).toBe(raw);
+  }
+});
+
+it('archives an eligible historical preparation only on an explicit, current recovery request', async () => {
+  const f = await fixture(false);
+  const old = historicalReviewJob(f.job);
+  const destination = join(f.root, 'jobs', `${f.id}.json`);
+  const raw = await writePreservedFixture(destination, old);
+  const prepare = vi.spyOn(f.service, 'prepareJob');
+  const route = f.url + '/preparation/reopen';
+  const snapshot = reviewPackageSnapshot(old.preparation.review_package);
+  const detail = await (await fetch(f.url)).json();
+  expect(detail.historical_review).toBe('missing_current_interpretation');
+  expect(detail.preparation_recovery.expected_review_snapshot).toBe(snapshot);
+  expect((await post(route, { expected_review_snapshot: `sha256:${'0'.repeat(64)}` })).status).toBe(
+    409,
+  );
+  expect(
+    (
+      await post(route, {
+        expected_review_snapshot: snapshot,
+        expected_lifecycle_snapshot: `sha256:${'0'.repeat(64)}`,
+      })
+    ).status,
+  ).toBe(409);
+  expect(await readFile(destination, 'utf8')).toBe(raw);
+
+  const response = await post(route, { expected_review_snapshot: snapshot });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ summary: { id: f.id, state: 'created' } });
+  const stored = await new FileIngestionJobStore(join(f.root, 'jobs')).load(f.id);
+  expect(stored.preparation).toBeUndefined();
+  expect(stored.approval).toBeUndefined();
+  expect(stored.final_result).toBeUndefined();
+  expect(stored.preparation_recovery_history).toHaveLength(1);
+  const archived = stored.preparation_recovery_history![0];
+  expect(archived.previous_review_snapshot).toBe(snapshot);
+  expect(serializeJob(archived.preparation)).toBe(serializeJob(old.preparation));
+  expect((await post(route, { expected_review_snapshot: snapshot })).status).toBe(409);
+  expect((await post(f.url + '/review/approve', f.human)).status).toBe(409);
+  expect((await post(f.url + '/finalize', { write: true })).status).toBe(409);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(await readdir(f.canonical)).toEqual([]);
+});
 it('rejects body-selected human identities and scoped worker admission or verification', async () => {
   let principal: string | undefined = 'test-worker';
   const f = await fixture(true, false, () => principal);
@@ -347,8 +534,7 @@ describe('human review and guarded finalization API', () => {
 
   it('returns no targets and rejects mapping preview for a derived proposal', async () => {
     const f = await fixture('semantic');
-    const store = new FileIngestionJobStore(join(f.root, 'jobs'));
-    const { job, version } = await store.loadVersioned(f.id);
+    const job = f.job;
     if (job.preparation?.status !== 'review_ready') throw new Error('Fixture not review-ready');
     const proposal = job.preparation.proposals.find(
       (item) => item.target === 'source_label:vendor continuous output current',
@@ -368,20 +554,19 @@ describe('human review and guarded finalization API', () => {
     };
     const replace = (proposals: typeof job.preparation.proposals) =>
       proposals.map((item) => (item.id === proposal.id ? derived : item));
-    await store.save(
-      {
-        ...job,
-        preparation: {
-          ...job.preparation,
-          proposals: replace(job.preparation.proposals),
-          bridge: {
-            ...job.preparation.bridge,
-            proposals: replace(job.preparation.bridge.proposals),
-          },
+    // Isolate the operator guard. A test-only derived marker would fail
+    // production replay if it were inserted into a durable job.
+    vi.spyOn(f.service, 'getJob').mockResolvedValue({
+      ...job,
+      preparation: {
+        ...job.preparation,
+        proposals: replace(job.preparation.proposals),
+        bridge: {
+          ...job.preparation.bridge,
+          proposals: replace(job.preparation.bridge.proposals),
         },
       },
-      version,
-    );
+    });
     const snapshot = reviewPackageSnapshot(job.preparation.review_package);
     const base = `${f.url}/review/semantic-proposals/${encodeURIComponent(proposal.id)}`;
     const targetsResponse = await post(`${base}/targets`, {
@@ -682,8 +867,9 @@ describe('human review and guarded finalization API', () => {
     };
     const saveDerivedProposal = (proposals: typeof job.preparation.proposals) =>
       proposals.map((proposal) => (proposal.id === derived.id ? derived : proposal));
-    await store.save(
-      {
+    vi.spyOn(FileIngestionJobStore.prototype, 'loadVersioned').mockResolvedValueOnce({
+      version,
+      job: {
         ...job,
         preparation: {
           ...job.preparation,
@@ -694,11 +880,9 @@ describe('human review and guarded finalization API', () => {
           },
         },
       },
-      version,
-    );
+    });
     const beforeDerived = await readFile(path, 'utf8');
-    const derivedRequest = semanticRequest(await f.service.getJob(f.id));
-    const response = await post(`${f.url}/review/semantic-decisions`, derivedRequest);
+    const response = await post(`${f.url}/review/semantic-decisions`, request);
     expect(response.status).toBe(400);
     expect(await readFile(path, 'utf8')).toBe(beforeDerived);
   });

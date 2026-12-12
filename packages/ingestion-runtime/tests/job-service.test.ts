@@ -2024,7 +2024,10 @@ describe('durable human semantic adjudication', () => {
         bridge: { ...ready.preparation.bridge, proposals: bridgeProposals },
       },
     };
-    await store.save(changed, (await store.loadVersioned(ready.id)).version);
+    // Inject the marker at the service boundary. The durable store now
+    // rejects artificial proposal changes that cannot be reproduced.
+    const { version } = await store.loadVersioned(ready.id);
+    vi.spyOn(store, 'loadVersioned').mockResolvedValueOnce({ job: changed, version });
     const originalBytes = await readFile(join(storageRoot, `${ready.id}.json`), 'utf8');
 
     await expect(

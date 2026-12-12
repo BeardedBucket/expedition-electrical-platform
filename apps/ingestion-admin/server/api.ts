@@ -16,6 +16,7 @@ import {
   isHumanPreviewIntent,
   isHumanDiscoveryRepresentation,
   JobStoreConflictError,
+  InvalidIngestionJobRecord,
   LegacyReviewConflict,
   MaintenanceAccessDenied,
   type MaintenanceAuthority,
@@ -985,7 +986,14 @@ export function createOperatorApi(
       send(res, status, {
         error: {
           message:
-            status === 500 ? 'The ingestion service could not complete the request.' : message,
+            error instanceof InvalidIngestionJobRecord
+              ? 'The stored ingestion job failed validation. Inspect local service diagnostics.'
+              : status === 500
+                ? 'The ingestion service could not complete the request.'
+                : message,
+          ...(error instanceof InvalidIngestionJobRecord
+            ? { code: 'invalid_ingestion_job_record' }
+            : {}),
           ...(error instanceof SemanticReviewIncompleteError
             ? { proposal_ids: error.proposal_ids }
             : {}),
