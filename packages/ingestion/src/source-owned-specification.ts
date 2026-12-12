@@ -37,6 +37,9 @@ export function readSourceOwnedSpecification(
       'source-product-html:3.0.0',
       'native-model-review:1.0.0',
       'native-model-review:2.0.0',
+      // V3 locates additional rows. Its source-owned record and exact-citation
+      // contract still use source-owned-specification.v1.
+      'native-model-review:3.0.0',
     ].includes(`${document.extractor}:${document.extractor_version}`)
   )
     throw new Error('Choose the complete retained source-owned specification record');

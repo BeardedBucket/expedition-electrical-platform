@@ -150,6 +150,7 @@ export function fixtureService(
   root: string,
   withCandidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   failedCapture = false,
+  preparationRevision?: Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'],
 ) {
   return new IngestionJobService({
     store: new FileIngestionJobStore(root),
@@ -157,6 +158,7 @@ export function fixtureService(
       adapter: fixtureAdapter(withCandidate, failedCapture),
       profile,
       policy: operatorPolicy,
+      ...(preparationRevision ? { preparation_revision: preparationRevision } : {}),
     }),
   });
 }

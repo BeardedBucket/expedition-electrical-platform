@@ -113,7 +113,7 @@ describe('independent PDF layout production mechanisms', () => {
       r.qualified_facts
         .filter((f) => f.metadata.source_label === 'DC output voltage')
         .map((f) => f.metadata.raw_value);
-    expect(archived.qualified_facts.length).toBeGreaterThanOrEqual(current.qualified_facts.length);
+    expect(output(archived)).toEqual(expect.arrayContaining(['24 VDC', '24 VDC 12 VDC']));
     expect(output(current)).toEqual(['24 VDC']);
     expect(
       current.document_extractions.some((d) =>
