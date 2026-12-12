@@ -33,6 +33,7 @@ import { buildProductionReviewPackage } from './production-review-package.js';
 import { prepareProfileQualifiedEvidence } from './profile-qualified-evidence.js';
 import { qualifyHtmlProduct } from './html-product-qualification.js';
 import { prepareNativeModelReview } from './native-model-review.js';
+import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
 
 export interface ProductionIngestWorkflowRequest {
   readonly intake: ProductIntake;
@@ -42,8 +43,11 @@ export interface ProductionIngestWorkflowRequest {
   readonly profile?: SourceAcquisitionRequest['profile'];
   readonly policy?: SourceAcquisitionRequest['policy'];
   readonly expected_content?: SourceAcquisitionRequest['expected_content'];
-  /** Explicit historical replay with the accepted PR #83 qualification and proposal rules. */
-  readonly preparation_revision?: 'manufacturer-reconciliation.v1' | 'qualification-automation.v1';
+  /** Explicit replay of saved PR #83 and initial PR #84 qualification rules. */
+  readonly preparation_revision?:
+    | 'manufacturer-reconciliation.v1'
+    | 'qualification-automation.v1'
+    | 'qualification-automation.v2';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -147,7 +151,13 @@ export const prepareProductionIngestReview = async (
       },
     );
     document_extractions.push(extraction);
-    const qualification = qualifyDocumentExtraction(
+    const scopeSupply =
+      !archived &&
+      request.preparation_revision !== 'qualification-automation.v1' &&
+      item.capture.source.media_type?.includes('html')
+        ? scopeHtmlSupplyQualification(item.capture.source, extraction)
+        : undefined;
+    const original = qualifyDocumentExtraction(
       extraction,
       {
         ...(request.intake.manufacturer_part_number
@@ -157,6 +167,7 @@ export const prepareProductionIngestReview = async (
       },
       { pdf_layout_version: archived ? '1.0.0' : '2.0.0' },
     );
+    const qualification = scopeSupply?.(original) ?? original;
     qualifications.push(qualification);
     qualified_facts.push(...qualification.facts);
     // Keep native correction records even when ordinary qualification produced
@@ -173,8 +184,9 @@ export const prepareProductionIngestReview = async (
       });
       if (nativeReview) {
         document_extractions.push(nativeReview.document);
-        qualifications.push(nativeReview.qualification);
-        if (!qualification.facts.length) qualified_facts.push(...nativeReview.qualification.facts);
+        const native = scopeSupply?.(nativeReview.qualification) ?? nativeReview.qualification;
+        qualifications.push(native);
+        if (!qualification.facts.length) qualified_facts.push(...native.facts);
       }
     }
     const sourceOwned = qualifyHtmlProduct({
@@ -186,8 +198,9 @@ export const prepareProductionIngestReview = async (
     });
     if (sourceOwned) {
       document_extractions.push(sourceOwned.document);
-      qualifications.push(sourceOwned.qualification);
-      qualified_facts.push(...sourceOwned.qualification.facts);
+      const owned = scopeSupply?.(sourceOwned.qualification) ?? sourceOwned.qualification;
+      qualifications.push(owned);
+      qualified_facts.push(...owned.facts);
     }
     const profile =
       request.profile ??
@@ -204,8 +217,9 @@ export const prepareProductionIngestReview = async (
     });
     if (supplemental) {
       document_extractions.push(supplemental.document);
-      qualifications.push(supplemental.qualification);
-      qualified_facts.push(...supplemental.qualification.facts);
+      const profileFacts = scopeSupply?.(supplemental.qualification) ?? supplemental.qualification;
+      qualifications.push(profileFacts);
+      qualified_facts.push(...profileFacts.facts);
     }
   }
   qualified_facts.sort((left, right) => left.id.localeCompare(right.id));

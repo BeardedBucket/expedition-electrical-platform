@@ -4,43 +4,78 @@ The comparison uses accepted main `1984cd173933256399d718922f4b606649c499c0`
 and the unchanged [PR #83 inventory](manufacturer-coverage-inventory.json).
 The intake, acquisition, extraction, reconciliation, candidate assembly and
 review flows are the existing production flows. Fresh preparation uses PDF
-qualification 2.0.0, native model qualification 3.0.0 and semantic bridge v13.
+qualification 2.0.0, native model qualification 3.0.0, the versioned
+`html-supply-applicability.v1` qualification pass, and semantic bridge v13.
 The explicit `manufacturer-reconciliation.v1` preparation revision reuses
 the original PDF and native qualification and semantic v7/bridge v12. Saved
 preparations keep their stored facts, proposals and review history. Review
 reconstruction dispatches to the recorded bridge revision.
+`qualification-automation.v1` explicitly replays the initially reviewed
+PR #84 behavior. `qualification-automation.v2` applies the scope pass to
+fresh supply observations. The original qualifier versions and semantic
+grammar remain available for replay.
 
-| Capability                                                                | Change                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Production acquisition, capture, document extraction and review authority | Reuse. Byte, time and parser limits, the approval/CAS workflow, and canonical admission boundaries continue to apply.                                                                                                                                                                            |
-| Open PDF layout qualification                                             | Correct. A literal name on a model axis cannot also establish a page-wide model title. The full extraction retains other variant values. A source-ruled, exact model-and-code row can own a bounded run of specification rows. Its application conditions still require review.                  |
-| Native HTML model grid                                                    | Extend. Preserve complete model spans through identified device interface sections. Leave partial spans and subsequent accessory sections in source evidence. Accept an explicit detached note row and bind unique markers back to the referencing cell. Retain the containing table for review. |
-| Source context and semantics                                              | Extend. A derating note cross-referenced by the exact model's voltage range and corroborated by the publication's output-derating caption can hold the nominal power claim. The existing qualified input-range representation carries a whole, exact DC supply row into the candidate.           |
-| Candidate conflicts, human review and engineering                         | Reuse. The accepted direct-conflict withholding runs before derivation. The supply adapter rebinds the exact projected candidate and feeds the existing installed source-draft comparator. The adapter grants provisional input-range authority only.                                            |
-| Audit execution                                                           | Correct. An exact replay must match an independently declared source literal, normalized value, units, conditions, model/order code, installed component, and selected requirement. Selector-only receipts can still be replayed. They receive no exact execution credit with the new audit.     |
+| Capability                                                                | Change                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production acquisition, capture, document extraction and review authority | Reuse. Byte, time and parser limits, the approval/CAS workflow, and canonical admission boundaries continue to apply.                                                                                                                                                                                                                                                     |
+| Open PDF layout qualification                                             | Correct. A literal name on a model axis cannot also establish a page-wide model title. The full extraction retains other variant values. A source-ruled, exact model-and-code row can own a bounded run of specification rows. Its application conditions still require review.                                                                                           |
+| Native HTML model grid                                                    | Extend. Preserve complete model spans through identified device interface sections. Leave partial spans and subsequent accessory sections in source evidence. Accept an explicit detached note row and bind unique markers back to the referencing cell. Retain the containing table for review.                                                                          |
+| Source context and semantics                                              | Extend. A derating note cross-referenced by the exact model's voltage range and corroborated by the publication's output-derating caption can hold the nominal power claim. The existing qualified input-range representation carries a whole, exact DC supply row into the candidate.                                                                                    |
+| Candidate conflicts, human review and engineering                         | Reuse. The accepted direct-conflict withholding runs before derivation. The supply adapter rebinds the exact projected candidate and feeds the existing installed source-draft comparator. The adapter grants provisional input-range authority only.                                                                                                                     |
+| Audit execution                                                           | Correct. A replay must match an independently declared source locus, literal, value, units, conditions, mode, direction, domain, model/order code and installed requirement. Automatic credit additionally requires the actual preparation and reproduction of its projected candidate's complete provisional draft. Independent receipts retain their own replay origin. |
+
+## Supply applicability completion
+
+The reviewed head projected the unrestricted range in synthetic captures with
+a qualifying caption, nested list note, table-wide condition, general note
+attached to a different row, or duplicate note definitions. Both the ordinary
+model-owned table path and native order-code path reproduced the caption
+counterexample. The downstream mapper and candidate builder accepted the
+qualifiers they received. Fresh qualification now evaluates the shared
+source scope before either path can grant an unconditional projection.
+
+| Source relationship                                                                                         | Result                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Applicable caption, nested note, table-wide condition, or ambiguous note                                    | Preserve the source row and the relevant or unresolved scope. Hold automatic projection and execution.                                                                            |
+| Unique note on a different quantity, or an independently designated accessory section                       | Preserve that source context without applying it to the supply row. Exact printed note markers stay distinct from unit exponents.                                                 |
+| Exact model with a different or identically spelled requested order code                                    | Preserve model-level provisional authority. The candidate fact and provisional draft grant order-code authority only when that scope was independently read from the publication. |
+| Exact source-attested order code                                                                            | Bind that order code in the draft and the installed record. The caller separately supplies the project instance ID.                                                               |
+| Mismatched locator, model/order code, value, mode, direction, domain, qualifiers, conditions or requirement | Withhold automatic credit. A separately replayable draft with the same source digest and value cannot stand in for reproduction from the audited preparation.                     |
+
+The scope pass uses the captured HTML and the ordinary extractor's source
+coordinates. It retains the existing input and extraction limits. Linked
+context outside the selected scope, unresolved source roles, and ambiguous
+note relationships retain a hold. The pass does not interpret the operating
+meaning of a restriction. It records its revision on the exact qualified
+fact and leaves the original source and prior preparations available.
 
 ## Accepted inventory and pinned comparisons
 
 These measures have distinct denominators. The accepted column includes the
 saved preparations, the earlier Epoch and Blue Sea source replays, and seven
-independent engineering receipts. The paired column reruns both revisions
+independent engineering receipts. The paired columns rerun three revisions
 with the same retained publications and preparation conditions. Cerbo's saved
 preparation had zero exact facts. Its isolated old revision already recovered
 two of the five inventory observations, so two further gains belong to the
 qualification change. The new audit uses a stronger execution witness, which
 prevents combining its results with the historical seven.
 
-| Measure                                            |            PR #83 accepted |                                                                                  Paired replay, old → current |
-| -------------------------------------------------- | -------------------------: | ------------------------------------------------------------------------------------------------------------: |
-| Required publication acquisition                   |                       9/10 |                                                                                                   9/10 → 9/10 |
-| Exact acquired publication identity                |                        9/9 |                                                                                                     9/9 → 9/9 |
-| Extracted observations                             |                      39/41 |                                                                                                 39/41 → 39/41 |
-| Exact model ownership                              |                      11/41 |                                                                                                 13/41 → 15/41 |
-| Material restrictions bound by the fixed inventory |                        3/6 |                                                                                                     3/6 → 3/6 |
-| Semantic interpretation present                    |                       9/30 |                                                                                                 10/30 → 12/30 |
-| Expected DC supply normalization                   |                        0/2 |                                                                                                     0/2 → 2/2 |
-| Expected candidate projection                      |                        1/3 |                                                                                                     1/3 → 3/3 |
-| Exact consumer execution                           | 7/30 under the prior audit | Two automatic supply claims exercised and exactly replayed with independently specified installed comparisons |
+| Measure                                            | PR #83 accepted | Paired PR #83 | Reviewed PR #84 | Completed PR #84 |
+| -------------------------------------------------- | --------------: | ------------: | --------------: | ---------------: |
+| Required publication acquisition                   |            9/10 |          9/10 |            9/10 |             9/10 |
+| Exact acquired publication identity                |             9/9 |           9/9 |             9/9 |              9/9 |
+| Extracted observations                             |           39/41 |         39/41 |           39/41 |            39/41 |
+| Exact model ownership                              |           11/41 |         13/41 |           15/41 |            15/41 |
+| Material restrictions bound by the fixed inventory |             3/6 |           3/6 |             3/6 |              3/6 |
+| Semantic interpretation present                    |            9/30 |         10/30 |           12/30 |            12/30 |
+| Expected DC supply normalization                   |             0/2 |           0/2 |             2/2 |              1/2 |
+| Expected candidate projection                      |             1/3 |           1/3 |             3/3 |              2/3 |
+
+PR #83 credited seven replayed checks under its earlier audit. Reviewed
+PR #84 exercised two automatic supply claims with its original adapter.
+The completion audit verifies one automatic claim among the same 30
+consumer-facing observations. Positive and adverse executions of that
+one claim count as one observation.
 
 The paired runs cover all 41 observations. The alternative Cerbo PDF is a
 separate edition and preparation with no exact facts. The full RV5 manual
@@ -75,26 +110,28 @@ exact inventoried loci.
 
 ## Automatic installed supply comparison
 
-Ekrano GX and Cerbo GX MK2 order code `BPP900450110` follow the same workflow.
-Each exact source row supplies `8 - 70V DC`. The normalized proposal and
-candidate retain `{min: 8, max: 70}`, volts and DC domain with the exact
-qualified fact, cell locator and capture digest. The adapter requires the
-projected value and rebuilds the exact candidate from the original inputs.
-It generates a provisional installed source draft with a supply-mode check.
-The project test fixture supplies the equipment instance and test voltage.
-The displayed statuses are the actual replayed source-draft checks.
+Ekrano GX's `8 - 70V DC` row retains `{min: 8, max: 70}` in volts and DC
+domain. The relay note is bound to the relay row. The same digit in a
+display-area exponent supplies no competing note reference. The audit
+reproduced the qualified source cell, exact fact, projected proposal,
+candidate facts and installed draft for the positive and adverse supply
+checks. The project separately supplied the instance and fictional test
+voltage.
 
-| Fictional case                     | Ekrano GX  | Cerbo GX MK2 |
-| ---------------------------------- | ---------- | ------------ |
-| 12 V DC, supply                    | Eligible   | Eligible     |
-| 72 V DC, supply                    | Blocked    | Blocked      |
-| 12 V, communications-mode selector | Unresolved | Unresolved   |
+| Fictional Ekrano case              | Replayed check |
+| ---------------------------------- | -------------- |
+| 12 V DC, supply                    | Eligible       |
+| 72 V DC, supply                    | Blocked        |
+| 12 V, communications-mode selector | Unresolved     |
 
-The successful supply checks still leave the installed assessment unresolved.
-The evidence provides no port, return, thermal, protective or communications
-qualification. Installation safety remains `not_evaluated`. The prior
-manually authored comparison remains historical, and these executions used
-no authored source-draft sidecar. [Ekrano specifications](https://www.victronenergy.com/media/pg/Ekrano_GX/en/technical-specifications.html) · [Cerbo specifications](https://www.victronenergy.com/media/pg/Cerbo_GX/en/technical-specifications.html)
+The eligible supply check leaves the installed assessment unresolved.
+Installation safety remains `not_evaluated`. The Cerbo GX MK2
+`BPP900450110` supply row still has exact order-code ownership and retains
+its published range. The untyped GX Touch divider rows share its table and
+do not independently establish which context can be excluded. This keeps
+the Cerbo projection and automatic execution on hold. The earlier Cerbo
+production replay and manually authored comparisons remain historical
+evidence. [Ekrano specifications](https://www.victronenergy.com/media/pg/Ekrano_GX/en/technical-specifications.html) · [Cerbo specifications](https://www.victronenergy.com/media/pg/Cerbo_GX/en/technical-specifications.html)
 
 ## Independent transfer cohort
 
@@ -131,18 +168,19 @@ claim was executed. [Family table](https://www.morningstarcorp.com/products/pros
 
 ## Throughput and remaining work
 
-The offline final ProStar replays took about 0.36 s for the family HTML,
-2.41 s for the manual and 0.15 s for the accessory page. These are one-run
+The offline completion replays took about 0.24 s for the ProStar family HTML,
+1.48 s for the manual and 0.10 s for the accessory page. These are one-run
 measurements on the local checkout. Manual work included selecting the
 publications, pinning the independent inventory, choosing the fictional
 engineering premises and auditing the retained evidence. Manual review time
 was not instrumented. Qualification, proposal assembly, candidate assembly,
 and the demonstrated supply comparison ran automatically after those inputs.
 
-The GET-only integration check opened 14 original job details and the
-existing batch, verified its three linked children, and compared the SHA-256
-hashes of all 24 existing envelopes. The 24 hashes also matched after
-creating the three new ProStar drafts. The archive check matched 74 unique
+The completion ran a GET-only integration check over the 14 original job
+details and the existing batch with its three linked children. All 27
+envelope hashes matched, including the original 24 and the three ProStar
+drafts. The paired comparisons read the existing drafts and retained source
+bytes without saving any preparation. The archive check matched 74 unique
 compressed bytes and embedded result identities, 18 live canonical raw
 identities and 14 verification histories. The sealed receipts account for
 all 23 Phase 4/5 pairs and 30 installed outcomes and protection traces.

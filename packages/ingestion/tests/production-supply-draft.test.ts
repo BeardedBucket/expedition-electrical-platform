@@ -7,6 +7,7 @@ import {
 } from '@expedition/engineering-core/engineering-passport';
 import { completeInstalledSystemFixture } from '../../engineering-core/tests/fixtures/whole-system.js';
 import {
+  auditProductionIngestCoverage,
   bindProductionSupplyDraft,
   prepareProductionIngestReview,
   verifiedInstalledCoverageCheck,
@@ -20,16 +21,39 @@ const part = 'ORD-220';
 const sourceValue = '9 - 62V DC';
 const supplyTarget = 'electrical.input_voltage_range_v';
 
-async function prepare(options: { historical?: boolean; supplyNote?: boolean } = {}) {
+type Revision = Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'];
+async function prepare(
+  options: {
+    revision?: Revision;
+    supplyNote?: boolean;
+    modelOnly?: boolean;
+    requestedPart?: string;
+    caption?: string;
+    tableContext?: string;
+    sectionContext?: string;
+  } = {},
+) {
   const text = `<html><body><main><section><div><table>
+  ${options.caption ? `<caption>${options.caption}</caption>` : ''}
+  ${
+    options.modelOnly
+      ? `<tr><th colspan="3">${model}</th></tr>
+       <tr><td>Supply voltage</td><td colspan="2">${sourceValue}</td></tr>
+       ${options.tableContext ?? ''}`
+      : `
   <tr><th>Model</th><th>${model} <sup>(1)</sup> (${part})</th><th>Module Z40 (ORD-440)</th></tr>
   <tr><td>Supply voltage${options.supplyNote ? '<sup>(2)</sup>' : ''}</td><td>${sourceValue}</td><td>12 - 32V DC</td></tr>
+  ${options.tableContext ?? ''}
   <tr><td colspan="3">Communication ports</td></tr>
-  <tr><td>Data port</td><td colspan="2">Two isolated sockets</td></tr>
+  <tr><td>Data port <sup>(3)</sup></td><td colspan="2">Two isolated sockets</td></tr>
+  <tr><td>Volume</td><td colspan="2">8 cm<sup>3</sup></td></tr>
   <tr><td colspan="3">Accessory T9</td></tr>
   <tr><td>Supply voltage</td><td colspan="2">1 - 5V DC</td></tr>
-  </table></div><p>(1) For more information about Module Z20, please visit the product page.</p>
+  `
+  }
+  </table></div>${options.modelOnly ? '' : '<p>(1) For more information about Module Z20, please visit the product page.</p>'}
   ${options.supplyNote ? '<p>(2) Only with external regulation.</p>' : ''}
+  ${options.sectionContext ?? ''}
   </section></main><script type="application/ld+json">{"@type":"Organization","name":"${manufacturer}","url":"https://example.test/"}</script></body></html>`;
   const bytes = new TextEncoder().encode(text);
   const result = await prepareProductionIngestReview({
@@ -39,10 +63,10 @@ async function prepare(options: { historical?: boolean; supplyNote?: boolean } =
       artifact_kind: 'product_intake',
       manufacturer,
       product_model: model,
-      manufacturer_part_number: part,
+      manufacturer_part_number: options.requestedPart ?? part,
       official_product_uri: url,
     },
-    ...(options.historical ? { preparation_revision: 'manufacturer-reconciliation.v1' } : {}),
+    ...(options.revision ? { preparation_revision: options.revision } : {}),
     adapter: {
       async capture() {
         return {
@@ -65,6 +89,11 @@ async function prepare(options: { historical?: boolean; supplyNote?: boolean } =
   if (result.status !== 'review_ready') throw Error('No synthetic preparation');
   return result;
 }
+
+const mappedSupply = (result: Awaited<ReturnType<typeof prepare>>) =>
+  result.proposals.find(
+    (p) => p.target === supplyTarget && result.bridge.projected_proposal_ids.includes(p.id),
+  );
 
 describe('production DC supply draft', () => {
   it('projects only the exact device envelope and feeds the installed evaluator', async () => {
@@ -139,11 +168,17 @@ describe('production DC supply draft', () => {
           instance_id: 'reduce',
           quantity: 'input_voltage_range',
           source_fact_id: fact.id,
+          production_proposal_id: proposal.id,
           installed_witness: {
             component_id: record.id,
             model,
             part_number: part,
             hardware_revision: null,
+            locator: fact.locator,
+            identity_locator: draft.sources[0].identity_locator,
+            mode: 'supply',
+            direction: 'input',
+            electrical_domain: 'dc',
             original: {
               value: '{"max":62,"min":9}',
               unit: 'V',
@@ -159,30 +194,94 @@ describe('production DC supply draft', () => {
         },
       },
     };
-    expect(verifiedInstalledCoverageCheck(eligible, expected)?.status).toBe('ELIGIBLE');
+    expect(verifiedInstalledCoverageCheck(eligible, expected, result)).toMatchObject({
+      status: 'ELIGIBLE',
+      origin: 'production_candidate',
+      lineage: {
+        proposal_id: proposal.id,
+        candidate_fact_ids: result.bridge.proposal_fact_ids[proposal.id],
+      },
+    });
+    expect(
+      auditProductionIngestCoverage(result, [expected], { installedReceipt: eligible }).coverage
+        .automatic_consumer,
+    ).toEqual({ observed: 1, expected: 1 });
+    expect(verifiedInstalledCoverageCheck(eligible, expected)).toBeUndefined();
+    const independent = structuredClone(expected);
+    const { production_proposal_id: _production, ...independentCheck } =
+      independent.consumer!.check!;
+    Object.assign(independent.consumer!, { check: independentCheck });
+    expect(verifiedInstalledCoverageCheck(eligible, independent, result)?.origin).toBe(
+      'independent_replay',
+    );
+    expect(
+      auditProductionIngestCoverage(result, [independent], { installedReceipt: eligible }).coverage
+        .automatic_consumer.observed,
+    ).toBe(0);
     for (const patch of [
       { normalized: { value: { min: 9, max: 60 }, unit: 'V' } },
       { conditions: [{ key: 'temperature', value: 25, unit: 'degC' }] },
       { part_number: 'ORD-440' },
       { component_id: 'fixture.wrong-peer' },
       { requirement: { ...req, conditions: [], mode: 'communications' } },
+      { locator: '/different/supply/row' },
+      { identity_locator: '/different/model/header' },
+      { mode: 'standby' },
+      { direction: 'output' },
+      { electrical_domain: 'ac' },
     ]) {
       const wrong = structuredClone(expected);
       Object.assign(wrong.consumer!.check!.installed_witness!, patch);
-      expect(verifiedInstalledCoverageCheck(eligible, wrong)).toBeUndefined();
+      expect(verifiedInstalledCoverageCheck(eligible, wrong, result)).toBeUndefined();
     }
     const wrong = structuredClone(expected);
     Object.assign(wrong.source, { content_digest: `sha256:${'b'.repeat(64)}` });
-    expect(verifiedInstalledCoverageCheck(eligible, wrong)).toBeUndefined();
+    expect(verifiedInstalledCoverageCheck(eligible, wrong, result)).toBeUndefined();
     const wrongSelector = structuredClone(expected);
     Object.assign(wrongSelector.consumer!.check!, { quantity: 'output_voltage_range' });
-    expect(verifiedInstalledCoverageCheck(eligible, wrongSelector)).toBeUndefined();
+    expect(verifiedInstalledCoverageCheck(eligible, wrongSelector, result)).toBeUndefined();
+    for (const wrongExpectation of [
+      { ...expected, applicability: model },
+      { ...expected, assertion: { text: sourceValue, locator: { row: 999 } } },
+      { ...expected, semantic: { ...expected.semantic!, qualifiers: { electrical_domain: 'ac' } } },
+      {
+        ...expected,
+        semantic: { ...expected.semantic!, target: 'electrical.output_voltage_range_v' },
+      },
+      { ...expected, material_context: [{ text: 'Only after warm-up' }] },
+    ])
+      expect(verifiedInstalledCoverageCheck(eligible, wrongExpectation, result)).toBeUndefined();
+
+    // A genuinely replayed independent draft may use the same source hash and
+    // range but cite a different row or carry a different preparation lineage.
+    const independentlyAuthored = structuredClone(draft);
+    independentlyAuthored.facts[0].locator = '/independently-authored/row';
+    record.engineering_profile = {
+      ...record.engineering_profile!,
+      source_specification: independentlyAuthored,
+    };
+    const manualReceipt = evaluate(12);
+    const manualClaim = structuredClone(expected);
+    Object.assign(manualClaim.consumer!.check!.installed_witness!, {
+      locator: independentlyAuthored.facts[0].locator,
+    });
+    expect(manualReceipt.binding.checks[0].status).toBe('ELIGIBLE');
+    expect(verifiedInstalledCoverageCheck(manualReceipt, manualClaim, result)).toBeUndefined();
+    expect(
+      verifiedInstalledCoverageCheck(
+        eligible,
+        expected,
+        await prepare({
+          revision: 'qualification-automation.v1',
+        }),
+      ),
+    ).toBeUndefined();
     expect(bindProductionSupplyDraft(result, 'foreign-proposal', record.id)).toBeUndefined();
   });
 
   it('preserves the historical mapping and withholds a marked supply restriction', async () => {
     for (const result of [
-      await prepare({ historical: true }),
+      await prepare({ revision: 'manufacturer-reconciliation.v1' }),
       await prepare({ supplyNote: true }),
     ]) {
       expect(
@@ -192,4 +291,60 @@ describe('production DC supply draft', () => {
       ).toBe(false);
     }
   });
+
+  it.each([
+    { caption: 'Supply voltage applies only indoors', modelOnly: true },
+    { caption: 'Supply voltage applies only indoors' },
+    { sectionContext: '<div><ul><li>Use the supply only below 45 °C.</li></ul></div>' },
+    {
+      tableContext:
+        '<tr><td colspan="3">Operating conditions for all specifications: indoors only.</td></tr>',
+    },
+    { sectionContext: '<div><p>(3) All ratings apply only indoors.</p></div>' },
+    { sectionContext: '<div><p>(3) Only indoors.</p><p>(3) Only outdoors.</p></div>' },
+  ])('retains material or ambiguous context with a projection hold %s', async (options) => {
+    const old = await prepare({ ...options, revision: 'qualification-automation.v1' });
+    const current = await prepare(options);
+    expect(mappedSupply(old)).toBeDefined();
+    expect(mappedSupply(current)).toBeUndefined();
+    expect(
+      current.qualified_facts.find((fact) => fact.metadata.raw_value === sourceValue),
+    ).toMatchObject({
+      metadata: {
+        alternative_interpretations: expect.arrayContaining([
+          'Supply-range source scope or restrictions require review.',
+        ]),
+      },
+    });
+  });
+
+  it('clears an independently scoped row note and a separate accessory section', async () => {
+    const result = await prepare({
+      sectionContext:
+        '<div><ul><li>(3) The data connection is for indoor use only.</li></ul></div><section><h2>Accessories</h2><p>Supply voltage applies only indoors for this accessory.</p></section>',
+    });
+    expect(mappedSupply(result)).toBeDefined();
+  });
+
+  it.each(['UNSUPPORTED-123', model])(
+    'retains model authority without attesting the requested code %s',
+    async (requestedPart) => {
+      const result = await prepare({ modelOnly: true, requestedPart });
+      expect(mappedSupply(result)).toBeDefined();
+      expect(result.bridge.sources.map((s) => s.product_identity_claim)).toContainEqual({ model });
+      expect(
+        result.bridge.sources.some((s) => s.product_identity_claim?.manufacturer_part_number),
+      ).toBe(false);
+      const draft = bindProductionSupplyDraft(
+        result,
+        mappedSupply(result)!.id,
+        'fixture.independent-instance',
+      );
+      expect(draft?.product).toMatchObject({
+        id: 'fixture.independent-instance',
+        model,
+        manufacturer_part_number: null,
+      });
+    },
+  );
 });

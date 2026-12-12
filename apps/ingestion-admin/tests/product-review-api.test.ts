@@ -941,6 +941,7 @@ describe('human review and guarded finalization API', () => {
   it.each([
     ['manufacturer-reconciliation.v1', 'electrical.input_voltage_v', 'source_rating'],
     ['qualification-automation.v1', 'electrical.input_voltage_range_v', undefined],
+    ['qualification-automation.v2', 'electrical.input_voltage_range_v', undefined],
   ] as const)(
     'approves qualified-only evidence prepared with %s and separately finalizes',
     async (revision, voltageTarget, kind) => {

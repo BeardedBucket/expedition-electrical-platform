@@ -585,7 +585,7 @@ const element = (node: ChildNode, name: string): node is Element =>
 const children = (node: ParentNode, name: string): Element[] =>
   node.childNodes.filter((child): child is Element => element(child, name));
 
-const walk = (
+export const walkHtmlElements = (
   node: ParentNode,
   visit: (node: Element, path: string) => void,
   path = 'root',
@@ -599,7 +599,7 @@ const walk = (
     siblingOrdinals.set(tagName, ordinal);
     const nextPath = `${path}/${tagName}[${ordinal}]`;
     visit(child, nextPath);
-    walk(child, visit, nextPath);
+    walkHtmlElements(child, visit, nextPath);
   }
 };
 
@@ -740,7 +740,7 @@ export const extractHtmlDocument = (
     });
   };
 
-  walk(document, (node, path) => {
+  walkHtmlElements(document, (node, path) => {
     const tag = String(node.tagName).toLowerCase();
     if (/^h[1-6]$/.test(tag)) {
       const text = clean(textOf(node));

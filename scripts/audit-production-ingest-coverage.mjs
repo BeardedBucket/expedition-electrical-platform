@@ -1,11 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import {
-  auditProductionIngestCoverage,
-  verifiedInstalledCoverageCheck,
-} from '@expedition/ingestion';
+import { auditProductionIngestCoverage } from '@expedition/ingestion';
 import { FileIngestionJobStore } from '@expedition/ingestion-runtime';
-import { replayInstalledSourceDrafts } from '@expedition/engineering-core/engineering-passport';
 import { replayEngineeringEnvelope } from '@expedition/engineering-core/engineering-envelope-replay';
 
 const [jobRoot, jobId, inventoryFile, group, receiptFile, ...extra] = process.argv.slice(2);
@@ -40,20 +36,15 @@ if (!job.preparation) throw new Error('The job has no persisted preparation to a
 // value/condition/relationship witness before crediting installed execution.
 // Portable envelopes currently have no matching independent witness contract.
 const contents = receiptFile ? JSON.parse(await readFile(receiptFile, 'utf8')) : undefined;
-const receipt = contents?.schema_version?.startsWith('portable-engineering-envelope.')
-  ? replayEngineeringEnvelope(contents)
-  : contents && replayInstalledSourceDrafts(contents);
-function findReplayedCheck(expected) {
-  if (!receipt || 'schema_version' in receipt) return undefined;
-  return verifiedInstalledCoverageCheck(receipt, expected);
-}
+const portable = contents?.schema_version?.startsWith('portable-engineering-envelope.');
+if (portable) replayEngineeringEnvelope(contents);
 console.log(
   JSON.stringify(
     auditProductionIngestCoverage(job.preparation, inventory, {
       required_publications: selected.required_publications,
       required_uris: selected.required_uris,
       revision_claims: selected.revision_claims,
-      replayedConsumerCheck: findReplayedCheck,
+      installedReceipt: portable ? undefined : contents,
     }),
     null,
     2,

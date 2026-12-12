@@ -2,10 +2,15 @@ import {
   parseSourceGroundedDraft,
   type SourceGroundedDraft,
 } from '@expedition/engineering-core/source-grounded-draft';
-import { artifactDigest, deterministicSerialize } from './production-contracts.js';
+import {
+  artifactDigest,
+  deterministicSerialize,
+  reviewPackageSnapshot,
+} from './production-contracts.js';
 import { buildProductionProductCandidate } from './production-candidate-bridge.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import { parseContextualMeasurement } from './qualified-values.js';
+import { hasScopedHtmlSupply } from './html-supply-applicability.js';
 
 /** Bind a projected, explicit DC input envelope to the existing installed
  * source-draft consumer. The project still owns the instance and applied
@@ -15,6 +20,17 @@ export function bindProductionSupplyDraft(
   proposalId: string,
   componentId: string,
 ): SourceGroundedDraft | undefined {
+  return bindProductionSupply(preparation, proposalId, componentId)?.draft;
+}
+
+/** The replay compares the full draft and the candidate-owned lineage together.
+ * Neither a coincidentally identical manufacturer range nor a project instance
+ * ID supplies a publication, model or order-code relationship. */
+export function bindProductionSupply(
+  preparation: ProductionIngestWorkflowResult,
+  proposalId: string,
+  componentId: string,
+) {
   if (preparation.status !== 'review_ready') return undefined;
   const { intake, proposals, captures, reconciliation, source_acquisitions, qualified_facts } =
     preparation;
@@ -35,12 +51,15 @@ export function bindProductionSupplyDraft(
 
   const proposal = proposals.find((item) => item.id === proposalId);
   const assertion = proposal?.qualified_value;
+  const candidateFacts = assertion && rebuilt.candidate.qualified_value_evidence?.[assertion.id];
   if (
     proposal?.disposition !== 'mapped' ||
     assertion?.target !== 'electrical.input_voltage_range_v' ||
     assertion.qualifiers.electrical_domain !== 'dc' ||
     !proposal.fact_refs?.length ||
-    !rebuilt.candidate.qualified_value_evidence?.[assertion.id]?.length ||
+    !candidateFacts?.length ||
+    deterministicSerialize(candidateFacts) !==
+      deterministicSerialize(rebuilt.proposal_fact_ids[proposalId]) ||
     !Array.isArray(rebuilt.candidate.component_data.qualified_values) ||
     !rebuilt.candidate.component_data.qualified_values.some(
       (value) => deterministicSerialize(value) === deterministicSerialize(assertion),
@@ -50,6 +69,7 @@ export function bindProductionSupplyDraft(
 
   const sources = new Map<string, SourceGroundedDraft['sources'][number]>();
   const facts: SourceGroundedDraft['facts'] = [];
+  const applicability = new Set<string>();
   for (const reference of proposal.fact_refs) {
     const fact = qualified_facts.find((item) => item.id === reference.reference);
     const original = fact?.metadata.raw_value;
@@ -58,12 +78,28 @@ export function bindProductionSupplyDraft(
     if (
       !fact ||
       artifactDigest(fact) !== reference.digest ||
+      !hasScopedHtmlSupply(fact) ||
+      !preparation.qualifications.some((result) =>
+        result.facts.some(
+          (qualified) => qualified.id === fact.id && artifactDigest(qualified) === reference.digest,
+        ),
+      ) ||
       typeof original !== 'string' ||
       !/\d\s*V\s*DC$/i.test(original) ||
       fact.metadata.conditions?.length ||
       fact.evidence?.some((item) => item.role === 'qualifier')
     )
       return undefined;
+    const binding = fact.metadata.applicability;
+    if (binding.kind === 'exact_product' && binding.value === intake.product_model)
+      applicability.add('model');
+    else if (
+      (binding.kind === 'exact_mpn_or_sku' || binding.kind === 'exact_sku') &&
+      binding.value === intake.manufacturer_part_number &&
+      !!binding.value
+    )
+      applicability.add('order_code');
+    else return undefined;
     const measurement = parseContextualMeasurement(
       assertion.target,
       original,
@@ -80,10 +116,15 @@ export function bindProductionSupplyDraft(
       !uri ||
       !subject ||
       !locator ||
+      !preparation.document_extractions.some(
+        (document) =>
+          artifactDigest(document) === fact.document_extraction?.digest &&
+          document.source_capture.digest === fact.source_capture.digest,
+      ) ||
       capture.source_provenance?.publisher !== intake.manufacturer
     )
       return undefined;
-    const sourceId = `production-supply.${fact.source_capture.digest.slice(7, 31)}`;
+    const sourceId = `production-supply.${artifactDigest({ capture: fact.source_capture.digest, subject }).slice(7, 31)}`;
     sources.set(sourceId, {
       id: sourceId,
       url: uri,
@@ -119,14 +160,19 @@ export function bindProductionSupplyDraft(
       disposition: 'typed_consumer',
     });
   }
-  return parseSourceGroundedDraft({
+  // A mixed model/code proposal does not establish that its model-level
+  // observations belong to the same order code as its variant-level evidence.
+  if (applicability.size !== 1) return undefined;
+  const draft = parseSourceGroundedDraft({
     version: 'source-grounded-draft.v2',
     authority: 'codex_prepared_unreviewed',
     product: {
       id: componentId,
       manufacturer: intake.manufacturer,
       model: intake.product_model,
-      manufacturer_part_number: intake.manufacturer_part_number ?? null,
+      manufacturer_part_number: applicability.has('order_code')
+        ? intake.manufacturer_part_number!
+        : null,
       hardware_revision: null,
     },
     intended_use: 'Provisional installed DC supply comparison from a production candidate',
@@ -134,4 +180,12 @@ export function bindProductionSupplyDraft(
     facts,
     holds: ['Source review and installed circuit qualification remain required.'],
   });
+  return {
+    draft,
+    preparation_snapshot: reviewPackageSnapshot(preparation.review_package),
+    proposal_id: proposal.id,
+    proposal_digest: artifactDigest(proposal),
+    candidate_digest: artifactDigest(rebuilt.candidate),
+    candidate_fact_ids: candidateFacts,
+  };
 }
