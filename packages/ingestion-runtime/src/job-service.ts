@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   validateAuthoredReviewRequest,
   validateProtectionSourceRevision,
@@ -203,6 +203,8 @@ export interface IngestionJob {
   readonly created_at: string;
   readonly updated_at: string;
   readonly intake: ProductIntake;
+  /** Original batch intake remains identifiable after a later source resolution changes the URL. */
+  readonly batch_creation_digest?: string;
   readonly state: IngestionJobState;
   readonly source_resolution_attempts?: readonly {
     readonly resolution: SourceResolutionArtifact;
@@ -773,21 +775,36 @@ export class IngestionJobService {
     }
   }
 
-  async createJob(intake: ProductIntake): Promise<IngestionJob> {
+  async createJob(
+    intake: ProductIntake,
+    reservation?: { readonly id: string; readonly batchId: string; readonly createdAt: string },
+  ): Promise<IngestionJob> {
     const issues = validateProductIntake(intake);
     if (issues.length) throw new Error(`Invalid product intake: ${issues.join('; ')}`);
     assertJsonInput(intake);
-    const now = this.timestamp();
+    const now = reservation?.createdAt ?? this.timestamp();
+    const digest = reservation
+      ? createHash('sha256').update(serializeJob({ reservation, intake })).digest('hex')
+      : undefined;
     const job: IngestionJob = {
       schema_version: '1.0',
-      id: (this.dependencies.newId ?? randomUUID)(),
+      id: reservation?.id ?? (this.dependencies.newId ?? randomUUID)(),
       created_at: now,
       updated_at: now,
       intake,
+      ...(digest === undefined ? {} : { batch_creation_digest: digest }),
       state: intake.official_product_uri ? 'created' : 'source_resolution_required',
     };
     serializeJob(job);
-    await this.dependencies.store.create(job);
+    try {
+      await this.dependencies.store.create(job);
+    } catch (error) {
+      if (!reservation || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const existing = await this.getJob(reservation.id);
+      if (existing.batch_creation_digest !== digest)
+        throw new Error(`Job ${reservation.id} belongs to a different creation request.`);
+      return existing;
+    }
     return job;
   }
 

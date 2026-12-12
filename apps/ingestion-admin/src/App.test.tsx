@@ -112,6 +112,7 @@ const client = (): OperatorApi => ({
     job_ids: [id],
   }),
   listBatches: vi.fn().mockResolvedValue({ batches: [] }),
+  completeBatchCreation: vi.fn(),
   getBatch: vi.fn().mockResolvedValue({
     summary: {
       id,

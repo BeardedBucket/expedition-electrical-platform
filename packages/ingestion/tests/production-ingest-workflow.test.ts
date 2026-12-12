@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   artifactDigest,
+  auditProductionIngestCoverage,
   prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
   type CapturedSource,
@@ -91,6 +92,69 @@ const linked = {
 };
 
 describe('production ingest review preparation', () => {
+  it('reports exact-edition extraction, ownership, mapping and missing material context independently', async () => {
+    const result = await prepareProductionIngestReview({
+      intake,
+      profile: modelProfile,
+      adapter: adapter(linked),
+    });
+    const nominal = {
+      id: 'voltage',
+      source: { uri: documentUri, content_digest: source(documentUri, table()).content_hash },
+      assertion: { text: '24 V' },
+      source_label: 'nominal voltage',
+      source_value: '24 V',
+      applicability: 'EX-1',
+      consumer: { name: 'domain binding', target: 'electrical.nominal_voltage_v' },
+    };
+    const audit = auditProductionIngestCoverage(result, [
+      nominal,
+      { ...nominal, id: 'condition', material_context: [{ text: 'Only at full load' }] },
+      { ...nominal, id: 'wrong-variant', applicability: 'EX-2' },
+      {
+        ...nominal,
+        id: 'new-edition',
+        source: { ...nominal.source, content_digest: 'sha256:' + '0'.repeat(64) },
+      },
+    ]);
+    const [exact, restricted, wrong, changed] = audit.observations;
+    expect(audit.review_snapshot).toBeDefined();
+    expect(exact.acquisition).toBe('exact_edition');
+    expect(exact.assertion_extracted).toBe(true);
+    expect(exact.complete_context_fact_ids).toHaveLength(1);
+    expect(exact.projected_to_consumer_target).toBe(true);
+    expect(restricted.exact_applicability_fact_ids).toEqual(exact.exact_applicability_fact_ids);
+    expect(restricted.material_context_extracted).toEqual([false]);
+    expect(restricted.complete_context_fact_ids).toEqual([]);
+    expect(restricted.projected_to_consumer_target).toBe(false);
+    expect(wrong.exact_applicability_fact_ids).toEqual([]);
+    expect(changed).toMatchObject({ acquisition: 'different_bytes', assertion_extracted: false });
+  });
+
+  it('retains an exact order-code column with contextual review and leaves later sections unassigned', async () => {
+    const html = `<html><body><h1>Specifications</h1><table>
+      <tr><th></th><th>Example Model<sup>(1)</sup> (EX-1 and EX-1B)</th><th colspan="2">Example Next (EX-2)</th></tr>
+      <tr><td>Supply voltage</td><td colspan="3">8 to 70 VDC</td></tr>
+      <tr><td colspan="4">Accessories</td></tr>
+      <tr><td>Supply voltage</td><td colspan="3">5 VDC</td></tr>
+      </table><p>(1) Verify the current hardware edition.</p></body></html>`;
+    const result = await run({ [productUri]: html });
+    expect(result.status).toBe('review_ready');
+    const owned = result.qualified_facts.filter((fact) => fact.qualifier === 'native-model-review');
+    expect(owned).toHaveLength(1);
+    expect(owned[0]).toMatchObject({
+      qualifier_version: '2.0.0',
+      metadata: { raw_value: '8 to 70 VDC', applicability: { value: 'EX-1' } },
+    });
+    expect(owned[0].metadata.conditions?.[0]).toContain('current hardware edition');
+    if (result.status === 'review_ready') expect(result.bridge.projected_proposal_ids).toEqual([]);
+    const wrong = await prepareProductionIngestReview({
+      intake: { ...intake, manufacturer_part_number: 'EX-100' },
+      adapter: adapter({ [productUri]: html }),
+    });
+    expect(wrong.qualified_facts).toHaveLength(0);
+  });
+
   it('projects exact model evidence without fabricating MPN or rewriting intake', async () => {
     const urlOnly = { ...intake };
     delete urlOnly.manufacturer_part_number;

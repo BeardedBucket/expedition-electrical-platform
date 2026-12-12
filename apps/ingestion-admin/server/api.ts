@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   MAX_INGESTION_BATCH_SIZE,
+  BatchCreationPendingError,
   SemanticDecisionError,
   SemanticReviewIncompleteError,
   isHumanPreviewIntent,
@@ -66,7 +67,12 @@ export type OperatorService = Pick<
       | 'previewAuthoredProductAdmission'
     >
   > &
-  Partial<Pick<IngestionBatchService, 'createBatch' | 'getBatch' | 'listBatches' | 'prepareBatch'>>;
+  Partial<
+    Pick<
+      IngestionBatchService,
+      'createBatch' | 'getBatch' | 'listBatches' | 'prepareBatch' | 'completeBatchCreation'
+    >
+  >;
 class RequestError extends Error {
   constructor(
     readonly status: number,
@@ -499,7 +505,20 @@ export function createOperatorApi(
               } as ProductIntake;
             }),
           );
-          return send(res, 201, batchDetail(await service.createBatch(batches)));
+          try {
+            return send(res, 201, batchDetail(await service.createBatch(batches)));
+          } catch (error) {
+            if (!(error instanceof BatchCreationPendingError) || !service.getBatch) throw error;
+            logRequest(
+              'REQUEST FAILED',
+              { ...context, batch_id: error.batchId },
+              {
+                status: 202,
+                error: errorDiagnostic(error),
+              },
+            );
+            return send(res, 202, batchDetail(await service.getBatch(error.batchId)));
+          }
         }
         throw new RequestError(405, 'Method not allowed.');
       }
@@ -534,7 +553,8 @@ export function createOperatorApi(
         /^\/api\/ingestion\/jobs\/([^/]+)(\/engineering-verification|\/prepare|\/preparation\/reopen|\/review\/(?:approve|reject|defer|resume|semantic-decisions|human-adjudication|human-preview|human-evidence|human-properties)|\/review\/semantic-proposals\/([^/]+)\/(?:targets|preview)|\/finalize|\/source-resolution\/(?:candidates|accept|reject|reopen))?$/.exec(
           pathname,
         );
-      const batchMatch = /^\/api\/ingestion\/batches\/([^/]+)(\/prepare)?$/.exec(pathname);
+      const batchMatch =
+        /^\/api\/ingestion\/batches\/([^/]+)(\/(?:prepare|complete-creation))?$/.exec(pathname);
       if (batchMatch) {
         if (!service.getBatch || !service.prepareBatch)
           throw new Error('Batch service is not configured.');
@@ -543,6 +563,12 @@ export function createOperatorApi(
         if (batchMatch[2] === '/prepare' && req.method === 'POST') {
           if (maintenance) await requirePermission('ingestion.prepare', 'job', batchMatch[1]);
           return send(res, 200, batchDetail(await service.prepareBatch(batchMatch[1])));
+        }
+        if (batchMatch[2] === '/complete-creation' && req.method === 'POST') {
+          if (!service.completeBatchCreation)
+            throw new Error('Batch creation recovery is not configured.');
+          if (maintenance) await requirePermission('ingestion.prepare', 'job', batchMatch[1]);
+          return send(res, 200, batchDetail(await service.completeBatchCreation(batchMatch[1])));
         }
         if (!batchMatch[2] && req.method === 'GET')
           return send(res, 200, batchDetail(await service.getBatch(batchMatch[1])));

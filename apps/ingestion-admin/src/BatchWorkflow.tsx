@@ -284,7 +284,9 @@ export function BatchPage({ id, client }: { id: string; client: OperatorApi }) {
     setBusy(true);
     setError('');
     try {
-      const prepared = await client.prepareBatch(id);
+      const prepared = await (creationPending
+        ? client.completeBatchCreation(id)
+        : client.prepareBatch(id));
       setResult(prepared);
       setRefresh((value) => value + 1);
     } catch (requestError) {
@@ -294,6 +296,7 @@ export function BatchPage({ id, client }: { id: string; client: OperatorApi }) {
     }
   }
 
+  const creationPending = result?.summary.state === 'creation_pending';
   return (
     <section>
       <a href="#/batches">← All batches</a>
@@ -309,14 +312,27 @@ export function BatchPage({ id, client }: { id: string; client: OperatorApi }) {
       >
         Refresh batch
       </button>
-      <button disabled={busy} onClick={() => void prepare()}>
-        {busy ? 'Preparing children…' : 'Prepare batch'}
+      <button disabled={busy || !result} onClick={() => void prepare()}>
+        {creationPending
+          ? busy
+            ? 'Creating jobs…'
+            : 'Finish creating jobs'
+          : busy
+            ? 'Preparing children…'
+            : 'Prepare batch'}
       </button>
-      <p className="batch-warning">
-        Prepare runs ordinary preparation for eligible child jobs. It does not approve, finalize,
-        write canonical product data, or implicitly retry failed or reviewed children. Each child
-        remains authoritative for its own review and lifecycle.
-      </p>
+      {creationPending ? (
+        <p className="batch-warning">
+          This batch has a saved creation plan. Finish creating its jobs before starting
+          preparation.
+        </p>
+      ) : (
+        <p className="batch-warning">
+          Prepare runs ordinary preparation for eligible child jobs. It does not approve, finalize,
+          write canonical product data, or implicitly retry failed or reviewed children. Each child
+          remains authoritative for its own review and lifecycle.
+        </p>
+      )}
       {result ? (
         <BatchDetails batch={result.summary} />
       ) : (
