@@ -159,6 +159,76 @@ function selectApproval() {
 }
 afterEach(cleanup);
 describe('field oriented human product review', () => {
+  it('groups a qualified-only candidate and discards stale approval confirmation', async () => {
+    const job = detail();
+    job.product_review!.fields = [];
+    job.product_review!.qualified_values = ['dc', 'ac', 'ac_dc'].map((domain) => ({
+      id: `assertion.${domain}`,
+      target: 'electrical.input_voltage_range_v',
+      value: { min: 8, max: 70 },
+      qualifiers: { electrical_domain: domain },
+      candidate_fact_ids: [`fact.${domain}`],
+      proposals: [],
+    })) as NonNullable<OperatorJobDetail['product_review']>['qualified_values'];
+    const { client, rerender } = setup(job);
+    fireEvent.change(screen.getByLabelText('Reviewer label'), { target: { value: 'Human' } });
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'monitor' } });
+    fireEvent.change(screen.getByLabelText('Product role'), { target: { value: 'monitor' } });
+    const input = (id: string) =>
+      screen.getByLabelText(
+        `Include qualified candidate assertion assertion.${id} in product approval`,
+      );
+    const acknowledgement = screen.getByLabelText(/I reviewed the supporting source evidence/);
+    const select = () => {
+      fireEvent.click(input('dc'));
+      fireEvent.click(input('dc'));
+      fireEvent.click(acknowledgement);
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Select 0 remaining fields and 2 qualified assertions',
+        }),
+      );
+      expect(input('dc')).not.toBeChecked();
+      expect(input('ac')).toBeChecked();
+      expect(input('ac_dc')).toBeChecked();
+      expect(acknowledgement).not.toBeChecked();
+      expect(screen.getByRole('button', { name: 'Approve selected assertions' })).toBeDisabled();
+      expect(client.review).not.toHaveBeenCalled();
+      expect(client.finalize).not.toHaveBeenCalled();
+      fireEvent.click(acknowledgement);
+      fireEvent.click(screen.getByRole('button', { name: 'Approve selected assertions' }));
+      expect(client.review).not.toHaveBeenCalled();
+    };
+    select();
+    rerender({
+      ...job,
+      product_review_lifecycle: {
+        ...job.product_review_lifecycle!,
+        expected_lifecycle_snapshot: 'lifecycle.changed',
+      },
+    });
+    expect(screen.queryByRole('button', { name: 'Confirm approve' })).toBeNull();
+    expect(input('ac')).not.toBeChecked();
+    expect(acknowledgement).not.toBeChecked();
+    select();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm approve' }));
+    await waitFor(() =>
+      expect(client.review).toHaveBeenCalledWith(
+        'test',
+        'approve',
+        expect.objectContaining({
+          expected_lifecycle_snapshot: 'lifecycle.changed',
+          promotion_decisions: expect.objectContaining({
+            approved_fields: [],
+            approved_qualified_value_ids: ['assertion.ac', 'assertion.ac_dc'],
+          }),
+        }),
+      ),
+    );
+    expect(client.review).toHaveBeenCalledTimes(1);
+    expect(client.finalize).not.toHaveBeenCalled();
+  });
+
   it('groups remaining single-fact selections without acknowledging evidence or saving approval', async () => {
     const job = detail();
     const field = job.product_review!.fields[0];

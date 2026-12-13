@@ -46,18 +46,25 @@ export function ProductReview({
   const [error, setError] = useState('');
   const review = job.product_review;
   const reviewSnapshot = job.semantic_review?.expected_review_snapshot;
-  const previousReviewSnapshot = useRef(reviewSnapshot);
+  const lifecycleSnapshot = job.product_review_lifecycle?.expected_lifecycle_snapshot;
+  const previousReviewSnapshot = useRef({ reviewSnapshot, lifecycleSnapshot });
   useEffect(() => {
-    if (previousReviewSnapshot.current === reviewSnapshot) return;
-    // A semantic correction rebuilds the candidate, so earlier product selections no longer bind to it.
-    previousReviewSnapshot.current = reviewSnapshot;
+    const previous = previousReviewSnapshot.current;
+    if (
+      previous.reviewSnapshot === reviewSnapshot &&
+      previous.lifecycleSnapshot === lifecycleSnapshot
+    )
+      return;
+    // An approval confirmation lists selections from a particular candidate and lifecycle.
+    previousReviewSnapshot.current = { reviewSnapshot, lifecycleSnapshot };
+    setPending((current) => (current?.action === 'approve' ? undefined : current));
     setDecisions({});
     setResolutions({});
     setQualifiedSelections({});
     setFactDecisions({});
     setTopology({});
     setAcknowledged(false);
-  }, [reviewSnapshot]);
+  }, [reviewSnapshot, lifecycleSnapshot]);
   const semanticItems = [
     ...(job.semantic_review?.work.required ?? []),
     ...(job.semantic_review?.work.reviewed ?? []),

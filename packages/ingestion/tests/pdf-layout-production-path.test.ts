@@ -12,9 +12,10 @@ import {
 } from '../src/index.js';
 import { layoutPdfSource } from './fixtures/layout-pdf.js';
 
-const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, archived = false) =>
+type Revision = Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'];
+const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?: Revision | true) =>
   prepareProductionIngestReview({
-    ...(archived ? { preparation_revision: 'manufacturer-reconciliation.v1' } : {}),
+    preparation_revision: revision === true ? 'manufacturer-reconciliation.v1' : revision,
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
@@ -50,6 +51,64 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, archived =
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('retains the uniquely matching input axis as held evidence without assigning a load fraction', async () => {
+    const current = await prepare({ derating: 'matched' }, 'review-readiness.v1');
+    const mismatch = await prepare({ derating: 'different-endpoint' }, 'review-readiness.v1');
+    const accepted = await prepare({ derating: 'matched' }, 'qualification-automation.v2');
+    const rating = (result: typeof current) =>
+      result.qualified_facts.find((fact) => fact.metadata.source_label === 'RATED POWER');
+    const axis = rating(current);
+    expect(axis?.qualifier_version).toContain('pdf-input-derating-axis.v1');
+    expect(axis?.evidence).toContainEqual(
+      expect.objectContaining({
+        text: '21.6',
+        locator: expect.objectContaining({ page: 2 }),
+        context: expect.objectContaining({ kind: 'unresolved' }),
+      }),
+    );
+    for (const result of [mismatch, accepted]) {
+      expect(rating(result)?.metadata.raw_value).toBe('120W');
+      expect(rating(result)?.evidence?.some((evidence) => evidence.text === '21.6')).toBe(false);
+    }
+    if (current.status !== 'review_ready') throw Error('not ready');
+    expect(
+      current.proposals.some(
+        (proposal) =>
+          proposal.fact_refs?.some((ref) => ref.reference === axis?.id) &&
+          proposal.disposition === 'mapped',
+      ),
+    ).toBe(false);
+  });
+
+  it('binds the STC footer only to covered reference rows and preserves prior revision behavior', async () => {
+    const current = await prepare({ pvReference: 'matched' }, 'review-readiness.v1');
+    const separate = await prepare({ pvReference: 'separate-block' }, 'review-readiness.v1');
+    const accepted = await prepare({ pvReference: 'matched' }, 'qualification-automation.v2');
+    const voc = (result: typeof current) =>
+      result.qualified_facts.find(
+        (fact) => fact.metadata.source_label === 'Voltage Open Circuit Voc(V)',
+      );
+    expect(voc(current)?.qualifier_version).toContain('pdf-pv-reference-context.v1');
+    expect(voc(current)?.evidence).toContainEqual(
+      expect.objectContaining({
+        text: expect.stringMatching(/^STC: .*25°C module temperature/),
+        locator: expect.objectContaining({ page: 1 }),
+      }),
+    );
+    const coefficient = current.qualified_facts.find(
+      (fact) => fact.metadata.source_label === 'Temperature Coefficient Of Voc',
+    );
+    expect(coefficient?.metadata.raw_value).toBe('-0.36%/K');
+    expect(coefficient?.evidence?.some((evidence) => evidence.text?.startsWith('STC:'))).toBe(
+      false,
+    );
+    for (const result of [separate, accepted]) {
+      expect(voc(result)?.metadata.raw_value).toBe('24.34V');
+      expect(voc(result)?.evidence?.some((evidence) => evidence.text?.startsWith('STC:'))).toBe(
+        false,
+      );
+    }
+  });
   it('retains complete page structure within shared budgets and holds cross-page applicability', async () => {
     const r = await prepare({ method: 'aligned', secondPage: true });
     if (r.status !== 'review_ready') throw Error('not ready');

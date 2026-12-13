@@ -1007,7 +1007,10 @@ export const jobDetail = (job: IngestionJob) => {
 
 // These types are imported with `import type` by the browser. The projection is Node-only.
 export type OperatorJobSummary = ReturnType<typeof jobSummary>;
-export type OperatorJobDetail = Omit<
+export type OperatorJobDetail = {
+  /** Set only by a read-only artifact presenter, never by the live job API. */
+  replay_inspection?: { revision: string; preparation_digest: string };
+} & Omit<
   ReturnType<typeof jobDetail>,
   | 'product_review'
   | 'approval'
