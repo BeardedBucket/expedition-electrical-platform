@@ -241,10 +241,11 @@ export function Review({
           ) : null}
           {pipeline?.qualified_facts &&
           pipeline.semantic_proposals &&
-          !pipeline.projected_fields ? (
+          !pipeline.projected_fields &&
+          !pipeline.qualified_values ? (
             <p>
-              Facts were recovered, but no fields reached candidate projection. Inspect proposal
-              dispositions and non-projected reasons in Unresolved.
+              Facts were recovered. Candidate projection is empty. Inspect proposal dispositions in
+              Unresolved.
             </p>
           ) : null}
           <h2>Next action</h2>

@@ -325,6 +325,40 @@ describe('production DC supply draft', () => {
     });
     expect(mappedSupply(result)).toBeDefined();
   });
+  it('requires a separate display row to corroborate each model in a named divider', async () => {
+    const divider = '<tr><td colspan="3">Screen 10 / Screen 20</td></tr>';
+    const display =
+      '<tr><td>Display resolution</td><td colspan="2">Screen 10: 800 x 480 Screen 20: 1024 x 600</td></tr>';
+    const corroborated = await prepare({ tableContext: divider + display });
+    if (corroborated.status !== 'review_ready') throw Error('no preparation');
+    expect(mappedSupply(corroborated)).toBeDefined();
+    expect(
+      corroborated.qualified_facts.some(
+        (fact) =>
+          fact.qualifier_version?.endsWith('html-supply-applicability.v2') &&
+          fact.evidence?.some((item) => item.text === 'Screen 10 / Screen 20'),
+      ),
+    ).toBe(true);
+    const scenarios = [
+      { tableContext: divider + display, revision: 'qualification-automation.v2' },
+      { tableContext: divider + display.replace('Screen 20:', 'Other 20:') },
+      {
+        tableContext:
+          divider +
+          display +
+          '<tr><td>Notes</td><td colspan="2">Input voltage depends on ambient conditions.</td></tr>',
+      },
+      {
+        tableContext:
+          divider + display.replace('Screen 10:', '<a href="#restriction">Screen 10:</a>'),
+      },
+    ] satisfies Parameters<typeof prepare>[0][];
+    for (const scenario of scenarios) {
+      const result = await prepare(scenario);
+      if (result.status !== 'review_ready') throw Error('no preparation');
+      expect(mappedSupply(result)).toBeUndefined();
+    }
+  });
 
   it.each(['UNSUPPORTED-123', model])(
     'retains model authority without attesting the requested code %s',

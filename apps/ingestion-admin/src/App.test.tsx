@@ -347,13 +347,21 @@ describe('ingestion admin operator interface', () => {
     window.location.hash = `#/jobs/${id}`;
     render(<App client={c} />);
     expect(
-      await screen.findByText(/Facts were recovered, but no fields reached candidate projection/),
+      await screen.findByText(/Facts were recovered. Candidate projection is empty/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Unresolved' }));
     expect(screen.getByText('source_label:capacity')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reviewable fields' }));
     expect(screen.queryByRole('button', { name: 'Approve selected assertions' })).toBeNull();
     expect(c.review).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    vi.mocked(c.get).mockResolvedValue({
+      ...job,
+      pipeline_summary: { ...job.pipeline_summary!, qualified_values: 1 },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh job' }));
+    expect(await screen.findByText(/0 fields · 1 qualified values/)).toBeInTheDocument();
+    expect(screen.queryByText(/Candidate projection is empty/)).not.toBeInTheDocument();
   });
   it('keeps review selections while navigating and leaves approval and write guarded', async () => {
     const job = {

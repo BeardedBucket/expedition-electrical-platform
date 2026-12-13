@@ -43,11 +43,12 @@ export interface ProductionIngestWorkflowRequest {
   readonly profile?: SourceAcquisitionRequest['profile'];
   readonly policy?: SourceAcquisitionRequest['policy'];
   readonly expected_content?: SourceAcquisitionRequest['expected_content'];
-  /** Explicit replay of saved PR #83 and initial PR #84 qualification rules. */
+  /** Explicit replay of accepted preparation rules over pinned source bytes. */
   readonly preparation_revision?:
     | 'manufacturer-reconciliation.v1'
     | 'qualification-automation.v1'
-    | 'qualification-automation.v2';
+    | 'qualification-automation.v2'
+    | 'review-readiness.v1';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -91,6 +92,9 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
+  const retainPartialStructure =
+    request.preparation_revision === undefined ||
+    request.preparation_revision === 'review-readiness.v1';
   const acquisition = await acquireOfficialSources(request);
   const source_acquisitions = acquisition.artifact ? [acquisition.artifact] : [];
   const captured = [
@@ -141,7 +145,9 @@ export const prepareProductionIngestReview = async (
         item.candidate.capture_outcome !== 'authoritative')
     )
       continue;
-    const document = await extractDocumentAsync(item.capture.source);
+    const document = await extractDocumentAsync(item.capture.source, {
+      retain_partial_structure: retainPartialStructure,
+    });
     const extraction = buildDocumentExtractionArtifact(
       document,
       artifactReference('source_capture', item.capture.artifact),
@@ -155,7 +161,7 @@ export const prepareProductionIngestReview = async (
       !archived &&
       request.preparation_revision !== 'qualification-automation.v1' &&
       item.capture.source.media_type?.includes('html')
-        ? scopeHtmlSupplyQualification(item.capture.source, extraction)
+        ? scopeHtmlSupplyQualification(item.capture.source, extraction, retainPartialStructure)
         : undefined;
     const original = qualifyDocumentExtraction(
       extraction,
@@ -165,7 +171,10 @@ export const prepareProductionIngestReview = async (
           : {}),
         product_model: request.intake.product_model,
       },
-      { pdf_layout_version: archived ? '1.0.0' : '2.0.0' },
+      {
+        pdf_layout_version: archived ? '1.0.0' : '2.0.0',
+        retain_pdf_conditional_context: retainPartialStructure,
+      },
     );
     const qualification = scopeSupply?.(original) ?? original;
     qualifications.push(qualification);

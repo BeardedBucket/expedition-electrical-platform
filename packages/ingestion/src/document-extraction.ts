@@ -59,6 +59,8 @@ export interface PdfDocumentExtractionLimits extends DocumentExtractionLimits {
    * HTML ignores this PDF-only output budget.
    */
   readonly max_total_text_code_units?: number;
+  /** Production replay opts in by preparation revision. */
+  readonly retain_partial_structure?: boolean;
 }
 
 export const DEFAULT_DOCUMENT_EXTRACTION_LIMITS: Required<DocumentExtractionLimits> = {
@@ -80,6 +82,66 @@ export const DEFAULT_PDF_EXTRACTION_MAX_INPUT_BYTES = 32_000_000;
 // No numeric rationale was recovered for the historical shared 10,000 PDF cap.
 export const DEFAULT_PDF_EXTRACTION_MAX_ITEMS = 50_000;
 export const DEFAULT_PDF_EXTRACTION_MAX_TOTAL_TEXT_CODE_UNITS = 2_000_000;
+
+const pdfSupplementCost = (block: ExtractedBlock) => {
+  const geometry =
+    block.kind === 'structured'
+      ? (JSON.parse(block.text) as { items: unknown[]; rules: unknown[] })
+      : undefined;
+  return {
+    cells:
+      (geometry ? geometry.items.length + geometry.rules.length : 0) + (block.cells?.length ?? 0),
+    text:
+      block.text.length +
+      (block.cells ?? []).reduce((sum, cell) => sum + cell.label.length + cell.value.length, 0),
+  };
+};
+
+// Heading evidence only orders admission under pressure. It does not establish
+// document or model ownership. The rest of each selected page must fit in the
+// same existing budgets and the complete text stream always has first claim.
+const specificationHeading =
+  /^(?:(?:electrical|environmental|mechanical|general|technical) )?specifications?(?: summary)?$|^(?:technical data|electrical characteristics)$/i;
+
+function boundedPdfSupplements(
+  tables: readonly ExtractedBlock[],
+  raw: readonly ExtractedBlock[],
+  available: { items: number; cells: number; text: number },
+) {
+  const pages = new Map<number, ExtractedBlock[]>();
+  for (const table of tables) {
+    const page = table.locator.page!;
+    const group = pages.get(page) ?? [];
+    group.push(table);
+    pages.set(page, group);
+  }
+  const specificationPages = new Set(
+    raw.filter((block) => specificationHeading.test(block.text)).map((block) => block.locator.page),
+  );
+  const byPriority = [...pages].sort(
+    ([left], [right]) =>
+      Number(specificationPages.has(right)) - Number(specificationPages.has(left)) || left - right,
+  );
+  const retained = new Set<ExtractedBlock>();
+  for (const [, group] of byPriority) {
+    let cells = 0;
+    let text = 0;
+    for (const block of group) {
+      const cost = pdfSupplementCost(block);
+      cells += cost.cells;
+      text += cost.text;
+    }
+    const items = group.length + cells;
+    if (items > available.items || cells > available.cells || text > available.text) continue;
+    available.items -= items;
+    available.cells -= cells;
+    available.text -= text;
+    for (const block of group) retained.add(block);
+  }
+  // Selection priority has no effect on the original supplement order or the
+  // page/item locators that source review uses to find the original text.
+  return tables.filter((block) => retained.has(block));
+}
 
 export const extractPdfDocument = async (
   source: CapturedSource,
@@ -327,27 +389,15 @@ export const extractPdfDocument = async (
           .map(positionedPdfSpecifications)
           .filter((table): table is ExtractedBlock => table !== undefined);
         tables.push(...vectorPages, ...layoutPages);
-        const vectorRecords = [...vectorPages, ...layoutPages].reduce((sum, block) => {
-          const structure = JSON.parse(block.text) as {
-            items: readonly unknown[];
-            rules: readonly unknown[];
-          };
-          return sum + structure.items.length + structure.rules.length;
-        }, 0);
         // Each duplicated geometry item and vector rule consumes a metadata item,
         // just as an HTML/PDF cell does. The JSON text consumes the text budget too.
-        const cellCount =
-          vectorRecords + tables.reduce((sum, table) => sum + (table.cells?.length ?? 0), 0);
-        const extraText = tables.reduce(
-          (sum, table) =>
-            sum +
-            table.text.length +
-            (table.cells ?? []).reduce(
-              (total, cell) => total + cell.label.length + cell.value.length,
-              0,
-            ),
-          0,
-        );
+        let cellCount = 0;
+        let extraText = 0;
+        for (const table of tables) {
+          const cost = pdfSupplementCost(table);
+          cellCount += cost.cells;
+          extraText += cost.text;
+        }
         if (
           cellCount <= limits.max_table_cells &&
           blocks.length + tables.length + cellCount <= limits.max_items &&
@@ -359,13 +409,24 @@ export const extractPdfDocument = async (
               'table_extraction_unsupported',
               'General PDF layouts remain unsupported; retained vector grids, source-layout hypotheses and positioned rows require separate ownership qualification. Unassigned text and ambiguous layouts remain unqualified.',
             );
-        } else if (tables.length)
+        } else if (tables.length) {
+          const retained = limits.retain_partial_structure
+            ? boundedPdfSupplements(tables, blocks, {
+                items: limits.max_items - blocks.length,
+                cells: limits.max_table_cells,
+                text: limits.max_total_text_code_units - retainedTextCodeUnits,
+              })
+            : [];
+          blocks.push(...retained);
           diagnostics.push(
             toDiagnostic(
               'partial_table_extraction',
-              'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
+              retained.length
+                ? `PDF structure exceeded shared output budgets. Retained ${retained.length} supplements on ${new Set(retained.map((block) => block.locator.page)).size} pages; restriction and table context across the publication requires review.`
+                : 'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
             ),
           );
+        }
       }
       const status = diagnostics.some((diagnostic) =>
         [

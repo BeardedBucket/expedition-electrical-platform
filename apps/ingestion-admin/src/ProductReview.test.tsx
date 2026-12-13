@@ -159,6 +159,51 @@ function selectApproval() {
 }
 afterEach(cleanup);
 describe('field oriented human product review', () => {
+  it('groups remaining single-fact selections without acknowledging evidence or saving approval', async () => {
+    const job = detail();
+    const field = job.product_review!.fields[0];
+    job.product_review!.fields.push(
+      { ...field, path: 'weight_kg', proposals: [] },
+      { ...field, path: 'width_mm', proposals: [] },
+      { ...field, path: 'height_mm', candidate_fact_ids: ['fact.2', 'fact.3'], proposals: [] },
+    );
+    const { client } = setup(job);
+    fireEvent.change(screen.getByLabelText('Reviewer label'), {
+      target: { value: 'Local reviewer' },
+    });
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'battery' } });
+    fireEvent.change(screen.getByLabelText('Product role'), { target: { value: 'battery' } });
+    fireEvent.change(
+      screen.getByLabelText('Product field decision for electrical.nominal_voltage'),
+      { target: { value: 'exclude' } },
+    );
+    const acknowledge = screen.getByLabelText(/I reviewed the supporting source evidence/);
+    fireEvent.click(acknowledge);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Select 2 remaining fields and 0 qualified assertions' }),
+    );
+    expect(acknowledge).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Approve selected assertions' })).toBeDisabled();
+    expect(client.review).not.toHaveBeenCalled();
+    fireEvent.click(acknowledge);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve selected assertions' }));
+    expect(client.review).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm approve' }));
+    await waitFor(() =>
+      expect(client.review).toHaveBeenCalledWith(
+        'test',
+        'approve',
+        expect.objectContaining({
+          expected_lifecycle_snapshot: 'lifecycle.snapshot',
+          promotion_decisions: expect.objectContaining({
+            approved_fields: ['weight_kg', 'width_mm'],
+            excluded_fields: ['electrical.nominal_voltage'],
+          }),
+        }),
+      ),
+    );
+    expect(client.finalize).not.toHaveBeenCalled();
+  });
   it('does not require optional field resolution for a single supporting fact', () => {
     setup();
     expect(

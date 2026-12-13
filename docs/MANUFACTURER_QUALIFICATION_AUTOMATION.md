@@ -198,3 +198,45 @@ specific property and tracker relationships. Define typed exact peers,
 protocol/settings and failure behavior before monitoring or control
 observations influence installed decisions. Wider corpus work can then use
 the same intake, evidence, review and immutable canonical-admission workflow.
+
+## Review readiness preparation
+
+Fresh production preparation and explicit `review-readiness.v1` runs use the
+existing intake, extraction, qualification, candidate and review contracts.
+The three earlier explicit revisions retain their accepted rules. Stored jobs
+continue to use their stored preparations.
+
+PDF extraction retains ordinary text first and admits whole pages of generated
+supplements within the same item, geometry-record and UTF-16 code unit
+budgets. Specification headings have priority, followed by publication order.
+A raw page or text cutoff still withholds supplemental processing. A partial
+document may establish the wording and model column of a retained row, while
+publication-wide restrictions remain unresolved. The existing semantic bridge
+holds those facts from automatic projection. Repeated segmented rules support
+wrapped summary labels and distinct printed model columns. The scope of their
+footnotes still requires review. Per-page parsing, PDF.js cleanup and
+transport limits are unchanged.
+
+Input-voltage derating evidence follows a printed note and both model-owned
+input-range endpoints to a uniquely matching type axis. The qualifier retains literal axis ticks,
+the load axis and PDF item locators. Three increasing ticks distinguish an
+axis from an isolated value or endpoint pair. The existing thermal-curve
+contract uses ambient temperature. A voltage-axis available-power comparison
+requires source-owned curve points, proof of how they relate to the applicable
+rating and a converter input-voltage axis contract. The nominal power hold
+remains in effect.
+
+The PV reference pass attaches a unique standard-test statement to an exact
+electrical section. The statement has to span the table, with indentation
+limited to one footer glyph height and no intervening table text. This tests
+page scope and supplies no engineering tolerance. Coefficients require a
+separate validity range. The existing PV array consumer additionally requires
+an independently evidenced controller input relationship. The candidate's
+maximum PV voltage and battery charge current leave tracker, load-port and
+startup claims to their own evidence.
+
+The HTML supply scope pass accepts a separate display divider after a
+subsequent display-resolution row repeats every named model before the next
+divider. The supply lineage retains both source locators. General notes,
+references and ambiguous dividers still hold supply. Interface and accessory
+evidence requires separate qualification for peers, firmware and control.

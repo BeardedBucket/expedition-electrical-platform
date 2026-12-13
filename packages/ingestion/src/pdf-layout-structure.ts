@@ -1,8 +1,20 @@
 import type { ExtractedBlock } from './capture-types.js';
 import type { PositionedPdfItem } from './pdf-positioned-specifications.js';
 import type { PdfRule } from './pdf-vector-structure.js';
+import type { DocumentExtractionArtifact } from './production-contracts.js';
 
 export const PDF_SOURCE_LAYOUT = 'pdf-source-layout.v1';
+
+/** Aggregate supplement pressure can coexist with a complete raw text stream.
+ * A text/page cutoff or parser failure cannot establish a page-local table. */
+export const hasCompletePdfText = (document: DocumentExtractionArtifact) =>
+  document.status === 'extracted' ||
+  (document.status === 'partially_extracted' &&
+    document.diagnostics?.some((item) => item.code === 'partial_table_extraction') &&
+    document.diagnostics.every(
+      (item) =>
+        item.code === 'partial_table_extraction' || item.code === 'table_extraction_unsupported',
+    ));
 // Conservative per-page comparison envelope, intentionally matching v1's
 // operational ceiling (not a PDF or engineering limit). Include both record
 // dimensions because nested-region comparisons can be quadratic in rules too.

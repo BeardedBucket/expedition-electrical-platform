@@ -16,6 +16,8 @@ export function layoutPdfSource(
     quantities?: boolean;
     dimensions?: 'explicit' | 'incomplete';
     wrapped?: boolean;
+    secondPage?: boolean;
+    segmentedSummary?: boolean;
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
@@ -34,10 +36,22 @@ export function layoutPdfSource(
     stream += text(40, 755, options.missingIdentity ? 'Other' : 'EX-42', 16);
     for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
   } else {
+    if (options.segmentedSummary) {
+      stream += text(40, 755, 'SPECIFICATION SUMMARY', 16);
+      for (const y of [732, 700, 670, 640, 610]) {
+        for (const [start, end] of [
+          [38, 230],
+          [235, 380],
+          [385, 545],
+        ]) {
+          stream += `${start} ${y} m ${end} ${y} l S\n`;
+        }
+      }
+    }
     if (options.familyRules)
       for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
     stream +=
-      text(40, 710, 'Model') +
+      (options.segmentedSummary ? '' : text(40, 710, 'Model')) +
       text(240, 710, options.missingIdentity ? 'Other' : 'EX-42', options.familyRules ? 16 : 8) +
       text(
         options.familyRules ? 335 : 400,
@@ -59,7 +73,9 @@ export function layoutPdfSource(
       ];
   for (const [n, label, value, other] of rows as [number, string, string, string][]) {
     const y = 680 - n * 30;
-    if (options.wrapped && n === 0)
+    if (options.segmentedSummary && n === 0)
+      stream += text(50, y + 9, 'DC output') + text(60, y - 4, 'voltage');
+    else if (options.wrapped && n === 0)
       stream += text(50, y + 5, 'DC output') + text(50, y - 5, 'voltage');
     else if (options.fragments && n === 0)
       stream += text(50, y, 'DC output') + text(95, y, 'voltage');
@@ -67,12 +83,13 @@ export function layoutPdfSource(
     else stream += text(50, y, label);
     stream += text(
       options.crossing ? 100 : method === 'aligned' ? 240 : 250,
-      options.displaced && n === 0 ? y - 15 : y,
+      options.segmentedSummary ? y + 3 : options.displaced && n === 0 ? y - 15 : y,
       options.dimensions && n === 2
         ? `32*125.2*102mm (${options.dimensions === 'explicit' ? 'W*H*D' : 'W*H'})`
         : value,
     );
-    if (method === 'aligned') stream += text(options.familyRules ? 335 : 400, y, other);
+    if (method === 'aligned')
+      stream += text(options.familyRules ? 335 : 400, options.segmentedSummary ? y - 5 : y, other);
   }
   if (options.note)
     stream += text(
@@ -84,11 +101,20 @@ export function layoutPdfSource(
     );
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    options.secondPage
+      ? '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>'
+      : '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
+  if (options.secondPage) {
+    const continuation = stream + text(40, 590, 'Note: All ratings require forced ventilation.');
+    objects.push(
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      `<< /Length ${continuation.length} >>\nstream\n${continuation}endstream`,
+    );
+  }
   let pdf = '%PDF-1.4\n';
   const offsets = [0];
   objects.forEach((o, n) => {
@@ -97,12 +123,12 @@ export function layoutPdfSource(
   });
   const xref = pdf.length;
   pdf +=
-    'xref\n0 6\n0000000000 65535 f \n' +
+    `xref\n0 ${offsets.length}\n0000000000 65535 f \n` +
     offsets
       .slice(1)
       .map((o) => `${String(o).padStart(10, '0')} 00000 n \n`)
       .join('') +
-    `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   const bytes = new TextEncoder().encode(pdf);
   return {
     requested_uri: 'https://example.test/layout.pdf',

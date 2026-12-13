@@ -4,6 +4,7 @@ import {
   glyphBottom,
   glyphTop,
   sameLine,
+  hasCompletePdfText,
   type PdfLayoutItem,
   type PdfSourceLayout,
 } from './pdf-layout-structure.js';
@@ -36,6 +37,7 @@ interface Relationship {
   proof: string;
   model?: string;
   unresolved?: string;
+  useSourceOrder?: boolean;
 }
 const words = (items: readonly Item[]) =>
   [...items]
@@ -59,7 +61,7 @@ function readLayout(
   block: DocumentBlock,
 ): PdfSourceLayout | undefined {
   if (
-    document.status !== 'extracted' ||
+    !hasCompletePdfText(document) ||
     block.kind !== 'structured' ||
     block.locator.kind !== 'pdf' ||
     block.locator.section !== PDF_SOURCE_LAYOUT
@@ -585,11 +587,218 @@ function alignedRelationships(
   return anchored;
 }
 
+const inputDeratingCaption = /^output derating\s+vs\.?\s+input voltage$/i;
+
+/** Repeated, segmented horizontal rules can enclose wrapped labels without
+ * requiring a word to share the value's baseline. Exact printed columns and
+ * competitive model headers own the observation. Footnotes and cross-page
+ * restrictions still require review, including when every cell is retained. */
+function ruledSummaryRelationships(layout: PdfSourceLayout, target: DocumentQualificationTarget) {
+  const headings = layout.items.filter((item) => /^specification summary$/i.test(item.text));
+  if (headings.length !== 1) return [];
+  const heading = headings[0];
+  const byY = new Map<number, PdfSourceLayout['rules'][number][]>();
+  for (const rule of layout.rules) {
+    if (rule.a[1] !== rule.b[1] || rule.a[0] >= rule.b[0] || rule.a[1] >= heading.y) continue;
+    const row = byY.get(rule.a[1]) ?? [];
+    row.push(rule);
+    byY.set(rule.a[1], row);
+  }
+  const candidates = [...byY.values()]
+    .map((row) => row.sort((left, right) => left.a[0] - right.a[0]))
+    .filter(
+      (row) =>
+        row.length >= 3 &&
+        row[0].a[0] <= heading.x &&
+        row.at(-1)!.b[0] >= heading.x + heading.width &&
+        row.every((rule, index) => index === 0 || rule.a[0] >= row[index - 1].b[0]),
+    )
+    .sort((upper, lower) => lower[0].a[1] - upper[0].a[1]);
+  const first = candidates[0];
+  if (!first) return [];
+  const boundaries = candidates.filter(
+    (row) =>
+      row.length === first.length &&
+      row.every(
+        (rule, column) => rule.a[0] === first[column].a[0] && rule.b[0] === first[column].b[0],
+      ),
+  );
+  // Two data rows distinguish a repeated grid from an isolated label/value
+  // box. Identical horizontal spans define the columns without a tolerance.
+  if (boundaries.length < 4 || candidates.length !== boundaries.length) return [];
+  const cells = boundaries.slice(1).map((bottom, index) => {
+    const top = boundaries[index];
+    const items = layout.items.filter(
+      (item) =>
+        item.y > bottom[0].a[1] &&
+        item.y < top[0].a[1] &&
+        item.x >= top[0].a[0] &&
+        item.x < top.at(-1)!.b[0],
+    );
+    const slots = top.map((rule) =>
+      items.filter(
+        (item) =>
+          item.upright &&
+          glyphBottom(item) >= bottom[0].a[1] &&
+          glyphTop(item) <= top[0].a[1] &&
+          item.x >= rule.a[0] &&
+          item.x + item.width <= rule.b[0],
+      ),
+    );
+    return slots.flat().length === items.length ? slots : [];
+  });
+  const [header, ...rows] = cells;
+  const models = header.slice(1).map(words);
+  if (
+    header[0]?.length !== 0 ||
+    models.length < 2 ||
+    new Set(models).size !== models.length ||
+    models.some((name) => !/^[A-Za-z][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$/.test(name))
+  )
+    return [];
+  const column = header.findIndex((items, index) => index > 0 && literalIdentity(items, target));
+  if (column < 1 || header.filter((items) => literalIdentity(items, target)).length !== 1)
+    return [];
+  return rows.flatMap((row): Relationship[] =>
+    row.length === header.length && row.every((cell) => cell.length)
+      ? [
+          {
+            label: row[0],
+            value: row[column],
+            identity: header[column],
+            sections: [heading],
+            proof: 'repeated segmented row rules and literal model column',
+            useSourceOrder: true,
+            unresolved:
+              'Review the specification summary against scope and restrictions in the full publication.',
+          },
+        ]
+      : [],
+  );
+}
+
+/** Bind the printed type axis by both endpoints of the model-owned voltage range.
+ * Nearby values are axis labels only. The layout reader has no curve-line or
+ * axis-intersection proof, so the labels cannot establish any load fraction. */
+function inputDeratingAxis(document: DocumentExtractionArtifact, minimum: number, maximum: number) {
+  const captions = document.blocks.filter(
+    (block) => block.kind === 'text_block' && inputDeratingCaption.test(block.content ?? ''),
+  );
+  if (captions.length !== 1) return [];
+  const page = captions[0].locator.page;
+  const block = document.blocks.find(
+    (item) => item.locator.page === page && item.locator.section === PDF_SOURCE_LAYOUT,
+  );
+  const layout = block && readLayout(document, block);
+  if (!layout) return [];
+  const select = (predicate: (item: Item) => boolean) => {
+    const matches = layout.items.filter(predicate);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const caption = select((item) => item.upright && inputDeratingCaption.test(item.text));
+  const horizontal = select((item) => item.upright && /^input voltage$/i.test(item.text));
+  if (!caption || !horizontal) return [];
+  const axes = layout.items
+    .filter(
+      (item) =>
+        item.upright &&
+        /^[A-Z] type:$/i.test(item.text) &&
+        item.y > horizontal.y &&
+        item.y < caption.y &&
+        item.x < horizontal.x,
+    )
+    .map((type) => ({
+      type,
+      ticks: layout.items
+        .filter(
+          (item) =>
+            item.upright &&
+            /^\d+(?:\.\d+)?$/.test(item.text) &&
+            sameLine(type, item) &&
+            item.x >= type.x + type.width,
+        )
+        .sort((left, right) => left.x - right.x),
+    }))
+    .filter(
+      ({ ticks }) =>
+        ticks.length >= 3 &&
+        Number(ticks[0].text) === minimum &&
+        Number(ticks.at(-1)!.text) === maximum,
+    );
+  if (axes.length !== 1) return [];
+  const [{ type, ticks }] = axes;
+  const vertical = layout.items.filter(
+    (item) =>
+      !item.upright &&
+      /^load \(%\)$/i.test(item.text) &&
+      item.x >= type.x &&
+      item.x < horizontal.x &&
+      item.y > type.y &&
+      item.y < caption.y,
+  );
+  // Three ticks establish a printed increasing axis row rather than one
+  // isolated value or an isolated endpoint pair beside a different chart.
+  if (
+    vertical.length !== 1 ||
+    ticks[0].x >= horizontal.x ||
+    ticks.at(-1)!.x <= horizontal.x ||
+    ticks.some((tick, index) => index > 0 && Number(tick.text) <= Number(ticks[index - 1].text))
+  )
+    return [];
+  return [caption, horizontal, vertical[0], type, ...ticks];
+}
+
+function pvReferenceContext(layout: PdfSourceLayout, relationships: readonly Relationship[]) {
+  const headings = layout.items.filter(
+    (item) => item.upright && /^electrical characteristics$/i.test(item.text),
+  );
+  const declarations = layout.items.filter((item) =>
+    /^STC:\s*\d+(?:\.\d+)?\s*W\s*\/\s*m²\s+irradiance,\s*-?\d+(?:\.\d+)?\s*°C\s+module temperature,\s*AM\s*\d+(?:\.\d+)?g?\s+spectrum(?: according to [\w .-]+)?$/i.test(
+      item.text,
+    ),
+  );
+  if (headings.length !== 1 || declarations.length !== 1) return undefined;
+  const [heading] = headings;
+  const [declaration] = declarations;
+  const rows = relationships.filter(
+    (row) =>
+      row.identity.every((item) => glyphTop(item) < glyphBottom(heading)) &&
+      [...row.label, ...row.value].every(
+        (item) =>
+          glyphBottom(item) > glyphTop(declaration) && glyphTop(item) < glyphBottom(heading),
+      ),
+  );
+  if (!rows.length || new Set(rows.flatMap((row) => row.identity)).size !== 1) return undefined;
+  const cells = rows.flatMap((row) => [...row.label, ...row.value]);
+  const bottom = cells.reduce((last, cell) =>
+    glyphBottom(cell) < glyphBottom(last) ? cell : last,
+  );
+  const left = Math.min(...cells.map((cell) => cell.x));
+  const right = Math.max(...cells.map((cell) => cell.x + cell.width));
+  // A horizontally stretched footer need not be upright according to PDF.js.
+  // Its extent and the clear gap under the table bind it to the printed rows.
+  if (
+    declaration.x > left + declaration.height ||
+    declaration.x + declaration.width < right ||
+    layout.items.some(
+      (peer) =>
+        peer !== declaration &&
+        peer.x < right &&
+        peer.x + peer.width > left &&
+        peer.y > declaration.y &&
+        peer.y < bottom.y,
+    )
+  )
+    return undefined;
+  return { heading, declaration, rows };
+}
+
 export function qualifyPdfLayout(
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   target: DocumentQualificationTarget,
   version: '1.0.0' | '2.0.0' = '2.0.0',
+  retainConditionalContext = false,
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -618,9 +827,14 @@ export function qualifyPdfLayout(
     );
   const ruled =
     painted.length || familyAxis ? [] : ruledRelationships(active, target, version === '2.0.0');
+  const summary =
+    retainConditionalContext && !painted.length && !aligned.length
+      ? ruledSummaryRelationships(active, target)
+      : [];
   const relationships = [
     ...painted,
     ...ruled,
+    ...summary,
     ...aligned.filter((r) => !painted.some((p) => words(p.label) === words(r.label))),
   ].filter((r) => {
     const row = [...r.label, ...r.value];
@@ -637,6 +851,9 @@ export function qualifyPdfLayout(
   const used = new Set(
     relationships.flatMap((r) => [...r.label, ...r.value, ...r.identity, ...r.sections]),
   );
+  const pvContext = retainConditionalContext
+    ? pvReferenceContext(layout, relationships)
+    : undefined;
   // Only actual note markers propose note scope. Other page text is retained in
   // extraction, not appended as an invented engineering condition on every row.
   const notes = layout.items.filter(
@@ -682,10 +899,27 @@ export function qualifyPdfLayout(
     ...(kind ? { context: qualifiedContext(kind, 'document-qualification') } : {}),
   });
   return relationships.flatMap((r, index) => {
-    const label = words(r.label),
-      value = words(r.value);
+    // Wrapped cells have independent successive source items. Overlapping
+    // font envelopes cannot reorder a continuation ahead of its first line.
+    const rowText = (items: Item[]) =>
+      r.useSourceOrder
+        ? [...items]
+            .sort((a, b) => a.location.ordinal! - b.location.ordinal!)
+            .map((i) => i.text)
+            .join(' ')
+        : words(items);
+    const label = rowText(r.label),
+      value = rowText(r.value);
     const relevant: Item[] = [],
       unknown: Item[] = [];
+    let deratingAxis: Item[] = [];
+    const referenceStc =
+      pvContext?.rows.includes(r) &&
+      /^(?:voltage open circuit voc\s*\(v\)|short circuit current isc\s*\(a\)|voltage mpp vmp\s*\(v\)|current mpp imp\s*\(a\)|power output\s*\(w\))$/i.test(
+        label,
+      )
+        ? [pvContext.heading, pvContext.declaration]
+        : undefined;
     for (const group of noteGroups) {
       const note = words(group.items);
       const number = /^\(?([1-9]\d*)(?:\)|\.)/.exec(note)?.[1];
@@ -748,11 +982,28 @@ export function qualifyPdfLayout(
         ) &&
         document.blocks.some(
           (item) =>
-            item.locator.kind === 'pdf' &&
-            /^output derating\s+vs\.?\s+input voltage$/i.test(item.content?.trim() ?? ''),
+            item.locator.kind === 'pdf' && inputDeratingCaption.test(item.content?.trim() ?? ''),
         )
       ) {
         relevant.push(...candidates[0].items);
+        const inputRanges = aligned
+          .filter(
+            (row) =>
+              row.identity[0] === r.identity[0] &&
+              /^(?:input )?voltage range Note\.?\s*\d+$/i.test(words(row.label)),
+          )
+          .map((row) => ({
+            row,
+            range: /^(\d+(?:\.\d+)?)\s*(?:~|–|-)\s*(\d+(?:\.\d+)?)\s*V(?:dc)?$/i.exec(
+              words(row.value),
+            ),
+          }))
+          .filter(({ range }) => range !== null);
+        if (retainConditionalContext && inputRanges.length === 1) {
+          const [{ row, range }] = inputRanges;
+          const chart = inputDeratingAxis(document, Number(range![1]), Number(range![2]));
+          if (chart.length) deratingAxis = [...row.label, ...row.value, ...chart];
+        }
         for (const item of candidates[0].items) {
           const index = unknown.indexOf(item);
           if (index >= 0) unknown.splice(index, 1);
@@ -792,6 +1043,7 @@ export function qualifyPdfLayout(
         ...r.label.map((i) => evidence('label', i)),
         ...r.value.map((i) => evidence('value', i)),
         ...r.sections.map((i) => evidence('qualifier', i, 'source_semantic')),
+        ...(referenceStc?.map((item) => evidence('qualifier', item, 'source_semantic')) ?? []),
         ...relevant.map((i) => evidence('qualifier', i, 'source_semantic')),
         // Keep the complete scoped paragraph as well as every original fragment
         // locator. Sorting semantic condition strings must not detach a unit
@@ -803,6 +1055,10 @@ export function qualifyPdfLayout(
             text: words(g.items),
           })),
         ...unknown.map((i) => evidence('qualifier', i, 'unresolved')),
+        ...deratingAxis.map((i) => ({
+          ...evidence('qualifier', i, 'unresolved'),
+          note: 'Printed input derating axes and type applicability. Curve coordinates, available output and full operating limits require review.',
+        })),
         {
           role: 'context',
           text: `${PDF_SOURCE_LAYOUT}: ${r.proof}`,
@@ -812,7 +1068,11 @@ export function qualifyPdfLayout(
         },
       ],
       qualifier: PDF_SOURCE_LAYOUT,
-      qualifier_version: version,
+      qualifier_version: deratingAxis.length
+        ? `${version}+pdf-input-derating-axis.v1`
+        : referenceStc
+          ? `${version}+pdf-pv-reference-context.v1`
+          : version,
       qualification_state: 'structurally_supported',
     });
     // Literal tuple fan-out is source selection, not a calculated dimension or

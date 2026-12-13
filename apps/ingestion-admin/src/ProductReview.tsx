@@ -85,6 +85,22 @@ export function ProductReview({
   const approvedQualifiedIds = Object.keys(qualifiedSelections).filter(
     (id) => qualifiedSelections[id],
   );
+  const unselectedFields =
+    review?.fields.filter(
+      (field) =>
+        field.selectable &&
+        !decisions[field.path] &&
+        field.candidate_fact_ids.length === 1 &&
+        !field.proposals.some((proposal) =>
+          proposal.evidence.some((fact) =>
+            fact.conflicts?.some((item) => item.outcome === 'conflict'),
+          ),
+        ),
+    ) ?? [];
+  const unselectedAssertions =
+    review?.qualified_values?.filter(
+      (assertion) => !Object.hasOwn(qualifiedSelections, assertion.id),
+    ) ?? [];
   const canApprove =
     !!job.candidate?.present &&
     job.semantic_review?.complete !== false &&
@@ -94,6 +110,19 @@ export function ProductReview({
     !!role &&
     acknowledged &&
     (approved.length > 0 || approvedQualifiedIds.length > 0);
+  function selectRemaining() {
+    setDecisions((current) => ({
+      ...current,
+      ...Object.fromEntries(unselectedFields.map((field) => [field.path, 'approve'])),
+    }));
+    setQualifiedSelections((current) => ({
+      ...current,
+      ...Object.fromEntries(unselectedAssertions.map((assertion) => [assertion.id, true])),
+    }));
+    // The human acknowledgement covers the selected evidence, including any
+    // newly selected items. Selecting a group performs no API operation.
+    setAcknowledged(false);
+  }
   function confirm(action: 'approve' | 'reject' | 'defer') {
     const selections: ProductionPromotionDecisions = {
       approved_fields: approved,
@@ -490,6 +519,14 @@ export function ProductReview({
             <h3>Product review actions</h3>
             {job.candidate?.present && (
               <>
+                {!review?.truncated &&
+                  job.semantic_review?.complete !== false &&
+                  unselectedFields.length + unselectedAssertions.length > 1 && (
+                    <button type="button" onClick={selectRemaining}>
+                      Select {unselectedFields.length} remaining fields and{' '}
+                      {unselectedAssertions.length} qualified assertions
+                    </button>
+                  )}
                 <label>
                   Product role
                   <select value={role} onChange={(e) => setRole(e.target.value)}>

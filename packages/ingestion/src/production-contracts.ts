@@ -1584,6 +1584,7 @@ const qualifyFromBlock = (
     readonly qualifier: string;
     readonly qualifier_version: string;
     readonly pdf_layout_version: '1.0.0' | '2.0.0';
+    readonly retain_pdf_conditional_context: boolean;
   },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
@@ -1592,14 +1593,30 @@ const qualifyFromBlock = (
   if (block.kind === 'structured' && block.locator.kind === 'pdf') {
     if (block.locator.section === PDF_SOURCE_LAYOUT)
       return {
-        facts: [...qualifyPdfLayout(document, block, target, qualifiers.pdf_layout_version)],
+        facts: [
+          ...qualifyPdfLayout(
+            document,
+            block,
+            target,
+            qualifiers.pdf_layout_version,
+            qualifiers.retain_pdf_conditional_context,
+          ),
+        ],
         diagnostics,
       };
     const replacement = document.blocks
       .filter(
         (b) => b.locator.page === block.locator.page && b.locator.section === PDF_SOURCE_LAYOUT,
       )
-      .flatMap((b) => qualifyPdfLayout(document, b, target, qualifiers.pdf_layout_version));
+      .flatMap((b) =>
+        qualifyPdfLayout(
+          document,
+          b,
+          target,
+          qualifiers.pdf_layout_version,
+          qualifiers.retain_pdf_conditional_context,
+        ),
+      );
     // Select the newer confirmed relationship for the same source row instead
     // of feeding F both a scoped interpretation and v1's all-page unknown note.
     // Unrecovered rows continue through v1; historical artifacts are unchanged.
@@ -1964,6 +1981,7 @@ export const qualifyDocumentExtraction = (
     readonly qualifier?: string;
     readonly qualifier_version?: string;
     readonly pdf_layout_version?: '1.0.0' | '2.0.0';
+    readonly retain_pdf_conditional_context?: boolean;
   } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
@@ -2088,6 +2106,7 @@ export const qualifyDocumentExtraction = (
       qualifier: qualifiers.qualifier ?? 'production-qualified-fact',
       qualifier_version: qualifiers.qualifier_version ?? PRODUCTION_SCHEMA_VERSION,
       pdf_layout_version: qualifiers.pdf_layout_version ?? ('2.0.0' as const),
+      retain_pdf_conditional_context: qualifiers.retain_pdf_conditional_context ?? false,
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation
@@ -2118,7 +2137,39 @@ export const qualifyDocumentExtraction = (
     diagnostics.push(...original.diagnostics, ...(relation ? qualified.diagnostics : []));
   }
   const distinctFacts = [...new Map(facts.map((f) => [artifactDigest(f), f])).values()];
-  facts.splice(0, facts.length, ...distinctFacts);
+  // A local table can establish source wording and model ownership while the
+  // publication's complete qualification context remains unknown. The existing
+  // semantic hold prevents projection even when the row has an exact rating.
+  const partialPdf =
+    document.status === 'partially_extracted' &&
+    document.blocks.some(
+      (block) =>
+        block.locator.kind === 'pdf' && (block.kind === 'table' || block.kind === 'structured'),
+    );
+  facts.splice(
+    0,
+    facts.length,
+    ...distinctFacts.map((fact) =>
+      partialPdf
+        ? buildQualifiedFactArtifact({
+            ...fact,
+            source_capture: document.source_capture,
+            source_acquisition: document.source_acquisition,
+            qualifier_version: `${fact.qualifier_version}+pdf-partial-context.v1`,
+            evidence: [
+              ...(fact.evidence ?? []),
+              {
+                role: 'qualifier',
+                locator: fact.evidence?.find((item) => item.role === 'value')?.locator,
+                source_reference: fact.document_extraction,
+                context: qualifiedContext('unresolved', 'document-qualification'),
+                note: 'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.',
+              },
+            ],
+          })
+        : fact,
+    ),
+  );
 
   if (coverageTruncated) {
     diagnostics.push({
