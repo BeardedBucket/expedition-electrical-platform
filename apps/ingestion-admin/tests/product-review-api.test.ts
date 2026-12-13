@@ -48,10 +48,11 @@ async function fixture(
   candidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   resolved = false,
   resolvePrincipal?: () => string | undefined,
+  preparationRevision?: Parameters<typeof fixtureService>[3],
 ) {
   const root = await mkdtemp(join(tmpdir(), 'human-review-'));
   roots.push(root);
-  const service = fixtureService(join(root, 'jobs'), candidate);
+  const service = fixtureService(join(root, 'jobs'), candidate, false, preparationRevision);
   const canonical = join(root, 'canonical');
   const { mkdir } = await import('node:fs/promises');
   await mkdir(canonical);
@@ -937,66 +938,73 @@ describe('human review and guarded finalization API', () => {
     );
     expect(stage.qualified_values).toBe(0);
   });
-  it('approves offline Ekrano-shaped qualified-only evidence through the real operator API, then separately finalizes', async () => {
-    const f = await fixture('qualified');
-    const review = f.detail.product_review;
-    expect(review.fields).toEqual([]);
-    expect(review.qualified_values).toHaveLength(2);
-    const voltage = review.qualified_values.find(
-      (a: { target: string }) => a.target === 'electrical.input_voltage_v',
-    );
-    const dimensions = review.qualified_values.find(
-      (a: { target: string }) => a.target === 'dimensions_mm',
-    );
-    expect(voltage).toMatchObject({
-      value: { min: 8, max: 70 },
-      qualifiers: { kind: 'source_rating', electrical_domain: 'dc' },
-    });
-    expect(dimensions).toMatchObject({
-      value: { x: 187, y: 29.8, z: 124 },
-      qualifiers: {
-        physical_scope: {
-          kind: 'physical_body',
-          exclusions: ['connectors', 'mounting_accessories'],
+  it.each([
+    ['manufacturer-reconciliation.v1', 'electrical.input_voltage_v', 'source_rating'],
+    ['qualification-automation.v1', 'electrical.input_voltage_range_v', undefined],
+    ['qualification-automation.v2', 'electrical.input_voltage_range_v', undefined],
+  ] as const)(
+    'approves qualified-only evidence prepared with %s and separately finalizes',
+    async (revision, voltageTarget, kind) => {
+      const f = await fixture('qualified', false, undefined, revision);
+      const review = f.detail.product_review;
+      expect(review.fields).toEqual([]);
+      expect(review.qualified_values).toHaveLength(2);
+      const voltage = review.qualified_values.find(
+        (a: { target: string }) => a.target === voltageTarget,
+      );
+      const dimensions = review.qualified_values.find(
+        (a: { target: string }) => a.target === 'dimensions_mm',
+      );
+      expect(voltage).toMatchObject({
+        value: { min: 8, max: 70 },
+        qualifiers: { ...(kind ? { kind } : {}), electrical_domain: 'dc' },
+      });
+      expect(dimensions).toMatchObject({
+        value: { x: 187, y: 29.8, z: 124 },
+        qualifiers: {
+          physical_scope: {
+            kind: 'physical_body',
+            exclusions: ['connectors', 'mounting_accessories'],
+          },
         },
-      },
-    });
-    for (const assertion of review.qualified_values) {
-      expect(assertion.candidate_fact_ids.length).toBeGreaterThan(0);
-      expect(assertion.proposals[0].evidence[0].source_uri).toContain('https://');
-      expect(assertion.proposals[0].evidence[0].locators.length).toBeGreaterThan(0);
-    }
-    expect(f.job.preparation?.status).toBe('review_ready');
-    if (f.job.preparation?.status !== 'review_ready') throw new Error('Not prepared');
-    expect(f.job.preparation.bridge.candidate?.identity.manufacturer_part_number).toBeUndefined();
-    expect(f.job.preparation.bridge.candidate?.component_data.electrical).toBeUndefined();
-    expect(f.job.preparation.bridge.candidate?.component_data.dimensions_mm).toBeUndefined();
-    const human = {
-      ...f.human,
-      promotion_decisions: {
-        ...f.selections,
-        approved_fields: [],
-        approved_qualified_value_ids: review.qualified_values.map((a: { id: string }) => a.id),
-      },
-    };
-    const approval = constructApproval(f.job, 'approved', human);
-    expect(approval.review_package_snapshot).toBe(
-      reviewPackageSnapshot(f.job.preparation.review_package),
-    );
-    expect((await post(`${f.url}/review/approve`, human)).status).toBe(200);
-    expect(await readdir(f.canonical)).toEqual([]);
-    expect((await f.service.getJob(f.id)).finalization_request).toBeUndefined();
-    expect((await post(`${f.url}/finalize`, {})).status).toBe(400);
-    expect((await post(`${f.url}/finalize`, { write: true })).status).toBe(200);
-    const durable = await f.service.getJob(f.id);
-    expect(durable.final_result?.promotion.result.status).toBe('success');
-    expect(durable.final_result?.write_result.status).toBe('written');
-    const component = durable.final_result?.promotion.result.proposal;
-    expect(component?.qualified_values).toHaveLength(2);
-    expect(component?.electrical).toBeUndefined();
-    expect(component?.dimensions_mm).toBeUndefined();
-    expect(component?.verification_status).toBe('unverified');
-  });
+      });
+      for (const assertion of review.qualified_values) {
+        expect(assertion.candidate_fact_ids.length).toBeGreaterThan(0);
+        expect(assertion.proposals[0].evidence[0].source_uri).toContain('https://');
+        expect(assertion.proposals[0].evidence[0].locators.length).toBeGreaterThan(0);
+      }
+      expect(f.job.preparation?.status).toBe('review_ready');
+      if (f.job.preparation?.status !== 'review_ready') throw new Error('Not prepared');
+      expect(f.job.preparation.bridge.candidate?.identity.manufacturer_part_number).toBeUndefined();
+      expect(f.job.preparation.bridge.candidate?.component_data.electrical).toBeUndefined();
+      expect(f.job.preparation.bridge.candidate?.component_data.dimensions_mm).toBeUndefined();
+      const human = {
+        ...f.human,
+        promotion_decisions: {
+          ...f.selections,
+          approved_fields: [],
+          approved_qualified_value_ids: review.qualified_values.map((a: { id: string }) => a.id),
+        },
+      };
+      const approval = constructApproval(f.job, 'approved', human);
+      expect(approval.review_package_snapshot).toBe(
+        reviewPackageSnapshot(f.job.preparation.review_package),
+      );
+      expect((await post(`${f.url}/review/approve`, human)).status).toBe(200);
+      expect(await readdir(f.canonical)).toEqual([]);
+      expect((await f.service.getJob(f.id)).finalization_request).toBeUndefined();
+      expect((await post(`${f.url}/finalize`, {})).status).toBe(400);
+      expect((await post(`${f.url}/finalize`, { write: true })).status).toBe(200);
+      const durable = await f.service.getJob(f.id);
+      expect(durable.final_result?.promotion.result.status).toBe('success');
+      expect(durable.final_result?.write_result.status).toBe('written');
+      const component = durable.final_result?.promotion.result.proposal;
+      expect(component?.qualified_values).toHaveLength(2);
+      expect(component?.electrical).toBeUndefined();
+      expect(component?.dimensions_mm).toBeUndefined();
+      expect(component?.verification_status).toBe('unverified');
+    },
+  );
   it.each(['fields', 'qualified', 'both'] as const)(
     'mixed candidate explicitly selects %s',
     async (selection) => {

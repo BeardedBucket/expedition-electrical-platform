@@ -8,13 +8,14 @@ import {
 import { parseExactUnitValue, resolveUnit } from './units.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 
-export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v7';
+export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v8';
 export type SemanticInterpreter =
   | 'semantic-assertions.v2'
   | 'semantic-assertions.v3'
   | 'semantic-assertions.v4'
   | 'semantic-assertions.v5'
   | 'semantic-assertions.v6'
+  | 'semantic-assertions.v7'
   | typeof SEMANTIC_RULE_INTERPRETER;
 
 /** Project policy reviewed through code review, not product approval. Changes require the same
@@ -481,8 +482,11 @@ export const recognizeSemanticAssertion = (
   fact: QualifiedFactArtifact,
   peers: readonly QualifiedFactArtifact[] = [fact],
   rules: readonly SemanticRule[] = genericSemanticRules,
-  interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
+  revision: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
 ): SemanticAssertion | undefined => {
+  // V8 changes selection between two existing proposal representations. V7
+  // remains the underlying quantity grammar and can still replay independently.
+  const interpreter = revision === SEMANTIC_RULE_INTERPRETER ? 'semantic-assertions.v7' : revision;
   const originalLabel = clean(fact.metadata.source_label ?? '');
   // A closed trailing [unit] is an explicit source unit, not an alias. Preserve
   // the original label in the fact; unknown bracket text remains unmatched.
@@ -935,8 +939,8 @@ export const recognizeSemanticAssertion = (
     rule: {
       id: r.id,
       revision: r.revision,
-      digest: artifactDigest({ rule: r, interpreter }),
-      interpreter,
+      digest: artifactDigest({ rule: r, interpreter: revision }),
+      interpreter: revision,
       definition: { ...r },
     },
     source_fact_id: fact.id,
@@ -984,6 +988,7 @@ export const replaySemanticAssertion = (
     interpreter !== 'semantic-assertions.v4' &&
     interpreter !== 'semantic-assertions.v5' &&
     interpreter !== 'semantic-assertions.v6' &&
+    interpreter !== 'semantic-assertions.v7' &&
     interpreter !== SEMANTIC_RULE_INTERPRETER
   )
     return undefined;

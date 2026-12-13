@@ -7,6 +7,8 @@ import {
 import type { JsonValue } from './contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import { isSourceSemanticContext } from './qualified-context.js';
+import { replayInstalledSourceDrafts } from '@expedition/engineering-core/engineering-passport';
+import { verifiedInstalledCoverageCheck } from './production-coverage-consumer.js';
 
 export interface ExpectedSourceText {
   readonly text: string;
@@ -49,6 +51,27 @@ export interface ExpectedProductionFact {
       readonly instance_id: string;
       readonly quantity: string;
       readonly source_fact_id: string;
+      /** Claim automatic credit only for this proposal in the audited preparation. */
+      readonly production_proposal_id?: string;
+      /** Independent execution witness. The historical inventory deliberately
+       * remains immutable and its selector-only results are a separate baseline. */
+      readonly installed_witness?: {
+        readonly component_id: string;
+        readonly model: string;
+        readonly part_number: string | null;
+        readonly hardware_revision: string | null;
+        readonly locator: string;
+        readonly identity_locator: string;
+        readonly mode: string;
+        readonly direction: string;
+        readonly electrical_domain: string;
+        readonly original: JsonValue;
+        readonly normalized: JsonValue;
+        readonly basis: string;
+        readonly conditions: JsonValue;
+        readonly unresolved_conditions: JsonValue;
+        readonly requirement: JsonValue;
+      };
     };
   };
 }
@@ -69,6 +92,7 @@ export interface CoverageAuditOptions {
   readonly replayedConsumerCheck?: (
     expected: ExpectedProductionFact,
   ) => { readonly status: string; readonly evaluation_digest: string } | undefined;
+  readonly installedReceipt?: unknown;
 }
 
 const clean = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -174,6 +198,10 @@ export function auditProductionIngestCoverage(
   inventory: readonly ExpectedProductionFact[],
   options: CoverageAuditOptions = {},
 ) {
+  const installed =
+    options.installedReceipt === undefined
+      ? undefined
+      : replayInstalledSourceDrafts(options.installedReceipt);
   const review = result.status === 'review_ready' ? result : undefined;
   const interpretation = new Map(
     review?.bridge.reviewed_semantic_interpretation?.entries.map((entry) => [
@@ -364,7 +392,13 @@ export function auditProductionIngestCoverage(
         : expected.consumer
           ? 'consumer_trace_expected'
           : 'source_only',
-      consumer_evaluation: expected.consumer && options.replayedConsumerCheck?.(expected),
+      consumer_evaluation:
+        expected.consumer &&
+        (installed
+          ? verifiedInstalledCoverageCheck(installed, expected, review)
+          : expected.consumer.check?.production_proposal_id
+            ? undefined
+            : options.replayedConsumerCheck?.(expected)),
       consumer: expected.consumer?.name,
       projected_to_consumer_target: expected.consumer?.target
         ? supportingProposals.some(
@@ -479,6 +513,15 @@ export function auditProductionIngestCoverage(
       replayed_consumer: measure(
         (i) => !!inventory[i].consumer,
         (i) => !!observations[i].consumer_evaluation,
+      ),
+      automatic_consumer: measure(
+        (i) => !!inventory[i].consumer,
+        (i) => {
+          const execution = observations[i].consumer_evaluation;
+          return (
+            !!execution && 'origin' in execution && execution.origin === 'production_candidate'
+          );
+        },
       ),
     },
     observations,

@@ -97,7 +97,7 @@ unsplit. No rounding tolerance is invented.
 
 ## Interpretation and replay
 
-Current interpretation is `semantic-assertions.v7` / bridge v12. The immutable v6
+This repair introduced `semantic-assertions.v7` / bridge v12. The immutable v6
 catalog, ownership guards and v11 dispatch remain explicit and replayable, along
 with earlier versions. V7 adds closed quantity grammars only after frozen PDF
 rows reached production qualification: battery input operating range, charging
@@ -105,8 +105,10 @@ input range, DC input operation/standby current, maximum charger current,
 continuous/surge output-power wording, inverter/charger efficiency and backlight
 off current. Continuous source power expressed in VA is apparent output power;
 no real-power conversion is implied. Original labels, section/basis/condition
-wording and explicit parenthesized durations remain qualified. V7 alone accepts
-the new PDF producer's proven axis/body scope. No canonical target is added.
+wording and explicit parenthesized durations remain qualified. V7 introduced
+the PDF producer's proven axis/body scope. No canonical target was added.
+Fresh preparation uses the versioned qualification and proposal rules described
+in [manufacturer qualification automation](MANUFACTURER_QUALIFICATION_AUTOMATION.md).
 
 F remains source-native and precedes semantic comparison. A mapped proposal,
 candidate or confidence score does not approve, finalize, promote or verify a

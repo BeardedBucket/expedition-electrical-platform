@@ -6,6 +6,7 @@ export function layoutPdfSource(
   options: {
     method?: 'aligned' | 'painted' | 'ruled';
     sibling?: boolean;
+    familyRules?: boolean;
     duplicate?: boolean;
     missingIdentity?: boolean;
     crossing?: boolean;
@@ -33,10 +34,17 @@ export function layoutPdfSource(
     stream += text(40, 755, options.missingIdentity ? 'Other' : 'EX-42', 16);
     for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
   } else {
+    if (options.familyRules)
+      for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
     stream +=
       text(40, 710, 'Model') +
-      text(240, 710, options.missingIdentity ? 'Other' : 'EX-42') +
-      text(400, 710, options.duplicate ? 'EX-42' : 'EX-99');
+      text(240, 710, options.missingIdentity ? 'Other' : 'EX-42', options.familyRules ? 16 : 8) +
+      text(
+        options.familyRules ? 335 : 400,
+        710,
+        options.duplicate ? 'EX-42' : 'EX-99',
+        options.familyRules ? 16 : 8,
+      );
   }
   const rows = options.quantities
     ? [
@@ -64,7 +72,7 @@ export function layoutPdfSource(
         ? `32*125.2*102mm (${options.dimensions === 'explicit' ? 'W*H*D' : 'W*H'})`
         : value,
     );
-    if (method === 'aligned') stream += text(400, y, other);
+    if (method === 'aligned') stream += text(options.familyRules ? 335 : 400, y, other);
   }
   if (options.note)
     stream += text(

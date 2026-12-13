@@ -7,8 +7,9 @@ import {
 } from '../src/index.js';
 import { layoutPdfSource } from './fixtures/layout-pdf.js';
 
-const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}) =>
+const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, archived = false) =>
   prepareProductionIngestReview({
+    ...(archived ? { preparation_revision: 'manufacturer-reconciliation.v1' } : {}),
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
@@ -105,6 +106,21 @@ describe('independent PDF layout production mechanisms', () => {
         .raw_value,
     ).toBe('48 VDC');
   });
+  it('does not let an open-table seam override a printed multivariant axis', async () => {
+    const current = await prepare({ familyRules: true });
+    const archived = await prepare({ familyRules: true }, true);
+    const output = (r: typeof current) =>
+      r.qualified_facts
+        .filter((f) => f.metadata.source_label === 'DC output voltage')
+        .map((f) => f.metadata.raw_value);
+    expect(output(archived)).toEqual(expect.arrayContaining(['24 VDC', '24 VDC 12 VDC']));
+    expect(output(current)).toEqual(['24 VDC']);
+    expect(
+      current.document_extractions.some((d) =>
+        d.blocks.some((b) => b.kind === 'text_block' && b.content === '12 VDC'),
+      ),
+    ).toBe(true);
+  });
   it('versions generic meanings only after production recovers their source rows', async () => {
     const r = await prepare({ quantities: true });
     if (r.status !== 'review_ready') throw Error('not ready');
@@ -120,7 +136,7 @@ describe('independent PDF layout production mechanisms', () => {
     expect(
       r.proposals
         .filter((p) => p.semantic_assertions)
-        .every((p) => p.provenance.rule_version === 'production-semantic-bridge.v12'),
+        .every((p) => p.provenance.rule_version === 'production-semantic-bridge.v13'),
     ).toBe(true);
     expect(
       r.proposals

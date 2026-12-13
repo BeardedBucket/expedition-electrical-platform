@@ -35,6 +35,8 @@ export * from './production-candidate-bridge.js';
 export * from './production-review-package.js';
 export * from './production-ingest-workflow.js';
 export * from './production-coverage.js';
+export * from './production-coverage-consumer.js';
+export * from './production-supply-draft.js';
 export * from './profile-qualified-evidence.js';
 export * from './production-ingest-finalize.js';
 export * from './production-approval-bridge.js';

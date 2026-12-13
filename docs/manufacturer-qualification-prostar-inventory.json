@@ -1,0 +1,103 @@
+{
+  "scope": "Independent transfer cohort frozen before production extraction on 2026-12-12. Select PS-MPPT-25, using the 40 A and metered variants as ownership controls. The family HTML has a publisher-authored footnote row and different variant currents. The compact operation manual explicitly identifies the exact models and an optional monitoring accessory.",
+  "groups": {
+    "family": {
+      "source": {
+        "uri": "https://www.morningstarcorp.com/products/prostar-mppt/",
+        "content_digest": "sha256:b6820ae64ce4da28c1c9c86b26c5c9677915d59534591e9eb654a068eb0cfe79"
+      },
+      "applicability": "PS-MPPT-25",
+      "observations": [
+        {
+          "id": "charge-rating",
+          "source_label": "Charge Rating",
+          "source_value": "25 amps",
+          "assertion": { "text": "25 amps", "locator": { "row": 3, "column": 2 } },
+          "consumer": { "name": "Controller battery-side charge current" }
+        },
+        {
+          "id": "pv-voc",
+          "source_label": "Max. PV Open Circuit Voltage (Voc)",
+          "source_value": "120 volts",
+          "assertion": { "text": "120 volts", "locator": { "row": 4, "column": 2 } },
+          "consumer": {
+            "name": "Temperature-adjusted array open-circuit voltage against controller limit"
+          }
+        },
+        {
+          "id": "operating-power-12",
+          "source_label": "Nominal max. Operating Power** – 12 volt battery",
+          "source_value": "350W @45C",
+          "assertion": { "text": "350W @45C", "locator": { "row": 7, "column": 2 } },
+          "material_context": [
+            { "text": "12 volt battery", "scope": "label", "locator": { "row": 7, "column": 1 } },
+            { "text": "@45C", "scope": "value", "locator": { "row": 7, "column": 2 } }
+          ],
+          "consumer": {
+            "name": "Conditioned operating power, distinct from the absolute PV voltage limit"
+          }
+        },
+        {
+          "id": "battery-range",
+          "source_label": "Battery Voltage Range",
+          "source_value": "10-35V",
+          "assertion": { "text": "10-35V", "locator": { "row": 10, "column": 2 } },
+          "consumer": { "name": "Battery-side voltage envelope" }
+        }
+      ]
+    },
+    "manual": {
+      "source": {
+        "uri": "https://www.morningstarcorp.com/wp-content/uploads/operation-manual-prostar-mppt-en.pdf",
+        "content_digest": "sha256:47a6922fde1edba48646ca2f9d6a4011cbceb85461eb40afe79103b1051c110b"
+      },
+      "applicability": "PS-MPPT-25",
+      "observations": [
+        {
+          "id": "rated-load",
+          "source_label": "Rated Load Current",
+          "source_value": "25A",
+          "assertion": { "text": "25A", "locator": { "page": 2 } },
+          "consumer": { "name": "Controller load-port current, independently of charge current" }
+        },
+        {
+          "id": "remote-meter",
+          "source_label": "Remote Meter",
+          "source_value": "RM-1",
+          "assertion": { "text": "RM-1", "locator": { "page": 11 } },
+          "consumer": { "name": "Optional monitoring peer over the documented RJ-11 Meter port" }
+        },
+        {
+          "id": "meterbus-mode",
+          "source_label": "Meterbus",
+          "source_value": "OFF",
+          "assertion": { "text": "Meterbus", "locator": { "page": 14 } },
+          "consumer": {
+            "name": "Switch 8 mode selection, separate from establishing peer behavior"
+          }
+        }
+      ]
+    },
+    "accessory": {
+      "source": {
+        "uri": "https://www.morningstarcorp.com/products/remote-meter/",
+        "content_digest": "sha256:25668ec4c10b566dd587c114bef9e82c472a267357b2b4703562f5ceb4fa20af"
+      },
+      "applicability": "RM-1",
+      "observations": [
+        {
+          "id": "meter-minimum-supply",
+          "source_label": "Minimum Operating Voltage",
+          "source_value": "8V",
+          "assertion": { "text": "8V" },
+          "consumer": { "name": "Accessory supply minimum, independent of the data link" }
+        }
+      ]
+    }
+  },
+  "independent_limits": [
+    "The website attaches a double-asterisk overload/limiting qualification to the nominal operating-power rows. The 12 V row is additionally qualified by 45 °C. The 24 V row and sibling values cannot supply that operating point.",
+    "The manual independently lists the controller and RM-1 relationship in section 2.5. Its switch 8 setting distinguishes MeterBus from Modbus. The accessory is for monitoring and cannot supply authority for a charging-control command.",
+    "No firmware minimum, protocol version, or RM-1 loss-of-link behavior was established for the selected pair. The RJ-11 interface and the accessory supply minimum do not establish an installed power feed."
+  ]
+}

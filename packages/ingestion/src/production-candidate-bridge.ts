@@ -41,6 +41,7 @@ import { isQualificationProvenance } from './qualified-context.js';
 import { previewHumanMapping } from './human-adjudication.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
 import { canonicalIdForIdentity } from './promotion.js';
+import { hasScopedHtmlSupply } from './html-supply-applicability.js';
 
 export interface ProductionCandidateBridgeInput {
   readonly intake: ProductIntake;
@@ -101,6 +102,10 @@ const applicableIdentity = (
     matches(binding.value, intake.manufacturer_part_number)
   )
     return { manufacturer_part_number: binding.value };
+  // Fresh supply facts keep the source's model authority even when the
+  // requested order code happens to have identical spelling.
+  if (binding.kind === 'exact_product' && hasScopedHtmlSupply(fact))
+    return binding.value === intake.product_model ? { model: binding.value } : undefined;
   if (binding.kind === 'exact_product' && matches(binding.value, intake.manufacturer_part_number))
     return { manufacturer_part_number: binding.value };
   if (binding.kind === 'exact_product' && matches(binding.value, intake.product_model))

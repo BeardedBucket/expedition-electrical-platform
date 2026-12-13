@@ -247,7 +247,7 @@ describe('production ingest review preparation', () => {
     const owned = result.qualified_facts.filter((fact) => fact.qualifier === 'native-model-review');
     expect(owned).toHaveLength(1);
     expect(owned[0]).toMatchObject({
-      qualifier_version: '2.0.0',
+      qualifier_version: '3.0.0+html-supply-applicability.v1',
       metadata: { raw_value: '8 to 70 VDC', applicability: { value: 'EX-1' } },
     });
     expect(owned[0].metadata.conditions?.[0]).toContain('current hardware edition');
