@@ -154,12 +154,14 @@ it('opens a projected replay directly on the read-only candidate inspection', as
   const api = client();
   vi.mocked(api.get).mockResolvedValue({
     ...detail,
-    candidate: { ...detail.candidate, id: 'candidate.1', present: true },
+    candidate: { ...detail.candidate!, id: 'candidate.1', present: true },
     product_review: {
       roles: [],
+      canonical_id: undefined,
       truncated: false,
       fields: [],
       candidate_facts: [],
+      topology_evidence: undefined,
       qualified_values: [
         {
           id: 'assertion.1',
