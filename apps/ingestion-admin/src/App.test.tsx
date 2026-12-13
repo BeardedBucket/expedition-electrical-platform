@@ -154,6 +154,23 @@ it('opens a projected replay directly on the read-only candidate inspection', as
   const api = client();
   vi.mocked(api.get).mockResolvedValue({
     ...detail,
+    candidate: { ...detail.candidate, id: 'candidate.1', present: true },
+    product_review: {
+      roles: [],
+      truncated: false,
+      fields: [],
+      candidate_facts: [],
+      qualified_values: [
+        {
+          id: 'assertion.1',
+          target: 'electrical.input_voltage_range_v',
+          value: { min: 8, max: 70 },
+          candidate_fact_ids: ['fact.1'],
+          qualifiers: { kind: 'source_rating', source_conditions: ['Retained source context'] },
+          proposals: [],
+        },
+      ],
+    },
     replay_inspection: {
       revision: 'review-readiness.v1',
       preparation_digest: 'sha256:example',
@@ -161,8 +178,11 @@ it('opens a projected replay directly on the read-only candidate inspection', as
   });
   render(<App client={api} />);
   expect(await screen.findByRole('heading', { name: 'Candidate review evidence' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Example Model' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'electrical.input_voltage_range_v' })).toBeVisible();
   expect(screen.getByText(/Read-only feature replay.*sha256:example/)).toBeVisible();
-  expect(screen.getByText(/No product candidate was produced for this replay/)).toBeVisible();
+  expect(screen.getByText('Conditions and scope').closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText('Retained source context')).not.toBeVisible();
   expect(screen.queryByRole('button', { name: /approve|finalize|reopen|defer|save/i })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Evidence / facts' }));
   expect(screen.getByRole('heading', { name: 'Qualified Evidence' })).toBeVisible();

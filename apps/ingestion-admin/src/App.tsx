@@ -79,10 +79,15 @@ function ReplayCandidate({ job }: { job: OperatorJobDetail }) {
           return (
             <article key={key}>
               <h3>{'path' in entry ? entry.path : entry.target}</h3>
-              <p>
+              <div>
                 Candidate value · <ReviewValue value={entry.display_value ?? entry.value} />
-              </p>
-              {'qualifiers' in entry && <ReviewValue value={entry.qualifiers} />}
+              </div>
+              {'qualifiers' in entry && (
+                <details>
+                  <summary>Conditions and scope</summary>
+                  <ReviewValue value={entry.qualifiers} />
+                </details>
+              )}
               <p>Candidate evidence · {entry.candidate_fact_ids.join(', ')}</p>
               {entry.proposals
                 .filter((proposal) => proposal.projected)
@@ -95,9 +100,9 @@ function ReplayCandidate({ job }: { job: OperatorJobDetail }) {
                     {proposal.evidence.map((fact) => (
                       <div key={fact.id}>
                         <h4>{fact.label ?? 'Source label unavailable'}</h4>
-                        <p>
+                        <div>
                           Source value · <ReviewValue value={fact.raw_value} /> {fact.unit}
-                        </p>
+                        </div>
                         <p>
                           {fact.applicability?.kind} · {fact.applicability?.value}
                         </p>
@@ -206,7 +211,7 @@ export function Review({
             <dd>{display(s.proposal_count)}</dd>
             <dt>Candidate present</dt>
             <dd>{display(s.candidate_present)}</dd>
-            <dt>Conflicts / unresolved</dt>
+            <dt>Reconciliation conflicts / unresolved groups</dt>
             <dd>
               {hasCandidate || s.conflict_count || s.unresolved_count
                 ? `${display(s.conflict_count)} / ${display(s.unresolved_count)}`
@@ -904,9 +909,16 @@ function JobPage({
       {job ? (
         <>
           {replay && (
-            <p role="status">
-              Read-only feature replay · {replay.revision} · {replay.preparation_digest}
-            </p>
+            <>
+              {section !== 'overview' && (
+                <h1>
+                  {job.summary.manufacturer} {job.summary.product_model}
+                </h1>
+              )}
+              <p role="status">
+                Read-only feature replay · {replay.revision} · {replay.preparation_digest}
+              </p>
+            </>
           )}
           {job.historical_review && (
             <p className="empty">

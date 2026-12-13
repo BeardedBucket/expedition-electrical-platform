@@ -81,6 +81,8 @@ zero qualified facts and partial or blocked acquisition independently of the
 review-package counter. The replay route shows the existing candidate and
 source-evidence views using projected DTOs from a separate GET-only archive
 server. Its revision and digest identify the preparation being inspected.
+Retained source conditions can be publication-length, so the replay cards
+keep them in a disclosure alongside the normalized candidate value.
 Live job endpoints supply ordinary job DTOs and do not grant replay authority.
 
 ## Remaining boundaries
