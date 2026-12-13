@@ -140,6 +140,58 @@ const client = (): OperatorApi => ({
     job_ids: [id],
   }),
 });
+it('does not present zero unresolved items as readiness for an empty preparation', async () => {
+  window.location.hash = `#/jobs/${id}`;
+  render(<App client={client()} />);
+  expect(await screen.findByText(/Preparation reached operator review/)).toBeVisible();
+  expect(screen.getByText(/No qualified facts were produced/)).toBeVisible();
+  expect(screen.getByText(/No product candidate is available for approval/)).toBeVisible();
+  expect(screen.queryByText(/0 unresolved items|0 review package items|0 \/ 0/)).toBeNull();
+});
+
+it('opens a projected replay directly on the read-only candidate inspection', async () => {
+  window.location.hash = '#/inspection/fixed.example/reviewable';
+  const api = client();
+  vi.mocked(api.get).mockResolvedValue({
+    ...detail,
+    candidate: { ...detail.candidate!, id: 'candidate.1', present: true },
+    product_review: {
+      roles: [],
+      canonical_id: undefined,
+      truncated: false,
+      fields: [],
+      candidate_facts: [],
+      topology_evidence: undefined,
+      qualified_values: [
+        {
+          id: 'assertion.1',
+          target: 'electrical.input_voltage_range_v',
+          value: { min: 8, max: 70 },
+          candidate_fact_ids: ['fact.1'],
+          qualifiers: { kind: 'source_rating', source_conditions: ['Retained source context'] },
+          proposals: [],
+        },
+      ],
+    },
+    replay_inspection: {
+      revision: 'review-readiness.v1',
+      preparation_digest: 'sha256:example',
+    },
+  });
+  render(<App client={api} />);
+  expect(await screen.findByRole('heading', { name: 'Candidate review evidence' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Example Model' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'electrical.input_voltage_range_v' })).toBeVisible();
+  expect(screen.getByText(/Read-only feature replay.*sha256:example/)).toBeVisible();
+  expect(screen.getByText('Conditions and scope').closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText('Retained source context')).not.toBeVisible();
+  expect(screen.queryByRole('button', { name: /approve|finalize|reopen|defer|save/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Evidence / facts' }));
+  expect(screen.getByRole('heading', { name: 'Qualified Evidence' })).toBeVisible();
+  expect(api.get).toHaveBeenCalledWith('replay-fixed.example');
+  expect(api.review).not.toHaveBeenCalled();
+});
+
 it('requires a human action to reopen an empty preparation without starting capture', async () => {
   const c = client();
   const snapshot = `sha256:${'a'.repeat(64)}`;
@@ -232,6 +284,7 @@ describe('ingestion admin operator interface', () => {
   it('summarizes populated preparation, partial acquisition and reviewable fields before details', () => {
     const job = {
       ...detail,
+      candidate: { ...detail.candidate, present: true },
       acquisition: {
         status: 'partially_acquired',
         issues: ['HTTP 503'],
@@ -276,7 +329,7 @@ describe('ingestion admin operator interface', () => {
     expect(screen.getByText(/3 ordinary fields|1 ordinary fields/)).toBeInTheDocument();
     expect(screen.getByText('weight_kg: 12')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Some sources failed');
-    expect(screen.queryByText('No promotable fields are currently available.')).toBeNull();
+    expect(screen.queryByText(/No product candidate is available for approval/)).toBeNull();
   });
   it('identifies candidate projection values as canonical and separate from source assertions', () => {
     render(
@@ -347,13 +400,21 @@ describe('ingestion admin operator interface', () => {
     window.location.hash = `#/jobs/${id}`;
     render(<App client={c} />);
     expect(
-      await screen.findByText(/Facts were recovered, but no fields reached candidate projection/),
+      await screen.findByText(/Facts were recovered. Candidate projection is empty/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Unresolved' }));
     expect(screen.getByText('source_label:capacity')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reviewable fields' }));
     expect(screen.queryByRole('button', { name: 'Approve selected assertions' })).toBeNull();
     expect(c.review).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    vi.mocked(c.get).mockResolvedValue({
+      ...job,
+      pipeline_summary: { ...job.pipeline_summary!, qualified_values: 1 },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh job' }));
+    expect(await screen.findByText(/0 fields · 1 qualified values/)).toBeInTheDocument();
+    expect(screen.queryByText(/Candidate projection is empty/)).not.toBeInTheDocument();
   });
   it('keeps review selections while navigating and leaves approval and write guarded', async () => {
     const job = {
@@ -412,7 +473,7 @@ describe('ingestion admin operator interface', () => {
     expect(
       screen.getByText(/This failed preparation is not eligible for approval/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/No promotable fields are currently available/)).toBeNull();
+    expect(screen.queryByText(/No product candidate is available for approval/)).toBeNull();
   });
   it('navigates to persisted batches and the batch creation surface', async () => {
     const api = client();
@@ -612,7 +673,7 @@ describe('ingestion admin operator interface', () => {
     expect(api.create).toHaveBeenCalledWith(detail.intake);
     expect(api.prepare).toHaveBeenCalledWith(id);
     expect(window.location.hash).toBe(`#/jobs/${id}`);
-    expect(screen.getByText(/No promotable fields are currently available/)).toBeInTheDocument();
+    expect(screen.getByText(/No product candidate is available for approval/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Evidence / facts' }));
     expect(screen.getByText('0 semantic proposals')).toBeInTheDocument();
     expect(screen.getByText(/^0 facts\./)).toBeInTheDocument();

@@ -57,6 +57,34 @@ Use a desktop viewport around 1440 CSS pixels and a real narrow viewport around 
 8. Search few/many passages, including positive and empty searches. Open the full source browser, select a passage and explicit roles, close with Escape and confirm restored focus/query/draft. Search beyond the first fifty entries.
 9. At narrow width, repeat correction and both explorers by keyboard. Inspect text wrapping, source values, tables/identifiers, focused help, primary save, status/error readability, focus restoration and absence of whole-page horizontal scroll or unnecessary nested scrolling.
 
+## Grouped candidate selection
+
+A reviewer can select remaining single-fact fields and qualified assertions
+together after semantic review is complete. Explicit exclusions and qualified
+assertions the reviewer has cleared are preserved. Disputed fields and fields
+requiring a supporting fact choice remain individual decisions. Group selection
+affects only the current form and clears evidence acknowledgement so the
+reviewer must confirm the enlarged selection. The existing confirmation sends
+explicit selections with the current lifecycle snapshot. Server validation,
+CAS, separate canonical write and engineering verification still own their
+respective transitions. Reviewer labels are entered under the trusted-local
+policy. Authenticated reviewer identity is a future deployment concern.
+
+When the displayed semantic or lifecycle snapshot changes, discard pending
+approval confirmation, selections and acknowledgement. An approval initiated
+against an older response still depends on the server's snapshot check.
+
+## Retained replay inspection
+
+`review_ready` names a workflow stage. The overview calls out absent candidates,
+zero qualified facts and partial or blocked acquisition independently of the
+review-package counter. The replay route shows the existing candidate and
+source-evidence views using projected DTOs from a separate GET-only archive
+server. Its revision and digest identify the preparation being inspected.
+Retained source conditions can be publication-length, so the replay cards
+keep them in a disclosure alongside the normalized candidate value.
+Live job endpoints supply ordinary job DTOs and do not grant replay authority.
+
 ## Remaining boundaries
 
 This UI does not add canonical properties or infer missing manufacturer meaning. Unavailable catalog concepts and genuine canonical-model gaps remain unresolved. Evidence search scans existing retained documents; DTO seed generation and replay still use the existing evidence-storage architecture. Corpus-scale detached evidence duplication and eager seed construction remain performance/storage concerns for a separately scoped redesign. No broader documentation audit or foundational engineering change is part of this UX slice.

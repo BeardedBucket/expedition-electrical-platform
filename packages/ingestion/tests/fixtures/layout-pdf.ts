@@ -16,10 +16,17 @@ export function layoutPdfSource(
     quantities?: boolean;
     dimensions?: 'explicit' | 'incomplete';
     wrapped?: boolean;
+    secondPage?: boolean;
+    segmentedSummary?: boolean;
+    derating?: 'matched' | 'different-endpoint';
+    pvReference?: 'matched' | 'separate-block';
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
-    `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${s.replace(/[\\()]/g, '\\$&')}) Tj ET\n`;
+    `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${s
+      .replace(/[\\()]/g, '\\$&')
+      .replaceAll('²', '\\262')
+      .replaceAll('°', '\\260')}) Tj ET\n`;
   let stream = '0.5 w\n';
   const method = options.method ?? 'aligned';
   if (method === 'painted') {
@@ -34,10 +41,22 @@ export function layoutPdfSource(
     stream += text(40, 755, options.missingIdentity ? 'Other' : 'EX-42', 16);
     for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
   } else {
+    if (options.segmentedSummary) {
+      stream += text(40, 755, 'SPECIFICATION SUMMARY', 16);
+      for (const y of [732, 700, 670, 640, 610]) {
+        for (const [start, end] of [
+          [38, 230],
+          [235, 380],
+          [385, 545],
+        ]) {
+          stream += `${start} ${y} m ${end} ${y} l S\n`;
+        }
+      }
+    }
     if (options.familyRules)
       for (const y of [700, 670, 640, 610]) stream += `40 ${y} m 540 ${y} l S\n`;
     stream +=
-      text(40, 710, 'Model') +
+      (options.segmentedSummary ? '' : text(40, 710, 'Model')) +
       text(240, 710, options.missingIdentity ? 'Other' : 'EX-42', options.familyRules ? 16 : 8) +
       text(
         options.familyRules ? 335 : 400,
@@ -46,20 +65,35 @@ export function layoutPdfSource(
         options.familyRules ? 16 : 8,
       );
   }
-  const rows = options.quantities
+  if (options.pvReference) stream += text(40, 750, 'ELECTRICAL CHARACTERISTICS', 16);
+  const rows = options.derating
     ? [
-        [0, 'INPUT BATTERY VOLTAGE RANGE', '9.1 - 17 VDC', '18.1 - 34 VDC'],
-        [1, 'INVERTER EFFICIENCY (PEAK)', '90%', '91%'],
-        [2, 'CONTINUOUS POWER OUTPUT AT 25 C', '2200 VA', '4000 VA'],
+        [0, 'DC VOLTAGE', '12 VDC', '24 VDC'],
+        [1, 'VOLTAGE RANGE Note.4', '16.8 ~ 33.6Vdc', '32 ~ 60Vdc'],
+        [2, 'RATED POWER', '120W', '240W'],
       ]
-    : [
-        [0, 'DC output voltage', options.sibling ? '48 VDC' : '24 VDC', '12 VDC'],
-        [1, 'Continuous DC power', '400 W', '900 W'],
-        [2, 'Weight', '2 kg', '5 kg'],
-      ];
+    : options.pvReference
+      ? [
+          [0, 'Voltage Open Circuit Voc(V)', '24.34V', '32V'],
+          [1, 'Temperature Coefficient Of Voc', '-0.36%/K', '-0.5%/K'],
+          [2, 'Power Output(W)', '200W', '240W'],
+        ]
+      : options.quantities
+        ? [
+            [0, 'INPUT BATTERY VOLTAGE RANGE', '9.1 - 17 VDC', '18.1 - 34 VDC'],
+            [1, 'INVERTER EFFICIENCY (PEAK)', '90%', '91%'],
+            [2, 'CONTINUOUS POWER OUTPUT AT 25 C', '2200 VA', '4000 VA'],
+          ]
+        : [
+            [0, 'DC output voltage', options.sibling ? '48 VDC' : '24 VDC', '12 VDC'],
+            [1, 'Continuous DC power', '400 W', '900 W'],
+            [2, 'Weight', '2 kg', '5 kg'],
+          ];
   for (const [n, label, value, other] of rows as [number, string, string, string][]) {
     const y = 680 - n * 30;
-    if (options.wrapped && n === 0)
+    if (options.segmentedSummary && n === 0)
+      stream += text(50, y + 9, 'DC output') + text(60, y - 4, 'voltage');
+    else if (options.wrapped && n === 0)
       stream += text(50, y + 5, 'DC output') + text(50, y - 5, 'voltage');
     else if (options.fragments && n === 0)
       stream += text(50, y, 'DC output') + text(95, y, 'voltage');
@@ -67,12 +101,13 @@ export function layoutPdfSource(
     else stream += text(50, y, label);
     stream += text(
       options.crossing ? 100 : method === 'aligned' ? 240 : 250,
-      options.displaced && n === 0 ? y - 15 : y,
+      options.segmentedSummary ? y + 3 : options.displaced && n === 0 ? y - 15 : y,
       options.dimensions && n === 2
         ? `32*125.2*102mm (${options.dimensions === 'explicit' ? 'W*H*D' : 'W*H'})`
         : value,
     );
-    if (method === 'aligned') stream += text(options.familyRules ? 335 : 400, y, other);
+    if (method === 'aligned')
+      stream += text(options.familyRules ? 335 : 400, options.segmentedSummary ? y - 5 : y, other);
   }
   if (options.note)
     stream += text(
@@ -82,13 +117,45 @@ export function layoutPdfSource(
         ? 'Note: All ratings are specified at ambient temperature 25 C.'
         : 'Note: ratings depend on ambient temperature.',
     );
+  if (options.pvReference) {
+    stream += text(
+      options.pvReference === 'matched' ? 40 : 285,
+      590,
+      'STC: 1000W/m² Irradiance, 25°C module temperature, AM1.5g spectrum',
+      10,
+    );
+  }
+  if (options.derating)
+    stream += text(
+      40,
+      590,
+      '4. Derating may be needed under low input voltage. Please check the derating curve for more details.',
+    );
+  const hasSecondPage = options.secondPage || options.derating;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    hasSecondPage
+      ? '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>'
+      : '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   ];
+  if (hasSecondPage) {
+    const continuation = options.derating
+      ? text(105, 600, 'Output derating VS input voltage') +
+        text(208, 440, 'INPUT VOLTAGE') +
+        'BT /F1 8 Tf 0 1 -1 0 120 500 Tm (LOAD \\(%\\)) Tj ET\n' +
+        text(100, 465, 'B Type:') +
+        text(155, 465, '16.8') +
+        text(218, 465, '21.6') +
+        text(285, 465, options.derating === 'matched' ? '33.6' : '34')
+      : stream + text(40, 590, 'Note: All ratings require forced ventilation.');
+    objects.push(
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      `<< /Length ${continuation.length} >>\nstream\n${continuation}endstream`,
+    );
+  }
   let pdf = '%PDF-1.4\n';
   const offsets = [0];
   objects.forEach((o, n) => {
@@ -97,12 +164,12 @@ export function layoutPdfSource(
   });
   const xref = pdf.length;
   pdf +=
-    'xref\n0 6\n0000000000 65535 f \n' +
+    `xref\n0 ${offsets.length}\n0000000000 65535 f \n` +
     offsets
       .slice(1)
       .map((o) => `${String(o).padStart(10, '0')} 00000 n \n`)
       .join('') +
-    `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   const bytes = new TextEncoder().encode(pdf);
   return {
     requested_uri: 'https://example.test/layout.pdf',

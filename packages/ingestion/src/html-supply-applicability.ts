@@ -11,10 +11,13 @@ import {
 import { isQualificationProvenance, qualifiedContext } from './qualified-context.js';
 
 const revision = 'html-supply-applicability.v1';
+const namedSectionRevision = 'html-supply-applicability.v2';
 export const hasScopedHtmlSupply = (fact: QualifiedFactArtifact) =>
-  fact.qualifier_version?.endsWith(`+${revision}`) === true &&
-  fact.evidence?.some((item) => item.note === revision && isQualificationProvenance(item, fact)) ===
-    true;
+  [revision, namedSectionRevision].some(
+    (policy) =>
+      fact.qualifier_version?.endsWith(`+${policy}`) &&
+      fact.evidence?.some((item) => item.note === policy && isQualificationProvenance(item, fact)),
+  );
 
 type Element = DefaultTreeAdapterTypes.Element;
 type Node = DefaultTreeAdapterTypes.Node;
@@ -52,6 +55,7 @@ interface Context {
 export function scopeHtmlSupplyQualification(
   source: CapturedSource,
   document: DocumentExtractionArtifact,
+  allowNamedDisplaySections = false,
 ) {
   let paths: Map<Element, string> | undefined;
   const locate = (path: string) => {
@@ -68,7 +72,7 @@ export function scopeHtmlSupplyQualification(
   function inspect(
     fact: QualifiedFactArtifact,
     value: DocumentSourceLocation,
-  ): Context[] | undefined {
+  ): { holds: Context[]; separateDisplays: Context[] } | undefined {
     const tablePath = value.path?.replace(/\/tr\[\d+\]\/cell\[\d+\]$/, '');
     if (
       !value.row ||
@@ -105,18 +109,21 @@ export function scopeHtmlSupplyQualification(
     )
       return undefined;
     const held: Context[] = [];
+    const separateDisplays: Context[] = [];
     const add = (value: string, path: string) =>
       held.push({ text: value, locator: { kind: 'html', path } });
     const hold = (note: string, path: string) =>
       held.push({ note, locator: { kind: 'html', path } });
     // Explicit cross-references on this table, identity axis or supply row may
     // reach beyond the local section. Unmodeled targets cannot clear the hold.
-    const referenced = (node: Element): boolean =>
+    const referenced = (node: Element | undefined): boolean =>
+      !node ||
       node.attrs.some(
         (attr) =>
           ['aria-describedby', 'aria-details', 'headers'].includes(attr.name) ||
           (attr.name === 'href' && attr.value.includes('#')),
-      ) || elements(node).some(referenced);
+      ) ||
+      elements(node).some(referenced);
     const rawRows = elements(table).flatMap((child) =>
       child.tagName === 'tr' ? [child] : elements(child).filter((row) => row.tagName === 'tr'),
     );
@@ -174,14 +181,51 @@ export function scopeHtmlSupplyQualification(
       rowCells.set(cell.row, row);
     }
     let foreignSection = false;
-    for (const [row, members] of rowCells) {
+    let namedDisplaySection = false;
+    const orderedRows = [...rowCells];
+    for (const [index, [row, members]] of orderedRows.entries()) {
       if (row === 1 || row === value.row) continue;
       const [lead] = members;
       if (members.length === 1 && lead.column === 1 && lead.colspan === axisWidth) {
         // A full-width accessory heading gives the following rows independent
         // scope. A list of names can still describe an applicability split.
         foreignSection = accessory.test(lead.value);
-        if (foreignSection || sectionLabel.test(lead.value)) continue;
+        namedDisplaySection = false;
+        if (
+          allowNamedDisplaySections &&
+          row > value.row &&
+          !foreignSection &&
+          !condition.test(lead.value)
+        ) {
+          const names = lead.value.split('/').map((name) => name.trim());
+          const distinctlyNamed =
+            names.length > 1 &&
+            new Set(names).size === names.length &&
+            names.every(
+              (name) =>
+                /^[\w][\w -]*\d[\w -]*$/.test(name) &&
+                !cells.some((cell) => cell.row === 1 && cell.value.includes(name)),
+            );
+          // A second row must name every display before a following divider.
+          // Slash-delimited headings alone cannot exclude source restrictions.
+          // Use rendered DOM cells; no product name or connector implies compatibility.
+          if (distinctlyNamed && !referenced(rawRows[row - 1])) {
+            for (const [displayRow, group] of orderedRows.slice(index + 1)) {
+              if (group.length < 2) break;
+              if (
+                /^display resolution$/i.test(group[0].value) &&
+                group.some((cell) => names.every((name) => cell.value.includes(`${name}:`))) &&
+                !referenced(rawRows[displayRow - 1])
+              ) {
+                namedDisplaySection = true;
+                separateDisplays.push({ text: lead.value, locator: lead.source_location });
+                separateDisplays.push({ text: group[0].value, locator: group[0].source_location });
+                break;
+              }
+            }
+          }
+        }
+        if (foreignSection || namedDisplaySection || sectionLabel.test(lead.value)) continue;
       }
       if (
         !foreignSection &&
@@ -189,7 +233,8 @@ export function scopeHtmlSupplyQualification(
           /^(?:(?:general|table-wide) )?(?:operating )?(?:conditions?|restrictions?|notes?|applicability|validity)\b/i.test(
             lead.value,
           ) ||
-          members.some((cell) => condition.test(cell.value)))
+          members.some((cell) => condition.test(cell.value)) ||
+          (namedDisplaySection && referenced(rawRows[row - 1])))
       )
         add(members.map((cell) => cell.value).join(' '), lead.source_location.path ?? tablePath);
     }
@@ -274,7 +319,7 @@ export function scopeHtmlSupplyQualification(
     for (const [marker, rows] of anchors)
       if ((rows.has(1) || rows.has(value.row)) && !notes.has(marker))
         hold('Source note applicable to the identity or supply row is unresolved.', tablePath);
-    return held;
+    return { holds: held, separateDisplays };
   }
 
   return (qualification: DocumentQualificationResult): DocumentQualificationResult => ({
@@ -284,17 +329,26 @@ export function scopeHtmlSupplyQualification(
       const value = fact.evidence?.find((item) => item.role === 'value')?.locator;
       const context = value && inspect(fact, value);
       const evidence = [...(fact.evidence ?? [])];
-      if (context?.length === 0)
+      const policy = context?.separateDisplays.length ? namedSectionRevision : revision;
+      if (context?.holds.length === 0) {
         evidence.push({
           role: 'context',
           source_reference: document.source_capture,
           locator: value,
-          note: revision,
+          note: policy,
           context: qualifiedContext('qualification_provenance', 'document-qualification'),
         });
-      else if (context)
         evidence.push(
-          ...context.map((item) => ({
+          ...context.separateDisplays.map((item) => ({
+            ...item,
+            role: 'context' as const,
+            source_reference: document.source_capture,
+            context: qualifiedContext('qualification_provenance', 'document-qualification'),
+          })),
+        );
+      } else if (context)
+        evidence.push(
+          ...context.holds.map((item) => ({
             ...item,
             role: 'qualifier' as const,
             source_reference: document.source_capture,
@@ -304,10 +358,10 @@ export function scopeHtmlSupplyQualification(
       return buildQualifiedFactArtifact({
         ...fact,
         source_capture: document.source_capture,
-        qualifier_version: `${fact.qualifier_version}+${revision}`,
+        qualifier_version: `${fact.qualifier_version}+${policy}`,
         evidence,
         metadata:
-          context?.length === 0
+          context?.holds.length === 0
             ? fact.metadata
             : {
                 ...fact.metadata,

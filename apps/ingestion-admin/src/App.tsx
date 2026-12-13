@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AuthoredDraftView } from './AuthoredDraftView.js';
 import { AuthoredFactReview } from './AuthoredFactReview.js';
 import { ProductReview, SourceLink } from './ProductReview.js';
+import { ReviewValue } from './ReviewValue.js';
 import {
   api,
   type IntakeInput,
@@ -65,6 +66,70 @@ function Table({
   );
 }
 type ReviewSection = 'overview' | 'unresolved' | 'evidence' | 'sources' | 'diagnostics';
+
+function ReplayCandidate({ job }: { job: OperatorJobDetail }) {
+  const fields = job.product_review?.fields.filter((field) => field.selectable) ?? [];
+  const qualified = job.product_review?.qualified_values ?? [];
+  return (
+    <section>
+      <h2>Candidate review evidence</h2>
+      {job.candidate?.present ? (
+        [...fields, ...qualified].map((entry) => {
+          const key = 'path' in entry ? entry.path : entry.id;
+          return (
+            <article key={key}>
+              <h3>{'path' in entry ? entry.path : entry.target}</h3>
+              <div>
+                Candidate value · <ReviewValue value={entry.display_value ?? entry.value} />
+              </div>
+              {'qualifiers' in entry && (
+                <details>
+                  <summary>Conditions and scope</summary>
+                  <ReviewValue value={entry.qualifiers} />
+                </details>
+              )}
+              <p>Candidate evidence · {entry.candidate_fact_ids.join(', ')}</p>
+              {entry.proposals
+                .filter((proposal) => proposal.projected)
+                .map((proposal) => (
+                  <details key={proposal.id} open={entry === (fields[0] ?? qualified[0])}>
+                    <summary>Source evidence · {proposal.id}</summary>
+                    <p>
+                      {proposal.value_origin} · {proposal.canonical_unit ?? 'Unit unavailable'}
+                    </p>
+                    {proposal.evidence.map((fact) => (
+                      <div key={fact.id}>
+                        <h4>{fact.label ?? 'Source label unavailable'}</h4>
+                        <div>
+                          Source value · <ReviewValue value={fact.raw_value} /> {fact.unit}
+                        </div>
+                        <p>
+                          {fact.applicability?.kind} · {fact.applicability?.value}
+                        </p>
+                        <p>
+                          <SourceLink uri={fact.source_uri} />
+                        </p>
+                        <details>
+                          <summary>Locators and retained context · {fact.id}</summary>
+                          <ReviewValue value={fact.locators} />
+                        </details>
+                      </div>
+                    ))}
+                  </details>
+                ))}
+            </article>
+          );
+        })
+      ) : (
+        <p>
+          No product candidate was produced for this replay. Inspect Evidence / facts and Unresolved
+          for retained information.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function Review({
   job,
   section = 'overview',
@@ -76,11 +141,23 @@ export function Review({
   const pipeline = job.pipeline_summary;
   const reviewable = job.product_review?.fields.filter((field) => field.selectable) ?? [];
   const qualified = job.product_review?.qualified_values ?? [];
+  const hasCandidate = job.candidate?.present === true;
+  const unresolvedCount =
+    job.review_package?.unresolved_count ?? job.review_package?.unresolved_items?.length;
+  const partialExtraction = job.extractions?.some(
+    (extraction) =>
+      extraction.status === 'partially_extracted' ||
+      extraction.qualification?.completeness === 'partial',
+  );
+  const limitedAcquisition =
+    job.acquisition?.status === 'blocked' || job.acquisition?.status === 'insufficient_sources';
   return (
     <>
       {section === 'overview' && (
         <section>
-          <div className="eyebrow">Job {s.id}</div>
+          <div className="eyebrow">
+            {job.replay_inspection ? 'Replay' : 'Job'} {s.id}
+          </div>
           <h1>{s.product_model}</h1>
           <p className={`state state-${s.state}`}>{s.state}</p>
           {s.state === 'preparing' && (
@@ -134,9 +211,11 @@ export function Review({
             <dd>{display(s.proposal_count)}</dd>
             <dt>Candidate present</dt>
             <dd>{display(s.candidate_present)}</dd>
-            <dt>Conflicts / unresolved</dt>
+            <dt>Reconciliation conflicts / unresolved groups</dt>
             <dd>
-              {display(s.conflict_count)} / {display(s.unresolved_count)}
+              {hasCandidate || s.conflict_count || s.unresolved_count
+                ? `${display(s.conflict_count)} / ${display(s.unresolved_count)}`
+                : 'Inspect evidence and diagnostics'}
             </dd>
             {s.write_status !== undefined && (
               <>
@@ -148,7 +227,10 @@ export function Review({
             )}
           </dl>
           {s.state === 'review_ready' && (
-            <p>Preparation is ready for human review. Evidence and proposals remain provisional.</p>
+            <p>
+              Preparation reached operator review. Evidence and proposals remain provisional, and
+              their completeness varies by source.
+            </p>
           )}
           <h2>Pipeline health</h2>
           {pipeline ? (
@@ -205,20 +287,30 @@ export function Review({
                 : 'Source capture failed and no authoritative capture was retained. Check Sources and Diagnostics.'}
             </p>
           ) : null}
-          <h2>Human review</h2>
-          {job.historical_review ? (
-            <p>
-              {display(job.review_package?.unresolved_count)} unresolved items in the retained
-              review package.
-            </p>
-          ) : (
-            <p>
-              {job.product_review ? reviewable.length : 'Unknown'} ordinary fields and{' '}
-              {job.product_review ? qualified.length : 'Unknown'} qualified assertions are
-              selectable for human review. {display(job.review_package?.unresolved_count)} review
-              package items remain unresolved.
+          {limitedAcquisition && (
+            <p role="status">
+              Acquisition has unresolved requirements. Inspect Sources for the available captures
+              and any missing publications.
             </p>
           )}
+          {partialExtraction && (
+            <p role="status">
+              Extraction or qualification is partial. Inspect Evidence / facts for the retained
+              scope and unresolved restrictions.
+            </p>
+          )}
+          <h2>{job.replay_inspection ? 'Candidate inspection' : 'Human review'}</h2>
+          {hasCandidate &&
+            (job.historical_review ? (
+              <p>{display(unresolvedCount)} unresolved items in the retained review package.</p>
+            ) : (
+              <p>
+                {job.product_review ? reviewable.length : 'Unknown'} ordinary fields and{' '}
+                {job.product_review ? qualified.length : 'Unknown'} qualified assertions are{' '}
+                {job.replay_inspection ? 'available for inspection' : 'available for human review'}.{' '}
+                {display(unresolvedCount)} review package items remain unresolved.
+              </p>
+            ))}
           {job.historical_review ? null : reviewable.length || qualified.length ? (
             <ul>
               {reviewable.map((field) => (
@@ -233,39 +325,44 @@ export function Review({
                 </li>
               ))}
             </ul>
-          ) : s.state === 'review_ready' ? (
+          ) : s.state === 'review_ready' && !hasCandidate ? (
             <p className="empty">
-              No promotable fields are currently available. Inspect Unresolved and Evidence to
-              locate the stage where evidence stopped.
+              {(pipeline?.qualified_facts ?? s.fact_count) === 0 &&
+                'No qualified facts were produced. '}
+              No product candidate is available for approval. Review-package item counts do not
+              measure missing evidence.
             </p>
           ) : null}
           {pipeline?.qualified_facts &&
           pipeline.semantic_proposals &&
-          !pipeline.projected_fields ? (
+          !pipeline.projected_fields &&
+          !pipeline.qualified_values ? (
             <p>
-              Facts were recovered, but no fields reached candidate projection. Inspect proposal
-              dispositions and non-projected reasons in Unresolved.
+              Facts were recovered. Candidate projection is empty. Inspect proposal dispositions in
+              Unresolved.
             </p>
           ) : null}
           <h2>Next action</h2>
           <p>
-            {job.historical_review
-              ? 'Inspect the retained review package and source evidence.'
-              : s.state === 'created'
-                ? 'Start preparation.'
-                : s.state === 'review_ready'
-                  ? reviewable.length || qualified.length
-                    ? 'Inspect source evidence, then make an explicit human decision in Reviewable fields.'
-                    : 'Inspect unresolved evidence; defer or reject the review if it cannot be resolved.'
-                  : s.state === 'approved'
-                    ? 'A separate confirmed finalization action is available in Reviewable fields.'
-                    : s.state === 'review_deferred'
-                      ? 'Product review is paused. Explicitly resume it in Reviewable fields when ready; no automatic re-preparation occurs.'
-                      : s.state === 'preparation_failed'
-                        ? 'Inspect Diagnostics and Sources. This failed preparation is not eligible for approval.'
-                        : s.state === 'source_resolution_required'
-                          ? 'Provide an official source candidate.'
-                          : 'Inspect the current job state and diagnostics.'}
+            {job.replay_inspection
+              ? 'Inspect the replay evidence and candidate in the sections above.'
+              : job.historical_review
+                ? 'Inspect the retained review package and source evidence.'
+                : s.state === 'created'
+                  ? 'Start preparation.'
+                  : s.state === 'review_ready'
+                    ? reviewable.length || qualified.length
+                      ? 'Inspect source evidence, then make an explicit human decision in Reviewable fields.'
+                      : 'Inspect retained evidence and diagnostics to identify what is missing.'
+                    : s.state === 'approved'
+                      ? 'A separate confirmed finalization action is available in Reviewable fields.'
+                      : s.state === 'review_deferred'
+                        ? 'Product review is paused. Explicitly resume it in Reviewable fields when ready; no automatic re-preparation occurs.'
+                        : s.state === 'preparation_failed'
+                          ? 'Inspect Diagnostics and Sources. This failed preparation is not eligible for approval.'
+                          : s.state === 'source_resolution_required'
+                            ? 'Provide an official source candidate.'
+                            : 'Inspect the current job state and diagnostics.'}
           </p>
         </section>
       )}
@@ -451,7 +548,7 @@ export function Review({
         <section>
           <h2>Unresolved and unsupported</h2>
           <p>
-            These dispositions and reasons come from persisted preparation artifacts. Unknown values
+            These dispositions and reasons come from the preparation artifacts. Unknown values
             remain unknown; unsupported proposals are not eligible for projection.
           </p>
           {job.proposals?.filter((proposal) => proposal.disposition !== 'mapped').length ? (
@@ -705,15 +802,18 @@ function JobPage({
   id,
   client,
   authored = false,
+  initialSection,
 }: {
   id: string;
   client: OperatorApi;
   authored?: boolean;
+  initialSection?: ReviewSection | 'reviewable';
 }) {
   const [job, setJob] = useState<OperatorJobDetail>();
   const [section, setSection] = useState<ReviewSection | 'reviewable' | 'authored'>(
-    authored ? 'authored' : 'overview',
+    initialSection ?? (authored ? 'authored' : 'overview'),
   );
+  const replay = job?.replay_inspection;
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -728,7 +828,10 @@ function JobPage({
         if (stopped) return;
         setJob(next);
         setError('');
-        if (next.summary.state === 'created' || next.summary.state === 'preparing')
+        if (
+          !next.replay_inspection &&
+          (next.summary.state === 'created' || next.summary.state === 'preparing')
+        )
           timer = setTimeout(() => void poll(), 1000);
       } catch (error) {
         if (!stopped) setError(message(error));
@@ -776,14 +879,14 @@ function JobPage({
     <>
       {error && <p role="alert">{error}</p>}
       <button className="secondary" onClick={() => setRefresh((r) => r + 1)}>
-        Refresh job
+        {replay ? 'Reload replay' : 'Refresh job'}
       </button>
-      {job?.summary.state === 'created' && (
+      {!replay && job?.summary.state === 'created' && (
         <button disabled={starting} onClick={() => void prepare()}>
           {starting ? 'Starting preparation…' : 'Start preparation'}
         </button>
       )}
-      {job?.preparation_recovery && !job.authored_review?.editable && (
+      {!replay && job?.preparation_recovery && !job.authored_review?.editable && (
         <section>
           <p>
             {job.preparation_recovery.expected_lifecycle_snapshot
@@ -805,6 +908,18 @@ function JobPage({
       ))}
       {job ? (
         <>
+          {replay && (
+            <>
+              {section !== 'overview' && (
+                <h1>
+                  {job.summary.manufacturer} {job.summary.product_model}
+                </h1>
+              )}
+              <p role="status">
+                Read-only feature replay · {replay.revision} · {replay.preparation_digest}
+              </p>
+            </>
+          )}
           {job.historical_review && (
             <p className="empty">
               Historical preparation. The saved lifecycle state and evidence are preserved. The
@@ -822,25 +937,29 @@ function JobPage({
                 'sources',
                 'diagnostics',
               ] as const
-            ).map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={section === item ? 'active' : 'secondary'}
-                aria-current={section === item ? 'page' : undefined}
-                onClick={() => setSection(item)}
-              >
-                {item === 'authored'
-                  ? `Authored facts (${job.authored_review?.facts.length ?? 0})`
-                  : item === 'reviewable'
-                    ? job.historical_review
-                      ? 'Review status'
-                      : 'Reviewable fields'
-                    : item === 'evidence'
-                      ? 'Evidence / facts'
-                      : item[0].toUpperCase() + item.slice(1)}
-              </button>
-            ))}
+            )
+              .filter((item) => !replay || item !== 'authored')
+              .map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={section === item ? 'active' : 'secondary'}
+                  aria-current={section === item ? 'page' : undefined}
+                  onClick={() => setSection(item)}
+                >
+                  {item === 'authored'
+                    ? `Authored facts (${job.authored_review?.facts.length ?? 0})`
+                    : item === 'reviewable'
+                      ? replay
+                        ? 'Candidate review'
+                        : job.historical_review
+                          ? 'Review status'
+                          : 'Reviewable fields'
+                      : item === 'evidence'
+                        ? 'Evidence / facts'
+                        : item[0].toUpperCase() + item.slice(1)}
+                </button>
+              ))}
           </nav>
           {job.authored_review && (
             <p>
@@ -857,7 +976,8 @@ function JobPage({
           {section !== 'reviewable' && section !== 'authored' && (
             <Review job={job} section={section} />
           )}
-          {job.candidate && !job.historical_review && (
+          {section === 'reviewable' && replay && <ReplayCandidate job={job} />}
+          {!replay && job.candidate && !job.historical_review && (
             <div hidden={section !== 'reviewable'}>
               <ProductReview key={job.summary.id} job={job} client={client} onUpdate={setJob} />
             </div>
@@ -868,13 +988,13 @@ function JobPage({
               <Values value={job.review_package} />
             </section>
           )}
-          {section === 'reviewable' && !job.candidate && !job.historical_review && (
+          {section === 'reviewable' && !replay && !job.candidate && !job.historical_review && (
             <section>
               <h2>Reviewable fields</h2>
               <p>Candidate projection is not available; no product approval action is available.</p>
             </section>
           )}
-          {section === 'sources' && (
+          {section === 'sources' && !replay && (
             <SourceResolution job={job} client={client} onUpdate={setJob} />
           )}
         </>
@@ -1016,22 +1136,36 @@ export default function App({ client = api }: { client?: OperatorApi }) {
     }
   }
   const jobRoute = /^#\/jobs\/([^/]+)(?:\/(authored))?$/.exec(route);
-  const id = jobRoute?.[1];
+  const replayRoute =
+    /^#\/inspection\/([a-z0-9.-]+)(?:\/(reviewable|evidence|sources|unresolved|diagnostics))?$/.exec(
+      route,
+    );
+  const id = replayRoute ? `replay-${replayRoute[1]}` : jobRoute?.[1];
   const batchId = /^#\/batches\/([^/]+)$/.exec(route)?.[1];
   return (
     <>
       <header>
-        <a className="brand" href="#/" onClick={() => setInput(emptyIntake())}>
+        <a
+          className="brand"
+          href={replayRoute ? '/replays' : '#/'}
+          onClick={() => setInput(emptyIntake())}
+        >
           Expedition <span>Ingestion Admin</span>
         </a>
-        <nav>
-          <a href="#/" onClick={() => setInput(emptyIntake())}>
-            Add product
-          </a>
-          <a href="#/jobs">Recent jobs</a>
-          <a href="#/batches">Batches</a>
-          <a href="#/engineering-preparation">Engineering profiles</a>
-        </nav>
+        {replayRoute ? (
+          <nav>
+            <a href="/replays">Feature replay list</a>
+          </nav>
+        ) : (
+          <nav>
+            <a href="#/" onClick={() => setInput(emptyIntake())}>
+              Add product
+            </a>
+            <a href="#/jobs">Recent jobs</a>
+            <a href="#/batches">Batches</a>
+            <a href="#/engineering-preparation">Engineering profiles</a>
+          </nav>
+        )}
       </header>
       <main>
         {error && <p role="alert">{error}</p>}
@@ -1041,10 +1175,11 @@ export default function App({ client = api }: { client?: OperatorApi }) {
           </Suspense>
         ) : id ? (
           <JobPage
-            key={`${id}.${jobRoute?.[2] ?? ''}`}
+            key={route}
             id={id}
             client={client}
             authored={jobRoute?.[2] === 'authored'}
+            initialSection={replayRoute?.[2] as ReviewSection | 'reviewable' | undefined}
           />
         ) : route === '#/batches/new' ? (
           <BatchCreate client={client} />

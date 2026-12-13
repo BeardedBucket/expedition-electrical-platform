@@ -1,4 +1,5 @@
 import { qualifiedContext } from './qualified-context.js';
+import { hasCompletePdfText } from './pdf-layout-structure.js';
 import {
   PDF_VECTOR_STRUCTURE,
   pdfGridCells,
@@ -28,7 +29,7 @@ const keys = (v: Record<string, unknown>, expected: readonly string[]) =>
  */
 function readGrid(document: DocumentExtractionArtifact, block: DocumentBlock): PdfGrid | undefined {
   if (
-    document.status !== 'extracted' ||
+    !hasCompletePdfText(document) ||
     block.kind !== 'structured' ||
     block.locator.section !== PDF_VECTOR_STRUCTURE ||
     block.locator.kind !== 'pdf'
