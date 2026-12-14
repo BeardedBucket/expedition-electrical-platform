@@ -1,5 +1,10 @@
 import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  canonicalVerificationSnapshot,
+  hasCurrentCanonicalVerification,
+} from '@expedition/engineering-core/canonical-verification';
 import { DEFAULT_DOCUMENT_EXTRACTION_LIMITS } from './document-extraction.js';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import {
@@ -63,6 +68,8 @@ export interface SourceAcquisitionRequest {
   readonly adapter: SourceCaptureAdapter;
   readonly profiles?: readonly ManufacturerAcquisitionProfile[];
   readonly profile?: ManufacturerAcquisitionProfile;
+  /** Trusted local catalog input for exact-publication publisher attribution. */
+  readonly reviewed_publisher_catalog?: readonly ComponentLibraryRecord[];
   readonly policy?: SourceAcquisitionPolicy;
   readonly expected_content?: readonly ExpectedContentAssertion[];
 }
@@ -262,6 +269,68 @@ const sourceDeclaredPublisher = (
     },
   };
 };
+
+/** Publisher attribution can reuse a verified observation of these exact bytes.
+ * A catalog manufacturer label, matching hostname, or earlier publication at
+ * the same URL cannot supply this evidence. This adds metadata to a capture
+ * only. Existing source officiality, fact qualification and review still run. */
+function publisherFromReviewedPublication(
+  capture: ProductionSourceCaptureResult,
+  request: SourceAcquisitionRequest,
+): ProductionSourceCaptureResult {
+  const { artifact } = capture;
+  const catalog = request.reviewed_publisher_catalog;
+  if (
+    !catalog?.length ||
+    capture.disposition !== 'authoritative' ||
+    artifact.source_provenance?.publisher !== undefined ||
+    !artifact.final_uri ||
+    typeof artifact.content_digest !== 'string' ||
+    !/^sha256:[a-f0-9]{64}$/.test(artifact.content_digest)
+  )
+    return capture;
+  const { intake } = request;
+  const key = (value: string | null | undefined) => value?.trim().toLowerCase() || undefined;
+  const identity = catalog.filter(
+    (record) =>
+      key(record.manufacturer) === key(intake.manufacturer) &&
+      key(record.model) === key(intake.product_model) &&
+      key(record.part_number) === key(intake.manufacturer_part_number),
+  );
+  if (identity.length !== 1) return capture;
+  const record = identity[0];
+  const canonical = record as unknown as Record<string, unknown>;
+  if (!hasCurrentCanonicalVerification(canonical)) return capture;
+  const digest = artifact.content_digest.slice('sha256:'.length);
+  const evidence = (record.engineering_profile?.evidence ?? []).filter(
+    (item) =>
+      item.origin === 'source_stated' &&
+      key(item.model) === key(record.model) &&
+      item.source_url === artifact.final_uri &&
+      item.source_digest === digest &&
+      item.publisher.trim(),
+  );
+  const publishers = [...new Set(evidence.map((item) => item.publisher.trim()))];
+  if (publishers.length !== 1) return capture;
+  return {
+    ...capture,
+    artifact: {
+      ...artifact,
+      source_provenance: {
+        ...artifact.source_provenance,
+        publisher: publishers[0],
+        publisher_basis: 'reviewed_canonical_publication.v1',
+        publisher_observation: {
+          canonical_component_id: record.id,
+          canonical_verification_snapshot: canonicalVerificationSnapshot(canonical),
+          source_evidence_ids: evidence.map((item) => item.id).sort(),
+          canonical_uri: artifact.final_uri,
+          content_digest: artifact.content_digest,
+        },
+      },
+    },
+  };
+}
 
 const manualDocumentContextFor = (anchor: Element): string => {
   let parent = anchor.parentNode;
@@ -843,12 +912,13 @@ export const acquireOfficialSources = async (
       ...(profile ? { publisher: profile.publisher } : {}),
     },
   };
-  const seed = sourceDeclaredPublisher(
+  const declaredSeed = sourceDeclaredPublisher(
     await captureSourceForProduction(request.adapter, seedRequest, {
       snapshot_store: policy.snapshot_store,
       now: policy.now,
     }),
   );
+  const seed = publisherFromReviewedPublication(declaredSeed, request);
   const seedObservedBytes = seed.bytes_observed ?? seed.source?.body.bytes.byteLength ?? 0;
   const seedFinalOfficiality =
     seed.source && candidateOfficiality(seed.source.final_uri, domain) === 'official'

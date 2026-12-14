@@ -41,6 +41,7 @@ export interface ProductionIngestWorkflowRequest {
   readonly adapter: SourceCaptureAdapter;
   readonly profiles?: SourceAcquisitionRequest['profiles'];
   readonly profile?: SourceAcquisitionRequest['profile'];
+  readonly reviewed_publisher_catalog?: SourceAcquisitionRequest['reviewed_publisher_catalog'];
   readonly policy?: SourceAcquisitionRequest['policy'];
   readonly expected_content?: SourceAcquisitionRequest['expected_content'];
   /** Explicit replay of accepted preparation rules over pinned source bytes. */
@@ -98,7 +99,10 @@ export const prepareProductionIngestReview = async (
     request.preparation_revision === 'engineering-ingestion-contract.v1';
   const retainPartialStructure =
     composeEngineering || request.preparation_revision === 'review-readiness.v1';
-  const acquisition = await acquireOfficialSources(request);
+  const acquisition = await acquireOfficialSources({
+    ...request,
+    reviewed_publisher_catalog: composeEngineering ? request.reviewed_publisher_catalog : undefined,
+  });
   const source_acquisitions = acquisition.artifact ? [acquisition.artifact] : [];
   const captured = [
     acquisition.seed_capture,

@@ -32,6 +32,81 @@ const digest = (value: unknown): string | undefined => {
 const identityToken = (value: string | null | undefined) =>
   value?.trim().toLowerCase() || undefined;
 
+function pvReferenceCoverage(proposed: unknown, canonical: ComponentLibraryRecord) {
+  const profile = canonical.engineering_profile;
+  const published = at(proposed, 'pv') as Record<string, unknown> | undefined;
+  if (
+    !profile?.pv ||
+    !published ||
+    !proposed ||
+    typeof proposed !== 'object' ||
+    (at(proposed, 'manufacturer_revision') ?? null) !== profile.manufacturer_revision ||
+    Object.keys(proposed).some(
+      (key) =>
+        ![
+          'schema_version',
+          'component_id',
+          'model',
+          'manufacturer_revision',
+          'evidence',
+          'pv',
+        ].includes(key),
+    )
+  )
+    return undefined;
+  const memberKeys = [
+    'voc_v',
+    'vmp_v',
+    'isc_a',
+    'imp_a',
+    'pmax_w',
+    'reference_cell_c',
+    'irradiance_w_m2',
+    'spectrum',
+  ];
+  if (Object.keys(published).some((key) => !memberKeys.includes(key))) return undefined;
+  const assertedEvidence = at(proposed, 'evidence');
+  if (!Array.isArray(assertedEvidence) || !assertedEvidence.length) return undefined;
+  const exactSources = new Set(
+    profile.evidence
+      .filter((evidence) => evidence.origin === 'source_stated')
+      .map((evidence) => `${evidence.source_url} ${digest(evidence.source_digest)}`),
+  );
+  if (
+    assertedEvidence.some(
+      (evidence) =>
+        typeof evidence?.source_url !== 'string' ||
+        !digest(evidence?.source_digest) ||
+        !exactSources.has(`${evidence.source_url} ${digest(evidence.source_digest)}`),
+    )
+  )
+    return undefined;
+  const keys = Object.keys(published).sort();
+  for (const basis of ['reference_cell_c', 'irradiance_w_m2', 'spectrum'])
+    if (!keys.includes(basis)) return undefined;
+  const meaning = (member: unknown) => {
+    const value = at(member, 'value');
+    return typeof value === 'string' && /^am\s*1\.5\s*g$/i.test(value)
+      ? { value: 'AM1.5G' }
+      : { value, unit: at(member, 'unit') };
+  };
+  const existing = keys.map((key) => ({
+    path: `engineering_profile.pv.${key}`,
+    value: at(profile.pv, key),
+  }));
+  if (existing.some((entry) => entry.value === undefined)) return undefined;
+  // Provenance IDs differ when the same edition is extracted again. They own
+  // citations and do not change a typed STC value or the full reference basis.
+  return {
+    status: keys.every((key) =>
+      deterministicNormalizedValuesEqual(meaning(published[key]), meaning(at(profile.pv, key))),
+    )
+      ? ('covered_by_richer_rating' as const)
+      : ('different' as const),
+    existing,
+  };
+}
+
 const sameMeaning = (a: CanonicalQualifiedValue, b: CanonicalQualifiedValue) =>
   a.target === b.target &&
   deterministicNormalizedValuesEqual(a.qualifiers, b.qualifiers) &&
@@ -146,17 +221,20 @@ export function compareProductionCandidateToCanonical(
   )) {
     const proposed = at(candidate.component_data, target);
     const existing = at(canonical, target);
+    const pv =
+      target === 'engineering_profile' ? pvReferenceCoverage(proposed, canonical) : undefined;
     rows.push({
       target,
       fact_ids: factIds,
       proposed,
-      existing: existing === undefined ? [] : [{ path: target, value: existing }],
+      existing: pv?.existing ?? (existing === undefined ? [] : [{ path: target, value: existing }]),
       status:
-        existing === undefined
+        pv?.status ??
+        (existing === undefined
           ? 'no_comparable_claim'
           : deterministicNormalizedValuesEqual(proposed, existing)
             ? 'equivalent'
-            : 'different',
+            : 'different'),
     });
   }
 

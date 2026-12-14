@@ -21,6 +21,10 @@ import {
   evaluateInstalledSourceDrafts,
   replayInstalledSourceDrafts,
 } from '../packages/engineering-core/dist/engineering-passport.js';
+import {
+  buildPortableEngineeringEnvelope,
+  replayEngineeringEnvelope,
+} from '../packages/engineering-core/dist/engineering-envelope-replay.js';
 
 const [manifestArgument, destinationArgument] = process.argv.slice(2);
 if (!manifestArgument || !destinationArgument)
@@ -129,6 +133,68 @@ function auditBlockingLayer(observation) {
     return 'exact_current_consumer_witness_unavailable';
   return undefined;
 }
+async function fictionalTrackerPublication() {
+  const uri = 'https://tracker-fixture.example.test/specification';
+  const manufacturer = 'Fictional Array Controls';
+  const model = 'Current Reference Controller';
+  const code = 'FAC-15';
+  const rows = [
+    ['PV tracker test-input: terminals', 'fixture-input'],
+    ['Tracker test-input: maximum short-circuit current', '15 A'],
+  ];
+  const product = {
+    '@type': 'Product',
+    name: model,
+    model,
+    sku: code,
+    mpn: code,
+    additionalProperty: rows.map(([name, value]) => ({ '@type': 'PropertyValue', name, value })),
+  };
+  const organization = {
+    '@type': 'Organization',
+    name: manufacturer,
+    url: 'https://tracker-fixture.example.test/',
+  };
+  const text = `<html><body><main><h1>${model}</h1></main><script type="application/ld+json">${JSON.stringify(product)}</script><script type="application/ld+json">${JSON.stringify(organization)}</script></body></html>`;
+  const bytes = new Uint8Array(Buffer.from(text, 'utf8'));
+  const date = '2026-12-13T12:00:00Z';
+  const prepared = await prepareProductionIngestReview({
+    preparation_revision: revision,
+    intake: {
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: 'fixture.tracker-replay',
+      manufacturer,
+      product_model: model,
+      manufacturer_part_number: code,
+      official_product_uri: uri,
+    },
+    adapter: {
+      async capture() {
+        return {
+          status: 'success',
+          issues: [],
+          source: {
+            requested_uri: uri,
+            final_uri: uri,
+            media_type: 'text/html',
+            retrieved_at: date,
+            response_status: 200,
+            body: { bytes, text },
+            content_hash: hash(bytes),
+          },
+        };
+      },
+    },
+    policy: { now: () => date, max_captured_candidates: 0 },
+  });
+  const profile =
+    prepared.status === 'review_ready' &&
+    prepared.bridge.candidate?.component_data.engineering_profile;
+  if (!profile) throw Error('The project-authored tracker publication failed to compose.');
+  return { profile, source_digest: hash(bytes), preparation_digest: artifactDigest(prepared) };
+}
+
 for (const record of pinned.records) {
   const bytes = await readFile(record.export.file);
   const normalizedDigest = 'sha256:' + record.export.sha256.replace(/^sha256:/, '');
@@ -152,6 +218,7 @@ for (const record of pinned.records) {
     intake: archived.intake,
     source_resolution: archived.source_resolution,
     profile,
+    reviewed_publisher_catalog: canonicalRecords.map(({ record }) => record),
     preparation_revision: revision,
     adapter: {
       async capture(request) {
@@ -211,6 +278,62 @@ for (const record of pinned.records) {
           },
         )
       : null;
+  if (
+    record.label === 'fixed.newpowa' &&
+    candidate?.component_data.engineering_profile?.pv?.isc_a
+  ) {
+    const module = candidate.component_data.engineering_profile;
+    const fictional = await fictionalTrackerPublication();
+    const expectedSource = inventory?.observations.find((item) => item.id === 'isc');
+    const referenceA = Number(expectedSource?.source_value.match(/^(\d+(?:\.\d+)?)\s*A$/)?.[1]);
+    if (!Number.isFinite(referenceA))
+      throw Error('The independent module short-circuit observation is missing.');
+    const upperFactor = 1.1;
+    const maxCurrentA = 15;
+    for (const parallel of [1, 2]) {
+      const expectedCurrentA = parallel * referenceA * upperFactor;
+      const expectedStatus = expectedCurrentA <= maxCurrentA ? 'ELIGIBLE' : 'BLOCKED';
+      const receipt = replayEngineeringEnvelope(
+        buildPortableEngineeringEnvelope({
+          schema_version: 'engineering-envelope-input.v1',
+          profiles: [module, fictional.profile],
+          pv: {
+            controller_id: fictional.profile.component_id,
+            strings: Array.from({ length: parallel }, (_, index) => ({
+              id: `fixture-string-${index + 1}`,
+              module_id: module.component_id,
+              series_count: 1,
+              tracker_id: 'test-input',
+              terminal_id: 'fixture-input',
+            })),
+            current_upper_factors: {
+              isc: upperFactor,
+              imp: upperFactor,
+              rationale: 'A project-authored upper factor for this provisional current comparison.',
+            },
+          },
+        }),
+      );
+      const check = receipt.result.checks.find((item) => item.code === 'pv_short_circuit_current');
+      engineeringReceipts.push({
+        label: record.label,
+        origin: 'current_publisher_module_candidate_with_fictional_ingested_tracker',
+        independent_expectation: {
+          source_observation: expectedSource,
+          expectedCurrentA,
+          maxCurrentA,
+          expectedStatus,
+        },
+        same_status:
+          check?.status === expectedStatus &&
+          check.actual === expectedCurrentA &&
+          check.limit === maxCurrentA,
+        candidate_digest: artifactDigest(candidate),
+        fictional_controller: fictional,
+        receipt,
+      });
+    }
+  }
   const supplyExecution = priorExecution.diagnostics.find(
     (item) => record.label === `fixed.${item.product}`,
   );

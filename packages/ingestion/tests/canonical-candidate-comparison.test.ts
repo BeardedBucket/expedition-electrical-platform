@@ -137,4 +137,78 @@ describe('canonical candidate comparison', () => {
         ?.status,
     ).toBe('no_comparable_claim');
   });
+
+  it('recognizes the same PV reference from the same edition without removing richer evidence', () => {
+    const evidence: NonNullable<ComponentLibraryRecord['engineering_profile']>['evidence'][number] =
+      {
+        id: 'fixture.pv.reference',
+        source_url: 'https://fictional.test/pv',
+        publisher: 'Fictional Modules',
+        model: 'Module One',
+        manufacturer_revision: null,
+        retrieved_at: '2026-12-13T12:00:00Z',
+        locator: 'Specifications',
+        source_digest: publication.slice('sha256:'.length),
+        statement: 'Reference ratings',
+        conditions: [],
+        origin: 'source_stated',
+        rights: 'metadata_and_limited_facts_only',
+      };
+    const rated = <U extends string>(value: number, unit: U) => ({
+      value,
+      unit,
+      evidence_ids: [evidence.id],
+    });
+    const profile: NonNullable<ComponentLibraryRecord['engineering_profile']> = {
+      schema_version: 'engineering-profile.v1',
+      component_id: 'fixture.panel-one',
+      model: 'Module One',
+      manufacturer_revision: null,
+      evidence: [evidence],
+      pv: {
+        voc_v: rated(42, 'V'),
+        reference_cell_c: rated(25, 'degC'),
+        irradiance_w_m2: rated(1000, 'W/m2'),
+        spectrum: { value: 'AM1.5g', evidence_ids: [evidence.id] },
+      },
+    };
+    const record: ComponentLibraryRecord = {
+      id: profile.component_id,
+      manufacturer: 'Fictional Modules',
+      model: profile.model,
+      category: 'solar_module',
+      verification_status: 'unverified',
+      engineering_profile: { ...profile, pv: { ...profile.pv, max_system_v: rated(100, 'V') } },
+    };
+    const current = (proposed: typeof profile) =>
+      compareProductionCandidateToCanonical(
+        {
+          schema_version: '1.0',
+          id: 'candidate.pv',
+          identity_status: 'verified',
+          review_status: 'pending',
+          promotion_status: 'review_required',
+          identity: { manufacturer: record.manufacturer, model: record.model },
+          source_ids: [],
+          identity_source_ids: [],
+          fact_ids: [],
+          field_evidence: { engineering_profile: ['fixture.fact'] },
+          component_data: {
+            engineering_profile: proposed as unknown as ProductCandidate['component_data'],
+          },
+        },
+        record,
+        [],
+        [],
+      );
+    expect(current(profile).rows[0]?.status).toBe('covered_by_richer_rating');
+    expect(
+      current({ ...profile, pv: { ...profile.pv, reference_cell_c: rated(45, 'degC') } }).rows[0]
+        ?.status,
+    ).toBe('different');
+    expect(
+      current({ ...profile, evidence: [{ ...evidence, source_digest: 'f'.repeat(64) }] }).rows[0]
+        ?.status,
+    ).toBe('different');
+  });
 });
