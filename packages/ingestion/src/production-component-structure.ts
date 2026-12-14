@@ -1,0 +1,869 @@
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import type { JsonValue } from './contracts.js';
+import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
+import {
+  artifactDigest,
+  artifactReference,
+  deterministicSerialize,
+  PRODUCTION_SCHEMA_VERSION,
+  type QualifiedFactArtifact,
+  type SemanticProposal,
+} from './production-contracts.js';
+import { isQualificationProvenance } from './qualified-context.js';
+import { parseExactUnitValue } from './units.js';
+
+export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
+
+const identifier = '[a-z0-9][a-z0-9._-]*';
+const connectionLabel = new RegExp(
+  `^(ac|dc) (input|output|bidirectional) (?:power )?port (${identifier})$`,
+  'i',
+);
+const pathLabel = new RegExp(
+  `^(dc conversion|ac inversion|ac charging|ac transfer|solar conversion) path (${identifier})$`,
+  'i',
+);
+const pathValue = new RegExp(
+  `^from (${identifier}) to (${identifier})(?:; (isolated|non-isolated))?$`,
+  'i',
+);
+const dcOperatingLabel = new RegExp(`^dc conversion path (${identifier})\\s*:\\s*(.+)$`, 'i');
+const capability = {
+  'dc conversion': 'dc_to_dc_conversion',
+  'ac inversion': 'inversion',
+  'ac charging': 'charging',
+  'ac transfer': 'ac_transfer',
+  'solar conversion': 'solar_energy_conversion',
+} as const;
+
+const auxiliaryTargets = [
+  'connection_points',
+  'interaction_endpoints',
+  'conductive_relationships',
+  'switching',
+  'installation_requirements',
+  'integral_source_protection',
+  'ac_equipment',
+] as const;
+type AuxiliaryRoot = (typeof auxiliaryTargets)[number];
+const isAuxiliaryRoot = (target: string): target is AuxiliaryRoot =>
+  auxiliaryTargets.some((item) => item === target);
+type Root = 'ports' | 'power_paths' | 'capabilities' | 'battery_discharge_service' | AuxiliaryRoot;
+export const isComponentStructureTarget = (target: string): target is Root =>
+  [
+    'ports',
+    'power_paths',
+    'capabilities',
+    'battery_discharge_service',
+    ...auxiliaryTargets,
+  ].includes(target);
+type Port = NonNullable<ComponentLibraryRecord['ports']>[number];
+type Path = {
+  id: string;
+  type: (typeof capability)[keyof typeof capability];
+  from_port: string;
+  to_port: string;
+  isolated?: boolean;
+};
+type Range = { min: number; max: number };
+type DischargePart = { name: string; value: JsonValue };
+
+function allowOwnedRow(fact: QualifiedFactArtifact, headings: RegExp) {
+  const m = fact.metadata;
+  return (
+    ['exact', 'structurally_supported'].includes(fact.qualification_state ?? '') &&
+    ['exact_product', 'exact_mpn_or_sku', 'exact_sku'].includes(m.applicability.kind) &&
+    !!m.applicability.value &&
+    !m.alternative_interpretations?.length &&
+    !m.derivation &&
+    m.derived_value === undefined &&
+    !m.duration &&
+    !m.temperature_context &&
+    !m.revision_context &&
+    !fact.human_source &&
+    !!fact.evidence?.some((item) => item.role === 'value' && item.locator) &&
+    (m.conditions ?? []).every((text) => headings.test(text)) &&
+    (fact.evidence ?? []).every(
+      (item) =>
+        (item.role !== 'qualifier' && item.role !== 'context') ||
+        isQualificationProvenance(item, fact) ||
+        (item.context?.kind === 'source_semantic' && !!item.text && headings.test(item.text)),
+    )
+  );
+}
+
+function readPort(fact: QualifiedFactArtifact): Port | undefined {
+  const match = connectionLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  if (!match || !allowOwnedRow(fact, /^(?:electrical )?(?:power )?(?:ports|interfaces)$/i))
+    return undefined;
+  const domain = match[1].toLowerCase() as 'ac' | 'dc';
+  const direction = match[2].toLowerCase() as 'input' | 'output' | 'bidirectional';
+  const id = match[3].toLowerCase();
+  const raw = String(fact.metadata.raw_value).trim();
+  if (/^power connection$/i.test(raw) && !fact.metadata.source_unit)
+    return { id, domain, direction };
+  const voltage_v = readRange(raw, domain === 'ac' ? 'vac' : 'vdc');
+  if (!voltage_v || voltage_v.min <= 0 || fact.metadata.source_unit) return undefined;
+  return { id, domain, direction, voltage_v };
+}
+
+function readPath(fact: QualifiedFactArtifact): Path | undefined {
+  const match = pathLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  if (
+    !match ||
+    fact.metadata.source_unit ||
+    !allowOwnedRow(fact, /^(?:electrical )?(?:power paths|conversion paths|power flow)$/i)
+  )
+    return undefined;
+  const endpoints = pathValue.exec(String(fact.metadata.raw_value).trim());
+  if (!endpoints || endpoints[1].toLowerCase() === endpoints[2].toLowerCase()) return undefined;
+  return {
+    id: match[2].toLowerCase(),
+    type: capability[match[1].toLowerCase() as keyof typeof capability],
+    from_port: endpoints[1].toLowerCase(),
+    to_port: endpoints[2].toLowerCase(),
+    ...(endpoints[3] ? { isolated: endpoints[3].toLowerCase() === 'isolated' } : {}),
+  };
+}
+
+function readRange(raw: string, unit: string): Range | undefined {
+  const range = /^(-?\d+(?:\.\d+)?)\s*(?:to|–)\s*(-?\d+(?:\.\d+)?)\s*(\S+)$/i.exec(raw);
+  if (!range || range[3].toLowerCase() !== unit) return undefined;
+  const min = Number(range[1]);
+  const max = Number(range[2]);
+  return !Number.isFinite(min) || !Number.isFinite(max) || min > max ? undefined : { min, max };
+}
+
+const dischargePrefix = /^battery discharge service\s*[:–-]\s*(.+)$/i;
+const requiredDischarge = [
+  'port_id',
+  'terminal_voltage_v',
+  'cell_temperature_c',
+  'soc',
+  'bms',
+  'continuous_a',
+];
+
+function readDischarge(fact: QualifiedFactArtifact): DischargePart | undefined {
+  const label = dischargePrefix.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
+  if (
+    !label ||
+    !allowOwnedRow(fact, /^(?:battery )?(?:discharge service|discharge operating conditions)$/i)
+  )
+    return undefined;
+  const raw = String(fact.metadata.raw_value).trim();
+  const unit = fact.metadata.source_unit;
+  if (label === 'continuous current') {
+    const amperes = parseExactUnitValue(raw, unit);
+    if (amperes?.unit.dimension === 'current' && amperes.value > 0)
+      return { name: 'continuous_a', value: amperes.unit.toCanonical(amperes.value) };
+  }
+  if (unit) return undefined;
+  if (label === 'port' && new RegExp(`^${identifier}$`, 'i').test(raw))
+    return { name: 'port_id', value: raw.toLowerCase() };
+  if (label === 'terminal voltage') {
+    const value = readRange(raw, 'vdc');
+    if (value && value.min > 0) return { name: 'terminal_voltage_v', value };
+  }
+  if (label === 'cell temperature') {
+    const value = readRange(raw, '°c');
+    if (value) return { name: 'cell_temperature_c', value };
+  }
+  if (label === 'state of charge') {
+    const value = readRange(raw, '%');
+    if (value && value.min >= 0 && value.max <= 100)
+      return { name: 'soc', value: { min: value.min / 100, max: value.max / 100 } };
+  }
+  if (label === 'bms state' && /^permits discharge$/i.test(raw))
+    return { name: 'bms', value: 'permits_discharge' };
+  if (label === 'timed current') {
+    const duty =
+      /^(\d+(?:\.\d+)?)\s*A for (\d+(?:\.\d+)?)\s*s(?:; minimum repeat interval (\d+(?:\.\d+)?)\s*s)?$/i.exec(
+        raw,
+      );
+    if (
+      duty &&
+      duty
+        .slice(1)
+        .filter(Boolean)
+        .every((term) => Number.isFinite(Number(term)) && Number(term) > 0)
+    )
+      return {
+        name: 'timed',
+        value: {
+          maximum_a: Number(duty[1]),
+          maximum_s: Number(duty[2]),
+          ...(duty[3] ? { minimum_repeat_interval_s: Number(duty[3]) } : {}),
+        },
+      };
+  }
+  return undefined;
+}
+
+function uniqueFacts<T>(items: readonly T[], key: (item: T) => string): T[] | undefined {
+  const found = new Map<string, T>();
+  for (const item of items) {
+    const prior = found.get(key(item));
+    if (prior && deterministicSerialize(item) !== deterministicSerialize(prior)) return undefined;
+    found.set(key(item), item);
+  }
+  return [...found].sort(([a], [b]) => a.localeCompare(b)).map(([, item]) => item);
+}
+
+const pointLabel = new RegExp(`^connection point (${identifier}) on port (${identifier})$`, 'i');
+const torqueLabel = new RegExp(`^connection point (${identifier}) tightening torque$`, 'i');
+const endpointLabel = new RegExp(
+  `^(communication|control|sensing) (?:interface|endpoint) (${identifier})$`,
+  'i',
+);
+const contactLabel = new RegExp(`^conductive (?:contact|relationship) (${identifier})$`, 'i');
+const positionLabel = new RegExp(`^switch position (${identifier})$`, 'i');
+const controlledLabel = /^switch controlled (?:contacts|relationships)$/i;
+const partLabel = new RegExp(
+  `^required (accessory|mounting hardware|termination|factory lead) (${identifier})$`,
+  'i',
+);
+const settingLabel = new RegExp(`^installation setting (${identifier})$`, 'i');
+const integralLabel = new RegExp(`^integral source protection (${identifier})\\s*:\\s*(.+)$`, 'i');
+const acServiceLabel = /^single-phase ac service\s*:\s*(.+)$/i;
+const idList = (raw: string) => {
+  const values = raw
+    .toLowerCase()
+    .split(',')
+    .map((item) => item.trim());
+  return values.every((item) => new RegExp(`^${identifier}$`).test(item)) &&
+    new Set(values).size === values.length
+    ? values.sort()
+    : undefined;
+};
+const sourceRefId = (fact: QualifiedFactArtifact) =>
+  `production-source.${fact.source_capture.digest.slice(7, 31)}`;
+
+function readPhysicalPoint(fact: QualifiedFactArtifact) {
+  const label = pointLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  const raw = String(fact.metadata.raw_value).trim().toLowerCase();
+  if (
+    !label ||
+    !allowOwnedRow(fact, /^(?:terminal|connection point) specifications$/i) ||
+    !['field conductor terminal', 'mating connector', 'cartridge contact'].includes(raw)
+  )
+    return undefined;
+  return {
+    id: label[1].toLowerCase(),
+    port_id: label[2].toLowerCase(),
+    connection_kind: raw.replaceAll(' ', '_'),
+  };
+}
+
+function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const roles = [
+    'shore',
+    'generator',
+    'selector',
+    'transfer',
+    'combined',
+    'inverter',
+    'charger',
+    'panel',
+    'outlet',
+    'protection',
+  ];
+  const quantities = {
+    'continuous real power': ['real_w', 'W'],
+    'continuous apparent power': ['apparent_va', 'VA'],
+    'continuous rms current': ['rms_a', 'A'],
+  } as const;
+  const ranges = {
+    'voltage range': ['voltage_v', 'vac'],
+    'frequency range': ['frequency_hz', 'hz'],
+    'ambient temperature': ['ambient_c', '°c'],
+  } as const;
+  const result: Record<string, JsonValue> = {};
+  const continuous: Record<string, number> = {};
+  const ports: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const fact of facts) {
+    const key = acServiceLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
+    if (!key || seen.has(key) || !allowOwnedRow(fact, /^single-phase ac service$/i))
+      return undefined;
+    seen.add(key);
+    const text = String(fact.metadata.raw_value).trim();
+    if (Object.hasOwn(quantities, key)) {
+      const [field, symbol] = quantities[key as keyof typeof quantities];
+      const amount = exactAmount(text, fact.metadata.source_unit, symbol, true);
+      if (amount === undefined) return undefined;
+      continuous[field] = amount;
+    } else if (fact.metadata.source_unit) {
+      return undefined;
+    } else if (Object.hasOwn(ranges, key)) {
+      const [field, symbol] = ranges[key as keyof typeof ranges];
+      const range = readRange(text, symbol);
+      if (!range || (field !== 'ambient_c' && range.min <= 0)) return undefined;
+      result[field] = range;
+    } else if (key === 'equipment role' && roles.includes(text.toLowerCase())) {
+      result.role = text.toLowerCase();
+    } else if (key === 'waveform' && /^(?:pure sine wave|sinusoidal)$/i.test(text)) {
+      result.waveform = 'sinusoidal';
+    } else if (
+      /^(input|output|dc) port$/.test(key) &&
+      new RegExp(`^${identifier}$`, 'i').test(text)
+    ) {
+      ports[key.split(' ')[0]] = text.toLowerCase();
+    } else {
+      return undefined;
+    }
+  }
+  if (
+    Object.keys(continuous).length !== 3 ||
+    !Object.keys(ports).length ||
+    ['role', 'voltage_v', 'frequency_hz', 'ambient_c', 'waveform'].some(
+      (key) => !Object.hasOwn(result, key),
+    )
+  )
+    return undefined;
+  return { ...result, phases: 1, continuous, ports, source_ref_ids: [sourceRefId(facts[0])] };
+}
+
+function exactAmount(
+  raw: string,
+  metadataUnit: string | undefined,
+  expectedUnit: string,
+  zeroAllowed = false,
+) {
+  const match = /^(\d+(?:\.\d+)?)\s*([A-Za-z%]+)?$/.exec(raw);
+  const value = Number(match?.[1]);
+  return Number.isFinite(value) &&
+    (zeroAllowed || value > 0) &&
+    (match?.[2] ?? metadataUnit) === expectedUnit &&
+    (!metadataUnit || metadataUnit === expectedUnit)
+    ? value
+    : undefined;
+}
+
+function dcOperatingValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const names = {
+    'maximum input current': ['maximum_input_a', 'A'],
+    'maximum input power': ['maximum_input_w', 'W'],
+    'maximum output current': ['maximum_output_a', 'A'],
+    'maximum output power': ['maximum_output_w', 'W'],
+    'fixed efficiency': ['efficiency_fraction', '%'],
+  } as const;
+  const envelope: Record<string, JsonValue> = {};
+  const seen = new Set<string>();
+  for (const fact of facts) {
+    const label = dcOperatingLabel
+      .exec(fact.metadata.source_label?.trim() ?? '')?.[2]
+      .toLowerCase();
+    if (!label || seen.has(label) || !allowOwnedRow(fact, /^dc conversion operating limits$/i))
+      return undefined;
+    seen.add(label);
+    const text = String(fact.metadata.raw_value).trim();
+    if (Object.hasOwn(names, label)) {
+      const [field, symbol] = names[label as keyof typeof names];
+      const amount = exactAmount(text, fact.metadata.source_unit, symbol);
+      if (amount === undefined || (symbol === '%' && amount > 100)) return undefined;
+      envelope[field] = symbol === '%' ? amount / 100 : amount;
+    } else if (fact.metadata.source_unit) {
+      return undefined;
+    } else if (label === 'mode' && /^(?:charge|supply)$/i.test(text)) {
+      envelope.mode = text.toLowerCase();
+    } else if (label === 'input voltage range' || label === 'output voltage range') {
+      const range = readRange(text, 'vdc');
+      if (!range || range.min <= 0) return undefined;
+      envelope[label.startsWith('input') ? 'input_voltage_v' : 'output_voltage_v'] = range;
+    } else {
+      return undefined;
+    }
+  }
+  // The existing path consumer needs both independently published sides. Phase
+  // and peak/typical efficiencies cannot fill the fixed operating assumption.
+  const keys = [
+    ...Object.values(names).map(([name]) => name),
+    'mode',
+    'input_voltage_v',
+    'output_voltage_v',
+  ];
+  return keys.every((key) => Object.hasOwn(envelope, key))
+    ? { ...envelope, source_ref_id: sourceRefId(facts[0]) }
+    : undefined;
+}
+
+function integralValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const quantities = {
+    'maximum fault current': ['maximum_fault_a', 'A'],
+    'minimum fault current': ['minimum_fault_a', 'A'],
+    'maximum clearing time': ['maximum_clearing_s', 's'],
+    'minimum protected conductor ampacity': ['protected_conductor_minimum_a', 'A'],
+    'maximum dc time constant': ['dc_time_constant_max_ms', 'ms'],
+  } as const;
+  const ports = new Map<string, Record<string, number | string>>();
+  for (const fact of facts) {
+    const label = integralLabel.exec(fact.metadata.source_label?.trim() ?? '');
+    if (!label || !allowOwnedRow(fact, /^integral source protection$/i)) return undefined;
+    const port = label[1].toLowerCase();
+    const key = label[2].toLowerCase();
+    const row = ports.get(port) ?? {};
+    const raw = String(fact.metadata.raw_value).trim();
+    if (key === 'working voltage') {
+      const match = /^(\d+(?:\.\d+)?)\s*V(AC|DC)$/i.exec(raw);
+      if (
+        !match ||
+        fact.metadata.source_unit ||
+        !Number.isFinite(Number(match[1])) ||
+        Number(match[1]) <= 0 ||
+        row.working_voltage_v !== undefined
+      )
+        return undefined;
+      row.working_voltage_v = Number(match[1]);
+      row.domain = match[2].toLowerCase();
+    } else {
+      if (!Object.hasOwn(quantities, key)) return undefined;
+      const [property, unit] = quantities[key as keyof typeof quantities];
+      const token = /^(\d+(?:\.\d+)?)\s*([A-Za-z]+)?$/.exec(raw);
+      const value = Number(token?.[1]);
+      if (
+        !Number.isFinite(value) ||
+        value <= 0 ||
+        (token?.[2] ?? fact.metadata.source_unit) !== unit ||
+        (fact.metadata.source_unit && fact.metadata.source_unit !== unit) ||
+        row[property] !== undefined
+      )
+        return undefined;
+      row[property] = value;
+    }
+    ports.set(port, row);
+  }
+  const required = [
+    'working_voltage_v',
+    'maximum_fault_a',
+    'maximum_clearing_s',
+    'protected_conductor_minimum_a',
+  ];
+  // DC protection applicability requires the publication's time-constant bound
+  // in milliseconds. Continuous duty and switch current cannot supply it.
+  const incomplete = [...ports.values()].some(
+    (row) =>
+      required.some((field) => !Object.hasOwn(row, field)) ||
+      (row.domain === 'dc') !== Object.hasOwn(row, 'dc_time_constant_max_ms') ||
+      (typeof row.minimum_fault_a === 'number' &&
+        Number(row.maximum_fault_a) < row.minimum_fault_a),
+  );
+  if (incomplete) return undefined;
+  return [...ports]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([port_id, row]) => ({ port_id, source_ref_id: sourceRefId(facts[0]), ...row }));
+}
+
+function auxiliaryValue(
+  target: AuxiliaryRoot,
+  facts: readonly QualifiedFactArtifact[],
+): JsonValue | undefined {
+  if (target === 'integral_source_protection') return integralValue(facts);
+  if (target === 'ac_equipment') return acServiceValue(facts);
+  const label = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
+  const raw = (fact: QualifiedFactArtifact) => String(fact.metadata.raw_value).trim();
+  if (target === 'connection_points') {
+    const points = facts.filter((fact) => pointLabel.test(label(fact))).map(readPhysicalPoint);
+    const distinct =
+      points.every((point) => point !== undefined) && uniqueFacts(points, (point) => point.id);
+    if (!distinct || !distinct.length) return undefined;
+    const torques = facts
+      .filter((fact) => torqueLabel.test(label(fact)))
+      .map((fact) => {
+        const range = readRange(raw(fact), 'n·m');
+        const point = torqueLabel.exec(label(fact))![1].toLowerCase();
+        return range &&
+          range.min > 0 &&
+          allowOwnedRow(fact, /^(?:terminal|connection point) specifications$/i) &&
+          distinct.some((item) => item.id === point)
+          ? { id: point, torque_nm: range }
+          : undefined;
+      });
+    const ratings =
+      torques.every((item) => item !== undefined) && uniqueFacts(torques, (item) => item.id);
+    if (!ratings) return undefined;
+    return distinct.map((point) => {
+      const rating = ratings.find((item) => item.id === point.id);
+      return {
+        ...point,
+        ...(rating
+          ? {
+              termination_rating: {
+                torque_nm: rating.torque_nm,
+                source_ref_ids: [sourceRefId(facts[0])],
+              },
+            }
+          : {}),
+      };
+    });
+  }
+  if (target === 'interaction_endpoints') {
+    const endpoints = facts.map((fact) => {
+      const named = endpointLabel.exec(label(fact));
+      return named &&
+        /^present$/i.test(raw(fact)) &&
+        allowOwnedRow(fact, /^(?:logical |communication )?interfaces$/i)
+        ? { id: named[2].toLowerCase(), kind: named[1].toLowerCase() }
+        : undefined;
+    });
+    return endpoints.every((item) => item !== undefined)
+      ? uniqueFacts(endpoints, (item) => item.id)
+      : undefined;
+  }
+  if (target === 'conductive_relationships') {
+    const relationships = facts.map((fact) => {
+      const named = contactLabel.exec(label(fact));
+      const endpoints = new RegExp(
+        `^(port|connection point) (${identifier}) to (port|connection point) (${identifier})$`,
+        'i',
+      ).exec(raw(fact));
+      if (!named || !endpoints || !allowOwnedRow(fact, /^(?:switching|conductive relationships)$/i))
+        return undefined;
+      const participants = [
+        [endpoints[1], endpoints[2]],
+        [endpoints[3], endpoints[4]],
+      ].map(([kind, id]) => ({ kind: kind.toLowerCase().replace(' ', '_'), id: id.toLowerCase() }));
+      if (deterministicSerialize(participants[0]) === deterministicSerialize(participants[1]))
+        return undefined;
+      return { id: named[1].toLowerCase(), participants };
+    });
+    return relationships.every((item) => item !== undefined)
+      ? uniqueFacts(relationships, (item) => item.id)
+      : undefined;
+  }
+  if (target === 'switching') {
+    if (!facts.every((fact) => allowOwnedRow(fact, /^(?:switching|switch configurations)$/i)))
+      return undefined;
+    const controlRows = facts.filter((fact) => controlledLabel.test(label(fact)));
+    const controlled = controlRows.length === 1 && idList(raw(controlRows[0]));
+    if (!controlled) return undefined;
+    const positions = facts
+      .filter((fact) => positionLabel.test(label(fact)))
+      .map((fact) => {
+        const active = /^none$/i.test(raw(fact)) ? [] : idList(raw(fact));
+        return active?.every((id) => controlled.includes(id))
+          ? {
+              id: positionLabel.exec(label(fact))![1].toLowerCase(),
+              active_relationship_ids: active,
+            }
+          : undefined;
+      });
+    const configurations =
+      positions.every((item) => item !== undefined) && uniqueFacts(positions, (item) => item.id);
+    return configurations && configurations.length
+      ? { controlled_relationship_ids: controlled, configurations }
+      : undefined;
+  }
+  const parts = facts
+    .filter((fact) => partLabel.test(label(fact)))
+    .map((fact) => {
+      const part = partLabel.exec(label(fact))!;
+      const count = /^(\d+) required$/i.exec(raw(fact));
+      return count &&
+        Number.isSafeInteger(Number(count[1])) &&
+        Number(count[1]) > 0 &&
+        allowOwnedRow(fact, /^installation (?:parts|requirements)$/i)
+        ? {
+            id: part[2],
+            kind: part[1].toLowerCase().replaceAll(' ', '_'),
+            quantity: Number(count[1]),
+          }
+        : undefined;
+    });
+  const settings = facts
+    .filter((fact) => settingLabel.test(label(fact)))
+    .map((fact) => {
+      const choices = /^choices\s*:\s*(.+)$/i.exec(raw(fact));
+      const values = choices?.[1].split(',').map((item) => item.trim());
+      if (
+        !values?.every((item) => /^[a-z][a-z0-9._-]*$/i.test(item)) ||
+        new Set(values).size !== values.length ||
+        !allowOwnedRow(fact, /^installation (?:settings|requirements)$/i)
+      )
+        return undefined;
+      return {
+        id: settingLabel.exec(label(fact))![1].toLowerCase(),
+        setting: { kind: 'choice', values },
+      };
+    });
+  const requiredParts =
+    parts.every((item) => item !== undefined) && uniqueFacts(parts, (item) => item.id);
+  const validSettings =
+    settings.every((item) => item !== undefined) && uniqueFacts(settings, (item) => item.id);
+  if (!requiredParts || !validSettings) return undefined;
+  return {
+    version: 'equipment-installation-requirements.v1',
+    source_ref_ids: [sourceRefId(facts[0])],
+    ...(requiredParts.length ? { required_parts: requiredParts } : {}),
+    ...(validSettings.length ? { settings: validSettings } : {}),
+  };
+}
+
+/** The existing component schema owns these structures. Source rows establish
+ * each member and its exact owner. The common capture scope prevents joining
+ * product topology with a different edition's operating or fault assumptions. */
+export function composeComponentStructure(
+  target: Root,
+  facts: readonly QualifiedFactArtifact[],
+): JsonValue | undefined {
+  if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
+    return undefined;
+  if (target === 'ports') {
+    const ports = facts.map(readPort);
+    return ports.every((port) => port !== undefined)
+      ? (uniqueFacts(ports, (port) => port.id) as unknown as JsonValue)
+      : undefined;
+  }
+  if (target === 'battery_discharge_service') {
+    const observations = facts.map(readDischarge);
+    if (observations.some((part) => !part)) return undefined;
+    const members = uniqueFacts(observations as DischargePart[], (part) => part.name);
+    if (!members || requiredDischarge.some((name) => !members.some((part) => part.name === name)))
+      return undefined;
+    const timed = members.find((part) => part.name === 'timed');
+    const continuous = members.find((part) => part.name === 'continuous_a')!.value as number;
+    if (timed && (timed.value as { maximum_a: number }).maximum_a < continuous) return undefined;
+    return {
+      ...Object.fromEntries(members.map((part) => [part.name, part.value])),
+      source_ref_ids: [`production-source.${facts[0].source_capture.digest.slice(7, 31)}`],
+    };
+  }
+  if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts);
+  const paths = facts
+    .filter((fact) => !dcOperatingLabel.test(fact.metadata.source_label?.trim() ?? ''))
+    .map(readPath);
+  const distinct =
+    paths.every((path) => path !== undefined) && uniqueFacts(paths, (path) => path.id);
+  if (!distinct) return undefined;
+  return target === 'power_paths'
+    ? distinct.map((path) => {
+        const rows = facts.filter(
+          (fact) =>
+            dcOperatingLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase() ===
+            path.id,
+        );
+        const dcConversion =
+          path.type === 'dc_to_dc_conversion' ? dcOperatingValue(rows) : undefined;
+        return {
+          id: path.id,
+          capability_id: path.id,
+          from_port: path.from_port,
+          to_port: path.to_port,
+          ...(path.isolated !== undefined ? { isolated: path.isolated } : {}),
+          ...(dcConversion ? { dc_conversion: dcConversion } : {}),
+        };
+      })
+    : distinct.map((path) => ({
+        id: path.id,
+        type: path.type,
+        port_ids: [path.from_port, path.to_port].sort(),
+      }));
+}
+
+export function productionComponentProposals(
+  input: ProductionSemanticBridgeInput,
+): SemanticProposal[] {
+  const all = [...input.facts].sort((a, b) => a.id.localeCompare(b.id));
+  const labels = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
+  const ports = all.filter((fact) => connectionLabel.test(labels(fact)));
+  const pathRows = all.filter((fact) => pathLabel.test(labels(fact)));
+  const dcRows = all.filter((fact) => dcOperatingLabel.test(labels(fact)));
+  const byDcPath = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of dcRows) {
+    const id = dcOperatingLabel.exec(labels(fact))![1].toLowerCase();
+    byDcPath.set(id, [...(byDcPath.get(id) ?? []), fact]);
+  }
+  const incompleteDc = [...byDcPath.values()]
+    .filter((facts) => {
+      const id = dcOperatingLabel.exec(labels(facts[0]))![1].toLowerCase();
+      return (
+        !dcOperatingValue(facts) ||
+        !pathRows.some(
+          (path) =>
+            readPath(path)?.id === id &&
+            readPath(path)?.type === 'dc_to_dc_conversion' &&
+            facts.every((fact) => fact.source_capture.digest === path.source_capture.digest),
+        )
+      );
+    })
+    .flat();
+  const discharge = all.filter((fact) => dischargePrefix.test(labels(fact)));
+  const partialTimed = discharge.filter(
+    (fact) => /timed current$/i.test(labels(fact)) && !readDischarge(fact),
+  );
+  const dischargeMembers = discharge.filter((fact) => !partialTimed.includes(fact));
+  const auxiliaryLabels: Record<AuxiliaryRoot, readonly RegExp[]> = {
+    connection_points: [pointLabel, torqueLabel],
+    interaction_endpoints: [endpointLabel],
+    conductive_relationships: [contactLabel],
+    switching: [positionLabel, controlledLabel],
+    installation_requirements: [partLabel, settingLabel],
+    integral_source_protection: [integralLabel],
+    ac_equipment: [acServiceLabel],
+  };
+  const auxiliaryRows = auxiliaryTargets.map((target): [AuxiliaryRoot, QualifiedFactArtifact[]] => [
+    target,
+    all.filter((fact) => auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact)))),
+  ]);
+  const sources: [
+    Root | 'battery_discharge_service.timed' | 'power_paths.dc_conversion',
+    QualifiedFactArtifact[],
+  ][] = [
+    ['ports', ports],
+    ['capabilities', pathRows],
+    ['power_paths', [...pathRows, ...dcRows.filter((fact) => !incompleteDc.includes(fact))]],
+    ['power_paths.dc_conversion', incompleteDc],
+    ['battery_discharge_service', dischargeMembers],
+    ['battery_discharge_service.timed', partialTimed],
+    ...auxiliaryRows,
+  ];
+  const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
+  const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
+  const pointValues = composeComponentStructure(
+    'connection_points',
+    pointRows,
+  ) as unknown as ComponentLibraryRecord['connection_points'];
+  const contacts = composeComponentStructure(
+    'conductive_relationships',
+    contactRows,
+  ) as unknown as ComponentLibraryRecord['conductive_relationships'];
+  return sources
+    .filter(([, facts]) => facts.length)
+    .map(([target, facts]) => {
+      let proposed = isComponentStructureTarget(target)
+        ? composeComponentStructure(target, facts)
+        : undefined;
+      if (target === 'power_paths' || target === 'capabilities') {
+        const accepts = (port: string, direction: 'input' | 'output', domain: 'ac' | 'dc') =>
+          portValues?.some(
+            (item) =>
+              item.id === port &&
+              item.domain === domain &&
+              (item.direction === direction || item.direction === 'bidirectional'),
+          );
+        if (
+          !pathRows.every((fact) => {
+            const row = readPath(fact);
+            return (
+              row &&
+              accepts(
+                row.from_port,
+                'input',
+                row.type === 'charging' || row.type === 'ac_transfer' ? 'ac' : 'dc',
+              ) &&
+              accepts(
+                row.to_port,
+                'output',
+                row.type === 'inversion' || row.type === 'ac_transfer' ? 'ac' : 'dc',
+              ) &&
+              ports.every((port) => port.source_capture.digest === fact.source_capture.digest)
+            );
+          })
+        )
+          proposed = undefined;
+      }
+      if (target === 'battery_discharge_service' && proposed) {
+        const service = proposed as { port_id: string };
+        if (
+          !portValues?.some(
+            (port) =>
+              port.domain === 'dc' && port.direction !== 'input' && port.id === service.port_id,
+          ) ||
+          ports.some((port) => port.source_capture.digest !== facts[0].source_capture.digest)
+        )
+          proposed = undefined;
+      }
+      if (
+        target === 'connection_points' &&
+        proposed &&
+        (!pointValues?.every((point) => portValues?.some((port) => port.id === point.port_id)) ||
+          ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
+      )
+        proposed = undefined;
+      if (
+        target === 'conductive_relationships' &&
+        proposed &&
+        (!contacts?.every((contact) =>
+          contact.participants.every((part) =>
+            (part.kind === 'port' ? portValues : pointValues)?.some((item) => item.id === part.id),
+          ),
+        ) ||
+          [...ports, ...pointRows].some(
+            (fact) => fact.source_capture.digest !== facts[0].source_capture.digest,
+          ))
+      )
+        proposed = undefined;
+      if (
+        target === 'switching' &&
+        proposed &&
+        (!(proposed as { controlled_relationship_ids: string[] }).controlled_relationship_ids.every(
+          (id) => contacts?.some((contact) => contact.id === id),
+        ) ||
+          contactRows.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
+      )
+        proposed = undefined;
+      if (
+        target === 'integral_source_protection' &&
+        proposed &&
+        (!(proposed as { port_id: string; domain: 'ac' | 'dc' }[]).every((row) =>
+          portValues?.some(
+            (port) =>
+              port.id === row.port_id && port.domain === row.domain && port.direction !== 'input',
+          ),
+        ) ||
+          ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
+      )
+        proposed = undefined;
+      if (
+        target === 'ac_equipment' &&
+        proposed &&
+        (!Object.entries((proposed as { ports: Record<string, string> }).ports).every(
+          ([role, id]) =>
+            portValues?.some(
+              (port) =>
+                port.id === id &&
+                port.domain === (role === 'dc' ? 'dc' : 'ac') &&
+                (role === 'dc' || port.direction === role || port.direction === 'bidirectional'),
+            ),
+        ) ||
+          ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
+      )
+        proposed = undefined;
+      const refs = facts.map((fact) =>
+        artifactReference('qualified_fact', fact, fact.id, fact.schema_version),
+      );
+      const evidence = facts
+        .flatMap((fact) => [
+          fact.source_capture,
+          fact.source_acquisition,
+          fact.document_extraction,
+          ...(fact.evidence ?? []).map((item) => item.source_reference),
+        ])
+        .filter((item) => item !== undefined);
+      const item: Omit<SemanticProposal, 'id'> = {
+        schema_version: PRODUCTION_SCHEMA_VERSION,
+        artifact_kind: 'semantic_proposal',
+        target,
+        disposition: proposed === undefined ? 'unresolved' : 'mapped',
+        ...(proposed !== undefined ? { proposed_value: proposed } : {}),
+        provenance: {
+          method: 'rule',
+          rule_version: COMPONENT_STRUCTURE_REVISION,
+          rationale:
+            proposed === undefined
+              ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'
+              : 'Explicit same-publication product relationships compose into the existing component record.',
+        },
+        fact_refs: refs,
+        evidence_refs: [
+          ...new Map(evidence.map((ref) => [`${ref.kind}:${ref.digest}`, ref])).values(),
+        ].sort((a, b) => a.digest.localeCompare(b.digest)),
+        input_artifact_digests: [
+          artifactDigest(input.reconciliation),
+          ...refs.map((ref) => ref.digest),
+        ].sort(),
+      };
+      return { ...item, id: `semantic-proposal.${artifactDigest(item).slice(7, 31)}` };
+    });
+}

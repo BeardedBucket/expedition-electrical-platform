@@ -4,9 +4,11 @@ import {
   assertAuthoredAdmissionRequest,
   AuthoredAdmissionError,
   loadCanonicalCatalog,
+  compareProductionCandidateToCanonical,
   type ProductionApproval,
   type ProductIntake,
 } from '@expedition/ingestion';
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
@@ -964,8 +966,47 @@ export function createOperatorApi(
         });
         return;
       }
-      if (!jobMatch[2] && req.method === 'GET')
-        return send(res, 200, jobDetail(await service.getJob(jobMatch[1])));
+      if (!jobMatch[2] && req.method === 'GET') {
+        const job = await service.getJob(jobMatch[1]);
+        const detail = jobDetail(job);
+        const bridge =
+          job.preparation?.status === 'review_ready' ? job.preparation.bridge : undefined;
+        if (!canonicalRoot || !detail.product_review || !bridge?.candidate)
+          return send(res, 200, detail);
+        const candidate = bridge.candidate;
+        let comparison;
+        try {
+          const components = await loadCanonicalCatalog(canonicalRoot);
+          comparison = components.flatMap((raw) => {
+            if (
+              typeof raw.manufacturer !== 'string' ||
+              raw.manufacturer.trim().toLowerCase() !==
+                candidate.identity.manufacturer?.trim().toLowerCase()
+            )
+              return [];
+            const parsed = validateComponentLibraryRecord(raw);
+            if (!parsed.ok) throw Error('Canonical comparison encountered an invalid component.');
+            const result = compareProductionCandidateToCanonical(
+              candidate,
+              parsed.value,
+              bridge.facts,
+              bridge.sources,
+            );
+            return result.identity_matches ? [result] : [];
+          });
+        } catch {
+          // The live corpus can be unavailable while completing source review.
+          // Its availability does not alter the bound review package or decision.
+          return send(res, 200, {
+            ...detail,
+            product_review: { ...detail.product_review, canonical_comparison_unavailable: true },
+          });
+        }
+        return send(res, 200, {
+          ...detail,
+          product_review: { ...detail.product_review, canonical_comparisons: comparison },
+        });
+      }
       throw new RequestError(405, 'Method not allowed.');
     })().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : '';

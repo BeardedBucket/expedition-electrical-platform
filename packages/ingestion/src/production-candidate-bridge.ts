@@ -42,6 +42,11 @@ import { previewHumanMapping } from './human-adjudication.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
 import { canonicalIdForIdentity } from './promotion.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
+import {
+  composeProductionPvProfile,
+  PV_COMPOSITION_REVISION,
+} from './production-pv-composition.js';
+import { COMPONENT_STRUCTURE_REVISION } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
   readonly intake: ProductIntake;
@@ -262,6 +267,55 @@ export const buildProductionProductCandidate = (
     }[] = [];
     let reason: string | undefined;
     for (const fact of proposalFacts as QualifiedFactArtifact[]) {
+      const revision = proposal.provenance.rule_version;
+      if (
+        !useHumanMapping &&
+        (revision === PV_COMPOSITION_REVISION || revision === COMPONENT_STRUCTURE_REVISION)
+      ) {
+        const sourceResult = projectSource(fact, input);
+        if (!sourceResult.source) {
+          reason = sourceResult.reason;
+          break;
+        }
+        // The reviewed-semantic input check above replays the proposal. The
+        // candidate and promotion each recompose the complete profile separately.
+        const projectedFact: ProductFact = {
+          schema_version: '1.0',
+          id: `production-fact.${artifactDigest({ fact: artifactDigest(fact), proposal: proposal.id }).slice(7, 31)}`,
+          source_id: sourceResult.source.id,
+          field: effectiveTarget,
+          raw_label: fact.metadata.source_label!,
+          raw_value: fact.metadata.raw_value,
+          ...(fact.metadata.source_unit ? { raw_unit: fact.metadata.source_unit } : {}),
+          normalized_value: effectiveValue,
+          normalized_unit: 'structured',
+          ...(revision === PV_COMPOSITION_REVISION
+            ? { pv_reference_source: fact }
+            : { component_structure_source: fact }),
+          normalization: {
+            method: 'semantic_normalization',
+            method_version: revision,
+          },
+          extraction_method: 'other',
+          fact_state: 'provisional',
+          review_required: true,
+        };
+        staged.push({
+          source: sourceResult.source,
+          fact: projectedFact,
+          normalized: {
+            fact: projectedFact,
+            source: sourceResult.source,
+            canonical_field: effectiveTarget,
+            normalized_value: effectiveValue,
+            normalized_unit: 'structured',
+            dimension: 'structured',
+            source_authority: sourceResult.source.authority,
+            target_kind: 'canonical',
+          },
+        });
+        continue;
+      }
       // Frozen artifacts retain their historical interpretation, but replay is
       // not permission to discard now-identifiable source conditions or promote
       // a maximum as continuous. Abstain explicitly; never rewrite old evidence.
@@ -766,12 +820,10 @@ export const buildProductionProductCandidate = (
           ? { manufacturer_part_number: input.intake.manufacturer_part_number }
           : {}),
       };
-      const profile = composeAdjudicatedProfile(
-        input.intake,
-        canonicalIdForIdentity(identity),
-        profileFacts,
-        candidateSources,
-      );
+      const componentId = canonicalIdForIdentity(identity);
+      const profile = profileFacts.every((f) => f.pv_reference_source)
+        ? composeProductionPvProfile(identity, componentId, profileFacts, candidateSources)
+        : composeAdjudicatedProfile(input.intake, componentId, profileFacts, candidateSources);
       // Structural composition is not a manufacturer derivation. Each atomic
       // support fact retains its independent source proof; validation reconstructs
       // the complete profile from ALL contributing facts, never one selected leaf.

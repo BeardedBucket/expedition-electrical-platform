@@ -1,0 +1,237 @@
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import type {
+  CanonicalQualifiedValue,
+  ProductCandidate,
+  ProductFact,
+  ProductSource,
+} from './contracts.js';
+import { isCanonicalQualifiedValue } from './qualified-values.js';
+import { artifactDigest } from './production-contracts.js';
+import { deterministicNormalizedValuesEqual } from './reviewed-semantic.js';
+
+interface ComparisonRow {
+  readonly target: string;
+  readonly assertion_id?: string;
+  readonly fact_ids: readonly string[];
+  readonly proposed: unknown;
+  readonly existing: readonly { readonly path: string; readonly value: unknown }[];
+  readonly status: 'equivalent' | 'covered_by_richer_rating' | 'different' | 'no_comparable_claim';
+}
+
+const at = (value: unknown, path: string): unknown =>
+  path.split('.').reduce<unknown>((parent, member) => {
+    if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, member)) return undefined;
+    return (parent as Record<string, unknown>)[member];
+  }, value);
+
+const digest = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !/^(?:sha256:)?[a-f0-9]{64}$/i.test(value)) return undefined;
+  return value.replace(/^sha256:/i, '').toLowerCase();
+};
+
+const identityToken = (value: string | null | undefined) =>
+  value?.trim().toLowerCase() || undefined;
+
+const sameMeaning = (a: CanonicalQualifiedValue, b: CanonicalQualifiedValue) =>
+  a.target === b.target &&
+  deterministicNormalizedValuesEqual(a.qualifiers, b.qualifiers) &&
+  deterministicNormalizedValuesEqual(a.value, b.value);
+
+function sameNominalScope(assertion: CanonicalQualifiedValue) {
+  const q = assertion.qualifiers;
+  return (
+    ['battery.nominal_capacity_ah', 'battery.nominal_energy_wh'].includes(assertion.target) &&
+    'kind' in q &&
+    q.kind === 'source_rating' &&
+    (!q.rating_basis || q.rating_basis === 'nominal') &&
+    Object.keys(q).every((key) =>
+      ['kind', 'rating_basis', 'product_role', 'source_conditions'].includes(key),
+    ) &&
+    (q.source_conditions ?? []).every((text) =>
+      /^(?:voltage and capacity|battery capacity)$/i.test(text.trim()),
+    )
+  );
+}
+
+function batteryDischargeMeaning(proposal: CanonicalQualifiedValue) {
+  const q = proposal.qualifiers;
+  if (
+    proposal.target !== 'electrical.discharge_current_a' ||
+    !('kind' in q) ||
+    q.kind !== 'source_rating' ||
+    q.comparison ||
+    q.temperature_context ||
+    q.revision_context ||
+    q.battery_voltage_v !== undefined ||
+    q.measurement_basis ||
+    (q.electrical_domain && q.electrical_domain !== 'dc') ||
+    (q.direction && q.direction !== 'output')
+  )
+    return undefined;
+
+  // Only a closed vocabulary of quantity labels, headers and exact time literals
+  // can collapse to the existing typed member. Any other wording could limit use.
+  const clauses = (q.source_conditions ?? []).map((clause) => clause.trim().toLowerCase());
+  const continuousLabel =
+    /^(?:max(?:imum)?\.? )?continuous (?:battery )?discharge(?: current)?(?: amps)?$/;
+  const peakLabel =
+    /^(?:max(?:imum)?\.? )?(?:discharge peak|peak discharge)(?: current)?(?: amps)?$/;
+  const heading = /^(?:battery )?(?:current ratings|discharge ratings)$/;
+  const durationLiteral = /^(\d+(?:\.\d+)?)\s*(s|sec\.?|seconds?|min\.?|minutes?)$/;
+  const times = [
+    ...clauses.filter((text) => durationLiteral.test(text)),
+    ...(q.duration ? [q.duration.trim().toLowerCase()] : []),
+  ];
+  if (
+    (q.rating_basis === 'continuous' ||
+      (['maximum', 'rated_maximum'].includes(q.rating_basis ?? '') &&
+        clauses.some((text) => continuousLabel.test(text)))) &&
+    !times.length &&
+    clauses.every((text) => continuousLabel.test(text) || heading.test(text))
+  )
+    return { basis: 'continuous' as const };
+
+  if (
+    (q.rating_basis === 'peak' ||
+      (['maximum', 'rated_maximum'].includes(q.rating_basis ?? '') &&
+        clauses.some((text) => peakLabel.test(text)))) &&
+    times.length &&
+    clauses.every(
+      (text) => peakLabel.test(text) || heading.test(text) || durationLiteral.test(text),
+    )
+  ) {
+    const seconds = times.map((text) => {
+      const match = durationLiteral.exec(text);
+      return match && Number(match[1]) * (match[2].startsWith('m') ? 60 : 1);
+    });
+    if (typeof seconds[0] === 'number' && seconds[0] > 0 && seconds.every((v) => v === seconds[0]))
+      return { basis: 'peak' as const, duration_s: seconds[0] };
+  }
+  return undefined;
+}
+
+/** Comparison is a read-only review aid bound to a particular canonical snapshot.
+ * A richer match needs the same exact publication and modeled quantity, duration
+ * and applicability. The existing executable conditions stay on the canonical record. */
+export function compareProductionCandidateToCanonical(
+  candidate: ProductCandidate,
+  canonical: ComponentLibraryRecord,
+  facts: readonly ProductFact[],
+  sources: readonly ProductSource[],
+) {
+  const candidateIdentity = candidate.identity;
+  const requestedName = identityToken(candidateIdentity.model);
+  const canonicalName = identityToken(canonical.model);
+  const requestedOrderCode = identityToken(candidateIdentity.manufacturer_part_number);
+  const canonicalOrderCode = identityToken(canonical.part_number);
+  const identityMatches =
+    identityToken(candidateIdentity.manufacturer) === identityToken(canonical.manufacturer) &&
+    requestedOrderCode === canonicalOrderCode &&
+    (requestedName === canonicalName ||
+      (!!canonicalOrderCode &&
+        (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
+  const rows: ComparisonRow[] = [];
+  const result = {
+    version: 'canonical-candidate-comparison.v1' as const,
+    candidate_id: candidate.id,
+    canonical_id: canonical.id,
+    canonical_snapshot: artifactDigest(canonical),
+    identity_matches: identityMatches,
+    rows,
+  };
+  if (!identityMatches) return result;
+
+  for (const [target, factIds] of Object.entries(candidate.field_evidence).sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const proposed = at(candidate.component_data, target);
+    const existing = at(canonical, target);
+    rows.push({
+      target,
+      fact_ids: factIds,
+      proposed,
+      existing: existing === undefined ? [] : [{ path: target, value: existing }],
+      status:
+        existing === undefined
+          ? 'no_comparable_claim'
+          : deterministicNormalizedValuesEqual(proposed, existing)
+            ? 'equivalent'
+            : 'different',
+    });
+  }
+
+  const qualified = Array.isArray(candidate.component_data.qualified_values)
+    ? candidate.component_data.qualified_values.filter(isCanonicalQualifiedValue)
+    : [];
+  const canonicalQualified = (canonical.qualified_values ?? []).filter(isCanonicalQualifiedValue);
+  const factsById = new Map(facts.map((fact) => [fact.id, fact]));
+  const sourcesById = new Map(sources.map((source) => [source.id, source]));
+  const conditional = canonical.conditional_engineering;
+  for (const assertion of qualified) {
+    const factIds = candidate.qualified_value_evidence?.[assertion.id] ?? [];
+    const comparable = canonicalQualified.filter(
+      (claim) =>
+        claim.target === assertion.target &&
+        deterministicNormalizedValuesEqual(claim.qualifiers, assertion.qualifiers),
+    );
+    const matchingQualified = comparable.some((claim) => sameMeaning(claim, assertion));
+    let status: ComparisonRow['status'] = matchingQualified
+      ? 'equivalent'
+      : comparable.length
+        ? 'different'
+        : 'no_comparable_claim';
+    const existing: { path: string; value: unknown }[] = comparable.map((claim) => ({
+      path: `qualified_values.${claim.id}`,
+      value: claim,
+    }));
+    if (sameNominalScope(assertion)) {
+      const canonicalValue = at(canonical, assertion.target);
+      if (canonicalValue !== undefined) {
+        existing.push({ path: assertion.target, value: canonicalValue });
+        status =
+          deterministicNormalizedValuesEqual(canonicalValue, assertion.value) &&
+          status !== 'different'
+            ? 'equivalent'
+            : 'different';
+      }
+    }
+    const rating = conditional?.kind === 'battery_bank' && batteryDischargeMeaning(assertion);
+    if (
+      rating &&
+      conditional?.kind === 'battery_bank' &&
+      [canonicalName, canonicalOrderCode].includes(identityToken(conditional.model)) &&
+      !conditional.hardware_revision
+    ) {
+      const ref = canonical.source_refs?.find((source) => source.id === conditional.source_ref_id);
+      const raw = digest(ref?.source_digest ?? ref?.content_hash);
+      const matchingPublication =
+        raw &&
+        factIds.length > 0 &&
+        factIds.every((id) => {
+          const fact = factsById.get(id);
+          const source = fact && sourcesById.get(fact.source_id);
+          return source?.applicability === 'direct_identity' && digest(source.content_hash) === raw;
+        });
+      if (
+        matchingPublication &&
+        (rating.basis === 'continuous' || rating.duration_s === conditional.peak_duration_s)
+      ) {
+        const path = rating.basis === 'continuous' ? 'continuous_discharge_a' : 'peak_discharge_a';
+        const value = conditional[path];
+        existing.push({ path: `conditional_engineering.${path}`, value });
+        status = deterministicNormalizedValuesEqual(value, assertion.value)
+          ? 'covered_by_richer_rating'
+          : 'different';
+      }
+    }
+    rows.push({
+      target: assertion.target,
+      assertion_id: assertion.id,
+      fact_ids: factIds,
+      proposed: assertion,
+      existing,
+      status,
+    });
+  }
+  return result;
+}

@@ -362,6 +362,21 @@ const sourceRefsFor = (
               }) as unknown as JsonValue,
             }
           : {}),
+        ...(sourceFactIds.some(
+          (id) =>
+            factsById.get(id)?.pv_reference_source || factsById.get(id)?.component_structure_source,
+        )
+          ? {
+              structured_source_evidence: sourceFactIds.flatMap((id) => {
+                const supporting = factsById.get(id);
+                const fact =
+                  supporting?.pv_reference_source ?? supporting?.component_structure_source;
+                // Duplicate capture references are JSON values in a canonical
+                // record. Independent copies avoid aliases across sorted keys.
+                return fact ? [{ fact_id: id, fact: JSON.parse(JSON.stringify(fact)) }] : [];
+              }) as unknown as JsonValue,
+            }
+          : {}),
       };
     });
 
@@ -906,6 +921,40 @@ const evaluateCandidatePromotion = (
   };
   if (!canonicalProposalSchemaValid(proposal))
     return { status: 'invalid', issues: canonicalProposalSchemaIssues(proposal) };
+
+  const approvedStructure = facts.some(
+    (fact) =>
+      fact.component_structure_source && selectedFieldEvidence[fact.field]?.includes(fact.id),
+  );
+  if (approvedStructure) {
+    // Explicit field selection can omit a prerequisite from a complete
+    // candidate. Validate the exact record selected for writing as well.
+    const validated = validateComponentLibraryRecord(proposal);
+    if (!validated.ok)
+      return {
+        status: 'invalid',
+        issues: validated.errors.map((message) =>
+          issue('promotion_invalid_component', 'component_structure', message),
+        ),
+      };
+    const service = validated.value.battery_discharge_service;
+    if (
+      service &&
+      !validated.value.ports?.some(
+        (port) => port.id === service.port_id && port.domain === 'dc' && port.direction !== 'input',
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'battery_discharge_service',
+            'Approve the exact DC service port with the battery discharge service.',
+          ),
+        ],
+      };
+  }
 
   const audit: PromotionAudit = {
     candidate_id: candidate.id,

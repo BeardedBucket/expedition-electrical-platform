@@ -12,8 +12,17 @@ import {
   sourceSupportsQualifiedValue,
   qualifiedValueCollectionValid,
 } from './qualified-values.js';
-import { deterministicSerialize } from './production-contracts.js';
+import {
+  deterministicSerialize,
+  validateQualifiedFact,
+  type QualifiedFactArtifact,
+} from './production-contracts.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
+import { composeProductionPvProfile } from './production-pv-composition.js';
+import {
+  composeComponentStructure,
+  isComponentStructureTarget,
+} from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
 import type {
   JsonObject,
@@ -596,19 +605,24 @@ export const validateProductCandidate = (
         throw new Error('Atomic profile needs complete source support');
       if (!checkAuthoredCandidateProof(candidate, sources, facts, authoredPreview)) {
         const proof = support[0]!.human_source?.human_source;
-        if (!proof) throw new Error('Atomic profile requires source-adjudication proof');
+        const automatic = support.every((fact) => fact.pv_reference_source);
+        if (!automatic && !proof)
+          throw new Error('Atomic profile requires source-adjudication proof');
         if (
-          proof.intake.manufacturer !== candidate.identity.manufacturer ||
-          proof.intake.product_model !== candidate.identity.model ||
-          proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number
+          proof &&
+          (proof.intake.manufacturer !== candidate.identity.manufacturer ||
+            proof.intake.product_model !== candidate.identity.model ||
+            proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number)
         )
           throw new Error('Atomic profile intake/identity mismatch');
-        const rebuilt = composeAdjudicatedProfile(
-          proof.intake,
-          canonicalIdFor(candidate),
-          support,
-          sources,
-        );
+        const rebuilt = automatic
+          ? composeProductionPvProfile(
+              candidate.identity,
+              canonicalIdFor(candidate),
+              support,
+              sources,
+            )
+          : composeAdjudicatedProfile(proof!.intake, canonicalIdFor(candidate), support, sources);
         if (
           deterministicSerialize(rebuilt) !==
           deterministicSerialize(candidate.component_data.engineering_profile)
@@ -633,6 +647,48 @@ export const validateProductCandidate = (
     }
   }
   for (const [field, factIds] of Object.entries(fieldEvidence)) {
+    const support = factIds.map((id) => factById.get(id));
+    if (support.some((fact) => fact?.component_structure_source)) {
+      const matched = support.every((fact) => {
+        const qf = fact?.component_structure_source;
+        const source = sources.find((item) => item.id === fact?.source_id);
+        const expected =
+          qf?.metadata.applicability.kind === 'exact_product'
+            ? candidate.identity.model
+            : candidate.identity.manufacturer_part_number;
+        return (
+          qf &&
+          validateQualifiedFact(qf).length === 0 &&
+          expected === qf.metadata.applicability.value &&
+          source?.applicability === 'direct_identity' &&
+          source.id === `production-source.${qf.source_capture.digest.slice(7, 31)}`
+        );
+      });
+      const rebuilt =
+        matched && isComponentStructureTarget(field)
+          ? composeComponentStructure(
+              field,
+              support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
+            )
+          : undefined;
+      if (
+        rebuilt === undefined ||
+        deterministicSerialize(rebuilt) !==
+          deterministicSerialize(getPath(candidate.component_data, field)) ||
+        support.some(
+          (fact) =>
+            deterministicSerialize(fact?.normalized_value) !== deterministicSerialize(rebuilt),
+        )
+      )
+        issues.push(
+          issue(
+            'component_structure_source_invalid',
+            'invalid',
+            field,
+            'The canonical structure does not reproduce its exact source members.',
+          ),
+        );
+    }
     if (!fieldPath.test(field))
       issues.push(
         issue(

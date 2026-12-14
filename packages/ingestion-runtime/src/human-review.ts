@@ -7,6 +7,7 @@ import {
   replayHumanSourceFacts,
   previewHumanMapping,
   buildProductionSemanticProposals,
+  hasProductionEngineeringComposition,
   reconcileQualifiedFactsForWholeIntake,
   reviewedSemanticInputSnapshot,
   buildProductionProductCandidate,
@@ -169,11 +170,15 @@ export function rebuildHumanPreparation(
     facts,
     source_acquisitions: original.source_acquisitions,
   });
-  const proposals = buildProductionSemanticProposals({
-    source_acquisitions: original.source_acquisitions,
-    facts,
-    reconciliation,
-  });
+  const proposals = buildProductionSemanticProposals(
+    {
+      source_acquisitions: original.source_acquisitions,
+      facts,
+      reconciliation,
+    },
+    undefined,
+    hasProductionEngineeringComposition(original.proposals),
+  );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,
     source_acquisitions: original.source_acquisitions,

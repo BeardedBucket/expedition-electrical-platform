@@ -264,6 +264,34 @@ export function ProductReview({
               setFactDecisions((current) => ({ ...current, [id]: decision })),
           }}
         />
+        {review?.canonical_comparison_unavailable && (
+          <p>Canonical comparison is temporarily unavailable.</p>
+        )}
+        {review?.canonical_comparisons?.map((comparison) => (
+          <details key={comparison.canonical_id}>
+            <summary>Compare with {comparison.canonical_id}</summary>
+            {comparison.rows.map((row) => (
+              <div key={row.assertion_id ?? row.target}>
+                <strong>{row.target}</strong>{' '}
+                <span>
+                  {
+                    {
+                      equivalent: 'Equivalent value',
+                      covered_by_richer_rating: 'Covered by an existing conditional rating',
+                      different: 'Different existing value',
+                      no_comparable_claim: 'No comparable canonical claim',
+                    }[row.status]
+                  }
+                </span>
+                {row.existing.map((entry) => (
+                  <div key={entry.path}>
+                    {entry.path} <ReviewValue value={entry.value} />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </details>
+        ))}
         {unrepresentedQualifiedValues.map((assertion) => (
           <article key={assertion.id}>
             <h3>Qualified assertion: {assertion.target}</h3>

@@ -1,5 +1,17 @@
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { describe, it, expect } from 'vitest';
+import {
+  buildPortableEngineeringEnvelope,
+  replayEngineeringEnvelope,
+} from '@expedition/engineering-core/engineering-envelope-replay';
+import type { EngineeringProfile } from '@expedition/engineering-core/engineering-profile';
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
+import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
 import {
   prepareProductionIngestReview,
   buildProductionSemanticProposals,
@@ -9,6 +21,10 @@ import {
   qualifyDocumentExtraction,
   reconcileQualifiedFactsForWholeIntake,
   replaySemanticAssertion,
+  artifactReference,
+  finalizeProductionIngest,
+  reviewPackageSnapshot,
+  type ProductionApproval,
 } from '../src/index.js';
 import { layoutPdfSource } from './fixtures/layout-pdf.js';
 
@@ -49,6 +65,58 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
     },
     policy: { max_captured_candidates: 1, now: () => '2026-10-07T00:00:00.000Z' },
   });
+
+async function prepareHtmlProduct(
+  model: string,
+  code: string,
+  rows: readonly (readonly [string, string])[],
+  manufacturer = 'Fictional Panels',
+) {
+  const uri = 'https://panels.example.test/specification';
+  const data = {
+    '@type': 'Product',
+    name: model,
+    model,
+    sku: code,
+    mpn: code,
+    additionalProperty: rows.map(([name, value]) => ({ '@type': 'PropertyValue', name, value })),
+  };
+  const text = `<html><body><main><h1>${model}</h1></main>
+    <script type="application/ld+json">${JSON.stringify(data)}</script>
+    <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
+  const bytes = new TextEncoder().encode(text);
+  const prepared = await prepareProductionIngestReview({
+    intake: {
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: `fixture.${code.toLowerCase()}`,
+      manufacturer,
+      product_model: model,
+      manufacturer_part_number: code,
+      official_product_uri: uri,
+    },
+    adapter: {
+      async capture() {
+        return {
+          status: 'success',
+          issues: [],
+          source: {
+            requested_uri: uri,
+            final_uri: uri,
+            media_type: 'text/html',
+            retrieved_at: '2026-10-07T00:00:00.000Z',
+            response_status: 200,
+            body: { bytes, text },
+            content_hash: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+          },
+        };
+      },
+    },
+    policy: { max_captured_candidates: 0, now: () => '2026-10-07T00:00:00.000Z' },
+  });
+  if (prepared.status !== 'review_ready') throw Error('not ready');
+  return prepared;
+}
 
 describe('independent PDF layout production mechanisms', () => {
   it('retains the uniquely matching input axis as held evidence without assigning a load fraction', async () => {
@@ -108,6 +176,355 @@ describe('independent PDF layout production mechanisms', () => {
         false,
       );
     }
+  });
+  it('composes source-owned reference values and requires approval for isolated canonical admission', async () => {
+    const prepared = await prepare({ pvReference: 'matched' });
+    if (prepared.status !== 'review_ready') throw Error('not ready');
+    const archived = await prepare({ pvReference: 'matched' }, 'review-readiness.v1');
+    const outside = await prepare({ pvReference: 'separate-block' });
+    expect(
+      archived.status === 'review_ready' &&
+        archived.bridge.candidate?.component_data.engineering_profile,
+    ).toBeFalsy();
+    expect(
+      outside.status === 'review_ready' &&
+        outside.bridge.candidate?.component_data.engineering_profile,
+    ).toBeFalsy();
+    expect(prepared.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      pv: {
+        voc_v: { value: 24.34, unit: 'V' },
+        pmax_w: { value: 200, unit: 'W' },
+        reference_cell_c: { value: 25, unit: 'degC' },
+        irradiance_w_m2: { value: 1000, unit: 'W/m2' },
+        spectrum: { value: 'AM1.5G' },
+      },
+    });
+    expect(prepared.bridge.candidate?.component_data.engineering_profile).not.toHaveProperty(
+      'pv.coefficients',
+    );
+    const approval: ProductionApproval = {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.pv-reference',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'reviewer.synthetic',
+      decision: 'approved',
+      reviewed_at: '2026-10-08T00:00:00.000Z',
+      promotion_decisions: {
+        approved_fields: ['engineering_profile'],
+        evidence_acknowledged: true,
+        product_role: 'other',
+        category: 'solar_panel',
+      },
+    };
+    const destinationRoot = await mkdtemp(join(tmpdir(), 'expedition-pv-reference-'));
+    try {
+      await expect(
+        finalizeProductionIngest(
+          prepared,
+          { ...approval, semantic_snapshot: 'sha256:' + '0'.repeat(64) },
+          { destinationRoot, write: true },
+        ),
+      ).rejects.toThrow();
+      const result = await finalizeProductionIngest(prepared, approval, {
+        destinationRoot,
+        write: true,
+      });
+      expect(result.promotion.result).toMatchObject({ status: 'success' });
+      expect(result.write_result.status).toBe('written');
+      const written = parseYaml(await readFile(result.write_result.path!, 'utf8'));
+      expect(written.verification_status).toBe('unverified');
+      expect(written.engineering_profile).toEqual(
+        prepared.bridge.candidate?.component_data.engineering_profile,
+      );
+      const sameMeaning = await prepareHtmlProduct('Glint Module', 'GL-12', [
+        [
+          'Isc (A) (Standard Test Conditions: AM1.5G spectrum; 25 °C cell temperature; 1000 W/m² irradiance)',
+          '11.2 A',
+        ],
+      ]);
+      expect(
+        sameMeaning.bridge.candidate?.component_data.engineering_profile,
+        JSON.stringify({
+          facts: sameMeaning.qualified_facts.map((fact) => fact.metadata),
+          proposals: sameMeaning.proposals,
+          diagnostics: sameMeaning.bridge.non_projected,
+        }),
+      ).toMatchObject({
+        pv: {
+          isc_a: { value: 11.2, unit: 'A' },
+          reference_cell_c: { value: 25 },
+          irradiance_w_m2: { value: 1000 },
+          spectrum: { value: 'AM1.5G' },
+        },
+      });
+      const controller = await prepareHtmlProduct('Glint Regulator', 'GL-22', [
+        ['PV Tracker primary: Input terminals', 'pv-in'],
+        ['Tracker primary: Maximum short-circuit current', '15 A'],
+      ]);
+      const controllerApproval: ProductionApproval = {
+        ...approval,
+        id: 'approval.pv-tracker',
+        review_package: artifactReference('review_package', controller.review_package),
+        review_package_snapshot: reviewPackageSnapshot(controller.review_package),
+        semantic_snapshot: controller.review_package.semantic_snapshot,
+        promotion_decisions: {
+          ...approval.promotion_decisions!,
+          product_role: 'solar_charge_controller',
+          category: 'solar_charge_controller',
+        },
+      };
+      const admittedController = await finalizeProductionIngest(controller, controllerApproval, {
+        destinationRoot,
+        write: true,
+      });
+      expect(admittedController.write_result.status).toBe('written');
+      const controllerProfile = parseYaml(
+        await readFile(admittedController.write_result.path!, 'utf8'),
+      ).engineering_profile as EngineeringProfile;
+      const moduleProfile = written.engineering_profile as EngineeringProfile;
+      const string = {
+        id: 'first-string',
+        tracker_id: 'primary',
+        terminal_id: 'pv-in',
+        module_id: moduleProfile.component_id,
+        series_count: 1,
+      };
+      const evaluate = (twoStrings: boolean) => {
+        const receipt = buildPortableEngineeringEnvelope({
+          schema_version: 'engineering-envelope-input.v1',
+          profiles: [moduleProfile, controllerProfile],
+          pv: {
+            controller_id: controllerProfile.component_id,
+            strings: twoStrings ? [string, { ...string, id: 'second-string' }] : [string],
+            current_upper_factors: {
+              isc: 1.1,
+              imp: 1.1,
+              rationale: 'Fictional installed exposure bound for this test.',
+            },
+          },
+        });
+        expect(replayEngineeringEnvelope(receipt)).toEqual(receipt);
+        return receipt.result.checks.find((check) => check.code === 'pv_short_circuit_current');
+      };
+      expect(evaluate(false)).toMatchObject({
+        status: 'ELIGIBLE',
+        actual: expect.closeTo(12.32),
+        limit: 15,
+      });
+      expect(evaluate(true)).toMatchObject({
+        status: 'BLOCKED',
+        actual: expect.closeTo(24.64),
+        limit: 15,
+      });
+    } finally {
+      await rm(destinationRoot, { recursive: true });
+    }
+  });
+  it('binds separate published discharge conditions to the exact battery port and dispatch consumer', async () => {
+    const rows = [
+      ['DC bidirectional power port battery', '21 to 29 VDC'],
+      ['Battery discharge service: Port', 'battery'],
+      ['Battery discharge service: Terminal voltage', '21 to 29 VDC'],
+      ['Battery discharge service: Cell temperature', '-10 to 55 °C'],
+      ['Battery discharge service: State of charge', '20 to 100 %'],
+      ['Battery discharge service: BMS state', 'Permits discharge'],
+      ['Battery discharge service: Continuous current', '95 A'],
+      ['Battery discharge service: Timed current', '126 A for 10 s; minimum repeat interval 60 s'],
+    ] as const;
+    const prepared = await prepareHtmlProduct('Willow Battery', 'WB-42', rows, 'Fixture');
+    const incomplete = await prepareHtmlProduct(
+      'Willow Battery',
+      'WB-42',
+      rows.filter(([name]) => !name.includes('State of charge')),
+      'Fixture',
+    );
+    expect(incomplete.bridge.candidate?.component_data).toHaveProperty('ports');
+    expect(incomplete.bridge.candidate?.component_data).not.toHaveProperty(
+      'battery_discharge_service',
+    );
+    const approval: ProductionApproval = {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.discharge-service',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'reviewer.synthetic',
+      decision: 'approved',
+      reviewed_at: '2026-10-08T00:00:00.000Z',
+      promotion_decisions: {
+        approved_fields: ['ports', 'battery_discharge_service'],
+        evidence_acknowledged: true,
+        product_role: 'battery',
+        category: 'battery',
+      },
+    };
+    const destinationRoot = await mkdtemp(join(tmpdir(), 'expedition-discharge-service-'));
+    try {
+      const isolated = await finalizeProductionIngest(prepared, approval, {
+        destinationRoot,
+        write: true,
+      });
+      expect(isolated.promotion.result).toMatchObject({ status: 'success' });
+      expect(isolated.write_result.status).toBe('written');
+      const record = parseYaml(
+        await readFile(isolated.write_result.path!, 'utf8'),
+      ) as ComponentLibraryRecord;
+      const premises = {
+        port_id: 'battery',
+        cell_temperature_c: 20,
+        soc: { min: 0.3, max: 0.8 },
+        nominal_bank_voltage_v: 24,
+        maximum_feeder_drop_v: 0.5,
+        series_count: 1,
+        active_strings: 1,
+      };
+      expect(missionBatteryLimit(record, premises).status).toBe('unresolved');
+      const verified = verifySyntheticRecord({
+        ...record,
+        verification_status: 'verified',
+      }) as ComponentLibraryRecord;
+      expect(missionBatteryLimit(verified, premises)).toMatchObject({
+        status: 'satisfied',
+        maximum_bus_w: 1947.5,
+        member_a: 95,
+      });
+      expect(
+        missionBatteryLimit(verified, {
+          ...premises,
+          timed: { duration_s: 10, minimum_repeat_interval_s: 60 },
+        }),
+      ).toMatchObject({ status: 'satisfied', maximum_bus_w: 2583, member_a: 126 });
+      expect(
+        missionBatteryLimit(verified, {
+          ...premises,
+          timed: { duration_s: 11, minimum_repeat_interval_s: 60 },
+        }).status,
+      ).toBe('blocked');
+      expect(missionBatteryLimit(verified, { ...premises, cell_temperature_c: 65 }).status).toBe(
+        'blocked',
+      );
+    } finally {
+      await rm(destinationRoot, { recursive: true });
+    }
+  });
+  it('composes only published paths whose exact port domains and directions agree', async () => {
+    const prepareConverter = (output: string) =>
+      prepareHtmlProduct('Willow Converter', 'WC-11', [
+        ['DC input port supply', '18 to 34 VDC'],
+        [output, output.startsWith('DC') ? '11 to 15 VDC' : '108 to 132 VAC'],
+        ['DC conversion path regulated', 'From supply to load; isolated'],
+      ]);
+    const compatible = await prepareConverter('DC output port load');
+    const incompatible = await prepareConverter('AC output port load');
+    expect(compatible.bridge.candidate?.component_data).toMatchObject({
+      capabilities: [
+        { id: 'regulated', type: 'dc_to_dc_conversion', port_ids: ['load', 'supply'] },
+      ],
+      power_paths: [{ id: 'regulated', from_port: 'supply', to_port: 'load', isolated: true }],
+      ports: [
+        { id: 'load', voltage_v: { min: 11, max: 15 } },
+        { id: 'supply', voltage_v: { min: 18, max: 34 } },
+      ],
+    });
+    expect(incompatible.bridge.candidate?.component_data).toHaveProperty('ports');
+    expect(incompatible.bridge.candidate?.component_data).not.toHaveProperty('power_paths');
+  });
+  it('composes terminal, switch, monitoring, part, setting and protection scopes independently', async () => {
+    const rows = [
+      ['DC input port feed', '20 to 58 VDC'],
+      ['DC output port branch', '20 to 58 VDC'],
+      ['Connection point feed-stud on port feed', 'Field conductor terminal'],
+      ['Connection point branch-stud on port branch', 'Field conductor terminal'],
+      ['Connection point branch-stud tightening torque', '4 to 5 N·m'],
+      ['Conductive contact delivery', 'Connection point feed-stud to connection point branch-stud'],
+      ['Switch controlled contacts', 'delivery'],
+      ['Switch position run', 'delivery'],
+      ['Switch position open', 'none'],
+      ['Communication interface status', 'Present'],
+      ['Required mounting hardware frame-clamp', '2 required'],
+      ['Installation setting display-mode', 'Choices: normal, dim'],
+      ['Integral source protection branch: Working voltage', '58 VDC'],
+      ['Integral source protection branch: Maximum fault current', '700 A'],
+      ['Integral source protection branch: Maximum clearing time', '0.018 s'],
+      ['Integral source protection branch: Minimum protected conductor ampacity', '45 A'],
+      ['Integral source protection branch: Maximum DC time constant', '0.7 ms'],
+    ] as const;
+    const complete = await prepareHtmlProduct('Willow Switchboard', 'WS-25', rows, 'Fixture');
+    const held = await prepareHtmlProduct(
+      'Willow Switchboard',
+      'WS-25',
+      rows.filter(([name]) => !name.includes('time constant')),
+      'Fixture',
+    );
+    expect(complete.bridge.candidate?.component_data).toMatchObject({
+      connection_points: [
+        {
+          id: 'branch-stud',
+          port_id: 'branch',
+          termination_rating: { torque_nm: { min: 4, max: 5 } },
+        },
+        { id: 'feed-stud', port_id: 'feed' },
+      ],
+      switching: {
+        controlled_relationship_ids: ['delivery'],
+        configurations: [
+          { id: 'open', active_relationship_ids: [] },
+          { id: 'run', active_relationship_ids: ['delivery'] },
+        ],
+      },
+      interaction_endpoints: [{ id: 'status', kind: 'communication' }],
+      installation_requirements: {
+        required_parts: [{ id: 'frame-clamp', kind: 'mounting_hardware', quantity: 2 }],
+        settings: [{ id: 'display-mode', setting: { kind: 'choice', values: ['normal', 'dim'] } }],
+      },
+      integral_source_protection: [
+        {
+          port_id: 'branch',
+          domain: 'dc',
+          maximum_fault_a: 700,
+          maximum_clearing_s: 0.018,
+          dc_time_constant_max_ms: 0.7,
+        },
+      ],
+    });
+    expect(complete.bridge.candidate?.component_data).not.toHaveProperty(
+      'connection_points.1.termination_rating',
+    );
+    expect(held.bridge.candidate?.component_data).toHaveProperty('switching');
+    expect(held.bridge.candidate?.component_data).not.toHaveProperty('integral_source_protection');
+  });
+  it('retains the distinct real-power, apparent-power and RMS limits of an AC service', async () => {
+    const product = await prepareHtmlProduct(
+      'Willow Generator',
+      'WG-32',
+      [
+        ['AC output port generator', '110 to 125 VAC'],
+        ['Single-phase AC service: Equipment role', 'Generator'],
+        ['Single-phase AC service: Waveform', 'Pure sine wave'],
+        ['Single-phase AC service: Voltage range', '110 to 125 VAC'],
+        ['Single-phase AC service: Frequency range', '59 to 61 Hz'],
+        ['Single-phase AC service: Ambient temperature', '0 to 40 °C'],
+        ['Single-phase AC service: Continuous real power', '840 W'],
+        ['Single-phase AC service: Continuous apparent power', '1020 VA'],
+        ['Single-phase AC service: Continuous RMS current', '8 A'],
+        ['Single-phase AC service: Output port', 'generator'],
+      ],
+      'Fixture',
+    );
+    expect(product.bridge.candidate?.component_data.ac_equipment).toMatchObject({
+      ports: { output: 'generator' },
+      waveform: 'sinusoidal',
+      continuous: { real_w: 840, apparent_va: 1020, rms_a: 8 },
+      voltage_v: { min: 110, max: 125 },
+      frequency_hz: { min: 59, max: 61 },
+    });
+    expect(product.bridge.candidate?.component_data.ac_equipment).not.toHaveProperty(
+      'bond_relationship_id',
+    );
   });
   it('retains complete page structure within shared budgets and holds cross-page applicability', async () => {
     const r = await prepare({ method: 'aligned', secondPage: true });

@@ -24,6 +24,11 @@ import { buildSemanticAssertionProposals } from './semantic-assertion-bridge.js'
 import { classifyRetainedEvidenceProposal } from './retained-evidence-rules.js';
 import { SEMANTIC_RULE_INTERPRETER, type SemanticInterpreter } from './semantic-rules.js';
 import { isQualificationProvenance } from './qualified-context.js';
+import { productionPvProposals, PV_COMPOSITION_REVISION } from './production-pv-composition.js';
+import {
+  productionComponentProposals,
+  COMPONENT_STRUCTURE_REVISION,
+} from './production-component-structure.js';
 import type { CanonicalQualifiedValue, JsonValue } from './contracts.js';
 import {
   parseContextualMeasurement,
@@ -33,16 +38,27 @@ import {
 
 const METHOD_VERSION = 'production-semantic-bridge.v6';
 
+export function hasProductionEngineeringComposition(
+  proposals: readonly SemanticProposal[],
+): boolean {
+  return proposals.some((proposal) =>
+    [PV_COMPOSITION_REVISION, COMPONENT_STRUCTURE_REVISION].includes(
+      proposal.provenance.rule_version ?? '',
+    ),
+  );
+}
+
 export const buildProductionSemanticProposals = (
   input: ProductionSemanticBridgeInput,
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
+  composeEngineering = false,
 ): readonly SemanticProposal[] => {
   const proposals = buildSemanticAssertionProposals(
     input,
     buildLegacyProductionSemanticProposals(input),
     interpreter,
   );
-  return (
+  const interpreted =
     interpreter === 'semantic-assertions.v2'
       ? [...proposals]
       : proposals.map((p) => {
@@ -89,8 +105,25 @@ export const buildProductionSemanticProposals = (
             };
           }
           return classifyRetainedEvidenceProposal(current, input.facts);
-        })
-  ).sort((a, b) => a.id.localeCompare(b.id));
+        });
+  const structured = composeEngineering
+    ? [...productionPvProposals(input), ...productionComponentProposals(input)]
+    : [];
+  const interpretedFacts = new Set(
+    structured.flatMap((item) => item.fact_refs?.map((fact) => fact.digest) ?? []),
+  );
+  return [
+    ...interpreted.filter(
+      (item) =>
+        !(
+          item.target.startsWith('source_label:') &&
+          ['unsupported', 'unresolved'].includes(item.disposition) &&
+          item.fact_refs?.length &&
+          item.fact_refs.every((fact) => interpretedFacts.has(fact.digest))
+        ),
+    ),
+    ...structured,
+  ].sort((a, b) => a.id.localeCompare(b.id));
 };
 
 export interface ProductionSemanticBridgeInput {

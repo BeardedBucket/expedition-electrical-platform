@@ -197,6 +197,10 @@ export interface ConstraintTarget {
 
 export interface ProductFact {
   readonly human_source?: import('./production-contracts.js').QualifiedFactArtifact;
+  /** Atomic publication observation for the replayable PV reference composition. */
+  readonly pv_reference_source?: import('./production-contracts.js').QualifiedFactArtifact;
+  /** Atomic publication observation backing a composed canonical field. */
+  readonly component_structure_source?: import('./production-contracts.js').QualifiedFactArtifact;
   /** Retained evidence for replay of a generic rule, independent from product approval. */
   readonly semantic_source?: {
     readonly fact: import('./production-contracts.js').QualifiedFactArtifact;
