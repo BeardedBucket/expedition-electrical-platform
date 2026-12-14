@@ -9,6 +9,7 @@ import { parseExactUnitValue, resolveUnit } from './units.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 
 export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v8';
+export const PRESENTATION_SEMANTIC_INTERPRETER = 'semantic-assertions.v9';
 export type SemanticInterpreter =
   | 'semantic-assertions.v2'
   | 'semantic-assertions.v3'
@@ -16,7 +17,8 @@ export type SemanticInterpreter =
   | 'semantic-assertions.v5'
   | 'semantic-assertions.v6'
   | 'semantic-assertions.v7'
-  | typeof SEMANTIC_RULE_INTERPRETER;
+  | typeof SEMANTIC_RULE_INTERPRETER
+  | typeof PRESENTATION_SEMANTIC_INTERPRETER;
 
 /** Project policy reviewed through code review, not product approval. Changes require the same
  * maintainer review as engineering code; no API can install caller-authored rules.
@@ -478,6 +480,18 @@ const contextHasConditions = (
       (interpreter === 'semantic-assertions.v2' || !isQualificationProvenance(e, fact)),
   );
 
+export const reconcilesSourcePresentation = (target: string) =>
+  /^(?:dimensions_mm\.[xyz]|weight_kg|battery\.(?:charging_voltage_range_v|nominal_capacity_ah|nominal_energy_wh)|electrical\.(?:charge|discharge)_current_a)$/.test(
+    target,
+  );
+
+function chargingDuration(text: string) {
+  const match = /^(\d+(?:\.\d+)?)\s*(s|sec\.?|seconds?|min\.?|minutes?)$/i.exec(text.trim());
+  if (!match) return undefined;
+  const seconds = Number(match[1]) * (/^m/i.test(match[2]) ? 60 : 1);
+  return Number.isFinite(seconds) && seconds > 0 ? `${seconds} s` : undefined;
+}
+
 export const recognizeSemanticAssertion = (
   fact: QualifiedFactArtifact,
   peers: readonly QualifiedFactArtifact[] = [fact],
@@ -486,7 +500,11 @@ export const recognizeSemanticAssertion = (
 ): SemanticAssertion | undefined => {
   // V8 changes selection between two existing proposal representations. V7
   // remains the underlying quantity grammar and can still replay independently.
-  const interpreter = revision === SEMANTIC_RULE_INTERPRETER ? 'semantic-assertions.v7' : revision;
+  const normalizePresentation = revision === PRESENTATION_SEMANTIC_INTERPRETER;
+  const interpreter =
+    normalizePresentation || revision === SEMANTIC_RULE_INTERPRETER
+      ? 'semantic-assertions.v7'
+      : revision;
   const originalLabel = clean(fact.metadata.source_label ?? '');
   // A closed trailing [unit] is an explicit source unit, not an alias. Preserve
   // the original label in the fact; unknown bracket text remains unmatched.
@@ -532,6 +550,14 @@ export const recognizeSemanticAssertion = (
   )
     reasons.push('interpretation_requires_human');
   const raw = String(fact.metadata.raw_value);
+  // The duration qualifier belongs to this exact current row. A time word
+  // in an arbitrary note or a recommended charge range has different scope.
+  const timedCurrent =
+    normalizePresentation && /^electrical\.(?:charge|discharge)_current_a$/.test(r.target)
+      ? /^(.*?)\s*(?:\(\s*(\d[^()]*)\s*\)|\bfor\s+(\d.*))$/i.exec(raw)
+      : undefined;
+  const explicitTime = timedCurrent && chargingDuration(timedCurrent[2] ?? timedCurrent[3]);
+  const quantityRaw = explicitTime ? timedCurrent![1] : raw;
   const domains = new Set<'ac' | 'dc'>();
   for (const text of [label, raw, assertedUnit ?? '']) {
     if (/\bac\b|vac\b/i.test(text)) domains.add('ac');
@@ -736,9 +762,44 @@ export const recognizeSemanticAssertion = (
       ),
     ]),
   ].sort();
+  if (normalizePresentation) {
+    // Only producer-attested presentation headings enter this normalization.
+    // Full source observations, locators and wording stay on each atomic fact.
+    // An identical phrase in raw prose or an unrelated condition is retained.
+    const ownedHeading = (text: string, pattern: RegExp, body = false) =>
+      pattern.test(text.trim()) &&
+      contextualEvidence.some(
+        (entry) =>
+          entry.text === text &&
+          isSourceSemanticContext(entry) &&
+          entry.source_reference?.digest === fact.source_capture.digest &&
+          (!body || entry.context?.physical_scope === 'product_body'),
+      );
+    const bodyAxis = /^dimensions_mm\.[xyz]$/.test(r.target);
+    const bodyHeading =
+      /^(?:weights?\s*(?:&|and)\s*dimensions|dimensions\s*(?:&|and)\s*weights?)$/i;
+    for (let i = sourceConditions.length - 1; i >= 0; i--) {
+      const text = sourceConditions[i];
+      if (
+        ((bodyAxis || r.target === 'weight_kg') && ownedHeading(text, bodyHeading, true)) ||
+        (/^battery\.(?:charging_voltage_range_v|nominal_capacity_ah|nominal_energy_wh)$/.test(
+          r.target,
+        ) &&
+          ownedHeading(text, /^(?:voltage and capacity|battery capacity)$/i)) ||
+        (/^electrical\.(?:charge|discharge)_current_a$/.test(r.target) &&
+          ownedHeading(text, /^current ratings$/i))
+      ) {
+        sourceConditions.splice(i, 1);
+        if (bodyAxis || r.target === 'weight_kg') sourceConditions.push('Product body');
+      }
+    }
+  }
   if (interpreter === 'semantic-assertions.v7' && fact.qualifier === 'pdf-source-layout.v1')
     sourceConditions.push(fact.metadata.source_label!);
-  if (r.required_physical_scope)
+  if (
+    r.required_physical_scope &&
+    !(normalizePresentation && sourceConditions.includes('Product body'))
+  )
     sourceConditions.push(
       bodyScope ? String(bodyScope.metadata.raw_value) : fact.metadata.source_label!,
     );
@@ -747,10 +808,10 @@ export const recognizeSemanticAssertion = (
     interpreter === 'semantic-assertions.v5' ||
     interpreter === 'semantic-assertions.v6' ||
     interpreter === 'semantic-assertions.v7'
-      ? raw.match(/^\s*(\d+(?:\.\d+)?)\s*\(([^()]+)\)\s*$/)
+      ? quantityRaw.match(/^\s*(\d+(?:\.\d+)?)\s*\(([^()]+)\)\s*$/)
       : undefined;
   const parenthesizedUnit = unitSuffix && resolveUnit(unitSuffix[2]);
-  const suffix = parenthesizedUnit ? undefined : raw.match(/\s*\(([^()]+)\)\s*$/);
+  const suffix = parenthesizedUnit ? undefined : quantityRaw.match(/\s*\(([^()]+)\)\s*$/);
   // A same-dimension suffix is an additional measured assertion, not a source
   // condition. Preserve both literals and withhold automatic projection until
   // comparison/precision is supported. No implicit rounding margin is defined.
@@ -791,8 +852,21 @@ export const recognizeSemanticAssertion = (
     sourceConditions.push(fact.metadata.source_label!);
   // One basis enum cannot express a compound source basis such as nominal
   // maximum. Preserve that exact label as an additional source constraint.
-  if ((label.match(/\b(?:nominal|max(?:imum)?|rated|continuous|peak|surge)\b/g)?.length ?? 0) > 1)
-    sourceConditions.push(fact.metadata.source_label!);
+  if ((label.match(/\b(?:nominal|max(?:imum)?|rated|continuous|peak|surge)\b/g)?.length ?? 0) > 1) {
+    const maximumDischarge =
+      normalizePresentation && r.target === 'electrical.discharge_current_a'
+        ? /^max(?:imum)?\.? (continuous (?:battery )?discharge|discharge peak|peak discharge)(?: current)?(?: amps)?$/.exec(
+            label,
+          )
+        : undefined;
+    sourceConditions.push(
+      maximumDischarge
+        ? maximumDischarge[1].startsWith('continuous')
+          ? 'Continuous discharge'
+          : 'Peak discharge'
+        : fact.metadata.source_label!,
+    );
+  }
   if (/\btypical\b/.test(label) || /\snominal$/i.test(raw))
     sourceConditions.push(/\btypical\b/.test(label) ? fact.metadata.source_label! : raw);
   if (
@@ -826,6 +900,9 @@ export const recognizeSemanticAssertion = (
     ['pv_mpp_voltage', 'pv_mpp_current', 'pv_short_circuit_current'].includes(r.concept)
   )
     sourceConditions.push(fact.metadata.source_label!);
+  const storedDuration = fact.metadata.duration;
+  if (explicitTime && storedDuration && chargingDuration(storedDuration) !== explicitTime)
+    reasons.push('conflicting_source_duration');
   const qualifiers: SourceRatingQualifiers = {
     ...(r.required_role && productRole ? { product_role: productRole } : {}),
     ...(domain ? { electrical_domain: domain } : {}),
@@ -857,7 +934,9 @@ export const recognizeSemanticAssertion = (
     ...(sourceConditions.length
       ? { source_conditions: [...new Set(sourceConditions)].sort() }
       : {}),
-    ...(fact.metadata.duration !== undefined ? { duration: fact.metadata.duration } : {}),
+    ...(explicitTime || storedDuration !== undefined
+      ? { duration: explicitTime || storedDuration }
+      : {}),
     ...(fact.metadata.temperature_context !== undefined
       ? { temperature_context: fact.metadata.temperature_context }
       : {}),
@@ -867,7 +946,7 @@ export const recognizeSemanticAssertion = (
   };
   // Consume only closed suffix syntax. The source assertion is never replaced;
   // original wording/units remain in the immutable referenced QualifiedFact.
-  const valueText = (parenthesizedUnit ? `${unitSuffix![1]} ${unitSuffix![2]}` : raw)
+  const valueText = (parenthesizedUnit ? `${unitSuffix![1]} ${unitSuffix![2]}` : quantityRaw)
     .replace(/^\s*(?:<=|>=|<|>|≤|≥)\s*/, '')
     .replace(/\s*\([^()]+\)\s*$/, '')
     .replace(/(?:\s+|(?<=A))rms\s*$/i, '')
@@ -967,6 +1046,9 @@ export const semanticAssertionComparisonKey = (
       value: fact.metadata.applicability.value,
     },
     qualifiers: a.qualifiers,
+    ...(a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
+      ? { publication: fact.source_capture.digest }
+      : {}),
     // Uninterpreted contextual evidence cannot be compared as an absent
     // condition. Isolate by immutable source identity until a human resolves it.
     ...(a.review_required_reasons.includes('qualifier_context_unresolved')
@@ -989,7 +1071,8 @@ export const replaySemanticAssertion = (
     interpreter !== 'semantic-assertions.v5' &&
     interpreter !== 'semantic-assertions.v6' &&
     interpreter !== 'semantic-assertions.v7' &&
-    interpreter !== SEMANTIC_RULE_INTERPRETER
+    interpreter !== SEMANTIC_RULE_INTERPRETER &&
+    interpreter !== PRESENTATION_SEMANTIC_INTERPRETER
   )
     return undefined;
   return recognizeSemanticAssertion(fact, peers, semanticRulesFor(interpreter), interpreter);

@@ -10,6 +10,24 @@ Work in the provided branch and worktree. Do not autonomously create or switch b
 
 On Windows PowerShell, invoke npm as `npm.cmd`. Run npm validation commands sequentially, never concurrently. Use focused validation for the code, rules, or data changed. For full, release, or pull-request validation, follow `CONTRIBUTING.md` and the repository scripts rather than maintaining a command list here. Do not run broad write-mode formatters across unrelated files.
 
+## Consolidated project storage
+
+Use the sole checkout in the `repository` child of the consolidated project root.
+Keep all intentionally retained project files inside that root. Put private
+ingestion, engineering, inspection, preservation, and handoff deliverables
+under the existing `review-archive/runs` tree outside Git. Use a distinct run
+directory and record input provenance, byte lengths, and SHA-256 digests. Keep
+local absolute paths in private configuration or run receipts. Application caches
+and automatic UI copies are outside the project archive. Link the authoritative
+project copies in handoffs and identify the containing folder, exact filenames,
+sizes, and hashes for each portable inspection package.
+
+Validate the physical checkout and archive relationship before writing private
+reports. Reject escaping paths and redirected output directories. Use exclusive
+writes for immutable artifacts. Preserve earlier reviewed packages as separate
+runs. Test fixtures may use temporary data that the test disposes of. See
+`docs/ARCHITECTURE.md` for the archive boundary and path validation.
+
 ## Engineering and product facts
 
 Keep engineering functions deterministic and separate from UI presentation. The same inputs with the same rule and data versions must produce the same results. Use explicit units, assumptions, and conversions; make calculations reproducible and explainable. Declare relevant electrical and physical assumptions at their boundaries. Put standards-derived values in versioned, source-attributed data rather than burying them in code. Add tests for calculation and engineering-rule boundaries, including positive and negative cases.

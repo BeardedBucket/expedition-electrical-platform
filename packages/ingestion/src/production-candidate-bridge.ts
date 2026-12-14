@@ -44,9 +44,9 @@ import { canonicalIdForIdentity } from './promotion.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
 import {
   composeProductionPvProfile,
-  PV_COMPOSITION_REVISION,
+  isProductionPvComposition,
 } from './production-pv-composition.js';
-import { COMPONENT_STRUCTURE_REVISION } from './production-component-structure.js';
+import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
   readonly intake: ProductIntake;
@@ -270,7 +270,7 @@ export const buildProductionProductCandidate = (
       const revision = proposal.provenance.rule_version;
       if (
         !useHumanMapping &&
-        (revision === PV_COMPOSITION_REVISION || revision === COMPONENT_STRUCTURE_REVISION)
+        (isProductionPvComposition(revision) || isProductionComponentStructure(revision))
       ) {
         const sourceResult = projectSource(fact, input);
         if (!sourceResult.source) {
@@ -289,7 +289,7 @@ export const buildProductionProductCandidate = (
           ...(fact.metadata.source_unit ? { raw_unit: fact.metadata.source_unit } : {}),
           normalized_value: effectiveValue,
           normalized_unit: 'structured',
-          ...(revision === PV_COMPOSITION_REVISION
+          ...(isProductionPvComposition(revision)
             ? { pv_reference_source: fact }
             : { component_structure_source: fact }),
           normalization: {

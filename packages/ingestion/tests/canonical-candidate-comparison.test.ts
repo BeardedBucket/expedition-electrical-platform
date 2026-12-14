@@ -52,7 +52,7 @@ const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publ
     source_id: 'source.a',
     field: value.target,
     schema_version: '1.0',
-    raw_label: 'Discharge',
+    raw_label: value.target,
     raw_value: value.value,
     normalized_value: value.value,
     qualified_value: value,
@@ -135,6 +135,35 @@ describe('canonical candidate comparison', () => {
     expect(
       compare(assertion('candidate.other', 200, ['Peak discharge', '10 seconds']), record).rows[0]
         ?.status,
+    ).toBe('no_comparable_claim');
+  });
+
+  it('compares body dimensions and mass without treating packaging as the product body', () => {
+    const mass: CanonicalQualifiedValue = {
+      id: 'candidate.mass',
+      target: 'weight_kg',
+      value: 22,
+      qualifiers: { kind: 'source_rating', source_conditions: ['Product body'] },
+    };
+    const record = { ...canonical, weight_kg: 22, dimensions_mm: { x: 260, y: 180, z: 280 } };
+    const width: CanonicalQualifiedValue = {
+      ...mass,
+      id: 'candidate.width',
+      target: 'dimensions_mm.x',
+      value: 260,
+      qualifiers: { kind: 'source_rating', source_conditions: ['Weights & Dimensions', 'Width'] },
+    };
+    expect(compare(mass, record).rows[0]).toMatchObject({
+      status: 'equivalent',
+      existing: [{ path: 'weight_kg', value: 22 }],
+    });
+    expect(compare(width, record).rows[0]?.status).toBe('equivalent');
+    expect(compare({ ...width, value: 261 }, record).rows[0]?.status).toBe('different');
+    expect(
+      compare(
+        { ...mass, qualifiers: { kind: 'source_rating', source_conditions: ['Shipping mass'] } },
+        record,
+      ).rows[0]?.status,
     ).toBe('no_comparable_claim');
   });
 

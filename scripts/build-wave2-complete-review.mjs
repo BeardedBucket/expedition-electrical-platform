@@ -1,20 +1,16 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve, join, dirname, basename, relative, isAbsolute } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve, join, dirname, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 const index = process.argv.indexOf('--output');
 if (index < 0 || !process.argv[index + 1]) throw Error('Explicit --output required');
 const repo = resolve('.'),
   root = resolve(process.argv[index + 1]);
-// Sandbox TEMP can differ from the stable host task directory. Validate the
-// explicit external parent/leaf instead of relocating or scanning either TEMP.
-const rel = relative(repo, root);
-if (
-  basename(root) !== 'real-product-readiness-wave2-complete-review' ||
-  basename(dirname(root)) !== 'expedition-electrical-platform-reviews' ||
-  (!isAbsolute(rel) && !rel.startsWith('..'))
-)
+if (basename(root) !== 'real-product-readiness-wave2-complete-review')
   throw Error('Bounded external review root required');
+const checkout = resolve(import.meta.dirname, '..');
+await prepareReviewArchiveDirectory(checkout, root);
 const old = join(dirname(root), 'real-product-readiness-wave2-review');
 const parse = (b) => JSON.parse(b.toString('utf8').replace(/^\uFEFF/, '')),
   sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -97,8 +93,9 @@ for (const path of paths) {
     prior_review_changed: previous ? previous.sha256 !== sha(bytes) : null,
     before_working_sha256: previous?.before_working_sha256 ?? null,
   });
-  await mkdir(dirname(join(root, 'files', path)), { recursive: true });
-  await writeFile(join(root, 'files', path), bytes);
+  const target = join(root, 'files', path);
+  await prepareReviewArchiveDirectory(checkout, dirname(target), { create: true });
+  await writeFile(target, bytes, { flag: 'wx' });
   if (!before) {
     const text = bytes.toString('utf8');
     if (text.includes('\0')) throw Error('Unexpected binary');
@@ -113,7 +110,8 @@ for (const path of paths) {
 }
 patch = git(['diff', '--binary', head, '--', ...tracked]).toString('utf8') + patch;
 const staged = git(['diff', '--cached', '--name-status', '--', ...paths]).toString('utf8');
-const json = (name, value) => writeFile(join(root, name), JSON.stringify(value, null, 2) + '\n');
+const json = (name, value) =>
+  writeFile(join(root, name), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
 await json('FILE_MANIFEST.json', {
   version: 'wave2-complete-file-manifest.v1',
   branch,
@@ -123,7 +121,7 @@ await json('FILE_MANIFEST.json', {
   writer_count: 1,
   files,
 });
-await writeFile(join(root, 'task-only.patch'), patch);
+await writeFile(join(root, 'task-only.patch'), patch, { flag: 'wx' });
 await json('SOURCE_PATHS.json', paths);
 await json('PRESERVATION_OBSERVATIONS.json', {
   scope:

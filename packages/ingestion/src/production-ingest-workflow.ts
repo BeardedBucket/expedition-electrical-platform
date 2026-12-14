@@ -50,7 +50,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'qualification-automation.v1'
     | 'qualification-automation.v2'
     | 'review-readiness.v1'
-    | 'engineering-ingestion-contract.v1';
+    | 'engineering-ingestion-contract.v1'
+    | 'engineering-ingestion-contract.v2';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -94,9 +95,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const composeEngineering =
+  const reconcilePresentation =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v1';
+    request.preparation_revision === 'engineering-ingestion-contract.v2';
+  const composeEngineering =
+    reconcilePresentation || request.preparation_revision === 'engineering-ingestion-contract.v1';
   const retainPartialStructure =
     composeEngineering || request.preparation_revision === 'review-readiness.v1';
   const acquisition = await acquireOfficialSources({
@@ -257,6 +260,7 @@ export const prepareProductionIngestReview = async (
     { facts: qualified_facts, source_acquisitions, reconciliation },
     archived ? 'semantic-assertions.v7' : undefined,
     composeEngineering,
+    reconcilePresentation,
   );
   const bridge = buildProductionProductCandidate({
     intake: request.intake,

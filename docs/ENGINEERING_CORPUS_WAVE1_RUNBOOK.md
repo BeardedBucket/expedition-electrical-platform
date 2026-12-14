@@ -9,14 +9,14 @@ products.
 
 ## One product: exact retained source to provisional proposal
 
-Choose a **new private parent directory** and an exact investigation ID. The
-terminal's TEMP may differ between sandbox and host; record the actual resolved
-absolute path. The required leaf name prevents accidental writes into canonical
-data. Captures/extractions use exclusive writes and never overwrite earlier
-evidence. A retry or refresh uses a new parent, preserving failure records.
+Choose a **new run directory** inside the consolidated project's existing
+`review-archive/runs` and an exact investigation ID. Run the commands from the
+`repository` checkout. The required leaf name identifies the campaign.
+Captures and extractions use exclusive writes. A retry or refresh uses a new
+run directory and keeps earlier failures available for review.
 
 ```powershell
-$wave1Private = Join-Path $env:TEMP 'expedition-electrical-platform-reviews\my-wave1-run\engineering-corpus-wave1-private'
+$wave1Private = Join-Path (Resolve-Path -LiteralPath '../review-archive/runs').Path 'my-wave1-run\engineering-corpus-wave1-private'
 node scripts/engineering-corpus-wave1.mjs capture --ids p25 --output "$wave1Private"
 node scripts/engineering-corpus-wave1.mjs extract --ids p25 --output "$wave1Private"
 node scripts/engineering-corpus-wave1.mjs prepare-pv --ids p25 --model NPA200S-12J --output "$wave1Private"

@@ -16,8 +16,16 @@ import {
 } from './production-contracts.js';
 import { isQualificationProvenance } from './qualified-context.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
+import {
+  PV_LIMITS_COMPOSITION_REVISION,
+  pvReferenceMembers,
+  readPvSupplement,
+  type PvSupplement,
+} from './production-pv-member-meaning.js';
 
 export const PV_COMPOSITION_REVISION = 'production-pv-profile.v1';
+export const isProductionPvComposition = (revision: string | undefined) =>
+  revision === PV_COMPOSITION_REVISION || revision === PV_LIMITS_COMPOSITION_REVISION;
 
 const quantities = [
   ['voc_v', 'V', /^(?:voc|(?:voltage )?open[- ]circuit(?: voltage)?(?: voc)?)(?:\s*\(v\))?$/i],
@@ -38,8 +46,18 @@ type ModuleObservation = {
 type TrackerObservation = { key: string; tracker: string } & (
   | { member: 'terminal_ids'; terminals: string[] }
   | { member: 'absolute_voc_v' | 'max_isc_a'; value: number }
+  | {
+      member: 'operating_range';
+      min: number;
+      max: number;
+      basis: 'voc_envelope' | 'vmp_envelope';
+    }
+  | {
+      member: 'start_headroom_v' | 'run_headroom_v' | 'restart_headroom_v' | 'max_imp_a';
+      value: number;
+    }
 );
-type Observation = ModuleObservation | TrackerObservation;
+type Observation = ModuleObservation | TrackerObservation | PvSupplement;
 type ObservationResult = { key: string; observation?: Observation; reason?: string };
 
 function referenceCondition(text: string): Reference | undefined {
@@ -148,13 +166,117 @@ function trackerObservation(
   return { key, observation: { key, tracker, member, value } };
 }
 
-function readPvObservation(fact: QualifiedFactArtifact): ObservationResult | undefined {
+function trackerOperatingObservation(
+  fact: QualifiedFactArtifact,
+  label: string,
+): ObservationResult | undefined {
+  const scope = /^(?:(?:pv )?tracker|mppt)\s+#?([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*(.+)$/i.exec(label);
+  if (!scope) return undefined;
+  const tracker = scope[1].toLowerCase();
+  const description = scope[2].toLowerCase();
+  const range = /^(voc|vmp) (?:operating voltage range|operating range)$/i.exec(description);
+  const headroom =
+    /^(?:pv )?(startup|start|running|run|restart) voltage above (?:the )?battery(?: voltage)?$/i.exec(
+      description,
+    );
+  const current = /^(?:maximum|max) (?:operating input current|mpp current)$/i.test(description);
+  const mode = headroom?.[1].replace('startup', 'start').replace('running', 'run');
+  const modeMembers = {
+    start: 'start_headroom_v',
+    run: 'run_headroom_v',
+    restart: 'restart_headroom_v',
+  } as const;
+  const member = range
+    ? 'operating_range'
+    : mode
+      ? modeMembers[mode as keyof typeof modeMembers]
+      : current
+        ? 'max_imp_a'
+        : undefined;
+  if (!member) return undefined;
+  const key = `trackers.${tracker}.${member}`;
+  if (
+    !exactSourceFact(fact) ||
+    fact.metadata.alternative_interpretations?.length ||
+    sourceConditions(fact).some(
+      (text) => !/^(?:pv (?:input|tracker) specifications|electrical specifications)$/i.test(text),
+    )
+  )
+    return { key, reason: 'The named tracker and condition scope need exact source evidence.' };
+  const raw = String(fact.metadata.raw_value).trim();
+  const unit = fact.metadata.source_unit?.toUpperCase();
+  if (range) {
+    const measured =
+      /^(\d+(?:\.\d+)?)\s*(V(?:DC)?)?\s*(?:to|[–-])\s*(\d+(?:\.\d+)?)\s*(V(?:DC)?)?$/i.exec(raw);
+    const min = Number(measured?.[1]);
+    const max = Number(measured?.[3]);
+    if (
+      !measured ||
+      ![min, max].every((value) => Number.isFinite(value) && value > 0) ||
+      min >= max ||
+      !(measured[2] || measured[4] || unit) ||
+      (unit && !/^V(?:DC)?$/.test(unit))
+    )
+      return {
+        key,
+        reason: 'An ordered DC voltage interval with its published basis is required.',
+      };
+    return {
+      key,
+      observation: {
+        key,
+        tracker,
+        member: 'operating_range',
+        min,
+        max,
+        basis: range[1] === 'voc' ? 'voc_envelope' : 'vmp_envelope',
+      },
+    };
+  }
+  const measured = /^(\d+(?:\.\d+)?)\s*(V(?:DC)?|A(?:DC)?)?$/i.exec(raw);
+  const value = Number(measured?.[1]);
+  const unitPattern = current ? /^A(?:DC)?$/i : /^V(?:DC)?$/i;
+  if (
+    !measured ||
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    !unitPattern.test(measured[2] ?? unit ?? '') ||
+    (unit && !unitPattern.test(unit))
+  )
+    return { key, reason: 'A valid tracker limit with explicitly applicable units is required.' };
+  return {
+    key,
+    observation: {
+      key,
+      tracker,
+      member: member as Exclude<typeof member, 'operating_range'>,
+      value,
+    },
+  };
+}
+
+const isExtendedMember = (member: string) =>
+  /^(?:coefficients\.|uncertainty_fraction\.)|\.(?:operating_range|start_headroom_v|run_headroom_v|restart_headroom_v|max_imp_a)$/.test(
+    member,
+  );
+
+function readPvObservation(
+  fact: QualifiedFactArtifact,
+  extended = false,
+): ObservationResult | undefined {
   const metadata = fact.metadata;
   const label = metadata.source_label?.trim().replace(/\s+/g, ' ');
   if (!label) return undefined;
   const inline = /^(.*?)\s+\(((?:stc|standard test conditions)\s*:.+)\)$/i.exec(label);
   const quantity = quantities.find(([, , pattern]) => pattern.test(inline?.[1] ?? label));
-  if (!quantity) return trackerObservation(fact, label);
+  if (!quantity)
+    return (
+      trackerObservation(fact, label) ??
+      (extended
+        ? (readPvSupplement(fact, label, sourceConditions(fact), exactSourceFact(fact)) ??
+          trackerOperatingObservation(fact, label))
+        : undefined)
+    );
   const [key, unit] = quantity;
   const scope = new Set([...sourceConditions(fact), ...(inline ? [inline[2]] : [])]);
   const references = [...scope].map(referenceCondition).filter((item): item is Reference => !!item);
@@ -225,13 +347,16 @@ function readPvObservation(fact: QualifiedFactArtifact): ObservationResult | und
   return { key, observation: { key, unit, value, reference: references[0] } };
 }
 
-export function productionPvProposals(input: ProductionSemanticBridgeInput): SemanticProposal[] {
+export function productionPvProposals(
+  input: ProductionSemanticBridgeInput,
+  extended = false,
+): SemanticProposal[] {
   const groups = new Map<
     string,
     { fact: QualifiedFactArtifact; read: NonNullable<ReturnType<typeof readPvObservation>> }[]
   >();
   for (const fact of input.facts) {
-    const read = readPvObservation(fact);
+    const read = readPvObservation(fact, extended);
     if (read) groups.set(read.key, [...(groups.get(read.key) ?? []), { fact, read }]);
   }
   const scoped = [...groups.values()].flat().filter(({ read }) => read.observation);
@@ -242,7 +367,16 @@ export function productionPvProposals(input: ProductionSemanticBridgeInput): Sem
         : [],
     ),
   );
-  const editions = new Set(scoped.map(({ fact }) => fact.source_capture.digest));
+  const baseRows = scoped.filter(({ read }) => !isExtendedMember(read.key));
+  const editions = new Set(
+    (baseRows.length ? baseRows : scoped).map(({ fact }) => fact.source_capture.digest),
+  );
+  const hasReference = (fact: QualifiedFactArtifact, quantity: keyof typeof pvReferenceMembers) =>
+    baseRows.some(
+      ({ fact: referenceFact, read }) =>
+        read.key === pvReferenceMembers[quantity] &&
+        fact.source_capture.digest === referenceFact.source_capture.digest,
+    );
   const terminalOwners = new Map<string, Set<string>>();
   for (const { read } of scoped) {
     const item = read.observation;
@@ -260,7 +394,14 @@ export function productionPvProposals(input: ProductionSemanticBridgeInput): Sem
   );
   return [...groups].map(([member, entries]) => {
     const ordered = [...entries].sort((a, b) => a.fact.id.localeCompare(b.fact.id));
-    const usable = ordered.filter(({ read }) => read.observation);
+    const usable = ordered.filter(({ read, fact }) => {
+      const item = read.observation;
+      return (
+        item &&
+        editions.has(fact.source_capture.digest) &&
+        (!('supplement' in item) || hasReference(fact, item.quantity))
+      );
+    });
     const meanings = new Set(usable.map(({ read }) => deterministicSerialize(read.observation)));
     const trackerMember = member.startsWith('trackers.');
     const terminalConflict = usable.some(({ read }) => {
@@ -295,7 +436,15 @@ export function productionPvProposals(input: ProductionSemanticBridgeInput): Sem
         ? 'Independent publications need edition reconciliation before composition.'
         : canCompose
           ? `PV member ${member} has an exact publication owner and modeled source scope.`
-          : [...new Set(support.map(({ read }) => read.reason))].join(' ');
+          : [
+              ...new Set(
+                support.map(
+                  ({ read }) =>
+                    read.reason ??
+                    'The member needs its applicable quantity and basis from the same publication.',
+                ),
+              ),
+            ].join(' ');
     const body: Omit<SemanticProposal, 'id'> = {
       schema_version: PRODUCTION_SCHEMA_VERSION,
       artifact_kind: 'semantic_proposal' as const,
@@ -318,7 +467,9 @@ export function productionPvProposals(input: ProductionSemanticBridgeInput): Sem
       ].sort(),
       provenance: {
         method: 'rule' as const,
-        rule_version: PV_COMPOSITION_REVISION,
+        rule_version: isExtendedMember(member)
+          ? PV_LIMITS_COMPOSITION_REVISION
+          : PV_COMPOSITION_REVISION,
         rationale: reason,
       },
     };
@@ -353,7 +504,7 @@ export function composeProductionPvProfile(
   for (const fact of facts) {
     const qualified = fact.pv_reference_source;
     const source = sources.find((item) => item.id === fact.source_id);
-    const observation = qualified && readPvObservation(qualified)?.observation;
+    const observation = qualified && readPvObservation(qualified, true)?.observation;
     const owner = qualified?.metadata.applicability;
     const expected = owner?.kind === 'exact_product' ? model : identity.manufacturer_part_number;
     const cited = qualified?.evidence?.find((item) => item.role === 'value' && item.locator);
@@ -416,6 +567,24 @@ export function composeProductionPvProfile(
           evidence_ids: [...(pv[observation.key]?.evidence_ids ?? []), id].sort(),
         },
       });
+    } else if ('supplement' in observation) {
+      const quantity = observation.quantity;
+      if (observation.supplement === 'coefficient') {
+        pv.coefficients ??= {};
+        pv.coefficients[quantity] = {
+          value: observation.value,
+          unit: observation.unit,
+          cell_domain_c: observation.cell_domain_c,
+          evidence_ids: [...(pv.coefficients[quantity]?.evidence_ids ?? []), id].sort(),
+        };
+      } else {
+        pv.uncertainty_fraction ??= {};
+        pv.uncertainty_fraction[quantity] = {
+          value: observation.value,
+          unit: 'fraction',
+          evidence_ids: [...(pv.uncertainty_fraction[quantity]?.evidence_ids ?? []), id].sort(),
+        };
+      }
     } else {
       const entry: PvTracker = trackers.get(observation.tracker) ?? {
         id: observation.tracker,
@@ -431,11 +600,31 @@ export function composeProductionPvProfile(
           unit: 'V',
           evidence_ids: [...(entry.absolute_voc_v?.evidence_ids ?? []), id].sort(),
         };
-      } else {
-        entry.max_isc_a = {
+      } else if (observation.member === 'operating_range') {
+        entry.operating_min_v = {
+          value: observation.min,
+          unit: 'V',
+          evidence_ids: [...(entry.operating_min_v?.evidence_ids ?? []), id].sort(),
+        };
+        entry.operating_max_v = {
+          value: observation.max,
+          unit: 'V',
+          evidence_ids: [...(entry.operating_max_v?.evidence_ids ?? []), id].sort(),
+        };
+        entry.operating_max_basis = observation.basis;
+      } else if (observation.member === 'max_isc_a' || observation.member === 'max_imp_a') {
+        const member = observation.member;
+        entry[member] = {
           value: observation.value,
           unit: 'A',
-          evidence_ids: [...(entry.max_isc_a?.evidence_ids ?? []), id].sort(),
+          evidence_ids: [...(entry[member]?.evidence_ids ?? []), id].sort(),
+        };
+      } else {
+        const member = observation.member;
+        entry[member] = {
+          value: observation.value,
+          unit: 'V',
+          evidence_ids: [...(entry[member]?.evidence_ids ?? []), id].sort(),
         };
       }
       entry.evidence_ids.push(id);
@@ -443,6 +632,13 @@ export function composeProductionPvProfile(
     }
   }
   profile.evidence.sort((a, b) => a.id.localeCompare(b.id));
+  for (const key of Object.keys({ ...pv.coefficients, ...pv.uncertainty_fraction })) {
+    const quantity = key as keyof typeof pvReferenceMembers;
+    // A coefficient or uncertainty has no meaning for a different reference
+    // quantity. Validate this again when the composed field is replayed for write.
+    if (!pv[pvReferenceMembers[quantity]])
+      throw Error(`PV measurement supplement needs the matching ${quantity} source reference.`);
+  }
   if (reference) {
     const evidenceIds = referenceEvidence.sort();
     // The canonical writer sorts mapping keys. Independent arrays keep YAML

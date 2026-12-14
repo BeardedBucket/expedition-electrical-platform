@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join, basename, relative, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   LocalSnapshotStore,
   reviewPackageSnapshot,
@@ -46,6 +47,7 @@ for (const root of [input, output, ...(supplementInput ? [supplementInput] : [])
 }
 if (basename(output) !== 'engineering-corpus-wave2-private' || input === output)
   throw new Error('Use a fresh engineering-corpus-wave2-private output; preserve inputs');
+await prepareReviewArchiveDirectory(resolve(import.meta.dirname, '..'), output);
 await mkdir(output, { recursive: false });
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const store = new FileIngestionJobStore(join(output, 'jobs'));

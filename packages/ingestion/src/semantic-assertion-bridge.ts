@@ -8,7 +8,9 @@ import {
 import {
   semanticRulesFor,
   SEMANTIC_RULE_INTERPRETER,
+  PRESENTATION_SEMANTIC_INTERPRETER,
   type SemanticInterpreter,
+  reconcilesSourcePresentation,
   recognizeSemanticAssertion,
   semanticAssertionComparisonKey,
   assertionQualifiedValue,
@@ -16,6 +18,7 @@ import {
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 
 export const SEMANTIC_BRIDGE_REVISION = 'production-semantic-bridge.v13';
+export const PRESENTATION_BRIDGE_REVISION = 'production-semantic-bridge.v14';
 
 /** Source-native F remains immutable diagnostic evidence. This comparison is a
  * separately versioned semantic comparison: it knows the concept, applicability
@@ -24,6 +27,7 @@ export const buildSemanticAssertionProposals = (
   input: ProductionSemanticBridgeInput,
   legacy: readonly SemanticProposal[],
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
+  normalizePresentation = false,
 ): readonly SemanticProposal[] => {
   const rules = semanticRulesFor(interpreter);
   const scoped = new Map(
@@ -41,7 +45,11 @@ export const buildSemanticAssertionProposals = (
   const covered = new Set<string>();
   const rangeProposals = new Set<string>();
   for (const fact of input.facts) {
-    const assertion = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
+    const recognized = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
+    const assertion =
+      normalizePresentation && recognized && reconcilesSourcePresentation(recognized.target)
+        ? recognizeSemanticAssertion(fact, input.facts, rules, PRESENTATION_SEMANTIC_INTERPRETER)
+        : recognized;
     if (!assertion || !scoped.has(fact.id)) continue;
     // Retain existing reviewed battery vocabulary and already-safe direct scalar
     // mappings. New rules handle otherwise unsupported/contextual observations.
@@ -56,6 +64,7 @@ export const buildSemanticAssertionProposals = (
     if (
       interpreter === SEMANTIC_RULE_INTERPRETER &&
       prior?.disposition === 'mapped' &&
+      assertion.rule.interpreter !== PRESENTATION_SEMANTIC_INTERPRETER &&
       prior.target === 'electrical.input_voltage_range_v' &&
       qualifiers &&
       'electrical_domain' in qualifiers &&
@@ -152,19 +161,21 @@ export const buildSemanticAssertionProposals = (
       provenance: {
         method: 'rule' as const,
         rule_version:
-          interpreter === 'semantic-assertions.v2'
-            ? 'production-semantic-bridge.v7'
-            : interpreter === 'semantic-assertions.v3'
-              ? 'production-semantic-bridge.v8'
-              : interpreter === 'semantic-assertions.v4'
-                ? 'production-semantic-bridge.v9'
-                : interpreter === 'semantic-assertions.v5'
-                  ? 'production-semantic-bridge.v10'
-                  : interpreter === 'semantic-assertions.v6'
-                    ? 'production-semantic-bridge.v11'
-                    : interpreter === 'semantic-assertions.v7'
-                      ? 'production-semantic-bridge.v12'
-                      : SEMANTIC_BRIDGE_REVISION,
+          a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
+            ? PRESENTATION_BRIDGE_REVISION
+            : interpreter === 'semantic-assertions.v2'
+              ? 'production-semantic-bridge.v7'
+              : interpreter === 'semantic-assertions.v3'
+                ? 'production-semantic-bridge.v8'
+                : interpreter === 'semantic-assertions.v4'
+                  ? 'production-semantic-bridge.v9'
+                  : interpreter === 'semantic-assertions.v5'
+                    ? 'production-semantic-bridge.v10'
+                    : interpreter === 'semantic-assertions.v6'
+                      ? 'production-semantic-bridge.v11'
+                      : interpreter === 'semantic-assertions.v7'
+                        ? 'production-semantic-bridge.v12'
+                        : SEMANTIC_BRIDGE_REVISION,
         rationale: `Semantic comparison ${comparison}; F retained independently; ${reasons.join('; ') || 'exact concept, unit dimension, applicability and source conditions preserved'}`,
       },
       input_artifact_digests: [

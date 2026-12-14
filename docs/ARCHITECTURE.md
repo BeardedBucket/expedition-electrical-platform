@@ -1,5 +1,23 @@
 # Architecture
 
+## Local project storage and retained review runs
+
+The consolidated project root contains the sole `repository` checkout and the
+existing `review-archive` sibling. Use a run-specific directory below
+`review-archive/runs` for intentional private ingestion evidence, engineering
+proofs, inspection and preservation reports, validation receipts, screenshots,
+and handoffs. Source originals, job envelopes and restricted data follow the
+applicable retention and licensing policy. The application can keep its own
+caches and UI copies. The project handoff links the archive copy.
+
+Private deliverable producers derive the archive from the physical checkout.
+Reuse `scripts/project-review-archive.mjs` to validate and create their run
+directories. It checks each child before descending and rejects symbolic links
+and junctions. The archive must be owner-controlled throughout a run. The
+inspection writer uses exclusive file creation and writes the manifest last.
+Keep reviewed or superseded runs separate. Identify the complete package by the
+containing directory, filenames, byte lengths, and SHA-256 digests.
+
 Wave 3's opt-in functional contracts, normal Phase 4/5/3 connections, provisional
 diagnostic authority, replay and source-unit boundaries are documented in
 [Engineering capability closure](WAVE3_ENGINEERING_CAPABILITY_CLOSURE.md).

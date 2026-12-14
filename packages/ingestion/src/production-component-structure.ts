@@ -11,12 +11,33 @@ import {
 } from './production-contracts.js';
 import { isQualificationProvenance } from './qualified-context.js';
 import { parseExactUnitValue } from './units.js';
+import {
+  composeTerminalConstraints,
+  composeCableConstraints,
+  hasCableConstraintLabel,
+  hasTerminalConstraintLabel,
+  qualifyTerminalConstraints,
+} from './production-terminal-constraints.js';
+import {
+  hasFuseApplicationLabel,
+  hasFuseCurveLabel,
+  hasFuseTopologyLabel,
+  projectFuseApplication,
+  projectFuseTopology,
+} from './production-fuse-application.js';
 
 export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
+export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
+export const isProductionComponentStructure = (revision: string | undefined) =>
+  revision === COMPONENT_STRUCTURE_REVISION || revision === COMPONENT_CONSTRAINTS_REVISION;
 
 const identifier = '[a-z0-9][a-z0-9._-]*';
 const connectionLabel = new RegExp(
   `^(ac|dc) (input|output|bidirectional) (?:power )?port (${identifier})$`,
+  'i',
+);
+const reversePortLabel = new RegExp(
+  `^(?:dc )?(?:power )?port (${identifier})\\s*[:–-]\\s*reverse (?:input |current )?blocking$`,
   'i',
 );
 const pathLabel = new RegExp(
@@ -44,6 +65,9 @@ const auxiliaryTargets = [
   'installation_requirements',
   'integral_source_protection',
   'ac_equipment',
+  'preterminated_dc_cable',
+  'protection',
+  'circuit_protection',
 ] as const;
 type AuxiliaryRoot = (typeof auxiliaryTargets)[number];
 const isAuxiliaryRoot = (target: string): target is AuxiliaryRoot =>
@@ -105,6 +129,27 @@ function readPort(fact: QualifiedFactArtifact): Port | undefined {
   const voltage_v = readRange(raw, domain === 'ac' ? 'vac' : 'vdc');
   if (!voltage_v || voltage_v.min <= 0 || fact.metadata.source_unit) return undefined;
   return { id, domain, direction, voltage_v };
+}
+
+function readReverseBlocking(fact: QualifiedFactArtifact) {
+  const owner = reversePortLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  const statement =
+    /^(?:blocks reverse current|non-sinking) in all operating states up to (\d+(?:\.\d+)?)\s*VDC$/i.exec(
+      String(fact.metadata.raw_value).trim(),
+    );
+  const maximum_voltage_v = Number(statement?.[1]);
+  if (
+    !owner ||
+    !Number.isFinite(maximum_voltage_v) ||
+    maximum_voltage_v <= 0 ||
+    !allowOwnedRow(fact, /^(?:dc |output )?port specifications$/i) ||
+    (fact.metadata.source_unit && !/^VDC$/i.test(fact.metadata.source_unit))
+  )
+    return undefined;
+  return {
+    id: owner[1].toLowerCase(),
+    reverse_input_blocking: { source_ref_id: sourceRefId(fact), maximum_voltage_v },
+  };
 }
 
 function readPath(fact: QualifiedFactArtifact): Path | undefined {
@@ -212,6 +257,10 @@ function uniqueFacts<T>(items: readonly T[], key: (item: T) => string): T[] | un
 
 const pointLabel = new RegExp(`^connection point (${identifier}) on port (${identifier})$`, 'i');
 const torqueLabel = new RegExp(`^connection point (${identifier}) tightening torque$`, 'i');
+const terminalHeadings = /^(?:terminal|connection point|termination|connector) specifications$/i;
+const fuseHeadings =
+  /^(?:dc fuse specifications|fuse application|fuse ratings and tests|time[- ]current characteristics)$/i;
+const ownedFuse = (fact: QualifiedFactArtifact) => allowOwnedRow(fact, fuseHeadings);
 const endpointLabel = new RegExp(
   `^(communication|control|sensing) (?:interface|endpoint) (${identifier})$`,
   'i',
@@ -224,6 +273,8 @@ const partLabel = new RegExp(
   'i',
 );
 const settingLabel = new RegExp(`^installation setting (${identifier})$`, 'i');
+const installationThermalLabel =
+  /^(?:operating ambient temperature(?: range)?|storage ambient temperature(?: range)?|(?:permitted|allowed) (?:cooling airflow|enclosure types?)|maximum heat (?:rejection|dissipation) in [a-z0-9][a-z0-9._-]*)$/i;
 const integralLabel = new RegExp(`^integral source protection (${identifier})\\s*:\\s*(.+)$`, 'i');
 const acServiceLabel = /^single-phase ac service\s*:\s*(.+)$/i;
 const idList = (raw: string) => {
@@ -238,6 +289,58 @@ const idList = (raw: string) => {
 };
 const sourceRefId = (fact: QualifiedFactArtifact) =>
   `production-source.${fact.source_capture.digest.slice(7, 31)}`;
+
+function installationThermalValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const members: { key: string; value: JsonValue }[] = [];
+  for (const fact of facts) {
+    if (
+      !allowOwnedRow(
+        fact,
+        /^(?:thermal|equipment cooling|installation) (?:specifications|requirements)$/i,
+      )
+    )
+      return undefined;
+    const label = fact.metadata.source_label!.trim().toLowerCase();
+    const raw = String(fact.metadata.raw_value).trim();
+    const sourceUnit = fact.metadata.source_unit?.toLowerCase();
+    let value: JsonValue | undefined;
+    let key: string;
+    if (label.includes('ambient temperature')) {
+      key = label.startsWith('operating') ? 'operating_ambient_c' : 'storage_ambient_c';
+      if (!sourceUnit || sourceUnit === '°c') value = readRange(raw, '°c');
+    } else if (label.startsWith('maximum heat')) {
+      const mode_id = label.slice(label.lastIndexOf(' ') + 1);
+      key = `heat_rejection.${mode_id}`;
+      const heat = /^(\d+(?:\.\d+)?)\s*W$/i.exec(raw);
+      if (heat && Number.isFinite(Number(heat[1])) && (!sourceUnit || sourceUnit === 'w'))
+        value = { mode_id, maximum_w: Number(heat[1]) };
+    } else {
+      key = label.includes('airflow') ? 'allowed_airflow' : 'allowed_enclosures';
+      if (!sourceUnit) value = idList(raw);
+    }
+    if (value === undefined) return undefined;
+    members.push({ key, value });
+  }
+  const distinct = uniqueFacts(members, (member) => member.key);
+  if (!distinct) return undefined;
+  const simple = Object.fromEntries(
+    distinct
+      .filter(({ key }) => !key.startsWith('heat_rejection.'))
+      .map(({ key, value }) => [key, value]),
+  );
+  // Missing environmental allowances are unknown. The thermal contract's
+  // required arrays must never be filled with empty defaults to get a fit.
+  if (
+    !['operating_ambient_c', 'allowed_airflow', 'allowed_enclosures'].every((key) =>
+      Object.hasOwn(simple, key),
+    )
+  )
+    return undefined;
+  const heat = distinct
+    .filter(({ key }) => key.startsWith('heat_rejection.'))
+    .map(({ value }) => value);
+  return { ...simple, ...(heat.length ? { heat_rejection: heat } : {}) };
+}
 
 function readPhysicalPoint(fact: QualifiedFactArtifact) {
   const label = pointLabel.exec(fact.metadata.source_label?.trim() ?? '');
@@ -460,6 +563,14 @@ function auxiliaryValue(
 ): JsonValue | undefined {
   if (target === 'integral_source_protection') return integralValue(facts);
   if (target === 'ac_equipment') return acServiceValue(facts);
+  if (target === 'protection')
+    return projectFuseTopology(facts, ownedFuse) as JsonValue | undefined;
+  if (target === 'circuit_protection')
+    return projectFuseApplication(facts, sourceRefId(facts[0]), ownedFuse);
+  if (target === 'preterminated_dc_cable')
+    return composeCableConstraints(facts, sourceRefId(facts[0]), (fact) =>
+      allowOwnedRow(fact, /^(?:factory |preterminated )?(?:dc )?cable specifications$/i),
+    );
   const label = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
   const raw = (fact: QualifiedFactArtifact) => String(fact.metadata.raw_value).trim();
   if (target === 'connection_points') {
@@ -482,20 +593,31 @@ function auxiliaryValue(
     const ratings =
       torques.every((item) => item !== undefined) && uniqueFacts(torques, (item) => item.id);
     if (!ratings) return undefined;
-    return distinct.map((point) => {
+    const additional = facts.filter(hasTerminalConstraintLabel);
+    const combined = distinct.map((point) => {
       const rating = ratings.find((item) => item.id === point.id);
+      const constraints = composeTerminalConstraints(
+        point,
+        sourceRefId(facts[0]),
+        additional,
+        (fact) => allowOwnedRow(fact, terminalHeadings),
+      );
+      if (!constraints) return undefined;
       return {
         ...point,
-        ...(rating
+        ...(rating || Object.keys(constraints.rating).length
           ? {
               termination_rating: {
-                torque_nm: rating.torque_nm,
+                ...(rating ? { torque_nm: rating.torque_nm } : {}),
+                ...constraints.rating,
                 source_ref_ids: [sourceRefId(facts[0])],
               },
             }
           : {}),
+        ...(constraints.mating ? { dc_mating: constraints.mating } : {}),
       };
     });
+    return combined.every((point) => point !== undefined) ? combined : undefined;
   }
   if (target === 'interaction_endpoints') {
     const endpoints = facts.map((fact) => {
@@ -590,12 +712,15 @@ function auxiliaryValue(
     parts.every((item) => item !== undefined) && uniqueFacts(parts, (item) => item.id);
   const validSettings =
     settings.every((item) => item !== undefined) && uniqueFacts(settings, (item) => item.id);
-  if (!requiredParts || !validSettings) return undefined;
+  const thermalRows = facts.filter((fact) => installationThermalLabel.test(label(fact)));
+  const thermal = thermalRows.length ? installationThermalValue(thermalRows) : undefined;
+  if (!requiredParts || !validSettings || (thermalRows.length && !thermal)) return undefined;
   return {
     version: 'equipment-installation-requirements.v1',
     source_ref_ids: [sourceRefId(facts[0])],
     ...(requiredParts.length ? { required_parts: requiredParts } : {}),
     ...(validSettings.length ? { settings: validSettings } : {}),
+    ...(thermal ? { thermal } : {}),
   };
 }
 
@@ -609,10 +734,34 @@ export function composeComponentStructure(
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
     return undefined;
   if (target === 'ports') {
-    const ports = facts.map(readPort);
-    return ports.every((port) => port !== undefined)
-      ? (uniqueFacts(ports, (port) => port.id) as unknown as JsonValue)
-      : undefined;
+    const ports = facts
+      .filter((fact) => !reversePortLabel.test(fact.metadata.source_label ?? ''))
+      .map(readPort);
+    if (!ports.every((port) => port !== undefined)) return undefined;
+    const reverse = facts
+      .filter((fact) => reversePortLabel.test(fact.metadata.source_label ?? ''))
+      .map(readReverseBlocking);
+    if (!reverse.every((value) => value !== undefined)) return undefined;
+    if (
+      !reverse.every((value) =>
+        ports.some(
+          (port) => port.id === value.id && port.domain === 'dc' && port.direction !== 'input',
+        ),
+      )
+    )
+      return undefined;
+    const distinct = uniqueFacts(reverse, (value) => value.id);
+    if (!distinct) return undefined;
+    return uniqueFacts(
+      ports.map((port) => {
+        const member = distinct.find(({ id }) => id === port.id);
+        return {
+          ...port,
+          ...(member ? { reverse_input_blocking: member.reverse_input_blocking } : {}),
+        };
+      }),
+      (port) => port.id,
+    ) as unknown as JsonValue;
   }
   if (target === 'battery_discharge_service') {
     const observations = facts.map(readDischarge);
@@ -662,10 +811,33 @@ export function composeComponentStructure(
 
 export function productionComponentProposals(
   input: ProductionSemanticBridgeInput,
+  extended = false,
 ): SemanticProposal[] {
   const all = [...input.facts].sort((a, b) => a.id.localeCompare(b.id));
   const labels = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
   const ports = all.filter((fact) => connectionLabel.test(labels(fact)));
+  const reverseRows = (
+    extended ? all.filter((fact) => reversePortLabel.test(labels(fact))) : []
+  ).map((fact) => ({ fact, value: readReverseBlocking(fact) }));
+  const reverseHeld = reverseRows.filter(
+    ({ fact, value }) =>
+      !value ||
+      !ports.some((row) => {
+        const port = readPort(row);
+        return (
+          port?.id === value.id &&
+          port.domain === 'dc' &&
+          port.direction !== 'input' &&
+          row.source_capture.digest === fact.source_capture.digest
+        );
+      }) ||
+      reverseRows.some(
+        (other) =>
+          other.value?.id === value.id &&
+          deterministicSerialize(other.value) !== deterministicSerialize(value),
+      ),
+  );
+  ports.push(...reverseRows.filter((row) => !reverseHeld.includes(row)).map(({ fact }) => fact));
   const pathRows = all.filter((fact) => pathLabel.test(labels(fact)));
   const dcRows = all.filter((fact) => dcOperatingLabel.test(labels(fact)));
   const byDcPath = new Map<string, QualifiedFactArtifact[]>();
@@ -700,13 +872,64 @@ export function productionComponentProposals(
     installation_requirements: [partLabel, settingLabel],
     integral_source_protection: [integralLabel],
     ac_equipment: [acServiceLabel],
+    preterminated_dc_cable: [],
+    protection: [],
+    circuit_protection: [],
   };
   const auxiliaryRows = auxiliaryTargets.map((target): [AuxiliaryRoot, QualifiedFactArtifact[]] => [
     target,
-    all.filter((fact) => auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact)))),
+    all.filter((fact) =>
+      target === 'preterminated_dc_cable'
+        ? extended && hasCableConstraintLabel(fact)
+        : target === 'protection'
+          ? extended && hasFuseTopologyLabel(fact)
+          : target === 'circuit_protection'
+            ? extended && (hasFuseApplicationLabel(fact) || hasFuseTopologyLabel(fact))
+            : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
+    ),
   ]);
+  const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
+  const pointOwners = pointRows.map(readPhysicalPoint).filter((point) => point !== undefined);
+  const constraints = qualifyTerminalConstraints(
+    extended ? all.filter(hasTerminalConstraintLabel) : [],
+    pointOwners,
+    (fact) =>
+      pointRows.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
+      allowOwnedRow(fact, terminalHeadings),
+    (point, fact) =>
+      ports.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
+      !!portValues?.some((port) => port.id === point.port_id && port.domain === 'dc'),
+  );
+  pointRows.push(...constraints.projected);
+  const thermalRows = extended
+    ? all.filter((fact) => installationThermalLabel.test(labels(fact)))
+    : [];
+  const installationRows = auxiliaryRows.find(
+    ([target]) => target === 'installation_requirements',
+  )![1];
+  const thermalComplete =
+    thermalRows.length &&
+    new Set([...thermalRows, ...installationRows].map((fact) => fact.source_capture.digest))
+      .size === 1 &&
+    installationThermalValue(thermalRows);
+  if (thermalComplete) installationRows.push(...thermalRows);
+  const fuseRows = auxiliaryRows.find(([target]) => target === 'circuit_protection')![1];
+  const curveRows = extended ? all.filter(hasFuseCurveLabel) : [];
+  const curveComplete =
+    curveRows.length &&
+    composeComponentStructure('circuit_protection', [...fuseRows, ...curveRows]);
+  if (curveComplete) fuseRows.push(...curveRows);
   const sources: [
-    Root | 'battery_discharge_service.timed' | 'power_paths.dc_conversion',
+    (
+      | Root
+      | 'battery_discharge_service.timed'
+      | 'power_paths.dc_conversion'
+      | 'connection_points.constraints'
+      | 'ports.reverse_input_blocking'
+      | 'installation_requirements.thermal'
+      | 'circuit_protection.time_current'
+    ),
     QualifiedFactArtifact[],
   ][] = [
     ['ports', ports],
@@ -715,10 +938,12 @@ export function productionComponentProposals(
     ['power_paths.dc_conversion', incompleteDc],
     ['battery_discharge_service', dischargeMembers],
     ['battery_discharge_service.timed', partialTimed],
+    ['connection_points.constraints', constraints.held],
+    ['ports.reverse_input_blocking', reverseHeld.map(({ fact }) => fact)],
+    ['installation_requirements.thermal', thermalComplete ? [] : thermalRows],
+    ['circuit_protection.time_current', curveComplete ? [] : curveRows],
     ...auxiliaryRows,
   ];
-  const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
-  const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
   const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
   const pointValues = composeComponentStructure(
     'connection_points',
@@ -781,6 +1006,35 @@ export function productionComponentProposals(
           ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
       )
         proposed = undefined;
+      if (target === 'preterminated_dc_cable' && proposed) {
+        const cable = proposed as unknown as NonNullable<
+          ComponentLibraryRecord['preterminated_dc_cable']
+        >;
+        if (
+          !cable.end_point_ids.every((id) =>
+            pointValues?.some(
+              (point) =>
+                point.id === id &&
+                portValues?.some((port) => port.id === point.port_id && port.domain === 'dc'),
+            ),
+          ) ||
+          (cable.field_end && !cable.end_point_ids.includes(cable.field_end.point_id)) ||
+          [...ports, ...pointRows].some(
+            (fact) => fact.source_capture.digest !== facts[0].source_capture.digest,
+          )
+        )
+          proposed = undefined;
+      }
+      if ((target === 'protection' || target === 'circuit_protection') && proposed) {
+        const named = projectFuseTopology(facts.filter(hasFuseTopologyLabel), ownedFuse);
+        if (
+          !named?.instances.every((instance) =>
+            contacts?.some((row) => row.id === instance.target.id),
+          ) ||
+          contactRows.some((row) => row.source_capture.digest !== facts[0].source_capture.digest)
+        )
+          proposed = undefined;
+      }
       if (
         target === 'conductive_relationships' &&
         proposed &&
@@ -849,7 +1103,18 @@ export function productionComponentProposals(
         ...(proposed !== undefined ? { proposed_value: proposed } : {}),
         provenance: {
           method: 'rule',
-          rule_version: COMPONENT_STRUCTURE_REVISION,
+          rule_version: facts.some(
+            (fact) =>
+              hasTerminalConstraintLabel(fact) ||
+              hasCableConstraintLabel(fact) ||
+              reversePortLabel.test(labels(fact)) ||
+              installationThermalLabel.test(labels(fact)) ||
+              hasFuseTopologyLabel(fact) ||
+              hasFuseApplicationLabel(fact) ||
+              hasFuseCurveLabel(fact),
+          )
+            ? COMPONENT_CONSTRAINTS_REVISION
+            : COMPONENT_STRUCTURE_REVISION,
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

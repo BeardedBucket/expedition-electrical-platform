@@ -9,8 +9,13 @@ import {
   replayEngineeringEnvelope,
 } from '@expedition/engineering-core/engineering-envelope-replay';
 import type { EngineeringProfile } from '@expedition/engineering-core/engineering-profile';
-import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import { timeCurrentExtrema, type ComponentLibraryRecord } from '@expedition/engineering-core';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
+import {
+  matingPoint,
+  pvCableAssemblyFit,
+  pvMates,
+} from '../../engineering-core/src/pv-mating-assembly.js';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
 import {
   prepareProductionIngestReview,
@@ -71,6 +76,7 @@ async function prepareHtmlProduct(
   code: string,
   rows: readonly (readonly [string, string])[],
   manufacturer = 'Fictional Panels',
+  format: 'metadata' | 'table' = 'metadata',
 ) {
   const uri = 'https://panels.example.test/specification';
   const data = {
@@ -79,9 +85,21 @@ async function prepareHtmlProduct(
     model,
     sku: code,
     mpn: code,
-    additionalProperty: rows.map(([name, value]) => ({ '@type': 'PropertyValue', name, value })),
+    ...(format === 'metadata'
+      ? {
+          additionalProperty: rows.map(([name, value]) => ({
+            '@type': 'PropertyValue',
+            name,
+            value,
+          })),
+        }
+      : {}),
   };
-  const text = `<html><body><main><h1>${model}</h1></main>
+  const table =
+    format === 'table'
+      ? `<section><h2>Specifications</h2><table>${rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('')}</table></section>`
+      : '';
+  const text = `<html><body><main><h1>${model}</h1>${table}</main>
     <script type="application/ld+json">${JSON.stringify(data)}</script>
     <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
   const bytes = new TextEncoder().encode(text);
@@ -323,6 +341,461 @@ describe('independent PDF layout production mechanisms', () => {
       await rm(destinationRoot, { recursive: true });
     }
   });
+  it('feeds published PV coefficients and tracker headroom into the existing voltage checks', async () => {
+    const reference = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
+    const moduleRows = [
+      [`Voc (${reference})`, '20 V'],
+      [`Vmp (${reference})`, '17 V'],
+      [
+        'Temperature coefficient of open-circuit voltage',
+        '−0.4 %/K; valid over -20 °C to 70 °C cell temperature',
+      ],
+      ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
+      ['Open circuit voltage measurement uncertainty', '±2 %'],
+      ['Relative measurement uncertainty for Vmp', '1 %'],
+    ] as const;
+    const module = await prepareHtmlProduct(
+      'Aspen Module',
+      'AM-34',
+      moduleRows,
+      'Fixture',
+      'table',
+    );
+    const alternative = await prepareHtmlProduct(
+      'Osprey Module',
+      'OP-84',
+      [
+        [`Open-circuit voltage (${reference})`, '20 V'],
+        [`Voltage at maximum power (${reference})`, '17 V'],
+        [
+          'Voc temperature coefficient',
+          '-0.4 percent per °C (valid over module temperatures -20 to 70 °C)',
+        ],
+        [
+          'Temperature coefficient for maximum power point voltage',
+          '-0.05 V/°C; valid from -20 to 70 °C cell temperature',
+        ],
+        ['Measurement uncertainty of Voc', '0.02 fraction'],
+        ['Vmp relative measurement uncertainty', '±1 %'],
+      ],
+      'Osprey Energy',
+    );
+    const fixtureMeaning = {
+      coefficients: {
+        voc: { value: -0.4, unit: 'percent/K', cell_domain_c: { min: -20, max: 70 } },
+        vmp: { value: -0.05, unit: 'V/K', cell_domain_c: { min: -20, max: 70 } },
+      },
+      uncertainty_fraction: { voc: { value: 0.02 }, vmp: { value: 0.01 } },
+    };
+    expect(module.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      pv: fixtureMeaning,
+    });
+    expect(alternative.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      pv: fixtureMeaning,
+    });
+    const incomplete = await prepareHtmlProduct(
+      'Aspen Module',
+      'AM-34',
+      moduleRows.map(([label, value]) => [
+        label,
+        label.startsWith('Temperature coefficient')
+          ? '-0.4 %/K; operating temperature -20 to 70 °C'
+          : value,
+      ]),
+      'Fixture',
+      'table',
+    );
+    expect(incomplete.bridge.candidate?.component_data.engineering_profile).toHaveProperty(
+      'pv.voc_v',
+    );
+    expect(incomplete.bridge.candidate?.component_data.engineering_profile).not.toHaveProperty(
+      'pv.coefficients.voc',
+    );
+    expect(incomplete.proposals).toContainEqual(
+      expect.objectContaining({
+        target: 'engineering_profile.pv.coefficients.voc',
+        disposition: 'unresolved',
+      }),
+    );
+    const controller = await prepareHtmlProduct(
+      'Aspen Regulator',
+      'AR-35',
+      [
+        ['Tracker primary: input terminals', 'pv-in'],
+        ['Tracker primary: absolute open-circuit voltage', '45 V'],
+        ['MPPT primary: Vmp operating voltage range', '14 to 42 VDC'],
+        ['MPPT primary: PV startup voltage above the battery', '3 V'],
+        ['MPPT primary: running voltage above battery voltage', '2 V'],
+        ['MPPT primary: restart voltage above battery', '3.5 V'],
+      ],
+      'Fixture',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'expedition-pv-voltage-'));
+    try {
+      const admit = async (
+        prepared: typeof module,
+        category: 'solar_panel' | 'solar_charge_controller',
+      ) => {
+        const approval: ProductionApproval = {
+          schema_version: '1.0',
+          artifact_kind: 'approval',
+          id: `approval.fixture.${category}`,
+          review_package: artifactReference('review_package', prepared.review_package),
+          review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+          semantic_snapshot: prepared.review_package.semantic_snapshot,
+          reviewer_id: 'reviewer.synthetic',
+          decision: 'approved',
+          reviewed_at: '2026-10-08T00:00:00.000Z',
+          promotion_decisions: {
+            approved_fields: ['engineering_profile'],
+            evidence_acknowledged: true,
+            product_role: category === 'solar_panel' ? 'other' : category,
+            category,
+          },
+        };
+        const admitted = await finalizeProductionIngest(prepared, approval, {
+          destinationRoot: root,
+          write: true,
+        });
+        expect(admitted.write_result.status).toBe('written');
+        const record = parseYaml(
+          await readFile(admitted.write_result.path!, 'utf8'),
+        ) as ComponentLibraryRecord;
+        expect(record.verification_status).toBe('unverified');
+        const verified = verifySyntheticRecord({ ...record, verification_status: 'verified' });
+        expect(verified).toHaveProperty('engineering_verification_history');
+        return verified.engineering_profile!;
+      };
+      const pvModule = await admit(module, 'solar_panel');
+      const pvController = await admit(controller, 'solar_charge_controller');
+      const run = (series_count: number, cell_min_c = -10, battery_max_v = 13) => {
+        const receipt = buildPortableEngineeringEnvelope({
+          schema_version: 'engineering-envelope-input.v1',
+          profiles: [pvModule, pvController],
+          pv: {
+            controller_id: pvController.component_id,
+            strings: [
+              {
+                id: 'string-1',
+                module_id: pvModule.component_id,
+                tracker_id: 'primary',
+                terminal_id: 'pv-in',
+                series_count,
+              },
+            ],
+            cell_min_c,
+            cell_max_c: 50,
+            start_cell_c: 35,
+            restart_cell_c: 40,
+            battery_max_v,
+            irradiance_w_m2: 1000,
+            spectrum: 'AM1.5G',
+            cell_temperature_rationale:
+              'Project test cell temperatures within the publication domain unless varied.',
+          },
+        });
+        expect(replayEngineeringEnvelope(receipt)).toEqual(receipt);
+        return Object.fromEntries(receipt.result.checks.map((check) => [check.code, check]));
+      };
+      const eligible = run(1);
+      expect(eligible.absolute_cold_voc).toMatchObject({
+        status: 'ELIGIBLE',
+        actual: expect.closeTo(23.256),
+        limit: 45,
+      });
+      expect(eligible.operating_lower_voltage).toMatchObject({
+        status: 'ELIGIBLE',
+        actual: expect.closeTo(15.5925),
+        limit: 14,
+      });
+      expect(eligible.start_headroom).toMatchObject({
+        status: 'ELIGIBLE',
+        actual: expect.closeTo(16.335),
+        limit: 16,
+      });
+      expect(run(2).absolute_cold_voc).toMatchObject({
+        status: 'BLOCKED',
+        actual: expect.closeTo(46.512),
+      });
+      expect(run(1, -10, 14).start_headroom).toMatchObject({ status: 'BLOCKED', limit: 17 });
+      expect(run(1, -30).absolute_cold_voc).toMatchObject({ status: 'UNRESOLVED' });
+      expect(eligible.operating_max_basis_unknown).toMatchObject({ status: 'UNRESOLVED' });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it('uses reciprocal exact source mating and keeps independent terminal constraints available', async () => {
+    const socket = [
+      ['DC output power port solar', '15 to 40 VDC'],
+      ['Connection point pin on port solar', 'Mating connector'],
+      ['Terminal pin: DC mating interface', 'socket-6'],
+      ['Terminal pin: DC polarity', 'Positive'],
+      ['Terminal pin: Accepted mates', 'plug-6'],
+      ['Connection point lug on port solar', 'Field conductor terminal'],
+      ['Terminal lug: Conductor cross-section', '4 to 10 mm²'],
+      ['Terminal lug: Conductor material', 'Copper'],
+    ] as const;
+    const plug = [
+      ['DC input power port solar', '15 to 40 VDC'],
+      ['Connection point pin on port solar', 'Mating connector'],
+      ['Connection point pin DC mating interface', 'plug-6'],
+      ['Connection point pin DC polarity', 'Positive'],
+      ['Connection point pin accepted mate interfaces', 'socket-6'],
+    ] as const;
+    const primary = await prepareHtmlProduct('Larch Socket', 'LS-7', socket, 'Fixture', 'table');
+    const secondary = await prepareHtmlProduct('Larch Plug', 'LP-8', plug, 'Fixture');
+    const missing = await prepareHtmlProduct(
+      'Larch Socket partial',
+      'LS-9',
+      socket.filter(([label]) => !label.endsWith('Accepted mates')),
+      'Fixture',
+    );
+    const cable = await prepareHtmlProduct(
+      'Larch Factory Lead',
+      'LC-8',
+      [
+        ['DC bidirectional power port lead', '15 to 40 VDC'],
+        ['Connection point keyed on port lead', 'Mating connector'],
+        ['Connection point tail on port lead', 'Field conductor terminal'],
+        ['Factory cable end points', 'keyed, tail'],
+        ['Factory cable length', '120 cm'],
+        ['Factory cable conductor area', '6 mm²'],
+        ['Factory cable conductor material', 'Copper'],
+        ['Factory cable insulation type', 'XLPE'],
+        ['Factory cable field end', 'tail, positive'],
+      ],
+      'Fixture',
+      'table',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'expedition-pv-mating-'));
+    try {
+      const admit = async (prepared: typeof primary) => {
+        const approval: ProductionApproval = {
+          schema_version: '1.0',
+          artifact_kind: 'approval',
+          id: `approval.${prepared.intake.manufacturer_part_number}`,
+          review_package: artifactReference('review_package', prepared.review_package),
+          review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+          semantic_snapshot: prepared.review_package.semantic_snapshot,
+          reviewer_id: 'reviewer.synthetic',
+          decision: 'approved',
+          reviewed_at: '2026-10-08T00:00:00.000Z',
+          promotion_decisions: {
+            approved_fields: [
+              'ports',
+              'connection_points',
+              ...(prepared === cable ? ['preterminated_dc_cable'] : []),
+            ],
+            evidence_acknowledged: true,
+            product_role: 'other',
+            category: 'connector',
+          },
+        };
+        const result = await finalizeProductionIngest(prepared, approval, {
+          destinationRoot: root,
+          write: true,
+        });
+        expect(result.write_result.status).toBe('written');
+        const record = parseYaml(
+          await readFile(result.write_result.path!, 'utf8'),
+        ) as ComponentLibraryRecord;
+        expect(record.verification_status).toBe('unverified');
+        return verifySyntheticRecord({ ...record, verification_status: 'verified' });
+      };
+      const a = await admit(primary);
+      const b = await admit(secondary);
+      const partial = await admit(missing);
+      const factory = await admit(cable);
+      const keyed = (record: ComponentLibraryRecord) =>
+        matingPoint(
+          record,
+          record.connection_points?.find((point) => point.id === 'pin'),
+        );
+      expect(pvMates(keyed(a), keyed(b), 'positive')).toBe('satisfied');
+      expect(pvMates(keyed(a), keyed(b), 'negative')).toBe('blocked');
+      expect(pvMates(keyed(partial), keyed(b), 'positive')).toBe('unresolved');
+      expect(a.connection_points?.find((point) => point.id === 'lug')).toMatchObject({
+        termination_rating: { area_mm2: { min: 4, max: 10 }, materials: ['copper'] },
+      });
+      const leg = { area_mm2: 6, length_m: 1.2, material: 'copper', insulation_type: 'xlpe' };
+      const fitted = { from_point_id: 'keyed', to_point_id: 'tail' };
+      expect(pvCableAssemblyFit(factory, fitted, leg)).toBe('satisfied');
+      expect(pvCableAssemblyFit(factory, fitted, { ...leg, area_mm2: 4 })).toBe('blocked');
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it('keeps port topology when a reverse-state or installation-thermal condition is unresolved', async () => {
+    const sources = [
+      ['DC output power port output', '18 to 28 VDC'],
+      [
+        'Port output: reverse current blocking',
+        'Blocks reverse current in all operating states up to 30 VDC',
+      ],
+      ['Operating ambient temperature range', '-10 to 55 °C'],
+      ['Storage ambient temperature', '-20 to 60 °C'],
+      ['Allowed cooling airflow', 'forced-ventilation'],
+      ['Permitted enclosure types', 'open-rack, screened'],
+      ['Maximum heat dissipation in continuous', '35 W'],
+      ['Required mounting hardware bracket-4', '1 required'],
+    ] as const;
+    const complete = await prepareHtmlProduct(
+      'Tamarack Converter',
+      'TA-13',
+      sources,
+      'Fixture',
+      'table',
+    );
+    expect(complete.bridge.candidate?.component_data).toMatchObject({
+      ports: [{ id: 'output', reverse_input_blocking: { maximum_voltage_v: 30 } }],
+      installation_requirements: {
+        thermal: {
+          operating_ambient_c: { min: -10, max: 55 },
+          storage_ambient_c: { min: -20, max: 60 },
+          allowed_airflow: ['forced-ventilation'],
+          allowed_enclosures: ['open-rack', 'screened'],
+          heat_rejection: [{ mode_id: 'continuous', maximum_w: 35 }],
+        },
+        required_parts: [{ id: 'bracket-4', quantity: 1 }],
+      },
+    });
+    const incomplete = await prepareHtmlProduct(
+      'Tamarack Converter',
+      'TA-13',
+      sources
+        .filter(([label]) => label !== 'Permitted enclosure types')
+        .map(([label, value]) => [
+          label,
+          label.includes('reverse')
+            ? 'Blocks reverse current only when switched off up to 30 VDC'
+            : value,
+        ]),
+      'Fixture',
+    );
+    expect(incomplete.bridge.candidate?.component_data).toMatchObject({
+      ports: [{ id: 'output', domain: 'dc' }],
+      installation_requirements: { required_parts: [{ id: 'bracket-4' }] },
+    });
+    expect(incomplete.bridge.candidate?.component_data).not.toHaveProperty(
+      'ports.0.reverse_input_blocking',
+    );
+    expect(incomplete.bridge.candidate?.component_data).not.toHaveProperty(
+      'installation_requirements.thermal',
+    );
+    const open = incomplete.proposals.filter((proposal) => proposal.disposition === 'unresolved');
+    expect(open.map((proposal) => proposal.target)).toEqual(
+      expect.arrayContaining(['ports.reverse_input_blocking', 'installation_requirements.thermal']),
+    );
+  });
+
+  it('admits a source-owned DC fuse curve and limits the existing time-current consumer to its authority', async () => {
+    const rows = [
+      ['DC bidirectional power port line', '12 to 60 VDC'],
+      ['DC bidirectional power port load', '12 to 60 VDC'],
+      ['Conductive contact link', 'port line to port load'],
+      ['DC fuse cartridge: Protected contacts', 'link'],
+      ['DC fuse: Form factor', 'Fixture-S1'],
+      ['DC fuse: Standard', 'Fictional manufacturer test specification FS-18'],
+      ['DC fuse: Application use', 'Primary'],
+      ['DC fuse: Operating ambient', '-10 to 55 °C'],
+      ['DC fuse: Working voltage', '60 VDC'],
+      ['DC fuse: Continuous current', '20 A'],
+      ['DC fuse: Interrupting prospective current', '40 to 500 A'],
+      ['DC fuse: Interrupting voltage', '12 to 60 VDC'],
+      ['DC fuse: Interrupting DC time constant', '1 to 4 ms'],
+      ['DC fuse time-current curve: Prospective current', '100 to 300 A'],
+      ['DC fuse curve: Applied voltage', '24 to 48 VDC'],
+      ['DC fuse curve: DC time constant', '1 to 3 ms'],
+      ['DC fuse curve: Thermal state', 'Throughout application'],
+      ['DC fuse curve: Interpolation', 'Linear'],
+      ['Earliest operation at 100 A', '0.7 s'],
+      ['Earliest operation at 300 A', '0.2 s'],
+      ['Latest total clearing at 100 A', '0.8 s'],
+      ['Latest total clearing at 300 A', '0.3 s'],
+    ] as const;
+    const prepared = await prepareHtmlProduct('Reed Fuse', 'RF-20', rows, 'Fixture', 'table');
+    const incomplete = await prepareHtmlProduct(
+      'Reed Fuse',
+      'RF-20',
+      rows.filter(([label]) => !label.endsWith('Interpolation')),
+      'Fixture',
+    );
+    const conflicting = await prepareHtmlProduct(
+      'Reed Fuse',
+      'RF-20',
+      rows.map(([label, value]) => [
+        label,
+        label === 'Latest total clearing at 300 A' ? '0.1 s' : value,
+      ]),
+      'Fixture',
+    );
+    for (const held of [incomplete, conflicting]) {
+      expect(held.bridge.candidate?.component_data).toHaveProperty(
+        'circuit_protection.applications.0.interruption',
+      );
+      expect(held.bridge.candidate?.component_data).not.toHaveProperty(
+        'circuit_protection.applications.0.time_current',
+      );
+      expect(held.proposals).toContainEqual(
+        expect.objectContaining({
+          target: 'circuit_protection.time_current',
+          disposition: 'unresolved',
+        }),
+      );
+    }
+    const approval: ProductionApproval = {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.reed-fuse',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'reviewer.synthetic',
+      decision: 'approved',
+      reviewed_at: '2026-10-08T00:00:00.000Z',
+      promotion_decisions: {
+        approved_fields: ['ports', 'conductive_relationships', 'protection', 'circuit_protection'],
+        evidence_acknowledged: true,
+        product_role: 'fuse',
+        category: 'fuse',
+      },
+    };
+    const root = await mkdtemp(join(tmpdir(), 'expedition-fuse-curve-'));
+    try {
+      const finalized = await finalizeProductionIngest(prepared, approval, {
+        destinationRoot: root,
+        write: true,
+      });
+      expect(finalized.write_result.status, JSON.stringify(finalized.write_result)).toBe('written');
+      const record = parseYaml(
+        await readFile(finalized.write_result.path!, 'utf8'),
+      ) as ComponentLibraryRecord;
+      expect(record.verification_status).toBe('unverified');
+      const verified = verifySyntheticRecord({ ...record, verification_status: 'verified' });
+      const protection = verified.circuit_protection;
+      if (!protection || protection.kind !== 'fuse') throw Error('Expected guarded fuse admission');
+      const curve = protection.applications[0].time_current;
+      expect(curve?.conditions).toMatchObject({
+        prospective_a: { min: 100, max: 300 },
+        voltage_v: { min: 24, max: 48 },
+        dc_time_constant_ms: { min: 1, max: 3 },
+      });
+      expect(
+        timeCurrentExtrema({ min: 150, max: 300 }, curve?.earliest_operation)?.min,
+      ).toBeCloseTo(0.2);
+      expect(
+        timeCurrentExtrema({ min: 150, max: 300 }, curve?.latest_total_clearing)?.max,
+      ).toBeCloseTo(0.675);
+      expect(
+        timeCurrentExtrema({ min: 150, max: 350 }, curve?.latest_total_clearing),
+      ).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
   it('binds separate published discharge conditions to the exact battery port and dispatch consumer', async () => {
     const rows = [
       ['DC bidirectional power port battery', '21 to 29 VDC'],

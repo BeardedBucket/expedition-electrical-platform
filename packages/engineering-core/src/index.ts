@@ -63,5 +63,16 @@ export {
 export type { InstalledConnectionVerification } from './physical-connections.js';
 export type { CircuitPortEnvelope, CircuitSizingIntent } from './circuit-sizing.js';
 export type { FittedProtectionOption } from './discrete-protection-selection.js';
-export type { InstalledCircuitWitness, TerminalRating } from './installed-circuit.js';
+export type {
+  InstalledCircuitWitness,
+  PublishedTimeCurrent,
+  TerminalRating,
+} from './installed-circuit.js';
+export {
+  checkTimeCurrentConsistency,
+  timeCurrentExtrema,
+  validTimeCurrentSections,
+  type TimeCurrentPoint,
+  type TimeCurrentSection,
+} from './protective-device-time-current.js';
 export type { InstalledReturnLink } from './installed-return-path.js';

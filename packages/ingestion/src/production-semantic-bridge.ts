@@ -20,14 +20,19 @@ import {
 } from './reconciliation.js';
 import { reviewedSemanticContext } from './semantic-context.js';
 import { deriveProductSemanticProposals } from './product-derivations.js';
-import { buildSemanticAssertionProposals } from './semantic-assertion-bridge.js';
+import {
+  buildSemanticAssertionProposals,
+  PRESENTATION_BRIDGE_REVISION,
+} from './semantic-assertion-bridge.js';
 import { classifyRetainedEvidenceProposal } from './retained-evidence-rules.js';
 import { SEMANTIC_RULE_INTERPRETER, type SemanticInterpreter } from './semantic-rules.js';
 import { isQualificationProvenance } from './qualified-context.js';
-import { productionPvProposals, PV_COMPOSITION_REVISION } from './production-pv-composition.js';
+import { productionPvProposals, isProductionPvComposition } from './production-pv-composition.js';
+import { PV_LIMITS_COMPOSITION_REVISION } from './production-pv-member-meaning.js';
 import {
   productionComponentProposals,
-  COMPONENT_STRUCTURE_REVISION,
+  isProductionComponentStructure,
+  COMPONENT_CONSTRAINTS_REVISION,
 } from './production-component-structure.js';
 import type { CanonicalQualifiedValue, JsonValue } from './contracts.js';
 import {
@@ -41,22 +46,33 @@ const METHOD_VERSION = 'production-semantic-bridge.v6';
 export function hasProductionEngineeringComposition(
   proposals: readonly SemanticProposal[],
 ): boolean {
-  return proposals.some((proposal) =>
-    [PV_COMPOSITION_REVISION, COMPONENT_STRUCTURE_REVISION].includes(
-      proposal.provenance.rule_version ?? '',
-    ),
+  return proposals.some(
+    (proposal) =>
+      isProductionPvComposition(proposal.provenance.rule_version) ||
+      isProductionComponentStructure(proposal.provenance.rule_version),
   );
 }
+
+export const hasProductionPresentationReconciliation = (proposals: readonly SemanticProposal[]) =>
+  proposals.some((proposal) =>
+    [
+      PRESENTATION_BRIDGE_REVISION,
+      PV_LIMITS_COMPOSITION_REVISION,
+      COMPONENT_CONSTRAINTS_REVISION,
+    ].includes(proposal.provenance.rule_version ?? ''),
+  );
 
 export const buildProductionSemanticProposals = (
   input: ProductionSemanticBridgeInput,
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
   composeEngineering = false,
+  reconcilePresentation = false,
 ): readonly SemanticProposal[] => {
   const proposals = buildSemanticAssertionProposals(
     input,
     buildLegacyProductionSemanticProposals(input),
     interpreter,
+    reconcilePresentation,
   );
   const interpreted =
     interpreter === 'semantic-assertions.v2'
@@ -107,7 +123,10 @@ export const buildProductionSemanticProposals = (
           return classifyRetainedEvidenceProposal(current, input.facts);
         });
   const structured = composeEngineering
-    ? [...productionPvProposals(input), ...productionComponentProposals(input)]
+    ? [
+        ...productionPvProposals(input, reconcilePresentation),
+        ...productionComponentProposals(input, reconcilePresentation),
+      ]
     : [];
   const interpretedFacts = new Set(
     structured.flatMap((item) => item.fact_refs?.map((fact) => fact.digest) ?? []),

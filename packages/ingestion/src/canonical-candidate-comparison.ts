@@ -107,10 +107,29 @@ function pvReferenceCoverage(proposed: unknown, canonical: ComponentLibraryRecor
   };
 }
 
-const sameMeaning = (a: CanonicalQualifiedValue, b: CanonicalQualifiedValue) =>
-  a.target === b.target &&
-  deterministicNormalizedValuesEqual(a.qualifiers, b.qualifiers) &&
-  deterministicNormalizedValuesEqual(a.value, b.value);
+function bodyMeasurementScope(assertion: CanonicalQualifiedValue) {
+  const q = assertion.qualifiers;
+  if (!('kind' in q) || q.kind !== 'source_rating') return false;
+  const axis = {
+    'dimensions_mm.x': 'width',
+    'dimensions_mm.y': 'depth',
+    'dimensions_mm.z': 'height',
+    weight_kg: undefined,
+  } as const;
+  if (
+    !Object.hasOwn(axis, assertion.target) ||
+    Object.keys(q).some((key) => key !== 'kind' && key !== 'source_conditions')
+  )
+    return false;
+  const label = axis[assertion.target as keyof typeof axis];
+  const headings =
+    /^(?:product body|weights?\s*(?:&|and)\s*dimensions|dimensions\s*(?:&|and)\s*weights?)$/i;
+  const conditions = q.source_conditions ?? [];
+  return (
+    conditions.some((text) => headings.test(text.trim())) &&
+    conditions.every((text) => headings.test(text.trim()) || text.trim().toLowerCase() === label)
+  );
+}
 
 function sameNominalScope(assertion: CanonicalQualifiedValue) {
   const q = assertion.qualifiers;
@@ -207,7 +226,7 @@ export function compareProductionCandidateToCanonical(
         (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
   const rows: ComparisonRow[] = [];
   const result = {
-    version: 'canonical-candidate-comparison.v1' as const,
+    version: 'canonical-candidate-comparison.v2' as const,
     candidate_id: candidate.id,
     canonical_id: canonical.id,
     canonical_snapshot: artifactDigest(canonical),
@@ -250,9 +269,12 @@ export function compareProductionCandidateToCanonical(
     const comparable = canonicalQualified.filter(
       (claim) =>
         claim.target === assertion.target &&
-        deterministicNormalizedValuesEqual(claim.qualifiers, assertion.qualifiers),
+        (deterministicNormalizedValuesEqual(claim.qualifiers, assertion.qualifiers) ||
+          (bodyMeasurementScope(claim) && bodyMeasurementScope(assertion))),
     );
-    const matchingQualified = comparable.some((claim) => sameMeaning(claim, assertion));
+    const matchingQualified = comparable.some((claim) =>
+      deterministicNormalizedValuesEqual(claim.value, assertion.value),
+    );
     let status: ComparisonRow['status'] = matchingQualified
       ? 'equivalent'
       : comparable.length
@@ -262,9 +284,9 @@ export function compareProductionCandidateToCanonical(
       path: `qualified_values.${claim.id}`,
       value: claim,
     }));
-    if (sameNominalScope(assertion)) {
+    if (sameNominalScope(assertion) || bodyMeasurementScope(assertion)) {
       const canonicalValue = at(canonical, assertion.target);
-      if (canonicalValue !== undefined) {
+      if (typeof canonicalValue === 'number' && Number.isFinite(canonicalValue)) {
         existing.push({ path: assertion.target, value: canonicalValue });
         status =
           deterministicNormalizedValuesEqual(canonicalValue, assertion.value) &&

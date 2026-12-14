@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, readFile, readdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parse } from 'yaml';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   artifactDigest,
   auditProductionIngestCoverage,
@@ -33,14 +34,7 @@ if (!manifestArgument || !destinationArgument)
   );
 const repository = resolve(import.meta.dirname, '..');
 const manifestPath = resolve(manifestArgument);
-const destination = resolve(destinationArgument);
-const fromRepository = relative(repository, destination);
-if (
-  fromRepository !== '..' &&
-  !fromRepository.startsWith('..' + sep) &&
-  !isAbsolute(fromRepository)
-)
-  throw Error('Inspection output requires a private output directory outside the repository.');
+const destination = await prepareReviewArchiveDirectory(repository, destinationArgument);
 const hash = (bytes) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 const load = async (path) => JSON.parse(await readFile(path, 'utf8'));
@@ -71,8 +65,6 @@ const pinnedInventories = new Map(
     }),
   ),
 );
-const create = (name, content) => writeFile(join(destination, name), content, { flag: 'wx' });
-
 const readDirectory = async (directory, suffix, read) =>
   Promise.all(
     (await readdir(directory))
@@ -96,7 +88,7 @@ const canonicalRecords = await readDirectory(
   },
 );
 
-const revision = 'engineering-ingestion-contract.v1';
+const revision = 'engineering-ingestion-contract.v2';
 const records = [];
 const engineeringReceipts = [];
 const contractPath = join(repository, 'docs', 'MANUFACTURER_INGESTION_RECONCILIATION.md');
@@ -108,8 +100,7 @@ const contractSection = contractDocument
 if (!contractSection) throw Error('The repository contract alignment section is missing.');
 const requirements = contractSection
   .split(/\r?\n/)
-  .filter((line) => line.startsWith('| ') && !line.startsWith('| ---'))
-  .slice(1)
+  .filter((line) => line.startsWith('| ') && !/^\| (?:---|Requirement \|)/.test(line))
   .map((line) => {
     const [requirement, owner_and_units, canonical_and_consumer, ingestion_and_review, coverage] =
       line
@@ -133,29 +124,34 @@ function auditBlockingLayer(observation) {
     return 'exact_current_consumer_witness_unavailable';
   return undefined;
 }
-async function fictionalTrackerPublication() {
-  const uri = 'https://tracker-fixture.example.test/specification';
-  const manufacturer = 'Fictional Array Controls';
-  const model = 'Current Reference Controller';
-  const code = 'FAC-15';
-  const rows = [
-    ['PV tracker test-input: terminals', 'fixture-input'],
-    ['Tracker test-input: maximum short-circuit current', '15 A'],
-  ];
+async function fictionalPvPublication({ manufacturer, model, code, rows, format, id, host }) {
+  const uri = `https://${host}.example.test/specification`;
   const product = {
     '@type': 'Product',
     name: model,
     model,
     sku: code,
     mpn: code,
-    additionalProperty: rows.map(([name, value]) => ({ '@type': 'PropertyValue', name, value })),
+    ...(format === 'table'
+      ? {}
+      : {
+          additionalProperty: rows.map(([name, value]) => ({
+            '@type': 'PropertyValue',
+            name,
+            value,
+          })),
+        }),
   };
   const organization = {
     '@type': 'Organization',
     name: manufacturer,
-    url: 'https://tracker-fixture.example.test/',
+    url: `https://${host}.example.test/`,
   };
-  const text = `<html><body><main><h1>${model}</h1></main><script type="application/ld+json">${JSON.stringify(product)}</script><script type="application/ld+json">${JSON.stringify(organization)}</script></body></html>`;
+  const specifications =
+    format === 'table'
+      ? `<section><h2>Specifications</h2><table>${rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('')}</table></section>`
+      : '';
+  const text = `<html><body><main><h1>${model}</h1>${specifications}</main><script type="application/ld+json">${JSON.stringify(product)}</script><script type="application/ld+json">${JSON.stringify(organization)}</script></body></html>`;
   const bytes = new Uint8Array(Buffer.from(text, 'utf8'));
   const date = '2026-12-13T12:00:00Z';
   const prepared = await prepareProductionIngestReview({
@@ -163,7 +159,7 @@ async function fictionalTrackerPublication() {
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
-      id: 'fixture.tracker-replay',
+      id,
       manufacturer,
       product_model: model,
       manufacturer_part_number: code,
@@ -188,11 +184,115 @@ async function fictionalTrackerPublication() {
     },
     policy: { now: () => date, max_captured_candidates: 0 },
   });
-  const profile =
-    prepared.status === 'review_ready' &&
-    prepared.bridge.candidate?.component_data.engineering_profile;
-  if (!profile) throw Error('The project-authored tracker publication failed to compose.');
-  return { profile, source_digest: hash(bytes), preparation_digest: artifactDigest(prepared) };
+  if (
+    prepared.status !== 'review_ready' ||
+    !prepared.bridge.candidate?.component_data.engineering_profile
+  )
+    throw Error(`The project-authored publication for ${model} failed to compose.`);
+  return {
+    source_uri: uri,
+    source_html: text,
+    source_digest: hash(bytes),
+    preparation_digest: artifactDigest(prepared),
+    candidate: prepared.bridge.candidate,
+    product_facts: prepared.bridge.facts,
+    product_sources: prepared.bridge.sources,
+    proposals: prepared.proposals,
+    profile: prepared.bridge.candidate.component_data.engineering_profile,
+  };
+}
+
+const fictionalTrackerPublication = () =>
+  fictionalPvPublication({
+    id: 'fixture.tracker-replay',
+    host: 'tracker-fixture',
+    manufacturer: 'Fictional Array Controls',
+    model: 'Current Reference Controller',
+    code: 'FAC-15',
+    rows: [
+      ['PV tracker test-input: terminals', 'fixture-input'],
+      ['Tracker test-input: maximum short-circuit current', '15 A'],
+    ],
+  });
+
+async function fictionalVoltageReceipts() {
+  const conditions = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
+  const module = await fictionalPvPublication({
+    id: 'fixture.voltage-module',
+    host: 'volt-fixture-module',
+    manufacturer: 'Fictional River Panels',
+    model: 'Trillium Module',
+    code: 'TR-30',
+    format: 'table',
+    rows: [
+      [`Open-circuit voltage (${conditions})`, '20 V'],
+      [`Vmp (${conditions})`, '17 V'],
+      ['Temperature coefficient of Voc', '-0.4 %/K; valid over -20 °C to 70 °C cell temperature'],
+      ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
+      ['Voc measurement uncertainty', '2 %'],
+      ['Vmp measurement uncertainty', '1 %'],
+    ],
+  });
+  const controller = await fictionalPvPublication({
+    id: 'fixture.voltage-controller',
+    host: 'volt-fixture-controller',
+    manufacturer: 'Fictional Creek Controls',
+    model: 'Brook Regulator',
+    code: 'BK-31',
+    rows: [
+      ['Tracker primary: input terminals', 'pv-in'],
+      ['Tracker primary: absolute open-circuit voltage', '45 V'],
+      ['MPPT primary: Vmp operating voltage range', '14 to 42 VDC'],
+      ['MPPT primary: startup voltage above battery', '3 V'],
+    ],
+  });
+  // Constants in these expectations are authored independently of the
+  // composed profile. At -10 °C, Voc increases 14% from the 25 °C reference
+  // and the 2% upper uncertainty yields 23.256 V per module. Outside the
+  // published cell-temperature domain, the check must abstain.
+  const cases = [
+    { series_count: 1, cell_min_c: -10, expected_status: 'ELIGIBLE', expected_v: 23.256 },
+    { series_count: 2, cell_min_c: -10, expected_status: 'BLOCKED', expected_v: 46.512 },
+    { series_count: 1, cell_min_c: -30, expected_status: 'UNRESOLVED' },
+  ].map((expectation) => {
+    const receipt = replayEngineeringEnvelope(
+      buildPortableEngineeringEnvelope({
+        schema_version: 'engineering-envelope-input.v1',
+        profiles: [module.profile, controller.profile],
+        pv: {
+          controller_id: controller.profile.component_id,
+          strings: [
+            {
+              id: 'fixture-string',
+              tracker_id: 'primary',
+              terminal_id: 'pv-in',
+              module_id: module.profile.component_id,
+              series_count: expectation.series_count,
+            },
+          ],
+          cell_min_c: expectation.cell_min_c,
+          cell_max_c: 50,
+          start_cell_c: 35,
+          battery_max_v: 13,
+          irradiance_w_m2: 1000,
+          spectrum: 'AM1.5G',
+          cell_temperature_rationale:
+            'Fictional project cell-temperature premises for voltage checks.',
+        },
+      }),
+    );
+    const check = receipt.result.checks.find((item) => item.code === 'absolute_cold_voc');
+    const matched =
+      check?.status === expectation.expected_status &&
+      (expectation.expected_v === undefined
+        ? check.actual === undefined
+        : // IEEE-754 arithmetic need only agree to one microvolt in this receipt.
+          Math.abs(check.actual - expectation.expected_v) < 0.000001);
+    if (!matched || (expectation.expected_v !== undefined && check.limit !== 45))
+      throw Error('The fictional PV voltage receipt did not match its independent premise.');
+    return { expectation, matched, check, receipt };
+  });
+  return { module, controller, cases };
 }
 
 for (const record of pinned.records) {
@@ -437,6 +537,7 @@ const inspection = {
     null,
   historical_engineering_receipts: previousInspection.engineering_consumer_results,
   current_engineering_receipts: engineeringReceipts,
+  synthetic_pv_voltage: await fictionalVoltageReceipts(),
   historical_preservation: previousInspection.preservation,
   records,
   omissions,
@@ -456,6 +557,8 @@ const markdown = [
   'The accompanying JSON contains the complete candidate assertions, supporting source bindings, comparison rows, unresolved items and retained independent expectations.',
   '',
   `Current engineering receipts generated from replayed candidates: ${engineeringReceipts.length}.`,
+  '',
+  'The JSON also contains fictional manufacturer publications, their composed candidates, and three replayed checks for cold open-circuit voltage.',
   '',
   '## Contract coverage',
   '',
@@ -509,6 +612,21 @@ const packageManifest = {
   })),
   omissions,
 };
-await mkdir(destination, { recursive: true });
-for (const [file, content] of Object.entries(outputTexts)) await create(file, content);
-await create('CHATGPT_PRODUCT_INSPECTION.manifest.json', json(packageManifest));
+const files = {
+  ...outputTexts,
+  'CHATGPT_PRODUCT_INSPECTION.manifest.json': json(packageManifest),
+};
+await prepareReviewArchiveDirectory(repository, destination, { create: true });
+// Inspect all output names up front. The exclusive writes remain the final
+// collision guard and the manifest is the last file of the completed package.
+for (const file of Object.keys(files)) {
+  const target = join(destination, file);
+  const existing = await lstat(target).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (existing) throw Error(`Inspection output already exists: ${target}`);
+}
+for (const [file, content] of Object.entries(files)) {
+  await prepareReviewArchiveDirectory(repository, destination);
+  await writeFile(join(destination, file), content, { flag: 'wx' });
+}

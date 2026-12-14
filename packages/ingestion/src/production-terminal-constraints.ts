@@ -1,0 +1,233 @@
+import type { JsonValue } from './contracts.js';
+import type { QualifiedFactArtifact } from './production-contracts.js';
+import { deterministicSerialize } from './production-contracts.js';
+import { parseExactUnitValue, resolveUnit } from './units.js';
+
+const terminal =
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity)$/i;
+
+export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
+  terminal.test(fact.metadata.source_label?.trim() ?? '');
+
+const cableLabel =
+  /^(?:(?:factory |preterminated )?(?:dc )?cable (?:ends|end points|length|conductor (?:area|material)|insulation(?: type)?|field end))$/i;
+export const hasCableConstraintLabel = (fact: QualifiedFactArtifact) =>
+  cableLabel.test(fact.metadata.source_label?.trim() ?? '');
+
+type Member = {
+  point: string;
+  kind: 'termination_rating' | 'dc_mating';
+  property: string;
+  value: JsonValue;
+};
+
+function tokenList(raw: string) {
+  if (/^(?:n\s*\/\s*a|not applicable|unknown|not stated)$/i.test(raw)) return undefined;
+  const values = raw.split(/\s*[,;/]\s*/).map((part) => part.trim().toLowerCase());
+  return values.every((value) => /^[a-z0-9][a-z0-9._-]*$/.test(value)) &&
+    new Set(values).size === values.length
+    ? values.sort()
+    : undefined;
+}
+
+/** Preserve the exact factory assembly. Installation cable sizing may compare
+ * its length and section but cannot substitute a different conductor or end. */
+export function composeCableConstraints(
+  facts: readonly QualifiedFactArtifact[],
+  sourceRef: string,
+  owned: (fact: QualifiedFactArtifact) => boolean,
+): JsonValue | undefined {
+  if (!facts.every(owned)) return undefined;
+  const fields = new Map<string, JsonValue>();
+  for (const fact of facts) {
+    const label = fact.metadata.source_label!.trim().toLowerCase();
+    const raw = String(fact.metadata.raw_value).trim();
+    const unit = fact.metadata.source_unit;
+    let name: string;
+    let value: JsonValue | undefined;
+    if (/ (?:ends|end points)$/.test(label)) {
+      name = 'end_point_ids';
+      const ends = !unit && tokenList(raw);
+      if (ends && ends.length === 2) value = ends;
+    } else if (label.endsWith('length')) {
+      name = 'length_m';
+      const length = parseExactUnitValue(raw, unit);
+      if (length?.unit.dimension === 'length' && length.value > 0)
+        value = resolveUnit('m')!.fromCanonical(length.unit.toCanonical(length.value));
+    } else if (label.endsWith('conductor area')) {
+      name = 'area_mm2';
+      const area = /^(\d+(?:\.\d+)?)\s*(mm[²2])?$/i.exec(raw);
+      if (area && (area[2] || unit) && (!unit || /^mm[²2]$/i.test(unit)) && Number(area[1]) > 0)
+        value = Number(area[1]);
+    } else if (label.endsWith('field end')) {
+      name = 'field_end';
+      const end = /^([a-z0-9][a-z0-9._-]*)\s*[,;]\s*(positive|negative)$/i.exec(raw);
+      if (end && !unit) value = { point_id: end[1].toLowerCase(), conductor: end[2].toLowerCase() };
+    } else {
+      name = label.endsWith('material') ? 'material' : 'insulation_type';
+      const item = !unit && tokenList(raw);
+      if (item && item.length === 1) value = item[0];
+    }
+    if (
+      value === undefined ||
+      (typeof value === 'number' && !Number.isFinite(value)) ||
+      (fields.has(name) &&
+        deterministicSerialize(fields.get(name)) !== deterministicSerialize(value))
+    )
+      return undefined;
+    fields.set(name, value);
+  }
+  if (
+    !['end_point_ids', 'length_m', 'area_mm2', 'material', 'insulation_type'].every((name) =>
+      fields.has(name),
+    )
+  )
+    return undefined;
+  return { source_ref_id: sourceRef, ...Object.fromEntries(fields) };
+}
+
+// Scope is per physical point. A connector's family/shape is not a mate
+// identity, and a size interval is not permission to insert multiple wires.
+function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | undefined {
+  const match = terminal.exec(fact.metadata.source_label?.trim() ?? '');
+  if (!match || !owned) return undefined;
+  const point = match[1].toLowerCase();
+  const label = match[2].toLowerCase();
+  const raw = String(fact.metadata.raw_value).trim();
+  const sourceUnit = fact.metadata.source_unit;
+  if (/^conductor (?:area|size|cross[- ]section)$/.test(label)) {
+    // Area is required explicitly. AWG is a gauge designation and this parser
+    // establishes no equivalence or permissible terminal geometry from it.
+    const values = /^(\d+(?:\.\d+)?)\s*(mm[²2])?\s*(?:to|–|-)\s*(\d+(?:\.\d+)?)\s*(mm[²2])?$/i.exec(
+      raw,
+    );
+    if (
+      !values ||
+      !(values[2] || values[4] || sourceUnit) ||
+      (sourceUnit && !/^mm[²2]$/i.test(sourceUnit))
+    )
+      return undefined;
+    const min = Number(values[1]);
+    const max = Number(values[3]);
+    return Number.isFinite(min) && Number.isFinite(max) && min > 0 && min <= max
+      ? { point, kind: 'termination_rating', property: 'area_mm2', value: { min, max } }
+      : undefined;
+  }
+  if (/^conductor materials?$|^insulation types?$/.test(label)) {
+    const values = tokenList(raw.replace(/\s+or\s+/gi, ','));
+    return values && !sourceUnit
+      ? {
+          point,
+          kind: 'termination_rating',
+          property: label.startsWith('conductor') ? 'materials' : 'insulation_types',
+          value: values,
+        }
+      : undefined;
+  }
+  if (sourceUnit) return undefined;
+  if (label === 'dc polarity')
+    return /^(?:positive|negative)$/i.test(raw)
+      ? { point, kind: 'dc_mating', property: 'conductor', value: raw.toLowerCase() }
+      : undefined;
+  if (label === 'dc mating interface')
+    return /^[a-z0-9][a-z0-9._-]*$/i.test(raw)
+      ? { point, kind: 'dc_mating', property: 'interface_id', value: raw.toLowerCase() }
+      : undefined;
+  const mates = /^none$/i.test(raw) ? [] : tokenList(raw);
+  return mates
+    ? { point, kind: 'dc_mating', property: 'accepted_mate_interface_ids', value: mates }
+    : undefined;
+}
+
+type Point = { id: string; port_id: string; connection_kind: string };
+
+/** Hold a conflicting member independently of valid neighboring terminal
+ * values. Exact mates cannot be projected until their point, connector identity,
+ * polarity, and DC port are owned by the same retained publication.
+ */
+export function qualifyTerminalConstraints(
+  facts: readonly QualifiedFactArtifact[],
+  points: readonly Point[],
+  owned: (fact: QualifiedFactArtifact) => boolean,
+  dcPort: (point: Point, fact: QualifiedFactArtifact) => boolean,
+) {
+  const accepted: { fact: QualifiedFactArtifact; member: Member }[] = [];
+  const held: QualifiedFactArtifact[] = [];
+  for (const fact of facts) {
+    const member = readConstraint(fact, owned(fact));
+    const point = points.find((point) => point.id === member?.point);
+    if (
+      !member ||
+      !point ||
+      (member.kind === 'dc_mating' &&
+        (point.connection_kind !== 'mating_connector' || !dcPort(point, fact)))
+    ) {
+      held.push(fact);
+    } else {
+      accepted.push({ fact, member });
+    }
+  }
+  const distinct = accepted.filter((entry) => {
+    const conflicting = accepted.some(
+      ({ member }) =>
+        member.point === entry.member.point &&
+        member.kind === entry.member.kind &&
+        member.property === entry.member.property &&
+        deterministicSerialize(member.value) !== deterministicSerialize(entry.member.value),
+    );
+    if (conflicting) held.push(entry.fact);
+    return !conflicting;
+  });
+  const projected = distinct.filter(({ fact, member }) => {
+    if (member.kind !== 'dc_mating') return true;
+    const complete = ['interface_id', 'conductor'].every((property) =>
+      distinct.some(
+        (candidate) =>
+          candidate.member.point === member.point &&
+          candidate.member.kind === 'dc_mating' &&
+          candidate.member.property === property,
+      ),
+    );
+    if (!complete) held.push(fact);
+    return complete;
+  });
+  return { projected: projected.map(({ fact }) => fact), held };
+}
+
+export function composeTerminalConstraints(
+  point: Point,
+  sourceRef: string,
+  facts: readonly QualifiedFactArtifact[],
+  owned: (fact: QualifiedFactArtifact) => boolean,
+) {
+  const values = facts.map((fact) => readConstraint(fact, owned(fact)));
+  if (values.some((value) => !value)) return undefined;
+  const members = values.filter((value): value is Member => value?.point === point.id);
+  if (
+    members.some((a) =>
+      members.some(
+        (b) =>
+          a.kind === b.kind &&
+          a.property === b.property &&
+          deterministicSerialize(a.value) !== deterministicSerialize(b.value),
+      ),
+    )
+  )
+    return undefined;
+  const fields = (kind: Member['kind']) =>
+    Object.fromEntries(
+      members
+        .filter((value) => value.kind === kind)
+        .map(({ property, value }) => [property, value]),
+    );
+  const mating = fields('dc_mating');
+  if (
+    Object.keys(mating).length &&
+    (point.connection_kind !== 'mating_connector' || !mating.interface_id || !mating.conductor)
+  )
+    return undefined;
+  return {
+    rating: fields('termination_rating'),
+    ...(Object.keys(mating).length ? { mating: { ...mating, source_ref_id: sourceRef } } : {}),
+  };
+}
