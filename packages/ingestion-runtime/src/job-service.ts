@@ -241,6 +241,9 @@ export interface IngestionRuntimeDependencies {
   readonly preparationRequest: (
     intake: ProductIntake,
   ) => Omit<ProductionIngestWorkflowRequest, 'intake'>;
+  readonly loadReviewedPublisherCatalog?: () => Promise<
+    ProductionIngestWorkflowRequest['reviewed_publisher_catalog']
+  >;
   readonly prepare?: typeof prepareProductionIngestReview;
   readonly finalize?: typeof finalizeProductionIngest;
   readonly now?: () => string;
@@ -1036,9 +1039,13 @@ export class IngestionJobService {
       const currentVersion = await this.dependencies.store.save(preparingJob, version);
       let preparation: ProductionIngestWorkflowResult;
       try {
+        const reviewedPublisherCatalog = await this.dependencies.loadReviewedPublisherCatalog?.();
         preparation = await (this.dependencies.prepare ?? prepareProductionIngestReview)({
           ...this.dependencies.preparationRequest(job.intake),
           intake: job.intake,
+          ...(reviewedPublisherCatalog
+            ? { reviewed_publisher_catalog: reviewedPublisherCatalog }
+            : {}),
           ...(resolution ? { source_resolution: resolution } : {}),
         });
       } catch (error) {

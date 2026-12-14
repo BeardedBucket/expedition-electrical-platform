@@ -1,7 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import {
   HttpSourceCaptureAdapter,
+  loadCanonicalCatalog,
   validateManufacturerAcquisitionProfile,
   type ManufacturerAcquisitionProfile,
 } from '@expedition/ingestion';
@@ -51,6 +53,18 @@ export async function createProductionOperatorService(
   const jobService = new IngestionJobService({
     store: new FileIngestionJobStore(config.jobRoot),
     preparationRequest: () => ({ adapter, profiles, policy: operatorPolicy }),
+    loadReviewedPublisherCatalog: async () => {
+      // Read once per new preparation so the attribution uses the current local
+      // verification snapshot. Source resolution does not need the catalog.
+      try {
+        return (await loadCanonicalCatalog(config.canonicalRoot)) as ComponentLibraryRecord[];
+      } catch (error) {
+        const fsError = error as NodeJS.ErrnoException;
+        // An installation can prepare its first component before the catalog exists.
+        if (fsError.code === 'ENOENT' && fsError.path === config.canonicalRoot) return undefined;
+        throw error;
+      }
+    },
   });
   const batchService = new IngestionBatchService({
     store: new FileIngestionBatchStore(config.batchRoot),

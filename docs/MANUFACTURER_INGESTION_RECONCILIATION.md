@@ -76,6 +76,10 @@ evidence must name one publisher. The capture records the verification snapshot,
 evidence IDs and edition. This is attribution for an already-authoritative
 capture. Fact ownership, all source conditions and human admission remain
 independent. Previous preparation revisions retain their original attribution.
+The operator reads the configured local canonical catalog once for each new
+preparation. A catalog that has not been created yet provides no attribution.
+The preparation records a read error for an unreadable catalog instead of
+silently treating the failed read as an empty catalog.
 
 | Requirement | Product-owned scope and units | Canonical target and consumer | Ingestion and review | Coverage and evidence |
 | --- | --- | --- | --- | --- |
