@@ -20,10 +20,7 @@ import { evaluateFunctionalEngineering } from '../../engineering-core/src/functi
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
-import {
-  admitTestProduct,
-  prepareHtmlProduct,
-} from '../../ingestion/tests/fixtures/ordinary-product.js';
+import { prepareHtmlProduct } from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import * as replacement from '../src/file-replacement.js';
@@ -309,6 +306,91 @@ const createReviewReady = async (runtime: IngestionJobService) => {
   return ready;
 };
 
+async function admitAuthoredFixture(
+  prepared: ReviewReadyProductionIngest,
+  proposal: AuthoredDraftProposal,
+  batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
+) {
+  const storage = await root();
+  const { runtime } = service(storage, prepared);
+  const store = new FileIngestionJobStore(storage);
+  const created = await runtime.createJob(prepared.intake);
+  const job = await runtime.prepareJob(created.id);
+  assertReviewReady(job);
+  await runtime.importAuthoredDraft(job.id, (await store.loadVersioned(job.id)).version, proposal);
+  const facts = proposal.draft.facts;
+  const selected = async () => {
+    const { job: saved, version } = await store.loadVersioned(job.id);
+    const entry = saved.authored_draft_imports!.at(-1)!;
+    return {
+      expected_job_version: version,
+      proposal_digest: entry.proposal_digest,
+      review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
+      engineering_fact_ids: facts
+        .filter(({ quantity }) => quantity !== 'supported_function')
+        .map(({ id }) => id),
+      ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
+    };
+  };
+  const imported = await selected();
+  await runtime.reviewAuthoredFacts(job.id, {
+    version: 'authored-fact-review-request.v1',
+    expected_job_version: imported.expected_job_version,
+    expected_snapshot: imported.review_snapshot,
+    proposal_digest: imported.proposal_digest,
+    actor_label: 'Fictional publication reviewer',
+    decisions: facts.map(({ id }) => ({
+      fact_id: id,
+      outcome: 'accept',
+      applicability: 'exact_model',
+      rationale: 'Exact model and operating conditions are established in the retained source.',
+      prior_decision_digest: null,
+    })),
+  });
+  const selection = await selected();
+  const candidate = await runtime.previewAuthoredProductAdmission(job.id, selection);
+  const approval: ProductionApproval = {
+    ...approvalFor(prepared),
+    id: candidate.selection.id,
+    review_package: artifactReference('review_package', candidate.reviewPackage),
+    review_package_snapshot: reviewPackageSnapshot(candidate.reviewPackage),
+    semantic_snapshot: candidate.reviewPackage.semantic_snapshot,
+    promotion_decisions: {
+      approved_fields: candidate.selection.approved_fields,
+      evidence_acknowledged: true,
+      product_role: candidate.selection.product_role,
+      category: candidate.selection.category,
+      topology_evidence: candidate.selection.topology_evidence,
+    },
+  };
+  const destinationRoot = await root();
+  await runtime.submitApproval(job.id, approval, undefined, selection);
+  const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
+  expect(finished.final_result?.write_result.status).toBe('written');
+  const pending = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+  expect(pending.current).toBe(false);
+  await runtime.verifyEngineering(
+    job.id,
+    destinationRoot,
+    pending.snapshot,
+    'Fictional engineering verifier',
+  );
+  const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+  const product = validateComponentLibraryRecord(verified.record);
+  const previous = validateComponentLibraryRecord(pending.record);
+  if (!product.ok || !previous.ok) throw Error('Invalid authored fictional product');
+  return {
+    verified: product.value,
+    unverified: previous.value,
+    review: {
+      publication: prepared.acquisition.seed_capture.source?.body.text,
+      proposal,
+      approval,
+      verification: verified.snapshot,
+    },
+  };
+}
+
 describe('authored engineering admission using a synthetic manufacturer', () => {
   it('dispatches an ordinary reviewed charger through the fitted battery hard charge limit', async () => {
     const publication = [
@@ -317,10 +399,6 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       '<p>The battery pair operates from 22 to 28 VDC. Continuous charge delivery is 20 A.</p>',
     ].join('');
     const prepared = await prepare('10 A', '', await root(), publication);
-    const storage = await root();
-    const { runtime } = service(storage, prepared);
-    const store = new FileIngestionJobStore(storage);
-    const job = await createReviewReady(runtime);
     const capture = prepared.acquisition.seed_capture;
     const digest = capture.artifact.content_digest!;
     const locator = 'Regulated DC charger installation sheet';
@@ -423,105 +501,159 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         },
       ],
     };
-    await runtime.importAuthoredDraft(
-      job.id,
-      (await store.loadVersioned(job.id)).version,
-      proposal,
-    );
-    const reviewedSelection = async () => {
-      const { job: saved, version } = await store.loadVersioned(job.id);
-      const entry = saved.authored_draft_imports!.at(-1)!;
-      return {
-        expected_job_version: version,
-        proposal_digest: entry.proposal_digest,
-        review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
-        engineering_fact_ids: facts.slice(1).map(({ id }) => id),
-      };
-    };
-    const original = await reviewedSelection();
-    await runtime.reviewAuthoredFacts(job.id, {
-      version: 'authored-fact-review-request.v1',
-      expected_job_version: original.expected_job_version,
-      expected_snapshot: original.review_snapshot,
-      proposal_digest: original.proposal_digest,
-      actor_label: 'Fictional charger reviewer',
-      decisions: facts.map(({ id }) => ({
-        fact_id: id,
-        outcome: 'accept',
-        applicability: 'exact_model',
-        rationale: 'Exact input and regulated battery output are stated for this model.',
-        prior_decision_digest: null,
-      })),
-    });
-    const selection = await reviewedSelection();
-    const candidate = await runtime.previewAuthoredProductAdmission(job.id, selection);
-    const approval: ProductionApproval = {
-      ...approvalFor(prepared),
-      id: candidate.selection.id,
-      review_package: artifactReference('review_package', candidate.reviewPackage),
-      review_package_snapshot: reviewPackageSnapshot(candidate.reviewPackage),
-      semantic_snapshot: candidate.reviewPackage.semantic_snapshot,
-      promotion_decisions: {
-        approved_fields: candidate.selection.approved_fields,
-        evidence_acknowledged: true,
-        product_role: candidate.selection.product_role,
-        category: candidate.selection.category,
-        topology_evidence: candidate.selection.topology_evidence,
-      },
-    };
-    const destinationRoot = await root();
-    await runtime.submitApproval(job.id, approval, undefined, selection);
-    const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
-    expect(finished.final_result?.write_result.status).toBe('written');
-    const chargerPending = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
-    expect(chargerPending.current).toBe(false);
-    await runtime.verifyEngineering(
-      job.id,
-      destinationRoot,
-      chargerPending.snapshot,
-      'Fictional engineering verifier',
-    );
-    const chargerVerified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
-    const charger = validateComponentLibraryRecord(chargerVerified.record);
-    const chargerBeforeVerification = validateComponentLibraryRecord(chargerPending.record);
-    if (!charger.ok || !chargerBeforeVerification.ok) throw Error('Invalid fictional charger');
-
-    const battery = await admitTestProduct(
-      await prepareHtmlProduct(
-        'Fictional Heather Storage Pack',
-        'HT-32',
-        [
-          ['Product Role', 'Battery'],
-          ['Nominal battery voltage', '24 V'],
-          ['Nominal battery capacity', '100 Ah'],
-          ['Maximum continuous charge current', '8 A'],
-          ['Battery charging voltage range', '22 to 28 VDC'],
-          ['Continuous discharge current', '90 A'],
-          ['Peak discharge current', '110 A for 10 seconds'],
-          ['Recommended charging current', '6 A'],
-          ['Maximum batteries in series', '1'],
-          ['Maximum units in parallel', '1'],
-          ['DC bidirectional power port terminal', '20 to 29 VDC'],
-          ['Energy storage at DC port terminal', 'Stores and delivers DC energy'],
-        ],
-        'Fictional Heather Storage',
-        'table',
-        'engineering-ingestion-contract.v5',
-      ),
+    const charger = await admitAuthoredFixture(prepared, proposal);
+    const storagePrepared = await prepareHtmlProduct(
+      'Fictional Heather Storage Pack',
+      'HT-32',
+      [
+        ['Product Role', 'Battery'],
+        ['Nominal battery voltage', '24 V'],
+        ['Nominal battery capacity', '100 Ah'],
+        ['Maximum continuous charge current', '8 A'],
+        ['Battery charging voltage range', '22 to 28 VDC'],
+        ['Battery terminal operating range', '20 to 29 VDC'],
+        ['Battery cell charge temperature', '5 to 40 °C at the cell'],
+        ['Battery cell discharge temperature', '-10 to 45 °C at the cell'],
+        ['Battery high voltage cutoff', '29 VDC'],
+        ['Battery discharge voltage cutoff', '20 VDC'],
+        ['Battery low-voltage reconnect threshold', '22 VDC'],
+        ['Battery BMS charging overcurrent protection limit', '14 A'],
+        ['Continuous discharge current', '90 A'],
+        ['Peak discharge current', '110 A for 10 seconds'],
+        ['Recommended charging current', '6 A'],
+        ['Maximum batteries in series', '1'],
+        ['Maximum units in parallel', '1'],
+        ['DC bidirectional power port terminal', '20 to 29 VDC'],
+        ['Energy storage at DC port terminal', 'Stores and delivers DC energy'],
+      ],
+      'Fictional Heather Storage',
+      'table',
+      'engineering-ingestion-contract.v5',
       await root(),
+    );
+    const batteryCapture = storagePrepared.acquisition.seed_capture;
+    const batteryDigest = batteryCapture.artifact.content_digest!;
+    const batteryLocator = 'Heather product specifications';
+    const batterySource = 'battery.publication';
+    const batteryFacts = [
+      fact('storage.role', 'supported_function', 'battery', 'text', 'descriptive', 'none'),
+      fact('storage.voltage', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'),
+      fact('storage.capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional'),
+      fact(
+        'storage.range',
+        'operating_voltage_range',
+        { min: 20, max: 29 },
+        'V',
+        'operating',
+        'bidirectional',
+      ),
+      fact('storage.charge', 'charge_current', 8, 'A', 'continuous', 'input'),
+      fact('storage.discharge', 'discharge_current', 90, 'A', 'continuous', 'output'),
       {
-        approved_fields: [
-          'electrical.nominal_voltage_v',
-          'battery.nominal_capacity_ah',
-          'battery.charge_current.maximum_continuous_a',
-          'battery.charging_voltage_range_v',
-          'conditional_engineering',
-          'ports',
-          'capabilities',
-        ],
-        category: 'battery',
-        product_role: 'battery',
+        ...fact(
+          'storage.charge-cell',
+          'battery_cell_charge_range',
+          { min: 5, max: 40 },
+          'degC',
+          'operating',
+          'none',
+        ),
+        conditions: [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }],
       },
+      {
+        ...fact(
+          'storage.discharge-cell',
+          'discharge_temperature_range',
+          { min: -10, max: 45 },
+          'degC',
+          'operating',
+          'none',
+        ),
+        conditions: [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }],
+      },
+      fact('storage.charge-cutoff', 'bms_high_voltage_cutoff', 29, 'V', 'protection', 'input'),
+      fact(
+        'storage.discharge-cutoff',
+        'bms_discharge_voltage_cutoff',
+        20,
+        'V',
+        'protection',
+        'output',
+      ),
+      {
+        ...fact('storage.reconnect', 'bms_reconnect_voltage', 22, 'V', 'protection', 'input'),
+        conditions: [{ key: 'trip_kind', unit: 'text', value: 'low_voltage' }],
+      },
+    ].map((entry) => ({
+      ...entry,
+      mode: 'all',
+      source_id: batterySource,
+      locator: batteryLocator,
+      context_digest: batteryDigest,
+    }));
+    const battery = await admitAuthoredFixture(
+      storagePrepared,
+      {
+        version: 'authored-draft-proposal.v1',
+        draft: {
+          version: 'source-grounded-draft.v2',
+          authority: 'codex_prepared_unreviewed',
+          product: {
+            id: 'fictional-heather-storage.ht-32',
+            manufacturer: storagePrepared.intake.manufacturer,
+            model: storagePrepared.intake.product_model,
+            manufacturer_part_number: 'HT-32',
+            hardware_revision: null,
+            role_proposal: {
+              product_role: 'battery',
+              category: 'battery',
+              source_fact_ids: ['storage.role'],
+            },
+          },
+          intended_use: 'Fictional fitted storage application',
+          sources: [
+            {
+              id: batterySource,
+              url: batteryCapture.artifact.final_uri!,
+              publisher: storagePrepared.intake.manufacturer,
+              model: storagePrepared.intake.product_model,
+              retrieved_at: batteryCapture.artifact.retrieved_at!,
+              content_digest: batteryDigest,
+              document_revision: null,
+              identity_locator: batteryLocator,
+              rights: 'metadata_and_limited_facts_only',
+              redistribution_grant: 'not_established',
+            },
+          ],
+          facts: batteryFacts,
+          holds: [],
+          ports: [
+            {
+              id: 'BATT',
+              label: 'Battery terminals',
+              domain: 'dc',
+              direction: 'bidirectional',
+              voltage_v: { min: 20, max: 29 },
+              source_fact_ids: ['storage.range'],
+            },
+          ],
+        },
+        proofs: [
+          {
+            source_id: batterySource,
+            locator: batteryLocator,
+            context_digest: batteryDigest,
+            start_byte: 0,
+            end_byte: batteryCapture.source!.body.bytes.length,
+          },
+        ],
+      },
+      [
+        'battery.charge_current.maximum_continuous_a',
+        'battery.charge_current.protection_limit_a',
+        'battery.charging_voltage_range_v',
+        'conditional_engineering',
+      ],
     );
     const fixture = completeSyntheticEnergyFixture(
       2,
@@ -533,16 +665,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       undefined,
       true,
     );
-    const evaluate = (limit: number, verifiedCharger = true) => {
+    const evaluate = (
+      limit: number,
+      verifiedCharger = true,
+      premises: { source_w?: number; battery_cell_c?: number; recovery_v?: number } = {},
+    ) => {
       const input = structuredClone(fixture.handoff.input);
       const installation = input.architecture.installation;
       const bank = input.requirements.battery_banks[0]!;
       for (const entry of installation.component_instances!) {
         if (entry.id === 'storage') entry.component_id = battery.verified.id;
-        if (entry.id === 'charging.aux') entry.component_id = charger.value.id;
-      }
-      for (const binding of input.architecture.power_topology.bindings) {
-        if (binding.instance_id === 'storage') binding.port_id = 'terminal';
+        if (entry.id === 'charging.aux') entry.component_id = charger.verified.id;
       }
       bank.fitted_basis = {
         instance_id: 'storage',
@@ -562,6 +695,19 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         },
       };
       const plan = input.requirements.operational_plan!;
+      if (premises.source_w !== undefined)
+        plan.sources[0]!.intervals[0]!.input_power_w = premises.source_w;
+      const batteryUse = input.requirements.functional_engineering!.uses.find(
+        ({ id }) => id === 'battery-use',
+      )!;
+      if (premises.battery_cell_c !== undefined) batteryUse.temperature_c = premises.battery_cell_c;
+      if (premises.recovery_v !== undefined)
+        batteryUse.bms_state = {
+          ...batteryUse.bms_state,
+          recovery_requested: true,
+          previous_trip: 'low_voltage',
+          recovery_voltage_v: premises.recovery_v,
+        };
       plan.version = 'operational-plan.v2';
       plan.charging_control = {
         version: 'shared-charging-control.v1',
@@ -586,30 +732,43 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           : record.conditional_engineering?.kind === 'battery_bank'
             ? battery.verified
             : verifiedCharger
-              ? charger.value
-              : chargerBeforeVerification.value,
+              ? charger.verified
+              : charger.unverified,
       );
       return evaluateInstalledSystem(input, catalog);
     };
-    const chargerDuty = (
+    const functionalDecision = (
       report: NonNullable<ReturnType<typeof evaluate>['operational_adequacy']>,
+      suffix: string,
     ) => {
       const trace = report.dispatched_checks[0]?.trace as
         { functional_engineering?: FunctionalEngineeringResult } | undefined;
       const functional = trace?.functional_engineering;
-      const check = functional?.checks.find(({ id }) => id.endsWith('charger-use.real_power'));
+      const check = functional?.checks.find(({ id }) => id.endsWith(suffix));
       return check && functionalCheckStatus(check, functional!.version);
     };
     const cases = [
-      { limit: 6, expectedCurrent: 6, code: 'battery.charge_acceptance.pass' },
-      { limit: 8, expectedCurrent: 8, code: 'battery.charge_acceptance.recommended_exceeded' },
+      { limit: 6, source_w: 400, expectedCurrent: 6, code: 'battery.charge_acceptance.pass' },
+      {
+        limit: 8,
+        source_w: 400,
+        expectedCurrent: 8,
+        code: 'battery.charge_acceptance.recommended_exceeded',
+      },
       {
         limit: 12,
+        source_w: 400,
         expectedCurrent: 10,
         code: 'battery.charge_acceptance.maximum_continuous_exceeded',
       },
-    ].map(({ limit, expectedCurrent, code }) => {
-      const passport = evaluate(limit);
+      {
+        limit: 18,
+        source_w: 580,
+        expectedCurrent: 16,
+        code: 'battery.charge_acceptance.protection_limit_exceeded',
+      },
+    ].map(({ limit, source_w, expectedCurrent, code }) => {
+      const passport = evaluate(limit, true, { source_w });
       const report = passport.operational_adequacy!;
       const trace = report.dispatched_checks[0]?.trace as
         | {
@@ -632,7 +791,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           id.endsWith('charger-use.programmed_current'),
         )?.truth,
       ).toBe('YES');
-      expect(chargerDuty(report)).toBe('satisfied');
+      expect(functionalDecision(report, 'charger-use.real_power')).toBe('satisfied');
+      expect(functionalDecision(report, 'battery-use.temperature')).toBe('satisfied');
       return { limit, report };
     });
     const pending = evaluate(6, false).operational_adequacy!;
@@ -644,11 +804,18 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         }),
       ]),
     );
+    const cold = evaluate(6, true, { battery_cell_c: 4 }).operational_adequacy!;
+    const atReconnect = evaluate(6, true, { recovery_v: 22 }).operational_adequacy!;
+    const aboveReconnect = evaluate(6, true, { recovery_v: 22.1 }).operational_adequacy!;
+    expect(functionalDecision(cold, 'battery-use.temperature')).toBe('blocked');
+    expect(functionalDecision(atReconnect, 'battery-use.bms_restore')).toBe('blocked');
+    expect(functionalDecision(aboveReconnect, 'battery-use.bms_restore')).toBe('satisfied');
     captureEngineeringProof('ordinary-fitted-charger-battery', {
-      charger: { publication, approval, verification: chargerVerified.snapshot },
+      charger: charger.review,
       battery: battery.review,
       cases,
       charger_before_verification: pending,
+      operating_boundaries: { cold, atReconnect, aboveReconnect },
     });
   }, 240_000);
 

@@ -11,6 +11,8 @@ import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
 import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
 import {
   PUBLICATION_RATING_INTERPRETER,
+  BATTERY_PROTECTION_RATING_INTERPRETER,
+  recognizeBatteryProtectionRating,
   recognizePublicationRating,
 } from './publication-ratings.js';
 
@@ -1118,6 +1120,8 @@ export const replaySemanticAssertion = (
   const interpreter = stored.rule.interpreter;
   if (interpreter === PUBLICATION_RATING_INTERPRETER)
     return recognizePublicationRating(fact, peers);
+  if (interpreter === BATTERY_PROTECTION_RATING_INTERPRETER)
+    return recognizeBatteryProtectionRating(fact, peers);
   if (
     interpreter !== 'semantic-assertions.v2' &&
     interpreter !== 'semantic-assertions.v3' &&

@@ -23,6 +23,7 @@ import {
   reviewPackageSnapshot,
   verifyCanonicalEngineering,
   verifiedInstalledCoverageCheck,
+  writeCanonicalInteractionRelationship,
 } from '../packages/ingestion/dist/index.js';
 import { deserializeJob } from '../packages/ingestion-runtime/dist/codec.js';
 import { validateComponentLibraryRecord } from '../packages/engineering-core/dist/component-library.js';
@@ -4069,6 +4070,7 @@ async function replayFittedTestPublications() {
           'qualifies a verified ordinary split inverter',
           'ordinary verified opposed inverter pair',
           'ordinary reviewed charger through',
+          'ordinary exact companion, interface and negative function declarations',
           'replays reviewed source, role and operating mode',
           'shunt measurement scope',
           'enforces load_control states',
@@ -4099,6 +4101,7 @@ async function replayFittedTestPublications() {
       'ordinary-fitted-timed-opposed-inverters',
       'ordinary-functional-environment',
       'ordinary-functional-firmware',
+      'ordinary-product-fit-inventory',
     ];
     return await Promise.all(
       ids.map(async (id) => {
@@ -4307,6 +4310,313 @@ async function fictionalInstalledCommunicationReceipt() {
     cases,
     installation_safety: 'not_evaluated',
   };
+}
+
+async function fictionalInstalledControlReceipt() {
+  const manufacturer = 'Fictional Fenwick Controls';
+  const editions = [
+    {
+      id: 'controller',
+      model: 'Fenwick Operator',
+      code: 'FO-18',
+      claims: [
+        ['Remote control action', 'The local socket sends Stop Charge to Fenwick Regulator FR-21.'],
+        ['Commissioning arrangement', 'Stop Charge requires operator control mode Armed.'],
+      ],
+    },
+    {
+      id: 'regulator',
+      model: 'Fenwick Regulator',
+      code: 'FR-21',
+      claims: [
+        [
+          'Accepted control action',
+          'Firmware 4.2 accepts Stop Charge from Fenwick Operator FO-18.',
+        ],
+      ],
+    },
+    {
+      id: 'relay',
+      model: 'Fenwick Link',
+      code: 'FL-20',
+      claims: [
+        [
+          'Control signal routing',
+          'Stop Charge between FO-18 and FR-21 requires Fenwick Link FL-20 on the shared network.',
+        ],
+      ],
+    },
+  ];
+  const products = [];
+  for (const { id, model, code, claims } of editions) {
+    products.push(
+      await fictionalPublication({
+        id: 'fixture.fenwick-' + id,
+        host: 'fixture-fenwick-' + id,
+        manufacturer,
+        model,
+        code,
+        category: 'other',
+        approvedFields: ['interaction_endpoints'],
+        rows: [['Communication interface local', 'Present'], ...claims],
+      }),
+    );
+  }
+  const catalog = products.map(({ record }) => record);
+  const exact = (product, label, wording) => {
+    const fact = product.qualified_facts.find((item) => item.metadata.source_label === label);
+    if (
+      fact?.metadata.raw_value !== wording ||
+      fact.metadata.applicability.kind !== 'exact_mpn_or_sku'
+    )
+      throw Error('The reviewed control relationship lacks its exact publisher claim.');
+    return {
+      source_ids: [product.product_sources[0].id],
+      fact_ids: [fact.id],
+      raw_wording: wording,
+    };
+  };
+  const claims = editions.map(({ claims }, index) =>
+    claims.map(([label, wording]) => exact(products[index], label, wording)),
+  );
+  const [[sends, armed], [firmware], [network]] = claims;
+  const claimsFor = (...items) => ({
+    source_ids: [...new Set(items.flatMap((item) => item.source_ids))],
+    fact_ids: items.flatMap((item) => item.fact_ids),
+  });
+  const normalized_participants = editions.map(({ id }, i) => ({
+    id,
+    role: id,
+    reference: { kind: 'interaction_endpoint', component_id: catalog[i].id, endpoint_id: 'local' },
+  }));
+  const relationship = {
+    schema_version: '1.0',
+    id: 'fixture.fenwick-stop-charge',
+    relationship_kind: 'control_interaction',
+    scope: 'exact_product',
+    state: 'verified',
+    assertion: 'positive',
+    normalized_participants,
+    participants: normalized_participants.map(({ role, reference }) => ({
+      ref: reference.component_id,
+      endpoint_id: reference.endpoint_id,
+      kind: 'interaction_endpoint',
+      role,
+    })),
+    control_claims: [
+      {
+        id: 'stop-charge',
+        controller_participant_id: 'controller',
+        target_participant_id: 'regulator',
+        action: 'Stop Charge',
+        ...claimsFor(sends, firmware),
+        raw_wording: sends.raw_wording,
+      },
+    ],
+    applicability: [
+      {
+        id: 'regulator-firmware',
+        target_participant_id: 'regulator',
+        kind: 'firmware',
+        operator: 'equals',
+        value: '4.2',
+        ...firmware,
+      },
+    ],
+    prerequisites: [
+      {
+        id: 'control-mode',
+        kind: 'configuration',
+        target: { kind: 'participant', participant_id: 'controller' },
+        key: 'mode',
+        operator: 'equals',
+        value: 'Armed',
+        ...armed,
+      },
+      { id: 'intermediate', kind: 'intermediate', participant_id: 'relay', ...network },
+      {
+        id: 'shared-link',
+        kind: 'connection',
+        participant_ids: ['controller', 'regulator'],
+        topology: 'shared_network',
+        ...network,
+      },
+    ],
+    evidence: {
+      ...claimsFor(sends, armed, firmware, network),
+      applicability: catalog.map(({ id, manufacturer, model }) => ({
+        scope: 'exact_product',
+        ref: id,
+        manufacturer,
+        model,
+      })),
+    },
+  };
+  const review = {
+    schema_version: '1.0',
+    id: 'review.fixture-fenwick-control',
+    candidate_id: 'candidate.fixture-fenwick-control',
+    relationship_id: relationship.id,
+    reviewer_id: 'reviewer.fictional-relationship',
+    reviewed_at: '2026-12-14T12:00:00Z',
+    decision: 'approved',
+    evidence_acknowledged: true,
+    expected_snapshot: canonicalInteractionRelationshipSnapshot(relationship),
+    ...claimsFor(sends, armed, firmware, network),
+  };
+  const root = await mkdtemp(join(dirname(destination), '.fictional-control-'));
+  try {
+    const outcome = await writeCanonicalInteractionRelationship({
+      current: relationship,
+      review,
+      destinationRoot: root,
+      write: true,
+      componentReferenceResolver: (id) => catalog.some((record) => record.id === id),
+      endpointReferenceResolver: (id, point) =>
+        catalog.some(
+          (record) =>
+            record.id === id && record.interaction_endpoints?.some(({ id }) => id === point),
+        ),
+    });
+    if (outcome.status !== 'written') throw Error(JSON.stringify(outcome.issues));
+    const stored = parse(await readFile(outcome.path, 'utf8'));
+    if (artifactDigest(stored) !== artifactDigest(outcome.proposal))
+      throw Error('The separately approved control record changed across its retained write.');
+    const endpoint = (id) => ({ instance_id: 'fitted-' + id, endpoint_id: 'local' });
+    const target = (id) => ({ kind: 'interaction_endpoint', endpoint: endpoint(id) });
+    const networkId = 'project.installed-fenwick-network';
+    const topology = { kind: 'network', network_id: networkId };
+    const cases = [
+      [
+        'qualified action',
+        '4.2',
+        'Armed',
+        true,
+        'satisfied',
+        'satisfied',
+        'required_intermediate_present',
+      ],
+      [
+        'earlier regulator firmware',
+        '4.1',
+        'Armed',
+        true,
+        'unknown',
+        'unknown',
+        'applicability_mismatch',
+      ],
+      [
+        'unknown regulator firmware',
+        null,
+        'Armed',
+        true,
+        'unknown',
+        'unknown',
+        'applicability_unknown',
+      ],
+      [
+        'configured action disarmed',
+        '4.2',
+        'Disarmed',
+        true,
+        'not_satisfied',
+        'unknown',
+        'configuration_not_satisfied',
+      ],
+      [
+        'specified relay missing from the project witness',
+        '4.2',
+        'Armed',
+        false,
+        'unknown',
+        'unknown',
+        'required_intermediate_unknown',
+      ],
+    ].map(([label, revision, mode, withRelay, expected, expectedControl, expectedReason]) => {
+      const reference_system = {
+        schema_version: '0.1.0',
+        id: 'fixture.fenwick-project',
+        name: 'Fictional independently commissioned controls',
+        status: 'installed',
+        component_instances: editions.map(({ id }, i) => ({
+          id: endpoint(id).instance_id,
+          component_id: catalog[i].id,
+          status: 'installed',
+        })),
+        interaction_networks: [
+          {
+            id: networkId,
+            participants: editions
+              .filter(({ id }) => withRelay || id !== 'relay')
+              .map(({ id }) => ({ endpoint: endpoint(id) })),
+            intermediate_object_ids: withRelay ? [endpoint('relay').instance_id] : [],
+            state: 'connected',
+          },
+        ],
+        interaction_configurations: [
+          {
+            id: 'project.commissioned-mode',
+            target: { endpoint: endpoint('controller') },
+            key: 'mode',
+            value: mode,
+          },
+        ],
+      };
+      const context = {
+        qualifiers: revision
+          ? [
+              {
+                target: target('regulator'),
+                kind: 'firmware',
+                value: revision,
+                source_refs: [{ id: 'project.independently-read-firmware' }],
+              },
+            ]
+          : [],
+      };
+      const evaluated = evaluateInstalledInteraction({
+        relationship: stored,
+        reference_system,
+        catalog,
+        context,
+        mappings: editions.map(({ id }) => ({ participant_id: id, target: target(id) })),
+        selected_topology: topology,
+        prerequisite_topology_selections: ['shared-link', 'intermediate'].map(
+          (prerequisite_id) => ({ prerequisite_id, topology }),
+        ),
+      });
+      const interpretation = interpretInstalledCommunicationSystem({
+        interactions: [{ reviewed_relationship: stored, evaluation: evaluated }],
+      });
+      const result = evaluateInstalledCommunicationRequirements({
+        requirements: [
+          {
+            id: 'project.require-stop-charge',
+            kind: 'control',
+            action: 'Stop Charge',
+            controller: target('controller'),
+            target: target('regulator'),
+          },
+        ],
+        interpretation,
+      });
+      if (
+        evaluated.status !== expected ||
+        result.results[0]?.status !== expectedControl ||
+        !evaluated.reasons.some(({ code }) => code === expectedReason)
+      )
+        throw Error(
+          'Fictional control decision differs for ' +
+            label +
+            ' ' +
+            JSON.stringify({ evaluated, result }),
+        );
+      return { label, reference_system, context, evaluated, result };
+    });
+    return { products, relationship: stored, review, cases, installation_safety: 'not_evaluated' };
+  } finally {
+    await rm(root, { recursive: true });
+  }
 }
 
 for (const record of pinned.records) {
@@ -4658,6 +4968,7 @@ const inspection = {
   synthetic_exclusion_control_states: await fictionalExclusionControlReceipt(),
   synthetic_fitted_termination: await fictionalFittedTerminationReceipt(),
   synthetic_installed_communication: await fictionalInstalledCommunicationReceipt(),
+  synthetic_installed_control: await fictionalInstalledControlReceipt(),
   synthetic_installed_meter_schedule: await fictionalMeterScheduleReceipt(),
   historical_pv_envelope_replay: historicalPvReplay,
   historical_preservation: previousInspection.preservation,

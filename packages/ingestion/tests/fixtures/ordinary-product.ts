@@ -4,6 +4,7 @@ import { expect } from 'vitest';
 import {
   artifactReference,
   finalizeProductionIngest,
+  LocalSnapshotStore,
   prepareProductionIngestReview,
   readEngineeringVerificationPreview,
   reviewPackageSnapshot,
@@ -20,6 +21,7 @@ export async function prepareHtmlProduct(
   manufacturer = 'Fictional Panels',
   format: 'metadata' | 'table' = 'metadata',
   revision?: Revision,
+  snapshotRoot?: string,
 ) {
   const uri = 'https://panels.example.test/specification';
   const data = {
@@ -74,7 +76,13 @@ export async function prepareHtmlProduct(
         };
       },
     },
-    policy: { max_captured_candidates: 0, now: () => '2026-10-07T00:00:00.000Z' },
+    policy: {
+      max_captured_candidates: 0,
+      now: () => '2026-10-07T00:00:00.000Z',
+      ...(snapshotRoot
+        ? { retention_status: 'retained', snapshot_store: new LocalSnapshotStore(snapshotRoot) }
+        : {}),
+    },
   });
   if (prepared.status !== 'review_ready') throw Error('not ready');
   return prepared;

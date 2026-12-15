@@ -12,6 +12,8 @@ import type { EngineeringProfile } from '@expedition/engineering-core/engineerin
 import { timeCurrentExtrema, type ComponentLibraryRecord } from '@expedition/engineering-core';
 import { evaluateCanonicalBatteryChargeAcceptance } from '../../engineering-core/src/canonical-battery-charge.js';
 import { batteryAssemblyBasis } from '../../engineering-core/src/conditional-engineering.js';
+import { evaluateComponentCompatibility } from '../../engineering-core/src/component-library.js';
+import { evaluateProductWitness } from '../../engineering-core/src/product-binding-evaluation.js';
 import { qualifiedAcProfile } from '../../engineering-core/src/ac-design-fitting.js';
 import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
 import type { WholeSystemEvaluationInput } from '../../engineering-core/src/engineering-passport-contracts.js';
@@ -30,6 +32,7 @@ import {
 } from '../../engineering-core/src/pv-mating-assembly.js';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
 import { designCorrectedPvRequirements } from '../../engineering-core/tests/fixtures/dc-design-products.js';
+import { verifiedSelectionRequest } from '../../engineering-core/tests/fixtures/selection.js';
 import {
   prepareProductionIngestReview,
   buildProductionSemanticProposals,
@@ -89,6 +92,96 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('uses ordinary exact companion, interface and negative function declarations in product fit', async () => {
+    const rows = [
+      ['Function not provided: dc-to-dc conversion', 'Not provided'],
+      ['Required converter inventory', 'Complete list'],
+      [
+        'Required converter translator',
+        'Manufacturer Fictional Moor Power; model Moor Translator; order code MT-13',
+      ],
+      ['Required accessory inventory', 'Complete list'],
+      [
+        'Required accessory mount',
+        'Manufacturer Fictional Moor Power; model Moor Mount; part MM-11',
+      ],
+      ['Interface designation inventory', 'Complete list'],
+      ['Interface designation service-socket', 'Moor-Link'],
+      ['DC input port feed', '20 to 28 VDC'],
+    ] as const;
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-product-fit-inventory-'));
+    try {
+      const prepareFit = (
+        name: string,
+        code: string,
+        source: readonly (readonly [string, string])[],
+      ) => prepareHtmlProduct(name, code, source, 'Fictional Moor Power', 'table');
+      const draft = await prepareFit('Moor Control Display', 'MD-10', rows);
+      const ordinary = await admitTestProduct(draft, root, {
+        approved_fields: [
+          'unsupported_capabilities',
+          'required_accessories',
+          'required_converters',
+          'interfaces',
+          'ports',
+        ],
+        product_role: 'monitor',
+        category: 'other',
+      });
+      const missingInventory = await prepareFit(
+        'Moor Partial Display Publication',
+        'MD-12',
+        rows.filter(([label]) => label !== 'Required converter inventory'),
+      );
+      expect(missingInventory.bridge.candidate?.component_data).not.toHaveProperty(
+        'required_converters',
+      );
+      expect(missingInventory.bridge.candidate?.component_data).toHaveProperty(
+        'required_accessories',
+      );
+      const setup = {
+        requiredChecks: ['accessory', 'converter', 'interface'],
+        installedAccessories: ['fictional-moor-power.mm-11'],
+        installedConverters: ['fictional-moor-power.mt-13'],
+        requiredInterfaces: ['Moor-Link'],
+      } as const;
+      const fitted = evaluateComponentCompatibility(ordinary.verified, setup);
+      const wrongConverter = evaluateComponentCompatibility(ordinary.verified, {
+        ...setup,
+        installedConverters: ['fictional-moor-power.mt-14'],
+      });
+      const missingAccessory = evaluateComponentCompatibility(ordinary.verified, {
+        ...setup,
+        installedAccessories: [],
+      });
+      expect(fitted.status).toBe('compatible');
+      expect(wrongConverter.checks.converter?.status).toBe('incompatible');
+      expect(missingAccessory.checks.accessory?.status).toBe('unknown');
+      const architecture = verifiedSelectionRequest().generation.candidates[0]!;
+      const role = architecture.required_roles.find(
+        ({ function: kind }) => kind === 'dc_conversion',
+      )!;
+      const gateFor = (record: ComponentLibraryRecord) =>
+        evaluateProductWitness(architecture, role, record, {
+          interfaces: { dc: 'feed', output: null },
+          paths: { supply: null },
+        }).gates.find(({ constraint }) => constraint.kind === 'capability');
+      const rejected = gateFor(ordinary.verified);
+      const pending = gateFor(ordinary.unverified);
+      expect(rejected).toMatchObject({ truth: 'NO', reason: 'explicit_negative_capability' });
+      expect(pending?.truth).toBe('UNKNOWN');
+      captureEngineeringProof('ordinary-product-fit-inventory', {
+        review: ordinary.review,
+        incomplete_companion_list: missingInventory.proposals.filter(
+          ({ target }) => target === 'required_converters',
+        ),
+        installation: setup,
+        cases: { fitted, wrongConverter, missingAccessory, rejected, pending },
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
   it('binds an ordinary reviewed connector inventory to the exact installed power interface', async () => {
     const source = [
       ['DC input port feed', '18 to 30 VDC'],

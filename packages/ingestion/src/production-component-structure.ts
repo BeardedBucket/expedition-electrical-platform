@@ -91,6 +91,13 @@ import {
   isSourceConnectorAssociation,
 } from './production-connector-inventory.js';
 import {
+  composePublicationDeclarations,
+  isProductDeclarationTarget,
+  productDeclarationTargets,
+  publicationDeclaration,
+  unsupportedFunction,
+} from './production-product-declarations.js';
+import {
   composeInstallationSettings,
   isAdvancedInstallationSetting,
 } from './production-installation-settings.js';
@@ -200,6 +207,7 @@ const capability = {
 } as const;
 
 const auxiliaryTargets = [
+  ...productDeclarationTargets,
   'connection_points',
   'physical_connection_model',
   'interaction_endpoints',
@@ -1213,6 +1221,13 @@ function auxiliaryValue(
         /^(?:connector mounting|connector specifications|connector and interface inventory)$/i,
       ),
     ) as unknown as JsonValue;
+  if (isProductDeclarationTarget(target))
+    return composePublicationDeclarations(target, facts, (fact) =>
+      allowOwnedRow(
+        fact,
+        /^(?:equipment functions|interface inventory|required companions|installation requirements)$/i,
+      ),
+    ) as JsonValue | undefined;
   if (target === 'conductive_relationships') {
     const relationships = facts
       .filter((fact) => contactLabel.test(label(fact)))
@@ -1860,6 +1875,10 @@ export function productionComponentProposals(
   );
   const dischargeMembers = discharge.filter((fact) => !partialTimed.includes(fact));
   const auxiliaryLabels: Record<AuxiliaryRoot, readonly RegExp[]> = {
+    unsupported_capabilities: [],
+    required_accessories: [],
+    required_converters: [],
+    interfaces: [],
     connection_points: [pointLabel, torqueLabel, ...(sourceContractV4 ? [signalPointLabel] : [])],
     physical_connection_model: [],
     interaction_endpoints: [endpointLabel],
@@ -1908,6 +1927,22 @@ export function productionComponentProposals(
     ),
   ]);
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const conflictingFunctions: QualifiedFactArtifact[] = [];
+  if (sourceContractV5) {
+    const available = new Set([
+      ...pathRows.map((fact) => readPath(fact)?.type),
+      ...(storageRows.some((fact) => !storageHeld.includes(fact)) ? ['energy_storage'] : []),
+      ...(generationRows.some((fact) => !generationHeld.includes(fact)) ? ['generation'] : []),
+    ]);
+    for (const [target, selected] of auxiliaryRows) {
+      if (!isProductDeclarationTarget(target)) continue;
+      for (const fact of all.filter((row) => publicationDeclaration(target, row))) {
+        const unavailable = target === 'unsupported_capabilities' && unsupportedFunction(fact);
+        if (unavailable && available.has(unavailable)) conflictingFunctions.push(fact);
+        else selected.push(fact);
+      }
+    }
+  }
   const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
   const contactLimits = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of sourceContractV4 ? all : []) {
@@ -2303,6 +2338,7 @@ export function productionComponentProposals(
       | 'capabilities.energy_storage'
       | 'physical_connection_model.parallel_dc'
       | 'physical_connector_associations.unresolved'
+      | 'unsupported_capabilities.conflicting'
       | 'conductive_relationships.current'
       | 'ac_equipment.operating_modes'
       | 'tested_dc_protection_combinations.publication'
@@ -2420,6 +2456,8 @@ export function productionComponentProposals(
   );
   if (associationHeld.length)
     sources.push(['physical_connector_associations.unresolved', associationHeld]);
+  if (conflictingFunctions.length)
+    sources.push(['unsupported_capabilities.conflicting', conflictingFunctions]);
   return sources
     .filter(([, facts]) => facts.length)
     .map(([target, facts]) => {

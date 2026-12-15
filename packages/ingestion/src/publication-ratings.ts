@@ -5,6 +5,9 @@ import type { SemanticAssertion, SourceRatingQualifiers } from './semantic-rules
 import { parseExactUnitValue } from './units.js';
 
 export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
+export const BATTERY_PROTECTION_RATING_INTERPRETER = 'battery-protection-rating.v1';
+export const isPublicationRatingInterpreter = (value: string) =>
+  value === PUBLICATION_RATING_INTERPRETER || value === BATTERY_PROTECTION_RATING_INTERPRETER;
 
 const partialNote =
   'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
@@ -15,6 +18,8 @@ const cableLabel = /^cable size to meet ratings\*?$/i;
 const batteryRoleLabel = /^product (?:type|role)$/i;
 const descriptiveBatteryLabel = /^(?:continuous charge current|nominal voltage)$/i;
 const batteryTypeLabel = /^battery type$/i;
+const batteryProtectionLabel =
+  /^battery (?:bms )?charg(?:e|ing) overcurrent (?:protection limit|trip current)$/i;
 const explicitBatteryType =
   /^(?:(?:heated|bluetooth|deep[ -]cycle|rechargeable) )*(?:lifepo4|lithium[ -]ion|lead[ -]acid) battery$/i;
 const batteryScalarTargets: Readonly<Record<string, string>> = {
@@ -61,7 +66,10 @@ export function publicationRatingContext(
     peer.metadata.applicability.value === fact.metadata.applicability.value &&
     peer.qualifier === fact.qualifier &&
     peer.qualifier_version === fact.qualifier_version;
-  if (Object.hasOwn(batteryScalarTargets, cleanLabel(fact).toLowerCase()))
+  if (
+    Object.hasOwn(batteryScalarTargets, cleanLabel(fact).toLowerCase()) ||
+    batteryProtectionLabel.test(cleanLabel(fact))
+  )
     return peers.filter((peer) => samePublication(peer) && batteryRoleLabel.test(cleanLabel(peer)));
   if (descriptiveBatteryLabel.test(cleanLabel(fact)))
     return peers.filter(
@@ -85,10 +93,18 @@ export function publicationRatingContext(
 function readOwnedBatteryScalar(
   fact: QualifiedFactArtifact,
   peers: readonly QualifiedFactArtifact[],
+  protectionOnly = false,
 ): SemanticAssertion | undefined {
   const label = cleanLabel(fact);
-  if (!Object.hasOwn(batteryScalarTargets, label.toLowerCase())) return;
-  const target = batteryScalarTargets[label.toLowerCase()];
+  if (
+    protectionOnly
+      ? !batteryProtectionLabel.test(label)
+      : !Object.hasOwn(batteryScalarTargets, label.toLowerCase())
+  )
+    return;
+  const target = protectionOnly
+    ? 'battery.charge_current.protection_limit_a'
+    : batteryScalarTargets[label.toLowerCase()];
   const ownedUnconditional = (row: QualifiedFactArtifact) =>
     row.qualifier === 'source-product-html' &&
     exactDocumentRow(row, 'html') &&
@@ -125,11 +141,23 @@ function readOwnedBatteryScalar(
   if (amount?.unit.dimension !== canonicalEngineeringTargetDefinitions[target].dimension) return;
   const value = amount.unit.toCanonical(amount.value);
   if (!Number.isFinite(value) || value <= 0) return;
-  // Only an explicitly unconditional continuous ceiling on the published unit
-  // enters the hard acceptance field. Installed current sharing, the charge
-  // voltage window and control remain owned by the consumer.
-  return assertion(fact, label, target, value, {}, 'scalar');
+  // Keep the protection threshold distinct from the continuous rating. This
+  // scalar cannot carry a time delay or state-dependent BMS trip condition.
+  return assertion(
+    fact,
+    label,
+    target,
+    value,
+    {},
+    'scalar',
+    protectionOnly ? BATTERY_PROTECTION_RATING_INTERPRETER : PUBLICATION_RATING_INTERPRETER,
+  );
 }
+
+export const recognizeBatteryProtectionRating = (
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+) => readOwnedBatteryScalar(fact, peers, true);
 
 function readDescriptiveBatteryRating(
   fact: QualifiedFactArtifact,
@@ -341,6 +369,7 @@ function assertion(
   value: number | { min: number; max: number },
   qualifiers: SourceRatingQualifiers,
   projection: SemanticAssertion['projection'],
+  interpreter = PUBLICATION_RATING_INTERPRETER,
 ): SemanticAssertion {
   const { dimension, unit } = canonicalEngineeringTargetDefinitions[target];
   const rule = {
@@ -363,8 +392,8 @@ function assertion(
     rule: {
       id: rule.id,
       revision: rule.revision,
-      interpreter: PUBLICATION_RATING_INTERPRETER,
-      digest: artifactDigest({ rule, interpreter: PUBLICATION_RATING_INTERPRETER }),
+      interpreter,
+      digest: artifactDigest({ rule, interpreter }),
       definition: rule,
     },
     source_fact_id: fact.id,

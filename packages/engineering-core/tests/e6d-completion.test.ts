@@ -1057,7 +1057,14 @@ describe('E6D completion qualification', () => {
         secondary: secondary.review,
         link: link.review,
         passport: receipts[0]!.passport,
-        occurrences: receipts,
+        occurrences: receipts.map(({ passport, pending_secondary_fitted_energy }, index) => ({
+          ...(index === 0 ? {} : { input: passport.input }),
+          identity: passport.passport_digest,
+          decisions: passport.decisions.filter(
+            ({ id }) => id === fittedId || id.startsWith('installed-ac:startup-dc.'),
+          ),
+          pending_secondary_fitted_energy,
+        })),
       });
     } finally {
       await rm(root, { recursive: true });

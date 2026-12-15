@@ -187,6 +187,7 @@ export const buildProductionSemanticProposals = (
     interpreter,
     reconcilePresentation,
     sourceContractV4,
+    sourceContractV5,
   );
   const interpreted =
     interpreter === 'semantic-assertions.v2'

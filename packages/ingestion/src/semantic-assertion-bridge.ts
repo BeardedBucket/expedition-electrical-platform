@@ -16,8 +16,9 @@ import {
   assertionQualifiedValue,
 } from './semantic-rules.js';
 import {
-  PUBLICATION_RATING_INTERPRETER,
+  isPublicationRatingInterpreter,
   publicationRatingContext,
+  recognizeBatteryProtectionRating,
   recognizePublicationRating,
 } from './publication-ratings.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
@@ -35,6 +36,7 @@ export const buildSemanticAssertionProposals = (
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
   normalizePresentation = false,
   preserveLocalRatings = false,
+  admitBatteryProtection = false,
 ): readonly SemanticProposal[] => {
   const rules = semanticRulesFor(interpreter);
   const scoped = new Map(
@@ -55,6 +57,7 @@ export const buildSemanticAssertionProposals = (
     if (fact.human_source?.statement.mapping?.kind === 'component_structure') continue;
     const recognized = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
     const assertion =
+      (admitBatteryProtection ? recognizeBatteryProtectionRating(fact, input.facts) : undefined) ??
       (preserveLocalRatings ? recognizePublicationRating(fact, input.facts) : undefined) ??
       (normalizePresentation && recognized && reconcilesSourcePresentation(recognized.target)
         ? recognizeSemanticAssertion(fact, input.facts, rules, PRESENTATION_SEMANTIC_INTERPRETER)
@@ -122,7 +125,7 @@ export const buildSemanticAssertionProposals = (
     entries.sort((a, b) => a.fact.id.localeCompare(b.fact.id));
     const assertions = entries.map((e) => e.assertion),
       a = assertions[0];
-    const localRating = a.rule.interpreter === PUBLICATION_RATING_INTERPRETER;
+    const localRating = isPublicationRatingInterpreter(a.rule.interpreter);
     const reasons = [...new Set(assertions.flatMap((a) => a.review_required_reasons))];
     const same = assertions.every(
       (b) =>
