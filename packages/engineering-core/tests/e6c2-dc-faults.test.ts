@@ -1,4 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import {
   designHistoricalDcSystems as designDcSystems,
   evaluateHistoricalInstalledSystem as evaluateInstalledSystem,
@@ -14,6 +21,7 @@ import { missionReference } from './fixtures/mission-design-products.js';
 import { designHighDutyRequirements } from './fixtures/dc-design-products.js';
 import { fittedPort, revisedFixture } from './fixtures/parallel-conductor-products.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
+import { evaluateInstalledSystem as evaluateCurrentInstalledSystem } from '../src/whole-system-evaluator.js';
 
 const range = (min: number, max = min) => ({ min, max });
 
@@ -2337,7 +2345,7 @@ function threeLoadFeeder(interlocked: boolean): DcDesignInput {
 describe('bounded production feeder demand', () => {
   it.each([false, true])(
     'qualifies a fitted feeder with interlock %s',
-    (interlocked) => {
+    async (interlocked) => {
       const input = threeLoadFeeder(interlocked);
       const result = designDcSystems(input);
       const candidate = result.candidates[0]!;
@@ -2423,6 +2431,69 @@ describe('bounded production feeder demand', () => {
           output: { diversity: { method: 'unverified_concurrency', design_case_maximum_a: null } },
         });
         expect(findReceipt(withoutAuthority).decision.status).toBe('satisfied');
+
+        const rows = [
+          ['Exclusion control key-exchange: control kind', 'Interlock'],
+          ['Exclusion control key-exchange: state coverage', 'All permitted states'],
+          ['Exclusion control key-exchange: state compressor-allowed', 'enable-compressor'],
+          ['Exclusion control key-exchange: state drive-allowed', 'enable-drive'],
+          ['Exclusion control key-exchange: state key-absent', 'None'],
+          ...[
+            ['enable-compressor', 'E8-BRANCH-40'],
+            ['enable-drive', 'E8-BRANCH-30'],
+          ].flatMap(([output, part]) => [
+            ['Exclusion control key-exchange: coupling ' + output + ' manufacturer', 'Fixture'],
+            ['Exclusion control key-exchange: coupling ' + output + ' part number', part],
+            ['Exclusion control key-exchange: coupling ' + output + ' relationship', 'series'],
+          ]),
+        ] as readonly (readonly [string, string])[];
+        const prepared = await prepareHtmlProduct(
+          'Tandem Isolator Key Station',
+          'E8-CAPTIVE-KEY-CONTROL',
+          rows,
+          'Fixture',
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        );
+        const root = await mkdtemp(join(tmpdir(), 'fitted-control-source-'));
+        try {
+          const { unverified, verified, review } = await admitTestProduct(prepared, root, {
+            approved_fields: ['operating_exclusion_controls'],
+            category: 'other',
+            product_role: 'other',
+          });
+          const current = (product: ComponentLibraryRecord) =>
+            evaluateCurrentInstalledSystem(
+              proof!.input,
+              input.catalog.map((record) => (record.id === product.id ? product : record)),
+            );
+          const reviewed = current(verified);
+          const pending = current(unverified);
+          expect(reviewed.decisions.find(({ id }) => id === feederSizing!.id)).toMatchObject({
+            status: 'satisfied',
+            output: {
+              selected_continuous_a: 60,
+              requirements: { continuous_required_a: 1200 / 23.5 },
+            },
+          });
+          expect(pending.decisions.find(({ id }) => id === feederSizing!.id)).toMatchObject({
+            status: 'unresolved',
+            output: {
+              diversity: { method: 'unverified_concurrency', design_case_maximum_a: null },
+            },
+          });
+          captureEngineeringProof('ordinary-fitted-captive-key', {
+            source: rows,
+            review,
+            passport: reviewed,
+            unverified_sizing: pending.decisions.find(({ id }) => id === feederSizing!.id),
+            missing_project_sizing: withoutAuthority.decisions.find(
+              ({ id }) => id === feederSizing!.id,
+            ),
+          });
+        } finally {
+          await rm(root, { recursive: true });
+        }
       }
     },
     90_000,
@@ -2791,7 +2862,7 @@ it('executes adopted, advisory, exception, and conflicting rules at the fitted D
   captureEngineeringProof('e8-v25-feeder-standards', result);
 }, 90_000);
 
-it('grants only the exact tested backup or selective combination on the installed DC branch', () => {
+it('grants only the exact tested backup or selective combination on the installed DC branch', async () => {
   const base = threeLoadFeeder(false);
   const first =
     designDcSystems(base).candidates[0]!.scenarios![0]!.recommendation.options[0]!.passport;
@@ -3005,6 +3076,173 @@ it('grants only the exact tested backup or selective combination on the installe
   const partial = { ...association, condition_evidence: association.condition_evidence.slice(1) };
   expect(assessAssociation(partial, passportDigest(partial))).toBe('unresolved');
   expect(assessAssociation(partial, passportDigest(association))).toBe('blocked');
+
+  // The independent bench publication owns the added combination. The
+  // original project input still owns its wiring, fault studies and routes.
+  const manufacturer = 'Fixture';
+  const testedRows = [
+    ['upstream manufacturer', manufacturer],
+    ['upstream part number', 'E8-FEEDER-90'],
+    ['upstream relationship', 'series'],
+    ['upstream supplied port', 'line'],
+    ['upstream polarity', 'Positive'],
+    ['upstream series poles', '1'],
+    ['downstream manufacturer', manufacturer],
+    ['downstream part number', 'E8-BRANCH-40'],
+    ['downstream relationship', 'series'],
+    ['downstream supplied port', 'line'],
+    ['downstream polarity', 'Positive'],
+    ['downstream series poles', '1'],
+    ['arrangement designation', 'Q7'],
+    ['condition return', 'One dedicated copper return to the supplying battery.'],
+    ['condition feed', 'The house battery is the only supplying source.'],
+    ['thermal state', 'Throughout application'],
+    ['ambient', '20 to 20 °C'],
+    ['voltage', '23 to 25 VDC'],
+    ['prospective current', '12 to 180 A'],
+    ['time constant', '0.9 to 1.1 ms'],
+    ['behavior', 'Backup'],
+    ['downstream interruption credit', 'Permitted'],
+    ['maximum clearing time', '0.0015 s'],
+    ['maximum clearing integral', '45 A²s'],
+    ['maximum let-through peak', '110 A'],
+    ['maximum let-through integral', '38 A²s'],
+    ['maximum tested assembly peak withstand', '125 A'],
+    ['maximum tested assembly integral withstand', '50 A²s'],
+  ].map(
+    ([key, value]) => ['Tested DC combination fixture-compressor-backup: ' + key, value] as const,
+  );
+  const upstreamRows = [
+    ['DC bidirectional port line', '18 to 60 VDC'],
+    ['DC bidirectional port load', '18 to 60 VDC'],
+    ['DC bidirectional port line: maximum operating current', '90 A'],
+    ['DC bidirectional port load: maximum operating current', '90 A'],
+    ['Conductive contact series', 'Port line to port load'],
+    ['Circuit breaker protect: protected relationship', 'series'],
+    ...[
+      ['application use', 'Primary'],
+      ['standard', 'Fictional Q7 bench protocol'],
+      ['operating ambient', '0 to 40 °C'],
+      ['working voltage', '60 VDC'],
+      ['continuous current', '90 A'],
+      ['feed direction', 'Bidirectional'],
+      ['line polarity', 'Positive'],
+      ['line port', 'line'],
+      ['series poles', '1'],
+      ['interruption prospective current', '12 to 250 A'],
+      ['interruption voltage', '18 to 60 VDC'],
+      ['interruption DC time constant', '0 to 4 ms'],
+      ['total clearing prospective current', '12 to 250 A'],
+      ['total clearing voltage', '18 to 60 VDC'],
+      ['total clearing DC time constant', '0 to 4 ms'],
+      ['total clearing maximum time', '0.0015 s'],
+      ['total clearing maximum integral', '45 A²s'],
+    ].map(([key, value]) => ['DC breaker application q7: ' + key, value] as const),
+    ...['line', 'load'].flatMap((port) => {
+      const point = port + '.positive';
+      return [
+        ['Connection point ' + point + ' on port ' + port, 'Field conductor terminal'],
+        ['Terminal ' + point + ': conductor role', 'Positive'],
+        ['Terminal ' + point + ': conductor area', '1 to 25 mm²'],
+        ['Terminal ' + point + ': conductor material', 'Copper'],
+        ['Terminal ' + point + ': insulation type', 'fictional jacket'],
+        ['Connection point ' + point + ' tightening torque', '1 to 2 N·m'],
+        ['Terminal ' + point + ': working DC voltage', '60 VDC'],
+        ['Terminal ' + point + ': continuous DC current', '120 A'],
+        ['Terminal ' + point + ': DC fault energy withstand', '100 A²s'],
+        ['Terminal ' + point + ': terminal mating family', 'fictional compression terminal'],
+        ['Terminal ' + point + ': terminal rating temperature', '75 °C'],
+        ['Terminal ' + point + ': maximum conductor temperature', '90 °C'],
+        ['Terminal ' + point + ': operating ambient temperature', '0 to 40 °C'],
+      ] as const;
+    }),
+    ...testedRows,
+  ] as const;
+  const draft = await prepareHtmlProduct(
+    'Fixture Upstream Breaker',
+    'E8-FEEDER-90',
+    upstreamRows,
+    manufacturer,
+    'metadata',
+    'engineering-ingestion-contract.v4',
+  );
+  const temporary = await mkdtemp(join(tmpdir(), 'tested-combination-source-'));
+  try {
+    const {
+      unverified,
+      verified,
+      review: publicationReview,
+    } = await admitTestProduct(draft, temporary, {
+      approved_fields: [
+        'ports',
+        'connection_points',
+        'physical_connection_model',
+        'conductive_relationships',
+        'protection',
+        'circuit_protection',
+        'tested_dc_protection_combinations',
+      ],
+      product_role: 'breaker',
+      category: 'breaker',
+    });
+    expect(verified.id).toBe(owner.id);
+    function actualCombination(candidate: ComponentLibraryRecord, review?: typeof association) {
+      const fittedInput = structuredClone(proof.input);
+      if (review) {
+        const predicate = fittedInput.assumptions.find(
+          ({ id }) => id === base.installation.assumption_id,
+        );
+        Object.assign(predicate!, { tested_protection_association_digest: passportDigest(review) });
+        const witness = fittedInput.architecture.power_topology!.installed_circuits!.find(
+          ({ protective_edge_id }) => protective_edge_id === downstreamId,
+        )?.tested_protection_combination;
+        Object.assign(witness!, { arrangement_association: review });
+      }
+      const catalog = catalogFor().map((item) => (item.id === verified.id ? candidate : item));
+      const result = evaluateCurrentInstalledSystem(fittedInput, catalog);
+      return {
+        passport: result,
+        combination: result.decisions.find(({ id }) => id === comboId),
+        interruption: result.decisions.find(({ id }) => id === creditId),
+      };
+    }
+    const pending = actualCombination(verified);
+    expect(pending.combination?.status).toBe('unresolved');
+    const binding = pending.combination?.inputs as {
+      arrangement_digest: string;
+      publication_digest: string;
+    };
+    const fittedReview = {
+      ...association,
+      publication_digest: binding.publication_digest,
+      fitted_arrangement_digest: binding.arrangement_digest,
+    };
+    expect(fittedReview.publication_digest).toBe(
+      passportDigest(verified.tested_dc_protection_combinations![0]!),
+    );
+    const ordinary = actualCombination(verified, fittedReview);
+    expect(ordinary.combination).toMatchObject({
+      status: 'satisfied',
+      inputs: { interruption_credit: true },
+    });
+    expect(ordinary.interruption).toMatchObject({
+      status: 'satisfied',
+      inputs: { standalone_interruption: 'blocked' },
+    });
+    const unapproved = actualCombination(unverified, fittedReview);
+    expect(unapproved.interruption).toMatchObject({ status: 'unresolved' });
+    expect(unapproved.combination?.status).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-tested-dc', {
+      source: upstreamRows,
+      product_review: publicationReview,
+      project_association: fittedReview,
+      passport: ordinary.passport,
+      without_project_association: pending.combination,
+      unverified_interruption: unapproved.interruption,
+    });
+  } finally {
+    await rm(temporary, { recursive: true });
+  }
   const weakTerminal = revisedFixture(lowInterrupt, {
     connection_points: lowInterrupt.connection_points?.map((point) =>
       point.termination_rating

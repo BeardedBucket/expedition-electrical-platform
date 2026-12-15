@@ -4,7 +4,7 @@ import { deterministicSerialize } from './production-contracts.js';
 import { parseExactUnitValue, resolveUnit } from './units.js';
 
 const terminal =
-  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working dc voltage|continuous dc current|dc fault energy withstand)$/i;
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working dc voltage|continuous dc current|dc fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
@@ -22,11 +22,10 @@ type Member = {
   domain?: 'dc';
 };
 
-function tokenList(raw: string) {
+function tokenList(raw: string, pattern = /^[a-z0-9][a-z0-9._-]*$/) {
   if (/^(?:n\s*\/\s*a|not applicable|unknown|not stated)$/i.test(raw)) return undefined;
   const values = raw.split(/\s*[,;/]\s*/).map((part) => part.trim().toLowerCase());
-  return values.every((value) => /^[a-z0-9][a-z0-9._-]*$/.test(value)) &&
-    new Set(values).size === values.length
+  return values.every((value) => pattern.test(value)) && new Set(values).size === values.length
     ? values.sort()
     : undefined;
 }
@@ -134,17 +133,58 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
       : undefined;
   }
   if (/^conductor materials?$|^insulation types?$/.test(label)) {
-    const values = tokenList(raw.replace(/\s+or\s+/gi, ','));
+    const materials = label.startsWith('conductor');
+    // Jacket and terminal families can be published names with spaces. Only
+    // explicit names are carried through for comparison with the fitted leg.
+    const values = tokenList(
+      raw.replace(/\s+or\s+/gi, ','),
+      materials ? undefined : /^[a-z0-9][a-z0-9. _-]*$/,
+    );
     return values && !sourceUnit
       ? {
           point,
           kind: 'termination_rating',
-          property: label.startsWith('conductor') ? 'materials' : 'insulation_types',
+          property: materials ? 'materials' : 'insulation_types',
           value: values,
         }
       : undefined;
   }
+  if (label.endsWith('temperature')) {
+    // Celsius is the consumer's terminal and conductor temperature basis.
+    // Preserve a separate ambient applicability range without interpolation.
+    if (sourceUnit && !/^°C$/i.test(sourceUnit)) return undefined;
+    if (label === 'operating ambient temperature') {
+      const interval =
+        /^([+-]?\d+(?:\.\d+)?)\s*(°C)?\s*(?:to|–|-)\s*([+-]?\d+(?:\.\d+)?)\s*(°C)?$/i.exec(raw);
+      if (!interval || !(interval[2] || interval[4] || sourceUnit)) return undefined;
+      const min = Number(interval[1]);
+      const max = Number(interval[3]);
+      return Number.isFinite(min) && Number.isFinite(max) && min <= max
+        ? { point, kind: 'termination_rating', property: 'ambient_c', value: { min, max } }
+        : undefined;
+    }
+    const quantity = /^([+-]?\d+(?:\.\d+)?)\s*(°C)?$/i.exec(raw);
+    if (!quantity || !(quantity[2] || sourceUnit)) return undefined;
+    const value = Number(quantity[1]);
+    return Number.isFinite(value)
+      ? {
+          point,
+          kind: 'termination_rating',
+          property:
+            label === 'terminal rating temperature'
+              ? 'rating_temperature_c'
+              : 'maximum_temperature_c',
+          value,
+        }
+      : undefined;
+  }
   if (sourceUnit) return undefined;
+  if (label === 'terminal mating family') {
+    const family = tokenList(raw, /^[a-z0-9][a-z0-9. _-]*$/);
+    return family?.length === 1
+      ? { point, kind: 'termination_rating', property: 'mating_family', value: family[0] }
+      : undefined;
+  }
   if (label === 'dc polarity')
     return /^(?:positive|negative)$/i.test(raw)
       ? { point, kind: 'dc_mating', property: 'conductor', value: raw.toLowerCase() }

@@ -1188,9 +1188,28 @@ async function fictionalDependentSettingsReceipt() {
     model: 'Harbor Charge Control',
     code: 'HC-16',
     category: 'other',
-    approvedFields: ['installation_requirements', 'dimensions_mm'],
+    approvedFields: [
+      'installation_requirements',
+      'dimensions_mm',
+      'ports',
+      'capabilities',
+      'power_paths',
+    ],
     rows: [
       ['Outer dimensions (h x w x d)', '100 x 80 x 30 mm'],
+      ['DC input port supply', '20 to 30 VDC'],
+      ['DC input port supply: maximum operating current', '12 A'],
+      ['DC output port load', '11 to 15 VDC'],
+      ['DC output port load: maximum operating current', '20 A'],
+      ['DC conversion path regulated', 'From supply to load; isolated'],
+      ['DC conversion path regulated: operating mode', 'Supply'],
+      ['DC conversion path regulated: input DC voltage range', '20 to 30 VDC'],
+      ['DC conversion path regulated: output DC voltage range', '11 to 15 VDC'],
+      ['DC conversion path regulated: input current limit', '12 A'],
+      ['DC conversion path regulated: input power limit', '240 W'],
+      ['DC conversion path regulated: output current limit', '20 A'],
+      ['DC conversion path regulated: output power limit', '200 W'],
+      ['DC conversion path regulated: efficiency across the stated operating range', '90 %'],
       ['Mounting position upright', 'Body axes xyz; permitted surface: bulkhead'],
       ['Clearance for upright: all faces', 'None required'],
       ['Operating ambient temperature', '0 to 40 °C'],
@@ -1334,7 +1353,111 @@ async function fictionalDependentSettingsReceipt() {
       passport,
     };
   });
-  return { product, cases, installation_safety: 'not_evaluated' };
+  const outputCases = [
+    ['below the published ambient limit', 120, 120, 'satisfied'],
+    ['above the published ambient limit', 170, 170, 'blocked'],
+    ['declared output disagrees with routed demand', 170, 120, 'unresolved'],
+  ].map(([label, watts, declared, expected]) => {
+    const input = JSON.parse(JSON.stringify(cases[0].passport.input));
+    const topology = input.architecture.power_topology;
+    const assumption = 'project.harbor-settings';
+    topology.domains = [
+      { id: 'external', kind: 'dc', nominal_voltage_v: 24 },
+      { id: 'house', kind: 'dc', nominal_voltage_v: 12 },
+    ];
+    topology.bindings = [
+      { id: 'input', instance_id: unit, port_id: 'supply', domain_id: 'external' },
+      { id: 'output', instance_id: unit, port_id: 'load', domain_id: 'house' },
+    ];
+    topology.edges = [
+      { id: 'feed', kind: 'wire', from: 'external', to: 'input' },
+      {
+        id: 'converter',
+        kind: 'power_path',
+        from: 'input',
+        to: 'output',
+        instance_id: unit,
+        power_path_id: 'regulated',
+      },
+      { id: 'demand', kind: 'wire', from: 'output', to: 'bench-demand' },
+    ];
+    topology.directional_dc_conversion = [
+      {
+        edge_id: 'converter',
+        mode: 'supply',
+        enabled: true,
+        source_separation: 'confirmed',
+        assumption_id: assumption,
+      },
+    ];
+    input.requirements.supplies = [
+      {
+        id: 'run',
+        from: 'external',
+        to: 'bench-demand',
+        edge_ids: ['feed', 'converter', 'demand'],
+        required_power_w: watts,
+      },
+    ];
+    input.requirements.project_demands = [
+      {
+        id: 'bench-demand',
+        domain_id: 'house',
+        required_power_w: watts,
+        provenance: {
+          requirement_id: 'fixture.harbor-independent-load',
+          pointer: '/loads/0',
+          assumption_ids: [assumption],
+        },
+      },
+    ];
+    input.requirements.operating_point = {
+      version: 'engineering-operating-point.v1',
+      coincident_load_ids: ['bench-demand'],
+      external_supplies: [
+        {
+          domain_id: 'external',
+          voltage_v: 24,
+          current_limit_a: 10,
+          power_limit_w: 220,
+          assumption_id: assumption,
+        },
+      ],
+    };
+    input.requirements.functional_engineering = {
+      version: 'functional-engineering.v2',
+      operating_point: 'electrical-operating-point.v1',
+      uses: [
+        {
+          id: 'point',
+          instance_id: unit,
+          function_id: 'function.dc_converter',
+          mode: 'dc_conversion',
+          power_path_id: 'regulated',
+          input_voltage_v: 24,
+          output_voltage_v: 12,
+          output_power_w: declared,
+          conditions: [],
+        },
+      ],
+    };
+    const passport = evaluateInstalledSystem(input, [product.record]);
+    const output = passport.practical_installation.findings.find(
+      ({ id }) => id === '["thermal","controller","output_derating"]',
+    );
+    const dispatch = passport.decisions.find(({ id }) => id === 'operating-dispatch:converter');
+    const conversion = passport.decisions.find(({ id }) => id === 'directional-dc:run:converter');
+    if (
+      output?.status !== expected ||
+      dispatch?.status !== (watts === declared ? 'satisfied' : 'blocked') ||
+      conversion?.status !== 'satisfied'
+    )
+      throw Error(
+        `Fictional thermal output comparison differs for ${label}: ${JSON.stringify({ output, dispatch, conversion })}`,
+      );
+    return { label, expected, output, dispatch, conversion, passport };
+  });
+  return { product, cases, output_cases: outputCases, installation_safety: 'not_evaluated' };
 }
 
 async function fictionalFittedAcReceipt() {
@@ -1426,8 +1549,10 @@ async function fictionalFittedAcReceipt() {
       ['Switch controlled contacts', 'bypass-line, bypass-neutral'],
       ['Switch position shore-live', 'bypass-line, bypass-neutral'],
       ['Switch position island', 'none'],
+      ['Switch position supply-lost', 'none'],
       ['Single-phase AC service: shore configuration', 'shore-live'],
       ['Single-phase AC service: inverter configuration', 'island'],
+      ['Single-phase AC service: off configuration', 'supply-lost'],
       ['AC connection service: neutral switching', 'Switched'],
       ['AC connection service: reverse feed isolation', 'Positive isolation between sources'],
       ['AC transition fallback: prior source', 'Utility inlet'],
@@ -1437,6 +1562,20 @@ async function fictionalFittedAcReceipt() {
       ['AC transition fallback: contact sequence', 'Opens before closing'],
       ['AC transition fallback: maximum interruption', '18 ms'],
       ['AC transition fallback: activation', 'Operator initiated'],
+      ...[
+        ['prior source', 'Utility inlet'],
+        ['next source', 'Battery inverter'],
+        ['prior position', 'shore-live'],
+        ['next position', 'island'],
+        ['contact sequence', 'Opens before closing'],
+        ['maximum interruption', '18 ms'],
+        ['activation', 'Automatic after selected feed fails'],
+        ['all-open position', 'supply-lost'],
+        ['inverter path', 'inverse'],
+        ['inverter output during transfer', 'Physically open'],
+        ['readiness', 'Battery and inverter ready'],
+        ['restoration', 'Explicit selection'],
+      ].map(([key, value]) => ['AC transition automatic: ' + key, value]),
       ['Pass-through: path', 'bypass'],
       ['Pass-through: continuous rating', '2400 W, 2400 VA, 20 A RMS'],
       ['Pass-through: input voltage', '104 to 132 VAC'],
@@ -1908,11 +2047,22 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
   };
   const range = (min, max = min) => ({ min, max });
   const cases = [];
-  for (const [tolerance, transitionAuthorized, expected] of [
+  for (const [tolerance, transitionAuthorized, expected, automatic = false] of [
     [30, true, 'satisfied'],
     [10, true, 'blocked'],
     [30, false, 'unresolved'],
+    [30, true, 'satisfied', true],
+    [19, true, 'blocked', true],
+    [30, false, 'unresolved', true],
   ]) {
+    // The installation independently allows a 20 ms open interval. The
+    // publication's 18 ms limit and each load's tolerance are compared to it.
+    const excursion = {
+      transition_id: 'island',
+      interruption_ms: 20,
+      triggered_h: 1,
+      prior_available_sources: ['shore'],
+    };
     const requirements = {
       ...groundSystem.requirements,
       conversion: { inverter: true, charger: true },
@@ -1936,9 +2086,18 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
           assumption_id: transitionAssumption,
           from: 'shore',
           to: 'inverter',
-          activation: 'scheduled',
+          activation: automatic ? 'automatic_on_source_loss' : 'scheduled',
           load_ids: ['demand'],
           required: true,
+          ...(automatic
+            ? {
+                automatic_operation: {
+                  maximum_interruption_ms: excursion.interruption_ms,
+                  readiness: 'battery_and_inverter_ready',
+                  restoration: 'explicit_selection',
+                },
+              }
+            : {}),
         },
       ],
     };
@@ -1983,9 +2142,20 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
         available_sources: [],
         active_load_ids: ['demand'],
         charge_enabled: false,
+        ...(automatic ? { automatic_fallback: { ...excursion, phase: 'inverter' } } : {}),
       },
     ];
-    const point = points[0];
+    if (automatic) {
+      points.push({
+        source: 'off',
+        available_sources: [],
+        active_load_ids: [],
+        charge_enabled: false,
+        automatic_fallback: { ...excursion, phase: 'interruption' },
+      });
+    }
+    const point = automatic ? points[2] : points[0];
+    const hours = automatic ? excursion.interruption_ms / 3_600_000 : 1;
     const basis = {
       ...measurements,
       assumption_id: assumption,
@@ -2067,15 +2237,26 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
       true,
     );
     const system = {
-      version: 'installed-ac-system.v8',
+      version: automatic ? 'installed-ac-system.v9' : 'installed-ac-system.v8',
       arrangement: 'combined',
       requirements,
       equipment: inventory,
       leads,
       points,
       point,
-      hours: 1,
-      flow: acOperatingFlow(plan, undefined, 0, 1),
+      hours,
+      flow: {
+        ...acOperatingFlow(plan, undefined, 0, hours),
+        ...(automatic
+          ? {
+              automatic_interruption: {
+                requested_wh: 300 * hours,
+                interrupted_h: hours,
+                triggered_h: excursion.triggered_h,
+              },
+            }
+          : {}),
+      },
       fitted_operating: { version: 'fitted-ac-operating.v4', basis },
       automatic_faults,
     };
@@ -2115,14 +2296,19 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
     const switching = proof.decisions.find(({ id }) => id === 'installed-ac:switch.ac.combined');
     if (
       verdict?.status !== expected ||
-      neutral?.status !== 'satisfied' ||
-      switching?.status !== 'satisfied'
+      (!automatic && (neutral?.status !== 'satisfied' || switching?.status !== 'satisfied')) ||
+      (automatic &&
+        (!verdict?.inputs.trigger_established ||
+          verdict.inputs.missed?.requested_wh !== 300 * hours ||
+          verdict.inputs.applications.length !== 1 ||
+          verdict.inputs.applications[0].maximum_interruption_ms !== 18))
     )
       throw Error(
         'Fictional fitted transfer, neutral or static isolation differed: ' +
           JSON.stringify({ tolerance, verdict, neutral, switching }),
       );
     cases.push({
+      activation: automatic ? 'automatic_on_source_loss' : 'scheduled',
       tolerance,
       transition_authorized: transitionAuthorized,
       expected,
@@ -2717,6 +2903,43 @@ async function fictionalFittedTerminationReceipt() {
   return { product, cases };
 }
 
+async function replayFittedTestPublications() {
+  // The fixtures authenticate ordinary review then exercise the public fitted
+  // evaluator. Export from this checkout so receipts cannot drift from tests.
+  const root = await mkdtemp(join(destination, 'fixture-receipts-'));
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        join(repository, 'node_modules', 'vitest', 'vitest.mjs'),
+        'run',
+        'packages/engineering-core/tests/e6c2-dc-faults.test.ts',
+        'packages/ingestion/tests/pdf-layout-production-path.test.ts',
+        '-t',
+        'grants only the exact tested backup|qualifies a fitted feeder with interlock true|uses admitted module reverse',
+      ],
+      {
+        cwd: repository,
+        env: { ...process.env, WAVE3_ENGINEERING_PROOFS: root },
+        stdio: 'inherit',
+      },
+    );
+    const ids = [
+      'ordinary-fitted-captive-key',
+      'ordinary-fitted-pv-reverse',
+      'ordinary-fitted-tested-dc',
+    ];
+    return await Promise.all(
+      ids.map(async (id) => {
+        const bytes = await readFile(join(root, id + '.json'));
+        return { id, bytes: bytes.length, sha256: hash(bytes), receipt: JSON.parse(bytes) };
+      }),
+    );
+  } finally {
+    await rm(root, { recursive: true });
+  }
+}
+
 async function fictionalInstalledCommunicationReceipt() {
   const manufacturer = 'Fictional Tarn Instruments';
   const publication = (id, model, code, statement) =>
@@ -3219,6 +3442,7 @@ const currentCounts = {
   consumer_receipts: engineeringReceipts.length,
 };
 const fittedAc = await fictionalFittedAcReceipt();
+const exactFittedPublications = await replayFittedTestPublications();
 const inspection = {
   version: revision,
   authority: 'isolated retained-source replay for human review',
@@ -3241,7 +3465,8 @@ const inspection = {
   synthetic_dependent_installation_settings: await fictionalDependentSettingsReceipt(),
   synthetic_dc_switching: await fictionalSwitchingReceipt(),
   synthetic_fitted_ac: fittedAc,
-  synthetic_fitted_ac_scheduled_transfer: await fictionalScheduledAcReceipt(fittedAc),
+  synthetic_fitted_ac_scheduled_and_automatic_transfer: await fictionalScheduledAcReceipt(fittedAc),
+  synthetic_fitted_publication_test_receipts: exactFittedPublications,
   synthetic_split_ac_source: await fictionalSplitAcSourceReceipt(),
   synthetic_published_inverter_coordination: await fictionalInverterCoordinationReceipt(),
   synthetic_scope_bound_protection_curves: await fictionalProtectionCurveReceipt(),
@@ -3278,7 +3503,7 @@ const markdown = [
   ),
   `| Current inspection | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
   '',
-  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding and scheduled transfer, split-phase terminal scope, inverter coordination eligibility, scoped protection curves, and fitted terminations.',
+  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding, scheduled and automatic transfer, split-phase terminal scope, inverter coordination eligibility, scoped protection curves, and fitted terminations. Fitted test receipts additionally cover module reverse fault current, DC backup interruption and captive-key feeder duty.',
   '',
   'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',
@@ -3320,6 +3545,11 @@ const packageManifest = {
     bytes: Buffer.byteLength(consumerAudit),
     sha256: hash(consumerAudit),
   },
+  fitted_test_receipts: exactFittedPublications.map(({ id, bytes, sha256 }) => ({
+    id,
+    bytes,
+    sha256,
+  })),
   retained_manifest: {
     file: basename(manifestPath),
     bytes: manifestBytes.length,
