@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlibConstants, gunzipSync } from 'node:zlib';
 import { parse } from 'yaml';
 import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
@@ -4168,6 +4168,8 @@ async function replayFittedTestPublications() {
           'ordinary-functional-firmware',
         ],
         ['explicit reviewed terminal roles', 'ordinary-fitted-functional-terminal-roles'],
+        ['ordinary published inverter charger', 'ordinary-fitted-functional-shore-budget'],
+        ['verified way count', 'ordinary-fitted-distribution-ways'],
       ],
     ],
     [
@@ -5085,6 +5087,43 @@ const inspection = {
   records,
   omissions,
 };
+// Preserve the entire generated value in an uploadable JSON file. The 24-bit
+// Brotli window sees repeated fitted passports across scenarios. Ordinary
+// reports and the exact requirement ledger are also available before decoding.
+const inspectionBytes = Buffer.from(JSON.stringify(inspection));
+const packedInspection = brotliCompressSync(inspectionBytes, {
+  params: {
+    [zlibConstants.BROTLI_PARAM_QUALITY]: 8,
+    [zlibConstants.BROTLI_PARAM_LGWIN]: 24,
+  },
+});
+const payloadMetadata = {
+  encoding: 'brotli+base64',
+  decoded_format: 'utf8-json',
+  decoded_bytes: inspectionBytes.length,
+  decoded_sha256: hash(inspectionBytes),
+  compressed_bytes: packedInspection.length,
+  compressed_sha256: hash(packedInspection),
+};
+const portableInspection = json({
+  version: 'engineering-inspection-portable-json.v1',
+  current_counts: currentCounts,
+  checkpoint_comparison: checkpointComparison,
+  requirements,
+  current_requirement_accounting: currentRequirementAccounting,
+  accepted_preservation_checks: inspection.accepted_preservation_checks,
+  fitted_test_receipts: exactFittedPublications.map(({ id, bytes, sha256 }) => ({
+    id,
+    bytes,
+    sha256,
+  })),
+  omissions,
+  full_inspection: { ...payloadMetadata, base64: packedInspection.toString('base64') },
+});
+// A UTF-8 byte upper bound also bounds text-token count. Leave 1,000 bytes
+// of headroom below the ChatGPT 2-million-token document upload limit.
+if (Buffer.byteLength(portableInspection) > 1_999_000)
+  throw Error('Portable JSON exceeds the conservative ChatGPT upload bound');
 const markdown = [
   '# Engineering-to-ingestion product inspection',
   '',
@@ -5097,7 +5136,7 @@ const markdown = [
       `| ${row.label} | ${row.product.manufacturer} ${row.product.model} | ${row.preparation.status} | ${row.candidate ? 'Present' : 'Absent'} | ${row.candidate?.component_data?.engineering_profile?.pv ? 'Present' : 'Absent'} | ${row.canonical_comparison.length} |`,
   ),
   '',
-  'The accompanying JSON contains the complete candidate assertions, supporting source bindings, comparison rows, unresolved items and retained independent expectations.',
+  'The accompanying JSON exposes the current and historical requirement ledgers, counts, comparison and receipt identities. Its lossless full inspection includes the complete candidate assertions, supporting source bindings, comparison rows, unresolved items and retained independent expectations.',
   'It compares the same publication bindings against 4f03127 and 5ab8b8d and records semantic holds separately from candidate projection holds.',
   '',
   '| Checkpoint | Candidate publications | Projected proposals | Current-cohort consumer receipts |',
@@ -5112,6 +5151,23 @@ const markdown = [
   '',
   'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',
+  '## Read the full JSON inspection',
+  '',
+  'The JSON includes a readable index and a Brotli-compressed full inspection. Read it with a tool that can decode Base64 and Brotli, such as Node.js. The following code can run from the folder containing these three files.',
+  '',
+  '```js',
+  "const { readFileSync } = require('node:fs');",
+  "const { brotliDecompressSync } = require('node:zlib');",
+  "const { createHash } = require('node:crypto');",
+  "const { full_inspection } = JSON.parse(readFileSync('CHATGPT_PRODUCT_INSPECTION.json', 'utf8'));",
+  "const decoded = brotliDecompressSync(Buffer.from(full_inspection.base64, 'base64'));",
+  "const sha256 = 'sha256:' + createHash('sha256').update(decoded).digest('hex');",
+  'if (decoded.length !== full_inspection.decoded_bytes || sha256 !== full_inspection.decoded_sha256)',
+  "  throw Error('Inspection payload failed integrity check');",
+  "const inspection = JSON.parse(decoded.toString('utf8'));",
+  'console.log(inspection.current_counts);',
+  '```',
+  '',
   '## Contract coverage',
   '',
   contractSection,
@@ -5125,7 +5181,7 @@ const markdown = [
 ].join('\n');
 const outputTexts = {
   'CHATGPT_PRODUCT_INSPECTION.md': markdown,
-  'CHATGPT_PRODUCT_INSPECTION.json': json(inspection),
+  'CHATGPT_PRODUCT_INSPECTION.json': portableInspection,
 };
 const checkoutCommit = execFileSync('git', ['-C', repository, 'rev-parse', 'HEAD'], {
   encoding: 'utf8',
@@ -5155,6 +5211,7 @@ const packageManifest = {
     bytes,
     sha256,
   })),
+  full_inspection: payloadMetadata,
   retained_manifest: {
     file: basename(manifestPath),
     bytes: manifestBytes.length,

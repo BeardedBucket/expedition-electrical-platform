@@ -310,6 +310,7 @@ async function admitAuthoredFixture(
   prepared: ReviewReadyProductionIngest,
   proposal: AuthoredDraftProposal,
   batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
+  auxiliaryFactIds: string[] = [],
 ) {
   const storage = await root();
   const { runtime } = service(storage, prepared);
@@ -330,6 +331,7 @@ async function admitAuthoredFixture(
         .filter(({ quantity }) => quantity !== 'supported_function')
         .map(({ id }) => id),
       ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
+      ...(auxiliaryFactIds.length ? { auxiliary_function_fact_ids: auxiliaryFactIds } : {}),
     };
   };
   const imported = await selected();
@@ -348,6 +350,16 @@ async function admitAuthoredFixture(
     })),
   });
   const selection = await selected();
+  if (auxiliaryFactIds.length) {
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...selection,
+        auxiliary_function_fact_ids: [
+          facts.find(({ quantity }) => quantity !== 'supported_function')!.id,
+        ],
+      }),
+    ).rejects.toThrow('Auxiliary function requires exact reviewed evidence');
+  }
   const candidate = await runtime.previewAuthoredProductAdmission(job.id, selection);
   const approval: ProductionApproval = {
     ...approvalFor(prepared),
@@ -391,115 +403,669 @@ async function admitAuthoredFixture(
   };
 }
 
+type PublishedFunctionalFact = readonly [
+  id: string,
+  quantity: string,
+  value: SourceGroundedFact['normalized']['value'],
+  unit: string,
+  basis: SourceGroundedFact['basis'],
+  direction: SourceGroundedFact['direction'],
+  conditions?: SourceGroundedFact['conditions'],
+  domain?: SourceGroundedFact['electrical_domain'],
+];
+
+async function admitAuthoredHtmlFixture({
+  manufacturer,
+  model,
+  code,
+  role,
+  rows,
+  fields,
+  ports,
+  format,
+  auxiliaryFactIds = [],
+}: {
+  manufacturer: string;
+  model: string;
+  code: string;
+  role: NonNullable<AuthoredDraftProposal['draft']['product']['role_proposal']>['product_role'];
+  rows: readonly (readonly [string, string])[];
+  fields: readonly PublishedFunctionalFact[];
+  ports: NonNullable<AuthoredDraftProposal['draft']['ports']>;
+  format: 'table' | 'metadata';
+  auxiliaryFactIds?: string[];
+}) {
+  const prepared = await prepareHtmlProduct(
+    model,
+    code,
+    rows,
+    manufacturer,
+    format,
+    undefined,
+    await root(),
+  );
+  const capture = prepared.acquisition.seed_capture;
+  const contentDigest = capture.artifact.content_digest!;
+  const sourceId = code.toLowerCase() + '.publication';
+  const locator = 'Exact model specifications and installation instructions';
+  // Installed traces keep one provenance entry per source fact ID.
+  const factId = (id: string) => code.toLowerCase() + '.' + id;
+  const facts = fields.map(
+    ([id, quantity, value, unit, basis, direction, conditions, domain]): SourceGroundedFact => ({
+      id: factId(id),
+      quantity,
+      basis,
+      direction,
+      mode: 'all',
+      electrical_domain: domain ?? (direction === 'none' ? 'none' : 'dc'),
+      original: { value: JSON.stringify(value), unit, presentation: 'source_value_reconstruction' },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: sourceId,
+      locator,
+      context_digest: contentDigest,
+      conditions: conditions ?? [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    }),
+  );
+  const proposal: AuthoredDraftProposal = {
+    version: 'authored-draft-proposal.v1',
+    draft: {
+      version: 'source-grounded-draft.v2',
+      authority: 'codex_prepared_unreviewed',
+      product: {
+        id: manufacturer.toLowerCase().replaceAll(' ', '-') + '.' + code.toLowerCase(),
+        manufacturer,
+        model,
+        manufacturer_part_number: code,
+        hardware_revision: null,
+        role_proposal: {
+          product_role: role,
+          category: 'other',
+          source_fact_ids: [factId('function')],
+        },
+      },
+      intended_use: 'Fictional fitted equipment with named terminals',
+      sources: [
+        {
+          id: sourceId,
+          url: capture.artifact.final_uri!,
+          publisher: manufacturer,
+          model,
+          retrieved_at: capture.artifact.retrieved_at!,
+          content_digest: contentDigest,
+          document_revision: null,
+          identity_locator: locator,
+          rights: 'metadata_and_limited_facts_only',
+          redistribution_grant: 'not_established',
+        },
+      ],
+      facts,
+      ports: ports.map((port) => ({ ...port, source_fact_ids: port.source_fact_ids.map(factId) })),
+      holds: [],
+    },
+    proofs: [
+      {
+        source_id: sourceId,
+        context_digest: contentDigest,
+        locator,
+        start_byte: 0,
+        end_byte: capture.source!.body.bytes.length,
+      },
+    ],
+  };
+  return admitAuthoredFixture(prepared, proposal, undefined, auxiliaryFactIds.map(factId));
+}
+
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('evaluates an ordinary published inverter charger and its fitted source budget', async () => {
+    const equipment = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Sable Power Works',
+      model: 'ShoreMate 41',
+      code: 'SPX-41',
+      role: 'inverter_charger',
+      format: 'metadata',
+      rows: [
+        ['Equipment class', 'Combined DC inverter, shore charger and line-through unit'],
+        [
+          'Incoming selector limits',
+          'Low and high thresholds adjustable between 85 and 136 volts RMS.',
+        ],
+        ['Incoming service', '12 A RMS maximum. 57 to 63 Hz.'],
+        ['Charging service', '22 to 29 VDC, maximum 9 A continuously.'],
+        ['Battery feed for inverter', '20 to 30 VDC.'],
+        ['Emergency line service', '120 volts RMS, 60 Hz, 720 W and 900 VA. One phase.'],
+        ['Transfer contacts', 'Line-through capacity 10 A RMS.'],
+        [
+          'Ground relay sequence',
+          'On incoming shore power the neutral link opens. With the inverter supplying the output, the bond closes.',
+        ],
+        [
+          'Connection schedule',
+          'AC-IN is shore input, AC-OUT is service output and BATT is bidirectional DC.',
+        ],
+      ],
+      fields: [
+        ['function', 'supported_function', 'multifunction', 'text', 'descriptive', 'none'],
+        [
+          'incoming-window',
+          'ac_input_acceptance_programming_range',
+          { min: 85, max: 136 },
+          'V',
+          'operating',
+          'input',
+          undefined,
+          'ac',
+        ],
+        ['incoming-current', 'input_current_max', 12, 'A', 'absolute', 'input', undefined, 'ac'],
+        [
+          'incoming-frequency',
+          'input_frequency_range',
+          { min: 57, max: 63 },
+          'Hz',
+          'operating',
+          'input',
+          undefined,
+          'ac',
+        ],
+        [
+          'charging-range',
+          'output_voltage_range',
+          { min: 22, max: 29 },
+          'V',
+          'operating',
+          'output',
+        ],
+        ['charging-current', 'charge_current', 9, 'A', 'continuous', 'output'],
+        ['battery-feed', 'input_voltage_range', { min: 20, max: 30 }, 'V', 'operating', 'input'],
+        [
+          'inversion-voltage',
+          'output_voltage_nominal',
+          120,
+          'V',
+          'nominal',
+          'output',
+          undefined,
+          'ac',
+        ],
+        [
+          'inversion-frequency',
+          'output_frequency_hz',
+          60,
+          'Hz',
+          'nominal',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['inversion-watts', 'output_power', 720, 'W', 'continuous', 'output', undefined, 'ac'],
+        [
+          'inversion-va',
+          'output_apparent_power',
+          900,
+          'VA',
+          'continuous',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['one-phase', 'ac_phase', 'single_phase', 'text', 'descriptive', 'none', undefined, 'ac'],
+        [
+          'transfer-amps',
+          'transfer_current',
+          10,
+          'A',
+          'continuous',
+          'bidirectional',
+          undefined,
+          'ac',
+        ],
+        [
+          'neutral-shore',
+          'neutral_bond_charging',
+          'opens',
+          'text',
+          'descriptive',
+          'none',
+          undefined,
+          'ac',
+        ],
+        [
+          'neutral-inverter',
+          'neutral_bond_inverting',
+          'bond closes',
+          'text',
+          'descriptive',
+          'none',
+          undefined,
+          'ac',
+        ],
+        [
+          'in-terminals',
+          'functional_terminal_role',
+          'inverter_charger.ac_input',
+          'text',
+          'descriptive',
+          'input',
+          undefined,
+          'ac',
+        ],
+        [
+          'out-terminals',
+          'functional_terminal_role',
+          'inverter_charger.ac_output',
+          'text',
+          'descriptive',
+          'output',
+          undefined,
+          'ac',
+        ],
+        [
+          'battery-terminals',
+          'functional_terminal_role',
+          'inverter_charger.battery',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+      ],
+      ports: [
+        {
+          id: 'AC-IN',
+          label: 'Shore input',
+          domain: 'ac',
+          direction: 'input',
+          source_fact_ids: ['in-terminals'],
+        },
+        {
+          id: 'AC-OUT',
+          label: 'Service output',
+          domain: 'ac',
+          direction: 'output',
+          source_fact_ids: ['out-terminals'],
+        },
+        {
+          id: 'BATT',
+          label: 'Storage connection',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['battery-terminals'],
+        },
+      ],
+    });
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = ({
+      inputVoltage = 120,
+      window = { min: 105, max: 130 },
+      shoreLimit = 8,
+      sourceBonded = true,
+      fittedBond = 'open' as const as 'open' | 'closed',
+      verified = true,
+      mode = 'charging' as const as 'charging' | 'inversion',
+    } = {}) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      input.architecture.installation.component_instances!.push({
+        id: 'shoremate',
+        component_id: equipment.verified.id,
+        status: 'selected',
+      });
+      const functional = input.requirements.functional_engineering!;
+      functional.uses.push(
+        mode === 'charging'
+          ? {
+              id: 'shoremate-use',
+              instance_id: 'shoremate',
+              function_id: 'function.inverter_charger',
+              power_path_id: 'function.inverter_charger.charge',
+              mode,
+              direction: 'forward',
+              input_voltage_v: inputVoltage,
+              output_voltage_v: 24,
+              current_a: 8,
+              output_power_w: 192,
+              frequency_hz: 60,
+              ac_acceptance_window_v: window,
+              input_power_factor: 1,
+              efficiency_assumption: {
+                fraction: 0.8,
+                rationale: 'Independent commissioning estimate at this load point.',
+              },
+              bypass_load_a: 5,
+              charger_input_a: 2,
+              source_limit_a: shoreLimit,
+              neutral_bond_state: fittedBond,
+              source_present: true,
+              source_neutral_bonded: sourceBonded,
+              conditions: [],
+            }
+          : {
+              id: 'shoremate-use',
+              instance_id: 'shoremate',
+              function_id: 'function.inverter_charger',
+              power_path_id: 'function.inverter_charger.invert',
+              mode,
+              direction: 'forward',
+              input_voltage_v: 24,
+              output_voltage_v: 120,
+              output_power_w: 600,
+              apparent_power_va: 750,
+              power_factor: 0.8,
+              frequency_hz: 60,
+              ac_relationship: 'single_phase',
+              neutral_bond_state: fittedBond,
+              conditions: [],
+            },
+      );
+      const passport = evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? equipment.verified : equipment.unverified,
+      ]);
+      return { input, result: passport.functional_engineering! };
+    };
+    const selected = run();
+    const status = ({ result }: typeof selected, id: string) => {
+      const check = result.checks.find((check) => check.id === 'shoremate-use.' + id);
+      expect(check).toBeDefined();
+      return functionalCheckStatus(check!, result.version);
+    };
+    for (const id of [
+      'active_path_mode',
+      'ac_acceptance_configuration',
+      'input_voltage',
+      'input_current',
+      'charge_power',
+      'source_current',
+      'neutral_bond',
+    ])
+      expect(status(selected, id)).toBe('satisfied');
+    expect(
+      selected.result.calculations.find(({ id }) => id === 'shoremate-use.shared_ac_current')
+        ?.value,
+    ).toBe(7);
+    const windowOutside = run({ window: { min: 80, max: 132 } });
+    const pointOutside = run({ inputVoltage: 102 });
+    const undersizedShore = run({ shoreLimit: 6 });
+    const unintendedBond = run({ fittedBond: 'closed' });
+    const inverting = run({ mode: 'inversion', fittedBond: 'closed', sourceBonded: false });
+    const unverified = run({ verified: false });
+    expect(status(windowOutside, 'ac_acceptance_configuration')).toBe('blocked');
+    expect(status(pointOutside, 'input_voltage')).toBe('blocked');
+    expect(status(undersizedShore, 'source_current')).toBe('blocked');
+    expect(status(unintendedBond, 'neutral_bond')).toBe('blocked');
+    expect(status(unintendedBond, 'source_bond_coordination')).toBe('blocked');
+    expect(status(inverting, 'neutral_bond')).toBe('satisfied');
+    expect(status(inverting, 'apparent_power')).toBe('satisfied');
+    expect(status(unverified, 'ac_acceptance_configuration')).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-functional-shore-budget', {
+      manufacturer_review: equipment.review,
+      admitted_product: equipment.verified,
+      support_catalog: project.catalog,
+      cases: {
+        selected,
+        windowOutside,
+        pointOutside,
+        undersizedShore,
+        unintendedBond,
+        inverting,
+        unverified,
+      },
+    });
+  });
+
+  it('uses the verified way count and separate circuit witnesses for fitted distribution', async () => {
+    const forDistribution = [{ key: 'function_scope', value: 'distribution', unit: 'text' }];
+    const forMonitor = [{ key: 'function_scope', value: 'monitor', unit: 'text' }];
+    const panel = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Fleet Channel Equipment',
+      model: 'Twinway DC Service Block',
+      code: 'TW-02',
+      role: 'distribution_panel',
+      format: 'table',
+      auxiliaryFactIds: ['monitor-function'],
+      rows: [
+        ['Service block', 'Two outgoing DC ways for separately protected circuits'],
+        ['Built-in measurement head', 'The digital current display reads the external sense pair.'],
+        ['Supply landing', 'FEED powers the measuring head and supplies the main outgoing loads.'],
+        ['Sense landing', 'SENSE measures the external shunt differential.'],
+        ['Outgoing landing', 'WAYS is the two-circuit output group.'],
+        ['Supply fuse notice', 'Use an upstream fuse no greater than 30 A.'],
+        ['Main distribution conditions', 'Distribution strip ambient rating 0 to 50 °C.'],
+        [
+          'Measuring head conditions',
+          'Operate the display head with surrounding air between −5 and 30 °C.',
+        ],
+      ],
+      fields: [
+        ['function', 'supported_function', 'distribution', 'text', 'descriptive', 'none'],
+        ['monitor-function', 'supported_function', 'monitor', 'text', 'descriptive', 'none'],
+        ['way-count', 'branch_count', 2, 'count', 'descriptive', 'none', forDistribution],
+        [
+          'feeder-fuse-ceiling',
+          'upstream_protection_max',
+          30,
+          'A',
+          'installation',
+          'input',
+          forDistribution,
+        ],
+        [
+          'strip-ambient',
+          'ambient_temperature_range',
+          { min: 0, max: 50 },
+          'degC',
+          'operating',
+          'none',
+          forDistribution,
+        ],
+        [
+          'meter-ambient',
+          'ambient_temperature_range',
+          { min: -5, max: 30 },
+          'degC',
+          'operating',
+          'none',
+          forMonitor,
+        ],
+        [
+          'feed-layout',
+          'functional_terminal_role',
+          'distribution.input',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'way-layout',
+          'functional_terminal_role',
+          'distribution.branches',
+          'text',
+          'descriptive',
+          'output',
+        ],
+        [
+          'supply-layout',
+          'functional_terminal_role',
+          'monitor.supply',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'sense-layout',
+          'functional_terminal_role',
+          'monitor.sense',
+          'text',
+          'descriptive',
+          'input',
+        ],
+      ],
+      ports: [
+        {
+          id: 'FEED',
+          label: 'Incoming landing',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['feed-layout', 'supply-layout'],
+        },
+        {
+          id: 'WAYS',
+          label: 'Outgoing circuits',
+          domain: 'dc',
+          direction: 'output',
+          source_fact_ids: ['way-layout'],
+        },
+        {
+          id: 'SENSE',
+          label: 'Differential sense pair',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['sense-layout'],
+        },
+      ],
+    });
+    const functions = panel.verified.engineering_profile!.functional_model!.functions;
+    expect(functions.map(({ kind }) => kind)).toEqual(['distribution', 'monitor']);
+    expect(
+      functions.flatMap(({ interfaces }) =>
+        interfaces.filter(({ port_id }) => port_id === 'source.feed').map(({ role }) => role),
+      ),
+    ).toEqual(['input', 'supply']);
+    expect(panel.verified.ports?.filter(({ id }) => id === 'source.feed')).toHaveLength(1);
+
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = ({
+      ways = 2,
+      branchAmps = [2, 3],
+      branchFault = 500,
+      verified = true,
+      temperature = 25,
+    } = {}) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      const instances = input.architecture.installation.component_instances!;
+      const fuse = instances.find(({ id }) => id === 'fuse')!;
+      expect(fuse).toBeDefined();
+      instances.push(
+        { id: 'service-block', component_id: panel.verified.id, status: 'selected' },
+        { ...fuse, id: 'lighting-protection' },
+        { ...fuse, id: 'water-protection' },
+        { ...fuse, id: 'auxiliary-protection' },
+      );
+      const functional = input.requirements.functional_engineering!;
+      const fittedFeeder = functional.uses.find(
+        ({ id }) => id === 'battery-use',
+      )!.circuit_protection!;
+      functional.uses.push(
+        {
+          id: 'block-use',
+          instance_id: 'service-block',
+          function_id: 'function.distribution',
+          mode: 'distribution',
+          direction: 'forward',
+          input_voltage_v: 24,
+          current_a: 5,
+          temperature_point: 'ambient',
+          temperature_c: temperature,
+          branch_count: ways,
+          circuit_protection: fittedFeeder,
+          branch_circuits: branchAmps.map((current_a, index) => {
+            const id = ['lighting', 'water', 'auxiliary'][index]!;
+            return {
+              id,
+              voltage_v: 24,
+              current_a,
+              protection: {
+                ...fittedFeeder,
+                protective_instance_id: id + '-protection',
+                prospective_fault_a: index === 1 ? branchFault : 500,
+                assumption_id: id + '-route',
+              },
+            };
+          }),
+          conditions: [],
+        },
+        {
+          id: 'onboard-meter',
+          instance_id: 'service-block',
+          function_id: 'function.monitor',
+          mode: 'measurement',
+          direction: 'forward',
+          input_voltage_v: 24,
+          temperature_point: 'ambient',
+          temperature_c: temperature,
+          conditions: [{ key: 'function_scope', unit: 'text', value: 'distribution' }],
+        },
+      );
+      const passport = evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? panel.verified : panel.unverified,
+      ]);
+      return { input, result: passport.functional_engineering! };
+    };
+    const installed = run();
+    const status = ({ result }: typeof installed, id: string) => {
+      const check = result.checks.find((check) => check.id === id);
+      expect(check).toBeDefined();
+      return functionalCheckStatus(check!, result.version);
+    };
+    for (const id of ['branches', 'branch_protection', 'branch_budget', 'conductor_protection'])
+      expect(status(installed, 'block-use.' + id)).toBe('satisfied');
+    const tooMany = run({ ways: 3, branchAmps: [1, 2, 2] });
+    const overBudget = run({ branchAmps: [3, 3] });
+    const missingCircuit = run({ branchAmps: [2] });
+    const excessFault = run({ branchFault: 50_000 });
+    const unverified = run({ verified: false });
+    const highAmbient = run({ temperature: 40 });
+    expect(status(tooMany, 'block-use.branches')).toBe('blocked');
+    expect(status(overBudget, 'block-use.branch_budget')).toBe('blocked');
+    expect(status(missingCircuit, 'block-use.branch_protection')).toBe('unresolved');
+    expect(status(excessFault, 'block-use.branch_protection')).toBe('blocked');
+    expect(status(unverified, 'block-use.branches')).toBe('unresolved');
+    expect(status(installed, 'onboard-meter.ambient')).toBe('satisfied');
+    expect(status(highAmbient, 'block-use.ambient')).toBe('satisfied');
+    expect(status(highAmbient, 'onboard-meter.ambient')).toBe('blocked');
+    expect(status(unverified, 'onboard-meter.ambient')).toBe('unresolved');
+    const ceiling = panel.verified.engineering_profile?.source_specification?.facts.find(
+      ({ quantity }) => quantity === 'upstream_protection_max',
+    );
+    expect(ceiling?.normalized).toEqual({ value: 30, unit: 'A' });
+    captureEngineeringProof('ordinary-fitted-distribution-ways', {
+      manufacturer_review: panel.review,
+      admitted_product: panel.verified,
+      support_catalog: project.catalog,
+      cases: {
+        installed,
+        tooMany,
+        overBudget,
+        missingCircuit,
+        excessFault,
+        unverified,
+        highAmbient,
+      },
+    });
+  });
+
   it('uses explicit reviewed terminal roles for a fitted shunt monitor and a controlled disconnect', async () => {
-    type PublishedFact = readonly [
-      id: string,
-      quantity: string,
-      value: SourceGroundedFact['normalized']['value'],
-      unit: string,
-      basis: SourceGroundedFact['basis'],
-      direction: SourceGroundedFact['direction'],
-      conditions?: SourceGroundedFact['conditions'],
-    ];
-    const manufacturer = 'Fictional Narrows Instruments';
-    const publish = async (
+    const publish = (
       model: string,
       code: string,
       role: 'monitor' | 'disconnect',
       rows: readonly (readonly [string, string])[],
-      fields: readonly PublishedFact[],
+      fields: readonly PublishedFunctionalFact[],
       ports: NonNullable<AuthoredDraftProposal['draft']['ports']>,
-    ) => {
-      const prepared = await prepareHtmlProduct(
+    ) =>
+      admitAuthoredHtmlFixture({
+        manufacturer: 'Fictional Narrows Instruments',
+        format: 'table',
         model,
         code,
+        role,
         rows,
-        manufacturer,
-        'table',
-        undefined,
-        await root(),
-      );
-      const capture = prepared.acquisition.seed_capture;
-      const contentDigest = capture.artifact.content_digest!;
-      const sourceId = 'narrows.publication';
-      const locator = 'Exact product installation instructions';
-      // Installed traces keep a single provenance entry per source fact ID.
-      const factId = (id: string) => code.toLowerCase() + '.' + id;
-      const facts = fields.map(
-        ([id, quantity, value, unit, basis, direction, conditions]): SourceGroundedFact => ({
-          id: factId(id),
-          quantity,
-          basis,
-          direction,
-          mode: 'all',
-          electrical_domain: direction === 'none' ? 'none' : 'dc',
-          original: {
-            value: JSON.stringify(value),
-            unit,
-            presentation: 'source_value_reconstruction',
-          },
-          normalized: { value, unit },
-          normalization: 'identity',
-          source_id: sourceId,
-          locator,
-          context_digest: contentDigest,
-          conditions: conditions ?? [],
-          unresolved_conditions: [],
-          disposition: 'retained_source_fact',
-        }),
-      );
-      const proposal: AuthoredDraftProposal = {
-        version: 'authored-draft-proposal.v1',
-        draft: {
-          version: 'source-grounded-draft.v2',
-          authority: 'codex_prepared_unreviewed',
-          product: {
-            id: 'fictional-narrows-instruments.' + code.toLowerCase(),
-            manufacturer,
-            model,
-            manufacturer_part_number: code,
-            hardware_revision: null,
-            role_proposal: {
-              product_role: role,
-              category: 'other',
-              source_fact_ids: [factId('function')],
-            },
-          },
-          intended_use: 'Fictional fitted equipment with named terminals',
-          sources: [
-            {
-              id: sourceId,
-              url: capture.artifact.final_uri!,
-              publisher: manufacturer,
-              model,
-              retrieved_at: capture.artifact.retrieved_at!,
-              content_digest: contentDigest,
-              document_revision: null,
-              identity_locator: locator,
-              rights: 'metadata_and_limited_facts_only',
-              redistribution_grant: 'not_established',
-            },
-          ],
-          facts,
-          ports: ports.map((port) => ({
-            ...port,
-            source_fact_ids: port.source_fact_ids.map(factId),
-          })),
-          holds: [],
-        },
-        proofs: [
-          {
-            source_id: sourceId,
-            context_digest: contentDigest,
-            locator,
-            start_byte: 0,
-            end_byte: capture.source!.body.bytes.length,
-          },
-        ],
-      };
-      return admitAuthoredFixture(prepared, proposal);
-    };
+        fields,
+        ports,
+      });
     const meter = await publish(
       'Narrows Current Meter',
       'NM-44',
