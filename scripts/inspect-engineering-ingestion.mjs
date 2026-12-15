@@ -276,6 +276,38 @@ const requirements = ledgerSection
     };
   });
 
+function currentAuditRows(heading, fields) {
+  const section = consumerAudit.split(heading)[1]?.split(/\r?\n#{1,3} /)[0];
+  const lines = section
+    ?.split(/\r?\n/)
+    .filter((line) => line.startsWith('| '))
+    .slice(2);
+  if (!lines?.length) throw Error('The current engineering audit section is missing: ' + heading);
+  return lines.map((line) => {
+    const cells = line
+      .slice(1, -1)
+      .split('|')
+      .map((item) => item.trim());
+    if (cells.length !== fields.length || cells.some((item) => !item))
+      throw Error('The current engineering audit has an incomplete row: ' + line);
+    return Object.fromEntries(fields.map((field, i) => [field, cells[i]]));
+  });
+}
+
+const currentRequirementAccounting = {
+  families: currentAuditRows('## Product-owned input families', [
+    'capability',
+    'canonical_members',
+    'production_consumer',
+    'ordinary_source_path',
+  ]),
+  fitted_members: currentAuditRows('### Fitted evidence added after the V4 ledger', [
+    'member',
+    'verified_execution',
+    'remaining_boundary',
+  ]),
+};
+
 function auditBlockingLayer(observation) {
   if (observation.acquisition !== 'exact_edition')
     return 'publication_or_exact_edition_unavailable';
@@ -4081,40 +4113,97 @@ async function replayFittedTestPublications() {
   const root = await mkdtemp(join(destination, 'fixture-receipts-'));
   if (dirname(root) !== destination || !basename(root).startsWith('fixture-receipts-'))
     throw Error('Unexpected fitted fixture receipt directory.');
+  // Keep each file, test selection, and exported receipt together. A passing
+  // filtered runner cannot seal an archive when the source test was omitted.
+  const coverage = [
+    [
+      'packages/engineering-core/tests/e1-fitted-reference.test.ts',
+      [['ordinary fixed conversion efficiency', 'ordinary-fitted-fixed-dc-efficiency']],
+    ],
+    [
+      'packages/engineering-core/tests/e6c2-dc-faults.test.ts',
+      [
+        ['grants only the exact tested backup', 'ordinary-fitted-tested-dc'],
+        ['qualifies a fitted feeder with interlock true', 'ordinary-fitted-captive-key'],
+      ],
+    ],
+    [
+      'packages/engineering-core/tests/conditional-engineering.test.ts',
+      [['uses a verified ordinary contact publication', 'ordinary-fitted-contact-carry']],
+    ],
+    [
+      'packages/engineering-core/tests/installed-circuit.test.ts',
+      [
+        [
+          'uses an independently verified ordinary fuse-holder assembly',
+          'ordinary-fitted-fuse-holder',
+          'ordinary-fitted-ac-fuse-holder',
+        ],
+        [
+          'uses an ordinary reviewed breaker service curve',
+          'ordinary-fitted-breaker-service-curve',
+        ],
+        ['enforces load_control states', 'ordinary-fitted-electrical-control'],
+      ],
+    ],
+    [
+      'packages/engineering-core/tests/e6d-completion.test.ts',
+      [
+        ['split transfer and timed-assist publication', 'ordinary-fitted-timed-assist'],
+        ['qualifies a verified ordinary split inverter', 'ordinary-fitted-timed-inversion'],
+        ['ordinary verified opposed inverter pair', 'ordinary-fitted-timed-opposed-inverters'],
+      ],
+    ],
+    [
+      'packages/engineering-core/tests/e6b-shared-conductors.test.ts',
+      [['ordinary source-rated parallel terminals', 'ordinary-fitted-parallel-conductors']],
+    ],
+    [
+      'packages/ingestion-runtime/tests/job-service.test.ts',
+      [
+        ['ordinary reviewed charger through', 'ordinary-fitted-charger-battery'],
+        [
+          'replays reviewed source, role and operating mode',
+          'ordinary-functional-environment',
+          'ordinary-functional-firmware',
+        ],
+        ['explicit reviewed terminal roles', 'ordinary-fitted-functional-terminal-roles'],
+      ],
+    ],
+    [
+      'packages/ingestion-runtime/tests/wave2-source-review.test.ts',
+      [
+        [
+          'shunt measurement scope',
+          'ordinary-fitted-monitor-shunt',
+          'ordinary-fitted-monitor-direct-current',
+        ],
+      ],
+    ],
+    [
+      'packages/ingestion/tests/pdf-layout-production-path.test.ts',
+      [
+        ['uses admitted module reverse', 'ordinary-fitted-pv-reverse'],
+        ['ordinary reviewed connector inventory', 'ordinary-fitted-connector-inventory'],
+        [
+          'ordinary exact companion, interface and negative function declarations',
+          'ordinary-product-fit-inventory',
+        ],
+      ],
+    ],
+  ];
+  const groups = coverage.flatMap(([, tests]) => tests);
   try {
+    const pattern = groups.map(([selector]) => selector).join('|');
+    const ids = groups.flatMap(([, ...receipts]) => receipts).sort();
     execFileSync(
       process.execPath,
       [
         join(repository, 'node_modules', 'vitest', 'vitest.mjs'),
         'run',
-        'packages/engineering-core/tests/e6c2-dc-faults.test.ts',
-        'packages/engineering-core/tests/conditional-engineering.test.ts',
-        'packages/engineering-core/tests/installed-circuit.test.ts',
-        'packages/engineering-core/tests/e6d-completion.test.ts',
-        'packages/engineering-core/tests/e6b-shared-conductors.test.ts',
-        'packages/ingestion-runtime/tests/job-service.test.ts',
-        'packages/ingestion-runtime/tests/wave2-source-review.test.ts',
-        'packages/ingestion/tests/pdf-layout-production-path.test.ts',
+        ...coverage.map(([file]) => file),
         '-t',
-        [
-          'grants only the exact tested backup',
-          'qualifies a fitted feeder with interlock true',
-          'uses admitted module reverse',
-          'uses a verified ordinary contact publication',
-          'ordinary reviewed connector inventory',
-          'ordinary source-rated parallel terminals',
-          'uses an independently verified ordinary fuse-holder assembly',
-          'uses an ordinary reviewed breaker service curve',
-          'split transfer and timed-assist publication',
-          'qualifies a verified ordinary split inverter',
-          'ordinary verified opposed inverter pair',
-          'ordinary reviewed charger through',
-          'ordinary exact companion, interface and negative function declarations',
-          'ordinary fixed conversion efficiency',
-          'replays reviewed source, role and operating mode',
-          'shunt measurement scope',
-          'enforces load_control states',
-        ].join('|'),
+        pattern,
       ],
       {
         cwd: repository,
@@ -4122,28 +4211,6 @@ async function replayFittedTestPublications() {
         stdio: 'inherit',
       },
     );
-    const ids = [
-      'ordinary-fitted-ac-fuse-holder',
-      'ordinary-fitted-breaker-service-curve',
-      'ordinary-fitted-captive-key',
-      'ordinary-fitted-charger-battery',
-      'ordinary-fitted-contact-carry',
-      'ordinary-fitted-connector-inventory',
-      'ordinary-fitted-electrical-control',
-      'ordinary-fitted-fixed-dc-efficiency',
-      'ordinary-fitted-fuse-holder',
-      'ordinary-fitted-monitor-direct-current',
-      'ordinary-fitted-monitor-shunt',
-      'ordinary-fitted-parallel-conductors',
-      'ordinary-fitted-pv-reverse',
-      'ordinary-fitted-tested-dc',
-      'ordinary-fitted-timed-assist',
-      'ordinary-fitted-timed-inversion',
-      'ordinary-fitted-timed-opposed-inverters',
-      'ordinary-functional-environment',
-      'ordinary-functional-firmware',
-      'ordinary-product-fit-inventory',
-    ];
     return await Promise.all(
       ids.map(async (id) => {
         const bytes = await readFile(join(root, id + '.json'));
@@ -4970,6 +5037,7 @@ const inspection = {
   version: revision,
   authority: 'isolated retained-source replay for human review',
   requirements,
+  current_requirement_accounting: currentRequirementAccounting,
   production_consumer_and_publication_audit: auditAndCohort.trim(),
   engineering_product_contract_audit: consumerAudit,
   historical_inventory_identities: previousInspection.independent_inventory_identities,

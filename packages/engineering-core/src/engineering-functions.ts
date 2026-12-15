@@ -660,6 +660,51 @@ const interfaceRoles: Record<
     ['branches', 'dc', 'output'],
   ],
 };
+
+type SourceGroup = NonNullable<SourceGroundedDraft['ports']>[number];
+type InterfaceRole = EngineeringFunction['interfaces'][number]['role'];
+
+function carriesInterfaceRole(
+  draft: SourceGroundedDraft,
+  port: SourceGroup,
+  kind: EngineeringFunctionKind,
+  role?: InterfaceRole,
+) {
+  const prefix = kind + '.';
+  return port.source_fact_ids.some((id) =>
+    draft.facts.some(
+      (fact) =>
+        fact.id === id &&
+        fact.quantity === 'functional_terminal_role' &&
+        fact.basis === 'descriptive' &&
+        fact.normalized.unit === 'text' &&
+        fact.mode === 'all' &&
+        fact.conditions.length === 0 &&
+        fact.unresolved_conditions.length === 0 &&
+        typeof fact.normalized.value === 'string' &&
+        (role ? fact.normalized.value === prefix + role : fact.normalized.value.startsWith(prefix)),
+    ),
+  );
+}
+
+function ownedInterfaceGroup(
+  draft: SourceGroundedDraft,
+  kind: EngineeringFunctionKind,
+  role: InterfaceRole,
+  domain: 'ac' | 'dc',
+  direction: SourceGroup['direction'],
+): SourceGroup | undefined {
+  const possible =
+    draft.ports?.filter((port) => port.domain === domain && port.direction === direction) ?? [];
+  if (possible.some((port) => carriesInterfaceRole(draft, port, kind))) {
+    // A common electrical domain and direction cannot distinguish monitor
+    // supply from sense, or either side of the same passive contact. Retain
+    // the separately reviewed role when it identifies exactly one group.
+    const named = possible.filter((port) => carriesInterfaceRole(draft, port, kind, role));
+    return named.length === 1 ? named[0] : undefined;
+  }
+  return possible.length === 1 ? possible[0] : undefined;
+}
 /** Pure new proposal revision. Original source/draft is never mutated, and this
  * function refuses to silently alter an already admitted record. Electrical role
  * interfaces deliberately do not assert physical terminal identity or pinout. */
@@ -678,10 +723,7 @@ export function prepareFunctionalProduct(
     if (!kind) return [];
     const interfaces: EngineeringFunction['interfaces'] = interfaceRoles[kind].map(
       ([role, domain, direction]) => {
-        const physical = draft.ports?.filter(
-          (p) => p.domain === domain && p.direction === direction,
-        );
-        const known = physical?.length === 1 ? physical[0] : undefined;
+        const known = ownedInterfaceGroup(draft, kind, role, domain, direction);
         return {
           role,
           port_id: known
@@ -1064,6 +1106,14 @@ export function functionalModelErrors(profile: EngineeringProfile): string[] {
         )
       )
         errors.push('Physical terminal grouping lacks exact source ownership');
+    for (const i of fn.interfaces)
+      if (
+        i.physical_terminal_status === 'source_grouped' &&
+        draft.ports?.some((port) => carriesInterfaceRole(draft, port, fn.kind)) &&
+        ownedInterfaceGroup(draft, fn.kind, i.role, i.domain, i.direction)?.id !==
+          i.physical_terminal_group_id
+      )
+        errors.push('Physical terminal grouping disagrees with the explicit source role');
   }
   return errors;
 }

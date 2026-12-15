@@ -392,6 +392,358 @@ async function admitAuthoredFixture(
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('uses explicit reviewed terminal roles for a fitted shunt monitor and a controlled disconnect', async () => {
+    type PublishedFact = readonly [
+      id: string,
+      quantity: string,
+      value: SourceGroundedFact['normalized']['value'],
+      unit: string,
+      basis: SourceGroundedFact['basis'],
+      direction: SourceGroundedFact['direction'],
+      conditions?: SourceGroundedFact['conditions'],
+    ];
+    const manufacturer = 'Fictional Narrows Instruments';
+    const publish = async (
+      model: string,
+      code: string,
+      role: 'monitor' | 'disconnect',
+      rows: readonly (readonly [string, string])[],
+      fields: readonly PublishedFact[],
+      ports: NonNullable<AuthoredDraftProposal['draft']['ports']>,
+    ) => {
+      const prepared = await prepareHtmlProduct(
+        model,
+        code,
+        rows,
+        manufacturer,
+        'table',
+        undefined,
+        await root(),
+      );
+      const capture = prepared.acquisition.seed_capture;
+      const contentDigest = capture.artifact.content_digest!;
+      const sourceId = 'narrows.publication';
+      const locator = 'Exact product installation instructions';
+      // Installed traces keep a single provenance entry per source fact ID.
+      const factId = (id: string) => code.toLowerCase() + '.' + id;
+      const facts = fields.map(
+        ([id, quantity, value, unit, basis, direction, conditions]): SourceGroundedFact => ({
+          id: factId(id),
+          quantity,
+          basis,
+          direction,
+          mode: 'all',
+          electrical_domain: direction === 'none' ? 'none' : 'dc',
+          original: {
+            value: JSON.stringify(value),
+            unit,
+            presentation: 'source_value_reconstruction',
+          },
+          normalized: { value, unit },
+          normalization: 'identity',
+          source_id: sourceId,
+          locator,
+          context_digest: contentDigest,
+          conditions: conditions ?? [],
+          unresolved_conditions: [],
+          disposition: 'retained_source_fact',
+        }),
+      );
+      const proposal: AuthoredDraftProposal = {
+        version: 'authored-draft-proposal.v1',
+        draft: {
+          version: 'source-grounded-draft.v2',
+          authority: 'codex_prepared_unreviewed',
+          product: {
+            id: 'fictional-narrows-instruments.' + code.toLowerCase(),
+            manufacturer,
+            model,
+            manufacturer_part_number: code,
+            hardware_revision: null,
+            role_proposal: {
+              product_role: role,
+              category: 'other',
+              source_fact_ids: [factId('function')],
+            },
+          },
+          intended_use: 'Fictional fitted equipment with named terminals',
+          sources: [
+            {
+              id: sourceId,
+              url: capture.artifact.final_uri!,
+              publisher: manufacturer,
+              model,
+              retrieved_at: capture.artifact.retrieved_at!,
+              content_digest: contentDigest,
+              document_revision: null,
+              identity_locator: locator,
+              rights: 'metadata_and_limited_facts_only',
+              redistribution_grant: 'not_established',
+            },
+          ],
+          facts,
+          ports: ports.map((port) => ({
+            ...port,
+            source_fact_ids: port.source_fact_ids.map(factId),
+          })),
+          holds: [],
+        },
+        proofs: [
+          {
+            source_id: sourceId,
+            context_digest: contentDigest,
+            locator,
+            start_byte: 0,
+            end_byte: capture.source!.body.bytes.length,
+          },
+        ],
+      };
+      return admitAuthoredFixture(prepared, proposal);
+    };
+    const meter = await publish(
+      'Narrows Current Meter',
+      'NM-44',
+      'monitor',
+      [
+        ['Function', 'Measures battery current through the remote shunt.'],
+        ['PWR terminals', 'Supply the meter electronics between 18 and 30 VDC.'],
+        ['SIG terminals', 'Read the shunt voltage. The nominal 200 A element develops 50 mV.'],
+        ['Measurement magnitude limit', '100 A'],
+      ],
+      [
+        ['function', 'supported_function', 'monitor', 'text', 'descriptive', 'none'],
+        [
+          'supply-role',
+          'functional_terminal_role',
+          'monitor.supply',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        ['sense-role', 'functional_terminal_role', 'monitor.sense', 'text', 'descriptive', 'input'],
+        ['supply-voltage', 'input_voltage_range', { min: 18, max: 30 }, 'V', 'operating', 'input'],
+        ['current', 'reference_shunt_current', 200, 'A', 'nominal', 'none'],
+        ['drop', 'reference_shunt_drop', 50, 'mV', 'nominal', 'none'],
+        ['measurement', 'shunt_measurement_max', 100, 'A', 'absolute', 'input'],
+      ],
+      [
+        {
+          id: 'PWR',
+          label: 'Meter supply',
+          domain: 'dc',
+          direction: 'input',
+          voltage_v: { min: 18, max: 30 },
+          source_fact_ids: ['supply-role', 'supply-voltage'],
+        },
+        {
+          id: 'SIG',
+          label: 'Shunt sense',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['sense-role', 'current', 'drop'],
+        },
+      ],
+    );
+    const relay = await publish(
+      'Narrows Controlled Disconnect',
+      'ND-46',
+      'disconnect',
+      [
+        ['Function', 'Opens or closes the line between common terminals J1 and J2.'],
+        ['J1 terminals', 'First side of the bidirectional passive contact.'],
+        ['J2 terminals', 'Second side of the bidirectional passive contact.'],
+        ['Contact ratings', 'Maximum contact voltage 48 VDC and 40 A continuous.'],
+        ['Control supply', '24 VDC nominal, operates from 20 to 28 VDC. Automatic or manual mode.'],
+        [
+          'Low sense voltage response',
+          'Open at 20 VDC after the low condition persists for 5 seconds.',
+        ],
+      ],
+      [
+        ['function', 'supported_function', 'switch', 'text', 'descriptive', 'none'],
+        [
+          'contact-a-role',
+          'functional_terminal_role',
+          'disconnect.contact_a',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+        [
+          'contact-b-role',
+          'functional_terminal_role',
+          'disconnect.contact_b',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+        ['contact-current', 'contact_current', 40, 'A', 'continuous', 'bidirectional'],
+        ['contact-voltage', 'max_contact_voltage', 48, 'V', 'absolute', 'bidirectional'],
+        ['control-class', 'control_nominal_voltage', 24, 'V', 'nominal', 'input'],
+        [
+          'control-range',
+          'control_operating_voltage_range',
+          { min: 20, max: 28 },
+          'V',
+          'operating',
+          'input',
+        ],
+        [
+          'switch-modes',
+          'switching_modes',
+          'Automatic or manual mode',
+          'text',
+          'descriptive',
+          'none',
+        ],
+        [
+          'low-trigger',
+          'open_low_voltage',
+          20,
+          'V',
+          'operating',
+          'input',
+          [{ key: 'duration_s', unit: 's', value: 5 }],
+        ],
+      ],
+      [
+        {
+          id: 'J1',
+          label: 'First contact side',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['contact-a-role'],
+        },
+        {
+          id: 'J2',
+          label: 'Second contact side',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['contact-b-role'],
+        },
+      ],
+    );
+    const grouping = (record: typeof meter.verified) =>
+      record.engineering_profile?.functional_model?.functions[0]?.interfaces.map(
+        ({ role, port_id, physical_terminal_group_id }) => [
+          role,
+          port_id,
+          physical_terminal_group_id,
+        ],
+      );
+    expect(grouping(meter.verified)).toEqual([
+      ['supply', 'source.pwr', 'PWR'],
+      ['sense', 'source.sig', 'SIG'],
+    ]);
+    expect(grouping(relay.verified)).toEqual([
+      ['contact_a', 'source.j1', 'J1'],
+      ['contact_b', 'source.j2', 'J2'],
+    ]);
+
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = (dwell: number, closed: boolean, calibrated: boolean, verified: boolean) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      input.architecture.installation.component_instances!.push(
+        { id: 'monitor', component_id: meter.verified.id, status: 'selected' },
+        { id: 'disconnect', component_id: relay.verified.id, status: 'selected' },
+      );
+      const functional = input.requirements.functional_engineering!;
+      const batteryUse = functional.uses.find(({ id }) => id === 'battery-use')!;
+      functional.uses.push(
+        {
+          id: 'monitor-use',
+          instance_id: 'monitor',
+          function_id: 'function.monitor',
+          mode: 'measurement',
+          direction: 'forward',
+          input_voltage_v: 24,
+          measured_current_a: 2.5,
+          measured_drop_mv: 0.625,
+          installed_shunt: {
+            current_a: 200,
+            drop_mv: 50,
+            configured: true,
+            zero_calibrated: calibrated,
+          },
+          conditions: [],
+        },
+        {
+          id: 'switch-use',
+          instance_id: 'disconnect',
+          function_id: 'function.disconnect',
+          mode: 'switching',
+          direction: 'forward',
+          input_voltage_v: 24,
+          current_a: 2.5,
+          automatic_switch: {
+            control_voltage_v: 24,
+            sensed_voltage_v: 19,
+            steady_duration_s: dwell,
+            control_mode: 'automatic',
+          },
+          switch_closed: closed,
+          conditions: [],
+        },
+      );
+      functional.connections = [
+        {
+          id: 'battery-sense',
+          from_use_id: 'battery-use',
+          to_use_id: 'monitor-use',
+          kind: 'measurement',
+          measurement_polarity: 'positive_forward',
+          from_port_id: 'source.batt',
+          to_port_id: 'source.sig',
+          installation: {
+            version: 'functional-connection-installation.v1',
+            from_terminal_group_id: 'BATT',
+            to_terminal_group_id: 'SIG',
+            voltage_v: 24,
+            current_a: 2.5,
+            protection: batteryUse.circuit_protection!,
+          },
+        },
+      ];
+      return evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? meter.verified : meter.unverified,
+        verified ? relay.verified : relay.unverified,
+      ]);
+    };
+    const selected = run(5, false, true, true);
+    const premature = run(4, false, false, true);
+    const wrongState = run(5, true, true, true);
+    const unverified = run(5, false, true, false);
+    const check = (passport: typeof selected, id: string) => {
+      const result = passport.functional_engineering!;
+      const value = result.checks.find((check) => check.id === id);
+      expect(value).toBeDefined();
+      return functionalCheckStatus(value!, result.version);
+    };
+    for (const id of [
+      'monitor-use.shunt_configuration',
+      'monitor-use.measurement_limit',
+      'monitor-use.calibration',
+      'battery-sense.relationship',
+    ])
+      expect(check(selected, id)).toBe('satisfied');
+    expect(check(selected, 'switch-use.automatic_state')).toBe('satisfied');
+    expect(check(premature, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(check(premature, 'monitor-use.calibration')).toBe('unresolved');
+    expect(check(wrongState, 'switch-use.automatic_state')).toBe('blocked');
+    expect(check(unverified, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(check(unverified, 'monitor-use.measurement_limit')).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-functional-terminal-roles', {
+      meter: meter.review,
+      relay: relay.review,
+      passport: selected,
+      held_calibration: premature.functional_engineering,
+      incorrect_switch_state: wrongState.functional_engineering,
+      before_engineering_verification: unverified.functional_engineering,
+    });
+  });
+
   it('dispatches an ordinary reviewed charger through the fitted battery hard charge limit', async () => {
     const publication = [
       '<h2>EX-1 regulated DC charger installation sheet</h2>',

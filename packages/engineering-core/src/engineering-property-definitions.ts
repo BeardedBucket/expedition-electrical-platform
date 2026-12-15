@@ -739,6 +739,15 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       { domains: ['none', 'dc'], directions: ['none', 'output'] },
     ),
     property(
+      'source.functional_terminal_role',
+      'functional_terminal_role',
+      'text',
+      'relationship',
+      'text',
+      null,
+      ['descriptive'],
+    ),
+    property(
       'electrical.conversion_direction',
       'internal_power_direction',
       'text',

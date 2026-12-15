@@ -354,6 +354,12 @@ export function buildAuthoredAdmission({
   // resolve the source scope before either can be promoted in that selection.
   const predicates = new Map<string, string>();
   for (const f of engineering) {
+    const terminalRole = f.quantity === 'functional_terminal_role';
+    const group = terminalRole
+      ? draft.ports?.filter(({ source_fact_ids }) => source_fact_ids.includes(f.id))
+      : undefined;
+    if (terminalRole && group?.length !== 1)
+      throw Error('A functional terminal role must name one exact source group: ' + f.id);
     const key = artifactDigest({
       property: qualifyEngineeringProperty(f, 'functional-v1').contract!.id,
       basis: f.basis,
@@ -361,6 +367,9 @@ export function buildAuthoredAdmission({
       direction: f.direction,
       domain: f.electrical_domain,
       conditions: [...f.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+      // Two directions can share the same electrical class. The declaration
+      // is owned by its physical group, not by the product-wide rating basis.
+      ...(terminalRole ? { terminal_group: group![0]!.id } : {}),
     });
     const prior = predicates.get(key);
     const value = artifactDigest(f.normalized);
