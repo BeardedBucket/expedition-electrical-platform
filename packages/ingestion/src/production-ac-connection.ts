@@ -1,5 +1,6 @@
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import type { QualifiedFactArtifact } from './production-contracts.js';
+import { composeLineNeutralResidual, lineResidualParts } from './production-ac-residual.js';
 
 export const AC_CONNECTION_COMPOSITION_REVISION = 'production-ac-connection.v1';
 
@@ -9,6 +10,10 @@ type ConnectionService = Pick<
   Equipment,
   'bond_relationship_id' | 'switched_neutral' | 'reverse_feed_isolation' | 'transition_service'
 >;
+type PublishedConnections = ConnectionService & {
+  residual?: Equipment['residual'];
+  line2Residual?: Equipment['residual'];
+};
 
 export function acConnectionIsBound(
   equipment: Equipment,
@@ -57,7 +62,77 @@ export function acConnectionIsBound(
         Object.hasOwn(split.terminals, port),
       ) ||
       !Object.keys(split.contact_operating_applications ?? {}).every((id) => contacts.has(id)) ||
-      split.common_trip?.some((id) => !contacts.has(id))
+      split.common_trip?.some((id) => !contacts.has(id)) ||
+      (split.residual &&
+        (!split.residual.conductor_points.every((id) =>
+          Object.values(split.terminals).some((assignments) =>
+            Object.entries(assignments).some(
+              ([role, point]) => role !== 'protective_earth' && point === id,
+            ),
+          ),
+        ) ||
+          !split.residual.relationship_ids.every((id) => contacts.has(id)))) ||
+      (split.timed_inversion &&
+        (!equipment.inversion?.timed ||
+          split.supply?.connection !== 'split_phase' ||
+          !equipment.ports.output ||
+          !split.terminals[equipment.ports.output]?.ac_line_2)) ||
+      (split.passthrough &&
+        (!equipment.passthrough ||
+          !equipment.ports.input ||
+          !equipment.ports.output ||
+          !split.terminals[equipment.ports.input]?.ac_line_2 ||
+          !split.terminals[equipment.ports.output]?.ac_line_2 ||
+          split.passthrough.inverter_isolation?.some(
+            (row) =>
+              equipment.mode_configurations?.[row.mode] !== row.configuration_id ||
+              !configurations.has(row.configuration_id) ||
+              equipment.inversion?.path_id !== row.inversion_path_id ||
+              !power_paths?.some(({ id }) => id === row.inversion_path_id),
+          )))
+    )
+      return false;
+  }
+  if (
+    (equipment.power_assist?.split_phase || equipment.power_assist?.timed_split_phase) &&
+    (!split ||
+      !equipment.ports.input ||
+      !equipment.ports.output ||
+      !split.terminals[equipment.ports.input]?.ac_line_2 ||
+      !split.terminals[equipment.ports.output]?.ac_line_2)
+  )
+    return false;
+  if (
+    equipment.power_assist?.timed_split_phase &&
+    (!equipment.inversion?.timed || !equipment.inversion.timed_dc)
+  )
+    return false;
+  const faultBlocking = equipment.power_assist?.input_fault_isolation;
+  if (faultBlocking && !faultBlocking.relationship_ids.every((id) => contacts.has(id)))
+    return false;
+  for (const [line, residual] of [
+    ['ac_line', equipment.residual],
+    ['ac_line_2', split?.line_2_residual],
+  ] as const) {
+    if (!residual) continue;
+    const application = residual.application;
+    if (
+      !application ||
+      !contacts.has(residual.relationship_id) ||
+      !contacts.has(application.neutral_relationship_id)
+    )
+      return false;
+    const terminal = (point: string, conductor: string) =>
+      Object.values(split?.terminals ?? {}).some(
+        (mapping) => mapping[conductor as keyof typeof mapping] === point,
+      ) ||
+      (conductor !== 'ac_line_2' &&
+        physical_connection_model?.terminals.some(
+          (item) => item.point_id === point && item.conductor === conductor,
+        ));
+    if (
+      !terminal(application.line_point_id, line) ||
+      !terminal(application.neutral_point_id, 'ac_neutral')
     )
       return false;
   }
@@ -103,6 +178,8 @@ const sourceLabel = (fact: QualifiedFactArtifact) => fact.metadata.source_label?
 
 export function acConnectionGroup(fact: QualifiedFactArtifact) {
   const label = sourceLabel(fact);
+  const residual = lineResidualParts(fact);
+  if (residual) return 'ac.residual.' + residual.line;
   const simple = simpleLabel.exec(label)?.[1].toLowerCase();
   const transition = transitionLabel.exec(label)?.[1].toLowerCase();
   return simple ?? (transition ? `transition.${transition}` : undefined);
@@ -110,12 +187,23 @@ export function acConnectionGroup(fact: QualifiedFactArtifact) {
 
 export function composeAcConnection(
   facts: readonly QualifiedFactArtifact[],
+  sourceRef: string,
   allowed: (fact: QualifiedFactArtifact) => boolean,
-): ConnectionService | undefined {
-  const result: ConnectionService & { transition_service?: Transition[] } = {};
+): PublishedConnections | undefined {
+  const result: PublishedConnections = {};
+  for (const [line, member] of [
+    ['l1', 'residual'],
+    ['l2', 'line2Residual'],
+  ] as const) {
+    const rows = facts.filter((fact) => lineResidualParts(fact)?.line === line);
+    if (!rows.length) continue;
+    const residual = composeLineNeutralResidual(rows, sourceRef, allowed);
+    if (!residual) return undefined;
+    Object.assign(result, { [member]: residual });
+  }
   const transitions = new Map<string, Map<string, string>>();
   const used = new Set<string>();
-  for (const fact of facts) {
+  for (const fact of facts.filter((item) => !lineResidualParts(item))) {
     const label = sourceLabel(fact);
     const simple = simpleLabel.exec(label)?.[1].toLowerCase();
     const transition = transitionLabel.exec(label);

@@ -3137,6 +3137,14 @@ it('grants only the exact tested backup or selective combination on the installe
       ['total clearing DC time constant', '0 to 4 ms'],
       ['total clearing maximum time', '0.0015 s'],
       ['total clearing maximum integral', '45 A²s'],
+      ['nominal overcurrent rating', '90 A'],
+      ['overload clearing prospective current', '91 to 125 A'],
+      ['overload clearing voltage', '18 to 60 VDC'],
+      ['overload clearing DC time constant', '0 to 4 ms'],
+      ['overload clearing maximum time', '0.1 s'],
+      ['overload clearing maximum integral', '1500 A²s'],
+      ['ride-through tested current', '95 to 120 A'],
+      ['ride-through minimum non-operation time', '0.08 s'],
     ].map(([key, value]) => ['DC breaker application q7: ' + key, value] as const),
     ...['line', 'load'].flatMap((port) => {
       const point = port + '.positive';
@@ -3186,8 +3194,21 @@ it('grants only the exact tested backup or selective combination on the installe
       category: 'breaker',
     });
     expect(verified.id).toBe(owner.id);
-    function actualCombination(candidate: ComponentLibraryRecord, review?: typeof association) {
+    function actualCombination(
+      candidate: ComponentLibraryRecord,
+      review?: typeof association,
+      startupPeak = 110,
+      overloadMaximumS = 0.2,
+    ) {
       const fittedInput = structuredClone(proof.input);
+      const fittedUpstream = fittedInput.architecture.power_topology!.installed_circuits!.find(
+        ({ protective_edge_id }) => protective_edge_id === upstreamId,
+      )!;
+      Object.assign(fittedUpstream, {
+        overload: { current_a: { min: 100, max: 120 }, maximum_clearing_s: overloadMaximumS },
+        inrush: { peak_a: startupPeak, duration_s: 0.05 },
+      });
+      Reflect.deleteProperty(fittedUpstream, 'startup_duty');
       if (review) {
         const predicate = fittedInput.assumptions.find(
           ({ id }) => id === base.installation.assumption_id,
@@ -3204,6 +3225,8 @@ it('grants only the exact tested backup or selective combination on the installe
         passport: result,
         combination: result.decisions.find(({ id }) => id === comboId),
         interruption: result.decisions.find(({ id }) => id === creditId),
+        overload: result.decisions.find(({ id }) => id === 'circuit:' + upstreamId + ':overload'),
+        inrush: result.decisions.find(({ id }) => id === 'circuit:' + upstreamId + ':inrush'),
       };
     }
     const pending = actualCombination(verified);
@@ -3229,6 +3252,11 @@ it('grants only the exact tested backup or selective combination on the installe
       status: 'satisfied',
       inputs: { standalone_interruption: 'blocked' },
     });
+    expect(ordinary.overload?.status).toBe('satisfied');
+    expect(ordinary.inrush?.status).toBe('satisfied');
+    const outsideDuty = actualCombination(verified, fittedReview, 121, 0.09);
+    expect(outsideDuty.overload?.status).toBe('blocked');
+    expect(outsideDuty.inrush?.status).toBe('unresolved');
     const unapproved = actualCombination(unverified, fittedReview);
     expect(unapproved.interruption).toMatchObject({ status: 'unresolved' });
     expect(unapproved.combination?.status).toBe('unresolved');
@@ -3239,6 +3267,7 @@ it('grants only the exact tested backup or selective combination on the installe
       passport: ordinary.passport,
       without_project_association: pending.combination,
       unverified_interruption: unapproved.interruption,
+      outside_duty: { overload: outsideDuty.overload, inrush: outsideDuty.inrush },
     });
   } finally {
     await rm(temporary, { recursive: true });

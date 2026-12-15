@@ -1,4 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import type { AcFaultStudy, AcFaultStudyConditions } from '../src/ac-fault-contracts.js';
 import type { InstalledAcSystem } from '../src/ac-design-contracts.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
@@ -89,6 +96,471 @@ function inputsOf(passport: EngineeringPassport, id: string) {
 }
 
 describe('E6D completion qualification', () => {
+  it('runs an ordinary verified split transfer and timed-assist publication against fitted routes', async () => {
+    const sides = [
+      ['ac_line', 'Line', 'line 1'],
+      ['ac_line_2', 'Line', 'line 2'],
+      ['ac_neutral', 'Neutral', 'neutral'],
+      ['protective_earth', 'Protective earth', 'protective earth'],
+    ] as const;
+    const bypassContacts = ['bypass.ac_line', 'bypass.ac_line_2', 'bypass.ac_neutral'];
+    const contactList = bypassContacts.join(', ');
+    const operationalPairs = ['l1 to neutral', 'l2 to neutral', 'line to line'];
+    const service = (values: readonly (readonly [string, string])[]) =>
+      values.map(([key, value]) => ['Single-phase AC service: ' + key, value]);
+    const assist = (section: string, values: readonly (readonly [string, string])[]) =>
+      values.map(([key, value]) => ['Split AC ' + section + ': ' + key, value]);
+    const source = [
+      ['AC input power port input', '110 to 130 VAC'],
+      ['AC output power port output', '110 to 130 VAC'],
+      ['DC bidirectional power port dc', '23 to 25 VDC'],
+      ['DC bidirectional port dc: maximum operating current', '95 A'],
+      ['DC bidirectional port dc: maximum operating power', '2200 W'],
+      ['AC inversion path invert', 'From dc to output'],
+      ['AC charging path charge', 'From input to dc'],
+      ['AC transfer path bypass', 'From input to output'],
+      ...service([
+        ['equipment role', 'combined'],
+        ['input port', 'input'],
+        ['output port', 'output'],
+        ['dc port', 'dc'],
+        ['voltage range', '110 to 130 VAC'],
+        ['frequency range', '59 to 61 Hz'],
+        ['ambient temperature', '0 to 45 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '7200 W'],
+        ['continuous apparent power', '7200 VA'],
+        ['continuous RMS current', '32 A'],
+        ['shore configuration', 'shore'],
+        ['inverter configuration', 'inverter'],
+        ['off configuration', 'off'],
+      ]),
+      ['Inverter: path', 'invert'],
+      ['Inverter: continuous rating', '1200 W, 1500 VA, 12.5 A RMS'],
+      ['Inverter: battery voltage', '23 to 25 VDC'],
+      ['Inverter: maximum battery current', '65 A'],
+      ['Inverter: fixed efficiency', '90%'],
+      ['AC inverter: regulated output voltage', '120 to 120 VAC'],
+      ['AC inverter: regulated output frequency', '60 to 60 Hz'],
+      [
+        'AC inverter: timed output',
+        '1600 W, 1600 VA, 14 A RMS for 2 s; minimum repeat interval 60 s',
+      ],
+      [
+        'AC inverter: timed battery input',
+        '23.25 to 24.5 VDC; minimum efficiency 85%; maximum current 80 A',
+      ],
+      ['Charger: path', 'charge'],
+      ['Charger: continuous input rating', '360 W, 360 VA, 3.1 A RMS'],
+      ['Charger: input voltage', '110 to 130 VAC'],
+      ['Charger: input frequency', '59 to 61 Hz'],
+      ['Charger: input power factor', '1'],
+      ['Charger: battery voltage', '23 to 25 VDC'],
+      ['Charger: maximum charge current', '40 A'],
+      ['Charger: maximum charge power', '960 W'],
+      ['Charger: fixed efficiency', '80%'],
+      ['Charger: voltage regulation', 'Bulk at 24 VDC; reverse current blocked'],
+      ['Charger: shared input response', 'Reduces charging when AC input is limited'],
+      ['Split AC charger: input connections', 'L1 to neutral, L2 to neutral'],
+      ['Split AC charger: input current waveform', 'Sinusoidal in phase with voltage'],
+      ['Pass-through: path', 'bypass'],
+      ['Pass-through: continuous rating', '7200 W, 7200 VA, 32 A RMS'],
+      ['Pass-through: input voltage', '110 to 130 VAC'],
+      ['Pass-through: input frequency', '59 to 61 Hz'],
+      ['Shared AC input: continuous rating', '7200 W, 7200 VA, 32 A RMS'],
+      ['Power assist: mode', 'fictional-opposed-synchronous-assist'],
+      ['Power assist: external sources', 'Shore'],
+      ['Power assist: input voltage', '110 to 130 VAC'],
+      ['Power assist: input frequency', '59 to 61 Hz'],
+      ['Power assist: synchronization', 'Tracks the selected external source'],
+      ['Power assist: export', 'Prevents reverse power flow'],
+      ['Power assist: charger response', 'Reduces charging and restores it after assistance'],
+      ['Power assist: external input rating', '7200 W, 7200 VA, 32 A RMS'],
+      ['Power assist: inverter contribution', '1000 W, 1000 VA, 9 A RMS'],
+      ['Power assist: combined output rating', '7200 W, 7200 VA, 32 A RMS'],
+      [
+        'Power assist: current injection',
+        'In phase at the output terminals; inverter path invert; charger path charge; bypass path bypass; output 110 to 130 VAC',
+      ],
+      ...assist('assist boundary', [
+        ['external input', '15 A RMS on line 1; 15 A RMS on line 2; 20 A RMS on neutral'],
+        ['inverter contribution', '9 A RMS on line 1; 9 A RMS on line 2; 9 A RMS on neutral'],
+        ['combined output', '32 A RMS on line 1; 32 A RMS on line 2; 32 A RMS on neutral'],
+      ]),
+      ...assist('timed assist', [
+        ['external source', 'Shore'],
+        ['load connections', operationalPairs.join(', ')],
+        ['maximum duration', '2 s'],
+        ['minimum repeat interval', '60 s'],
+        ['external response', 'Continuous source envelope'],
+        ['charger response', 'Already disabled'],
+      ]),
+      ...assist('assist fault isolation', [
+        ['response', 'Blocks output fault current at input'],
+        ['bypass path', 'bypass'],
+        ['isolated bypass contacts', contactList],
+        ['rated voltage', '110 to 250 VAC'],
+        ['rated frequency', '59 to 61 Hz'],
+        ['input prospective current', '1 to 1000 A RMS'],
+        ['output prospective current', '1 to 1100 A RMS'],
+        ['maximum clearing time', '0.04 s'],
+        ['input test power factor', '0.1 to 1 PF'],
+        ['output test power factor', '0.1 to 1 PF'],
+        ['test basis', 'Published RMS power-factor test'],
+      ]),
+      ['Split AC supply: connection', 'Split phase'],
+      ['Split AC supply: phase relationship', '180 degrees'],
+      ['Split AC supply: line-to-line voltage', '240 to 240 VAC'],
+      ['Split AC supply: line 1 current', '15 A RMS'],
+      ['Split AC supply: line 2 current', '15 A RMS'],
+      ['Split AC supply: neutral current', '20 A RMS'],
+      ['Split AC pass-through: external sources', 'Shore'],
+      ['Split AC pass-through: service', 'Split phase only'],
+      [
+        'Split AC pass-through: input line limits',
+        '15 A RMS on line 1; 15 A RMS on line 2; 20 A RMS on neutral',
+      ],
+      [
+        'Split AC pass-through: bypass line limits',
+        '15 A RMS on line 1; 15 A RMS on line 2; 20 A RMS on neutral',
+      ],
+      [
+        'Split AC pass-through: output line limits',
+        '32 A RMS on line 1; 32 A RMS on line 2; 32 A RMS on neutral',
+      ],
+      [
+        'Split AC pass-through: shore inverter isolation',
+        'Configuration shore physically opens the inverter output on path invert',
+      ],
+      ...['input', 'output'].flatMap((port) => [
+        ...operationalPairs.flatMap((pair) => [
+          [
+            'Split AC port ' + port + ' pair ' + pair + ': voltage',
+            pair === 'line to line' ? '220 to 260 VAC' : '110 to 130 VAC',
+          ],
+          ['Split AC port ' + port + ' pair ' + pair + ': frequency', '59 to 61 Hz'],
+        ]),
+        ...sides.flatMap(([leg, generic, specific]) => {
+          const point = port + '.' + leg;
+          return [
+            ['Connection point ' + point + ' on port ' + port, 'Field conductor terminal'],
+            ['Terminal ' + point + ': conductor role', generic],
+            ['Split AC port ' + port + ': ' + specific + ' terminal', point],
+            ['Terminal ' + point + ': continuous AC current', '45 A RMS'],
+            ['Terminal ' + point + ': working AC voltage', '300 VAC'],
+            ['Terminal ' + point + ': AC fault energy withstand', '900 A²s'],
+          ];
+        }),
+      ]),
+      ...['positive', 'negative'].flatMap((leg) => [
+        ['Connection point dc.' + leg + ' on port dc', 'Field conductor terminal'],
+        ['Terminal dc.' + leg + ': conductor role', leg],
+        ['Terminal dc.' + leg + ': working DC voltage', '60 VDC'],
+        ['Terminal dc.' + leg + ': continuous DC current', '95 A'],
+        ['Terminal dc.' + leg + ': DC fault energy withstand', '900 A²s'],
+      ]),
+      ...[
+        ...['input', 'output'].flatMap((port) => sides.map(([leg]) => port + '.' + leg)),
+        'dc.positive',
+        'dc.negative',
+      ].flatMap((point) => [
+        ['Terminal ' + point + ': terminal mating family', 'fictional compression terminal'],
+        ['Terminal ' + point + ': conductor material', 'Copper'],
+        ['Terminal ' + point + ': conductor area', '1 to 25 mm²'],
+        ['Terminal ' + point + ': insulation type', 'fictional jacket'],
+        ['Terminal ' + point + ': operating ambient temperature', '0 to 45 °C'],
+        ['Terminal ' + point + ': terminal rating temperature', '75 °C'],
+        ['Terminal ' + point + ': maximum conductor temperature', '90 °C'],
+        ['Connection point ' + point + ' tightening torque', '1 to 2 N·m'],
+      ]),
+      ...sides.map(([leg]) => [
+        'Conductive contact ' +
+          (leg === 'protective_earth' ? 'pe.protective_earth' : 'bypass.' + leg),
+        'Connection point input.' + leg + ' to connection point output.' + leg,
+      ]),
+      [
+        'Conductive contact bond',
+        'Connection point output.ac_neutral to connection point output.protective_earth',
+      ],
+      ...[...bypassContacts, 'pe.protective_earth', 'bond'].flatMap((id) => [
+        ['AC contact ' + id + ': operating limits', '110 to 260 VAC; 59 to 61 Hz; 32 A RMS'],
+        ...operationalPairs.flatMap((pair) => [
+          [
+            'Split AC contact ' + id + ' pair ' + pair + ': voltage',
+            pair === 'line to line' ? '220 to 260 VAC' : '110 to 130 VAC',
+          ],
+          ['Split AC contact ' + id + ' pair ' + pair + ': frequency', '59 to 61 Hz'],
+        ]),
+      ]),
+      ['Switch controlled contacts', contactList + ', bond'],
+      ['Switch position shore', contactList],
+      ['Switch position inverter', 'bond'],
+      ['Switch position off', 'none'],
+      ['AC connection service: neutral switching', 'Switched'],
+      ['AC connection service: reverse feed isolation', 'Positive isolation between sources'],
+      ['AC connection service: bond relationship', 'bond'],
+      ...['AC transition external: '].flatMap((prefix) => [
+        [prefix + 'prior source', 'Utility inlet'],
+        [prefix + 'next source', 'Battery inverter'],
+        [prefix + 'prior position', 'shore'],
+        [prefix + 'next position', 'inverter'],
+        [prefix + 'contact sequence', 'Opens before closing'],
+        [prefix + 'maximum interruption', '18 ms'],
+        [prefix + 'activation', 'Operator initiated'],
+      ]),
+    ] as readonly (readonly [string, string])[];
+    const prepared = await prepareHtmlProduct(
+      'Larch Synchronous Converter',
+      'LS-32',
+      source,
+      'Fictional Larch Controls',
+      'metadata',
+      'engineering-ingestion-contract.v4',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-timed-assist-'));
+    try {
+      const ordinary = await admitTestProduct(prepared, root, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'capabilities',
+          'power_paths',
+          'conductive_relationships',
+          'switching',
+          'ac_equipment',
+        ],
+        category: 'other',
+        product_role: 'inverter_charger',
+      });
+      expect(ordinary.verified.ac_equipment?.power_assist).toMatchObject({
+        timed_split_phase: { source: 'shore', duration_s: 2, minimum_repeat_interval_s: 60 },
+        input_fault_isolation: { relationship_ids: bypassContacts },
+      });
+      expect(
+        ordinary.verified.ac_equipment?.split_phase?.passthrough?.inverter_isolation,
+      ).toMatchObject([{ mode: 'shore', configuration_id: 'shore', inversion_path_id: 'invert' }]);
+      const reference = assistTimedReference();
+      const owner = reference.catalog.find(({ ac_equipment }) => ac_equipment?.power_assist)!;
+      // Resolve the independently authored project once. Re-evaluate its
+      // exact wiring and scheduled occurrence with the ordinary publication
+      // at the same installation instance. This avoids unrelated inventory
+      // search and leaves the original project scope and quantities intact.
+      const result = evaluated(reference);
+      const event = result.candidate.scenarios?.find(
+        (row) =>
+          row.fitted_ac &&
+          'incremental_event_w' in row.fitted_ac &&
+          row.fitted_ac.incremental_event_w === 60,
+      );
+      const baseline = event?.recommendation.options[0]?.passport;
+      expect(baseline, JSON.stringify(result.issues)).toBeDefined();
+      const input = JSON.parse(
+        JSON.stringify(baseline!.input, (_key, value) =>
+          value === owner.id ? ordinary.verified.id : value,
+        ),
+      ) as EngineeringPassport['input'];
+      const evaluatedProduct = (replacement: ComponentLibraryRecord) =>
+        evaluateInstalledSystem(
+          input,
+          baseline!.component_bindings.map(({ record }) =>
+            record.id === owner.id ? replacement : record,
+          ),
+        );
+      const passport = evaluatedProduct(ordinary.verified);
+      const fitted = decision(passport, fittedId);
+      expect(
+        fitted?.status,
+        JSON.stringify({
+          fitted: fitted?.status,
+          decisions: passport.decisions
+            .filter(({ id, status }) => id.startsWith('installed-ac:') && status !== 'satisfied')
+            .map(({ id, status }) => [id, status]),
+        }),
+      ).toBe('satisfied');
+      expect(decision(passport, 'installed-ac:operating.split_phase_transient')?.status).toBe(
+        'satisfied',
+      );
+      const pending = evaluatedProduct(ordinary.unverified);
+      expect(decision(pending, fittedId)?.status).not.toBe('satisfied');
+      captureEngineeringProof('ordinary-fitted-timed-assist', {
+        source,
+        review: ordinary.review,
+        passport,
+        pre_verification_fitted_energy: decision(pending, fittedId),
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 420_000);
+  it('qualifies a verified ordinary split inverter on an actual timed AC and battery occurrence', async () => {
+    const outputPoints = [
+      ['output.ac_line', 'Line', 'line 1'],
+      ['output.ac_line_2', 'Line', 'line 2'],
+      ['output.ac_neutral', 'Neutral', 'neutral'],
+      ['output.protective_earth', 'Protective earth', 'protective earth'],
+    ];
+    const rows = [
+      ['AC output power port output', '112 to 126 VAC'],
+      ['DC input power port dc', '23 to 25 VDC'],
+      ['DC input port dc: maximum operating current', '65 A'],
+      ['DC input port dc: maximum operating power', '1560 W'],
+      ['DC operating service load at port dc: service type', 'Draws from the circuit'],
+      ['DC operating service load at port dc: operating voltage', '23 to 25 VDC'],
+      ['DC operating service load at port dc: maximum receiving current', '65 A'],
+      ['AC inversion path invert', 'From dc to output'],
+      ...[
+        ['equipment role', 'inverter'],
+        ['output port', 'output'],
+        ['dc port', 'dc'],
+        ['voltage range', '112 to 126 VAC'],
+        ['frequency range', '59 to 61 Hz'],
+        ['ambient temperature', '0 to 40 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '990 W'],
+        ['continuous apparent power', '990 VA'],
+        ['continuous RMS current', '16 A'],
+      ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+      ['Inverter: path', 'invert'],
+      ['Inverter: continuous rating', '990 W, 990 VA, 16 A RMS'],
+      ['Inverter: battery voltage', '23 to 25 VDC'],
+      ['Inverter: maximum battery current', '65 A'],
+      ['Inverter: fixed efficiency', '90%'],
+      ['AC inverter: regulated output voltage', '120 to 120 VAC'],
+      ['AC inverter: regulated output frequency', '60 to 60 Hz'],
+      [
+        'AC inverter: timed output',
+        '1380 W, 1740 VA, 14.5 A RMS for 2 s; minimum repeat interval 60 s',
+      ],
+      [
+        'AC inverter: timed battery input',
+        '23.25 to 24.5 VDC; minimum efficiency 90%; maximum current 60 A',
+      ],
+      ['Split AC supply: connection', 'Split phase'],
+      ['Split AC supply: phase relationship', '180 degrees'],
+      ['Split AC supply: line-to-line voltage', '240 to 240 VAC'],
+      ['Split AC supply: line 1 current', '16 A RMS'],
+      ['Split AC supply: line 2 current', '16 A RMS'],
+      ['Split AC supply: neutral current', '16 A RMS'],
+      [
+        'Split AC inverter: timed line duty',
+        '16 A RMS on line 1; 16 A RMS on line 2; 16 A RMS on neutral for 2 s; minimum repeat interval 60 s',
+      ],
+      ...['l1 to neutral', 'l2 to neutral', 'line to line'].flatMap((pair) => [
+        [
+          'Split AC port output pair ' + pair + ': voltage',
+          pair === 'line to line' ? '225 to 255 VAC' : '110 to 130 VAC',
+        ],
+        ['Split AC port output pair ' + pair + ': frequency', '59 to 61 Hz'],
+      ]),
+      [
+        'Conductive contact bond',
+        'Connection point output.ac_neutral to connection point output.protective_earth',
+      ],
+      ['AC connection service: bond relationship', 'bond'],
+      ...outputPoints.flatMap(([id, generic, specific]) => [
+        ['Connection point ' + id + ' on port output', 'Field conductor terminal'],
+        ['Terminal ' + id + ': conductor role', generic],
+        ['Split AC port output: ' + specific + ' terminal', id],
+        ...(generic === 'Protective earth'
+          ? []
+          : [['Terminal ' + id + ': continuous AC current', '60 A RMS']]),
+        ['Terminal ' + id + ': working AC voltage', '300 VAC'],
+        ['Terminal ' + id + ': AC fault energy withstand', '900 A²s'],
+      ]),
+      ...['positive', 'negative'].flatMap((role) => [
+        ['Connection point dc.' + role + ' on port dc', 'Field conductor terminal'],
+        ['Terminal dc.' + role + ': conductor role', role],
+        ['Terminal dc.' + role + ': working DC voltage', '60 VDC'],
+        ['Terminal dc.' + role + ': continuous DC current', '95 A'],
+        ['Terminal dc.' + role + ': DC fault energy withstand', '900 A²s'],
+      ]),
+      ...[...outputPoints.map(([id]) => id), 'dc.positive', 'dc.negative'].flatMap((id) => [
+        ['Terminal ' + id + ': terminal mating family', 'fictional compression terminal'],
+        ['Terminal ' + id + ': conductor material', 'Copper'],
+        ['Terminal ' + id + ': conductor area', '1 to 25 mm²'],
+        ['Terminal ' + id + ': insulation type', 'fictional jacket'],
+        ['Terminal ' + id + ': operating ambient temperature', '0 to 40 °C'],
+        ['Terminal ' + id + ': terminal rating temperature', '75 °C'],
+        ['Terminal ' + id + ': maximum conductor temperature', '90 °C'],
+        ['Connection point ' + id + ' tightening torque', '1 to 2 N·m'],
+      ]),
+    ] as readonly (readonly [string, string])[];
+    const prepared = await prepareHtmlProduct(
+      'Kestrel Dual Line Converter',
+      'KT-1500',
+      rows,
+      'Fictional Kestrel Equipment',
+      'metadata',
+      'engineering-ingestion-contract.v4',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'fitted-timed-inverter-source-'));
+    try {
+      const ordinary = await admitTestProduct(prepared, root, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'capabilities',
+          'power_paths',
+          'conductive_relationships',
+          'ac_equipment',
+        ],
+        category: 'other',
+        product_role: 'inverter',
+      });
+      expect(ordinary.verified.ac_equipment?.split_phase?.timed_inversion).toMatchObject({
+        l1_a: 16,
+        l2_a: 16,
+        neutral_a: 16,
+        duration_s: 2,
+        minimum_repeat_interval_s: 60,
+      });
+      const reference = aboveContinuousNativeReference();
+      const origin = reference.catalog.find(
+        ({ ac_equipment }) => ac_equipment?.role === 'inverter',
+      )!;
+      const { catalog, ...project } = reference;
+      // Only the exact selected product identity changes. The independently
+      // defined occurrences, wire measurements and project source studies
+      // retain their original values.
+      const selected = JSON.parse(
+        JSON.stringify(project, (_key, value) =>
+          value === origin.id ? ordinary.verified.id : value,
+        ),
+      ) as Omit<DcDesignInput, 'catalog'>;
+      const result = evaluated({
+        ...selected,
+        catalog: catalog.map((item) => (item.id === origin.id ? ordinary.verified : item)),
+      });
+      const occurrence = result.candidate.scenarios?.find(
+        ({ demand }) => demand.ac?.requested_w === 1020,
+      );
+      const passport = occurrence?.recommendation.options[0]?.passport;
+      expect(passport, JSON.stringify(result.issues)).toBeDefined();
+      expect(decision(passport!, fittedId)).toMatchObject({ status: 'satisfied' });
+      expect(decision(passport!, 'installed-ac:startup-dc.basis')).toMatchObject({
+        status: 'satisfied',
+      });
+      expect(
+        decision(passport!, 'installed-ac:startup-dc.receiving-voltage.ac.inverter'),
+      ).toMatchObject({
+        status: 'satisfied',
+      });
+      const pending = replay(passport!, undefined, (product) =>
+        product.id === ordinary.verified.id ? ordinary.unverified : product,
+      );
+      expect(decision(pending, fittedId)?.status).not.toBe('satisfied');
+      captureEngineeringProof('ordinary-fitted-timed-inversion', {
+        source: rows,
+        review: ordinary.review,
+        passport,
+        pre_verification_fitted_energy: decision(pending, fittedId),
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 240_000);
   it('qualifies the exact unequal pair with independent and joint fault envelopes', () => {
     const { candidate, issues } = evaluated(qualifiedParallelReference());
     expect(candidate.status, JSON.stringify(issues)).toBe('satisfied');

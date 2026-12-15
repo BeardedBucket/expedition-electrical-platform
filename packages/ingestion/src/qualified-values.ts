@@ -74,6 +74,22 @@ export const parsePowerDisplayCondition = (
   return brightness <= 100 ? { state: 'on', brightness_percent: brightness } : undefined;
 };
 
+export function parsePowerConsumptionCondition(label: string) {
+  const display = parsePowerDisplayCondition(label);
+  if (display) return { display };
+  const clean = label.trim().toLowerCase().replace(/\s+/g, ' ');
+  // An explicit device state can drive a schedule. A display condition or
+  // a component's idle subassembly supplies no such state by inference.
+  const device =
+    /^(?:power draw|power consumption) (?:while the unit is|in device mode) (active|idle|standby|off)$/.exec(
+      clean,
+    );
+  if (device?.[1] === 'off') return { operating_state: 'off' as const };
+  if (device) return { operating_state: device[1] as 'active' | 'idle' | 'standby' };
+  if (/^(?:power draw|power consumption) for the quiescent unit$/.test(clean))
+    return { measurement_basis: 'quiescent' as const };
+}
+
 /** Whole-row parsing: no convenient-subset projection, interpolation, or inferred units. */
 export const parseSourceObservations = (
   target: string,
@@ -85,8 +101,8 @@ export const parseSourceObservations = (
     const context = parseContextualMeasurement(target, raw, sourceUnit);
     return context ? [context] : undefined;
   }
-  const display = parsePowerDisplayCondition(label);
-  if (!display || (sourceUnit !== undefined && sourceUnit.trim().toLowerCase() !== 'w'))
+  const condition = parsePowerConsumptionCondition(label);
+  if (!condition || (sourceUnit !== undefined && sourceUnit.trim().toLowerCase() !== 'w'))
     return undefined;
   const number = '(\\d+(?:\\.\\d+)?|\\.\\d+)';
   const pattern = new RegExp(`^\\s*${number}\\s*W\\s*@?\\s*${number}\\s*V\\s*(AC|DC)?\\s*$`, 'i');
@@ -99,7 +115,7 @@ export const parseSourceObservations = (
     if (!Number.isFinite(value) || !Number.isFinite(voltage) || voltage <= 0) return undefined;
     const qualifiers = {
       supply_voltage_v: voltage,
-      display,
+      ...condition,
       ...(match[3] ? { electrical_domain: match[3].toLowerCase() as 'ac' | 'dc' } : {}),
     };
     const key = deterministicSerialize(qualifiers);

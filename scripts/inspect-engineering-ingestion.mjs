@@ -300,6 +300,7 @@ async function fictionalPublication({
   category,
   productRole,
   approvedFields = ['engineering_profile'],
+  approveQualifiedValues = false,
 }) {
   const uri = `https://${host}.example.test/specification`;
   const product = {
@@ -415,6 +416,13 @@ async function fictionalPublication({
       reviewed_at: date,
       promotion_decisions: {
         approved_fields: approvedFields,
+        ...(approveQualifiedValues
+          ? {
+              approved_qualified_value_ids: (
+                prepared.bridge.candidate.component_data.qualified_values ?? []
+              ).map(({ id }) => id),
+            }
+          : {}),
         evidence_acknowledged: true,
         product_role: productRole ?? (category === 'solar_panel' ? 'other' : category),
         category,
@@ -465,6 +473,113 @@ const fictionalTrackerPublication = () =>
       ['Tracker test-input: maximum short-circuit current', '15 A'],
     ],
   });
+
+async function fictionalMeterScheduleReceipt() {
+  const monitor = await fictionalPublication({
+    id: 'fixture.bracken-monitor',
+    host: 'fixture-bracken-monitor',
+    manufacturer: 'Fictional Bracken Instruments',
+    model: 'Bracken Status and Telemetry Meter',
+    code: 'BT-90',
+    format: 'table',
+    category: 'monitor',
+    productRole: 'monitor',
+    approvedFields: ['ports'],
+    approveQualifiedValues: true,
+    rows: [
+      ['DC input power port service', '18 to 32 VDC'],
+      ['Power draw while the unit is active', '6 W @ 24 V DC'],
+      ['Power consumption in device mode standby', '2 W @ 24 V DC'],
+      ['Power draw display off', '3 W @ 24 V DC'],
+      ['Power consumption for the quiescent unit', '1.5 W @ 24 V DC'],
+    ],
+  });
+  const values = monitor.record.qualified_values;
+  const active = values.find(({ qualifiers }) => qualifiers.operating_state === 'active');
+  const standby = values.find(({ qualifiers }) => qualifiers.operating_state === 'standby');
+  const display = values.find(({ qualifiers }) => qualifiers.display?.state === 'off');
+  const quiescent = values.find(({ qualifiers }) => qualifiers.measurement_basis === 'quiescent');
+  const cases = [
+    ['two hours of active telemetry', 'active', active, 2, 24, 12, 'satisfied'],
+    ['three hours of standby', 'standby', standby, 3, 24, 6, 'satisfied'],
+    ['two hours of source-scoped quiescent draw', 'quiescent', quiescent, 2, 24, 3, 'satisfied'],
+    [
+      'display off leaves device standby unknown',
+      'standby',
+      display,
+      3,
+      24,
+      undefined,
+      'unresolved',
+    ],
+    [
+      'standby observation at a different supply',
+      'standby',
+      standby,
+      3,
+      28,
+      undefined,
+      'unresolved',
+    ],
+  ].map(([label, state, assertion, hours, nominal_voltage_v, wattHours, expected]) => {
+    if (!assertion) throw Error('The fictional Bracken power publication was not fully admitted.');
+    const passport = evaluateInstalledSystem(
+      {
+        architecture: {
+          installation: {
+            schema_version: '1.0.0',
+            id: 'fixture.bracken-installation',
+            name: 'Bracken time-budget installation',
+            status: 'selected',
+            component_instances: [
+              { id: 'meter', component_id: monitor.record.id, status: 'selected' },
+            ],
+          },
+          power_topology: {
+            domains: [{ id: 'house', kind: 'dc', nominal_voltage_v }],
+            bindings: [
+              { id: 'meter.service', instance_id: 'meter', port_id: 'service', domain_id: 'house' },
+            ],
+            edges: [{ id: 'feed', kind: 'wire', from: 'house', to: 'meter.service' }],
+          },
+        },
+        requirements: {
+          id: 'fixture.bracken-time-budget',
+          house_domain_id: 'house',
+          supplies: [],
+          battery_banks: [],
+          load_states: [
+            {
+              id: 'schedule',
+              binding_id: 'meter.service',
+              state,
+              duration_hours: hours,
+              power: {
+                kind: 'component',
+                qualified_value_id: assertion.id,
+                context: assertion.qualifiers,
+              },
+            },
+          ],
+        },
+        assumptions: [
+          {
+            id: 'fixture.bracken-schedule',
+            origin: 'project',
+            statement:
+              'The independent operating schedule specifies the meter device state and measured supply.',
+          },
+        ],
+      },
+      [monitor.record],
+    );
+    const decision = passport.decisions.find(({ id }) => id === 'load-state:schedule');
+    if (decision?.status !== expected || decision.output.energyWh !== wattHours)
+      throw Error(`Fictional metering schedule differs for ${label}: ${JSON.stringify(decision)}`);
+    return { label, expected, watt_hours: wattHours ?? null, decision, passport };
+  });
+  return { monitor, cases, installation_safety: 'not_evaluated' };
+}
 
 async function fictionalVoltageReceipts() {
   const conditions = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
@@ -2571,6 +2686,37 @@ async function fittedSplitPhaseReceipt(source, transfer) {
           ? [
               ['Circuit breaker pole-a: protected relationship', 'feed.l1'],
               ['Circuit breaker pole-b: protected relationship', 'feed.l2'],
+              ...[
+                ['sensor wiring', 'Differential on both live lines'],
+                ['sensed terminals', 'line.l1, line.l2'],
+                ['opened contacts', 'feed.l1, feed.l2'],
+                ['operating voltage', '220 to 260 VAC'],
+                ['operating frequency', '58 to 62 Hz'],
+                ['continuous current', '25 A RMS'],
+                ['test waveform', 'Sinusoidal AC'],
+                ['test current window', '12 to 45 mA'],
+                ['maximum trip current', '25 mA'],
+                ['maximum trip time', '0.04 s'],
+              ].map(([key, value]) => ['Split AC differential protection: ' + key, value]),
+              ...[1, 2].flatMap((line) =>
+                [
+                  ['sensor wiring', 'Differential line and neutral'],
+                  ['sensed line terminal', 'line.l' + line],
+                  ['sensed neutral terminal', 'line.n'],
+                  ['opened line contact', 'feed.l' + line],
+                  ['opened neutral contact', 'feed.n'],
+                  ['operating voltage', '110 to 130 VAC'],
+                  ['operating frequency', '58 to 62 Hz'],
+                  ['continuous current', '25 A RMS'],
+                  ['test waveform', 'Sinusoidal AC'],
+                  ['test current window', '12 to 45 mA'],
+                  ['maximum trip current', line === 1 ? '26 mA' : '28 mA'],
+                  ['maximum trip time', '0.04 s'],
+                ].map(([key, value]) => [
+                  'AC differential protection line ' + line + ': ' + key,
+                  value,
+                ]),
+              ),
               ...(paired
                 ? [['Split AC common trip: tripped relationships', 'feed.l1, feed.l2']]
                 : []),
@@ -2624,6 +2770,16 @@ async function fittedSplitPhaseReceipt(source, transfer) {
   delete ordinaryRequirements.transitions;
   const design = {
     ...ordinaryRequirements,
+    installation: {
+      ...ordinaryRequirements.installation,
+      branch_residual_protection: 'required',
+      residual_limit_ma: 30,
+      residual_trip: {
+        waveform: 'sinusoidal_ac',
+        test_current_ma: range(15, 40),
+        maximum_trip_s: 0.06,
+      },
+    },
     split_phase: { assumption_id: assumption, line_to_line_v: 240 },
     conversion: { inverter: false, charger: false },
     arrangements: ['separate'],
@@ -2662,20 +2818,64 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       },
     ],
   };
-  const assignments = { pump: 'l1_l2' };
   const point = {
     source: 'shore',
     available_sources: ['shore'],
     active_load_ids: ['pump'],
     charge_enabled: false,
   };
-  const operation = planAcPoint(design, point, 24, undefined, undefined, true);
-  const geometry = acInstallationInventory(design, 'separate');
   const cases = [];
-  for (const [label, branch, expected] of [
-    ['published common trip on both live poles', breaker, 'satisfied'],
-    ['independent poles without common-trip evidence', unpaired, 'unresolved'],
+  for (const [label, branch, expected, requiredTrip, expectedResidual, connection] of [
+    ['published common trip on both live poles', breaker, 'satisfied', 30, 'satisfied', 'l1_l2'],
+    [
+      'independent poles without common-trip evidence',
+      unpaired,
+      'unresolved',
+      30,
+      'satisfied',
+      'l1_l2',
+    ],
+    ['project requires a lower residual limit', breaker, 'satisfied', 20, 'blocked', 'l1_l2'],
+    [
+      'line 1 sensed with an independent neutral cut',
+      breaker,
+      'satisfied',
+      27,
+      'satisfied',
+      'l1_neutral',
+    ],
+    [
+      'line 2 pickup exceeds the separate project limit',
+      breaker,
+      'satisfied',
+      27,
+      'blocked',
+      'l2_neutral',
+    ],
+    [
+      'line 2 sensed with an independent neutral cut',
+      breaker,
+      'satisfied',
+      30,
+      'satisfied',
+      'l2_neutral',
+    ],
   ]) {
+    const linePair = connection === 'l1_l2';
+    const faultName = linePair ? 'line-pair' : 'line-neutral';
+    const service = linePair
+      ? design
+      : {
+          ...design,
+          loads: design.loads.map((load) => ({
+            ...load,
+            connection: { allowed: [connection], fixed: connection },
+            operating_voltage_v: range(110, 130),
+          })),
+        };
+    const assignments = { pump: connection };
+    const operation = planAcPoint(service, point, 24, undefined, undefined, true);
+    const geometry = acInstallationInventory(service, 'separate');
     const roles = new Map(
       geometry.roles.map(({ id, kind }) => [
         id,
@@ -2708,7 +2908,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       };
     };
     const leads = geometry.segments.flatMap(({ id, duty, from, to, length }) =>
-      acSegmentConductors(design, duty, assignments).map((conductor) => ({
+      acSegmentConductors(service, duty, assignments).map((conductor) => ({
         id: id + '.' + conductor,
         conductor,
         from: terminal(from, conductor),
@@ -2730,7 +2930,10 @@ async function fittedSplitPhaseReceipt(source, transfer) {
     const system = {
       version: 'installed-ac-system.v9',
       arrangement: 'separate',
-      requirements: design,
+      requirements: {
+        ...service,
+        installation: { ...service.installation, residual_limit_ma: requiredTrip },
+      },
       equipment,
       leads,
       phase_assignments: assignments,
@@ -2743,8 +2946,8 @@ async function fittedSplitPhaseReceipt(source, transfer) {
           ...reference.automatic_faults.basis,
           cases: [
             {
-              id: 'line-pair',
-              fault_class: 'l1_l2',
+              id: faultName,
+              fault_class: connection,
               fault: { kind: 'bolted' },
               qualification: 'automatic_required',
             },
@@ -2756,8 +2959,8 @@ async function fittedSplitPhaseReceipt(source, transfer) {
               component_id: source.record.id,
               port_id: 'inlet',
               mode: 'shore',
-              fault_class: 'l1_l2',
-              voltage_v: range(236, 244),
+              fault_class: connection,
+              voltage_v: linePair ? range(236, 244) : range(118, 122),
               frequency_hz: range(59, 61),
               available_s: 0.1,
               dynamics: 'published_rms_pf_test_conditions',
@@ -2810,18 +3013,24 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       id.startsWith('installed-ac:protection.ac.branch-protection.pump'),
     );
     const energy = passport.decisions.find(({ id }) => id === 'installed-ac:fitted-energy');
+    const residualPole =
+      connection === 'l1_neutral' ? '.ac_line' : connection === 'l2_neutral' ? '.ac_line_2' : '';
+    const residual = passport.decisions.find(
+      ({ id }) => id === 'installed-ac:residual.ac.branch-protection.pump' + residualPole,
+    );
     const faults = passport.decisions.find(({ id }) => id === 'installed-ac:automatic-faults');
     const linePairAtLoad = faults?.inputs.receipt.sites.find(
-      ({ site_id }) => site_id === 'shore/line-pair/ac.outlet.pump/input',
+      ({ site_id }) => site_id === 'shore/' + faultName + '/ac.outlet.pump/input',
     );
     const applied = branchDecisions.filter(({ inputs }) => inputs.application);
     const phaseChecks = passport.decisions.filter(
       ({ id }) => id.includes('phase') || id.includes('pair'),
     );
     if (
-      applied.length !== 2 ||
+      applied.length !== (linePair ? 2 : 1) ||
       !applied.every(({ status }) => status === expected) ||
       energy?.status !== 'satisfied' ||
+      residual?.status !== expectedResidual ||
       system.flow.delivered_w !== 480 ||
       linePairAtLoad?.effective_envelope_status !== 'satisfied' ||
       linePairAtLoad.status !== (expected === 'satisfied' ? 'satisfied' : 'blocked')
@@ -2830,11 +3039,15 @@ async function fittedSplitPhaseReceipt(source, transfer) {
         'Fictional fitted split-phase service differed: ' +
           JSON.stringify({
             label,
-            energy,
-            branchDecisions,
-            phaseChecks,
+            energy: energy?.status,
+            residual,
+            branches: branchDecisions.map(({ id, status }) => ({ id, status })),
+            phaseChecks: phaseChecks.map(({ id, status }) => ({ id, status })),
             faults: faults?.status,
-            line_pair_at_load: linePairAtLoad,
+            load_fault: linePairAtLoad && {
+              status: linePairAtLoad.status,
+              envelope: linePairAtLoad.effective_envelope_status,
+            },
           }),
       );
     cases.push({
@@ -2842,6 +3055,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       expected,
       branchDecisions,
       energy,
+      residual,
       faults,
       line_pair_at_load: linePairAtLoad,
       phaseChecks,
@@ -3575,6 +3789,9 @@ async function replayFittedTestPublications() {
         'packages/engineering-core/tests/e6c2-dc-faults.test.ts',
         'packages/engineering-core/tests/conditional-engineering.test.ts',
         'packages/engineering-core/tests/installed-circuit.test.ts',
+        'packages/engineering-core/tests/e6d-completion.test.ts',
+        'packages/ingestion-runtime/tests/job-service.test.ts',
+        'packages/ingestion-runtime/tests/wave2-source-review.test.ts',
         'packages/ingestion/tests/pdf-layout-production-path.test.ts',
         '-t',
         [
@@ -3582,6 +3799,11 @@ async function replayFittedTestPublications() {
           'qualifies a fitted feeder with interlock true',
           'uses admitted module reverse',
           'uses a verified ordinary contact publication',
+          'uses an independently verified ordinary fuse-holder assembly',
+          'split transfer and timed-assist publication',
+          'qualifies a verified ordinary split inverter',
+          'replays reviewed source, role and operating mode',
+          'shunt measurement scope',
           'enforces load_control states',
         ].join('|'),
       ],
@@ -3592,11 +3814,18 @@ async function replayFittedTestPublications() {
       },
     );
     const ids = [
+      'ordinary-fitted-ac-fuse-holder',
       'ordinary-fitted-captive-key',
       'ordinary-fitted-contact-carry',
       'ordinary-fitted-electrical-control',
+      'ordinary-fitted-fuse-holder',
+      'ordinary-fitted-monitor-shunt',
       'ordinary-fitted-pv-reverse',
       'ordinary-fitted-tested-dc',
+      'ordinary-fitted-timed-assist',
+      'ordinary-fitted-timed-inversion',
+      'ordinary-functional-environment',
+      'ordinary-functional-firmware',
     ];
     return await Promise.all(
       ids.map(async (id) => {
@@ -4156,6 +4385,7 @@ const inspection = {
   synthetic_exclusion_control_states: await fictionalExclusionControlReceipt(),
   synthetic_fitted_termination: await fictionalFittedTerminationReceipt(),
   synthetic_installed_communication: await fictionalInstalledCommunicationReceipt(),
+  synthetic_installed_meter_schedule: await fictionalMeterScheduleReceipt(),
   historical_pv_envelope_replay: historicalPvReplay,
   historical_preservation: previousInspection.preservation,
   accepted_preservation_checks: await preserveAcceptedInputs(),

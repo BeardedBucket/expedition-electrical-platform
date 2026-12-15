@@ -130,6 +130,8 @@ function applicationFor(
   const ambient = range('operating ambient', '°c', -Infinity);
   const working = quantity('working voltage', voltageUnit);
   const continuous = quantity('continuous current', 'a');
+  const hasNominal = members.has('nominal overcurrent rating');
+  const nominal = quantity('nominal overcurrent rating', 'a');
   const standard = text('standard');
   const use = text('application use')?.toLowerCase();
   const direction = text('feed direction')?.toLowerCase();
@@ -160,18 +162,27 @@ function applicationFor(
       : undefined;
   };
   const interruption = fault('interruption');
-  const hasClearing = [...members.keys()].some((item) => item.startsWith('total clearing '));
-  const clearingFault = hasClearing ? fault('total clearing') : undefined;
-  const maximum_s = hasClearing ? quantity('total clearing maximum time', 's') : undefined;
-  const maximum_a2s = hasClearing ? quantity('total clearing maximum integral', 'a²s') : undefined;
-  const clearing =
-    clearingFault && maximum_s && maximum_a2s
-      ? { ...clearingFault, maximum_s, maximum_a2s }
-      : undefined;
+  // Clearing and no-operation tests have separate current regions. Neither
+  // is valid outside its own voltage, dynamics and timing scope.
+  const has = (scope: string) => [...members.keys()].some((item) => item.startsWith(scope + ' '));
+  const readClearing = (scope: string) => {
+    const bounds = fault(scope);
+    const maximum_s = quantity(scope + ' maximum time', 's');
+    const maximum_a2s = quantity(scope + ' maximum integral', 'a²s');
+    return bounds && maximum_s && maximum_a2s ? { ...bounds, maximum_s, maximum_a2s } : undefined;
+  };
+  const hasClearing = has('total clearing');
+  const clearing = hasClearing ? readClearing('total clearing') : undefined;
+  const hasOverload = has('overload clearing');
+  const overload = hasOverload ? readClearing('overload clearing') : undefined;
+  const hasRideThrough = has('ride-through');
+  const rideCurrent = range('ride-through tested current', 'a');
+  const rideTime = quantity('ride-through minimum non-operation time', 's');
   if (
     !ambient ||
     !working ||
     !continuous ||
+    (hasNominal && (!nominal || nominal < continuous)) ||
     !standard ||
     !interruption ||
     (use !== 'primary' && use !== 'supplemental') ||
@@ -184,6 +195,8 @@ function applicationFor(
     poles < 1 ||
     (domain === 'ac' && (!phases || ![1, 2, 3].includes(phases) || !frequency)) ||
     (hasClearing && !clearing) ||
+    (hasOverload && !overload) ||
+    (hasRideThrough && (!rideCurrent || !rideTime)) ||
     members.size
   )
     return undefined;
@@ -193,6 +206,7 @@ function applicationFor(
     ambient_c: ambient,
     working_voltage_v: working,
     continuous_a: continuous,
+    ...(nominal ? { nominal_a: nominal } : {}),
     standard,
     use,
     ...(frequency && phases ? { frequency_hz: frequency, phases } : {}),
@@ -204,5 +218,9 @@ function applicationFor(
     },
     interruption,
     ...(clearing ? { total_clearing: clearing } : {}),
+    ...(overload ? { overload_clearing: overload } : {}),
+    ...(rideCurrent && rideTime
+      ? { ride_through: { tested_current_a: rideCurrent, minimum_s: rideTime } }
+      : {}),
   };
 }

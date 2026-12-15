@@ -70,6 +70,21 @@ its exact line-to-line fault site. The matched parts without shared-trip
 evidence block that fault decision. The scoped proof leaves other fault sites
 and system-wide fault inventory subject to their own installation evidence.
 
+Residual protection follows the fitted conductor pair. The split line-to-line
+contract declares both sensed live conductors. Each line-to-neutral contract
+declares its distinct line and neutral contacts. The installed consumer
+reconstructs the neutral route and checks for a downstream bond or an
+unseparated protective-earth path. Published waveform, test-current window,
+pickup and time travel with the applicable contact pair. Other electrical duty
+and the independently selected project thresholds remain separate.
+
+A passive fuse-holder assembly owns the exact fuse identity it was tested with,
+its physical form, mount, occupied poles and the two assembly terminations.
+An SCCR marking and a scoped short-circuit test have separate inputs. An
+incomplete test leaves the passive assembly and valid terminal ratings
+reviewable, while the installed SCCR comparison stays unresolved until its
+fault dynamics and voltage window are available.
+
 Circuit service rows bind draw, supplied capacity and maximum acceptance
 independently to the exact named port. A directed conversion load also needs
 an exact path and its named output envelope. A scheduled state does not
@@ -80,10 +95,14 @@ The ordinary authored admission service now accepts the core's existing
 functional preparation alongside separately reviewed supporting fact IDs.
 This connects conditional modes, peak duty, ambient curves and altitude
 relationships to the same admission snapshot as the selected function. The
-runtime test supplies an applicable firmware version, an earlier version and
-unknown firmware to the admitted forward-mode consumer after separate
-engineering verification. The peak, ambient and altitude members still need
-that complete lifecycle demonstrated independently.
+runtime tests admit and verify exact firmware, peak, recovery, altitude and
+thermal-curve evidence from a fictional converter application sheet. The
+forward-mode consumer resolves firmware 1.15, 1.9 and an unknown version
+independently. The continuous-power consumer interpolates a published segment
+at the corrected ambient. The timed consumer compares the separately published
+peak and recovery. The directional-mode and generic peak/curve branches are
+separate in the existing model. Evaluating both in one operating point requires
+defined planned-duty scope, evidence precedence and joint evaluation semantics.
 
 The controller-wide PV envelope and each physical port can retain independent
 limits. Aggregate operating current, aggregate short-circuit current, shared
@@ -100,3 +119,16 @@ as fitted only for the decisions reached with independently supplied installatio
 inputs. A verified field or an isolated arithmetic comparison is evidence for
 its own layer. The audit remains open while any existing consumer input lacks
 generic admission or its required execution evidence.
+
+### Fitted evidence added after the V4 ledger
+
+| Product member and canonical ownership | Ordinary verification and actual decision | Remaining existing integration check |
+| --- | --- | --- |
+| `ac_equipment` split-phase timed inverter output, short duty, and simultaneous battery input | `ordinary-fitted-timed-inversion` uses separately verified Kestrel terminals and continuous and peak phase ratings to evaluate the 1,020 W fitted event. The battery reception predicate reconstructs project timing and rate from the independent DC route. Unverified product content withholds qualification. | Execute the independent pass-through short duty on its fitted route. |
+| `ac_equipment.split_phase.passthrough`, `charging` and `power_assist` phase, timed and isolation contracts | `ordinary-fitted-timed-assist` exercises an independently authored project occurrence with the ordinary admitted Larch converter in the exact fitted instance. Separate L1, L2 and neutral ratings, charger waveform and connection, physical bypass isolation and timed assist data survive source review and verification. The actual fitted energy and split-phase transient decisions satisfy the scheduled occurrence. Pre-verification content withholds the fitted result. | Independently exercise the source-owned input and output fault isolation envelopes with widened fitted exposure and the pass-through-only physical separation. |
+| `ac_equipment` split-phase residual pickup and time, conductor sensing and contact topology | Meadow compares the published 25 mA line-to-line pickup against 30 mA and 20 mA thresholds. The fitted line-to-neutral routes use their own sensed line and neutral cut. At a 27 mA project threshold, line 1 satisfies its 26 mA pickup and line 2 blocks at 28 mA. Line 2 satisfies a 30 mA requirement. Removing common trip blocks the separate line-to-line fault decision. | Verify corresponding source-side fault limits for equipment with other switching and supply arrangements. |
+| `circuit_protection` exact Q7 breaker overload and startup non-operation | `ordinary-fitted-tested-dc` accepts the reviewed 0.1 s overload envelope against the separate 0.2 s project requirement. It blocks a 0.09 s requirement. The published non-operation window qualifies 110 A for 0.05 s and yields an unresolved decision at 121 A outside the published 95–120 A range. | Establish ordinary source handling and fitted proof for service curves, recurring intervals, and the equivalent AC breaker analysis. |
+| `circuit_protection` passive fuse-holder assembly | `ordinary-fitted-fuse-holder` and `ordinary-fitted-ac-fuse-holder` use the exact fuse manufacturer and part, form factor, mounting, number of occupied poles, scoped SCCR and both terminations. The AC case uses source-owned frequency and RMS power-factor conditions. Both branches accept one occupied pole, block two and withhold the decision before separate engineering verification. | Match additional documented fuse sizes and mounting layouts through the same contract when the publication owns each exact assembly. |
+| `qualified_values` monitor supply and whole-device operating footprint | The Bracken schedule uses separate active, standby and quiescent claims at the published voltage, yielding 12 Wh, 6 Wh and 3 Wh. A display-only state cannot establish whole-device standby. A differing supply leaves the comparison unresolved. | Reconcile the existing operating schedule consumers for their other instrument and controller duties. |
+| `engineering_profile.instrumentation` exact current measurement, denominator, range, ambient, measurement circuit and fitted shunt | `ordinary-fitted-monitor-shunt` reviews each native Birch specification row, admits the composed profile and verifies it separately. The installed consumer qualifies 0.05% of reading and 260 A on the published 250 A/75 mV shunt. It blocks 261 A and withholds the ratings when the shunt changes. | Audit the corresponding voltage accuracy and direct-current measurement members. Calibration state has no existing executable model. |
+| Functional profile exact firmware, timed recovery, altitude and continuous thermal curves | `ordinary-functional-firmware` evaluates exact forward applicability. `ordinary-functional-environment` supplies 144 W against the verified 150 W/5 s maximum, with 30 s at half-load required. The verified 120 W base and exact 50 °C/100% and 70 °C/50% anchors qualify 90 W at 60 °C effective ambient and block 91 W. | Verify current records for the other supported functional roles and distinguish each shared predicate from its role-specific power route. |

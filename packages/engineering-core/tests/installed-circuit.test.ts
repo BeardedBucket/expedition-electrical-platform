@@ -422,6 +422,121 @@ type Fixture = ReturnType<typeof fixture>;
 const check = (f: Fixture, id: string) =>
   f.run().decisions.find((d) => d.id === 'circuit:protect:' + id)!;
 describe('fitted branch protection and wiring in Phase 3', () => {
+  it.each(['dc', 'ac'] as const)(
+    'uses an independently verified ordinary fuse-holder assembly on the fitted %s fuse',
+    async (domain) => {
+      const f = fixture(domain, 'fuse');
+      f.device.manufacturer = 'Fixture';
+      f.device.part_number = 'PROTECTIVE-DEVICE';
+      const dc = domain === 'dc';
+      const voltage = dc ? '27 VDC' : '123 VAC';
+      const rows = [
+        ['Fuse holder: form factor', 'fixture-ferrule'],
+        ...[
+          ['fuse manufacturer', 'Fixture'],
+          ['fuse part number', 'PROTECTIVE-DEVICE'],
+          ['mounting arrangement', 'fixture-mounted'],
+          ['occupied poles', '1'],
+          ['standard or test method', 'Fictional formed-terminal bench test'],
+          ['operating ambient', '0 to 40 °C'],
+          ['working voltage', voltage],
+          ['continuous current', '12 A'],
+          ['assembly short-circuit rating', '700 A'],
+          ['short circuit prospective current', '100 to 700 A'],
+          ['short circuit voltage', dc ? '22 to 27 VDC' : '118 to 123 VAC'],
+          ...(dc
+            ? [['short circuit dc time constant', '0 to 5 ms']]
+            : [
+                ['short circuit power factor', '0.7 to 1 PF'],
+                ['short circuit test basis', 'Published RMS power-factor test'],
+                ['phases', '1'],
+                ['frequency', '59 to 61 Hz'],
+              ]),
+          ['termination conductor area', '1.5 to 6 mm²'],
+          ['termination conductor materials', 'Copper'],
+          ['termination insulation types', 'fixture-insulation'],
+          ['termination terminal mating family', 'fixture-lug'],
+          ['termination terminal rating temperature', '75 °C'],
+          ['termination maximum conductor temperature', '90 °C'],
+          ['termination operating ambient temperature', '0 to 40 °C'],
+          ['termination working ' + domain + ' voltage', voltage],
+          ['termination continuous ' + domain + ' current', dc ? '15 A' : '15 A RMS'],
+          ['termination ' + domain + ' fault energy withstand', '500 A²s'],
+          ['tightening torque', '1 to 2 N·m'],
+        ].map(
+          ([key, value]) =>
+            [domain.toUpperCase() + ' fuse holder assembly ferrule: ' + key, value] as const,
+        ),
+      ] as const;
+      const draft = await prepareHtmlProduct(
+        'Alder Enclosed Holder',
+        'HOLDER',
+        rows,
+        'Fixture',
+        'metadata',
+        'engineering-ingestion-contract.v4',
+      );
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-holder-assembly-'));
+      try {
+        const promotion = {
+          approved_fields: ['circuit_protection'],
+          product_role: 'fuse_holder' as const,
+          category: 'other',
+        };
+        const ordinary = await admitTestProduct(draft, root, promotion);
+        expect(ordinary.verified.id).toBe(f.holder.id);
+        const evaluate = (record: ComponentLibraryRecord) =>
+          evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        const decision = (passport: ReturnType<typeof evaluate>) =>
+          passport.decisions.find(({ id }) => id === 'circuit:protect:holder');
+        const fit = evaluate(ordinary.verified);
+        const pending = evaluate(ordinary.unverified);
+        expect(decision(fit)?.status).toBe('satisfied');
+        expect(decision(pending)?.status).toBe('unresolved');
+        const missing = dc ? 'short circuit dc time constant' : 'short circuit test basis';
+        const partialDraft = await prepareHtmlProduct(
+          'Alder Enclosed Holder',
+          'HOLDER',
+          rows.filter(([label]) => !label.endsWith(missing)),
+          'Fixture',
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        );
+        const partial = await admitTestProduct(
+          partialDraft,
+          await mkdtemp(join(root, 'partial-')),
+          promotion,
+        );
+        const passive = partial.verified.circuit_protection;
+        expect(passive?.kind).toBe('fuse_holder');
+        if (passive?.kind !== 'fuse_holder')
+          throw new Error('Expected the reviewed passive assembly');
+        expect(passive.assemblies[0]?.termination).toMatchObject({ continuous_a: 15, domain });
+        expect(passive.assemblies[0]?.short_circuit).toBeUndefined();
+        const incomplete = evaluate(partial.verified);
+        expect(decision(incomplete)?.status).toBe('unresolved');
+        f.circuit.holder!.occupied_poles = 2;
+        const wrongPoles = evaluate(ordinary.verified);
+        expect(decision(wrongPoles)?.status).toBe('blocked');
+        captureEngineeringProof(
+          dc ? 'ordinary-fitted-fuse-holder' : 'ordinary-fitted-ac-fuse-holder',
+          {
+            source: rows,
+            review: ordinary.review,
+            passport: fit,
+            wrong_poles: decision(wrongPoles),
+            pre_verification: decision(pending),
+            incomplete_fault_scope: { review: partial.review, decision: decision(incomplete) },
+          },
+        );
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+  );
   it('requires the fuse holder on the exact fitted circuit independently of stock availability', () => {
     const fitted = fixture('dc', 'fuse');
     expect(check(fitted, 'holder').status).toBe('satisfied');

@@ -54,6 +54,7 @@ import { REVIEWED_STRUCTURE_COMPOSITION_REVISION } from './reviewed-structure-so
 import { TESTED_PROTECTION_COMPOSITION_REVISION } from './production-tested-protection.js';
 import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
 import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import { FUSE_HOLDER_COMPOSITION_REVISION } from './production-fuse-holder.js';
 import { EXCLUSION_CONTROL_COMPOSITION_REVISION } from './production-exclusion-control.js';
 import {
   isNativeProfileComposition,
@@ -79,6 +80,7 @@ export const hasSourceContractV4 = (proposals: readonly SemanticProposal[]) =>
       proposal.provenance.rule_version === TESTED_PROTECTION_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === AC_CONNECTION_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === BREAKER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === FUSE_HOLDER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PV_CONTROLLER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -107,6 +109,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         TESTED_PROTECTION_COMPOSITION_REVISION,
         AC_CONNECTION_COMPOSITION_REVISION,
         BREAKER_COMPOSITION_REVISION,
+        FUSE_HOLDER_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_LIMITS_COMPOSITION_REVISION,
@@ -133,6 +136,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         TESTED_PROTECTION_COMPOSITION_REVISION,
         AC_CONNECTION_COMPOSITION_REVISION,
         BREAKER_COMPOSITION_REVISION,
+        FUSE_HOLDER_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,

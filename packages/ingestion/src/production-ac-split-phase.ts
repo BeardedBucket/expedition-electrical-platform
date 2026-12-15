@@ -18,6 +18,11 @@ const pairLabel = new RegExp(
   'i',
 );
 const tripLabel = /^split ac common trip: tripped relationships$/i;
+const residualLabel = /^split ac differential protection: (.+)$/i;
+const timedInverterLabel = /^split ac inverter: timed line duty$/i;
+const bypassRatingLabel =
+  /^split ac pass-through: (external sources|service|input line limits|bypass line limits|output line limits)$/i;
+const bypassIsolationLabel = /^split ac pass-through: (shore|generator) inverter isolation$/i;
 const label = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
 const conductors = {
   'line 1': 'ac_line',
@@ -37,6 +42,11 @@ export function splitPhaseObservationGroup(fact: QualifiedFactArtifact) {
   if (terminal) return 'split.terminals';
   if (supplyLabel.test(name)) return 'split.supply';
   if (tripLabel.test(name)) return 'split.common-trip';
+  if (residualLabel.test(name)) return 'split.residual';
+  if (timedInverterLabel.test(name)) return 'split.timed-inversion';
+  if (bypassRatingLabel.test(name)) return 'split.passthrough';
+  const bypassIsolation = bypassIsolationLabel.exec(name);
+  if (bypassIsolation) return 'split.passthrough.' + bypassIsolation[1].toLowerCase();
   const pair = pairLabel.exec(name);
   if (pair) return 'split.' + pair.slice(1, 4).join('.').toLowerCase();
 }
@@ -48,6 +58,11 @@ export function composeSplitPhase(
   if (!facts.length) return undefined;
   const terminals: Record<string, Terminals> = {};
   const supply = new Map<string, string>();
+  const differential = new Map<string, string>();
+  const bypassRatings = new Map<string, string>();
+  const bypassIsolation: NonNullable<
+    NonNullable<SplitPhase['passthrough']>['inverter_isolation']
+  >[number][] = [];
   const portApplications: Record<string, PhaseApplication[]> = {};
   const contactApplications: Record<string, PhaseApplication[]> = {};
   const pairs = new Map<
@@ -60,6 +75,7 @@ export function composeSplitPhase(
     }
   >();
   let commonTrip: SplitPhase['common_trip'];
+  let timedInversion: SplitPhase['timed_inversion'];
   for (const fact of facts) {
     const name = label(fact);
     const value = String(fact.metadata.raw_value).trim().toLowerCase();
@@ -68,6 +84,9 @@ export function composeSplitPhase(
     const terminal = terminalLabel.exec(name);
     const source = supplyLabel.exec(name);
     const pair = pairLabel.exec(name);
+    const residual = residualLabel.exec(name);
+    const bypass = bypassRatingLabel.exec(name);
+    const isolated = bypassIsolationLabel.exec(name);
     if (terminal) {
       if (unit || !identifier.test(value)) return undefined;
       const [, port, role] = terminal.map((part) => part.toLowerCase());
@@ -80,6 +99,28 @@ export function composeSplitPhase(
       const key = source[1].toLowerCase();
       if (supply.has(key)) return undefined;
       supply.set(key, value);
+    } else if (residual) {
+      const member = residual[1].toLowerCase();
+      if (differential.has(member)) return undefined;
+      differential.set(member, value);
+    } else if (bypass) {
+      const member = bypass[1].toLowerCase();
+      if (unit || bypassRatings.has(member)) return undefined;
+      bypassRatings.set(member, value);
+    } else if (isolated) {
+      const mode = isolated[1].toLowerCase() as 'shore' | 'generator';
+      const separation = new RegExp(
+        `^configuration (${id}) physically opens the inverter output on path (${id})$`,
+        'i',
+      ).exec(value);
+      if (unit || !separation || bypassIsolation.some((item) => item.mode === mode))
+        return undefined;
+      bypassIsolation.push({
+        mode,
+        configuration_id: separation[1],
+        inversion_path_id: separation[2],
+        separation: 'physical_open_inverter_output',
+      });
     } else if (pair) {
       const [, kind, pointId, pairOf, member] = pair.map((part) => part.toLowerCase());
       const connection = connections[pairOf as keyof typeof connections];
@@ -93,6 +134,23 @@ export function composeSplitPhase(
       if (scope.signals.has(member)) return undefined;
       scope.signals.set(member, value);
       pairs.set(key, scope);
+    } else if (timedInverterLabel.test(name)) {
+      const match =
+        /^(\d+(?:\.\d+)?)\s*a rms on line 1; (\d+(?:\.\d+)?)\s*a rms on line 2; (\d+(?:\.\d+)?)\s*a rms on neutral for (\d+(?:\.\d+)?)\s*s; minimum repeat interval (\d+(?:\.\d+)?)\s*s$/i.exec(
+          value,
+        );
+      if (!match || unit || timedInversion) return undefined;
+      const [l1_a, l2_a, neutral_a, duration_s, minimum_repeat_interval_s] = match
+        .slice(1)
+        .map(Number);
+      if (
+        ![l1_a, l2_a, neutral_a, duration_s, minimum_repeat_interval_s].every(
+          (number) => Number.isFinite(number) && number > 0,
+        ) ||
+        minimum_repeat_interval_s <= duration_s
+      )
+        return undefined;
+      timedInversion = { l1_a, l2_a, neutral_a, duration_s, minimum_repeat_interval_s };
     } else if (tripLabel.test(name)) {
       const [first, second, ...rest] = value.split(',').map((item) => item.trim());
       if (
@@ -112,6 +170,12 @@ export function composeSplitPhase(
   if (!Object.keys(terminals).length) return undefined;
   const supplyEnvelope = supply.size ? composeSupply(supply) : undefined;
   if (supply.size && !supplyEnvelope) return undefined;
+  const residual = differential.size ? composeSplitResidual(differential) : undefined;
+  if (differential.size && !residual) return undefined;
+  const passthrough = bypassRatings.size
+    ? composeBypassRatings(bypassRatings, bypassIsolation)
+    : undefined;
+  if ((bypassRatings.size || bypassIsolation.length) && !passthrough) return undefined;
   for (const [, { signals, id: pointId, connection, kind }] of [...pairs].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
@@ -125,12 +189,126 @@ export function composeSplitPhase(
     terminals,
     ...(supplyEnvelope ? { supply: supplyEnvelope } : {}),
     ...(commonTrip ? { common_trip: commonTrip } : {}),
+    ...(residual ? { residual } : {}),
+    ...(timedInversion ? { timed_inversion: timedInversion } : {}),
+    ...(passthrough ? { passthrough } : {}),
     ...(Object.keys(portApplications).length
       ? { port_operating_applications: portApplications }
       : {}),
     ...(Object.keys(contactApplications).length
       ? { contact_operating_applications: contactApplications }
       : {}),
+  };
+}
+
+/** A contact rating, neutral rating and aggregate rating own distinct limits.
+ * A publication separately anchors an isolated inverter to the exact mode and
+ * mechanical configuration before the fitted fault consumer can omit it. */
+function composeBypassRatings(
+  values: ReadonlyMap<string, string>,
+  isolation: NonNullable<NonNullable<SplitPhase['passthrough']>['inverter_isolation']>,
+): SplitPhase['passthrough'] {
+  const external = values.get('external sources')?.split(/\s*(?:,|\band\b)\s*/);
+  const service = values.get('service');
+  const input = composePhaseLineLimits(values.get('input line limits'));
+  const bypass = composePhaseLineLimits(values.get('bypass line limits'));
+  const output = composePhaseLineLimits(values.get('output line limits'));
+  if (
+    !external?.length ||
+    !external.every(
+      (name): name is 'shore' | 'generator' => name === 'shore' || name === 'generator',
+    ) ||
+    new Set(external).size !== external.length ||
+    !isolation.every(({ mode }) => external.includes(mode)) ||
+    (service !== 'split phase only' && service !== 'split phase or line 1 only') ||
+    !input ||
+    !bypass ||
+    !output
+  )
+    return undefined;
+  return {
+    external_sources: external.sort(),
+    service: service === 'split phase only' ? 'split_phase' : 'split_phase_or_l1',
+    input,
+    bypass,
+    output,
+    ...(isolation.length
+      ? { inverter_isolation: [...isolation].sort((a, b) => a.mode.localeCompare(b.mode)) }
+      : {}),
+  };
+}
+
+export function composePhaseLineLimits(raw: string | undefined) {
+  const match =
+    /^(\d+(?:\.\d+)?)\s*A RMS on line 1;\s*(\d+(?:\.\d+)?)\s*A RMS on line 2;\s*(\d+(?:\.\d+)?)\s*A RMS on neutral$/i.exec(
+      raw ?? '',
+    );
+  if (!match) return undefined;
+  const [l1_a, l2_a, neutral_a] = match.slice(1).map(Number);
+  return [l1_a, l2_a, neutral_a].every((value) => Number.isFinite(value) && value > 0)
+    ? { l1_a, l2_a, neutral_a }
+    : undefined;
+}
+
+function composeSplitResidual(rows: ReadonlyMap<string, string>): SplitPhase['residual'] {
+  const sensing = rows.get('sensor wiring');
+  const mode =
+    sensing === 'differential on both live lines'
+      ? 'differential_two_lines'
+      : sensing === 'differential on both live lines and neutral'
+        ? 'differential_two_lines_neutral'
+        : undefined;
+  const count = mode === 'differential_two_lines' ? 2 : 3;
+  const names = (key: string) => {
+    const items = rows
+      .get(key)
+      ?.split(',')
+      .map((entry) => entry.trim());
+    return items?.length === count &&
+      new Set(items).size === count &&
+      items.every((entry) => identifier.test(entry))
+      ? items
+      : undefined;
+  };
+  const amount = (key: string, unit: string) => {
+    const value = Number(
+      new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`, 'i').exec(rows.get(key) ?? '')?.[1],
+    );
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  };
+  const conductor_points = names('sensed terminals');
+  const relationship_ids = names('opened contacts');
+  const voltage_v = range(rows.get('operating voltage'), 'vac');
+  const frequency_hz = range(rows.get('operating frequency'), 'hz');
+  const test_current_ma = range(rows.get('test current window'), 'ma');
+  const continuous_a = amount('continuous current', 'A RMS');
+  const maximum_trip_current_ma = amount('maximum trip current', 'mA');
+  const maximum_trip_s = amount('maximum trip time', 's');
+  if (
+    rows.size !== 10 ||
+    !mode ||
+    rows.get('test waveform') !== 'sinusoidal ac' ||
+    !conductor_points ||
+    !relationship_ids ||
+    !voltage_v ||
+    !frequency_hz ||
+    !test_current_ma ||
+    !continuous_a ||
+    !maximum_trip_current_ma ||
+    !maximum_trip_s
+  )
+    return undefined;
+  return {
+    sensing: mode,
+    conductor_points,
+    relationship_ids,
+    test_waveform: 'sinusoidal_ac',
+    test_current_ma,
+    maximum_trip_current_ma,
+    maximum_trip_s,
+    voltage_v,
+    frequency_hz,
+    continuous_a,
   };
 }
 

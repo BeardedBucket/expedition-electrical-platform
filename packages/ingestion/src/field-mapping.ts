@@ -5,7 +5,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import componentSchema from '../../../data/schemas/component.schema.json' with { type: 'json' };
 import {
   parseContextualMeasurement,
-  parsePowerDisplayCondition,
+  parsePowerConsumptionCondition,
   parseSourceObservations,
   type SourceObservation,
 } from './qualified-values.js';
@@ -506,7 +506,7 @@ export const resolveCanonicalField = (
   }
   return (
     mappingsByAlias.get(label) ??
-    (parsePowerDisplayCondition(rawLabel) ? powerConsumptionMapping : undefined)
+    (parsePowerConsumptionCondition(rawLabel) ? powerConsumptionMapping : undefined)
   );
 };
 

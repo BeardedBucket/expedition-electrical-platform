@@ -6,6 +6,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
+import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { IngestionJobService } from '../src/job-service.js';
 import { FileIngestionJobStore } from '../src/job-store.js';
 import {
@@ -103,6 +106,152 @@ function intent(p: ReviewReadyProductionIngest): HumanAdjudicationIntent {
   };
 }
 describe('Wave 2 native source to durable human correction', () => {
+  it('admits an independently reviewed shunt measurement scope into the installed monitor consumer', async () => {
+    const source = `<html><head><script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Invented Labs","url":"https://example.test"},{"@type":"Product","name":"Birch Gauge","sku":"BG-18","additionalProperty":[{"@type":"PropertyValue","name":"DC input power port supply","value":"18 to 32 VDC"}]}]}</script></head><body><main><h1>Birch Gauge</h1><section><h2>Technical Specifications</h2><table><tr><th colspan="2">Measurement</th></tr><tr><td>Accuracy of current measurement</td><td>±0.05 % of reading; range -250 to 250 A; ambient 20 to 30 °C; with a 250 A / 75 mV shunt</td></tr><tr><td>Shunt (included)</td><td>250 A / 75 mV</td></tr><tr><td>Measurement circuit domain</td><td>DC</td></tr><tr><td>Maximum shunt measurement current</td><td>260 A</td></tr></table></section></main></body></html>`;
+    const f = await fixture(source, 'Birch Gauge', 'BG-18');
+    const selectors = [
+      'instrument_current_accuracy_percent',
+      'instrument_shunt_rating',
+      'instrument_measurement_domain',
+      'instrument_shunt_measurement_max_a',
+    ];
+    const suggestions = suggestEngineeringProfileSources(
+      f.p.intake,
+      f.p.document_extractions,
+      f.p.qualified_facts,
+    ).filter(
+      ({ statement }) =>
+        statement.mapping?.kind === 'engineering_profile_fact' &&
+        selectors.includes(statement.mapping.quantity!),
+    );
+    expect(suggestions).toHaveLength(4);
+    await f.service.recordHumanAdjudication(f.job.id, {
+      expected_review_snapshot: reviewPackageSnapshot(f.p.review_package),
+      actor_label: 'Fictional source reviewer',
+      intent: {
+        version: 'human-adjudication.v1',
+        group_id: 'fictional.birch-measurement',
+        replaces_fact_ids: [
+          ...new Set(suggestions.flatMap(({ replaces_fact_ids }) => replaces_fact_ids ?? [])),
+        ],
+        action: suggestions.some(({ replaces_fact_ids }) => replaces_fact_ids?.length)
+          ? 'correct'
+          : 'add',
+        disposition: 'ready',
+        rationale:
+          'The manual gives an exact reading-based accuracy, separate shunt transfer, circuit domain and measurement ceiling.',
+        statements: suggestions.map(({ statement }) => statement),
+      },
+    });
+    const replayed = await f.make().getJob(f.job.id);
+    const prepared = replayed.preparation;
+    if (prepared?.status !== 'review_ready')
+      throw Error('Expected a prepared measurement candidate');
+    const approval = {
+      schema_version: '1.0' as const,
+      artifact_kind: 'approval' as const,
+      id: 'approval.fictional.birch-monitor',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'fixture.admission-reviewer',
+      reviewed_at: '2026-10-14T00:00:00Z',
+      decision: 'approved' as const,
+      promotion_decisions: {
+        approved_fields: ['ports', 'engineering_profile'],
+        evidence_acknowledged: true,
+        product_role: 'monitor' as const,
+        category: 'monitor',
+      },
+    };
+    await f.service.submitApproval(f.job.id, approval);
+    const destinationRoot = join(f.root, 'canonical');
+    await mkdir(destinationRoot);
+    const admitted = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
+    expect(admitted.final_result?.write_result.status).toBe('written');
+    const pending = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(pending.current).toBe(false);
+    await f.service.verifyEngineering(
+      f.job.id,
+      destinationRoot,
+      pending.snapshot,
+      'Fictional engineering verifier',
+    );
+    const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    const parsed = validateComponentLibraryRecord(verified.record);
+    if (!parsed.ok) throw Error(parsed.errors.join(', '));
+    const record = parsed.value;
+    const compare = (shunt_current_a: number, shunt_drop_mv: number, current_path_a: number) =>
+      bindInstalledOperating(
+        {
+          architecture: {
+            installation: {
+              schema_version: '1.0.0',
+              id: 'fixture.birch-measured-scope',
+              name: 'Birch independent measurement scope',
+              status: 'selected',
+              component_instances: [{ id: 'monitor', component_id: record.id, status: 'selected' }],
+            },
+            power_topology: {
+              domains: [{ id: 'supply', kind: 'dc', nominal_voltage_v: 24 }],
+              bindings: [
+                {
+                  id: 'monitor.supply',
+                  instance_id: 'monitor',
+                  port_id: 'supply',
+                  domain_id: 'supply',
+                },
+              ],
+              edges: [],
+            },
+          },
+          requirements: {
+            id: 'fixture.birch-point',
+            supplies: [],
+            load_states: [],
+            battery_banks: [],
+          },
+          assumptions: [],
+        },
+        [record],
+        {
+          version: 'installed-operating-scenario.v1',
+          uses: [
+            {
+              instance_id: 'monitor',
+              monitoring: {
+                quantity: 'dc_current',
+                basis: 'reading',
+                max_error_percent: 0.1,
+                measured_value: 10,
+                temperature_c: 25,
+                measurement_path: 'external_shunt',
+                current_path_a,
+                shunt_current_a,
+                shunt_drop_mv,
+              },
+            },
+          ],
+        },
+      );
+    const scoped = compare(250, 75, 260);
+    const exceeded = compare(250, 75, 261);
+    const mismatch = compare(500, 50, 260);
+    const status = (value: ReturnType<typeof compare>, code: string) =>
+      value.checks.find((item) => item.code === code)?.status;
+    expect(status(scoped, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+    expect(status(scoped, 'measurement_shunt_explicit_limit')).toBe('ELIGIBLE');
+    expect(status(exceeded, 'measurement_shunt_explicit_limit')).toBe('BLOCKED');
+    expect(status(mismatch, 'measurement_accuracy_shunt_applicability_unknown')).toBe('UNRESOLVED');
+    expect(status(mismatch, 'measurement_shunt_limit_applicability_unknown')).toBe('UNRESOLVED');
+    expect(status(scoped, 'measurement_calibration_unmodeled')).toBe('UNRESOLVED');
+    captureEngineeringProof('ordinary-fitted-monitor-shunt', {
+      publication: source,
+      approval,
+      record,
+      outcomes: { scoped, exceeded, mismatch },
+    });
+  });
   it('preserves independently worded terminal evidence through structural review and separate engineering verification', async () => {
     const source = `<html><head><script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Invented Labs","url":"https://example.test"},{"@type":"Product","name":"Bridge Wren","sku":"BW-19","additionalProperty":[{"@type":"PropertyValue","name":"Nominal voltage","value":"24 V"}]}]}</script></head><body><main><h1>Bridge Wren</h1><p>Supply lugs take: 18 to 32 VDC.</p><p>Delivered rail: 12 to 14 VDC.</p><p>Energy traverses: From feed to load; isolated.</p></main></body></html>`;
     const f = await fixture(source, 'Bridge Wren', 'BW-19');

@@ -32,7 +32,9 @@ export type ProfileQuantity =
   | 'battery_parallel_max_count'
   | 'instrument_current_accuracy_percent'
   | 'instrument_voltage_accuracy_percent'
-  | 'instrument_shunt_rating';
+  | 'instrument_shunt_rating'
+  | 'instrument_measurement_domain'
+  | 'instrument_shunt_measurement_max_a';
 export const profileQuantityContracts: Record<
   ProfileQuantity,
   { unit: 'V' | 'A' | 'W' | 'structured'; meaning: RegExp }
@@ -61,6 +63,14 @@ export const profileQuantityContracts: Record<
     meaning: /^accuracy of voltage measurement$/i,
   },
   instrument_shunt_rating: { unit: 'structured', meaning: /^shunt \(included\)$/i },
+  instrument_measurement_domain: {
+    unit: 'structured',
+    meaning: /^measurement circuit domain$/i,
+  },
+  instrument_shunt_measurement_max_a: {
+    unit: 'structured',
+    meaning: /^maximum shunt measurement current$/i,
+  },
 };
 /** Historical scalar members keep their original normalizer. Conditional
  * members are new v2 meanings; discovery and composition share this dispatch. */
@@ -89,6 +99,8 @@ export function composeAdjudicatedProfile(
     evidence: [],
   };
   const seen = new Set<string>();
+  let measurementDomain: { value: 'dc' | 'ac'; evidence: string } | undefined;
+  let shuntLimit: { value: number; unit: 'A'; evidence_ids: string[] } | undefined;
   for (const fact of facts) {
     const qf = fact.human_source as QualifiedFactArtifact | undefined;
     const proof = qf?.human_source;
@@ -150,9 +162,13 @@ export function composeAdjudicatedProfile(
               ? 'batteries'
               : q === 'instrument_shunt_rating'
                 ? 'A / mV'
-                : q.startsWith('instrument_')
-                  ? '%'
-                  : String(member.unit)),
+                : q === 'instrument_measurement_domain'
+                  ? 'AC / DC'
+                  : q === 'instrument_shunt_measurement_max_a'
+                    ? 'A'
+                    : q.startsWith('instrument_')
+                      ? '%'
+                      : String(member.unit)),
         ...(profileQuantityContracts[q].unit === 'structured' ? { quantity: q } : {}),
       },
     });
@@ -173,7 +189,11 @@ export function composeAdjudicatedProfile(
       };
     } else if (q.startsWith('instrument_')) {
       profile.instrumentation ??= { version: 'instrumentation.v1' };
-      if (q === 'instrument_shunt_rating')
+      if (q === 'instrument_measurement_domain') {
+        measurementDomain = { value: member.electrical_domain as 'dc' | 'ac', evidence: eId };
+      } else if (q === 'instrument_shunt_measurement_max_a') {
+        shuntLimit = { value: Number(member.value), unit: 'A', evidence_ids: [eId] };
+      } else if (q === 'instrument_shunt_rating')
         profile.instrumentation.shunt = {
           ...member,
           evidence_ids: [eId],
@@ -199,6 +219,31 @@ export function composeAdjudicatedProfile(
       profile.pv ??= {};
       (profile.pv as Record<string, unknown>)[q] = value;
     }
+  }
+  const instrumentation = profile.instrumentation;
+  if (instrumentation) {
+    // The separately interpreted measurement domain and maximum must name the
+    // same retained edition as the instrument assertion they qualify.
+    const sharesCapture = (left: string, right: string) => {
+      const [a, b] = [left, right].map((id) => profile.evidence.find((entry) => entry.id === id));
+      return (
+        !!a?.source_digest && a.source_digest === b?.source_digest && a.source_url === b.source_url
+      );
+    };
+    const applies = (ids: string[], evidence: string) =>
+      ids.length > 0 && ids.every((id) => sharesCapture(id, evidence));
+    for (const row of [
+      ...(instrumentation.accuracy ?? []),
+      ...(instrumentation.shunt ? [instrumentation.shunt] : []),
+    ]) {
+      if (measurementDomain && applies(row.evidence_ids, measurementDomain.evidence)) {
+        row.electrical_domain = measurementDomain.value;
+        row.domain_evidence_ids = [measurementDomain.evidence];
+      }
+    }
+    const shunt = instrumentation.shunt;
+    if (shunt && shuntLimit && applies(shunt.evidence_ids, shuntLimit.evidence_ids[0]))
+      shunt.max_measurement_current_a = shuntLimit;
   }
   return parseEngineeringProfile(profile);
 }
@@ -275,6 +320,55 @@ export function profileMemberValue(
         nominal_current_a: Number(r[1]),
         nominal_drop_mv: Number(r[2]),
         electrical_domain: 'unknown',
+      };
+    }
+    if (q === 'instrument_measurement_domain') {
+      const value = raw.trim().toLowerCase();
+      if (value !== 'dc' && value !== 'ac')
+        throw new Error('Explicit measurement circuit domain required');
+      return { electrical_domain: value };
+    }
+    if (q === 'instrument_shunt_measurement_max_a') {
+      const match = /^(\d+(?:\.\d+)?)\s*A$/i.exec(raw.trim());
+      const value = Number(match?.[1]);
+      if (!Number.isFinite(value) || value <= 0)
+        throw new Error('Explicit maximum measurable shunt current required');
+      return { value, unit: 'A' };
+    }
+    const expanded =
+      /^±\s*(\d+(?:\.\d+)?)\s*% of (reading|full scale); range (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*(A|V); ambient (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*°C(?:; with a (\d+(?:\.\d+)?)\s*A\s*\/\s*(\d+(?:\.\d+)?)\s*mV shunt)?$/i.exec(
+        raw.trim(),
+      );
+    if (expanded) {
+      const quantity = q === 'instrument_current_accuracy_percent' ? 'current' : 'voltage';
+      const [percent, min, max, min_c, max_c] = [1, 3, 4, 6, 7].map((index) =>
+        Number(expanded[index]),
+      );
+      const [required_shunt_a, required_shunt_drop_mv] = [8, 9].map((index) =>
+        Number(expanded[index]),
+      );
+      if (
+        ![percent, min, max, min_c, max_c].every(Number.isFinite) ||
+        max < min ||
+        max_c < min_c ||
+        expanded[5].toLowerCase() !== (quantity === 'current' ? 'a' : 'v') ||
+        (expanded[8] &&
+          (quantity !== 'current' ||
+            ![required_shunt_a, required_shunt_drop_mv].every(
+              (value) => Number.isFinite(value) && value > 0,
+            )))
+      )
+        throw new Error(
+          'Complete accuracy must retain its matching units and stated applicability.',
+        );
+      return {
+        quantity,
+        electrical_domain: 'unknown',
+        percent,
+        basis: expanded[2].toLowerCase() === 'reading' ? 'reading' : 'full_scale',
+        range: { min, max },
+        temperature_c: { min: min_c, max: max_c },
+        ...(expanded[8] ? { required_shunt_a, required_shunt_drop_mv } : {}),
       };
     }
     const r = /^±\s*(\d+(?:\.\d+)?)\s*%$/.exec(raw.trim());

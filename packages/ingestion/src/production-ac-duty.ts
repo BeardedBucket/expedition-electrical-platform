@@ -1,6 +1,7 @@
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import type { JsonValue } from './contracts.js';
 import type { QualifiedFactArtifact } from './production-contracts.js';
+import { composeSplitDuty, splitDutyGroup } from './production-ac-split-duty.js';
 
 type Equipment = NonNullable<ComponentLibraryRecord['ac_equipment']>;
 type ContactRange = NonNullable<Equipment['contact_operating_ranges']>[string];
@@ -21,6 +22,8 @@ function range(raw: string, unit: string) {
 }
 
 export function acDutyGroup(fact: QualifiedFactArtifact) {
+  const split = splitDutyGroup(fact);
+  if (split) return split;
   const group = kind.exec(sourceLabel(fact));
   return group && `duty.${group[1] ?? group[3]}.${group[2] ?? group[4]}`.toLowerCase();
 }
@@ -36,7 +39,7 @@ export function composeAcDuty(
   const contacts: Record<string, ContactRange> = {};
   const contactTimed = new Map<string, NonNullable<ContactRange['service_transient']>>();
   const seen = new Set<string>();
-  for (const fact of facts) {
+  for (const fact of facts.filter((item) => !splitDutyGroup(item))) {
     const label = kind.exec(sourceLabel(fact));
     const group = acDutyGroup(fact);
     if (!label || !group || seen.has(group) || !owned(fact) || fact.metadata.source_unit)
@@ -91,6 +94,7 @@ export function composeAcDuty(
     if (!previous) return undefined;
     contacts[contact] = { ...previous, service_transient: timed };
   }
+  if (!composeSplitDuty(facts.filter(splitDutyGroup), operating, owned)) return undefined;
   return Object.keys(contacts).length ? { contact_operating_ranges: contacts } : {};
 }
 
