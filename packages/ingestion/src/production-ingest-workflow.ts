@@ -53,12 +53,14 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v1'
     | 'engineering-ingestion-contract.v2'
     | 'engineering-ingestion-contract.v3'
-    | 'engineering-ingestion-contract.v4';
+    | 'engineering-ingestion-contract.v4'
+    | 'engineering-ingestion-contract.v5';
 }
 
 export type ProductionIngestWorkflowResult =
   | {
       readonly status: 'review_ready';
+      readonly preparation_revision?: 'engineering-ingestion-contract.v5';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -97,9 +99,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV4 =
+  const sourceContractV5 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v4';
+    request.preparation_revision === 'engineering-ingestion-contract.v5';
+  const sourceContractV4 =
+    sourceContractV5 || request.preparation_revision === 'engineering-ingestion-contract.v4';
   const sourceBasis =
     sourceContractV4 || request.preparation_revision === 'engineering-ingestion-contract.v3';
   const reconcilePresentation =
@@ -273,8 +277,10 @@ export const prepareProductionIngestReview = async (
     reconcilePresentation,
     sourceBasis,
     sourceContractV4,
+    sourceContractV5,
   );
   const bridge = buildProductionProductCandidate({
+    preparation_revision: sourceContractV5 ? 'engineering-ingestion-contract.v5' : undefined,
     intake: request.intake,
     captures,
     source_acquisitions,
@@ -288,5 +294,15 @@ export const prepareProductionIngestReview = async (
     reconciliation,
     bridge,
   });
-  return { status: 'review_ready', ...common, reconciliation, proposals, bridge, review_package };
+  // The explicit generation survives human source review and store replay.
+  // Earlier preparations keep their original shape and interpretation.
+  return {
+    status: 'review_ready',
+    ...(sourceContractV5 ? { preparation_revision: 'engineering-ingestion-contract.v5' } : {}),
+    ...common,
+    reconciliation,
+    proposals,
+    bridge,
+    review_package,
+  };
 };

@@ -104,7 +104,10 @@ export async function admitTestProduct(
     destinationRoot: root,
     write: true,
   });
-  expect(finalization.write_result.status).toBe('written');
+  expect(
+    finalization.write_result.status,
+    JSON.stringify({ issues: finalization.promotion.issues, write: finalization.write_result }),
+  ).toBe('written');
   const origin = { job_id: prepared.intake.id, approval, finalization };
   const preview = await readEngineeringVerificationPreview(root, origin);
   expect(preview.current).toBe(false);

@@ -125,7 +125,7 @@ const canonicalRecords = await readDirectory(
   },
 );
 
-const revision = 'engineering-ingestion-contract.v4';
+const revision = 'engineering-ingestion-contract.v5';
 const previousContractCheckpoint = join(
   dirname(dirname(manifestPath)),
   'engineering-ingestion-contract-integration-pr86',
@@ -1828,6 +1828,10 @@ async function fictionalFittedAcReceipt() {
       ].map(([key, value]) => ['AC transition automatic: ' + key, value]),
       ['Pass-through: path', 'bypass'],
       ['Pass-through: continuous rating', '2400 W, 2400 VA, 20 A RMS'],
+      [
+        'AC pass-through: timed output',
+        '3000 W, 3000 VA, 25 A RMS for 2 s; minimum repeat interval 60 s',
+      ],
       ['Pass-through: input voltage', '104 to 132 VAC'],
       ['Pass-through: input frequency', '58 to 62 Hz'],
       ['Inverter: path', 'inverse'],
@@ -2568,7 +2572,98 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
       passport: proof,
     });
   }
-  return { panel, cases, installation_safety: 'not_evaluated' };
+  const timedPassThrough = [90, 30].map((interval) => {
+    const baseline = cases[0].passport;
+    const input = globalThis.structuredClone(baseline.input);
+    const system = input.architecture.power_topology.ac_system;
+    const catalog = new Map(baseline.component_bindings.map(({ record }) => [record.id, record]));
+    const profile = qualifiedAcProfile(combined.record);
+    const point = {
+      source: 'shore',
+      available_sources: ['shore'],
+      active_load_ids: ['demand'],
+      charge_enabled: false,
+      startup_load_id: 'demand',
+    };
+    const start = 0.1;
+    const previous = start - interval / 3600;
+    system.requirements.sources.shore.timed = {
+      real_w: 900,
+      apparent_va: 900,
+      rms_a: 8,
+      duration_s: 2,
+      minimum_repeat_interval_s: 20,
+    };
+    system.requirements.loads[0].startup = {
+      kind: 'event',
+      real_w: 600,
+      apparent_va: 600,
+      duration_s: 1,
+      minimum_repeat_interval_s: 90,
+    };
+    delete system.requirements.transitions;
+    system.point = point;
+    system.points = [point];
+    system.hours = 1 / 3600;
+    const event = {
+      load_id: 'demand',
+      start_h: start,
+      duration_s: 1,
+      status: 'satisfied',
+      profile_hours: 1,
+      repeat_profile: false,
+      minimum_start_interval_s: (start - previous) * 3600,
+    };
+    system.fitted_operating.scheduled_event = event;
+    system.fitted_operating.basis.scheduled_ac_events = [
+      { load_id: 'demand', at_h: previous },
+      { load_id: 'demand', at_h: start },
+    ];
+    const nominal = planAcPoint(system.requirements, point, 24, profile, profile, true);
+    const fitted = planWithFittedAcLoss(
+      system,
+      point,
+      catalog,
+      system.fitted_operating.basis,
+      nominal,
+      event,
+      0,
+      true,
+      24,
+    );
+    system.flow = acOperatingFlow(fitted, undefined, 0, system.hours);
+    const passport = evaluateInstalledSystem(input, [...catalog.values()]);
+    const decide = (id) =>
+      passport.decisions.find((item) => item.id === 'installed-ac:operating.' + id);
+    const duty = decide('fitted_passthrough_duty');
+    const recovery = decide('fitted_transfer_recovery');
+    const law = passport.decisions.find(({ id }) => id === 'installed-ac:fitted-energy');
+    const expected = interval === 90 ? 'satisfied' : 'blocked';
+    if (
+      duty?.status !== 'satisfied' ||
+      recovery?.status !== expected ||
+      law?.status !== 'satisfied' ||
+      system.flow.delivered_w !== 600
+    )
+      throw Error(
+        'Fictional fitted single-phase timed pass-through differed: ' +
+          JSON.stringify({
+            interval,
+            duty: duty?.status,
+            recovery: recovery?.status,
+            fitted: law?.status,
+            flow: system.flow,
+            proof: { status: fitted.fitted_ac.status, reason: fitted.fitted_ac.reason },
+          }),
+      );
+    return { interval, expected, duty, recovery, fitted: law, passport };
+  });
+  return {
+    panel,
+    cases,
+    timed_pass_through: timedPassThrough,
+    installation_safety: 'not_evaluated',
+  };
 }
 
 async function fictionalProtectionCurveReceipt() {
@@ -2935,6 +3030,11 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       },
     },
     split_phase: { assumption_id: assumption, line_to_line_v: 240 },
+    protection_selectivity: {
+      version: 'ac-protection-selectivity.v2',
+      assumption_id: assumption,
+      kind: 'advisory',
+    },
     conversion: { inverter: false, charger: false },
     arrangements: ['separate'],
     sources: {
@@ -3189,7 +3289,11 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       system.flow.delivered_w !== 480 ||
       linePairAtLoad?.effective_envelope_status !== 'satisfied' ||
       linePairAtLoad.status !== (expected === 'satisfied' ? 'satisfied' : 'blocked') ||
-      (!linePair && !coordination?.comparisons.some(({ result }) => result?.status === 'full'))
+      (expected === 'satisfied' &&
+        (!coordination?.comparisons.length ||
+          !coordination.comparisons.every(({ result }) => result?.status === 'full'))) ||
+      (expected === 'unresolved' &&
+        coordination?.comparisons.some(({ result }) => result?.status === 'full'))
     )
       throw Error(
         'Fictional fitted split-phase service differed: ' +
@@ -3947,6 +4051,7 @@ async function replayFittedTestPublications() {
         'packages/engineering-core/tests/conditional-engineering.test.ts',
         'packages/engineering-core/tests/installed-circuit.test.ts',
         'packages/engineering-core/tests/e6d-completion.test.ts',
+        'packages/engineering-core/tests/e6b-shared-conductors.test.ts',
         'packages/ingestion-runtime/tests/job-service.test.ts',
         'packages/ingestion-runtime/tests/wave2-source-review.test.ts',
         'packages/ingestion/tests/pdf-layout-production-path.test.ts',
@@ -3956,10 +4061,14 @@ async function replayFittedTestPublications() {
           'qualifies a fitted feeder with interlock true',
           'uses admitted module reverse',
           'uses a verified ordinary contact publication',
+          'ordinary reviewed connector inventory',
+          'ordinary source-rated parallel terminals',
           'uses an independently verified ordinary fuse-holder assembly',
           'uses an ordinary reviewed breaker service curve',
           'split transfer and timed-assist publication',
           'qualifies a verified ordinary split inverter',
+          'ordinary verified opposed inverter pair',
+          'ordinary reviewed charger through',
           'replays reviewed source, role and operating mode',
           'shunt measurement scope',
           'enforces load_control states',
@@ -3975,15 +4084,19 @@ async function replayFittedTestPublications() {
       'ordinary-fitted-ac-fuse-holder',
       'ordinary-fitted-breaker-service-curve',
       'ordinary-fitted-captive-key',
+      'ordinary-fitted-charger-battery',
       'ordinary-fitted-contact-carry',
+      'ordinary-fitted-connector-inventory',
       'ordinary-fitted-electrical-control',
       'ordinary-fitted-fuse-holder',
       'ordinary-fitted-monitor-direct-current',
       'ordinary-fitted-monitor-shunt',
+      'ordinary-fitted-parallel-conductors',
       'ordinary-fitted-pv-reverse',
       'ordinary-fitted-tested-dc',
       'ordinary-fitted-timed-assist',
       'ordinary-fitted-timed-inversion',
+      'ordinary-fitted-timed-opposed-inverters',
       'ordinary-functional-environment',
       'ordinary-functional-firmware',
     ];
@@ -4575,7 +4688,7 @@ const markdown = [
   ),
   `| Current inspection | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
   '',
-  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding, scheduled and automatic transfer, the split-phase outlet fault loop, same-phase inverter group sharing, scoped protection curves, and fitted terminations. Fitted test receipts additionally cover module reverse fault current, DC backup interruption, conditional DC carry, and mechanical and electrical feeder duty.',
+  'The JSON contains fictional source-to-consumer receipts for PV limits, battery thermal and routed hard charge acceptance, accessory dependence, fitted installation and kit allocation, dependent settings and cooling capacity, DC continuity and parallel terminals, connector mating, AC assistance and transfer, timed pass-through and coordinated inverter duty, grounding and source isolation, and installed protection scope and selectivity. The fitted receipts preserve the independent project inputs and engineering decisions.',
   '',
   'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',

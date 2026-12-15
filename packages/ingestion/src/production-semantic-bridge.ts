@@ -48,6 +48,8 @@ import {
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
+  STORAGE_COMPOSITION_REVISION,
+  CONNECTOR_COMPOSITION_REVISION,
 } from './production-component-structure.js';
 import { INSTALLATION_LAYOUT_REVISION } from './production-installation-layout.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
@@ -83,6 +85,8 @@ export const hasSourceContractV4 = (proposals: readonly SemanticProposal[]) =>
       proposal.provenance.rule_version === BREAKER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === FUSE_HOLDER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === GENERATION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === STORAGE_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === CONNECTOR_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PV_CONTROLLER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -113,6 +117,8 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         BREAKER_COMPOSITION_REVISION,
         FUSE_HOLDER_COMPOSITION_REVISION,
         GENERATION_COMPOSITION_REVISION,
+        STORAGE_COMPOSITION_REVISION,
+        CONNECTOR_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_LIMITS_COMPOSITION_REVISION,
@@ -141,6 +147,8 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         BREAKER_COMPOSITION_REVISION,
         FUSE_HOLDER_COMPOSITION_REVISION,
         GENERATION_COMPOSITION_REVISION,
+        STORAGE_COMPOSITION_REVISION,
+        CONNECTOR_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
@@ -160,6 +168,7 @@ export const buildProductionSemanticProposals = (
   reconcilePresentation = false,
   sourceBasis = false,
   sourceContractV4 = false,
+  sourceContractV5 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -235,6 +244,7 @@ export const buildProductionSemanticProposals = (
           reconcilePresentation,
           sourceBasis,
           sourceContractV4,
+          sourceContractV5,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

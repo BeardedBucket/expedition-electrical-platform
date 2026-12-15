@@ -41,6 +41,7 @@ import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
 export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
+  readonly preparation_revision?: 'engineering-ingestion-contract.v5';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -659,41 +660,45 @@ export const buildReviewedSemanticInterpretation = (
 };
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
-  hasProductionPresentationReconciliation(input.proposals)
-    ? buildProductionSemanticProposals(
-        input,
-        undefined,
-        true,
-        true,
-        hasProductionSourceBasis(input.proposals),
-        hasSourceContractV4(input.proposals),
-      )
-    : hasProductionEngineeringComposition(input.proposals)
-      ? buildProductionSemanticProposals(input, undefined, true)
-      : input.proposals.some((p) => p.provenance.rule_version === 'production-semantic-bridge.v13')
-        ? buildProductionSemanticProposals(input)
+  input.preparation_revision === 'engineering-ingestion-contract.v5'
+    ? buildProductionSemanticProposals(input, undefined, true, true, true, true, true)
+    : hasProductionPresentationReconciliation(input.proposals)
+      ? buildProductionSemanticProposals(
+          input,
+          undefined,
+          true,
+          true,
+          hasProductionSourceBasis(input.proposals),
+          hasSourceContractV4(input.proposals),
+        )
+      : hasProductionEngineeringComposition(input.proposals)
+        ? buildProductionSemanticProposals(input, undefined, true)
         : input.proposals.some(
-              (p) => p.provenance.rule_version === 'production-semantic-bridge.v12',
+              (p) => p.provenance.rule_version === 'production-semantic-bridge.v13',
             )
-          ? buildProductionSemanticProposals(input, 'semantic-assertions.v7')
+          ? buildProductionSemanticProposals(input)
           : input.proposals.some(
-                (p) => p.provenance.rule_version === 'production-semantic-bridge.v11',
+                (p) => p.provenance.rule_version === 'production-semantic-bridge.v12',
               )
-            ? buildProductionSemanticProposals(input, 'semantic-assertions.v6')
+            ? buildProductionSemanticProposals(input, 'semantic-assertions.v7')
             : input.proposals.some(
-                  (p) => p.provenance.rule_version === 'production-semantic-bridge.v10',
+                  (p) => p.provenance.rule_version === 'production-semantic-bridge.v11',
                 )
-              ? buildProductionSemanticProposals(input, 'semantic-assertions.v5')
+              ? buildProductionSemanticProposals(input, 'semantic-assertions.v6')
               : input.proposals.some(
-                    (p) => p.provenance.rule_version === 'production-semantic-bridge.v9',
+                    (p) => p.provenance.rule_version === 'production-semantic-bridge.v10',
                   )
-                ? buildProductionSemanticProposals(input, 'semantic-assertions.v4')
+                ? buildProductionSemanticProposals(input, 'semantic-assertions.v5')
                 : input.proposals.some(
-                      (p) => p.provenance.rule_version === 'production-semantic-bridge.v8',
+                      (p) => p.provenance.rule_version === 'production-semantic-bridge.v9',
                     )
-                  ? buildProductionSemanticProposals(input, 'semantic-assertions.v3')
+                  ? buildProductionSemanticProposals(input, 'semantic-assertions.v4')
                   : input.proposals.some(
-                        (p) => p.provenance.rule_version === 'production-semantic-bridge.v7',
+                        (p) => p.provenance.rule_version === 'production-semantic-bridge.v8',
                       )
-                    ? buildProductionSemanticProposals(input, 'semantic-assertions.v2')
-                    : buildLegacyProductionSemanticProposals(input);
+                    ? buildProductionSemanticProposals(input, 'semantic-assertions.v3')
+                    : input.proposals.some(
+                          (p) => p.provenance.rule_version === 'production-semantic-bridge.v7',
+                        )
+                      ? buildProductionSemanticProposals(input, 'semantic-assertions.v2')
+                      : buildLegacyProductionSemanticProposals(input);

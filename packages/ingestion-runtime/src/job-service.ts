@@ -1347,6 +1347,7 @@ export class IngestionJobService {
       if (decisionIssues.length) throw new SemanticDecisionError(400, decisionIssues.join('; '));
       const nextDecisions = [...decisions, decision];
       const bridgeInput = {
+        preparation_revision: preparation.preparation_revision,
         intake: preparation.intake,
         captures: preparation.captures,
         source_acquisitions: preparation.source_acquisitions,

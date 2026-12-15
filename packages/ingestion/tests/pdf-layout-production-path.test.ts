@@ -20,6 +20,10 @@ import { designDcSystems } from '../../engineering-core/src/dc-system-design.js'
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import {
+  evaluateInstalledConnection,
+  logicalElectricalConnections,
+} from '../../engineering-core/src/physical-connections.js';
+import {
   matingPoint,
   pvCableAssemblyFit,
   pvMates,
@@ -85,6 +89,112 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('binds an ordinary reviewed connector inventory to the exact installed power interface', async () => {
+    const source = [
+      ['DC input port feed', '18 to 30 VDC'],
+      ['Connection point feed.plus on port feed', 'Field conductor terminal'],
+      ['Connection point feed.minus on port feed', 'Field conductor terminal'],
+      ['Terminal feed.plus: conductor role', 'Positive'],
+      ['Terminal feed.minus: conductor role', 'Negative'],
+      ['Communication interface telemetry', 'Present'],
+      ['Physical connector supply-jack: family', 'Fictional two-position keyed insert'],
+      ['Physical connector supply-jack: panel marking', 'POWER IN'],
+      ['Physical connector data-jack: family', 'Fictional recessed six-position insert'],
+      ['Physical connector reserve-jack: panel marking', 'Reserved'],
+      [
+        'Connector mounting battery-feed: attached interface',
+        'Connector supply-jack serves port feed',
+      ],
+      [
+        'Connector mounting local-data: attached interface',
+        'Connector data-jack serves communication endpoint telemetry',
+      ],
+      [
+        'Connector mounting reserved-fit: attached interface',
+        'Connector reserve-jack serves port undeclared',
+      ],
+    ] as const;
+    const prepareConnector = (revision: Parameters<typeof prepareHtmlProduct>[5]) =>
+      prepareHtmlProduct(
+        'Hawthorn Panel Interface',
+        'HP-62',
+        source,
+        'Fictional Hawthorn Equipment',
+        'metadata',
+        revision,
+      );
+    const draft = await prepareConnector('engineering-ingestion-contract.v5');
+    const historical = await prepareConnector('engineering-ingestion-contract.v4');
+    expect(draft.preparation_revision).toBe('engineering-ingestion-contract.v5');
+    expect(historical.preparation_revision).toBeUndefined();
+    expect(historical.bridge.candidate?.component_data).toHaveProperty('ports');
+    expect(historical.bridge.candidate?.component_data).not.toHaveProperty('physical_connectors');
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-connector-inventory-'));
+    try {
+      const ordinary = await admitTestProduct(draft, root, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'interaction_endpoints',
+          'physical_connectors',
+          'physical_connector_associations',
+        ],
+        product_role: 'other',
+        category: 'other',
+      });
+      expect(ordinary.verified.physical_connectors?.map(({ id }) => id)).toEqual([
+        'data-jack',
+        'reserve-jack',
+        'supply-jack',
+      ]);
+      expect(ordinary.verified.physical_connector_associations?.map(({ id }) => id)).toEqual([
+        'battery-feed',
+        'local-data',
+      ]);
+      const view = logicalElectricalConnections(ordinary.verified).find(
+        ({ port_id }) => port_id === 'feed',
+      );
+      expect(view).toMatchObject({
+        termination_family: 'Fictional two-position keyed insert',
+        terminations: [{ id: 'supply-jack', designation: 'POWER IN' }],
+      });
+      const fitted = {
+        assumption_id: 'fixture.separately-inspected-mating',
+        mapping_status: 'confirmed',
+        mating_compatibility: 'confirmed',
+        conductor_termination: 'confirmed',
+        assignments: [
+          { conductor: 'positive', point_id: 'feed.plus' },
+          { conductor: 'negative', point_id: 'feed.minus' },
+        ],
+      } as const;
+      const accepted = evaluateInstalledConnection(ordinary.verified, 'feed', fitted);
+      const missing = evaluateInstalledConnection(ordinary.verified, 'feed', {
+        ...fitted,
+        mating_compatibility: 'unresolved',
+      });
+      const reversed = evaluateInstalledConnection(ordinary.verified, 'feed', {
+        ...fitted,
+        assignments: [
+          { conductor: 'positive', point_id: 'feed.minus' },
+          { conductor: 'negative', point_id: 'feed.plus' },
+        ],
+      });
+      expect(accepted.status).toBe('satisfied');
+      expect(missing.status).toBe('unresolved');
+      expect(reversed.status).toBe('blocked');
+      captureEngineeringProof('ordinary-fitted-connector-inventory', {
+        source,
+        review: ordinary.review,
+        logical: view,
+        installed: fitted,
+        decisions: { accepted, missing, reversed },
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
   it('uses admitted module reverse and fault limits in the fitted two-pole PV string consumer', async () => {
     const stc = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
     const rows: [string, string][] = [

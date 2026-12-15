@@ -176,8 +176,11 @@ export function rebuildHumanPreparation(
   const structuralReview = facts.some(
     (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
   );
+  const sourceContractV5 = original.preparation_revision === 'engineering-ingestion-contract.v5';
   const reconcilePresentation =
-    structuralReview || hasProductionPresentationReconciliation(original.proposals);
+    sourceContractV5 ||
+    structuralReview ||
+    hasProductionPresentationReconciliation(original.proposals);
   const proposals = buildProductionSemanticProposals(
     {
       source_acquisitions: original.source_acquisitions,
@@ -187,8 +190,9 @@ export function rebuildHumanPreparation(
     undefined,
     reconcilePresentation || hasProductionEngineeringComposition(original.proposals),
     reconcilePresentation,
-    structuralReview || hasProductionSourceBasis(original.proposals),
-    structuralReview || hasSourceContractV4(original.proposals),
+    sourceContractV5 || structuralReview || hasProductionSourceBasis(original.proposals),
+    sourceContractV5 || structuralReview || hasSourceContractV4(original.proposals),
+    sourceContractV5,
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,
@@ -260,6 +264,7 @@ export function rebuildHumanPreparation(
       });
     }
   const bridge = buildProductionProductCandidate({
+    preparation_revision: original.preparation_revision,
     intake: original.intake,
     captures: original.captures,
     source_acquisitions: original.source_acquisitions,

@@ -12,8 +12,18 @@ import {
 } from '../src/index.js';
 import { serializeJob } from '../src/codec.js';
 import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  functionalCheckStatus,
+  type FunctionalEngineeringResult,
+} from '../../engineering-core/src/engineering-functions.js';
 import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
+import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
+import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import * as replacement from '../src/file-replacement.js';
@@ -300,6 +310,348 @@ const createReviewReady = async (runtime: IngestionJobService) => {
 };
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('dispatches an ordinary reviewed charger through the fitted battery hard charge limit', async () => {
+    const publication = [
+      '<h2>EX-1 regulated DC charger installation sheet</h2>',
+      '<p>This unit charges a battery from a DC supply. Feed the input pair with 10 to 16 VDC.</p>',
+      '<p>The battery pair operates from 22 to 28 VDC. Continuous charge delivery is 20 A.</p>',
+    ].join('');
+    const prepared = await prepare('10 A', '', await root(), publication);
+    const storage = await root();
+    const { runtime } = service(storage, prepared);
+    const store = new FileIngestionJobStore(storage);
+    const job = await createReviewReady(runtime);
+    const capture = prepared.acquisition.seed_capture;
+    const digest = capture.artifact.content_digest!;
+    const locator = 'Regulated DC charger installation sheet';
+    const fact = (
+      id: string,
+      quantity: string,
+      value: SourceGroundedFact['normalized']['value'],
+      unit: string,
+      basis: SourceGroundedFact['basis'],
+      direction: SourceGroundedFact['direction'],
+    ): SourceGroundedFact => ({
+      id,
+      quantity,
+      basis,
+      direction,
+      electrical_domain: direction === 'none' ? 'none' : 'dc',
+      mode: 'charge',
+      original: {
+        value: JSON.stringify(value),
+        unit,
+        presentation: 'source_value_reconstruction',
+      },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: 'charger.publication',
+      locator,
+      context_digest: digest,
+      conditions: [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    });
+    const inputs = { min: 10, max: 16 };
+    const outputs = { min: 22, max: 28 };
+    const facts = [
+      fact('charger.role', 'supported_function', 'dccharger', 'text', 'descriptive', 'none'),
+      fact('charger.input', 'input_voltage_range', inputs, 'V', 'operating', 'input'),
+      fact('charger.output', 'output_voltage_range', outputs, 'V', 'operating', 'output'),
+      fact('charger.current', 'charge_current', 20, 'A', 'continuous', 'output'),
+    ];
+    const proposal: AuthoredDraftProposal = {
+      version: 'authored-draft-proposal.v1',
+      draft: {
+        version: 'source-grounded-draft.v2',
+        authority: 'codex_prepared_unreviewed',
+        product: {
+          id: 'example-manufacturer.ex-1',
+          manufacturer: intake.manufacturer,
+          model: intake.product_model,
+          manufacturer_part_number: 'EX-1',
+          hardware_revision: null,
+          role_proposal: {
+            product_role: 'charger',
+            category: 'other',
+            source_fact_ids: ['charger.role'],
+          },
+        },
+        intended_use: 'Fictional fitted charge application',
+        sources: [
+          {
+            id: 'charger.publication',
+            url: capture.artifact.final_uri!,
+            publisher: intake.manufacturer,
+            model: intake.product_model,
+            retrieved_at: capture.artifact.retrieved_at!,
+            content_digest: digest,
+            document_revision: null,
+            identity_locator: locator,
+            rights: 'metadata_and_limited_facts_only',
+            redistribution_grant: 'not_established',
+          },
+        ],
+        facts,
+        holds: [],
+        ports: [
+          {
+            id: 'IN',
+            label: 'Input pair',
+            domain: 'dc',
+            direction: 'input',
+            voltage_v: inputs,
+            source_fact_ids: ['charger.input'],
+          },
+          {
+            id: 'BATT',
+            label: 'Battery pair',
+            domain: 'dc',
+            direction: 'output',
+            voltage_v: outputs,
+            source_fact_ids: ['charger.output'],
+          },
+        ],
+      },
+      proofs: [
+        {
+          source_id: 'charger.publication',
+          locator,
+          context_digest: digest,
+          start_byte: 0,
+          end_byte: capture.source!.body.bytes.length,
+        },
+      ],
+    };
+    await runtime.importAuthoredDraft(
+      job.id,
+      (await store.loadVersioned(job.id)).version,
+      proposal,
+    );
+    const reviewedSelection = async () => {
+      const { job: saved, version } = await store.loadVersioned(job.id);
+      const entry = saved.authored_draft_imports!.at(-1)!;
+      return {
+        expected_job_version: version,
+        proposal_digest: entry.proposal_digest,
+        review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
+        engineering_fact_ids: facts.slice(1).map(({ id }) => id),
+      };
+    };
+    const original = await reviewedSelection();
+    await runtime.reviewAuthoredFacts(job.id, {
+      version: 'authored-fact-review-request.v1',
+      expected_job_version: original.expected_job_version,
+      expected_snapshot: original.review_snapshot,
+      proposal_digest: original.proposal_digest,
+      actor_label: 'Fictional charger reviewer',
+      decisions: facts.map(({ id }) => ({
+        fact_id: id,
+        outcome: 'accept',
+        applicability: 'exact_model',
+        rationale: 'Exact input and regulated battery output are stated for this model.',
+        prior_decision_digest: null,
+      })),
+    });
+    const selection = await reviewedSelection();
+    const candidate = await runtime.previewAuthoredProductAdmission(job.id, selection);
+    const approval: ProductionApproval = {
+      ...approvalFor(prepared),
+      id: candidate.selection.id,
+      review_package: artifactReference('review_package', candidate.reviewPackage),
+      review_package_snapshot: reviewPackageSnapshot(candidate.reviewPackage),
+      semantic_snapshot: candidate.reviewPackage.semantic_snapshot,
+      promotion_decisions: {
+        approved_fields: candidate.selection.approved_fields,
+        evidence_acknowledged: true,
+        product_role: candidate.selection.product_role,
+        category: candidate.selection.category,
+        topology_evidence: candidate.selection.topology_evidence,
+      },
+    };
+    const destinationRoot = await root();
+    await runtime.submitApproval(job.id, approval, undefined, selection);
+    const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
+    expect(finished.final_result?.write_result.status).toBe('written');
+    const chargerPending = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+    expect(chargerPending.current).toBe(false);
+    await runtime.verifyEngineering(
+      job.id,
+      destinationRoot,
+      chargerPending.snapshot,
+      'Fictional engineering verifier',
+    );
+    const chargerVerified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+    const charger = validateComponentLibraryRecord(chargerVerified.record);
+    const chargerBeforeVerification = validateComponentLibraryRecord(chargerPending.record);
+    if (!charger.ok || !chargerBeforeVerification.ok) throw Error('Invalid fictional charger');
+
+    const battery = await admitTestProduct(
+      await prepareHtmlProduct(
+        'Fictional Heather Storage Pack',
+        'HT-32',
+        [
+          ['Product Role', 'Battery'],
+          ['Nominal battery voltage', '24 V'],
+          ['Nominal battery capacity', '100 Ah'],
+          ['Maximum continuous charge current', '8 A'],
+          ['Battery charging voltage range', '22 to 28 VDC'],
+          ['Continuous discharge current', '90 A'],
+          ['Peak discharge current', '110 A for 10 seconds'],
+          ['Recommended charging current', '6 A'],
+          ['Maximum batteries in series', '1'],
+          ['Maximum units in parallel', '1'],
+          ['DC bidirectional power port terminal', '20 to 29 VDC'],
+          ['Energy storage at DC port terminal', 'Stores and delivers DC energy'],
+        ],
+        'Fictional Heather Storage',
+        'table',
+        'engineering-ingestion-contract.v5',
+      ),
+      await root(),
+      {
+        approved_fields: [
+          'electrical.nominal_voltage_v',
+          'battery.nominal_capacity_ah',
+          'battery.charge_current.maximum_continuous_a',
+          'battery.charging_voltage_range_v',
+          'conditional_engineering',
+          'ports',
+          'capabilities',
+        ],
+        category: 'battery',
+        product_role: 'battery',
+      },
+    );
+    const fixture = completeSyntheticEnergyFixture(
+      2,
+      80,
+      100,
+      24,
+      { kind: 'vehicle', start_h: 0, end_h: 2, input_w: 400, initial_soc: 0.5 },
+      undefined,
+      undefined,
+      true,
+    );
+    const evaluate = (limit: number, verifiedCharger = true) => {
+      const input = structuredClone(fixture.handoff.input);
+      const installation = input.architecture.installation;
+      const bank = input.requirements.battery_banks[0]!;
+      for (const entry of installation.component_instances!) {
+        if (entry.id === 'storage') entry.component_id = battery.verified.id;
+        if (entry.id === 'charging.aux') entry.component_id = charger.value.id;
+      }
+      for (const binding of input.architecture.power_topology.bindings) {
+        if (binding.instance_id === 'storage') binding.port_id = 'terminal';
+      }
+      bank.fitted_basis = {
+        instance_id: 'storage',
+        assumption_id: 'hypothetical',
+        members: [
+          {
+            unit_id: 'project.heather-installed-pack',
+            component_id: battery.verified.id,
+            publication_applicability: 'confirmed',
+            observed_terminal_voltage_v: 24,
+          },
+        ],
+        charge: {
+          version: 'conditional-battery-charge.v1',
+          operating_envelope: 'established',
+          observed_terminal_voltage_v: 24,
+        },
+      };
+      const plan = input.requirements.operational_plan!;
+      plan.version = 'operational-plan.v2';
+      plan.charging_control = {
+        version: 'shared-charging-control.v1',
+        bank_id: 'storage',
+        assumption_id: 'hypothetical',
+        coordination: 'battery_current_feedback',
+        load_step_response: 'confirmed',
+        bms_response: 'confirmed',
+        sources: [
+          {
+            source_id: 'aux',
+            voltage_target_v: 27,
+            stage: 'bulk',
+            reverse_current_blocking: 'confirmed',
+          },
+        ],
+        intervals: [{ start_h: 0, end_h: 2, battery_current_limit_a: limit, charge_enabled: true }],
+      };
+      const catalog = fixture.handoff.catalog.map((record) =>
+        record.id === 'fixture.operational.ocpd'
+          ? record
+          : record.conditional_engineering?.kind === 'battery_bank'
+            ? battery.verified
+            : verifiedCharger
+              ? charger.value
+              : chargerBeforeVerification.value,
+      );
+      return evaluateInstalledSystem(input, catalog);
+    };
+    const chargerDuty = (
+      report: NonNullable<ReturnType<typeof evaluate>['operational_adequacy']>,
+    ) => {
+      const trace = report.dispatched_checks[0]?.trace as
+        { functional_engineering?: FunctionalEngineeringResult } | undefined;
+      const functional = trace?.functional_engineering;
+      const check = functional?.checks.find(({ id }) => id.endsWith('charger-use.real_power'));
+      return check && functionalCheckStatus(check, functional!.version);
+    };
+    const cases = [
+      { limit: 6, expectedCurrent: 6, code: 'battery.charge_acceptance.pass' },
+      { limit: 8, expectedCurrent: 8, code: 'battery.charge_acceptance.recommended_exceeded' },
+      {
+        limit: 12,
+        expectedCurrent: 10,
+        code: 'battery.charge_acceptance.maximum_continuous_exceeded',
+      },
+    ].map(({ limit, expectedCurrent, code }) => {
+      const passport = evaluate(limit);
+      const report = passport.operational_adequacy!;
+      const trace = report.dispatched_checks[0]?.trace as
+        | {
+            conditional_battery_charge_acceptance?: {
+              code: string;
+              currentBalance?: { battery_charge_a?: number };
+            };
+            functional_engineering?: { checks: readonly { id: string; truth: string }[] };
+          }
+        | undefined;
+      expect(
+        trace?.conditional_battery_charge_acceptance?.code,
+        JSON.stringify({ causes: report.causes, sources: report.source_metrics }),
+      ).toBe(code);
+      expect(
+        trace?.conditional_battery_charge_acceptance?.currentBalance?.battery_charge_a,
+      ).toBeCloseTo(expectedCurrent);
+      expect(
+        trace?.functional_engineering?.checks.find(({ id }) =>
+          id.endsWith('charger-use.programmed_current'),
+        )?.truth,
+      ).toBe('YES');
+      expect(chargerDuty(report)).toBe('satisfied');
+      return { limit, report };
+    });
+    const pending = evaluate(6, false).operational_adequacy!;
+    expect(pending.causes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          subject: 'review:charging.aux',
+          input: 'product_review_required',
+        }),
+      ]),
+    );
+    captureEngineeringProof('ordinary-fitted-charger-battery', {
+      charger: { publication, approval, verification: chargerVerified.snapshot },
+      battery: battery.review,
+      cases,
+      charger_before_verification: pending,
+    });
+  }, 240_000);
+
   it.each([
     ['fuse', 'primary', 'dc'],
     ['fuse', 'supplemental', 'ac'],

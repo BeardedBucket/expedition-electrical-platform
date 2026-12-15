@@ -4,10 +4,12 @@ import { deterministicSerialize } from './production-contracts.js';
 import { parseExactUnitValue, resolveUnit } from './units.js';
 
 const terminal =
-  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working (?:dc|ac) voltage|continuous dc current|(?:dc|ac) fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working (?:dc|ac) voltage|continuous dc current|timed dc service|(?:dc|ac) fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
+export const hasTimedDcServiceLabel = (fact: QualifiedFactArtifact) =>
+  terminal.exec(fact.metadata.source_label?.trim() ?? '')?.[2].toLowerCase() === 'timed dc service';
 
 const cableLabel =
   /^(?:(?:factory |preterminated )?(?:dc )?cable (?:ends|end points|length|conductor (?:area|material)|insulation(?: type)?|field end))$/i;
@@ -95,6 +97,29 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
   const label = match[2].toLowerCase();
   const raw = String(fact.metadata.raw_value).trim();
   const sourceUnit = fact.metadata.source_unit;
+  if (label === 'timed dc service') {
+    // Normal loss-of-leg service needs a published time/current pair. A
+    // terminal fault energy limit cannot authorize that service use.
+    const published =
+      /^(\d+(?:\.\d+)?)\s*A for (\d+(?:\.\d+)?)\s*s(?:; minimum repeat interval (\d+(?:\.\d+)?)\s*s)?$/i.exec(
+        raw,
+      );
+    if (!published || sourceUnit) return undefined;
+    const [maximum_a, maximum_s, minimum_repeat_interval_s] = published.slice(1).map(Number);
+    if (
+      ![maximum_a, maximum_s, ...(published[3] ? [minimum_repeat_interval_s] : [])].every(
+        (value) => Number.isFinite(value) && value > 0,
+      )
+    )
+      return undefined;
+    return {
+      point,
+      kind: 'termination_rating',
+      property: 'service_transient',
+      domain: 'dc',
+      value: { maximum_a, maximum_s, ...(published[3] ? { minimum_repeat_interval_s } : {}) },
+    };
+  }
   const electrical = {
     'working dc voltage': ['working_voltage_v', 'VDC', 'dc'],
     'continuous dc current': ['continuous_a', 'A', 'dc'],

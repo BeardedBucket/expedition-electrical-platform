@@ -54,6 +54,7 @@ import {
 import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
+  readonly preparation_revision?: 'engineering-ingestion-contract.v5';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -213,6 +214,7 @@ export const buildProductionProductCandidate = (
   input: ProductionCandidateBridgeInput,
 ): ProductionCandidateBridgeResult => {
   const interpretation = buildReviewedSemanticInterpretation({
+    preparation_revision: input.preparation_revision,
     intake: input.intake,
     source_acquisitions: input.source_acquisitions,
     facts: input.facts,

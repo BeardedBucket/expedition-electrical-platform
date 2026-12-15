@@ -35,6 +35,7 @@ export function bindProductionSupply(
   const { intake, proposals, captures, reconciliation, source_acquisitions, qualified_facts } =
     preparation;
   const rebuilt = buildProductionProductCandidate({
+    preparation_revision: preparation.preparation_revision,
     intake,
     proposals,
     captures,

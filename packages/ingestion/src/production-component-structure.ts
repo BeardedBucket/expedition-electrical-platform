@@ -44,6 +44,7 @@ import {
   composeCableConstraints,
   hasCableConstraintLabel,
   hasTerminalConstraintLabel,
+  hasTimedDcServiceLabel,
   qualifyTerminalConstraints,
 } from './production-terminal-constraints.js';
 import {
@@ -82,6 +83,13 @@ import { composeSplitPhase, splitPhaseObservationGroup } from './production-ac-s
 import { acCoordinationGroup, composeAcCoordination } from './production-ac-coordination.js';
 import { acDutyGroup, composeAcDuty } from './production-ac-duty.js';
 import { circuitEnvelopeMember, composeCircuitEnvelopes } from './production-circuit-envelope.js';
+import { composeParallelDc, parallelDcAtom } from './production-parallel-dc.js';
+import {
+  composeSourceConnectors,
+  composeSourceConnectorAssociations,
+  isSourceConnector,
+  isSourceConnectorAssociation,
+} from './production-connector-inventory.js';
 import {
   composeInstallationSettings,
   isAdvancedInstallationSetting,
@@ -92,6 +100,8 @@ export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
 export const GENERATION_COMPOSITION_REVISION = 'production-generation.v1';
+export const STORAGE_COMPOSITION_REVISION = 'production-energy-storage.v1';
+export const CONNECTOR_COMPOSITION_REVISION = 'production-connector-inventory.v1';
 export const INSTALLATION_PART_IDENTITY_REVISION = 'production-installation-parts.v1';
 export const PHYSICAL_TERMINAL_COMPOSITION_REVISION = 'production-physical-terminals.v1';
 export const isProductionComponentStructure = (revision: string | undefined) =>
@@ -110,6 +120,8 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === AC_OPERATION_COMPOSITION_REVISION ||
   revision === AC_CONNECTION_COMPOSITION_REVISION ||
   revision === GENERATION_COMPOSITION_REVISION ||
+  revision === STORAGE_COMPOSITION_REVISION ||
+  revision === CONNECTOR_COMPOSITION_REVISION ||
   revision === DC_OPERATING_COMPOSITION_REVISION;
 
 const identifier = '[a-z0-9][a-z0-9._-]*';
@@ -134,6 +146,20 @@ const pathLabel = new RegExp(
   'i',
 );
 const generationLabel = new RegExp(`^(ac|dc) generation at port (${identifier})$`, 'i');
+const storageLabel = new RegExp(`^energy storage at dc port (${identifier})$`, 'i');
+const readStorage = (fact: QualifiedFactArtifact) => {
+  const port = storageLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
+  if (
+    !port ||
+    fact.metadata.source_unit ||
+    !allowOwnedRow(fact, /^(?:battery terminal functions|energy storage specifications)$/i) ||
+    !/^stores and delivers dc energy$/i.test(String(fact.metadata.raw_value).trim())
+  )
+    return undefined;
+  // A bidirectional interface alone establishes neither energy storage nor
+  // charge or discharge ratings. The source declares the function explicitly.
+  return { id: 'storage.' + port, type: 'energy_storage', port_ids: [port] };
+};
 const readGeneration = (fact: QualifiedFactArtifact) => {
   const label = generationLabel.exec(fact.metadata.source_label?.trim() ?? '');
   if (
@@ -177,6 +203,8 @@ const auxiliaryTargets = [
   'connection_points',
   'physical_connection_model',
   'interaction_endpoints',
+  'physical_connectors',
+  'physical_connector_associations',
   'conductive_relationships',
   'switching',
   'installation_requirements',
@@ -433,6 +461,10 @@ const endpointLabel = new RegExp(
 const contactLabel = new RegExp(`^conductive (?:contact|relationship) (${identifier})$`, 'i');
 const contactVoltageLabel = new RegExp(
   `^conductive (?:contact|relationship) (${identifier}): maximum dc voltage$`,
+  'i',
+);
+const contactCurrentLabel = new RegExp(
+  `^conductive (?:contact|relationship) (${identifier}): continuous dc current$`,
   'i',
 );
 const positionLabel = new RegExp(`^switch position (${identifier})$`, 'i');
@@ -1170,6 +1202,17 @@ function auxiliaryValue(
       ? uniqueFacts(endpoints, (item) => item.id)
       : undefined;
   }
+  if (target === 'physical_connectors')
+    return composeSourceConnectors(facts, (fact) =>
+      allowOwnedRow(fact, /^(?:physical connector inventory|connector specifications)$/i),
+    ) as unknown as JsonValue;
+  if (target === 'physical_connector_associations')
+    return composeSourceConnectorAssociations(facts, (fact) =>
+      allowOwnedRow(
+        fact,
+        /^(?:connector mounting|connector specifications|connector and interface inventory)$/i,
+      ),
+    ) as unknown as JsonValue;
   if (target === 'conductive_relationships') {
     const relationships = facts
       .filter((fact) => contactLabel.test(label(fact)))
@@ -1214,20 +1257,55 @@ function auxiliaryValue(
     const limits =
       ratings.every((item) => item !== undefined) && uniqueFacts(ratings, (item) => item.id);
     if (!limits) return undefined;
+    const currentRows = facts
+      .filter((fact) => contactCurrentLabel.test(label(fact)))
+      .map((fact) => {
+        const id = contactCurrentLabel.exec(label(fact))![1].toLowerCase();
+        const current = exactAmount(raw(fact), fact.metadata.source_unit, 'A');
+        return current &&
+          distinct.some((item) => item.id === id) &&
+          allowOwnedRow(
+            fact,
+            /^(?:conductive relationships|contact carry ratings|parallel wiring specifications)$/i,
+          )
+          ? { id, current }
+          : undefined;
+      });
+    const currentLimits =
+      currentRows.every((item) => item !== undefined) &&
+      uniqueFacts(currentRows, (item) => item.id);
+    if (!currentLimits) return undefined;
     return distinct.map((relationship) => {
       const rating = limits.find(({ id }) => id === relationship.id);
-      return rating
+      const current = currentLimits.find(({ id }) => id === relationship.id);
+      return rating || current
         ? {
             ...relationship,
             constraints: [
-              {
-                id: 'maximum-dc-working-voltage',
-                domain: 'dc',
-                quantity: 'voltage',
-                kind: 'absolute_maximum',
-                unit: 'V',
-                value: rating.volts,
-              },
+              ...(rating
+                ? [
+                    {
+                      id: 'maximum-dc-working-voltage',
+                      domain: 'dc',
+                      quantity: 'voltage',
+                      kind: 'absolute_maximum',
+                      unit: 'V',
+                      value: rating.volts,
+                    },
+                  ]
+                : []),
+              ...(current
+                ? [
+                    {
+                      id: 'continuous-dc-current',
+                      domain: 'dc',
+                      quantity: 'current',
+                      kind: 'continuous_rating',
+                      unit: 'A',
+                      value: current.current,
+                    },
+                  ]
+                : []),
             ],
           }
         : relationship;
@@ -1417,7 +1495,7 @@ function physicalTerminalModel(facts: readonly QualifiedFactArtifact[]): JsonVal
   const groups = [
     ...new Map(terminals.map((terminal) => [terminal!.port.id, terminal!.port])).values(),
   ].sort((a, b) => a.id.localeCompare(b.id));
-  return {
+  const terminalModel = {
     version: 'physical-connection-model.v1',
     terminals: terminals.map((terminal) => {
       const { port, ...row } = terminal!;
@@ -1437,7 +1515,29 @@ function physicalTerminalModel(facts: readonly QualifiedFactArtifact[]): JsonVal
         .flatMap((terminal) => terminal!.source_fact_ids)
         .sort(),
     })),
-  } as JsonValue;
+  } as unknown as NonNullable<ComponentLibraryRecord['physical_connection_model']>;
+  const declarationsOfParallel = facts.filter(parallelDcAtom);
+  if (!declarationsOfParallel.length) return terminalModel as unknown as JsonValue;
+  const contactFacts = facts.filter((fact) =>
+    contactLabel.test(fact.metadata.source_label?.trim() ?? ''),
+  );
+  const contacts = composeComponentStructure(
+    'conductive_relationships',
+    contactFacts,
+  ) as unknown as ComponentLibraryRecord['conductive_relationships'];
+  const parallel = composeParallelDc(
+    declarationsOfParallel,
+    sourceRefId(facts[0]),
+    terminalModel.groups,
+    terminalModel.terminals,
+    contacts ?? [],
+    (fact) =>
+      allowOwnedRow(
+        fact,
+        /^(?:parallel wiring specifications|terminal specifications|open leg response|fault test specifications)$/i,
+      ),
+  );
+  return parallel ? ({ ...terminalModel, ...parallel } as unknown as JsonValue) : undefined;
 }
 
 /** The existing component schema owns these structures. Source rows establish
@@ -1550,16 +1650,21 @@ export function composeComponentStructure(
   if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts, sourceContractV4);
   const isGeneration = (fact: QualifiedFactArtifact) =>
     generationLabel.test(fact.metadata.source_label?.trim() ?? '');
+  const isStorage = (fact: QualifiedFactArtifact) =>
+    storageLabel.test(fact.metadata.source_label?.trim() ?? '');
   const generation =
     target === 'capabilities' && sourceContractV4
       ? facts.filter(isGeneration).map(readGeneration)
       : [];
+  const storage =
+    target === 'capabilities' && sourceContractV4 ? facts.filter(isStorage).map(readStorage) : [];
   if (!generation.every((claim) => claim !== undefined)) return undefined;
+  if (!storage.every((claim) => claim !== undefined)) return undefined;
   const paths = facts
     .filter(
       (fact) =>
         !dcOperatingLabel.test(fact.metadata.source_label?.trim() ?? '') &&
-        !(target === 'capabilities' && sourceContractV4 && isGeneration(fact)),
+        !(target === 'capabilities' && sourceContractV4 && (isGeneration(fact) || isStorage(fact))),
     )
     .map(readPath);
   const distinct =
@@ -1593,6 +1698,7 @@ export function composeComponentStructure(
             port_ids: [path.from_port, path.to_port].sort(),
           })),
           ...generation.map((claim) => claim.generation),
+          ...storage,
         ],
         (entry) => entry.id,
       );
@@ -1603,6 +1709,7 @@ export function productionComponentProposals(
   extended = false,
   sourceBasis = false,
   sourceContractV4 = false,
+  sourceContractV5 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -1646,6 +1753,27 @@ export function productionComponentProposals(
     else pvPhysicalPortHeld.push(...members);
   }
   const pathRows = all.filter((fact) => pathLabel.test(labels(fact)));
+  const storageRows = sourceContractV5 ? all.filter((fact) => storageLabel.test(labels(fact))) : [];
+  const storageHeld = storageRows.filter((fact) => {
+    const claim = readStorage(fact);
+    return (
+      !claim ||
+      !ports.some((row) => {
+        const port = readPort(row);
+        return (
+          port?.id === claim.port_ids[0] &&
+          port.domain === 'dc' &&
+          port.direction === 'bidirectional' &&
+          row.source_capture.digest === fact.source_capture.digest
+        );
+      }) ||
+      pathRows.some(
+        (row) =>
+          readPath(row)?.id === claim.id ||
+          row.source_capture.digest !== fact.source_capture.digest,
+      )
+    );
+  });
   // A generating port owns a source role independently from wiring, port
   // voltage and conversion. Exact same-publication output scope is required.
   const generationRows = sourceContractV4
@@ -1735,6 +1863,8 @@ export function productionComponentProposals(
     connection_points: [pointLabel, torqueLabel, ...(sourceContractV4 ? [signalPointLabel] : [])],
     physical_connection_model: [],
     interaction_endpoints: [endpointLabel],
+    physical_connectors: [],
+    physical_connector_associations: [],
     conductive_relationships: [contactLabel],
     switching: [positionLabel, controlledLabel],
     installation_requirements: [partLabel, settingLabel],
@@ -1759,32 +1889,42 @@ export function productionComponentProposals(
             ? (extended && (hasFuseApplicationLabel(fact) || hasFuseTopologyLabel(fact))) ||
               (sourceContractV4 &&
                 (isBreakerApplication(fact) || isBreakerTopology(fact) || isFuseHolderFact(fact)))
-            : target === 'conditional_engineering'
-              ? (sourceContractV4 && isContactCarryFact(fact)) ||
-                (sourceBasis &&
-                  isBatteryBankRow(fact) &&
-                  all.some((row) =>
-                    ['max_series', 'max_parallel', 'combined_supported'].includes(
-                      bankMember(row)?.[0] ?? '',
-                    ),
-                  ))
-              : target === 'operating_exclusion_controls'
-                ? sourceContractV4 && !!exclusionControlGroup(fact)
-                : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
+            : target === 'physical_connectors'
+              ? sourceContractV5 && isSourceConnector(fact)
+              : target === 'physical_connector_associations'
+                ? sourceContractV5 && isSourceConnectorAssociation(fact)
+                : target === 'conditional_engineering'
+                  ? (sourceContractV4 && isContactCarryFact(fact)) ||
+                    (sourceBasis &&
+                      isBatteryBankRow(fact) &&
+                      all.some((row) =>
+                        ['max_series', 'max_parallel', 'combined_supported'].includes(
+                          bankMember(row)?.[0] ?? '',
+                        ),
+                      ))
+                  : target === 'operating_exclusion_controls'
+                    ? sourceContractV4 && !!exclusionControlGroup(fact)
+                    : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
     ),
   ]);
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
   const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
   const contactLimits = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of sourceContractV4 ? all : []) {
-    const contact = contactVoltageLabel.exec(labels(fact))?.[1].toLowerCase();
+    const voltage = contactVoltageLabel.exec(labels(fact));
+    const current = sourceContractV5 ? contactCurrentLabel.exec(labels(fact)) : null;
+    const contact = voltage
+      ? 'voltage.' + voltage[1].toLowerCase()
+      : current
+        ? 'current.' + current[1].toLowerCase()
+        : undefined;
     if (contact) contactLimits.set(contact, [...(contactLimits.get(contact) ?? []), fact]);
   }
-  const contactVoltageHeld: QualifiedFactArtifact[] = [];
+  const contactRatingHeld: QualifiedFactArtifact[] = [];
   for (const ratings of contactLimits.values()) {
     if (composeComponentStructure('conductive_relationships', [...contactRows, ...ratings]))
       contactRows.push(...ratings);
-    else contactVoltageHeld.push(...ratings);
+    else contactRatingHeld.push(...ratings);
   }
   const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
   const pointOwners = pointRows.map(readPhysicalPoint).filter((point) => point !== undefined);
@@ -1805,6 +1945,7 @@ export function productionComponentProposals(
   const conductorRows = sourceContractV4
     ? all.filter((fact) => conductorLabel.test(labels(fact)))
     : [];
+  const parallelHeld: QualifiedFactArtifact[] = [];
   if (conductorRows.length)
     auxiliaryRows
       .find(([target]) => target === 'physical_connection_model')![1]
@@ -1813,6 +1954,40 @@ export function productionComponentProposals(
         ...pointRows.filter((fact) => pointLabel.test(labels(fact))),
         ...ports.filter((fact) => connectionLabel.test(labels(fact))),
       );
+  const physical = auxiliaryRows.find(([target]) => target === 'physical_connection_model')![1];
+  const groupsByPort = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of sourceContractV5 ? all : []) {
+    const atom = parallelDcAtom(fact);
+    if (atom) groupsByPort.set(atom.group, [...(groupsByPort.get(atom.group) ?? []), fact]);
+  }
+  const declarations = [...groupsByPort.values()].sort(
+    (a, b) => Number(!parallelDcAtom(a[0])?.pole) - Number(!parallelDcAtom(b[0])?.pole),
+  );
+  for (const rows of declarations) {
+    const linkRow = rows.find((row) => parallelDcAtom(row)?.member === 'common conductive contact');
+    const link = linkRow && String(linkRow.metadata.raw_value).trim().toLowerCase();
+    const connectionFact =
+      link &&
+      contactRows.find((fact) => contactLabel.exec(labels(fact))?.[1]?.toLowerCase() === link);
+    // The same reviewed port, conductor role and named contact anchor each
+    // physically coupled pair. Optional fault tests can remain held alone.
+    const anchor = connectionFact && !physical.includes(connectionFact) ? [connectionFact] : [];
+    const usable = (claims: QualifiedFactArtifact[]) =>
+      composeComponentStructure(
+        'physical_connection_model',
+        [...physical, ...anchor, ...claims],
+        true,
+      );
+    if (physical.length && usable(rows)) physical.push(...anchor, ...rows);
+    else {
+      const faults = rows.filter((row) => parallelDcAtom(row)!.member.startsWith('fault '));
+      const base = rows.filter((row) => !faults.includes(row));
+      if (physical.length && faults.length && usable(base)) {
+        physical.push(...anchor, ...base);
+        parallelHeld.push(...faults);
+      } else parallelHeld.push(...rows);
+    }
+  }
   pointRows.push(
     ...conductorRows.filter(
       (fact) =>
@@ -1822,7 +1997,12 @@ export function productionComponentProposals(
     ),
   );
   const constraints = qualifyTerminalConstraints(
-    extended ? all.filter(hasTerminalConstraintLabel) : [],
+    extended
+      ? all.filter(
+          (fact) =>
+            hasTerminalConstraintLabel(fact) && (sourceContractV5 || !hasTimedDcServiceLabel(fact)),
+        )
+      : [],
     pointOwners,
     (fact) =>
       pointRows.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
@@ -2120,6 +2300,10 @@ export function productionComponentProposals(
       | 'circuit_protection.breaker_application'
       | 'circuit_protection.fuse_holder_assembly'
       | 'capabilities.generation'
+      | 'capabilities.energy_storage'
+      | 'physical_connection_model.parallel_dc'
+      | 'physical_connector_associations.unresolved'
+      | 'conductive_relationships.current'
       | 'ac_equipment.operating_modes'
       | 'tested_dc_protection_combinations.publication'
     ),
@@ -2128,15 +2312,28 @@ export function productionComponentProposals(
     ['ports', ports],
     [
       'capabilities',
-      [...pathRows, ...generationRows.filter((fact) => !generationHeld.includes(fact))],
+      [
+        ...pathRows,
+        ...generationRows.filter((fact) => !generationHeld.includes(fact)),
+        ...storageRows.filter((fact) => !storageHeld.includes(fact)),
+      ],
     ],
     ['capabilities.generation', generationHeld],
+    ['capabilities.energy_storage', storageHeld],
+    ['physical_connection_model.parallel_dc', parallelHeld],
     ['power_paths', [...pathRows, ...dcRows.filter((fact) => !incompleteDc.includes(fact))]],
     ['power_paths.dc_conversion', incompleteDc],
     ['battery_discharge_service', dischargeMembers],
     ['battery_discharge_service.timed', partialTimed],
     ['connection_points.constraints', constraints.held],
-    ['conductive_relationships.voltage', contactVoltageHeld],
+    [
+      'conductive_relationships.voltage',
+      contactRatingHeld.filter((fact) => contactVoltageLabel.test(labels(fact))),
+    ],
+    [
+      'conductive_relationships.current',
+      contactRatingHeld.filter((fact) => contactCurrentLabel.test(labels(fact))),
+    ],
     ['ports.reverse_input_blocking', reverseHeld.map(({ fact }) => fact)],
     ['ports.pv_input_limits', pvPhysicalPortHeld],
     ['ports.circuit_operating_envelopes', envelopeHeld],
@@ -2162,6 +2359,67 @@ export function productionComponentProposals(
     'conductive_relationships',
     contactRows,
   ) as unknown as ComponentLibraryRecord['conductive_relationships'];
+  const rootFacts = (target: AuxiliaryRoot) => auxiliaryRows.find(([key]) => key === target)![1];
+  const connectors = composeComponentStructure(
+    'physical_connectors',
+    rootFacts('physical_connectors'),
+  ) as unknown as ComponentLibraryRecord['physical_connectors'];
+  const connectorAssociations = rootFacts('physical_connector_associations');
+  const endpointIds = new Set(
+    (
+      composeComponentStructure(
+        'interaction_endpoints',
+        rootFacts('interaction_endpoints'),
+      ) as unknown as ComponentLibraryRecord['interaction_endpoints']
+    )?.map(({ id }) => id),
+  );
+  const associationHeld = connectorAssociations.filter((fact) => {
+    const [association] =
+      (composeComponentStructure('physical_connector_associations', [
+        fact,
+      ]) as unknown as ComponentLibraryRecord['physical_connector_associations']) ?? [];
+    if (
+      !association ||
+      !connectors?.some(({ id }) => id === association.connector_id) ||
+      rootFacts('physical_connectors').some(
+        (connector) => connector.source_capture.digest !== fact.source_capture.digest,
+      )
+    )
+      return true;
+    const { id, kind } = association.target;
+    if (kind === 'interaction_endpoint')
+      return (
+        !endpointIds.has(id) ||
+        rootFacts('interaction_endpoints').some(
+          (row) => row.source_capture.digest !== fact.source_capture.digest,
+        )
+      );
+    if (kind === 'port')
+      return (
+        !portValues?.some((port) => port.id === id) ||
+        ports.some((row) => row.source_capture.digest !== fact.source_capture.digest)
+      );
+    if (
+      !pointValues?.some((point) => point.id === id) ||
+      pointRows.some((row) => row.source_capture.digest !== fact.source_capture.digest)
+    )
+      return true;
+    return (
+      kind === 'terminal' &&
+      !conductorRows.some(
+        (row) =>
+          conductorLabel.exec(labels(row))?.[1].toLowerCase() === id &&
+          row.source_capture.digest === fact.source_capture.digest,
+      )
+    );
+  });
+  connectorAssociations.splice(
+    0,
+    connectorAssociations.length,
+    ...connectorAssociations.filter((fact) => !associationHeld.includes(fact)),
+  );
+  if (associationHeld.length)
+    sources.push(['physical_connector_associations.unresolved', associationHeld]);
   return sources
     .filter(([, facts]) => facts.length)
     .map(([target, facts]) => {
@@ -2418,93 +2676,102 @@ export function productionComponentProposals(
         provenance: {
           method: 'rule',
           rule_version:
-            !reviewed && facts.some((fact) => generationLabel.test(labels(fact)))
-              ? GENERATION_COMPOSITION_REVISION
-              : !reviewed && facts.every(isFuseHolderFact)
-                ? FUSE_HOLDER_COMPOSITION_REVISION
-                : reviewed
-                  ? REVIEWED_STRUCTURE_COMPOSITION_REVISION
-                  : target.startsWith('tested_dc_protection_combinations')
-                    ? TESTED_PROTECTION_COMPOSITION_REVISION
-                    : target === 'operating_exclusion_controls'
-                      ? EXCLUSION_CONTROL_COMPOSITION_REVISION
-                      : facts.some((fact) => isBreakerApplication(fact) || isBreakerTopology(fact))
-                        ? BREAKER_COMPOSITION_REVISION
-                        : facts.some(
-                              (fact) =>
-                                acConnectionGroup(fact) ||
-                                splitPhaseObservationGroup(fact) ||
-                                acCoordinationGroup(fact) ||
-                                acDutyGroup(fact),
-                            )
-                          ? AC_CONNECTION_COMPOSITION_REVISION
-                          : target === 'conditional_engineering'
-                            ? facts.every(isContactCarryFact)
-                              ? CONTACT_CARRY_COMPOSITION_REVISION
-                              : BATTERY_BANK_COMPOSITION_REVISION
-                            : target === 'physical_connection_model' ||
-                                (target.startsWith('ports') &&
-                                  facts.some(
-                                    (fact) =>
-                                      pvPhysicalPortLabel.test(labels(fact)) ||
-                                      dcPortDutyLabel.test(labels(fact)) ||
-                                      circuitEnvelopeMember(fact),
-                                  )) ||
-                                (target.startsWith('power_paths') && facts.some(isSolarPathDuty)) ||
-                                (sourceContractV4 &&
-                                  target === 'connection_points' &&
-                                  facts.some(
-                                    (fact) =>
-                                      acTerminalRatingLabel.test(labels(fact)) ||
-                                      conductorLabel.test(labels(fact)) ||
-                                      signalPointLabel.test(labels(fact)),
-                                  )) ||
-                                (sourceContractV4 &&
-                                  target === 'ac_equipment' &&
-                                  facts.some(
-                                    (fact) =>
-                                      extendedAcPortRole.test(
-                                        acServiceLabel.exec(labels(fact))?.[1].toLowerCase() ?? '',
-                                      ) ||
-                                      /^single-phase ac service\s*:\s*(?:shore|generator|inverter|off) configuration$/i.test(
-                                        labels(fact),
-                                      ),
-                                  ))
-                              ? PHYSICAL_TERMINAL_COMPOSITION_REVISION
-                              : target === 'installation_requirements' &&
-                                  sourceContractV4 &&
-                                  facts.some(
-                                    (fact) =>
-                                      installationTerminationLabel.test(labels(fact)) ||
-                                      isAdvancedInstallationSetting(fact) ||
-                                      ambientOutputLabel.test(labels(fact)) ||
-                                      (partLabel.test(labels(fact)) &&
-                                        identifiedPart.test(
-                                          String(fact.metadata.raw_value).trim(),
-                                        )),
-                                  )
-                                ? INSTALLATION_PART_IDENTITY_REVISION
-                                : facts.some(
-                                      (fact) =>
-                                        isKitObservation(fact) || isMountingObservation(fact),
-                                    )
-                                  ? INSTALLATION_LAYOUT_REVISION
-                                  : facts.some(isAcOperationObservation)
-                                    ? AC_OPERATION_COMPOSITION_REVISION
-                                    : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
-                                      ? DC_OPERATING_COMPOSITION_REVISION
-                                      : facts.some(
-                                            (fact) =>
-                                              hasTerminalConstraintLabel(fact) ||
-                                              hasCableConstraintLabel(fact) ||
-                                              reversePortLabel.test(labels(fact)) ||
-                                              installationThermalLabel.test(labels(fact)) ||
-                                              hasFuseTopologyLabel(fact) ||
-                                              hasFuseApplicationLabel(fact) ||
-                                              hasFuseCurveLabel(fact),
-                                          )
-                                        ? COMPONENT_CONSTRAINTS_REVISION
-                                        : COMPONENT_STRUCTURE_REVISION,
+            !reviewed &&
+            facts.some((fact) => isSourceConnector(fact) || isSourceConnectorAssociation(fact))
+              ? CONNECTOR_COMPOSITION_REVISION
+              : !reviewed && facts.some((fact) => storageLabel.test(labels(fact)))
+                ? STORAGE_COMPOSITION_REVISION
+                : !reviewed && facts.some((fact) => generationLabel.test(labels(fact)))
+                  ? GENERATION_COMPOSITION_REVISION
+                  : !reviewed && facts.every(isFuseHolderFact)
+                    ? FUSE_HOLDER_COMPOSITION_REVISION
+                    : reviewed
+                      ? REVIEWED_STRUCTURE_COMPOSITION_REVISION
+                      : target.startsWith('tested_dc_protection_combinations')
+                        ? TESTED_PROTECTION_COMPOSITION_REVISION
+                        : target === 'operating_exclusion_controls'
+                          ? EXCLUSION_CONTROL_COMPOSITION_REVISION
+                          : facts.some(
+                                (fact) => isBreakerApplication(fact) || isBreakerTopology(fact),
+                              )
+                            ? BREAKER_COMPOSITION_REVISION
+                            : facts.some(
+                                  (fact) =>
+                                    acConnectionGroup(fact) ||
+                                    splitPhaseObservationGroup(fact) ||
+                                    acCoordinationGroup(fact) ||
+                                    acDutyGroup(fact),
+                                )
+                              ? AC_CONNECTION_COMPOSITION_REVISION
+                              : target === 'conditional_engineering'
+                                ? facts.every(isContactCarryFact)
+                                  ? CONTACT_CARRY_COMPOSITION_REVISION
+                                  : BATTERY_BANK_COMPOSITION_REVISION
+                                : target === 'physical_connection_model' ||
+                                    (target.startsWith('ports') &&
+                                      facts.some(
+                                        (fact) =>
+                                          pvPhysicalPortLabel.test(labels(fact)) ||
+                                          dcPortDutyLabel.test(labels(fact)) ||
+                                          circuitEnvelopeMember(fact),
+                                      )) ||
+                                    (target.startsWith('power_paths') &&
+                                      facts.some(isSolarPathDuty)) ||
+                                    (sourceContractV4 &&
+                                      target === 'connection_points' &&
+                                      facts.some(
+                                        (fact) =>
+                                          acTerminalRatingLabel.test(labels(fact)) ||
+                                          conductorLabel.test(labels(fact)) ||
+                                          signalPointLabel.test(labels(fact)),
+                                      )) ||
+                                    (sourceContractV4 &&
+                                      target === 'ac_equipment' &&
+                                      facts.some(
+                                        (fact) =>
+                                          extendedAcPortRole.test(
+                                            acServiceLabel.exec(labels(fact))?.[1].toLowerCase() ??
+                                              '',
+                                          ) ||
+                                          /^single-phase ac service\s*:\s*(?:shore|generator|inverter|off) configuration$/i.test(
+                                            labels(fact),
+                                          ),
+                                      ))
+                                  ? PHYSICAL_TERMINAL_COMPOSITION_REVISION
+                                  : target === 'installation_requirements' &&
+                                      sourceContractV4 &&
+                                      facts.some(
+                                        (fact) =>
+                                          installationTerminationLabel.test(labels(fact)) ||
+                                          isAdvancedInstallationSetting(fact) ||
+                                          ambientOutputLabel.test(labels(fact)) ||
+                                          (partLabel.test(labels(fact)) &&
+                                            identifiedPart.test(
+                                              String(fact.metadata.raw_value).trim(),
+                                            )),
+                                      )
+                                    ? INSTALLATION_PART_IDENTITY_REVISION
+                                    : facts.some(
+                                          (fact) =>
+                                            isKitObservation(fact) || isMountingObservation(fact),
+                                        )
+                                      ? INSTALLATION_LAYOUT_REVISION
+                                      : facts.some(isAcOperationObservation)
+                                        ? AC_OPERATION_COMPOSITION_REVISION
+                                        : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
+                                          ? DC_OPERATING_COMPOSITION_REVISION
+                                          : facts.some(
+                                                (fact) =>
+                                                  hasTerminalConstraintLabel(fact) ||
+                                                  hasCableConstraintLabel(fact) ||
+                                                  reversePortLabel.test(labels(fact)) ||
+                                                  installationThermalLabel.test(labels(fact)) ||
+                                                  hasFuseTopologyLabel(fact) ||
+                                                  hasFuseApplicationLabel(fact) ||
+                                                  hasFuseCurveLabel(fact),
+                                              )
+                                            ? COMPONENT_CONSTRAINTS_REVISION
+                                            : COMPONENT_STRUCTURE_REVISION,
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

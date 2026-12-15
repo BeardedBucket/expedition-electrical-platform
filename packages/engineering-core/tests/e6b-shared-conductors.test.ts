@@ -1,5 +1,16 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
+import type { ComponentLibraryRecord } from '../src/component-library.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
+import { evaluateInstalledSystem } from '../src/engineering-passport.js';
+import type { EngineeringPassport } from '../src/engineering-passport-contracts.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import {
   revisedFixture,
   sharedInverterReference,
@@ -75,6 +86,164 @@ const attachmentPermission = (input: DcDesignInput, rejection: 'missing' | 'proh
 };
 
 describe('E6B independently bounded shared-current conductors', () => {
+  it('uses ordinary source-rated parallel terminals and open-leg shutdown in the fitted inverter', async () => {
+    const dcPoints = ['positive', 'negative'].flatMap((pole) => [
+      [pole, pole],
+      [pole + '.1', pole],
+    ]);
+    const acPoints = [
+      ['ac_line', 'Line'],
+      ['ac_neutral', 'Neutral'],
+      ['protective_earth', 'Protective earth'],
+    ];
+    const rows = [
+      ['DC input port dc', '23 to 25 VDC'],
+      ['DC input port dc: maximum operating current', '65 A'],
+      ['AC output port output', '112 to 126 VAC'],
+      ['AC inversion path invert', 'From dc to output'],
+      ...[
+        ['equipment role', 'inverter'],
+        ['output port', 'output'],
+        ['dc port', 'dc'],
+        ['voltage range', '112 to 126 VAC'],
+        ['frequency range', '59 to 61 Hz'],
+        ['ambient temperature', '0 to 40 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '1200 W'],
+        ['continuous apparent power', '1500 VA'],
+        ['continuous RMS current', '12.5 A'],
+      ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+      ['Inverter: path', 'invert'],
+      ['Inverter: continuous rating', '1200 W, 1500 VA, 12.5 A RMS'],
+      ['Inverter: battery voltage', '23 to 25 VDC'],
+      ['Inverter: maximum battery current', '65 A'],
+      ['Inverter: fixed efficiency', '90%'],
+      ['AC inverter: regulated output voltage', '120 to 120 VAC'],
+      ['AC inverter: regulated output frequency', '60 to 60 Hz'],
+      [
+        'Conductive contact bond',
+        'Connection point output.ac_neutral to connection point output.protective_earth',
+      ],
+      ['AC connection service: bond relationship', 'bond'],
+      ...['positive', 'negative'].flatMap((pole) => {
+        const terminal = 'dc.' + pole;
+        const rail = terminal + '.rail';
+        const group = 'Parallel DC terminals at port dc ' + pole + ': ';
+        return [
+          [
+            'Conductive contact ' + rail,
+            `Connection point ${terminal} to connection point ${terminal}.1`,
+          ],
+          ['Conductive contact ' + rail + ': maximum DC voltage', '60 VDC'],
+          ['Conductive contact ' + rail + ': continuous DC current', '80 A'],
+          [group + 'terminal pair', terminal + ', ' + terminal + '.1'],
+          [group + 'common conductive contact', rail],
+          [group + 'connection authorization', 'Permitted'],
+          [group + 'fault working voltage', '60 VDC'],
+          [group + 'fault energy withstand', '300 A²s'],
+          [group + 'fault duration', '0.03 s'],
+          [group + 'fault maximum DC time constant', '2 ms'],
+        ];
+      }),
+      [
+        'Open leg response at DC port dc: operation',
+        'Detects an open leg and latches off until reset',
+      ],
+      ['Open leg response at DC port dc: maximum current', '55 A'],
+      ['Open leg response at DC port dc: maximum shutdown time', '0.1 s'],
+      ...dcPoints.flatMap(([id, pole]) => [
+        ['Connection point dc.' + id + ' on port dc', 'Field conductor terminal'],
+        ['Terminal dc.' + id + ': conductor role', pole],
+        ['Terminal dc.' + id + ': working DC voltage', '60 VDC'],
+        ['Terminal dc.' + id + ': continuous DC current', id.endsWith('.1') ? '42 A' : '65 A'],
+        ['Terminal dc.' + id + ': timed DC service', '55 A for 0.2 s'],
+        ['Terminal dc.' + id + ': DC fault energy withstand', '300 A²s'],
+      ]),
+      ...acPoints.flatMap(([id, pole]) => [
+        ['Connection point output.' + id + ' on port output', 'Field conductor terminal'],
+        ['Terminal output.' + id + ': conductor role', pole],
+        ['Terminal output.' + id + ': working AC voltage', '300 VAC'],
+        ['Terminal output.' + id + ': AC fault energy withstand', '900 A²s'],
+        ['Terminal output.' + id + ': continuous AC current', '20 A RMS'],
+      ]),
+      ...[...dcPoints.map(([id]) => 'dc.' + id), ...acPoints.map(([id]) => 'output.' + id)].flatMap(
+        (id) => [
+          ['Terminal ' + id + ': terminal mating family', 'fictional compression terminal'],
+          ['Terminal ' + id + ': conductor material', 'Copper'],
+          ['Terminal ' + id + ': conductor area', '1 to 25 mm²'],
+          ['Terminal ' + id + ': insulation type', 'fictional jacket'],
+          ['Terminal ' + id + ': operating ambient temperature', '0 to 40 °C'],
+          ['Terminal ' + id + ': terminal rating temperature', '75 °C'],
+          ['Terminal ' + id + ': maximum conductor temperature', '90 °C'],
+          ['Connection point ' + id + ' tightening torque', '1 to 2 N·m'],
+        ],
+      ),
+    ] as readonly (readonly [string, string])[];
+    const draft = await prepareHtmlProduct(
+      'Briar Quad Inverter',
+      'BQ-60',
+      rows,
+      'Fictional Briar Equipment',
+      'metadata',
+      'engineering-ingestion-contract.v5',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-shared-connection-'));
+    try {
+      const publication = await admitTestProduct(draft, root, {
+        approved_fields: [
+          'ports',
+          'capabilities',
+          'power_paths',
+          'ac_equipment',
+          'connection_points',
+          'physical_connection_model',
+          'conductive_relationships',
+        ],
+        category: 'other',
+        product_role: 'inverter',
+      });
+      const reference = sharedInverterReference();
+      const fitted = fit(reference);
+      const owner = fitted.passport.component_bindings.find(({ record }) =>
+        record.id.endsWith('.e5-inverter'),
+      )!.record;
+      const input = JSON.parse(
+        JSON.stringify(fitted.passport.input, (_key, value) =>
+          value === owner.id ? publication.verified.id : value,
+        ),
+      ) as EngineeringPassport['input'];
+      const assess = (substitute: ComponentLibraryRecord) => {
+        const passport = evaluateInstalledSystem(
+          input,
+          fitted.passport.component_bindings.map(({ record }) =>
+            record.id === owner.id ? substitute : record,
+          ),
+        );
+        return {
+          passport,
+          decision: passport.decisions.find(({ code }) => code === 'parallel_normal_and_leg_loss'),
+        };
+      };
+      const result = assess(publication.verified);
+      expect(result.decision).toMatchObject({
+        status: 'satisfied',
+        inputs: {
+          aggregate_current_a: 50,
+          shutdown: { maximum_response_s: 0.1, post_event_current_a: 0 },
+        },
+      });
+      const pending = assess(publication.unverified);
+      expect(pending.decision?.status).toBe('unresolved');
+      captureEngineeringProof('ordinary-fitted-parallel-conductors', {
+        source: rows,
+        review: publication.review,
+        passport: result.passport,
+        pre_verification: pending.decision,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 90_000);
   it('fits high-current inverter conductors with unequal polarity bounds and timed latch-off', () => {
     const { result, candidate, first, normal, passport, issues } = fit(sharedInverterReference());
     expect(candidate.status, issues()).toBe('satisfied');

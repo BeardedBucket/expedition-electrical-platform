@@ -14,6 +14,7 @@ import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { fittedBasis } from './fixtures/e6c3-ac-products.js';
+import { assignedChargerReference } from './fixtures/e6d-ac-products.js';
 import {
   aboveContinuousNativeReference,
   assistTimedReference,
@@ -450,6 +451,61 @@ describe('E6D completion qualification', () => {
       expect(decision(expanded, isolationId)?.status).toBe('blocked');
       const pending = evaluatedProduct(ordinary.unverified);
       expect(decision(pending, fittedId)?.status).not.toBe('satisfied');
+      const bypassReference = assignedChargerReference('l1_neutral', { combined: true });
+      const bypassOwner = bypassReference.catalog.find(
+        ({ ac_equipment }) => ac_equipment?.role === 'combined',
+      )!;
+      const bypassProject = evaluated(bypassReference);
+      const bypassBaseline = bypassProject.candidate.scenarios
+        ?.map((row) => row.recommendation.options[0]?.passport)
+        .find((row) => row?.input.architecture.power_topology.ac_system?.point.source === 'shore');
+      expect(bypassBaseline, JSON.stringify(bypassProject.issues)).toBeDefined();
+      const evaluateBypass = (replacement: ComponentLibraryRecord) => {
+        const input = JSON.parse(
+          JSON.stringify(bypassBaseline!.input, (_key, value) =>
+            value === bypassOwner.id ? replacement.id : value,
+          ),
+        ) as EngineeringPassport['input'];
+        return evaluateInstalledSystem(
+          input,
+          bypassBaseline!.component_bindings.map(({ record }) =>
+            record.id === bypassOwner.id ? replacement : record,
+          ),
+        );
+      };
+      const withoutIsolation = await admitTestProduct(
+        await prepareHtmlProduct(
+          'Larch Shore Converter Fixed Bypass',
+          'LR-26',
+          source.filter(([label]) => label !== 'Split AC pass-through: shore inverter isolation'),
+          'Fictional Larch Controls',
+          'table',
+          'engineering-ingestion-contract.v4',
+        ),
+        root,
+        {
+          approved_fields: [
+            'ports',
+            'connection_points',
+            'physical_connection_model',
+            'capabilities',
+            'power_paths',
+            'conductive_relationships',
+            'switching',
+            'ac_equipment',
+          ],
+          category: 'other',
+          product_role: 'inverter_charger',
+        },
+      );
+      const bypassPassport = evaluateBypass(ordinary.verified);
+      const bypassWithoutIsolation = evaluateBypass(withoutIsolation.verified);
+      const transferId = 'installed-ac:transfer';
+      expect(decision(bypassPassport, transferId)?.status).toBe('satisfied');
+      expect(decision(bypassWithoutIsolation, transferId)?.status).toBe('blocked');
+      expect(
+        decision(bypassWithoutIsolation, 'installed-ac:isolation.shore.inverter')?.status,
+      ).toBe('blocked');
       captureEngineeringProof('ordinary-fitted-timed-assist', {
         source,
         review: ordinary.review,
@@ -457,6 +513,9 @@ describe('E6D completion qualification', () => {
         unassociated_fault_isolation: decision(beforeAssociation, isolationId),
         wider_input_study: decision(expanded, isolationId),
         pre_verification_fitted_energy: decision(pending, fittedId),
+        pass_through_without_assist: bypassPassport,
+        without_isolation_publication: withoutIsolation.review,
+        absent_pass_through_isolation: decision(bypassWithoutIsolation, transferId),
       });
     } finally {
       await rm(root, { recursive: true });
@@ -788,6 +847,222 @@ describe('E6D completion qualification', () => {
       expect(decision(proof, fittedId)?.status).not.toBe('satisfied');
     }
   }, 240_000);
+
+  it('runs an ordinary verified opposed inverter pair on both timed fitted DC routes', async () => {
+    const manufacturer = 'Fictional Linden Power';
+    const group = 'fictional-opposed-inverter-pair';
+    const productRows = (role: 'primary' | 'secondary') => {
+      const primary = role === 'primary';
+      const steady = primary ? 630 : 380;
+      const efficiency = primary ? 90 : 85;
+      const terminals = [
+        ['ac_line', 'line 1', 'Line'],
+        ['ac_line_2', 'line 2', 'Line'],
+        ['ac_neutral', 'neutral', 'Neutral'],
+        ['protective_earth', 'protective earth', 'Protective earth'],
+      ];
+      return [
+        ['AC output power port output', '110 to 130 VAC'],
+        ['DC input power port dc', '23 to 25 VDC'],
+        ['DC input port dc: maximum operating current', '85 A'],
+        ['DC input port dc: maximum operating power', '1900 W'],
+        ['Signal connection point sync', 'Mating connector'],
+        ['AC inversion path invert', 'From dc to output'],
+        ...[
+          ['equipment role', 'inverter'],
+          ['output port', 'output'],
+          ['dc port', 'dc'],
+          ['voltage range', '110 to 130 VAC'],
+          ['frequency range', '59 to 61 Hz'],
+          ['ambient temperature', '0 to 45 °C'],
+          ['waveform', 'Sinusoidal'],
+          ['continuous real power', steady + ' W'],
+          ['continuous apparent power', '950 VA'],
+          ['continuous RMS current', '10 A'],
+        ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+        ['Inverter: path', 'invert'],
+        ['Inverter: continuous rating', steady + ' W, 950 VA, 10 A RMS'],
+        ['Inverter: battery voltage', '23 to 25 VDC'],
+        ['Inverter: maximum battery current', '80 A'],
+        ['Inverter: fixed efficiency', efficiency + '%'],
+        ['AC inverter: regulated output voltage', '120 to 120 VAC'],
+        ['AC inverter: regulated output frequency', '60 to 60 Hz'],
+        [
+          'AC inverter: timed output',
+          '800 W, 800 VA, 8 A RMS for 2 s; minimum repeat interval 60 s',
+        ],
+        [
+          'AC inverter: timed battery input',
+          '23.25 to 24.5 VDC; minimum efficiency ' + efficiency + '%; maximum current 80 A',
+        ],
+        ['Split AC supply: connection', 'Split phase'],
+        ['Split AC supply: phase relationship', '180 degrees'],
+        ['Split AC supply: line-to-line voltage', '240 to 240 VAC'],
+        ['Split AC supply: line 1 current', '10 A RMS'],
+        ['Split AC supply: line 2 current', '10 A RMS'],
+        ['Split AC supply: neutral current', '10 A RMS'],
+        ...['l1 to neutral', 'l2 to neutral', 'line to line'].flatMap((pair) => [
+          [
+            'Split AC port output pair ' + pair + ': voltage',
+            pair === 'line to line' ? '220 to 260 VAC' : '110 to 130 VAC',
+          ],
+          ['Split AC port output pair ' + pair + ': frequency', '59 to 61 Hz'],
+        ]),
+        ...terminals.flatMap(([point, phase, conductor]) => [
+          ['Connection point output.' + point + ' on port output', 'Field conductor terminal'],
+          ['Terminal output.' + point + ': conductor role', conductor],
+          ['Split AC port output: ' + phase + ' terminal', 'output.' + point],
+          ['Terminal output.' + point + ': continuous AC current', '45 A RMS'],
+          ['Terminal output.' + point + ': working AC voltage', '300 VAC'],
+          ['Terminal output.' + point + ': AC fault energy withstand', '900 A²s'],
+        ]),
+        ...['positive', 'negative'].flatMap((pole) => [
+          ['Connection point dc.' + pole + ' on port dc', 'Field conductor terminal'],
+          ['Terminal dc.' + pole + ': conductor role', pole],
+          ['Terminal dc.' + pole + ': continuous DC current', '95 A'],
+          ['Terminal dc.' + pole + ': working DC voltage', '60 VDC'],
+          ['Terminal dc.' + pole + ': DC fault energy withstand', '900 A²s'],
+        ]),
+        ...[...terminals.map(([point]) => 'output.' + point), 'dc.positive', 'dc.negative'].flatMap(
+          (point) => [
+            ['Terminal ' + point + ': terminal mating family', 'fictional compression terminal'],
+            ['Terminal ' + point + ': conductor material', 'Copper'],
+            ['Terminal ' + point + ': conductor area', '1 to 25 mm²'],
+            ['Terminal ' + point + ': insulation type', 'fictional jacket'],
+            ['Terminal ' + point + ': operating ambient temperature', '0 to 45 °C'],
+            ['Terminal ' + point + ': terminal rating temperature', '75 °C'],
+            ['Terminal ' + point + ': maximum conductor temperature', '90 °C'],
+            ['Connection point ' + point + ' tightening torque', '1 to 2 N·m'],
+          ],
+        ),
+        ...(primary
+          ? [
+              [
+                'Conductive contact bond',
+                'Connection point output.ac_neutral to connection point output.protective_earth',
+              ],
+              ['AC connection service: bond relationship', 'bond'],
+            ]
+          : []),
+        ...[
+          ['configuration designation', group],
+          ['role', role],
+          ['arrangement', 'Opposed split phase'],
+          ['phase', primary ? '0 degrees' : '180 degrees'],
+          ['compatible firmware revisions', 'fictional-fw-1'],
+          ['communication accessory manufacturer', manufacturer],
+          ['communication accessory part number', 'LN-35'],
+          ['inverter communication point', 'sync'],
+          ['accessory communication point', role + '-end'],
+          ['synchronization', 'Requires communication'],
+          ['unavailable peer response', 'Group service unavailable'],
+          ['maximum group real power', '985 W'],
+          ['maximum group apparent power', '985 VA'],
+          ['peer companion manufacturer', manufacturer],
+          ['peer companion part number', primary ? 'LN-34' : 'LN-33'],
+          [
+            'timed group service',
+            'l1 to neutral, l2 to neutral, line to line; 1300 W, 1300 VA for 2 s; minimum repeat interval 60 s',
+          ],
+        ].map(([key, value]) => ['AC coordination opposed: ' + key, value]),
+      ] as [string, string][];
+    };
+    const root = await mkdtemp(join(tmpdir(), 'fitted-ordinary-opposed-inverters-'));
+    try {
+      const publish = async (role: 'primary' | 'secondary') => {
+        const sources = await prepareHtmlProduct(
+          'Linden Opposed Inverter ' + role,
+          role === 'primary' ? 'LN-33' : 'LN-34',
+          productRows(role),
+          manufacturer,
+          'table',
+          'engineering-ingestion-contract.v4',
+        );
+        return admitTestProduct(sources, root, {
+          approved_fields: [
+            'ports',
+            'connection_points',
+            'physical_connection_model',
+            'capabilities',
+            'power_paths',
+            'ac_equipment',
+            ...(role === 'primary' ? ['conductive_relationships'] : []),
+          ],
+          category: 'other',
+          product_role: 'inverter',
+        });
+      };
+      const primary = await publish('primary');
+      const secondary = await publish('secondary');
+      const link = await admitTestProduct(
+        await prepareHtmlProduct(
+          'Linden Timing Link',
+          'LN-35',
+          [
+            ['Signal connection point primary-end', 'Mating connector'],
+            ['Signal connection point secondary-end', 'Mating connector'],
+          ],
+          manufacturer,
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        ),
+        root,
+        { approved_fields: ['connection_points'], category: 'other', product_role: 'other' },
+      );
+      const replacements = new Map([
+        ['fixture.aster.e6d-primary-inverter', primary],
+        ['fixture.aster.e6d-secondary-inverter', secondary],
+        ['fixture.aster.e6d-coordination-link', link],
+      ]);
+      const { candidate, issues } = evaluated(coordinatedTimedReference());
+      const occurrences = candidate.scenarios!.filter((row) => row.demand.ac?.requested_w === 1020);
+      expect(occurrences, JSON.stringify(issues)).toHaveLength(2);
+      const receipts = occurrences.map((row) => {
+        const baseline = row.recommendation.options[0]!.passport;
+        // Product identities replace the selected fixture records. Scheduled duty,
+        // the fitted communication link and the two measured DC routes stay fixed.
+        const input = JSON.parse(
+          JSON.stringify(baseline.input, (_key, value) =>
+            typeof value === 'string' ? (replacements.get(value)?.verified.id ?? value) : value,
+          ),
+        ) as EngineeringPassport['input'];
+        const catalog = baseline.component_bindings.map(
+          ({ record }) => replacements.get(record.id)?.verified ?? record,
+        );
+        const passport = evaluateInstalledSystem(input, catalog);
+        const pending = evaluateInstalledSystem(
+          input,
+          catalog.map((record) =>
+            record.id === secondary.verified.id ? secondary.unverified : record,
+          ),
+        );
+        expect(
+          decision(passport, fittedId)?.status,
+          JSON.stringify(
+            passport.decisions
+              .filter(({ id, status }) => id.startsWith('installed-ac:') && status !== 'satisfied')
+              .map(({ id, status, message }) => [id, status, message]),
+          ),
+        ).toBe('satisfied');
+        for (const inverter of ['ac.inverter', 'ac.inverter.secondary']) {
+          expect(
+            decision(passport, 'installed-ac:startup-dc.receiving-voltage.' + inverter)?.status,
+          ).toBe('satisfied');
+        }
+        expect(decision(pending, fittedId)?.status).not.toBe('satisfied');
+        return { passport, pending_secondary_fitted_energy: decision(pending, fittedId) };
+      });
+      captureEngineeringProof('ordinary-fitted-timed-opposed-inverters', {
+        primary: primary.review,
+        secondary: secondary.review,
+        link: link.review,
+        passport: receipts[0]!.passport,
+        occurrences: receipts,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 420_000);
 
   it('uses both timed coordinated DC routes and withholds a short shared recovery', () => {
     const { candidate, issues } = evaluated(coordinatedTimedReference());
