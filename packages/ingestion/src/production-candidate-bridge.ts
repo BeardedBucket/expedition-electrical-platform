@@ -294,7 +294,10 @@ export const buildProductionProductCandidate = (
           (effectiveValue as { model?: string } | undefined)?.model !==
             (input.intake.manufacturer_part_number ?? input.intake.product_model)
         ) {
-          reason = 'Conditional bank rule lacks the exact canonical part identity.';
+          reason =
+            (effectiveValue as { kind?: string }).kind === 'contact_carry'
+              ? 'Conditional contact rule lacks the exact canonical part identity.'
+              : 'Conditional bank rule lacks the exact canonical part identity.';
           break;
         }
         const sourceResult = projectSource(fact, input);

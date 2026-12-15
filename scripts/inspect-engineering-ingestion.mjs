@@ -46,6 +46,9 @@ import { planWithFittedAcLoss } from '../packages/engineering-core/dist/ac-fitte
 import {
   acInstallationInventory,
   acPointConductor,
+  acSegmentConductors,
+  acStockConductor,
+  acTerminal,
   qualifiedAcProfile,
 } from '../packages/engineering-core/dist/ac-design-fitting.js';
 import { dcFaultQualification } from '../packages/engineering-core/dist/installed-circuit.js';
@@ -2404,7 +2407,7 @@ async function fictionalProtectionCurveReceipt() {
   return { upstream, downstream, cases, installation_safety: 'not_evaluated' };
 }
 
-async function fictionalSplitAcSourceReceipt() {
+async function fictionalSplitAcSourceReceipt(transfer) {
   const product = await fictionalPublication({
     id: 'fixture.meadow-split-inlet',
     host: 'fixture-meadow-split-inlet',
@@ -2412,13 +2415,33 @@ async function fictionalSplitAcSourceReceipt() {
     model: 'Meadow Four-Wire Inlet',
     code: 'MI-42',
     category: 'other',
-    approvedFields: ['ports', 'connection_points', 'ac_equipment'],
+    approvedFields: [
+      'ports',
+      'connection_points',
+      'ac_equipment',
+      'physical_connection_model',
+      'conductive_relationships',
+    ],
     rows: [
       ['AC output power port inlet', '110 to 130 VAC'],
       ...['live-a', 'live-b', 'return', 'earth'].map((id) => [
         `Connection point ${id} on port inlet`,
         'Field conductor terminal',
       ]),
+      ['Terminal live-a: conductor role', 'Line'],
+      ['Terminal live-b: conductor role', 'Line'],
+      ['Terminal return: conductor role', 'Neutral'],
+      ['Terminal earth: conductor role', 'Protective earth'],
+      ['Terminal live-a: continuous AC current', '30 A RMS'],
+      ['Terminal live-b: continuous AC current', '28 A RMS'],
+      ['Terminal return: continuous AC current', '24 A RMS'],
+      ...['live-a', 'live-b', 'return', 'earth'].flatMap((key) => [
+        [`Terminal ${key}: terminal mating family`, 'field-lug'],
+        [`Terminal ${key}: working AC voltage`, '300 VAC'],
+        [`Terminal ${key}: AC fault energy withstand`, '300 A²s'],
+      ]),
+      ['Conductive contact source-bond', 'Connection point return to connection point earth'],
+      ['AC connection service: bond relationship', 'source-bond'],
       ...[
         ['equipment role', 'shore'],
         ['source port', 'inlet'],
@@ -2466,7 +2489,366 @@ async function fictionalSplitAcSourceReceipt() {
     throw Error(
       'Fictional split-phase publication did not reach its exact verified terminal and pair consumer.',
     );
-  return { product, terminals, expected, installation_safety: 'not_evaluated' };
+  const fitted = await fittedSplitPhaseReceipt(product, transfer);
+  return { product, terminals, expected, fitted, installation_safety: 'not_evaluated' };
+}
+
+async function fittedSplitPhaseReceipt(source, transfer) {
+  const wiring = [
+    ['l1', 'Line', 'line 1'],
+    ['l2', 'Line', 'line 2'],
+    ['n', 'Neutral', 'neutral'],
+    ['pe', 'Protective earth', 'protective earth'],
+  ];
+  const publication = (equipmentRole, code, ports, extra = [], paired = true) =>
+    fictionalPublication({
+      id: 'fixture.meadow-split-' + code.toLowerCase(),
+      host: 'fixture-meadow-split-' + code.toLowerCase(),
+      manufacturer: 'Fictional Meadow Equipment',
+      model: 'Meadow ' + equipmentRole + ' ' + code,
+      code,
+      category: 'other',
+      productRole: equipmentRole === 'protection' ? 'breaker' : 'other',
+      approvedFields: [
+        'ports',
+        'ac_equipment',
+        'connection_points',
+        'physical_connection_model',
+        ...(ports.length === 2 ? ['conductive_relationships'] : []),
+        ...(equipmentRole === 'protection' ? ['protection', 'circuit_protection'] : []),
+      ],
+      rows: [
+        ...ports.flatMap(([role, point]) => [
+          [`AC ${role === 'input' ? 'input' : 'output'} power port ${point}`, '110 to 130 VAC'],
+          ['Single-phase AC service: ' + role + ' port', point],
+          ...wiring.flatMap(([key, generic, specific]) => [
+            [`Connection point ${point}.${key} on port ${point}`, 'Field conductor terminal'],
+            [`Terminal ${point}.${key}: conductor role`, generic],
+            [`Split AC port ${point}: ${specific} terminal`, point + '.' + key],
+            [`Terminal ${point}.${key}: terminal mating family`, 'field-lug'],
+            [`Terminal ${point}.${key}: working AC voltage`, '300 VAC'],
+            [`Terminal ${point}.${key}: AC fault energy withstand`, '300 A²s'],
+            ...(key === 'pe'
+              ? []
+              : [[`Terminal ${point}.${key}: continuous AC current`, '30 A RMS']]),
+          ]),
+          ...['l1 to neutral', 'l2 to neutral', 'line to line'].flatMap((pair) => [
+            [
+              `Split AC port ${point} pair ${pair}: voltage`,
+              pair === 'line to line' ? '220 to 260 VAC' : '110 to 130 VAC',
+            ],
+            [`Split AC port ${point} pair ${pair}: frequency`, '58 to 62 Hz'],
+          ]),
+        ]),
+        ...[
+          ['equipment role', equipmentRole],
+          ['voltage range', '110 to 130 VAC'],
+          ['frequency range', '58 to 62 Hz'],
+          ['ambient temperature', '0 to 45 °C'],
+          ['waveform', 'Sinusoidal'],
+          ['continuous real power', '6000 W'],
+          ['continuous apparent power', '6000 VA'],
+          ['continuous RMS current', '25 A'],
+        ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+        ...(ports.length === 2
+          ? wiring.flatMap(([conductor]) => [
+              [
+                'Conductive contact feed.' + conductor,
+                `Connection point ${ports[0][1]}.${conductor} to connection point ${ports[1][1]}.${conductor}`,
+              ],
+              ...(conductor === 'pe'
+                ? []
+                : ['l1 to neutral', 'l2 to neutral', 'line to line'].flatMap((pair) => [
+                    [
+                      `Split AC contact feed.${conductor} pair ${pair}: voltage`,
+                      pair === 'line to line' ? '220 to 260 VAC' : '110 to 130 VAC',
+                    ],
+                    [`Split AC contact feed.${conductor} pair ${pair}: frequency`, '58 to 62 Hz'],
+                  ])),
+            ])
+          : []),
+        ...(equipmentRole === 'protection'
+          ? [
+              ['Circuit breaker pole-a: protected relationship', 'feed.l1'],
+              ['Circuit breaker pole-b: protected relationship', 'feed.l2'],
+              ...(paired
+                ? [['Split AC common trip: tripped relationships', 'feed.l1, feed.l2']]
+                : []),
+              ...extra.map(([key, value]) => [
+                'AC breaker application fitted-service: ' + key,
+                value,
+              ]),
+            ]
+          : []),
+      ],
+    });
+  const panel = await publication('panel', 'MS-53', [
+    ['input', 'line'],
+    ['branch.1', 'load'],
+  ]);
+  const outlet = await publication('outlet', 'MS-54', [['input', 'load']]);
+  const breakerRows = [
+    ['rating reference pole', 'pole-a'],
+    ['standard', 'Fictional Meadow Test Schedule M4'],
+    ['application use', 'Primary'],
+    ['operating ambient', '15 to 40 °C'],
+    ['working voltage', '300 VAC'],
+    ['continuous current', '25 A'],
+    ['feed direction', 'Line to load'],
+    ['line port', 'line'],
+    ['series poles', '1'],
+    ['phases', '1'],
+    ['frequency', '58 to 62 Hz'],
+    ['interruption prospective current', '20 to 2500 A'],
+    ['interruption voltage', '100 to 300 VAC'],
+    ['interruption power factor', '0.1 to 1 PF'],
+    ['interruption test basis', 'Published RMS power-factor test'],
+    ['total clearing prospective current', '20 to 2500 A'],
+    ['total clearing voltage', '100 to 300 VAC'],
+    ['total clearing power factor', '0.1 to 1 PF'],
+    ['total clearing test basis', 'Published RMS power-factor test'],
+    ['total clearing maximum time', '0.017 s'],
+    ['total clearing maximum integral', '180 A²s'],
+  ];
+  const ports = [
+    ['input', 'line'],
+    ['output', 'load'],
+  ];
+  const breaker = await publication('protection', 'MS-55', ports, breakerRows);
+  const unpaired = await publication('protection', 'MS-56', ports, breakerRows, false);
+  const range = (min, max = min) => ({ min, max });
+  const base = transfer.cases[0].passport.input;
+  const reference = base.architecture.power_topology.ac_system;
+  const assumption = reference.requirements.installation.assumption_id;
+  const ordinaryRequirements = { ...reference.requirements };
+  delete ordinaryRequirements.transitions;
+  const design = {
+    ...ordinaryRequirements,
+    split_phase: { assumption_id: assumption, line_to_line_v: 240 },
+    conversion: { inverter: false, charger: false },
+    arrangements: ['separate'],
+    sources: {
+      shore: {
+        assumption_id: assumption,
+        voltage_v: range(118, 122),
+        frequency_hz: range(59, 61),
+        waveform: 'sinusoidal',
+        bonding: 'bonded',
+        real_w: 4800,
+        apparent_va: 4800,
+        rms_a: 20,
+        split_phase: {
+          connection: 'split_phase',
+          phase_angle_degrees: 180,
+          line_to_line_v: range(236, 244),
+          l1_a: 20,
+          l2_a: 18,
+          neutral_a: 16,
+        },
+      },
+    },
+    loads: [
+      {
+        id: 'pump',
+        running_w: 480,
+        lead_length_m: 1,
+        power_factor: 1,
+        steady_power_model: 'constant_real_power',
+        linear_current: 'sinusoidal_in_phase_with_voltage',
+        connection: { allowed: ['l1_l2'], fixed: 'l1_l2' },
+        operating_voltage_v: range(220, 260),
+        operating_frequency_hz: range(58, 62),
+        startup: { kind: 'steady_only' },
+      },
+    ],
+  };
+  const assignments = { pump: 'l1_l2' };
+  const point = {
+    source: 'shore',
+    available_sources: ['shore'],
+    active_load_ids: ['pump'],
+    charge_enabled: false,
+  };
+  const operation = planAcPoint(design, point, 24, undefined, undefined, true);
+  const geometry = acInstallationInventory(design, 'separate');
+  const cases = [];
+  for (const [label, branch, expected] of [
+    ['published common trip on both live poles', breaker, 'satisfied'],
+    ['independent poles without common-trip evidence', unpaired, 'unresolved'],
+  ]) {
+    const roles = new Map(
+      geometry.roles.map(({ id, kind }) => [
+        id,
+        kind === 'shore'
+          ? source.record
+          : kind === 'panel'
+            ? panel.record
+            : kind === 'outlet'
+              ? outlet.record
+              : id === 'ac.branch-protection.pump'
+                ? branch.record
+                : breaker.record,
+      ]),
+    );
+    const catalog = new Map([...roles.values()].map((record) => [record.id, record]));
+    const equipment = Array.from(roles, ([instance_id, item]) => ({
+      instance_id,
+      component_id: item.id,
+    }));
+    const origin = reference.leads[0];
+    const terminal = (endpoint, conductor) => {
+      const record = roles.get(endpoint.instance);
+      return {
+        endpoint_id: endpoint.instance,
+        point_id: acTerminal(record, qualifiedAcProfile(record).ports[endpoint.port], conductor)
+          ?.id,
+        conductor: acStockConductor(conductor),
+        mating_family: 'field-lug',
+        mating_verified: true,
+      };
+    };
+    const leads = geometry.segments.flatMap(({ id, duty, from, to, length }) =>
+      acSegmentConductors(design, duty, assignments).map((conductor) => ({
+        id: id + '.' + conductor,
+        conductor,
+        from: terminal(from, conductor),
+        to: terminal(to, conductor),
+        leg: { ...origin.leg, length_m: length, conductor_temperature_c: 40 },
+        cable_id: origin.cable_id,
+      })),
+    );
+    const passive = [...catalog.values()].flatMap((record) =>
+      (record.conductive_relationships ?? [])
+        .filter(({ id }) => id !== 'source-bond')
+        .map(({ id }) => ({
+          component_id: record.id,
+          relationship_id: id,
+          resistance_ohm: 0.001,
+        })),
+    );
+    const basis = { ...reference.fitted_operating.basis, passive_contacts: passive };
+    const system = {
+      version: 'installed-ac-system.v9',
+      arrangement: 'separate',
+      requirements: design,
+      equipment,
+      leads,
+      phase_assignments: assignments,
+      points: [point],
+      point,
+      hours: 1,
+      fitted_operating: { version: 'fitted-ac-operating.v4', basis },
+      automatic_faults: {
+        basis: {
+          ...reference.automatic_faults.basis,
+          cases: [
+            {
+              id: 'line-pair',
+              fault_class: 'l1_l2',
+              fault: { kind: 'bolted' },
+              qualification: 'automatic_required',
+            },
+          ],
+          sources: [
+            {
+              assumption_id: assumption,
+              source_instance_id: 'ac.shore',
+              component_id: source.record.id,
+              port_id: 'inlet',
+              mode: 'shore',
+              fault_class: 'l1_l2',
+              voltage_v: range(236, 244),
+              frequency_hz: range(59, 61),
+              available_s: 0.1,
+              dynamics: 'published_rms_pf_test_conditions',
+              response: {
+                kind: 'series_voltage_source',
+                internal: { resistance_ohm: range(0.34, 0.4), reactance_ohm: range(0.12, 0.16) },
+              },
+            },
+          ],
+          field_contacts: reference.automatic_faults.basis.field_contacts.map((contact) => ({
+            ...contact,
+            withstand_a2s: 300,
+            working_voltage_v: 300,
+            maximum_clearing_s: 0.03,
+          })),
+          passive_paths: passive.map((row) => ({
+            component_id: row.component_id,
+            relationship_id: row.relationship_id,
+            impedance: { resistance_ohm: range(0.001), reactance_ohm: range(0.0001) },
+            withstand_a2s: 300,
+            working_voltage_v: 300,
+            maximum_clearing_s: 0.03,
+          })),
+        },
+      },
+    };
+    const fitted = planWithFittedAcLoss(
+      system,
+      point,
+      catalog,
+      basis,
+      operation,
+      undefined,
+      0,
+      true,
+      24,
+    );
+    system.flow = acOperatingFlow(fitted, undefined, 0, system.hours);
+    const input = JSON.parse(JSON.stringify(base));
+    input.architecture.power_topology.ac_system = system;
+    input.architecture.installation.component_instances = equipment.map(
+      ({ instance_id, component_id }) => ({
+        id: instance_id,
+        component_id,
+        status: 'selected',
+      }),
+    );
+    const passport = evaluateInstalledSystem(input, [...catalog.values()]);
+    const branchDecisions = passport.decisions.filter(({ id }) =>
+      id.startsWith('installed-ac:protection.ac.branch-protection.pump'),
+    );
+    const energy = passport.decisions.find(({ id }) => id === 'installed-ac:fitted-energy');
+    const faults = passport.decisions.find(({ id }) => id === 'installed-ac:automatic-faults');
+    const linePairAtLoad = faults?.inputs.receipt.sites.find(
+      ({ site_id }) => site_id === 'shore/line-pair/ac.outlet.pump/input',
+    );
+    const applied = branchDecisions.filter(({ inputs }) => inputs.application);
+    const phaseChecks = passport.decisions.filter(
+      ({ id }) => id.includes('phase') || id.includes('pair'),
+    );
+    if (
+      applied.length !== 2 ||
+      !applied.every(({ status }) => status === expected) ||
+      energy?.status !== 'satisfied' ||
+      system.flow.delivered_w !== 480 ||
+      linePairAtLoad?.effective_envelope_status !== 'satisfied' ||
+      linePairAtLoad.status !== (expected === 'satisfied' ? 'satisfied' : 'blocked')
+    )
+      throw Error(
+        'Fictional fitted split-phase service differed: ' +
+          JSON.stringify({
+            label,
+            energy,
+            branchDecisions,
+            phaseChecks,
+            faults: faults?.status,
+            line_pair_at_load: linePairAtLoad,
+          }),
+      );
+    cases.push({
+      label,
+      expected,
+      branchDecisions,
+      energy,
+      faults,
+      line_pair_at_load: linePairAtLoad,
+      phaseChecks,
+      passport,
+    });
+  }
+  return { products: [panel, outlet, breaker, unpaired], cases };
 }
 
 async function fictionalTestedCombinationPublicationReceipt() {
@@ -2558,7 +2940,7 @@ async function fictionalTestedCombinationPublicationReceipt() {
   };
 }
 
-async function fictionalInverterCoordinationReceipt() {
+async function fictionalInverterCoordinationReceipt(fittedAc, transfer) {
   const manufacturer = 'Fictional Rowan Power';
   const link = await fictionalPublication({
     id: 'fixture.rowan-coordination-link',
@@ -2581,11 +2963,41 @@ async function fictionalInverterCoordinationReceipt() {
       model: 'Rowan Inverter ' + role,
       code,
       category: 'other',
-      approvedFields: ['ports', 'connection_points', 'capabilities', 'power_paths', 'ac_equipment'],
+      approvedFields: [
+        'ports',
+        'connection_points',
+        'capabilities',
+        'power_paths',
+        'ac_equipment',
+        ...(role === 'primary' ? ['conductive_relationships'] : []),
+        'physical_connection_model',
+      ],
       rows: [
         ['AC output power port output', '112 to 126 VAC'],
         ['DC input power port battery', '20 to 29 VDC'],
         ['Signal connection point communications', 'Mating connector'],
+        ['AC inverter: regulated output voltage', '112 to 126 VAC'],
+        ['AC inverter: regulated output frequency', '59 to 61 Hz'],
+        ...[
+          ['l', 'Line'],
+          ['n', 'Neutral'],
+          ['pe', 'Protective earth'],
+        ].flatMap(([id, conductor]) => [
+          ['Connection point output.' + id + ' on port output', 'Field conductor terminal'],
+          ['Terminal output.' + id + ': conductor role', conductor],
+          ...(id === 'pe'
+            ? []
+            : [['Terminal output.' + id + ': continuous AC current', '18 A RMS']]),
+        ]),
+        ...(role === 'primary'
+          ? [
+              [
+                'Conductive contact output-bond',
+                'Connection point output.n to connection point output.pe',
+              ],
+              ['AC connection service: bond relationship', 'output-bond'],
+            ]
+          : []),
         ['AC inversion path invert', 'From battery to output'],
         ...[
           ['equipment role', 'inverter'],
@@ -2618,7 +3030,7 @@ async function fictionalInverterCoordinationReceipt() {
           ['unavailable peer response', 'Group service unavailable'],
           ['maximum group real power', watts + ' W'],
           ['maximum group apparent power', '2600 VA'],
-          ['common output share', '50 %'],
+          ['common output share', role === 'primary' ? '60 %' : '40 %'],
           ['common output voltage', '120 VAC'],
           ['peer companion manufacturer', manufacturer],
           ['peer companion part number', peer],
@@ -2684,7 +3096,252 @@ async function fictionalInverterCoordinationReceipt() {
       );
     return { label, expected, system, point, result };
   });
-  return { products: [primary, secondary, link], cases, installation_safety: 'not_evaluated' };
+  const fitted = await fittedCoordinatedInverterReceipt(
+    { primary, secondary, link, cases },
+    fittedAc,
+    transfer,
+  );
+  return {
+    products: [primary, secondary, link],
+    cases,
+    fitted,
+    installation_safety: 'not_evaluated',
+  };
+}
+
+async function fittedCoordinatedInverterReceipt(
+  { primary, secondary, link, cases },
+  fittedAc,
+  transfer,
+) {
+  const groupPanel = await fictionalPublication({
+    id: 'fixture.rowan-common-bus',
+    host: 'fixture-rowan-common-bus',
+    manufacturer: 'Fictional Rowan Power',
+    model: 'Rowan Parallel Collector',
+    code: 'RP-55',
+    category: 'other',
+    approvedFields: [
+      'ports',
+      'ac_equipment',
+      'connection_points',
+      'physical_connection_model',
+      'conductive_relationships',
+    ],
+    rows: [
+      ['AC input power port common', '112 to 126 VAC'],
+      ['AC output power port branch-a', '112 to 126 VAC'],
+      ['AC output power port branch-b', '112 to 126 VAC'],
+      ...[
+        ['equipment role', 'panel'],
+        ['input port', 'common'],
+        ['branch.1 port', 'branch-a'],
+        ['branch.2 port', 'branch-b'],
+        ['voltage range', '112 to 126 VAC'],
+        ['frequency range', '59 to 61 Hz'],
+        ['ambient temperature', '0 to 45 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '3000 W'],
+        ['continuous apparent power', '3000 VA'],
+        ['continuous RMS current', '25 A'],
+      ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+      ...['common', 'branch-a', 'branch-b'].flatMap((port) =>
+        [
+          ['l', 'Line'],
+          ['n', 'Neutral'],
+          ['pe', 'Protective earth'],
+        ].flatMap(([id, conductor]) => [
+          ['Connection point ' + port + '.' + id + ' on port ' + port, 'Field conductor terminal'],
+          ['Terminal ' + port + '.' + id + ': conductor role', conductor],
+          ...(id === 'pe'
+            ? []
+            : [['Terminal ' + port + '.' + id + ': continuous AC current', '30 A RMS']]),
+          ...(port === 'common'
+            ? []
+            : [
+                [
+                  'Conductive contact ' + port + '.' + id,
+                  'Connection point ' + port + '.' + id + ' to connection point common.' + id,
+                ],
+              ]),
+        ]),
+      ),
+    ],
+  });
+  const input = JSON.parse(JSON.stringify(transfer.cases[0].passport.input));
+  const topology = input.architecture.power_topology;
+  const reference = topology.ac_system;
+  const base = { ...reference.requirements };
+  delete base.transitions;
+  const [a, b] = [primary.record, secondary.record];
+  const [branchPanel, breaker, outlet] = [
+    transfer.panel.record,
+    fittedAc.grounding.products[1].record,
+    fittedAc.products[2].record,
+  ];
+  const assume = cases[0].system.requirements.coordinated_inverters.assumption_id;
+  input.assumptions.push({
+    id: assume,
+    origin: 'project',
+    statement:
+      'The matched firmware and measured link continuity are independently commissioned. Separate copper routes join at one common bus. The test load takes 300 W at unity power factor.',
+  });
+  const returns = [];
+  for (const entry of cases) {
+    const design = {
+      ...base,
+      sources: {},
+      arrangements: ['separate'],
+      conversion: { inverter: true, charger: false },
+      coordinated_inverters: entry.system.requirements.coordinated_inverters,
+    };
+    const selection = acInstallationInventory(design, 'separate');
+    const roleProducts = new Map(
+      selection.roles.map(({ id, kind }) => [
+        id,
+        id === 'ac.inverter'
+          ? a
+          : id === 'ac.inverter.secondary'
+            ? b
+            : id === 'ac.coordination-panel'
+              ? groupPanel.record
+              : kind === 'panel'
+                ? branchPanel
+                : kind === 'protection'
+                  ? breaker
+                  : outlet,
+      ]),
+    );
+    roleProducts.set('ac.coordination-link', link.record);
+    const inventory = Array.from(roleProducts, ([instance_id, product]) => ({
+      instance_id,
+      component_id: product.id,
+    }));
+    const catalog = new Map([...roleProducts.values()].map((record) => [record.id, record]));
+    const referenceLead = reference.leads[0];
+    const terminal = (end, key, conductor) => ({
+      endpoint_id: end.instance,
+      point_id: roleProducts.get(end.instance).ac_equipment.ports[end.port] + '.' + key,
+      conductor,
+      mating_family: 'field-lug',
+      mating_verified: true,
+    });
+    const leads = selection.segments.flatMap(({ id, from, to, length }) =>
+      [
+        ['l', 'ac_line'],
+        ['n', 'ac_neutral'],
+        ['pe', 'protective_earth'],
+      ].map(([key, conductor]) => ({
+        id: id + '.' + conductor,
+        conductor,
+        from: terminal(from, key, conductor),
+        to: terminal(to, key, conductor),
+        leg: { ...referenceLead.leg, length_m: length },
+        cable_id: referenceLead.cable_id,
+      })),
+    );
+    const basis = {
+      ...reference.fitted_operating.basis,
+      passive_contacts: [
+        ...reference.fitted_operating.basis.passive_contacts,
+        ...['branch-a', 'branch-b'].flatMap((port) =>
+          ['l', 'n'].map((pole) => ({
+            component_id: groupPanel.record.id,
+            relationship_id: port + '.' + pole,
+            resistance_ohm: 0.001,
+          })),
+        ),
+      ],
+    };
+    const point = { ...entry.point, active_load_ids: design.loads.map(({ id }) => id) };
+    const system = {
+      version: 'installed-ac-system.v9',
+      arrangement: 'separate',
+      requirements: design,
+      equipment: inventory,
+      leads,
+      points: [point],
+      point,
+      hours: 1,
+      fitted_operating: { version: 'fitted-ac-operating.v4', basis },
+      automatic_faults: {
+        basis: {
+          ...reference.automatic_faults.basis,
+          // The bench records support normal operating share. They provide no
+          // jointly applicable short-circuit response for this installation.
+          sources: [],
+        },
+      },
+      coordination_link: entry.system.coordination_link,
+    };
+    const nominal = planAcPoint(design, point, 24, qualifiedAcProfile(a), undefined, true);
+    if (!nominal)
+      throw Error('Fictional Rowan inversion lacks its ordinary published base rating.');
+    const fitted = planWithFittedAcLoss(
+      system,
+      point,
+      catalog,
+      basis,
+      nominal,
+      undefined,
+      0,
+      true,
+      24,
+    );
+    system.flow = acOperatingFlow(fitted, undefined, 0, system.hours);
+    topology.ac_system = system;
+    input.architecture.installation.component_instances = inventory.map(
+      ({ instance_id, component_id }) => ({
+        id: instance_id,
+        component_id,
+        status: 'selected',
+      }),
+    );
+    const passport = evaluateInstalledSystem(input, [...catalog.values()]);
+    const authority = passport.decisions.find(
+      ({ id }) => id === 'installed-ac:coordination-authority',
+    );
+    const energy = passport.decisions.find(({ id }) => id === 'installed-ac:fitted-energy');
+    const operating = passport.decisions.find(
+      ({ id }) => id === 'installed-ac:operating.parallel_inverter_operation',
+    );
+    const contributors = system.flow.coordinated_inverters;
+    const share =
+      contributors?.[0].ac_output_a / contributors?.reduce((sum, row) => sum + row.ac_output_a, 0);
+    if (
+      authority?.status !== entry.expected ||
+      energy?.status !== entry.expected ||
+      operating?.status !== entry.expected ||
+      (entry.expected === 'satisfied' &&
+        (contributors?.length !== 2 ||
+          !Number.isFinite(share) ||
+          Math.abs(share - 0.6) > Number.EPSILON ||
+          system.flow.delivered_w !== 300 ||
+          energy.inputs.sections.length === 0)) ||
+      (entry.expected === 'blocked' && contributors !== undefined)
+    )
+      throw Error(
+        'Fictional fitted coordinated inverter comparison differed: ' +
+          JSON.stringify({
+            case: entry.label,
+            authority,
+            energy,
+            operating,
+            contributors,
+            share,
+          }),
+      );
+    returns.push({
+      label: entry.label,
+      expected: entry.expected,
+      authority,
+      energy,
+      operating,
+      contributors,
+      passport,
+    });
+  }
+  return { group_panel: groupPanel, cases: returns };
 }
 
 async function fictionalExclusionControlReceipt() {
@@ -2907,6 +3564,8 @@ async function replayFittedTestPublications() {
   // The fixtures authenticate ordinary review then exercise the public fitted
   // evaluator. Export from this checkout so receipts cannot drift from tests.
   const root = await mkdtemp(join(destination, 'fixture-receipts-'));
+  if (dirname(root) !== destination || !basename(root).startsWith('fixture-receipts-'))
+    throw Error('Unexpected fitted fixture receipt directory.');
   try {
     execFileSync(
       process.execPath,
@@ -2914,9 +3573,17 @@ async function replayFittedTestPublications() {
         join(repository, 'node_modules', 'vitest', 'vitest.mjs'),
         'run',
         'packages/engineering-core/tests/e6c2-dc-faults.test.ts',
+        'packages/engineering-core/tests/conditional-engineering.test.ts',
+        'packages/engineering-core/tests/installed-circuit.test.ts',
         'packages/ingestion/tests/pdf-layout-production-path.test.ts',
         '-t',
-        'grants only the exact tested backup|qualifies a fitted feeder with interlock true|uses admitted module reverse',
+        [
+          'grants only the exact tested backup',
+          'qualifies a fitted feeder with interlock true',
+          'uses admitted module reverse',
+          'uses a verified ordinary contact publication',
+          'enforces load_control states',
+        ].join('|'),
       ],
       {
         cwd: repository,
@@ -2926,6 +3593,8 @@ async function replayFittedTestPublications() {
     );
     const ids = [
       'ordinary-fitted-captive-key',
+      'ordinary-fitted-contact-carry',
+      'ordinary-fitted-electrical-control',
       'ordinary-fitted-pv-reverse',
       'ordinary-fitted-tested-dc',
     ];
@@ -3366,7 +4035,7 @@ for (const record of pinned.records) {
 }
 
 const omissions = [
-  'Publisher source bytes, original job envelopes and full extracted document blocks are excluded.',
+  'Retained publisher source bytes, original job envelopes and full extracted document blocks are excluded.',
   'Previously pinned inventories and their historical denominators are reported through the archived inspection inputs.',
   'Standalone current engineering execution receipts are included only when the current production candidate can supply their premises.',
 ];
@@ -3442,6 +4111,7 @@ const currentCounts = {
   consumer_receipts: engineeringReceipts.length,
 };
 const fittedAc = await fictionalFittedAcReceipt();
+const fittedTransfer = await fictionalScheduledAcReceipt(fittedAc);
 const exactFittedPublications = await replayFittedTestPublications();
 const inspection = {
   version: revision,
@@ -3465,10 +4135,22 @@ const inspection = {
   synthetic_dependent_installation_settings: await fictionalDependentSettingsReceipt(),
   synthetic_dc_switching: await fictionalSwitchingReceipt(),
   synthetic_fitted_ac: fittedAc,
-  synthetic_fitted_ac_scheduled_and_automatic_transfer: await fictionalScheduledAcReceipt(fittedAc),
+  synthetic_fitted_ac_scheduled_transfer: {
+    ...fittedTransfer,
+    cases: fittedTransfer.cases.filter(({ activation }) => activation === 'scheduled'),
+  },
+  synthetic_fitted_ac_automatic_transfer: {
+    cases: fittedTransfer.cases.filter(
+      ({ activation }) => activation === 'automatic_on_source_loss',
+    ),
+    installation_safety: fittedTransfer.installation_safety,
+  },
   synthetic_fitted_publication_test_receipts: exactFittedPublications,
-  synthetic_split_ac_source: await fictionalSplitAcSourceReceipt(),
-  synthetic_published_inverter_coordination: await fictionalInverterCoordinationReceipt(),
+  synthetic_split_ac_source: await fictionalSplitAcSourceReceipt(fittedTransfer),
+  synthetic_published_inverter_coordination: await fictionalInverterCoordinationReceipt(
+    fittedAc,
+    fittedTransfer,
+  ),
   synthetic_scope_bound_protection_curves: await fictionalProtectionCurveReceipt(),
   synthetic_published_tested_combination: await fictionalTestedCombinationPublicationReceipt(),
   synthetic_exclusion_control_states: await fictionalExclusionControlReceipt(),
@@ -3503,7 +4185,7 @@ const markdown = [
   ),
   `| Current inspection | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
   '',
-  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding, scheduled and automatic transfer, split-phase terminal scope, inverter coordination eligibility, scoped protection curves, and fitted terminations. Fitted test receipts additionally cover module reverse fault current, DC backup interruption and captive-key feeder duty.',
+  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding, scheduled and automatic transfer, the split-phase outlet fault loop, same-phase inverter group sharing, scoped protection curves, and fitted terminations. Fitted test receipts additionally cover module reverse fault current, DC backup interruption, conditional DC carry, and mechanical and electrical feeder duty.',
   '',
   'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',

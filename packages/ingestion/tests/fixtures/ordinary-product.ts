@@ -124,7 +124,8 @@ export async function admitTestProduct(
       publication: prepared.acquisition.seed_capture.source?.body.text,
       capture: prepared.acquisition.seed_capture.artifact,
       approval,
-      finalization,
+      promotion: finalization.promotion,
+      write_status: finalization.write_result.status,
       verification,
     },
   };

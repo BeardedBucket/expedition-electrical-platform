@@ -59,7 +59,7 @@ export function composeBreakerApplication(
   owned: IsOwned,
 ): ComponentLibraryRecord['circuit_protection'] {
   const relationships = composeBreakerTopology(facts.filter(isBreakerTopology), owned);
-  if (relationships?.instances.length !== 1) return undefined;
+  if (!relationships?.instances.length) return undefined;
   const groups = new Map<string, Map<string, QualifiedFactArtifact>>();
   for (const fact of facts.filter(isBreakerApplication)) {
     const { group, member } = breakerApplicationMember(fact)!;
@@ -73,13 +73,33 @@ export function composeBreakerApplication(
     collected.set(member, fact);
     groups.set(group, collected);
   }
+  // A two-line, one-phase application has one rated pole per line. The
+  // canonical protection ID identifies the published reference pole, while
+  // the separate topology and common-trip fields establish both opened
+  // contacts. The reference must come from the same rated publication.
+  const anchors = [...groups.values()].map((members) => {
+    const fact = members.get('rating reference pole');
+    members.delete('rating reference pole');
+    return fact && !fact.metadata.source_unit
+      ? raw(fact).toLowerCase()
+      : !fact && relationships.instances.length === 1
+        ? relationships.instances[0].id
+        : undefined;
+  });
+  const [anchor] = anchors;
+  if (
+    !anchor ||
+    !anchors.every((id) => id === anchor) ||
+    !relationships.instances.some(({ id }) => id === anchor)
+  )
+    return undefined;
   const applications = [...groups]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, set]) => applicationFor(key.startsWith('ac/') ? 'ac' : 'dc', set, sourceRef));
   if (!applications.length || !applications.every((item) => item !== undefined)) return undefined;
   return {
     kind: 'breaker',
-    protection_id: relationships.instances[0].id,
+    protection_id: anchor,
     applications,
   } satisfies ComponentLibraryRecord['circuit_protection'];
 }

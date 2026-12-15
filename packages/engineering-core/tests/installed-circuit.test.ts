@@ -1,4 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { completeSyntheticEnergyFixture } from './fixtures/operational-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
@@ -2013,7 +2020,7 @@ describe('fitted branch protection and wiring in Phase 3', () => {
 
   it.each(['manufacturer_modes', 'interlock', 'load_control'] as const)(
     'enforces %s states and rejects advisory-only noncoincidence',
-    (kind) => {
+    async (kind) => {
       const f = fixture('dc', 'breaker');
       const cases = f.circuit.sizing!.cases;
       const loads = cases[0]!.loads;
@@ -2104,6 +2111,89 @@ describe('fitted branch protection and wiring in Phase 3', () => {
           },
         },
       });
+      if (kind === 'load_control') {
+        const rows = [
+          ['DC bidirectional power port input', '16 to 27 VDC'],
+          ['DC bidirectional power port second', '16 to 27 VDC'],
+          ['DC input power port return', '16 to 27 VDC'],
+          ['Connection point input on port input', 'Field conductor terminal'],
+          ['Connection point second on port second', 'Field conductor terminal'],
+          ['Connection point return on port return', 'Field conductor terminal'],
+          ['Terminal input: conductor role', 'Positive'],
+          ['Terminal second: conductor role', 'Positive'],
+          ['Terminal return: conductor role', 'Negative'],
+          ['Exclusion control control: control kind', 'Load control'],
+          ['Exclusion control control: state coverage', 'All permitted states'],
+          ['Exclusion control control: state first', 'input'],
+          ['Exclusion control control: state second', 'second'],
+          ['Exclusion control control: state stopped', 'None'],
+          ...[
+            ['demand', 'input', '30 A'],
+            ['second-demand', 'second', '38 A'],
+          ].flatMap(([id, port, load]) => [
+            [
+              'DC operating service ' + id + ' at port ' + port + ': service type',
+              'Draws from the circuit',
+            ],
+            [
+              'DC operating service ' + id + ' at port ' + port + ': operating voltage',
+              '16 to 27 VDC',
+            ],
+            ['DC operating service ' + id + ' at port ' + port + ': continuous current', load],
+          ]),
+        ] as readonly (readonly [string, string])[];
+        const prepared = await prepareHtmlProduct(
+          'Twin Duty Actuator Station',
+          'SINK',
+          rows,
+          'Fixture',
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        );
+        const root = await mkdtemp(join(tmpdir(), 'fitted-electrical-control-source-'));
+        try {
+          const ordinary = await admitTestProduct(prepared, root, {
+            approved_fields: [
+              'ports',
+              'connection_points',
+              'physical_connection_model',
+              'operating_exclusion_controls',
+            ],
+            category: 'other',
+            product_role: 'other',
+          });
+          const evaluate = (record: ComponentLibraryRecord) =>
+            evaluateInstalledSystem(
+              f.input,
+              f.records().map((product) => (product.id === record.id ? record : product)),
+            );
+          const fit = evaluate(ordinary.verified);
+          const pending = evaluate(ordinary.unverified);
+          const fitSizing = fit.decisions.find(({ id }) => id === verified.id);
+          const pendingSizing = pending.decisions.find(({ id }) => id === verified.id);
+          expect(fitSizing).toMatchObject({
+            output: {
+              requirements: { continuous_required_a: 38 },
+              diversity: {
+                method: 'load_control',
+                connected_load_a: 68,
+                design_case_maximum_a: 38,
+              },
+            },
+          });
+          expect(pendingSizing).toMatchObject({
+            output: { requirements: { continuous_required_a: null } },
+          });
+          captureEngineeringProof('ordinary-fitted-electrical-control', {
+            source: rows,
+            review: ordinary.review,
+            passport: fit,
+            pre_verification_sizing: pendingSizing,
+          });
+        } finally {
+          await rm(root, { recursive: true });
+        }
+      }
       f.input.assumptions.push({
         id: 'advisory',
         origin: 'user',

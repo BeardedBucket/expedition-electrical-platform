@@ -9,8 +9,13 @@ const pointId = new RegExp(`^${id}$`, 'i');
 const label = new RegExp(`^ac coordination (${id}): (.+)$`, 'i');
 
 export function acCoordinationGroup(fact: QualifiedFactArtifact) {
-  const configured = label.exec(fact.metadata.source_label?.trim() ?? '')?.[1];
-  return configured && 'coordination.' + configured.toLowerCase();
+  const scope = label.exec(fact.metadata.source_label?.trim() ?? '');
+  return (
+    scope &&
+    'coordination.' +
+      scope[1].toLowerCase() +
+      (scope[2].toLowerCase() === 'timed group service' ? '.timed' : '')
+  );
 }
 
 export function composeAcCoordination(
@@ -77,6 +82,8 @@ function composeMember(rows: Map<string, string>): Coordination | undefined {
   const fraction = amount('common output share', '%');
   const hasVoltage = rows.has('common output voltage');
   const volts = amount('common output voltage', 'vac');
+  const hasTimed = rows.has('timed group service');
+  const timed = timedGroup(field('timed group service'));
   const peerLabels = new Set(
     [...rows.keys()].flatMap((key) => {
       const member = /^peer ([a-z0-9][a-z0-9._-]*) (?:manufacturer|part number)$/.exec(key);
@@ -101,6 +108,7 @@ function composeMember(rows: Map<string, string>): Coordination | undefined {
     !apparent ||
     (hasFraction && (!fraction || fraction > 100)) ||
     (hasVoltage && !volts) ||
+    (hasTimed && !timed) ||
     !peers.length ||
     !peers.every((peer) => peer !== undefined) ||
     new Set(peers).size !== peers.length ||
@@ -124,5 +132,42 @@ function composeMember(rows: Map<string, string>): Coordination | undefined {
     maximum_group_va: apparent,
     ...(fraction ? { common_output_fraction: fraction / 100 } : {}),
     ...(volts ? { common_output_voltage_v: volts } : {}),
+    ...(timed ? { timed } : {}),
+  };
+}
+
+function timedGroup(value: string | undefined): Coordination['timed'] {
+  const match =
+    /^([^;]+);\s*(\d+(?:\.\d+)?)\s*W,\s*(\d+(?:\.\d+)?)\s*VA for\s*(\d+(?:\.\d+)?)\s*s; minimum repeat interval\s*(\d+(?:\.\d+)?)\s*s$/i.exec(
+      value ?? '',
+    );
+  if (!match) return undefined;
+  const names = {
+    'l1 to neutral': 'l1_neutral',
+    'l2 to neutral': 'l2_neutral',
+    'line to line': 'l1_l2',
+  } as const;
+  const pairs = match[1]
+    .toLowerCase()
+    .split(',')
+    .map((pair) => names[pair.trim() as keyof typeof names]);
+  const [maximum_group_w, maximum_group_va, duration_s, minimum_repeat_interval_s] = match
+    .slice(2)
+    .map(Number);
+  if (
+    !pairs.every((pair) => pair !== undefined) ||
+    new Set(pairs).size !== pairs.length ||
+    ![maximum_group_w, maximum_group_va, duration_s, minimum_repeat_interval_s].every(
+      (number) => Number.isFinite(number) && number > 0,
+    ) ||
+    maximum_group_w > maximum_group_va
+  )
+    return undefined;
+  return {
+    load_connections: pairs,
+    maximum_group_w,
+    maximum_group_va,
+    duration_s,
+    minimum_repeat_interval_s,
   };
 }

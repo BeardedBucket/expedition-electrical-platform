@@ -4,7 +4,7 @@ import { deterministicSerialize } from './production-contracts.js';
 import { parseExactUnitValue, resolveUnit } from './units.js';
 
 const terminal =
-  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working dc voltage|continuous dc current|dc fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working (?:dc|ac) voltage|continuous dc current|(?:dc|ac) fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
@@ -19,7 +19,7 @@ type Member = {
   kind: 'termination_rating' | 'dc_mating';
   property: string;
   value: JsonValue;
-  domain?: 'dc';
+  domain?: 'dc' | 'ac';
 };
 
 function tokenList(raw: string, pattern = /^[a-z0-9][a-z0-9._-]*$/) {
@@ -96,12 +96,14 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
   const raw = String(fact.metadata.raw_value).trim();
   const sourceUnit = fact.metadata.source_unit;
   const electrical = {
-    'working dc voltage': ['working_voltage_v', 'VDC'],
-    'continuous dc current': ['continuous_a', 'A'],
-    'dc fault energy withstand': ['withstand_a2s', 'A²s'],
+    'working dc voltage': ['working_voltage_v', 'VDC', 'dc'],
+    'continuous dc current': ['continuous_a', 'A', 'dc'],
+    'dc fault energy withstand': ['withstand_a2s', 'A²s', 'dc'],
+    'working ac voltage': ['working_voltage_v', 'VAC', 'ac'],
+    'ac fault energy withstand': ['withstand_a2s', 'A²s', 'ac'],
   } as const;
   if (Object.hasOwn(electrical, label)) {
-    const [property, unit] = electrical[label as keyof typeof electrical];
+    const [property, unit, domain] = electrical[label as keyof typeof electrical];
     const quantity = /^(\d+(?:\.\d+)?)\s*(\S+)$/i.exec(raw);
     const value = Number(quantity?.[1]);
     if (
@@ -112,7 +114,7 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
       (sourceUnit && sourceUnit.toLowerCase() !== unit.toLowerCase())
     )
       return undefined;
-    return { point, kind: 'termination_rating', property, value, domain: 'dc' };
+    return { point, kind: 'termination_rating', property, value, domain };
   }
   if (/^conductor (?:area|size|cross[- ]section)$/.test(label)) {
     // Area is required explicitly. AWG is a gauge designation and this parser
@@ -209,7 +211,7 @@ export function qualifyTerminalConstraints(
   facts: readonly QualifiedFactArtifact[],
   points: readonly Point[],
   owned: (fact: QualifiedFactArtifact) => boolean,
-  dcPort: (point: Point, fact: QualifiedFactArtifact) => boolean,
+  ownsPort: (point: Point, fact: QualifiedFactArtifact, domain: 'dc' | 'ac') => boolean,
 ) {
   const accepted: { fact: QualifiedFactArtifact; member: Member }[] = [];
   const held: QualifiedFactArtifact[] = [];
@@ -219,9 +221,9 @@ export function qualifyTerminalConstraints(
     if (
       !member ||
       !point ||
-      (member.domain === 'dc' && !dcPort(point, fact)) ||
+      (member.domain !== undefined && !ownsPort(point, fact, member.domain)) ||
       (member.kind === 'dc_mating' &&
-        (point.connection_kind !== 'mating_connector' || !dcPort(point, fact)))
+        (point.connection_kind !== 'mating_connector' || !ownsPort(point, fact, 'dc')))
     ) {
       held.push(fact);
     } else {
@@ -282,6 +284,9 @@ export function composeTerminalConstraints(
         .map(({ property, value }) => [property, value]),
     );
   const mating = fields('dc_mating');
+  const domains = new Set(members.flatMap(({ domain }) => (domain ? [domain] : [])));
+  if (domains.size > 1) return undefined;
+  const [domain] = domains;
   if (
     Object.keys(mating).length &&
     (point.connection_kind !== 'mating_connector' || !mating.interface_id || !mating.conductor)
@@ -290,7 +295,7 @@ export function composeTerminalConstraints(
   return {
     rating: {
       ...fields('termination_rating'),
-      ...(members.some(({ domain }) => domain === 'dc') ? { domain: 'dc' } : {}),
+      ...(domain ? { domain } : {}),
     },
     ...(Object.keys(mating).length ? { mating: { ...mating, source_ref_id: sourceRef } } : {}),
   };

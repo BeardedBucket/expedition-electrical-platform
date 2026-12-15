@@ -10,6 +10,11 @@ import {
   type SemanticProposal,
 } from './production-contracts.js';
 import { isQualificationProvenance } from './qualified-context.js';
+import {
+  CONTACT_CARRY_COMPOSITION_REVISION,
+  composeContactCarry,
+  isContactCarryFact,
+} from './production-contact-carry.js';
 import { parseExactUnitValue } from './units.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import {
@@ -69,6 +74,8 @@ import {
 } from './production-ac-connection.js';
 import { composeSplitPhase, splitPhaseObservationGroup } from './production-ac-split-phase.js';
 import { acCoordinationGroup, composeAcCoordination } from './production-ac-coordination.js';
+import { acDutyGroup, composeAcDuty } from './production-ac-duty.js';
+import { circuitEnvelopeMember, composeCircuitEnvelopes } from './production-circuit-envelope.js';
 import {
   composeInstallationSettings,
   isAdvancedInstallationSetting,
@@ -84,6 +91,7 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === COMPONENT_STRUCTURE_REVISION ||
   revision === COMPONENT_CONSTRAINTS_REVISION ||
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
+  revision === CONTACT_CARRY_COMPOSITION_REVISION ||
   revision === INSTALLATION_LAYOUT_REVISION ||
   revision === INSTALLATION_PART_IDENTITY_REVISION ||
   revision === PHYSICAL_TERMINAL_COMPOSITION_REVISION ||
@@ -390,6 +398,10 @@ const endpointLabel = new RegExp(
   'i',
 );
 const contactLabel = new RegExp(`^conductive (?:contact|relationship) (${identifier})$`, 'i');
+const contactVoltageLabel = new RegExp(
+  `^conductive (?:contact|relationship) (${identifier}): maximum dc voltage$`,
+  'i',
+);
 const positionLabel = new RegExp(`^switch position (${identifier})$`, 'i');
 const controlledLabel = /^switch controlled (?:contacts|relationships)$/i;
 const partLabel = new RegExp(
@@ -552,9 +564,18 @@ function acServiceValue(
   const ports: Record<string, string> = {};
   const configurations: Record<string, string> = {};
   const seen = new Set<string>();
-  const operationRows = facts.filter(isAcOperationObservation);
+  const operationRows = facts.filter(
+    (fact) => isAcOperationObservation(fact) && !acDutyGroup(fact),
+  );
   const operating = composeAcOperation(operationRows, ownedAcOperation);
   if (!operating) return undefined;
+  const duty = composeAcDuty(facts.filter(acDutyGroup), operating, (fact) =>
+    allowOwnedRow(
+      fact,
+      /^(?:(?:ac |inverter |transfer )?(?:operating limits|service ratings)|(?:single-phase )?ac service)$/i,
+    ),
+  );
+  if (!duty) return undefined;
   const connection = composeAcConnection(facts.filter(acConnectionGroup), (fact) =>
     allowOwnedRow(
       fact,
@@ -581,7 +602,8 @@ function acServiceValue(
       !isAcOperationObservation(item) &&
       !acConnectionGroup(item) &&
       !splitPhaseObservationGroup(item) &&
-      !acCoordinationGroup(item),
+      !acCoordinationGroup(item) &&
+      !acDutyGroup(item),
   )) {
     const key = acServiceLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
     if (!key || seen.has(key) || !allowOwnedRow(fact, /^single-phase ac service$/i))
@@ -652,6 +674,7 @@ function acServiceValue(
   return {
     ...result,
     ...operating,
+    ...(duty as unknown as Record<string, JsonValue>),
     ...(connection as unknown as Record<string, JsonValue>),
     ...(split ? { split_phase: split as unknown as JsonValue } : {}),
     ...(coordination.length ? { inverter_coordination: coordination as unknown as JsonValue } : {}),
@@ -667,6 +690,12 @@ const ownedAcOperation = (fact: QualifiedFactArtifact) =>
   allowOwnedRow(
     fact,
     /^(?:(?:single-phase )?ac (?:service|operating limits)|(?:power assist|inverter|charger|pass-through|transfer) (?:specifications|ratings))$/i,
+  );
+
+const ownedCircuitEnvelope = (fact: QualifiedFactArtifact) =>
+  allowOwnedRow(
+    fact,
+    /^(?:(?:ac|dc) )?(?:operating service|circuit operating ratings|port ratings)$/i,
   );
 
 function exactAmount(
@@ -949,7 +978,13 @@ function auxiliaryValue(
   facts: readonly QualifiedFactArtifact[],
   sourceContractV4: boolean,
 ): JsonValue | undefined {
-  if (target === 'conditional_engineering') return batteryBankValue(facts);
+  if (target === 'conditional_engineering') {
+    if (facts.every(isContactCarryFact))
+      return composeContactCarry(facts, sourceRefId, (fact) =>
+        allowOwnedRow(fact, /^(?:switch|contact) (?:carry ratings|installation specifications)$/i),
+      ) as unknown as JsonValue;
+    return batteryBankValue(facts);
+  }
   if (target === 'tested_dc_protection_combinations')
     return composeTestedProtection(
       facts,
@@ -1088,25 +1123,67 @@ function auxiliaryValue(
       : undefined;
   }
   if (target === 'conductive_relationships') {
-    const relationships = facts.map((fact) => {
-      const named = contactLabel.exec(label(fact));
-      const endpoints = new RegExp(
-        `^(port|connection point) (${identifier}) to (port|connection point) (${identifier})$`,
-        'i',
-      ).exec(raw(fact));
-      if (!named || !endpoints || !allowOwnedRow(fact, /^(?:switching|conductive relationships)$/i))
-        return undefined;
-      const participants = [
-        [endpoints[1], endpoints[2]],
-        [endpoints[3], endpoints[4]],
-      ].map(([kind, id]) => ({ kind: kind.toLowerCase().replace(' ', '_'), id: id.toLowerCase() }));
-      if (deterministicSerialize(participants[0]) === deterministicSerialize(participants[1]))
-        return undefined;
-      return { id: named[1].toLowerCase(), participants };
+    const relationships = facts
+      .filter((fact) => contactLabel.test(label(fact)))
+      .map((fact) => {
+        const named = contactLabel.exec(label(fact));
+        const endpoints = new RegExp(
+          `^(port|connection point) (${identifier}) to (port|connection point) (${identifier})$`,
+          'i',
+        ).exec(raw(fact));
+        if (
+          !named ||
+          !endpoints ||
+          !allowOwnedRow(fact, /^(?:switching|conductive relationships)$/i)
+        )
+          return undefined;
+        const participants = [
+          [endpoints[1], endpoints[2]],
+          [endpoints[3], endpoints[4]],
+        ].map(([kind, id]) => ({
+          kind: kind.toLowerCase().replace(' ', '_'),
+          id: id.toLowerCase(),
+        }));
+        if (deterministicSerialize(participants[0]) === deterministicSerialize(participants[1]))
+          return undefined;
+        return { id: named[1].toLowerCase(), participants };
+      });
+    const distinct =
+      relationships.every((item) => item !== undefined) &&
+      uniqueFacts(relationships, (item) => item.id);
+    if (!distinct || !distinct.length) return undefined;
+    const ratings = facts
+      .filter((fact) => contactVoltageLabel.test(label(fact)))
+      .map((fact) => {
+        const id = contactVoltageLabel.exec(label(fact))![1].toLowerCase();
+        const volts = exactAmount(raw(fact), fact.metadata.source_unit, 'VDC');
+        return volts &&
+          allowOwnedRow(fact, /^(?:switching|conductive relationships|contact carry ratings)$/i) &&
+          distinct.some((item) => item.id === id)
+          ? { id, volts }
+          : undefined;
+      });
+    const limits =
+      ratings.every((item) => item !== undefined) && uniqueFacts(ratings, (item) => item.id);
+    if (!limits) return undefined;
+    return distinct.map((relationship) => {
+      const rating = limits.find(({ id }) => id === relationship.id);
+      return rating
+        ? {
+            ...relationship,
+            constraints: [
+              {
+                id: 'maximum-dc-working-voltage',
+                domain: 'dc',
+                quantity: 'voltage',
+                kind: 'absolute_maximum',
+                unit: 'V',
+                value: rating.volts,
+              },
+            ],
+          }
+        : relationship;
     });
-    return relationships.every((item) => item !== undefined)
-      ? uniqueFacts(relationships, (item) => item.id)
-      : undefined;
   }
   if (target === 'switching') {
     if (!facts.every((fact) => allowOwnedRow(fact, /^(?:switching|switch configurations)$/i)))
@@ -1261,6 +1338,7 @@ function physicalTerminalModel(facts: readonly QualifiedFactArtifact[]): JsonVal
     ['protective earth', ['ac', 'protective_earth']],
     ['positive', ['dc', 'positive']],
     ['negative', ['dc', 'negative']],
+    ['switch contact', ['dc', 'switch_contact']],
   ]);
   const declarations = facts
     .filter((fact) => conductorLabel.test(fact.metadata.source_label ?? ''))
@@ -1335,7 +1413,8 @@ export function composeComponentStructure(
         (fact) =>
           !reversePortLabel.test(fact.metadata.source_label ?? '') &&
           !isPvPortLimit(fact) &&
-          !isDcPortDuty(fact),
+          !isDcPortDuty(fact) &&
+          !circuitEnvelopeMember(fact),
       )
       .map(readPort);
     if (!ports.every((port) => port !== undefined)) return undefined;
@@ -1373,6 +1452,13 @@ export function composeComponentStructure(
       )
     )
       return undefined;
+    const envelopes = composeCircuitEnvelopes(
+      facts.filter(circuitEnvelopeMember),
+      ports,
+      sourceRefId,
+      ownedCircuitEnvelope,
+    );
+    if (!envelopes) return undefined;
     return uniqueFacts(
       ports.map((port) => {
         const member = distinct.find(({ id }) => id === port.id);
@@ -1383,6 +1469,9 @@ export function composeComponentStructure(
             duties.filter(({ id }) => id === port.id).map(({ field, value }) => [field, value]),
           ),
           ...(member ? { reverse_input_blocking: member.reverse_input_blocking } : {}),
+          ...(envelopes.has(port.id)
+            ? { circuit_operating_envelopes: envelopes.get(port.id) }
+            : {}),
           ...(limits.length
             ? {
                 pv_input_limits: {
@@ -1492,6 +1581,35 @@ export function productionComponentProposals(
     else pvPhysicalPortHeld.push(...members);
   }
   const pathRows = all.filter((fact) => pathLabel.test(labels(fact)));
+  const envelopeGroups = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of sourceContractV4 ? all : []) {
+    const scope = circuitEnvelopeMember(fact);
+    if (scope) envelopeGroups.set(scope.group, [...(envelopeGroups.get(scope.group) ?? []), fact]);
+  }
+  const envelopeHeld: QualifiedFactArtifact[] = [];
+  for (const [group, members] of [...envelopeGroups].sort(([a], [b]) => a.localeCompare(b))) {
+    const [, point, envelopeId] = group.split('/');
+    const candidate = composeComponentStructure('ports', [...ports, ...members]) as unknown as
+      ComponentLibraryRecord['ports'] | undefined;
+    const envelope = candidate
+      ?.find(({ id }) => id === point)
+      ?.circuit_operating_envelopes?.find(({ id }) => id === envelopeId);
+    if (
+      envelope &&
+      (!envelope.power_path_id ||
+        pathRows.some((row) => {
+          const path = readPath(row);
+          return (
+            path &&
+            path.id === envelope.power_path_id &&
+            (envelope.use === 'source' ? path.to_port : path.from_port) === point &&
+            row.source_capture.digest === members[0].source_capture.digest
+          );
+        }))
+    )
+      ports.push(...members);
+    else envelopeHeld.push(...members);
+  }
   const dcRows = all.filter(
     (fact) => dcOperatingLabel.test(labels(fact)) && (sourceContractV4 || !isSolarPathDuty(fact)),
   );
@@ -1549,19 +1667,32 @@ export function productionComponentProposals(
             ? (extended && (hasFuseApplicationLabel(fact) || hasFuseTopologyLabel(fact))) ||
               (sourceContractV4 && (isBreakerApplication(fact) || isBreakerTopology(fact)))
             : target === 'conditional_engineering'
-              ? sourceBasis &&
-                isBatteryBankRow(fact) &&
-                all.some((row) =>
-                  ['max_series', 'max_parallel', 'combined_supported'].includes(
-                    bankMember(row)?.[0] ?? '',
-                  ),
-                )
+              ? (sourceContractV4 && isContactCarryFact(fact)) ||
+                (sourceBasis &&
+                  isBatteryBankRow(fact) &&
+                  all.some((row) =>
+                    ['max_series', 'max_parallel', 'combined_supported'].includes(
+                      bankMember(row)?.[0] ?? '',
+                    ),
+                  ))
               : target === 'operating_exclusion_controls'
                 ? sourceContractV4 && !!exclusionControlGroup(fact)
                 : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
     ),
   ]);
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
+  const contactLimits = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of sourceContractV4 ? all : []) {
+    const contact = contactVoltageLabel.exec(labels(fact))?.[1].toLowerCase();
+    if (contact) contactLimits.set(contact, [...(contactLimits.get(contact) ?? []), fact]);
+  }
+  const contactVoltageHeld: QualifiedFactArtifact[] = [];
+  for (const ratings of contactLimits.values()) {
+    if (composeComponentStructure('conductive_relationships', [...contactRows, ...ratings]))
+      contactRows.push(...ratings);
+    else contactVoltageHeld.push(...ratings);
+  }
   const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
   const pointOwners = pointRows.map(readPhysicalPoint).filter((point) => point !== undefined);
   const currentRows = sourceContractV4
@@ -1603,9 +1734,9 @@ export function productionComponentProposals(
     (fact) =>
       pointRows.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
       allowOwnedRow(fact, terminalHeadings),
-    (point, fact) =>
+    (point, fact, domain) =>
       ports.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
-      !!portValues?.some((port) => port.id === point.port_id && port.domain === 'dc'),
+      !!portValues?.some((port) => port.id === point.port_id && port.domain === domain),
   );
   pointRows.push(...constraints.projected);
   const thermalRows = extended
@@ -1659,11 +1790,16 @@ export function productionComponentProposals(
   const acWiringGroups = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of sourceContractV4 ? all : []) {
     const key =
-      acConnectionGroup(fact) ?? splitPhaseObservationGroup(fact) ?? acCoordinationGroup(fact);
+      acConnectionGroup(fact) ??
+      splitPhaseObservationGroup(fact) ??
+      acCoordinationGroup(fact) ??
+      acDutyGroup(fact);
     if (key) acWiringGroups.set(key, [...(acWiringGroups.get(key) ?? []), fact]);
   }
   const acGroups = new Map<string, QualifiedFactArtifact[]>();
-  for (const fact of sourceBasis ? all.filter(isAcOperationObservation) : []) {
+  for (const fact of sourceBasis
+    ? all.filter((row) => isAcOperationObservation(row) && !acDutyGroup(row))
+    : []) {
     const group = acOperationGroup(fact)!;
     acGroups.set(group, [...(acGroups.get(group) ?? []), fact]);
   }
@@ -1710,6 +1846,7 @@ export function productionComponentProposals(
     const orderedWiring = [...acWiringGroups].sort(
       ([left], [right]) =>
         Number(right === 'split.terminals') - Number(left === 'split.terminals') ||
+        Number(right.endsWith('.timed output')) - Number(left.endsWith('.timed output')) ||
         left.localeCompare(right),
     );
     for (const [, rows] of orderedWiring) {
@@ -1814,8 +1951,10 @@ export function productionComponentProposals(
       | 'battery_discharge_service.timed'
       | 'power_paths.dc_conversion'
       | 'connection_points.constraints'
+      | 'conductive_relationships.voltage'
       | 'ports.reverse_input_blocking'
       | 'ports.pv_input_limits'
+      | 'ports.circuit_operating_envelopes'
       | 'installation_requirements.thermal'
       | 'installation_requirements.thermal_output'
       | 'installation_requirements.mounting'
@@ -1836,8 +1975,10 @@ export function productionComponentProposals(
     ['battery_discharge_service', dischargeMembers],
     ['battery_discharge_service.timed', partialTimed],
     ['connection_points.constraints', constraints.held],
+    ['conductive_relationships.voltage', contactVoltageHeld],
     ['ports.reverse_input_blocking', reverseHeld.map(({ fact }) => fact)],
     ['ports.pv_input_limits', pvPhysicalPortHeld],
+    ['ports.circuit_operating_envelopes', envelopeHeld],
     ['installation_requirements.thermal', thermalComplete ? [] : thermalRows],
     ['installation_requirements.thermal_output', outputLimitsComplete ? [] : ambientOutputRows],
     ['installation_requirements.mounting', mountingComplete ? [] : mountingRows],
@@ -1850,7 +1991,6 @@ export function productionComponentProposals(
     ['tested_dc_protection_combinations.publication', testedHeld],
     ...auxiliaryRows,
   ];
-  const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
   const pointValues = composeComponentStructure(
     'connection_points',
     pointRows,
@@ -1981,6 +2121,28 @@ export function productionComponentProposals(
           ))
       )
         proposed = undefined;
+      if (target === 'conditional_engineering' && proposed && facts.every(isContactCarryFact)) {
+        const carry = proposed as unknown as Extract<
+          NonNullable<ComponentLibraryRecord['conditional_engineering']>,
+          { kind: 'contact_carry' }
+        >;
+        const contact = contacts?.find(({ id }) => id === carry.relationship_id);
+        if (
+          !contact?.participants.every(
+            ({ kind, id }) =>
+              kind === 'connection_point' &&
+              portValues?.some(
+                (port) =>
+                  port.domain === 'dc' &&
+                  pointValues?.some((point) => point.id === id && point.port_id === port.id),
+              ),
+          ) ||
+          [...contactRows, ...pointRows].some(
+            ({ source_capture }) => source_capture.digest !== facts[0].source_capture.digest,
+          )
+        )
+          proposed = undefined;
+      }
       if (
         target === 'switching' &&
         proposed &&
@@ -2101,17 +2263,21 @@ export function productionComponentProposals(
                         (fact) =>
                           acConnectionGroup(fact) ||
                           splitPhaseObservationGroup(fact) ||
-                          acCoordinationGroup(fact),
+                          acCoordinationGroup(fact) ||
+                          acDutyGroup(fact),
                       )
                     ? AC_CONNECTION_COMPOSITION_REVISION
                     : target === 'conditional_engineering'
-                      ? BATTERY_BANK_COMPOSITION_REVISION
+                      ? facts.every(isContactCarryFact)
+                        ? CONTACT_CARRY_COMPOSITION_REVISION
+                        : BATTERY_BANK_COMPOSITION_REVISION
                       : target === 'physical_connection_model' ||
                           (target.startsWith('ports') &&
                             facts.some(
                               (fact) =>
                                 pvPhysicalPortLabel.test(labels(fact)) ||
-                                dcPortDutyLabel.test(labels(fact)),
+                                dcPortDutyLabel.test(labels(fact)) ||
+                                circuitEnvelopeMember(fact),
                             )) ||
                           (target.startsWith('power_paths') && facts.some(isSolarPathDuty)) ||
                           (sourceContractV4 &&

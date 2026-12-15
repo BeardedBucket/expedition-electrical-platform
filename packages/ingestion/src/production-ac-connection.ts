@@ -23,6 +23,9 @@ export function acConnectionIsBound(
 ) {
   const { switching, conductive_relationships, physical_connection_model, power_paths } = structure;
   const configurations = new Map(switching?.configurations.map((item) => [item.id, item]));
+  const contacts = new Set(conductive_relationships?.map(({ id }) => id));
+  if (!Object.keys(equipment.contact_operating_ranges ?? {}).every((id) => contacts.has(id)))
+    return false;
   if (
     equipment.inverter_coordination?.some(
       ({ communication_point_id }) =>
@@ -37,7 +40,6 @@ export function acConnectionIsBound(
   if (split) {
     const ports = new Set(Object.values(equipment.ports));
     const points = new Map(structure.connection_points?.map((item) => [item.id, item]));
-    const contacts = new Set(conductive_relationships?.map(({ id }) => id));
     if (
       !Object.entries(split.terminals).every(
         ([port, assignments]) =>
