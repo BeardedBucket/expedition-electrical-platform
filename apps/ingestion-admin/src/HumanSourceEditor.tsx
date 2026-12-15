@@ -1013,6 +1013,8 @@ export function HumanSourceEditor({
                           'instrument_current_accuracy_percent',
                           'instrument_voltage_accuracy_percent',
                           'instrument_shunt_rating',
+                          'instrument_measurement_domain',
+                          'instrument_shunt_measurement_max_a',
                         ].map((q) => (
                           <option key={q} value={q}>
                             {q.replaceAll('_', ' ')}

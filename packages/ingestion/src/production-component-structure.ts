@@ -91,6 +91,7 @@ export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
+export const GENERATION_COMPOSITION_REVISION = 'production-generation.v1';
 export const INSTALLATION_PART_IDENTITY_REVISION = 'production-installation-parts.v1';
 export const PHYSICAL_TERMINAL_COMPOSITION_REVISION = 'production-physical-terminals.v1';
 export const isProductionComponentStructure = (revision: string | undefined) =>
@@ -108,6 +109,7 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
   revision === AC_OPERATION_COMPOSITION_REVISION ||
   revision === AC_CONNECTION_COMPOSITION_REVISION ||
+  revision === GENERATION_COMPOSITION_REVISION ||
   revision === DC_OPERATING_COMPOSITION_REVISION;
 
 const identifier = '[a-z0-9][a-z0-9._-]*';
@@ -131,6 +133,28 @@ const pathLabel = new RegExp(
   `^(dc conversion|ac inversion|ac charging|ac transfer|solar conversion) path (${identifier})$`,
   'i',
 );
+const generationLabel = new RegExp(`^(ac|dc) generation at port (${identifier})$`, 'i');
+const readGeneration = (fact: QualifiedFactArtifact) => {
+  const label = generationLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  if (
+    !label ||
+    fact.metadata.source_unit ||
+    !allowOwnedRow(
+      fact,
+      /^(?:(?:ac|dc) )?(?:generator ratings|generation specifications|power output specifications)$/i,
+    )
+  )
+    return undefined;
+  const domain = label[1].toLowerCase() as 'ac' | 'dc';
+  const port = label[2].toLowerCase();
+  if (String(fact.metadata.raw_value).trim().toLowerCase() !== `supplies ${domain} power`)
+    return undefined;
+  return {
+    port,
+    domain,
+    generation: { id: 'generation.' + port, type: 'generation', port_ids: [port] },
+  };
+};
 const pathValue = new RegExp(
   `^from (${identifier}) to (${identifier})(?:; (isolated|non-isolated))?$`,
   'i',
@@ -1524,8 +1548,19 @@ export function composeComponentStructure(
     };
   }
   if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts, sourceContractV4);
+  const isGeneration = (fact: QualifiedFactArtifact) =>
+    generationLabel.test(fact.metadata.source_label?.trim() ?? '');
+  const generation =
+    target === 'capabilities' && sourceContractV4
+      ? facts.filter(isGeneration).map(readGeneration)
+      : [];
+  if (!generation.every((claim) => claim !== undefined)) return undefined;
   const paths = facts
-    .filter((fact) => !dcOperatingLabel.test(fact.metadata.source_label?.trim() ?? ''))
+    .filter(
+      (fact) =>
+        !dcOperatingLabel.test(fact.metadata.source_label?.trim() ?? '') &&
+        !(target === 'capabilities' && sourceContractV4 && isGeneration(fact)),
+    )
     .map(readPath);
   const distinct =
     paths.every((path) => path !== undefined) && uniqueFacts(paths, (path) => path.id);
@@ -1550,11 +1585,17 @@ export function composeComponentStructure(
           ...(dcConversion ? { dc_conversion: dcConversion } : {}),
         };
       })
-    : distinct.map((path) => ({
-        id: path.id,
-        type: path.type,
-        port_ids: [path.from_port, path.to_port].sort(),
-      }));
+    : uniqueFacts(
+        [
+          ...distinct.map((path) => ({
+            id: path.id,
+            type: path.type,
+            port_ids: [path.from_port, path.to_port].sort(),
+          })),
+          ...generation.map((claim) => claim.generation),
+        ],
+        (entry) => entry.id,
+      );
 }
 
 export function productionComponentProposals(
@@ -1605,6 +1646,33 @@ export function productionComponentProposals(
     else pvPhysicalPortHeld.push(...members);
   }
   const pathRows = all.filter((fact) => pathLabel.test(labels(fact)));
+  // A generating port owns a source role independently from wiring, port
+  // voltage and conversion. Exact same-publication output scope is required.
+  const generationRows = sourceContractV4
+    ? all.filter((fact) => generationLabel.test(labels(fact)))
+    : [];
+  const generationHeld = generationRows.filter((fact) => {
+    const claim = readGeneration(fact);
+    return (
+      !claim ||
+      !ports.some((value) => {
+        const port = readPort(value);
+        return (
+          port?.id === claim.port &&
+          port.direction === 'output' &&
+          port.domain === claim.domain &&
+          value.source_capture.digest === fact.source_capture.digest
+        );
+      }) ||
+      pathRows.some((value) => {
+        const path = readPath(value);
+        return (
+          path?.id === claim.generation.id ||
+          value.source_capture.digest !== fact.source_capture.digest
+        );
+      })
+    );
+  });
   const envelopeGroups = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of sourceContractV4 ? all : []) {
     const scope = circuitEnvelopeMember(fact);
@@ -1978,20 +2046,28 @@ export function productionComponentProposals(
       const optional = [
         'total clearing',
         'overload clearing',
+        'pre-arcing',
+        'peak let-through',
+        'time-current curve',
         'ride-through',
+        'ride-through minimum repeat interval',
+        'ride-through service curve',
         'nominal overcurrent rating',
       ];
-      const scoped = (fact: QualifiedFactArtifact, prefix: string) => {
+      const mostSpecificFirst = [...optional].sort((a, b) => b.length - a.length);
+      const scoped = (fact: QualifiedFactArtifact) => {
         const { member } = breakerApplicationMember(fact)!;
-        return member === prefix || member.startsWith(prefix + ' ');
+        return mostSpecificFirst.find(
+          (prefix) => member === prefix || member.startsWith(prefix + ' '),
+        );
       };
-      const base = claims.filter((fact) => !optional.some((prefix) => scoped(fact, prefix)));
+      const base = claims.filter((fact) => !scoped(fact));
       if (!composeClaims(base)) {
         breakerHeld.push(...claims);
         continue;
       }
       for (const prefix of optional) {
-        const group = claims.filter((fact) => scoped(fact, prefix));
+        const group = claims.filter((fact) => scoped(fact) === prefix);
         if (group.length && composeClaims([...base, ...group])) base.push(...group);
         else breakerHeld.push(...group);
       }
@@ -2043,13 +2119,18 @@ export function productionComponentProposals(
       | 'circuit_protection.time_current'
       | 'circuit_protection.breaker_application'
       | 'circuit_protection.fuse_holder_assembly'
+      | 'capabilities.generation'
       | 'ac_equipment.operating_modes'
       | 'tested_dc_protection_combinations.publication'
     ),
     QualifiedFactArtifact[],
   ][] = [
     ['ports', ports],
-    ['capabilities', pathRows],
+    [
+      'capabilities',
+      [...pathRows, ...generationRows.filter((fact) => !generationHeld.includes(fact))],
+    ],
+    ['capabilities.generation', generationHeld],
     ['power_paths', [...pathRows, ...dcRows.filter((fact) => !incompleteDc.includes(fact))]],
     ['power_paths.dc_conversion', incompleteDc],
     ['battery_discharge_service', dischargeMembers],
@@ -2337,88 +2418,93 @@ export function productionComponentProposals(
         provenance: {
           method: 'rule',
           rule_version:
-            !reviewed && facts.every(isFuseHolderFact)
-              ? FUSE_HOLDER_COMPOSITION_REVISION
-              : reviewed
-                ? REVIEWED_STRUCTURE_COMPOSITION_REVISION
-                : target.startsWith('tested_dc_protection_combinations')
-                  ? TESTED_PROTECTION_COMPOSITION_REVISION
-                  : target === 'operating_exclusion_controls'
-                    ? EXCLUSION_CONTROL_COMPOSITION_REVISION
-                    : facts.some((fact) => isBreakerApplication(fact) || isBreakerTopology(fact))
-                      ? BREAKER_COMPOSITION_REVISION
-                      : facts.some(
-                            (fact) =>
-                              acConnectionGroup(fact) ||
-                              splitPhaseObservationGroup(fact) ||
-                              acCoordinationGroup(fact) ||
-                              acDutyGroup(fact),
-                          )
-                        ? AC_CONNECTION_COMPOSITION_REVISION
-                        : target === 'conditional_engineering'
-                          ? facts.every(isContactCarryFact)
-                            ? CONTACT_CARRY_COMPOSITION_REVISION
-                            : BATTERY_BANK_COMPOSITION_REVISION
-                          : target === 'physical_connection_model' ||
-                              (target.startsWith('ports') &&
-                                facts.some(
-                                  (fact) =>
-                                    pvPhysicalPortLabel.test(labels(fact)) ||
-                                    dcPortDutyLabel.test(labels(fact)) ||
-                                    circuitEnvelopeMember(fact),
-                                )) ||
-                              (target.startsWith('power_paths') && facts.some(isSolarPathDuty)) ||
-                              (sourceContractV4 &&
-                                target === 'connection_points' &&
-                                facts.some(
-                                  (fact) =>
-                                    acTerminalRatingLabel.test(labels(fact)) ||
-                                    conductorLabel.test(labels(fact)) ||
-                                    signalPointLabel.test(labels(fact)),
-                                )) ||
-                              (sourceContractV4 &&
-                                target === 'ac_equipment' &&
-                                facts.some(
-                                  (fact) =>
-                                    extendedAcPortRole.test(
-                                      acServiceLabel.exec(labels(fact))?.[1].toLowerCase() ?? '',
-                                    ) ||
-                                    /^single-phase ac service\s*:\s*(?:shore|generator|inverter|off) configuration$/i.test(
-                                      labels(fact),
-                                    ),
-                                ))
-                            ? PHYSICAL_TERMINAL_COMPOSITION_REVISION
-                            : target === 'installation_requirements' &&
-                                sourceContractV4 &&
-                                facts.some(
-                                  (fact) =>
-                                    installationTerminationLabel.test(labels(fact)) ||
-                                    isAdvancedInstallationSetting(fact) ||
-                                    ambientOutputLabel.test(labels(fact)) ||
-                                    (partLabel.test(labels(fact)) &&
-                                      identifiedPart.test(String(fact.metadata.raw_value).trim())),
-                                )
-                              ? INSTALLATION_PART_IDENTITY_REVISION
-                              : facts.some(
-                                    (fact) => isKitObservation(fact) || isMountingObservation(fact),
+            !reviewed && facts.some((fact) => generationLabel.test(labels(fact)))
+              ? GENERATION_COMPOSITION_REVISION
+              : !reviewed && facts.every(isFuseHolderFact)
+                ? FUSE_HOLDER_COMPOSITION_REVISION
+                : reviewed
+                  ? REVIEWED_STRUCTURE_COMPOSITION_REVISION
+                  : target.startsWith('tested_dc_protection_combinations')
+                    ? TESTED_PROTECTION_COMPOSITION_REVISION
+                    : target === 'operating_exclusion_controls'
+                      ? EXCLUSION_CONTROL_COMPOSITION_REVISION
+                      : facts.some((fact) => isBreakerApplication(fact) || isBreakerTopology(fact))
+                        ? BREAKER_COMPOSITION_REVISION
+                        : facts.some(
+                              (fact) =>
+                                acConnectionGroup(fact) ||
+                                splitPhaseObservationGroup(fact) ||
+                                acCoordinationGroup(fact) ||
+                                acDutyGroup(fact),
+                            )
+                          ? AC_CONNECTION_COMPOSITION_REVISION
+                          : target === 'conditional_engineering'
+                            ? facts.every(isContactCarryFact)
+                              ? CONTACT_CARRY_COMPOSITION_REVISION
+                              : BATTERY_BANK_COMPOSITION_REVISION
+                            : target === 'physical_connection_model' ||
+                                (target.startsWith('ports') &&
+                                  facts.some(
+                                    (fact) =>
+                                      pvPhysicalPortLabel.test(labels(fact)) ||
+                                      dcPortDutyLabel.test(labels(fact)) ||
+                                      circuitEnvelopeMember(fact),
+                                  )) ||
+                                (target.startsWith('power_paths') && facts.some(isSolarPathDuty)) ||
+                                (sourceContractV4 &&
+                                  target === 'connection_points' &&
+                                  facts.some(
+                                    (fact) =>
+                                      acTerminalRatingLabel.test(labels(fact)) ||
+                                      conductorLabel.test(labels(fact)) ||
+                                      signalPointLabel.test(labels(fact)),
+                                  )) ||
+                                (sourceContractV4 &&
+                                  target === 'ac_equipment' &&
+                                  facts.some(
+                                    (fact) =>
+                                      extendedAcPortRole.test(
+                                        acServiceLabel.exec(labels(fact))?.[1].toLowerCase() ?? '',
+                                      ) ||
+                                      /^single-phase ac service\s*:\s*(?:shore|generator|inverter|off) configuration$/i.test(
+                                        labels(fact),
+                                      ),
+                                  ))
+                              ? PHYSICAL_TERMINAL_COMPOSITION_REVISION
+                              : target === 'installation_requirements' &&
+                                  sourceContractV4 &&
+                                  facts.some(
+                                    (fact) =>
+                                      installationTerminationLabel.test(labels(fact)) ||
+                                      isAdvancedInstallationSetting(fact) ||
+                                      ambientOutputLabel.test(labels(fact)) ||
+                                      (partLabel.test(labels(fact)) &&
+                                        identifiedPart.test(
+                                          String(fact.metadata.raw_value).trim(),
+                                        )),
                                   )
-                                ? INSTALLATION_LAYOUT_REVISION
-                                : facts.some(isAcOperationObservation)
-                                  ? AC_OPERATION_COMPOSITION_REVISION
-                                  : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
-                                    ? DC_OPERATING_COMPOSITION_REVISION
-                                    : facts.some(
-                                          (fact) =>
-                                            hasTerminalConstraintLabel(fact) ||
-                                            hasCableConstraintLabel(fact) ||
-                                            reversePortLabel.test(labels(fact)) ||
-                                            installationThermalLabel.test(labels(fact)) ||
-                                            hasFuseTopologyLabel(fact) ||
-                                            hasFuseApplicationLabel(fact) ||
-                                            hasFuseCurveLabel(fact),
-                                        )
-                                      ? COMPONENT_CONSTRAINTS_REVISION
-                                      : COMPONENT_STRUCTURE_REVISION,
+                                ? INSTALLATION_PART_IDENTITY_REVISION
+                                : facts.some(
+                                      (fact) =>
+                                        isKitObservation(fact) || isMountingObservation(fact),
+                                    )
+                                  ? INSTALLATION_LAYOUT_REVISION
+                                  : facts.some(isAcOperationObservation)
+                                    ? AC_OPERATION_COMPOSITION_REVISION
+                                    : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
+                                      ? DC_OPERATING_COMPOSITION_REVISION
+                                      : facts.some(
+                                            (fact) =>
+                                              hasTerminalConstraintLabel(fact) ||
+                                              hasCableConstraintLabel(fact) ||
+                                              reversePortLabel.test(labels(fact)) ||
+                                              installationThermalLabel.test(labels(fact)) ||
+                                              hasFuseTopologyLabel(fact) ||
+                                              hasFuseApplicationLabel(fact) ||
+                                              hasFuseCurveLabel(fact),
+                                          )
+                                        ? COMPONENT_CONSTRAINTS_REVISION
+                                        : COMPONENT_STRUCTURE_REVISION,
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

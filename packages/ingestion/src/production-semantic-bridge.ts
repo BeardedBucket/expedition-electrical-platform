@@ -47,6 +47,7 @@ import {
   DC_OPERATING_COMPOSITION_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+  GENERATION_COMPOSITION_REVISION,
 } from './production-component-structure.js';
 import { INSTALLATION_LAYOUT_REVISION } from './production-installation-layout.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
@@ -81,6 +82,7 @@ export const hasSourceContractV4 = (proposals: readonly SemanticProposal[]) =>
       proposal.provenance.rule_version === AC_CONNECTION_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === BREAKER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === FUSE_HOLDER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === GENERATION_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PV_CONTROLLER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -110,6 +112,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         AC_CONNECTION_COMPOSITION_REVISION,
         BREAKER_COMPOSITION_REVISION,
         FUSE_HOLDER_COMPOSITION_REVISION,
+        GENERATION_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_LIMITS_COMPOSITION_REVISION,
@@ -137,6 +140,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         AC_CONNECTION_COMPOSITION_REVISION,
         BREAKER_COMPOSITION_REVISION,
         FUSE_HOLDER_COMPOSITION_REVISION,
+        GENERATION_COMPOSITION_REVISION,
         EXCLUSION_CONTROL_COMPOSITION_REVISION,
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,

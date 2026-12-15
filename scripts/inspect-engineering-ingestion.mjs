@@ -1575,7 +1575,139 @@ async function fictionalDependentSettingsReceipt() {
       );
     return { label, expected, output, dispatch, conversion, passport };
   });
-  return { product, cases, output_cases: outputCases, installation_safety: 'not_evaluated' };
+  const reverseSource = await fictionalPublication({
+    id: 'fixture.sedge-supply',
+    host: 'fixture-sedge-supply',
+    manufacturer: 'Fictional Sedge Instrument Works',
+    model: 'Sedge Bench Feed',
+    code: 'SB-24',
+    category: 'other',
+    approvedFields: ['ports', 'capabilities'],
+    rows: [
+      ['DC output port feed', '22 to 26 VDC'],
+      ['DC output port feed: maximum operating current', '12 A'],
+      ['DC generation at port feed', 'Supplies DC power'],
+      [
+        'DC port feed: reverse current blocking',
+        'Non-sinking in all operating states up to 25 VDC',
+      ],
+    ],
+  });
+  const reversible = await fictionalPublication({
+    id: 'fixture.reversible-wren',
+    host: 'fixture-reversible-wren',
+    manufacturer: 'Fictional Wren Power Controls',
+    model: 'Wren Two Bus Converter',
+    code: 'WC-2',
+    category: 'other',
+    approvedFields: ['ports', 'capabilities', 'power_paths'],
+    rows: [
+      ['DC bidirectional port supply', '20 to 30 VDC'],
+      ['DC bidirectional port load', '11 to 15 VDC'],
+      ['DC bidirectional port supply: maximum operating current', '12 A'],
+      ['DC bidirectional port load: maximum operating current', '20 A'],
+      ...[
+        ['charge', 'supply', 'load', '20 to 30 VDC', '11 to 15 VDC', '12 A', '20 A'],
+        ['supply', 'load', 'supply', '11 to 15 VDC', '20 to 30 VDC', '20 A', '12 A'],
+      ].flatMap(([mode, from, to, input, output, inputCurrent, outputCurrent]) => {
+        const path = 'DC conversion path ' + mode;
+        return [
+          [path, `From ${from} to ${to}; isolated`],
+          [path + ': operating mode', mode],
+          [path + ': input DC voltage range', input],
+          [path + ': output DC voltage range', output],
+          [path + ': input current limit', inputCurrent],
+          [path + ': output current limit', outputCurrent],
+          [path + ': input power limit', '220 W'],
+          [path + ': output power limit', '180 W'],
+          [path + ': efficiency across the stated operating range', '90 %'],
+        ];
+      }),
+    ],
+  });
+  const reverseCases = [
+    [
+      'exact source within the published non-sinking voltage',
+      24,
+      true,
+      reverseSource.record,
+      'satisfied',
+    ],
+    ['the fitted charging direction is disabled', 24, false, reverseSource.record, 'blocked'],
+    [
+      'the external source rail exceeds the published non-sinking voltage',
+      25.5,
+      true,
+      reverseSource.record,
+      'blocked',
+    ],
+    [
+      'the exact source publication is pending verification',
+      24,
+      true,
+      reverseSource.unverified_record,
+      'unresolved',
+    ],
+  ].map(([label, sourceVoltage, enabled, supply, expected]) => {
+    const input = JSON.parse(
+      JSON.stringify(outputCases[0].passport.input, (_key, value) =>
+        value === product.record.id ? reversible.record.id : value,
+      ),
+    );
+    const topology = input.architecture.power_topology;
+    const assumption = 'project.harbor-settings';
+    topology.domains.find(({ id }) => id === 'external').nominal_voltage_v = sourceVoltage;
+    topology.edges.find(({ id }) => id === 'converter').power_path_id = 'charge';
+    topology.edges.push({
+      id: 'converter.reverse',
+      kind: 'power_path',
+      from: 'output',
+      to: 'input',
+      instance_id: unit,
+      power_path_id: 'supply',
+    });
+    const direction = {
+      source_separation: 'confirmed',
+      assumption_id: assumption,
+      external_source_domain_id: 'external',
+    };
+    topology.directional_dc_conversion = [
+      { ...direction, edge_id: 'converter', mode: 'charge', enabled },
+      { ...direction, edge_id: 'converter.reverse', mode: 'supply', enabled: false },
+    ];
+    input.architecture.installation.component_instances.push({
+      id: 'sedge',
+      component_id: supply.id,
+      status: 'selected',
+    });
+    topology.bindings.push({
+      id: 'sedge.feed',
+      instance_id: 'sedge',
+      port_id: 'feed',
+      domain_id: 'external',
+    });
+    topology.source_protection = {
+      inventory: 'partial',
+      assumption_id: assumption,
+      external_source_bindings: [{ domain_id: 'external', binding_id: 'sedge.feed' }],
+    };
+    input.requirements.operating_point.external_supplies[0].voltage_v = sourceVoltage;
+    delete input.requirements.functional_engineering;
+    const passport = evaluateInstalledSystem(input, [reversible.record, supply]);
+    const decision = passport.decisions.find(({ id }) => id === 'directional-dc:run:converter');
+    if (decision?.status !== expected)
+      throw Error(`Fictional reverse boundary ${label} ${JSON.stringify(decision)}`);
+    return { label, expected, decision, passport };
+  });
+  return {
+    product,
+    cases,
+    output_cases: outputCases,
+    reverse_source: reverseSource,
+    reversible_converter: reversible,
+    reverse_source_cases: reverseCases,
+    installation_safety: 'not_evaluated',
+  };
 }
 
 async function fictionalFittedAcReceipt() {
@@ -2760,8 +2892,30 @@ async function fittedSplitPhaseReceipt(source, transfer) {
     ['input', 'line'],
     ['output', 'load'],
   ];
-  const breaker = await publication('protection', 'MS-55', ports, breakerRows);
+  const benchCurve = (earliest, latest) => [
+    ['time-current curve prospective current', '20 to 2500 A'],
+    ['time-current curve voltage', '100 to 300 VAC'],
+    ['time-current curve power factor', '0.1 to 1 PF'],
+    ['time-current curve test basis', 'Published RMS power-factor test'],
+    ['time-current curve thermal state', 'Throughout application'],
+    ['time-current curve earliest operation interpolation', 'Linear'],
+    ['time-current curve latest total clearing interpolation', 'Linear'],
+    ...[20, 2500].flatMap((anchor) => [
+      ['time-current curve earliest operation at ' + anchor + ' A', earliest + ' s'],
+      ['time-current curve latest total clearing at ' + anchor + ' A', latest + ' s'],
+    ]),
+  ];
+  const breaker = await publication('protection', 'MS-55', ports, [
+    ...breakerRows,
+    ...benchCurve(0.01, 0.016),
+  ]);
   const unpaired = await publication('protection', 'MS-56', ports, breakerRows, false);
+  const feeder = await publication('protection', 'MS-57', ports, [
+    ...breakerRows.map(([key, value]) =>
+      key === 'total clearing maximum time' ? [key, '0.028 s'] : [key, value],
+    ),
+    ...benchCurve(0.02, 0.027),
+  ]);
   const range = (min, max = min) => ({ min, max });
   const base = transfer.cases[0].passport.input;
   const reference = base.architecture.power_topology.ac_system;
@@ -2887,7 +3041,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
               ? outlet.record
               : id === 'ac.branch-protection.pump'
                 ? branch.record
-                : breaker.record,
+                : feeder.record,
       ]),
     );
     const catalog = new Map([...roles.values()].map((record) => [record.id, record]));
@@ -3023,6 +3177,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       ({ site_id }) => site_id === 'shore/' + faultName + '/ac.outlet.pump/input',
     );
     const applied = branchDecisions.filter(({ inputs }) => inputs.application);
+    const coordination = linePairAtLoad?.time_current_coordination;
     const phaseChecks = passport.decisions.filter(
       ({ id }) => id.includes('phase') || id.includes('pair'),
     );
@@ -3033,7 +3188,8 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       residual?.status !== expectedResidual ||
       system.flow.delivered_w !== 480 ||
       linePairAtLoad?.effective_envelope_status !== 'satisfied' ||
-      linePairAtLoad.status !== (expected === 'satisfied' ? 'satisfied' : 'blocked')
+      linePairAtLoad.status !== (expected === 'satisfied' ? 'satisfied' : 'blocked') ||
+      (!linePair && !coordination?.comparisons.some(({ result }) => result?.status === 'full'))
     )
       throw Error(
         'Fictional fitted split-phase service differed: ' +
@@ -3048,6 +3204,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
               status: linePairAtLoad.status,
               envelope: linePairAtLoad.effective_envelope_status,
             },
+            coordination: coordination?.comparisons.map(({ result }) => result?.status),
           }),
       );
     cases.push({
@@ -3062,7 +3219,7 @@ async function fittedSplitPhaseReceipt(source, transfer) {
       passport,
     });
   }
-  return { products: [panel, outlet, breaker, unpaired], cases };
+  return { products: [panel, outlet, feeder, breaker, unpaired], cases };
 }
 
 async function fictionalTestedCombinationPublicationReceipt() {
@@ -3800,6 +3957,7 @@ async function replayFittedTestPublications() {
           'uses admitted module reverse',
           'uses a verified ordinary contact publication',
           'uses an independently verified ordinary fuse-holder assembly',
+          'uses an ordinary reviewed breaker service curve',
           'split transfer and timed-assist publication',
           'qualifies a verified ordinary split inverter',
           'replays reviewed source, role and operating mode',
@@ -3815,10 +3973,12 @@ async function replayFittedTestPublications() {
     );
     const ids = [
       'ordinary-fitted-ac-fuse-holder',
+      'ordinary-fitted-breaker-service-curve',
       'ordinary-fitted-captive-key',
       'ordinary-fitted-contact-carry',
       'ordinary-fitted-electrical-control',
       'ordinary-fitted-fuse-holder',
+      'ordinary-fitted-monitor-direct-current',
       'ordinary-fitted-monitor-shunt',
       'ordinary-fitted-pv-reverse',
       'ordinary-fitted-tested-dc',

@@ -80,6 +80,8 @@ function editFaults(
 function inputsOf(passport: EngineeringPassport, id: string) {
   return decision(passport, id)?.inputs as {
     receipt: {
+      joint_scope_digest?: string;
+      joint_study_conditions?: AcFaultStudyConditions;
       sites: readonly {
         site_id: string;
         scope_digest: string;
@@ -360,14 +362,49 @@ describe('E6D completion qualification', () => {
           value === owner.id ? ordinary.verified.id : value,
         ),
       ) as EngineeringPassport['input'];
-      const evaluatedProduct = (replacement: ComponentLibraryRecord) =>
+      const topology = input.architecture.power_topology;
+      const system = topology.ac_system!;
+      const faultBasis = system.automatic_faults!.basis;
+      const evaluatedProduct = (replacement: ComponentLibraryRecord, basis = faultBasis) =>
         evaluateInstalledSystem(
-          input,
+          {
+            ...input,
+            architecture: {
+              ...input.architecture,
+              power_topology: {
+                ...topology,
+                ac_system: { ...system, automatic_faults: { basis } },
+              },
+            },
+          },
           baseline!.component_bindings.map(({ record }) =>
             record.id === owner.id ? replacement : record,
           ),
         );
-      const passport = evaluatedProduct(ordinary.verified);
+      const beforeAssociation = evaluatedProduct(ordinary.verified);
+      const isolationId = 'installed-ac:assist-input-fault-isolation';
+      expect(decision(beforeAssociation, isolationId)?.status).toBe('unresolved');
+      const scope = inputsOf(beforeAssociation, faultId).receipt;
+      expect(scope.joint_scope_digest).toBeDefined();
+      expect(scope.joint_study_conditions).toBeDefined();
+      // The separately authored fictional output study supplies the same
+      // numerical fault and let-through bounds. Project review associates it
+      // with the resolved scope and conditions of this exact fitted variant.
+      const associated = {
+        ...faultBasis,
+        assist_output_study: {
+          ...faultBasis.assist_output_study!,
+          scope_digest: scope.joint_scope_digest!,
+          electrical_conditions: {
+            ...faultBasis.assist_output_study!.electrical_conditions,
+            source_response_digest: scope.joint_study_conditions!.source_response_digest,
+            path_impedance_digest: scope.joint_study_conditions!.path_impedance_digest,
+            interruption_assumptions_digest:
+              scope.joint_study_conditions!.interruption_assumptions_digest,
+          },
+        },
+      };
+      const passport = evaluatedProduct(ordinary.verified, associated);
       const fitted = decision(passport, fittedId);
       expect(
         fitted?.status,
@@ -381,12 +418,44 @@ describe('E6D completion qualification', () => {
       expect(decision(passport, 'installed-ac:operating.split_phase_transient')?.status).toBe(
         'satisfied',
       );
+      expect(decision(passport, isolationId)?.status).toBe('satisfied');
+      const sourceSite = inputsOf(passport, faultId).receipt.sites.find(
+        ({ site_id }) => site_id === 'shore/l1_neutral/ac.shore/source',
+      )!;
+      expect(sourceSite.automatic).toBeDefined();
+      const expanded = evaluatedProduct(ordinary.verified, {
+        ...associated,
+        explicit_studies: [
+          ...(associated.explicit_studies ?? []),
+          {
+            site_id: sourceSite.site_id,
+            scope_digest: sourceSite.scope_digest,
+            electrical_conditions: {
+              frequency_hz: faultBasis.frequency_hz,
+              ambient_c: faultBasis.ambient_c,
+              conductor_temperature_c: faultBasis.conductor_temperature_c,
+              maximum_clearing_s: faultBasis.maximum_clearing_s,
+              source_response_digest: sourceSite.study_conditions.source_response_digest,
+              path_impedance_digest: sourceSite.study_conditions.path_impedance_digest,
+              interruption_assumptions_digest:
+                sourceSite.study_conditions.interruption_assumptions_digest,
+            },
+            study: {
+              ...fixtureAcFaultStudy(faultBasis.assumption_id, range(120, 120)),
+              prospective_a: range(550, 1050),
+            },
+          },
+        ],
+      });
+      expect(decision(expanded, isolationId)?.status).toBe('blocked');
       const pending = evaluatedProduct(ordinary.unverified);
       expect(decision(pending, fittedId)?.status).not.toBe('satisfied');
       captureEngineeringProof('ordinary-fitted-timed-assist', {
         source,
         review: ordinary.review,
         passport,
+        unassociated_fault_isolation: decision(beforeAssociation, isolationId),
+        wider_input_study: decision(expanded, isolationId),
         pre_verification_fitted_energy: decision(pending, fittedId),
       });
     } finally {

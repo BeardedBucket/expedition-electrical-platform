@@ -31,6 +31,7 @@ import {
   composeComponentStructure,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+  GENERATION_COMPOSITION_REVISION,
   isComponentStructureTarget,
 } from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
@@ -694,6 +695,7 @@ export const validateProductCandidate = (
                 PHYSICAL_TERMINAL_COMPOSITION_REVISION,
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
+                GENERATION_COMPOSITION_REVISION,
               ].some((revision) =>
                 support.every((fact) => fact?.normalization?.method_version === revision),
               ),

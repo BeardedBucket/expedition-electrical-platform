@@ -94,7 +94,7 @@ export function projectFuseTopology(
 
 type Window = { min: number; max: number };
 
-const curveModes = new Map<string, TimeCurrentSection['interpolation']>([
+export const curveModes = new Map<string, TimeCurrentSection['interpolation']>([
   ['linear', 'linear'],
   ['log current', 'log_current'],
   ['log time', 'log_time'],

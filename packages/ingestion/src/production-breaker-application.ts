@@ -1,6 +1,10 @@
-import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  checkTimeCurrentConsistency,
+  type ComponentLibraryRecord,
+} from '@expedition/engineering-core';
 import { protectiveQuantity, protectiveRange } from './production-fuse-application.js';
 import { deterministicSerialize, type QualifiedFactArtifact } from './production-contracts.js';
+import { readTimeCurrentSections } from './production-time-current-source.js';
 
 export const BREAKER_COMPOSITION_REVISION = 'production-breaker-application.v1';
 
@@ -175,9 +179,61 @@ function applicationFor(
   const clearing = hasClearing ? readClearing('total clearing') : undefined;
   const hasOverload = has('overload clearing');
   const overload = hasOverload ? readClearing('overload clearing') : undefined;
+  const hasPreArcing = has('pre-arcing');
+  const preArcing = hasPreArcing ? readClearing('pre-arcing') : undefined;
+  const hasLetThrough = has('peak let-through');
+  const letThroughBounds = hasLetThrough ? fault('peak let-through') : undefined;
+  const letThrough = quantity('peak let-through maximum current', 'a');
+
+  const hasFaultCurve = has('time-current curve');
+  const curveConditions = hasFaultCurve ? fault('time-current curve') : undefined;
+  const thermal = text('time-current curve thermal state')?.toLowerCase();
+  const curve = hasFaultCurve ? readTimeCurrentSections(members, 'time-current curve') : undefined;
+  const thermal_state =
+    thermal === 'throughout application'
+      ? 'throughout_application'
+      : thermal === 'cold start only'
+        ? 'cold_start_only'
+        : undefined;
+  const curveQualified: InterruptingApplication['time_current'] =
+    curveConditions &&
+    curve &&
+    thermal_state &&
+    Object.values(curve.sections).every((series) =>
+      series.every(({ points }) =>
+        points.every(
+          ({ current_a }) =>
+            current_a >= curveConditions.prospective_a.min &&
+            current_a <= curveConditions.prospective_a.max,
+        ),
+      ),
+    ) &&
+    !checkTimeCurrentConsistency(curveConditions.prospective_a, curve.sections)
+      ? {
+          version: 'protective-device-time-current.v2' as const,
+          source_ref_ids: [sourceRef],
+          locator: curve.locator,
+          thermal_state,
+          conditions: curveConditions,
+          ...curve.sections,
+        }
+      : undefined;
+
   const hasRideThrough = has('ride-through');
   const rideCurrent = range('ride-through tested current', 'a');
   const rideTime = quantity('ride-through minimum non-operation time', 's');
+  const hasRecovery = members.has('ride-through minimum repeat interval');
+  const recovery = quantity('ride-through minimum repeat interval', 's');
+  const hasServiceCurve = has('ride-through service curve');
+  const serviceCurve = hasServiceCurve
+    ? readTimeCurrentSections(members, 'ride-through service curve')
+    : undefined;
+  const serviceSection = serviceCurve?.sections.earliest_operation;
+  const serviceApplicable =
+    rideCurrent &&
+    serviceSection?.every(({ points }) =>
+      points.every(({ current_a }) => current_a >= rideCurrent.min && current_a <= rideCurrent.max),
+    );
   if (
     !ambient ||
     !working ||
@@ -196,7 +252,12 @@ function applicationFor(
     (domain === 'ac' && (!phases || ![1, 2, 3].includes(phases) || !frequency)) ||
     (hasClearing && !clearing) ||
     (hasOverload && !overload) ||
+    (hasPreArcing && !preArcing) ||
+    (hasLetThrough && (!letThroughBounds || !letThrough)) ||
+    (hasFaultCurve && !curveQualified) ||
     (hasRideThrough && (!rideCurrent || !rideTime)) ||
+    (hasRecovery && !recovery) ||
+    (hasServiceCurve && !serviceApplicable) ||
     members.size
   )
     return undefined;
@@ -219,8 +280,29 @@ function applicationFor(
     interruption,
     ...(clearing ? { total_clearing: clearing } : {}),
     ...(overload ? { overload_clearing: overload } : {}),
+    ...(preArcing ? { pre_arcing: preArcing } : {}),
+    ...(letThroughBounds && letThrough
+      ? { peak_let_through: { ...letThroughBounds, maximum_peak_a: letThrough } }
+      : {}),
+    ...(curveQualified ? { time_current: curveQualified } : {}),
     ...(rideCurrent && rideTime
-      ? { ride_through: { tested_current_a: rideCurrent, minimum_s: rideTime } }
+      ? {
+          ride_through: {
+            tested_current_a: rideCurrent,
+            minimum_s: rideTime,
+            ...(recovery ? { minimum_repeat_interval_s: recovery } : {}),
+            ...(serviceApplicable && serviceCurve && serviceSection
+              ? {
+                  service_curve: {
+                    version: 'protective-device-service-curve.v1',
+                    source_ref_ids: [sourceRef],
+                    locator: serviceCurve.locator,
+                    earliest_operation: serviceSection,
+                  },
+                }
+              : {}),
+          },
+        }
       : {}),
   };
 }
