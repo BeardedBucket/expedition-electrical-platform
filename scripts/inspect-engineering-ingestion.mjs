@@ -801,6 +801,21 @@ const omissions = [
   'Previously pinned inventories and their historical denominators are reported through the archived inspection inputs.',
   'Standalone current engineering execution receipts are included only when the current production candidate can supply their premises.',
 ];
+const outputNames = [
+  'CHATGPT_PRODUCT_INSPECTION.md',
+  'CHATGPT_PRODUCT_INSPECTION.json',
+  'CHATGPT_PRODUCT_INSPECTION.manifest.json',
+];
+// Check the run before creating any fixture directories. The final exclusive
+// writes still guard all output files and the manifest remains the last write.
+await prepareReviewArchiveDirectory(repository, destination, { create: true });
+for (const file of outputNames) {
+  const target = join(destination, file);
+  const existing = await lstat(target).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (existing) throw Error(`Inspection output already exists: ${target}`);
+}
 const inspection = {
   version: revision,
   authority: 'isolated retained-source replay for human review',
@@ -894,16 +909,6 @@ const files = {
   ...outputTexts,
   'CHATGPT_PRODUCT_INSPECTION.manifest.json': json(packageManifest),
 };
-await prepareReviewArchiveDirectory(repository, destination, { create: true });
-// Inspect all output names up front. The exclusive writes remain the final
-// collision guard and the manifest is the last file of the completed package.
-for (const file of Object.keys(files)) {
-  const target = join(destination, file);
-  const existing = await lstat(target).catch((error) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-  if (existing) throw Error(`Inspection output already exists: ${target}`);
-}
 for (const [file, content] of Object.entries(files)) {
   await prepareReviewArchiveDirectory(repository, destination);
   await writeFile(join(destination, file), content, { flag: 'wx' });
