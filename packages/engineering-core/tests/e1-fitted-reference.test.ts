@@ -1,4 +1,12 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { generateArchitectures } from '../src/architecture-generation.js';
 import { evaluateChargingBus, type ChargingControlPlan } from '../src/charging-control.js';
 import {
@@ -675,6 +683,84 @@ function shoreSource(loadA: number, batteryA: number, dispatchedA?: number): Sel
 }
 
 describe('E1 fitted reference subproofs', () => {
+  it('binds an ordinary fixed conversion efficiency to the installed forward power balance', async () => {
+    const rows = [
+      ['DC input port in', '23 to 25 VDC'],
+      ['DC output port out', '11 to 13 VDC'],
+      ['DC input port in: maximum operating current', '10 A'],
+      ['DC output port out: maximum operating current', '10 A'],
+      ['DC output port out: maximum operating power', '120 W'],
+      ['DC conversion path convert', 'From in to out; isolated'],
+      ['Fixed efficiency on DC conversion path convert', '80 % across the stated operating range'],
+      ['Connection point in.terminal on port in', 'Field conductor terminal'],
+      ['Connection point out.terminal on port out', 'Field conductor terminal'],
+    ] as const;
+    const prepare = (
+      model: string,
+      code: string,
+      entries: readonly (readonly [string, string])[],
+    ) => prepareHtmlProduct(model, code, entries, 'Fictional Loon Equipment', 'table');
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-dc-power-balance-'));
+    try {
+      const direct = await admitTestProduct(
+        await prepare('Loon Regulated Converter', 'LC-26', rows),
+        root,
+        {
+          approved_fields: [
+            'ports',
+            'power_paths',
+            'connection_points',
+            'capabilities',
+            'efficiency_fraction',
+          ],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      const typical = await prepare(
+        'Loon Conversion Observation',
+        'LC-27',
+        rows.map(([label, value]) => [
+          label,
+          label.startsWith('Fixed efficiency') ? '80 % typical' : value,
+        ]),
+      );
+      expect(typical.bridge.candidate?.component_data).not.toHaveProperty('efficiency_fraction');
+      const baseline = evaluateRecommendation(recommendationRequest([directionalSource()]))
+        .options[0]!.passport;
+      const fitted = (replacement: ComponentLibraryRecord) => {
+        const input = JSON.parse(
+          JSON.stringify(baseline.input, (_key, value) =>
+            value === 'fixture.converter' ? replacement.id : value,
+          ),
+        ) as typeof baseline.input;
+        return evaluateInstalledSystem(
+          input,
+          baseline.component_bindings.map(({ record }) =>
+            record.id === 'fixture.converter' ? replacement : record,
+          ),
+        );
+      };
+      const passport = fitted(direct.verified);
+      const pending = fitted(direct.unverified);
+      const conversion = (proof: typeof passport) =>
+        proof.calculations.find(({ id }) => id.startsWith('conversion:supply.'));
+      expect(conversion(passport)?.output).toMatchObject({ inputPowerW: 75, currentA: 3.125 });
+      expect(conversion(pending)).toBeUndefined();
+      captureEngineeringProof('ordinary-fitted-fixed-dc-efficiency', {
+        review: direct.review,
+        typical_efficiency: typical.proposals.filter(
+          ({ target }) => target === 'efficiency_fraction',
+        ),
+        passport,
+        conversion: conversion(passport),
+        pre_verification_conversion: conversion(pending) ?? null,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
   it('carries separate 24 V and 12 V protection scopes and a 60 W forward point through recommendation', () => {
     const source = directionalSource();
     const request = recommendationRequest([source]);

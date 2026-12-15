@@ -194,6 +194,8 @@ describe('independent PDF layout production mechanisms', () => {
       ['Physical connector supply-jack: panel marking', 'POWER IN'],
       ['Physical connector data-jack: family', 'Fictional recessed six-position insert'],
       ['Physical connector reserve-jack: panel marking', 'Reserved'],
+      ['Physical connector reserve-jack: family', 'Fictional flat insert'],
+      ['Physical connector reserve-jack: family', 'Fictional round insert'],
       [
         'Connector mounting battery-feed: attached interface',
         'Connector supply-jack serves port feed',
@@ -205,6 +207,14 @@ describe('independent PDF layout production mechanisms', () => {
       [
         'Connector mounting reserved-fit: attached interface',
         'Connector reserve-jack serves port undeclared',
+      ],
+      [
+        'Connector mounting optional-fit: attached interface',
+        'Connector reserve-jack serves port feed',
+      ],
+      [
+        'Connector mounting optional-fit: attached interface',
+        'Connector reserve-jack serves communication endpoint telemetry',
       ],
     ] as const;
     const prepareConnector = (revision: Parameters<typeof prepareHtmlProduct>[5]) =>
@@ -245,6 +255,19 @@ describe('independent PDF layout production mechanisms', () => {
         'battery-feed',
         'local-data',
       ]);
+      expect(
+        ordinary.verified.physical_connectors?.find(({ id }) => id === 'reserve-jack'),
+      ).toEqual({
+        id: 'reserve-jack',
+        designation: 'Reserved',
+      });
+      for (const target of [
+        'physical_connectors.unresolved',
+        'physical_connector_associations.unresolved',
+      ])
+        expect(draft.proposals.find((proposal) => proposal.target === target)?.disposition).toBe(
+          'unresolved',
+        );
       const view = logicalElectricalConnections(ordinary.verified).find(
         ({ port_id }) => port_id === 'feed',
       );

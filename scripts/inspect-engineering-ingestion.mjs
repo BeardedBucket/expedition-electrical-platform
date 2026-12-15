@@ -2287,6 +2287,8 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
         'Conductive contact through.' + id,
         'Connection point feed.' + id + ' to connection point tap.' + id,
       ]),
+      ['AC contact through.l: operating limits', '104 to 132 VAC; 58 to 62 Hz; 4 A RMS'],
+      ['AC contact through.l: timed service', '7 A RMS for 1.5 s; minimum repeat interval 20 s'],
     ],
   });
   const base = grounding.cases[0].passport.input;
@@ -2573,7 +2575,22 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
       passport: proof,
     });
   }
-  const timedPassThrough = [90, 30].map((interval) => {
+  const publishedContact = qualifiedAcProfile(panel.record)?.contact_operating_ranges?.[
+    'through.l'
+  ];
+  if (
+    publishedContact?.continuous_a !== 4 ||
+    publishedContact.service_transient?.maximum_a !== 7 ||
+    publishedContact.service_transient.maximum_s !== 1.5
+  )
+    throw Error(
+      'Fictional branch contact did not retain the published continuous and timed duties.',
+    );
+  const timedPassThrough = [
+    { interval: 90, seconds: 1 },
+    { interval: 30, seconds: 1 },
+    { interval: 90, seconds: 1.75 },
+  ].map(({ interval, seconds }) => {
     const baseline = cases[0].passport;
     const input = globalThis.structuredClone(baseline.input);
     const system = input.architecture.power_topology.ac_system;
@@ -2599,17 +2616,17 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
       kind: 'event',
       real_w: 600,
       apparent_va: 600,
-      duration_s: 1,
+      duration_s: seconds,
       minimum_repeat_interval_s: 90,
     };
     delete system.requirements.transitions;
     system.point = point;
     system.points = [point];
-    system.hours = 1 / 3600;
+    system.hours = seconds / 3600;
     const event = {
       load_id: 'demand',
       start_h: start,
-      duration_s: 1,
+      duration_s: seconds,
       status: 'satisfied',
       profile_hours: 1,
       repeat_profile: false,
@@ -2640,16 +2657,28 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
     const recovery = decide('fitted_transfer_recovery');
     const law = passport.decisions.find(({ id }) => id === 'installed-ac:fitted-energy');
     const expected = interval === 90 ? 'satisfied' : 'blocked';
+    const contactApplies = seconds < 1.5;
+    const contact = fitted.fitted_ac.sections?.find(({ id }) => id === 'ac.panel/through.l');
     if (
-      duty?.status !== 'satisfied' ||
-      recovery?.status !== expected ||
-      law?.status !== 'satisfied' ||
-      system.flow.delivered_w !== 600
+      !contact ||
+      contact.rms_current_upper_a <= publishedContact.continuous_a ||
+      contact.rms_current_upper_a > publishedContact.service_transient.maximum_a ||
+      contact.status !== (contactApplies ? 'satisfied' : 'blocked')
+    )
+      throw Error('Fictional contact did not independently bind the fitted branch duty.');
+    if (
+      contactApplies
+        ? duty?.status !== 'satisfied' ||
+          recovery?.status !== expected ||
+          law?.status !== 'satisfied' ||
+          system.flow.delivered_w !== 600
+        : fitted.fitted_ac.status !== 'blocked' || law?.status !== 'blocked'
     )
       throw Error(
         'Fictional fitted single-phase timed pass-through differed: ' +
           JSON.stringify({
             interval,
+            seconds,
             duty: duty?.status,
             recovery: recovery?.status,
             fitted: law?.status,
@@ -2657,7 +2686,17 @@ async function fictionalScheduledAcReceipt({ products, grounding, measurements }
             proof: { status: fitted.fitted_ac.status, reason: fitted.fitted_ac.reason },
           }),
       );
-    return { interval, expected, duty, recovery, fitted: law, passport };
+    return {
+      interval,
+      seconds,
+      publishedContact,
+      contact,
+      fitting: fitted.fitted_ac,
+      duty,
+      recovery,
+      fitted: law,
+      passport,
+    };
   });
   return {
     panel,
@@ -4071,6 +4110,7 @@ async function replayFittedTestPublications() {
           'ordinary verified opposed inverter pair',
           'ordinary reviewed charger through',
           'ordinary exact companion, interface and negative function declarations',
+          'ordinary fixed conversion efficiency',
           'replays reviewed source, role and operating mode',
           'shunt measurement scope',
           'enforces load_control states',
@@ -4090,6 +4130,7 @@ async function replayFittedTestPublications() {
       'ordinary-fitted-contact-carry',
       'ordinary-fitted-connector-inventory',
       'ordinary-fitted-electrical-control',
+      'ordinary-fitted-fixed-dc-efficiency',
       'ordinary-fitted-fuse-holder',
       'ordinary-fitted-monitor-direct-current',
       'ordinary-fitted-monitor-shunt',

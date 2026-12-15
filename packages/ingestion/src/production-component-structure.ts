@@ -87,6 +87,7 @@ import { composeParallelDc, parallelDcAtom } from './production-parallel-dc.js';
 import {
   composeSourceConnectors,
   composeSourceConnectorAssociations,
+  groupSourceConnectorRows,
   isSourceConnector,
   isSourceConnectorAssociation,
 } from './production-connector-inventory.js';
@@ -154,6 +155,10 @@ const pathLabel = new RegExp(
 );
 const generationLabel = new RegExp(`^(ac|dc) generation at port (${identifier})$`, 'i');
 const storageLabel = new RegExp(`^energy storage at dc port (${identifier})$`, 'i');
+const fixedDcEfficiencyLabel = new RegExp(
+  `^fixed efficiency on dc conversion path (${identifier})$`,
+  'i',
+);
 const readStorage = (fact: QualifiedFactArtifact) => {
   const port = storageLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
   if (
@@ -208,6 +213,7 @@ const capability = {
 
 const auxiliaryTargets = [
   ...productDeclarationTargets,
+  'efficiency_fraction',
   'connection_points',
   'physical_connection_model',
   'interaction_endpoints',
@@ -1062,6 +1068,37 @@ function auxiliaryValue(
   facts: readonly QualifiedFactArtifact[],
   sourceContractV4: boolean,
 ): JsonValue | undefined {
+  if (target === 'efficiency_fraction') {
+    const paths = facts.filter((fact) => pathLabel.test(fact.metadata.source_label?.trim() ?? ''));
+    const path = paths.length === 1 ? readPath(paths[0]) : undefined;
+    const ratings = facts.filter((fact) =>
+      fixedDcEfficiencyLabel.test(fact.metadata.source_label?.trim() ?? ''),
+    );
+    if (
+      path?.type !== 'dc_to_dc_conversion' ||
+      !ratings.length ||
+      paths.length + ratings.length !== facts.length
+    )
+      return undefined;
+    const values = ratings.map((fact) => {
+      const ratedPath = fixedDcEfficiencyLabel
+        .exec(fact.metadata.source_label?.trim() ?? '')?.[1]
+        .toLowerCase();
+      const value = /^(\d+(?:\.\d+)?)\s*% across the stated operating range$/i.exec(
+        String(fact.metadata.raw_value).trim(),
+      );
+      return ratedPath === path.id &&
+        !fact.metadata.source_unit &&
+        allowOwnedRow(fact, /^(?:fixed conversion ratings|dc conversion specifications)$/i)
+        ? Number(value?.[1]) / 100
+        : NaN;
+    });
+    // A product-wide scalar is only interpretable for its sole DC path.
+    // Neither an isolated measurement nor a peak value can supply this loss model.
+    return values[0] > 0 && values[0] <= 1 && values.every((value) => value === values[0])
+      ? values[0]
+      : undefined;
+  }
   if (target === 'conditional_engineering') {
     if (facts.every(isContactCarryFact))
       return composeContactCarry(facts, sourceRefId, (fact) =>
@@ -1875,6 +1912,7 @@ export function productionComponentProposals(
   );
   const dischargeMembers = discharge.filter((fact) => !partialTimed.includes(fact));
   const auxiliaryLabels: Record<AuxiliaryRoot, readonly RegExp[]> = {
+    efficiency_fraction: sourceContractV5 ? [fixedDcEfficiencyLabel] : [],
     unsupported_capabilities: [],
     required_accessories: [],
     required_converters: [],
@@ -1927,6 +1965,19 @@ export function productionComponentProposals(
     ),
   ]);
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const efficiencies = auxiliaryRows.find(([target]) => target === 'efficiency_fraction')![1];
+  if (efficiencies.length && pathRows.length === 1) {
+    const path = readPath(pathRows[0]);
+    const compatible = (id: string | undefined, direction: 'input' | 'output') =>
+      portValues?.some(
+        (port) =>
+          port.id === id &&
+          port.domain === 'dc' &&
+          ['bidirectional', direction].includes(port.direction),
+      );
+    if (compatible(path?.from_port, 'input') && compatible(path?.to_port, 'output'))
+      efficiencies.push(pathRows[0]);
+  }
   const conflictingFunctions: QualifiedFactArtifact[] = [];
   if (sourceContractV5) {
     const available = new Set([
@@ -2338,6 +2389,7 @@ export function productionComponentProposals(
       | 'capabilities.energy_storage'
       | 'physical_connection_model.parallel_dc'
       | 'physical_connector_associations.unresolved'
+      | 'physical_connectors.unresolved'
       | 'unsupported_capabilities.conflicting'
       | 'conductive_relationships.current'
       | 'ac_equipment.operating_modes'
@@ -2396,9 +2448,21 @@ export function productionComponentProposals(
     contactRows,
   ) as unknown as ComponentLibraryRecord['conductive_relationships'];
   const rootFacts = (target: AuxiliaryRoot) => auxiliaryRows.find(([key]) => key === target)![1];
+  const connectorRows = rootFacts('physical_connectors');
+  const inventoryHeld = groupSourceConnectorRows(connectorRows, 'inventory')
+    .filter((rows) => !composeComponentStructure('physical_connectors', rows))
+    .flat();
+  if (inventoryHeld.length) {
+    connectorRows.splice(
+      0,
+      connectorRows.length,
+      ...connectorRows.filter((row) => !inventoryHeld.includes(row)),
+    );
+    sources.push(['physical_connectors.unresolved', inventoryHeld]);
+  }
   const connectors = composeComponentStructure(
     'physical_connectors',
-    rootFacts('physical_connectors'),
+    connectorRows,
   ) as unknown as ComponentLibraryRecord['physical_connectors'];
   const connectorAssociations = rootFacts('physical_connector_associations');
   const endpointIds = new Set(
@@ -2409,7 +2473,7 @@ export function productionComponentProposals(
       ) as unknown as ComponentLibraryRecord['interaction_endpoints']
     )?.map(({ id }) => id),
   );
-  const associationHeld = connectorAssociations.filter((fact) => {
+  const missingAssociationOwner = (fact: QualifiedFactArtifact) => {
     const [association] =
       (composeComponentStructure('physical_connector_associations', [
         fact,
@@ -2448,7 +2512,16 @@ export function productionComponentProposals(
           row.source_capture.digest === fact.source_capture.digest,
       )
     );
-  });
+  };
+  // A competing attachment cannot supply either owner. Isolate it without
+  // dropping associations whose same-publication owner can be reconstructed.
+  const associationHeld = groupSourceConnectorRows(connectorAssociations, 'attachment')
+    .filter(
+      (rows) =>
+        rows.some(missingAssociationOwner) ||
+        !composeComponentStructure('physical_connector_associations', rows),
+    )
+    .flat();
   connectorAssociations.splice(
     0,
     connectorAssociations.length,

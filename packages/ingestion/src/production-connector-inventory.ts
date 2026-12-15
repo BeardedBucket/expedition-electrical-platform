@@ -17,6 +17,22 @@ export const isSourceConnector = (fact: QualifiedFactArtifact) => declaration.te
 export const isSourceConnectorAssociation = (fact: QualifiedFactArtifact) =>
   association.test(label(fact));
 
+export function groupSourceConnectorRows(
+  facts: readonly QualifiedFactArtifact[],
+  kind: 'inventory' | 'attachment',
+) {
+  const groups = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of facts) {
+    const match = (kind === 'inventory' ? declaration : association).exec(
+      label(fact).toLowerCase(),
+    );
+    if (!match) continue;
+    const key = match.slice(1).join('.');
+    groups.set(key, [...(groups.get(key) ?? []), fact]);
+  }
+  return [...groups.values()];
+}
+
 /** Connector inventory, its attachment, and the physical and electrical design
  * of an installed mate belong to different evidence. A family alone grants
  * neither pinout nor a compatible protocol. */
