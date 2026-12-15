@@ -11,6 +11,7 @@ import {
 } from './production-contracts.js';
 import { isQualificationProvenance } from './qualified-context.js';
 import { parseExactUnitValue } from './units.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import {
   composeTerminalConstraints,
   composeCableConstraints,
@@ -43,11 +44,15 @@ export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
+export const INSTALLATION_PART_IDENTITY_REVISION = 'production-installation-parts.v1';
+export const PHYSICAL_TERMINAL_COMPOSITION_REVISION = 'production-physical-terminals.v1';
 export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === COMPONENT_STRUCTURE_REVISION ||
   revision === COMPONENT_CONSTRAINTS_REVISION ||
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
   revision === INSTALLATION_LAYOUT_REVISION ||
+  revision === INSTALLATION_PART_IDENTITY_REVISION ||
+  revision === PHYSICAL_TERMINAL_COMPOSITION_REVISION ||
   revision === AC_OPERATION_COMPOSITION_REVISION ||
   revision === DC_OPERATING_COMPOSITION_REVISION;
 
@@ -79,6 +84,7 @@ const capability = {
 
 const auxiliaryTargets = [
   'connection_points',
+  'physical_connection_model',
   'interaction_endpoints',
   'conductive_relationships',
   'switching',
@@ -294,6 +300,17 @@ const partLabel = new RegExp(
   'i',
 );
 const settingLabel = new RegExp(`^installation setting (${identifier})$`, 'i');
+const installationTerminationLabel = new RegExp(`^installation termination (${identifier})$`, 'i');
+const conductorLabel = new RegExp(
+  `^(?:terminal|connection point) (${identifier})\\s*[:–-]\\s*conductor role$`,
+  'i',
+);
+const acTerminalRatingLabel = new RegExp(
+  `^(?:terminal|connection point) (${identifier})\\s*[:–-]\\s*continuous ac current$`,
+  'i',
+);
+const identifiedPart =
+  /^(\d+) required; manufacturer ([^;]+); model ([^;]+); (?:order code|part) ([a-z0-9][a-z0-9._-]*)$/i;
 const installationThermalLabel =
   /^(?:operating ambient temperature(?: range)?|storage ambient temperature(?: range)?|(?:permitted|allowed) (?:cooling airflow|enclosure types?)|maximum heat (?:rejection|dissipation) in [a-z0-9][a-z0-9._-]*)$/i;
 const integralLabel = new RegExp(`^integral source protection (${identifier})\\s*:\\s*(.+)$`, 'i');
@@ -379,7 +396,10 @@ function readPhysicalPoint(fact: QualifiedFactArtifact) {
   };
 }
 
-function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+function acServiceValue(
+  facts: readonly QualifiedFactArtifact[],
+  extended = false,
+): JsonValue | undefined {
   const roles = [
     'shore',
     'generator',
@@ -405,6 +425,7 @@ function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | un
   const result: Record<string, JsonValue> = {};
   const continuous: Record<string, number> = {};
   const ports: Record<string, string> = {};
+  const configurations: Record<string, string> = {};
   const seen = new Set<string>();
   const operationRows = facts.filter(isAcOperationObservation);
   const operating = composeAcOperation(operationRows, ownedAcOperation);
@@ -432,10 +453,16 @@ function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | un
     } else if (key === 'waveform' && /^(?:pure sine wave|sinusoidal)$/i.test(text)) {
       result.waveform = 'sinusoidal';
     } else if (
-      /^(input|output|dc) port$/.test(key) &&
+      (/^(input|output|dc) port$/.test(key) || (extended && key === 'source port')) &&
       new RegExp(`^${identifier}$`, 'i').test(text)
     ) {
       ports[key.split(' ')[0]] = text.toLowerCase();
+    } else if (
+      extended &&
+      /^(shore|generator|inverter|off) configuration$/.test(key) &&
+      new RegExp(`^${identifier}$`, 'i').test(text)
+    ) {
+      configurations[key.split(' ')[0]] = text.toLowerCase();
     } else {
       return undefined;
     }
@@ -476,6 +503,7 @@ function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | un
     phases: 1,
     continuous,
     ports,
+    ...(Object.keys(configurations).length ? { mode_configurations: configurations } : {}),
     source_ref_ids: [sourceRefId(facts[0])],
   };
 }
@@ -755,10 +783,13 @@ function batteryBankValue(facts: readonly QualifiedFactArtifact[]): JsonValue | 
 function auxiliaryValue(
   target: AuxiliaryRoot,
   facts: readonly QualifiedFactArtifact[],
+  sourceContractV4: boolean,
 ): JsonValue | undefined {
   if (target === 'conditional_engineering') return batteryBankValue(facts);
   if (target === 'integral_source_protection') return integralValue(facts);
-  if (target === 'ac_equipment') return acServiceValue(facts);
+  if (target === 'ac_equipment') return acServiceValue(facts, sourceContractV4);
+  if (target === 'physical_connection_model')
+    return sourceContractV4 ? physicalTerminalModel(facts) : undefined;
   if (target === 'protection')
     return projectFuseTopology(facts, ownedFuse) as JsonValue | undefined;
   if (target === 'circuit_protection')
@@ -789,9 +820,29 @@ function auxiliaryValue(
     const ratings =
       torques.every((item) => item !== undefined) && uniqueFacts(torques, (item) => item.id);
     if (!ratings) return undefined;
+    const continuous = (sourceContractV4 ? facts : [])
+      .filter((fact) => acTerminalRatingLabel.test(label(fact)))
+      .map((fact) => {
+        const id = acTerminalRatingLabel.exec(label(fact))![1].toLowerCase();
+        const match = /^(\d+(?:\.\d+)?)\s*(?:A RMS|Arms)$/i.exec(raw(fact));
+        const amount = Number(match?.[1]);
+        return Number.isFinite(amount) &&
+          amount > 0 &&
+          !fact.metadata.source_unit &&
+          allowOwnedRow(fact, terminalHeadings) &&
+          distinct.some(
+            (point) => point.id === id && point.connection_kind === 'field_conductor_terminal',
+          )
+          ? { id, amount }
+          : undefined;
+      });
+    const acCurrents =
+      continuous.every((item) => item !== undefined) && uniqueFacts(continuous, (item) => item.id);
+    if (!acCurrents) return;
     const additional = facts.filter(hasTerminalConstraintLabel);
     const combined = distinct.map((point) => {
       const rating = ratings.find((item) => item.id === point.id);
+      const current = acCurrents.find((item) => item.id === point.id);
       const constraints = composeTerminalConstraints(
         point,
         sourceRefId(facts[0]),
@@ -799,12 +850,26 @@ function auxiliaryValue(
         (fact) => allowOwnedRow(fact, terminalHeadings),
       );
       if (!constraints) return undefined;
+      const earth =
+        sourceContractV4 &&
+        facts.some(
+          (fact) =>
+            conductorLabel.exec(label(fact))?.[1].toLowerCase() === point.id &&
+            /^protective earth$/i.test(raw(fact)) &&
+            allowOwnedRow(fact, terminalHeadings) &&
+            !fact.metadata.source_unit,
+        );
+      // The terminal can belong to the physical assembly at a port while it
+      // remains independent of that port's line and normal-current return.
+      const { port_id, ...physicalPoint } = point;
       return {
-        ...point,
-        ...(rating || Object.keys(constraints.rating).length
+        ...physicalPoint,
+        ...(earth ? {} : { port_id }),
+        ...(rating || current || Object.keys(constraints.rating).length
           ? {
               termination_rating: {
                 ...(rating ? { torque_nm: rating.torque_nm } : {}),
+                ...(current ? { domain: 'ac', continuous_a: current.amount } : {}),
                 ...constraints.rating,
                 source_ref_ids: [sourceRefId(facts[0])],
               },
@@ -876,17 +941,28 @@ function auxiliaryValue(
     .filter((fact) => partLabel.test(label(fact)))
     .map((fact) => {
       const part = partLabel.exec(label(fact))!;
-      const count = /^(\d+) required$/i.exec(raw(fact));
-      return count &&
-        Number.isSafeInteger(Number(count[1])) &&
-        Number(count[1]) > 0 &&
-        allowOwnedRow(fact, /^installation (?:parts|requirements)$/i)
-        ? {
-            id: part[2],
-            kind: part[1].toLowerCase().replaceAll(' ', '_'),
-            quantity: Number(count[1]),
-          }
+      const identity = sourceContractV4 ? identifiedPart.exec(raw(fact)) : null;
+      const count = identity ?? /^(\d+) required$/i.exec(raw(fact));
+      const componentId = identity
+        ? canonicalIdForIdentity({
+            manufacturer: identity[2].trim(),
+            model: identity[3].trim(),
+            manufacturer_part_number: identity[4],
+          })
         : undefined;
+      if (
+        !Number.isSafeInteger(Number(count?.[1])) ||
+        Number(count?.[1]) < 1 ||
+        !allowOwnedRow(fact, /^installation (?:parts|requirements)$/i) ||
+        (identity && !/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/.test(componentId ?? ''))
+      )
+        return undefined;
+      return {
+        id: part[2],
+        kind: part[1].toLowerCase().replaceAll(' ', '_'),
+        quantity: Number(count![1]),
+        ...(componentId ? { component_id: componentId } : {}),
+      };
     });
   const settings = facts
     .filter((fact) => settingLabel.test(label(fact)))
@@ -908,6 +984,34 @@ function auxiliaryValue(
     parts.every((item) => item !== undefined) && uniqueFacts(parts, (item) => item.id);
   const validSettings =
     settings.every((item) => item !== undefined) && uniqueFacts(settings, (item) => item.id);
+  const terminationRows = sourceContractV4
+    ? facts.filter((fact) => installationTerminationLabel.test(label(fact)))
+    : [];
+  const terminations = terminationRows.map((fact) => {
+    const point = installationTerminationLabel.exec(label(fact))![1].toLowerCase();
+    const matched = new RegExp(
+      `^(${identifier}); accepts (.+); torque (required|not applicable); no separately required fasteners$`,
+      'i',
+    ).exec(raw(fact));
+    const permitted = matched && idList(matched[2]);
+    if (
+      !matched ||
+      !permitted?.length ||
+      fact.metadata.source_unit ||
+      !allowOwnedRow(fact, /^installation (?:terminations|requirements)$/i)
+    )
+      return;
+    return {
+      point_id: point,
+      construction: matched[1].toLowerCase(),
+      permitted_terminations: permitted.sort(),
+      required_fasteners: [],
+      torque_applicability: /^required$/i.test(matched[3]) ? 'required' : 'not_applicable',
+    };
+  });
+  const validTerminations =
+    terminations.every((item) => item !== undefined) &&
+    uniqueFacts(terminations, (item) => item.point_id);
   const thermalRows = facts.filter((fact) => installationThermalLabel.test(label(fact)));
   const mountingRows = facts.filter(isMountingObservation);
   const kitRows = facts.filter(isKitObservation);
@@ -917,6 +1021,7 @@ function auxiliaryValue(
   if (
     !requiredParts ||
     !validSettings ||
+    !validTerminations ||
     (thermalRows.length && !thermal) ||
     (mountingRows.length && !mounting) ||
     (kitRows.length && !kit)
@@ -927,10 +1032,80 @@ function auxiliaryValue(
     source_ref_ids: [sourceRefId(facts[0])],
     ...(requiredParts.length ? { required_parts: requiredParts } : {}),
     ...(validSettings.length ? { settings: validSettings } : {}),
+    ...(validTerminations.length ? { terminations: validTerminations } : {}),
     ...(thermal ? { thermal } : {}),
     ...(mounting ? { mounting } : {}),
     ...(kit ? { kit } : {}),
   };
+}
+
+function physicalTerminalModel(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const ports = uniqueFacts(
+    facts.map(readPort).filter((row) => row !== undefined),
+    (row) => row.id,
+  );
+  const points = uniqueFacts(
+    facts.map(readPhysicalPoint).filter((row) => row !== undefined),
+    (row) => row.id,
+  );
+  if (!ports || !points) return;
+  const mapping = new Map([
+    ['line', ['ac', 'ac_line']],
+    ['neutral', ['ac', 'ac_neutral']],
+    ['protective earth', ['ac', 'protective_earth']],
+    ['positive', ['dc', 'positive']],
+    ['negative', ['dc', 'negative']],
+  ]);
+  const declarations = facts
+    .filter((fact) => conductorLabel.test(fact.metadata.source_label ?? ''))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const terminals = declarations.map((fact) => {
+    const match = conductorLabel.exec(fact.metadata.source_label!)!;
+    const kind = mapping.get(String(fact.metadata.raw_value).trim().toLowerCase());
+    const point = points.find(({ id }) => id === match[1].toLowerCase());
+    const port = ports.find(({ id }) => id === point?.port_id);
+    if (
+      !kind ||
+      !point ||
+      point.connection_kind !== 'field_conductor_terminal' ||
+      !port ||
+      kind[0] !== port.domain ||
+      fact.metadata.source_unit ||
+      !allowOwnedRow(fact, /^(?:terminal|connection point) specifications$/i)
+    )
+      return;
+    return { port, point_id: point.id, conductor: kind[1], source_fact_ids: [fact.id] };
+  });
+  if (
+    !terminals.length ||
+    !terminals.every(Boolean) ||
+    new Set(terminals.map((terminal) => terminal?.point_id)).size !== terminals.length
+  )
+    return;
+  const groups = [
+    ...new Map(terminals.map((terminal) => [terminal!.port.id, terminal!.port])).values(),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+  return {
+    version: 'physical-connection-model.v1',
+    terminals: terminals.map((terminal) => {
+      const { port, ...row } = terminal!;
+      void port;
+      return { ...row, label: null };
+    }),
+    groups: groups.map((port) => ({
+      id: port.id,
+      domain: port.domain,
+      port_id: port.id,
+      terminal_ids: terminals
+        .filter((terminal) => terminal!.port.id === port.id)
+        .map((terminal) => terminal!.point_id)
+        .sort(),
+      source_fact_ids: terminals
+        .filter((terminal) => terminal!.port.id === port.id)
+        .flatMap((terminal) => terminal!.source_fact_ids)
+        .sort(),
+    })),
+  } as JsonValue;
 }
 
 /** The existing component schema owns these structures. Source rows establish
@@ -939,6 +1114,7 @@ function auxiliaryValue(
 export function composeComponentStructure(
   target: Root,
   facts: readonly QualifiedFactArtifact[],
+  sourceContractV4 = false,
 ): JsonValue | undefined {
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
     return undefined;
@@ -986,7 +1162,7 @@ export function composeComponentStructure(
       source_ref_ids: [`production-source.${facts[0].source_capture.digest.slice(7, 31)}`],
     };
   }
-  if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts);
+  if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts, sourceContractV4);
   const paths = facts
     .filter((fact) => !dcOperatingLabel.test(fact.metadata.source_label?.trim() ?? ''))
     .map(readPath);
@@ -1022,6 +1198,7 @@ export function productionComponentProposals(
   input: ProductionSemanticBridgeInput,
   extended = false,
   sourceBasis = false,
+  sourceContractV4 = false,
 ): SemanticProposal[] {
   const all = [...input.facts].sort((a, b) => a.id.localeCompare(b.id));
   const labels = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
@@ -1076,6 +1253,7 @@ export function productionComponentProposals(
   const dischargeMembers = discharge.filter((fact) => !partialTimed.includes(fact));
   const auxiliaryLabels: Record<AuxiliaryRoot, readonly RegExp[]> = {
     connection_points: [pointLabel, torqueLabel],
+    physical_connection_model: [],
     interaction_endpoints: [endpointLabel],
     conductive_relationships: [contactLabel],
     switching: [positionLabel, controlledLabel],
@@ -1110,6 +1288,39 @@ export function productionComponentProposals(
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
   const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
   const pointOwners = pointRows.map(readPhysicalPoint).filter((point) => point !== undefined);
+  const currentRows = sourceContractV4
+    ? all.filter((fact) => acTerminalRatingLabel.test(labels(fact)))
+    : [];
+  if (
+    currentRows.length &&
+    currentRows.every((fact) => {
+      const point = pointOwners.find(
+        ({ id }) => id === acTerminalRatingLabel.exec(labels(fact))![1].toLowerCase(),
+      );
+      return point && portValues?.some((port) => port.id === point.port_id && port.domain === 'ac');
+    }) &&
+    composeComponentStructure('connection_points', [...pointRows, ...currentRows], true)
+  )
+    pointRows.push(...currentRows);
+  const conductorRows = sourceContractV4
+    ? all.filter((fact) => conductorLabel.test(labels(fact)))
+    : [];
+  if (conductorRows.length)
+    auxiliaryRows
+      .find(([target]) => target === 'physical_connection_model')![1]
+      .push(
+        ...conductorRows,
+        ...pointRows.filter((fact) => pointLabel.test(labels(fact))),
+        ...ports.filter((fact) => connectionLabel.test(labels(fact))),
+      );
+  pointRows.push(
+    ...conductorRows.filter(
+      (fact) =>
+        /^protective earth$/i.test(String(fact.metadata.raw_value).trim()) &&
+        pointOwners.some(({ id }) => id === conductorLabel.exec(labels(fact))?.[1].toLowerCase()) &&
+        pointRows.every((point) => point.source_capture.digest === fact.source_capture.digest),
+    ),
+  );
   const constraints = qualifyTerminalConstraints(
     extended ? all.filter(hasTerminalConstraintLabel) : [],
     pointOwners,
@@ -1138,7 +1349,11 @@ export function productionComponentProposals(
   const appendInstallation = (rows: typeof mountingRows) => {
     if (
       !rows.length ||
-      !composeComponentStructure('installation_requirements', [...installationRows, ...rows])
+      !composeComponentStructure(
+        'installation_requirements',
+        [...installationRows, ...rows],
+        sourceContractV4,
+      )
     )
       return false;
     installationRows.push(...rows);
@@ -1146,6 +1361,18 @@ export function productionComponentProposals(
   };
   const mountingComplete = appendInstallation(mountingRows);
   const kitComplete = appendInstallation(kitRows);
+  const terminationRows = sourceContractV4
+    ? all.filter((fact) => installationTerminationLabel.test(labels(fact)))
+    : [];
+  const terminationsComplete =
+    terminationRows.every((row) => {
+      const terminalId = installationTerminationLabel.exec(labels(row))![1].toLowerCase();
+      return pointRows.some(
+        (point) =>
+          readPhysicalPoint(point)?.id === terminalId &&
+          point.source_capture.digest === row.source_capture.digest,
+      );
+    }) && appendInstallation(terminationRows);
   const acRows = auxiliaryRows.find(([target]) => target === 'ac_equipment')![1];
   const acGroups = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of sourceBasis ? all.filter(isAcOperationObservation) : []) {
@@ -1185,7 +1412,7 @@ export function productionComponentProposals(
               rows.every((member) => member.source_capture.digest === fact.source_capture.digest)
             );
           }))) &&
-      composeComponentStructure('ac_equipment', [...acRows, ...rows])
+      composeComponentStructure('ac_equipment', [...acRows, ...rows], sourceContractV4)
     )
       acRows.push(...rows);
     else acHeld.push(...rows);
@@ -1206,6 +1433,7 @@ export function productionComponentProposals(
       | 'installation_requirements.thermal'
       | 'installation_requirements.mounting'
       | 'installation_requirements.kit'
+      | 'installation_requirements.terminations'
       | 'circuit_protection.time_current'
       | 'ac_equipment.operating_modes'
     ),
@@ -1222,6 +1450,7 @@ export function productionComponentProposals(
     ['installation_requirements.thermal', thermalComplete ? [] : thermalRows],
     ['installation_requirements.mounting', mountingComplete ? [] : mountingRows],
     ['installation_requirements.kit', kitComplete ? [] : kitRows],
+    ['installation_requirements.terminations', terminationsComplete ? [] : terminationRows],
     ['circuit_protection.time_current', curveComplete ? [] : curveRows],
     ['ac_equipment.operating_modes', acHeld],
     ...auxiliaryRows,
@@ -1230,6 +1459,7 @@ export function productionComponentProposals(
   const pointValues = composeComponentStructure(
     'connection_points',
     pointRows,
+    sourceContractV4,
   ) as unknown as ComponentLibraryRecord['connection_points'];
   const contacts = composeComponentStructure(
     'conductive_relationships',
@@ -1239,7 +1469,7 @@ export function productionComponentProposals(
     .filter(([, facts]) => facts.length)
     .map(([target, facts]) => {
       let proposed = isComponentStructureTarget(target)
-        ? composeComponentStructure(target, facts)
+        ? composeComponentStructure(target, facts, sourceContractV4)
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
         const accepts = (port: string, direction: 'input' | 'output', domain: 'ac' | 'dc') =>
@@ -1284,7 +1514,13 @@ export function productionComponentProposals(
       if (
         target === 'connection_points' &&
         proposed &&
-        (!pointValues?.every((point) => portValues?.some((port) => port.id === point.port_id)) ||
+        (!pointValues?.every((point) =>
+          point.port_id === undefined
+            ? conductorRows.some(
+                (fact) => conductorLabel.exec(labels(fact))?.[1].toLowerCase() === point.id,
+              )
+            : portValues?.some((port) => port.id === point.port_id),
+        ) ||
           ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
       )
         proposed = undefined;
@@ -1360,9 +1596,21 @@ export function productionComponentProposals(
               (port) =>
                 port.id === id &&
                 port.domain === (role === 'dc' ? 'dc' : 'ac') &&
-                (role === 'dc' || port.direction === role || port.direction === 'bidirectional'),
+                (role === 'dc' ||
+                  port.direction === (role === 'source' ? 'output' : role) ||
+                  port.direction === 'bidirectional'),
             ),
         ) ||
+          !Object.values(
+            (proposed as { mode_configurations?: Record<string, string> }).mode_configurations ??
+              {},
+          ).every((id) =>
+            all.some(
+              (fact) =>
+                positionLabel.exec(labels(fact))?.[1].toLowerCase() === id &&
+                fact.source_capture.digest === facts[0].source_capture.digest,
+            ),
+          ) ||
           ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
       )
         proposed = undefined;
@@ -1388,24 +1636,49 @@ export function productionComponentProposals(
           rule_version:
             target === 'conditional_engineering'
               ? BATTERY_BANK_COMPOSITION_REVISION
-              : facts.some((fact) => isKitObservation(fact) || isMountingObservation(fact))
-                ? INSTALLATION_LAYOUT_REVISION
-                : facts.some(isAcOperationObservation)
-                  ? AC_OPERATION_COMPOSITION_REVISION
-                  : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
-                    ? DC_OPERATING_COMPOSITION_REVISION
-                    : facts.some(
-                          (fact) =>
-                            hasTerminalConstraintLabel(fact) ||
-                            hasCableConstraintLabel(fact) ||
-                            reversePortLabel.test(labels(fact)) ||
-                            installationThermalLabel.test(labels(fact)) ||
-                            hasFuseTopologyLabel(fact) ||
-                            hasFuseApplicationLabel(fact) ||
-                            hasFuseCurveLabel(fact),
-                        )
-                      ? COMPONENT_CONSTRAINTS_REVISION
-                      : COMPONENT_STRUCTURE_REVISION,
+              : target === 'physical_connection_model' ||
+                  (sourceContractV4 &&
+                    target === 'connection_points' &&
+                    facts.some(
+                      (fact) =>
+                        acTerminalRatingLabel.test(labels(fact)) ||
+                        conductorLabel.test(labels(fact)),
+                    )) ||
+                  (sourceContractV4 &&
+                    target === 'ac_equipment' &&
+                    facts.some((fact) =>
+                      /^single-phase ac service\s*:\s*(?:source port|(?:shore|generator|inverter|off) configuration)$/i.test(
+                        labels(fact),
+                      ),
+                    ))
+                ? PHYSICAL_TERMINAL_COMPOSITION_REVISION
+                : target === 'installation_requirements' &&
+                    sourceContractV4 &&
+                    facts.some(
+                      (fact) =>
+                        installationTerminationLabel.test(labels(fact)) ||
+                        (partLabel.test(labels(fact)) &&
+                          identifiedPart.test(String(fact.metadata.raw_value).trim())),
+                    )
+                  ? INSTALLATION_PART_IDENTITY_REVISION
+                  : facts.some((fact) => isKitObservation(fact) || isMountingObservation(fact))
+                    ? INSTALLATION_LAYOUT_REVISION
+                    : facts.some(isAcOperationObservation)
+                      ? AC_OPERATION_COMPOSITION_REVISION
+                      : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
+                        ? DC_OPERATING_COMPOSITION_REVISION
+                        : facts.some(
+                              (fact) =>
+                                hasTerminalConstraintLabel(fact) ||
+                                hasCableConstraintLabel(fact) ||
+                                reversePortLabel.test(labels(fact)) ||
+                                installationThermalLabel.test(labels(fact)) ||
+                                hasFuseTopologyLabel(fact) ||
+                                hasFuseApplicationLabel(fact) ||
+                                hasFuseCurveLabel(fact),
+                            )
+                          ? COMPONENT_CONSTRAINTS_REVISION
+                          : COMPONENT_STRUCTURE_REVISION,
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

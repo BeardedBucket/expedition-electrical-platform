@@ -256,6 +256,8 @@ export const canonicalEngineeringTargetDefinitions: Readonly<
   // their qualifiers/shape remain closed by canonicalQualifiedValue in schema.
   'electrical.output_current_a': { dimension: 'current', unit: 'A' },
   'electrical.input_current_a': { dimension: 'current', unit: 'A' },
+  'switch.contact_current_a': { dimension: 'current', unit: 'A' },
+  'electrical.transfer_current_a': { dimension: 'current', unit: 'A' },
   'electrical.charge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.discharge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.output_voltage_v': { dimension: 'voltage', unit: 'V' },

@@ -1,7 +1,9 @@
 import {
   BATTERY_OPERATING_SOURCE_EVIDENCE,
+  PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE,
   batteryOperatingHeading,
   batteryOperatingMeaning,
+  pairedBatteryChargeLabel,
   readPublishedBatteryOperating,
 } from '@expedition/engineering-core';
 import {
@@ -29,17 +31,21 @@ import {
 } from './production-communication-dependency.js';
 
 export const BATTERY_OPERATING_COMPOSITION_REVISION = 'production-battery-operating.v1';
+export const PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION = 'production-battery-operating.v2';
 export const isNativeProfileComposition = (revision: string | undefined) =>
   revision === BATTERY_OPERATING_COMPOSITION_REVISION ||
+  revision === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION ||
   revision === COMMUNICATION_DEPENDENCY_COMPOSITION_REVISION;
 
 const label = (fact: QualifiedFactArtifact) =>
   fact.metadata.source_label?.trim().replace(/\s+/g, ' ') ?? '';
 
-function sourceMember(fact: QualifiedFactArtifact) {
+function sourceMember(fact: QualifiedFactArtifact, paired = false) {
   const metadata = fact.metadata;
   const assembly = communicationDependencyMeaning(label(fact));
-  const heading = assembly ? communicationDependencyHeading : batteryOperatingHeading;
+  const heading = assembly
+    ? communicationDependencyHeading
+    : (value: unknown) => batteryOperatingHeading(value, paired);
   if (
     !['exact', 'structurally_supported'].includes(fact.qualification_state ?? '') ||
     !['exact_product', 'exact_mpn_or_sku', 'exact_sku'].includes(metadata.applicability.kind) ||
@@ -69,15 +75,21 @@ function sourceMember(fact: QualifiedFactArtifact) {
     );
     return requirement ? { member: 'assembly' as const, requirement } : undefined;
   }
-  return readPublishedBatteryOperating(label(fact), metadata.raw_value, metadata.source_unit);
+  return readPublishedBatteryOperating(
+    label(fact),
+    metadata.raw_value,
+    metadata.source_unit,
+    paired,
+  );
 }
 
 export function productionNativeProfileProposals(
   input: ProductionSemanticBridgeInput,
+  allowPairedRange = false,
 ): SemanticProposal[] {
   const groups = new Map<string, QualifiedFactArtifact[]>();
   for (const fact of input.facts) {
-    const meaning = batteryOperatingMeaning(label(fact));
+    const meaning = batteryOperatingMeaning(label(fact), allowPairedRange);
     const dependency = communicationDependencyMeaning(label(fact));
     if (!meaning && !dependency) continue;
     const peer =
@@ -95,13 +107,15 @@ export function productionNativeProfileProposals(
   return [...groups].map(([member, rows]) => {
     const dependent = member.startsWith('assembly.');
     const facts = rows.sort((a, b) => a.id.localeCompare(b.id));
-    const values = facts.map(sourceMember);
+    const paired = allowPairedRange && facts.some((fact) => pairedBatteryChargeLabel(label(fact)));
+    const values = facts.map((fact) => sourceMember(fact, paired));
     const distinct = new Set(
       values.filter((value) => value !== undefined).map(deterministicSerialize),
     );
     const mapped =
       values[0] &&
       values.every(Boolean) &&
+      (!paired || facts.every((fact) => pairedBatteryChargeLabel(label(fact)))) &&
       distinct.size === 1 &&
       new Set(facts.map((fact) => fact.source_capture.digest)).size === 1 &&
       new Set(facts.map((fact) => deterministicSerialize(fact.metadata.applicability))).size === 1;
@@ -126,7 +140,9 @@ export function productionNativeProfileProposals(
         method: 'rule',
         rule_version: dependent
           ? COMMUNICATION_DEPENDENCY_COMPOSITION_REVISION
-          : BATTERY_OPERATING_COMPOSITION_REVISION,
+          : paired
+            ? PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION
+            : BATTERY_OPERATING_COMPOSITION_REVISION,
         rationale: dependent
           ? mapped
             ? 'Exact product publication identifies the accessory, count, mode and stated dependency.'
@@ -178,10 +194,13 @@ export function composeAutomaticEngineeringProfile(
   const evidence = new Map<string, string[]>();
   const meanings = new Map<string, NonNullable<ReturnType<typeof sourceMember>>>();
   const editions = new Map<string, string>();
+  const pairedMembers = new Set<string>();
   for (const fact of nativeFacts) {
     const retained = fact.native_profile_source!;
     const source = sources.find((item) => item.id === fact.source_id);
-    const value = sourceMember(retained);
+    const paired =
+      fact.normalization?.method_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION;
+    const value = sourceMember(retained, paired);
     const owner = retained.metadata.applicability;
     const locator = retained.evidence?.find(
       (item) => item.role === 'value' && item.locator,
@@ -189,6 +208,7 @@ export function composeAutomaticEngineeringProfile(
     if (
       validateQualifiedFact(retained).length ||
       !value ||
+      (paired && !pairedBatteryChargeLabel(label(retained))) ||
       !locator ||
       owner.value !==
         (owner.kind === 'exact_product' ? identity.model : identity.manufacturer_part_number) ||
@@ -202,6 +222,7 @@ export function composeAutomaticEngineeringProfile(
         ? `assembly.${value.requirement.modes[0]}.${value.requirement.component_id}`
         : `${value.operation}.${value.member}`;
     const family = value.member === 'assembly' ? key : 'battery-operating';
+    if (paired) pairedMembers.add(key);
     const previous = meanings.get(key);
     if (
       (editions.has(family) && editions.get(family) !== retained.source_capture.digest) ||
@@ -243,7 +264,9 @@ export function composeAutomaticEngineeringProfile(
         prerequisite: value.prerequisite,
         unit: 'degC',
         evidence_ids,
-        source_basis_evidence: BATTERY_OPERATING_SOURCE_EVIDENCE,
+        source_basis_evidence: pairedMembers.has(key)
+          ? PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE
+          : BATTERY_OPERATING_SOURCE_EVIDENCE,
       };
     } else {
       const { operation, threshold_c, recovery_c, measurement_point } = value;

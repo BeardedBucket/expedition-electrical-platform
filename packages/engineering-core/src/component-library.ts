@@ -102,6 +102,8 @@ export type CanonicalQualifiedValue =
         | 'dimensions_mm.z'
         | 'electrical.output_current_a'
         | 'electrical.input_current_a'
+        | 'switch.contact_current_a'
+        | 'electrical.transfer_current_a'
         | 'electrical.charge_current_a'
         | 'electrical.discharge_current_a'
         | 'electrical.output_voltage_v'

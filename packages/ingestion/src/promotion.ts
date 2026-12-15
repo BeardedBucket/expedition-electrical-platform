@@ -15,7 +15,14 @@ import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
-import { BATTERY_OPERATING_COMPOSITION_REVISION } from './production-native-profile.js';
+import {
+  BATTERY_OPERATING_COMPOSITION_REVISION,
+  PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
+} from './production-native-profile.js';
+import {
+  INSTALLATION_PART_IDENTITY_REVISION,
+  PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+} from './production-component-structure.js';
 export { canonicalIdForIdentity } from './product-canonical-identity.js';
 
 export type PromotionResultStatus = 'success' | 'blocked' | 'invalid';
@@ -329,6 +336,18 @@ const sourceRefsFor = (
             .filter((factId) => candidate.fact_ids.includes(factId)),
         ]),
       ].sort();
+      // Physical terminal ownership uses atomic qualification IDs, while the
+      // review selects projected product facts. Publish the original IDs only
+      // from those selected physical-model rows under their exact capture.
+      const physicalWitnessIds = sourceFactIds.flatMap((id) => {
+        const fact = factsById.get(id);
+        return fact?.field === 'physical_connection_model' &&
+          selectedFieldEvidence.physical_connection_model?.includes(id) &&
+          fact.normalization?.method_version === PHYSICAL_TERMINAL_COMPOSITION_REVISION &&
+          fact.component_structure_source
+          ? [fact.component_structure_source.id]
+          : [];
+      });
       return {
         id: source.id,
         type: source.source_type,
@@ -345,7 +364,12 @@ const sourceRefsFor = (
               ),
             }
           : {}),
-        fact_ids: sourceFactIds.filter((factId) => candidate.fact_ids.includes(factId)),
+        fact_ids: [
+          ...new Set([
+            ...sourceFactIds.filter((factId) => candidate.fact_ids.includes(factId)),
+            ...physicalWitnessIds,
+          ]),
+        ].sort(),
         // Exact rule/source lineage accompanies each selected generic assertion;
         // an ID alone would be insufficient to reproduce its normalization.
         ...(sourceFactIds.some((id) => factsById.get(id)?.semantic_source)
@@ -930,7 +954,11 @@ const evaluateCandidatePromotion = (
         fact.normalization?.method_version === revision &&
         selectedFieldEvidence[fact.field]?.includes(fact.id),
     );
-  if (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) && review.product_role !== 'battery')
+  if (
+    (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) ||
+      approvedBy(PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION)) &&
+    review.product_role !== 'battery'
+  )
     return {
       status: 'invalid',
       issues: [
@@ -954,7 +982,27 @@ const evaluateCandidatePromotion = (
       };
     const service = validated.value.battery_discharge_service;
     const ac = validated.value.ac_equipment;
-    if (ac && approvedBy(AC_OPERATION_COMPOSITION_REVISION)) {
+    if (
+      approvedBy(INSTALLATION_PART_IDENTITY_REVISION) &&
+      !(validated.value.installation_requirements?.terminations ?? []).every(({ point_id }) =>
+        validated.value.connection_points?.some((point) => point.id === point_id),
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'installation_requirements.terminations',
+            'Approve the named connection points with their published installation termination requirements.',
+          ),
+        ],
+      };
+    if (
+      ac &&
+      (approvedBy(AC_OPERATION_COMPOSITION_REVISION) ||
+        approvedBy(PHYSICAL_TERMINAL_COMPOSITION_REVISION))
+    ) {
       const pathIds = [ac.inversion?.path_id, ac.charging?.path_id, ac.passthrough?.path_id].filter(
         (pathId) => pathId !== undefined,
       );
@@ -971,7 +1019,18 @@ const evaluateCandidatePromotion = (
                   (capability) => capability.id === path.capability_id,
                 ),
             ),
-        )
+        ) ||
+        !Object.values(ac.mode_configurations ?? {}).every((id) =>
+          validated.value.switching?.configurations.some(
+            (configuration) => configuration.id === id,
+          ),
+        ) ||
+        (Object.keys(ac.mode_configurations ?? {}).length > 0 &&
+          !validated.value.switching?.controlled_relationship_ids.every((id) =>
+            validated.value.conductive_relationships?.some(
+              (relationship) => relationship.id === id,
+            ),
+          ))
       )
         return {
           status: 'invalid',
@@ -979,7 +1038,7 @@ const evaluateCandidatePromotion = (
             issue(
               'promotion_invalid_component',
               'ac_equipment',
-              'Approve the named ports, capabilities and paths with the AC operating publication.',
+              'Approve the named ports, capabilities, paths and any declared switching states with the AC operating publication.',
             ),
           ],
         };

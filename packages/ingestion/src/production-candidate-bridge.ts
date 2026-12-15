@@ -33,6 +33,7 @@ import {
 import { parseExactUnitValue, resolveUnit } from './units.js';
 import { reviewedSemanticContext } from './semantic-context.js';
 import { replaySemanticAssertion, recognizeSemanticAssertion } from './semantic-rules.js';
+import { PUBLICATION_RATING_INTERPRETER, publicationRatingContext } from './publication-ratings.js';
 import {
   reconcileProductFacts,
   type QualifiedFactWholeIntakeReconciliationResult,
@@ -395,19 +396,22 @@ export const buildProductionProductCandidate = (
           reason = sourceResult.reason;
           break;
         }
-        const contextFacts = input.facts.filter(
-          (p) =>
-            p.source_capture.digest === fact.source_capture.digest &&
-            p.metadata.applicability.kind === fact.metadata.applicability.kind &&
-            p.metadata.applicability.value === fact.metadata.applicability.value &&
-            [
-              'power type - ac dc',
-              'product type',
-              'product role',
-              'dimension scope',
-              'physical scope',
-            ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
-        );
+        const contextFacts =
+          a.rule.interpreter === PUBLICATION_RATING_INTERPRETER
+            ? publicationRatingContext(fact, input.facts)
+            : input.facts.filter(
+                (p) =>
+                  p.source_capture.digest === fact.source_capture.digest &&
+                  p.metadata.applicability.kind === fact.metadata.applicability.kind &&
+                  p.metadata.applicability.value === fact.metadata.applicability.value &&
+                  [
+                    'power type - ac dc',
+                    'product type',
+                    'product role',
+                    'dimension scope',
+                    'physical scope',
+                  ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
+              );
         const projectedFact: ProductFact = {
           schema_version: '1.0',
           id: `production-fact.${artifactDigest({ fact: artifactDigest(fact), proposal: proposal.id }).slice(7, 31)}`,

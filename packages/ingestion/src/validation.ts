@@ -24,6 +24,8 @@ import {
 } from './production-native-profile.js';
 import {
   composeComponentStructure,
+  INSTALLATION_PART_IDENTITY_REVISION,
+  PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   isComponentStructureTarget,
 } from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
@@ -672,6 +674,10 @@ export const validateProductCandidate = (
           ? composeComponentStructure(
               field,
               support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
+              [INSTALLATION_PART_IDENTITY_REVISION, PHYSICAL_TERMINAL_COMPOSITION_REVISION].some(
+                (revision) =>
+                  support.every((fact) => fact?.normalization?.method_version === revision),
+              ),
             )
           : undefined;
       if (

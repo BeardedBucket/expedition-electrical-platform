@@ -16,6 +16,7 @@ import {
 import type { JsonValue } from './contracts.js';
 import {
   buildProductionSemanticProposals,
+  hasSourceContractV4,
   buildLegacyProductionSemanticProposals,
   hasProductionEngineeringComposition,
   hasProductionPresentationReconciliation,
@@ -665,6 +666,7 @@ const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal
         true,
         true,
         hasProductionSourceBasis(input.proposals),
+        hasSourceContractV4(input.proposals),
       )
     : hasProductionEngineeringComposition(input.proposals)
       ? buildProductionSemanticProposals(input, undefined, true)

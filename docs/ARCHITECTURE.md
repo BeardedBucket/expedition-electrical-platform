@@ -802,6 +802,8 @@ Deferred work remains future-facing: live advisory feeds and embed/widget integr
 
 ## Canonical qualified product values
 
+Product-owned engineering changes include a lifecycle contract. Define the canonical field and its units and scope, the source claim that may populate it, generic qualification and composition, human review and canonical admission, and the authority the production consumer requires. Exercise the ordinary paths through separate engineering verification and the actual production consumer. Use a manufacturer-neutral fictional publication where real evidence is unavailable. A fitted proof supplies independent project premises such as wiring, settings and operating state and shows the result when a required premise is absent. This contract can use the shared intake and review path for a neutral source form. It does not require a new manufacturer-specific parser for each field.
+
 Published consumption observations extend this lifecycle through
 `electrical.power_consumption_w`; see
 [Power consumption semantics](POWER_CONSUMPTION_SEMANTICS.md) for the closed

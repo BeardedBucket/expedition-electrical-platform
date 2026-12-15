@@ -7,6 +7,7 @@ import {
   replayHumanSourceFacts,
   previewHumanMapping,
   buildProductionSemanticProposals,
+  hasSourceContractV4,
   hasProductionEngineeringComposition,
   hasProductionPresentationReconciliation,
   hasProductionSourceBasis,
@@ -183,6 +184,7 @@ export function rebuildHumanPreparation(
     reconcilePresentation || hasProductionEngineeringComposition(original.proposals),
     reconcilePresentation,
     hasProductionSourceBasis(original.proposals),
+    hasSourceContractV4(original.proposals),
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,

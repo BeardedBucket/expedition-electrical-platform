@@ -52,7 +52,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'review-readiness.v1'
     | 'engineering-ingestion-contract.v1'
     | 'engineering-ingestion-contract.v2'
-    | 'engineering-ingestion-contract.v3';
+    | 'engineering-ingestion-contract.v3'
+    | 'engineering-ingestion-contract.v4';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -96,9 +97,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceBasis =
+  const sourceContractV4 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v3';
+    request.preparation_revision === 'engineering-ingestion-contract.v4';
+  const sourceBasis =
+    sourceContractV4 || request.preparation_revision === 'engineering-ingestion-contract.v3';
   const reconcilePresentation =
     sourceBasis || request.preparation_revision === 'engineering-ingestion-contract.v2';
   const composeEngineering =
@@ -109,6 +112,7 @@ export const prepareProductionIngestReview = async (
     ...request,
     reviewed_publisher_catalog: composeEngineering ? request.reviewed_publisher_catalog : undefined,
     reviewed_publisher_exact_model: sourceBasis,
+    reviewed_publisher_source_lineage: sourceContractV4,
   });
   const source_acquisitions = acquisition.artifact ? [acquisition.artifact] : [];
   const captured = [
@@ -268,6 +272,7 @@ export const prepareProductionIngestReview = async (
     composeEngineering,
     reconcilePresentation,
     sourceBasis,
+    sourceContractV4,
   );
   const bridge = buildProductionProductCandidate({
     intake: request.intake,

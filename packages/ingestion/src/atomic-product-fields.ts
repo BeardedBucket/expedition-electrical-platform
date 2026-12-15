@@ -9,6 +9,7 @@ export const atomicProductFields = new Set([
   'engineering_profile',
   'battery_discharge_service',
   'ac_equipment',
+  'physical_connection_model',
   'installation_requirements',
   'preterminated_dc_cable',
   'circuit_protection',

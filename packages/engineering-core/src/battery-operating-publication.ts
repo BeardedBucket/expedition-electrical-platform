@@ -1,4 +1,7 @@
 export const BATTERY_OPERATING_SOURCE_EVIDENCE = 'battery-operating-publication.v1';
+export const PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE = 'battery-operating-publication.v2';
+export const pairedBatteryChargeLabel = (label: string) =>
+  /^battery\s*\/\s*cell charge range$/i.test(label.trim());
 const temperature = '(\\-?\\d+(?:\\.\\d+)?)';
 const celsius = '(?:°\\s*C|degC)';
 const scope =
@@ -13,14 +16,25 @@ const trip = new RegExp(
   `^trip at ${temperature}\\s*${celsius}(?:; resume at ${temperature}\\s*${celsius})?$`,
   'i',
 );
+const pairedHeatingRange = new RegExp(
+  `^${temperature}\\s*${celsius}\\s*to\\s*${temperature}\\s*${celsius}\\s*/\\s*${temperature}\\s*°\\s*F\\s*to\\s*${temperature}\\s*°\\s*F\\s+after (?:pre)?heating$`,
+  'i',
+);
 
-export const batteryOperatingHeading = (value: unknown) =>
+export const batteryOperatingHeading = (value: unknown, paired = false) =>
   typeof value === 'string' &&
-  /^(?:battery )?(?:operating temperatures?|temperature limits|bms specifications|charge and discharge conditions)$/i.test(
-    value,
-  );
+  ((paired && /^temperature$/i.test(value)) ||
+    /^(?:battery )?(?:operating temperatures?|temperature limits|bms specifications|charge and discharge conditions)$/i.test(
+      value,
+    ));
 
-export function batteryOperatingMeaning(label: string) {
+export function batteryOperatingMeaning(label: string, paired = false) {
+  if (paired && pairedBatteryChargeLabel(label))
+    return {
+      operation: 'charge' as const,
+      measurement_point: 'battery_cell' as const,
+      member: 'range' as const,
+    };
   const range = scope.exec(label.trim());
   const threshold = cutoff.exec(label.trim());
   if (!range && !threshold) return;
@@ -33,8 +47,13 @@ export function batteryOperatingMeaning(label: string) {
   };
 }
 
-export function readPublishedBatteryOperating(label: string, raw: unknown, sourceUnit?: string) {
-  const meaning = batteryOperatingMeaning(label);
+export function readPublishedBatteryOperating(
+  label: string,
+  raw: unknown,
+  sourceUnit?: string,
+  paired = false,
+) {
+  const meaning = batteryOperatingMeaning(label, paired);
   if (
     !meaning ||
     typeof raw !== 'string' ||
@@ -42,6 +61,30 @@ export function readPublishedBatteryOperating(label: string, raw: unknown, sourc
   )
     return;
   const text = raw.trim().replaceAll('−', '-');
+  if (paired && pairedBatteryChargeLabel(label)) {
+    const match = pairedHeatingRange.exec(text);
+    if (!match) return;
+    const min_c = Number(match[1]);
+    const max_c = Number(match[2]);
+    const minF = Number(match[3]);
+    const maxF = Number(match[4]);
+    // Both printed endpoints must describe the same interval. This grammar
+    // makes no assumption about rounded or inconsistent Fahrenheit equivalents.
+    if (
+      ![min_c, max_c, minF, maxF].every(Number.isFinite) ||
+      min_c >= max_c ||
+      min_c * 9 !== (minF - 32) * 5 ||
+      max_c * 9 !== (maxF - 32) * 5
+    )
+      return;
+    return {
+      ...meaning,
+      member: 'range' as const,
+      min_c,
+      max_c,
+      prerequisite: 'after_heating' as const,
+    };
+  }
   if (meaning.member === 'range') {
     const match = interval.exec(text);
     const min_c = Number(match?.[1]);

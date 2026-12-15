@@ -70,11 +70,13 @@ it('borrows publisher metadata only from exact verified publication evidence', a
     overrides: Partial<ProductIntake> = {},
     catalog: readonly ComponentLibraryRecord[] = [canonical],
     exactModel = false,
+    reviewedLineage = false,
   ) =>
     acquireOfficialSources({
       intake: intake({ official_product_uri: uri, ...overrides }),
       reviewed_publisher_catalog: catalog,
       reviewed_publisher_exact_model: exactModel,
+      reviewed_publisher_source_lineage: reviewedLineage,
       adapter: adapterFor({ [uri]: source(uri, body, 'application/pdf') }),
       policy: { max_captured_candidates: 0, now: () => '2026-10-02T00:00:00Z' },
     });
@@ -116,6 +118,65 @@ it('borrows publisher metadata only from exact verified publication evidence', a
     await capture(bytes('%PDF-1.7\nDifferent edition.'), intakeCode, [modelOnly], true),
   ])
     expect(held.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
+  const { engineering_profile: savedProfile, ...modelIdentity } = modelOnlyContent;
+  expect(savedProfile).toBeDefined();
+  const reference = {
+    id: 'fixture.document',
+    type: 'manufacturer_manual',
+    uri,
+    content_hash: hash(original),
+    publisher: sourceDocument.publisher,
+    review_id: 'review.human.fixture',
+    fact_ids: ['fixture.fact'],
+  };
+  const withLineage = (...source_refs: (typeof reference)[]) =>
+    verifySyntheticRecord({ ...modelIdentity, source_refs });
+  const reviewed = withLineage(reference);
+  const descriptive = verifySyntheticRecord({
+    ...modelIdentity,
+    part_number: 'EX-1',
+    source_refs: [reference],
+  });
+  expect(
+    (await capture(original, intakeCode, [reviewed], true, true)).seed_capture.artifact
+      .source_provenance,
+  ).toMatchObject({
+    publisher: sourceDocument.publisher,
+    publisher_basis: 'reviewed_canonical_publication.v3',
+    publisher_observation: {
+      reviewed_source_ref_ids: [reference.id],
+      content_digest: hash(original),
+    },
+  });
+  for (const held of [
+    await capture(original, intakeCode, [reviewed], true),
+    await capture(bytes('%PDF-1.7\nDifferent edition.'), intakeCode, [reviewed], true, true),
+    await capture(original, intakeCode, [withLineage({ ...reference, review_id: '' })], true, true),
+    await capture(
+      original,
+      intakeCode,
+      [withLineage(reference, { ...reference, id: 'other', publisher: 'Conflicting publisher' })],
+      true,
+      true,
+    ),
+    await capture(
+      original,
+      intakeCode,
+      [{ ...reviewed, source_refs: [{ ...reference, publisher: 'Unverified change' }] }],
+      true,
+      true,
+    ),
+    await capture(original, { product_model: 'EX-1' }, [descriptive, descriptive], true, true),
+    await capture(original, { product_model: 'Different' }, [descriptive], true, true),
+  ])
+    expect(held.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
+  expect(
+    (await capture(original, { product_model: 'EX-1' }, [descriptive], true, true)).seed_capture
+      .artifact.source_provenance,
+  ).toMatchObject({
+    publisher: sourceDocument.publisher,
+    publisher_basis: 'reviewed_canonical_publication.v3',
+  });
 });
 
 describe('one-level manual child-document discovery', () => {

@@ -4,7 +4,9 @@ import { serializePassportValue } from './portable-json.js';
 import { verifiedPublishedProfileRows } from './reviewed-published-profile-evidence.js';
 import {
   BATTERY_OPERATING_SOURCE_EVIDENCE,
+  PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE,
   batteryOperatingHeading,
+  pairedBatteryChargeLabel,
   readPublishedBatteryOperating,
 } from './battery-operating-publication.js';
 
@@ -18,21 +20,20 @@ export function verifiedPublishedBatteryTemperature(
     operation === 'charge'
       ? profile.battery_operating?.charge_range
       : profile.battery_operating?.discharge_range;
+  const paired = range.source_basis_evidence === PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE;
   if (
     record.product_role !== 'battery' ||
-    range.source_basis_evidence !== BATTERY_OPERATING_SOURCE_EVIDENCE ||
+    (!paired && range.source_basis_evidence !== BATTERY_OPERATING_SOURCE_EVIDENCE) ||
     !stored ||
     serializePassportValue(stored) !== serializePassportValue(range)
   )
     return false;
   return (
-    verifiedPublishedProfileRows(
-      record,
-      profile,
-      range.evidence_ids,
-      batteryOperatingHeading,
+    verifiedPublishedProfileRows(record, profile, range.evidence_ids, (value) =>
+      batteryOperatingHeading(value, paired),
     )?.every(({ label, raw, unit }) => {
-      const read = readPublishedBatteryOperating(label, raw, unit);
+      if (paired !== pairedBatteryChargeLabel(label)) return false;
+      const read = readPublishedBatteryOperating(label, raw, unit, paired);
       return (
         read?.member === 'range' &&
         read.operation === operation &&

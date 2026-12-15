@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -11,11 +12,13 @@ import {
   artifactReference,
   auditProductionIngestCoverage,
   bindProductionSupply,
+  canonicalInteractionRelationshipSnapshot,
   compareProductionCandidateToCanonical,
   finalizeProductionIngest,
   prepareProductionIngestReview,
   productionPreparationCounts,
   projectAuthoredComponent,
+  proposeCanonicalInteractionRelationship,
   readEngineeringVerificationPreview,
   reviewPackageSnapshot,
   verifyCanonicalEngineering,
@@ -24,7 +27,9 @@ import {
 import { deserializeJob } from '../packages/ingestion-runtime/dist/codec.js';
 import { validateComponentLibraryRecord } from '../packages/engineering-core/dist/component-library.js';
 import {
+  evaluateInstalledSystem,
   evaluateInstalledSourceDrafts,
+  replayEngineeringPassport,
   replayInstalledSourceDrafts,
 } from '../packages/engineering-core/dist/engineering-passport.js';
 import {
@@ -32,6 +37,16 @@ import {
   replayEngineeringEnvelope,
 } from '../packages/engineering-core/dist/engineering-envelope-replay.js';
 import { bindInstalledOperating } from '../packages/engineering-core/dist/installed-operating-bridge.js';
+import { evaluateCanonicalBatteryChargeAcceptance } from '../packages/engineering-core/dist/canonical-battery-charge.js';
+import { planAcPoint } from '../packages/engineering-core/dist/ac-design-operating.js';
+import { planWithFittedAcLoss } from '../packages/engineering-core/dist/ac-fitted-operation.js';
+import { qualifiedAcProfile } from '../packages/engineering-core/dist/ac-design-fitting.js';
+import { dcFaultQualification } from '../packages/engineering-core/dist/installed-circuit.js';
+import { compareTimeCurrentSelectivity } from '../packages/engineering-core/dist/protective-device-time-current.js';
+import { hasCurrentCanonicalVerification } from '../packages/engineering-core/dist/canonical-verification.js';
+import { evaluateInstalledInteraction } from '../packages/engineering-core/dist/installed-interaction-evaluation.js';
+import { interpretInstalledCommunicationSystem } from '../packages/engineering-core/dist/installed-communication-interpretation.js';
+import { evaluateInstalledCommunicationRequirements } from '../packages/engineering-core/dist/installed-communication-requirements.js';
 
 const [manifestArgument, destinationArgument] = process.argv.slice(2);
 if (!manifestArgument || !destinationArgument)
@@ -94,7 +109,7 @@ const canonicalRecords = await readDirectory(
   },
 );
 
-const revision = 'engineering-ingestion-contract.v3';
+const revision = 'engineering-ingestion-contract.v4';
 const previousContractCheckpoint = join(
   dirname(dirname(manifestPath)),
   'engineering-ingestion-contract-integration-pr86',
@@ -117,6 +132,93 @@ const historicalPvReplay = JSON.parse(previousContractBytes).synthetic_pv_voltag
     };
   },
 );
+const continuationCheckpoint = join(
+  dirname(previousContractCheckpoint),
+  '..',
+  'continuation-5ab8b8d',
+  'CHATGPT_PRODUCT_INSPECTION.json',
+);
+const continuationBytes = await readFile(continuationCheckpoint);
+if (
+  hash(continuationBytes) !==
+  'sha256:f541c2735b87d1348185bab41430be66f307cc6b8b5a704bba929c34f4740c17'
+)
+  throw Error('The accepted engineering-ingestion continuation changed.');
+const comparisonCheckpoints = [
+  ['4f03127', JSON.parse(previousContractBytes)],
+  ['5ab8b8d', JSON.parse(continuationBytes)],
+];
+const acceptedPreservationPath = join(dirname(manifestPath), 'accepted-preservation.json');
+const acceptedSystemCPath = join(
+  dirname(manifestPath),
+  'accepted-system-c-exact-request-replays.json',
+);
+const acceptedPreservationBytes = await readFile(acceptedPreservationPath);
+const acceptedSystemCBytes = await readFile(acceptedSystemCPath);
+if (
+  hash(acceptedPreservationBytes) !==
+    'sha256:cd16b463a0d5bec59733205b6c0e1dde86ed0ac050f08714b0ea9f2356e42837' ||
+  hash(acceptedSystemCBytes) !==
+    'sha256:ba1c185430be5cf03052c92e7fd8e178dab311c171fa9dc03bca9911d4cc20ec'
+)
+  throw Error('Accepted preservation or System C evidence changed.');
+
+async function preserveAcceptedInputs() {
+  const accepted = JSON.parse(acceptedPreservationBytes);
+  const rawIdentity = async (file) => {
+    const digest = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of createReadStream(file)) {
+      bytes += chunk.length;
+      digest.update(chunk);
+    }
+    return { bytes, sha256: digest.digest('hex') };
+  };
+  for (const entry of accepted.canonical_current) {
+    const catalogEntry = canonicalRecords.find(({ sha256 }) => sha256 === entry.raw_identity);
+    const raw = await rawIdentity(entry.file);
+    const history = catalogEntry?.record.engineering_verification_history ?? [];
+    if (
+      !catalogEntry ||
+      `sha256:${raw.sha256}` !== entry.raw_identity ||
+      (entry.verified && history.at(-1)?.id !== entry.event_id)
+    )
+      throw Error(`Canonical identity or verification history changed: ${basename(entry.file)}`);
+  }
+  for (const entry of accepted.unchanged_ingestion_envelopes) {
+    const raw = await rawIdentity(entry.file);
+    if (raw.bytes !== entry.byte_length || raw.sha256 !== entry.raw_sha256)
+      throw Error(`Durable ingestion envelope changed: ${basename(entry.file)}`);
+  }
+  for (const entry of new Map(accepted.gzip_identities.map((item) => [item.path, item])).values()) {
+    const raw = await rawIdentity(entry.path);
+    if (`sha256:${raw.sha256}` !== entry.compressed_sha256)
+      throw Error(`Archived compressed bytes changed: ${basename(entry.path)}`);
+  }
+  const exactRequests = JSON.parse(acceptedSystemCBytes).systemC.map(
+    ({ id, passport, request_digest }) => {
+      const replay = replayEngineeringPassport(
+        passport,
+        passport.component_bindings.map(({ record }) => record),
+      );
+      if (!replay.ok || replay.passport.passport_digest !== passport.passport_digest)
+        throw Error(`Accepted System C Passport did not replay: ${id}`);
+      return { id, request_digest, passport_digest: replay.passport.passport_digest };
+    },
+  );
+  return {
+    canonical_raw_identities_checked: accepted.canonical_current.length,
+    canonical_verification_histories_checked: accepted.canonical_current.filter(
+      (entry) => entry.verified,
+    ).length,
+    ingestion_envelope_raw_identities_checked: accepted.unchanged_ingestion_envelopes.length,
+    compressed_unique_identities_checked: accepted.compressed_unique_count,
+    system_c_exact_requests: exactRequests,
+    sealed_phase4_phase5_pairs: accepted.sealed_phase4_phase5_pairs.length,
+    sealed_installed_and_protection_traces: accepted.sealed_installed_and_protection_traces.length,
+    historical_v11_exception: accepted.historical_v11_exception,
+  };
+}
 const records = [];
 const engineeringReceipts = [];
 const contractPath = join(repository, 'docs', 'MANUFACTURER_INGESTION_RECONCILIATION.md');
@@ -126,16 +228,33 @@ const contractSection = contractDocument
   ?.split('## Representative source reconciliation')[0]
   ?.trim();
 if (!contractSection) throw Error('The repository contract alignment section is missing.');
-const requirements = contractSection
+const [ledgerSection, auditAndCohort] = contractSection.split(
+  '### Production consumer authority audit',
+);
+if (!auditAndCohort) throw Error('The production consumer and publication audit is missing.');
+const requirements = ledgerSection
   .split(/\r?\n/)
   .filter((line) => line.startsWith('| ') && !/^\| (?:---|Requirement \|)/.test(line))
   .map((line) => {
-    const [requirement, owner_and_units, canonical_and_consumer, ingestion_and_review, coverage] =
-      line
-        .slice(1, -1)
-        .split('|')
-        .map((cell) => cell.trim());
-    return { requirement, owner_and_units, canonical_and_consumer, ingestion_and_review, coverage };
+    const [
+      requirement,
+      owner_and_units,
+      canonical_and_consumer,
+      ingestion_and_review,
+      coverage,
+      disposition,
+    ] = line
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim());
+    return {
+      requirement,
+      owner_and_units,
+      canonical_and_consumer,
+      ingestion_and_review,
+      coverage,
+      ...(disposition ? { disposition } : {}),
+    };
   });
 
 function auditBlockingLayer(observation) {
@@ -227,8 +346,21 @@ async function fictionalPublication({
     prepared.status !== 'review_ready' ||
     !prepared.bridge.candidate ||
     !approvedFields.every((field) => prepared.bridge.candidate.field_evidence[field]?.length)
-  )
-    throw Error(`The project-authored publication for ${model} failed to compose.`);
+  ) {
+    const holds =
+      prepared.status === 'review_ready'
+        ? prepared.proposals.flatMap((proposal) =>
+            approvedFields.includes(proposal.target)
+              ? prepared.bridge.non_projected
+                  .filter((item) => item.proposal_id === proposal.id)
+                  .map((item) => `${proposal.target}: ${item.reason}`)
+              : [],
+          )
+        : [];
+    throw Error(
+      `The project-authored publication for ${model} failed to compose approved fields. Available: ${prepared.status === 'review_ready' ? Object.keys(prepared.bridge.candidate?.field_evidence ?? {}).join(', ') : prepared.status}. ${holds.join(', ')}`,
+    );
+  }
   const report = {
     source_uri: uri,
     source_html: text,
@@ -236,6 +368,7 @@ async function fictionalPublication({
     preparation_digest: artifactDigest(prepared),
     candidate: prepared.bridge.candidate,
     product_facts: prepared.bridge.facts,
+    qualified_facts: prepared.qualified_facts,
     product_sources: prepared.bridge.sources,
     proposals: prepared.proposals,
     profile: prepared.bridge.candidate.component_data.engineering_profile,
@@ -273,6 +406,10 @@ async function fictionalPublication({
       destinationRoot: isolatedRoot,
       write: true,
     });
+    if (finalization.write_result.status !== 'written')
+      throw Error(
+        `Fictional admission of ${model} did not write: ${JSON.stringify(finalization.promotion.result.issues ?? finalization.write_result.issues)}`,
+      );
     const origin = { job_id: id, approval, finalization };
     const unverified = await readEngineeringVerificationPreview(isolatedRoot, origin);
     const event = await verifyCanonicalEngineering({
@@ -395,6 +532,9 @@ async function fictionalVoltageReceipts() {
     );
     const check = receipt.result.checks.find((item) => item.code === 'absolute_cold_voc');
     const upper = receipt.result.checks.find((item) => item.code === 'operating_upper_voltage');
+    const moduleSystem = receipt.result.checks.find(
+      (item) => item.code === 'module_system_voltage',
+    );
     const matched =
       check?.status === expectation.expected_status &&
       (expectation.expected_v === undefined
@@ -404,10 +544,12 @@ async function fictionalVoltageReceipts() {
     if (
       !matched ||
       upper?.status !== expectation.upper_status ||
+      moduleSystem?.status !== expectation.expected_status ||
+      (expectation.expected_v !== undefined && moduleSystem.limit !== 25) ||
       (expectation.expected_v !== undefined && check.limit !== 45)
     )
       throw Error('The fictional PV voltage receipt did not match its independent premise.');
-    return { expectation, matched, check, upper, receipt };
+    return { expectation, matched, check, upper, module_system_voltage: moduleSystem, receipt };
   });
   return { module, controller, cases };
 }
@@ -421,7 +563,7 @@ async function fictionalBatteryReceipt() {
     code: 'CW-30',
     category: 'battery',
     rows: [
-      ['Permitted cell temperature while charging', '5 to 45 °C; after heating'],
+      ['Battery / cell charge range', '5°C to 45°C / 41°F to 113°F after heating'],
       ['Charge BMS low-temperature cutoff at cell', 'Trip at -4 °C; resume at 7 °C'],
     ],
   });
@@ -511,6 +653,147 @@ async function fictionalBatteryReceipt() {
   return { product, cases };
 }
 
+async function fictionalHardChargeReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.hard-charge-battery',
+    host: 'fen-storage-fixture',
+    manufacturer: 'Fictional Fen Storage',
+    model: 'Fen Storage Pack',
+    code: 'FS-18',
+    category: 'battery',
+    approvedFields: [
+      'electrical.nominal_voltage_v',
+      'battery.nominal_capacity_ah',
+      'battery.charge_current.maximum_continuous_a',
+      'battery.charging_voltage_range_v',
+      'conditional_engineering',
+      'ports',
+    ],
+    rows: [
+      ['Product Role', 'Battery'],
+      ['Nominal battery voltage', '24 V'],
+      ['Nominal battery capacity', '80 Ah'],
+      ['Maximum continuous charge current', '45 A'],
+      ['Battery charging voltage range', '22 to 28 VDC'],
+      ['Continuous discharge current', '90 A'],
+      ['Peak discharge current', '130 A for 15 seconds'],
+      ['Recommended charging current', '40 A'],
+      ['Maximum batteries in series', '1'],
+      ['Maximum units in parallel', '1'],
+      ['DC bidirectional power port terminal', '20 to 29 VDC'],
+    ],
+  });
+  const sourceCapability = {
+    currentA: 70,
+    powerW: 1680,
+    totalResolved: true,
+    sourceIds: ['charger'],
+  };
+  const chargingScenario = {
+    scenarioId: 'project-charger-capability',
+    batteryVoltageV: 24,
+    severity: 'PASS',
+    code: 'charging_sources.pass',
+    message: 'Independent fictional fitted charger capability.',
+    installedCapability: sourceCapability,
+    activeConfiguredCapability: sourceCapability,
+    availableCapability: sourceCapability,
+    contributingSources: [],
+    inactiveSources: [],
+    unresolvedSources: [],
+    invalidSources: [],
+    issues: [],
+  };
+  const operatingPoint = {
+    bus_voltage_v: 24,
+    source_dispatched_w: 1200,
+    load_bus_w: 240,
+    battery_current_limit_a: 60,
+    charge_enabled: true,
+    active_source_ids: ['charger'],
+    control: {
+      version: 'shared-charging-control.v1',
+      assumption_id: 'project-charge-feedback',
+      bank_id: 'battery',
+      coordination: 'battery_current_feedback',
+      load_step_response: 'confirmed',
+      bms_response: 'confirmed',
+      intervals: [],
+      sources: [
+        {
+          source_id: 'charger',
+          voltage_target_v: 27,
+          stage: 'bulk',
+          reverse_current_blocking: 'confirmed',
+        },
+      ],
+    },
+  };
+  const fittedBasis = {
+    assumption_id: 'project.fen-battery-fit',
+    instance_id: 'battery',
+    members: [
+      {
+        unit_id: 'fitted-fen-pack',
+        component_id: product.record.id,
+        publication_applicability: 'confirmed',
+        observed_terminal_voltage_v: 24,
+      },
+    ],
+    charge: {
+      version: 'conditional-battery-charge.v1',
+      operating_envelope: 'established',
+      observed_terminal_voltage_v: 24,
+    },
+  };
+  const cases = [
+    [
+      '40 A after deducting the project load',
+      product.record,
+      operatingPoint,
+      'battery.charge_acceptance.pass',
+      40,
+    ],
+    [
+      '50 A with the load removed',
+      product.record,
+      { ...operatingPoint, load_bus_w: 0 },
+      'battery.charge_acceptance.maximum_continuous_exceeded',
+      undefined,
+    ],
+    [
+      'control response unavailable',
+      product.record,
+      { ...operatingPoint, control: undefined },
+      'battery.charge_acceptance.unresolved',
+      undefined,
+    ],
+    [
+      'publication approved and written',
+      product.unverified_record,
+      operatingPoint,
+      'battery.charge_acceptance.unresolved',
+      undefined,
+    ],
+  ].map(([label, component, point, code, usableA]) => {
+    const input = {
+      component,
+      instanceId: 'battery',
+      selectedTopology: { seriesCount: 1, parallelCount: 1 },
+      chargingScenario,
+      operatingPoint: point,
+      fittedBasis,
+    };
+    const result = evaluateCanonicalBatteryChargeAcceptance(input);
+    if (result.code !== code || result.usableContinuousChargeA !== usableA)
+      throw Error(
+        `Fictional hard charge result differs from the independent premise for ${label}. Observed ${result.code}, ${result.usableContinuousChargeA ?? 'withheld'} A. ${result.unresolvedFacts.join(' ')}`,
+      );
+    return { label, expected: { code, usable_continuous_a: usableA ?? null }, input, result };
+  });
+  return { installation_safety: 'not_evaluated', product, cases };
+}
+
 async function fictionalDependencyReceipt() {
   const product = await fictionalPublication({
     id: 'fixture.communications-mounting-kit',
@@ -567,6 +850,943 @@ async function fictionalDependencyReceipt() {
     return { label, expected, check, receipt };
   });
   return { product, cases };
+}
+
+async function fictionalProcurementReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.kit-allocation',
+    host: 'fen-kits-fixture',
+    manufacturer: 'Fictional Fen Equipment',
+    model: 'Fit Pack',
+    code: 'FP-30',
+    category: 'other',
+    approvedFields: ['dimensions_mm', 'installation_requirements'],
+    rows: [
+      ['Outer dimensions (h x w x d)', '100 x 80 x 30 mm'],
+      ['Mounting position upright', 'Body axes xyz; permitted surface: bulkhead'],
+      ['Clearance for upright: ventilation', 'Before 0, 0, 10 mm; after 0, 0, 20 mm; required'],
+      [
+        'Required mounting hardware clip',
+        '1 required; manufacturer Fictional Fen Equipment; model Mount Clip; order code MC-10',
+      ],
+      ['Kit includes MC-10', '2 supplied; manufacturer Fictional Fen Equipment; model Mount Clip'],
+      ['Kit weight basis', 'Includes all included parts'],
+    ],
+  });
+  const owner = 'panel';
+  const assumedClipCode = 'fictional-fen-equipment.mc-10';
+  const plan = {
+    version: 'proposed-installation.v2',
+    id: 'fictional-equipment-placement',
+    assumption_id: 'project.floor-layout',
+    locations: [
+      {
+        id: 'equipment-bay',
+        surface_kind: 'bulkhead',
+        volume: { origin_mm: [0, 0, 0], size_mm: [200, 200, 180] },
+        obstructions: [],
+      },
+    ],
+    placements: [
+      {
+        instance_id: owner,
+        component_id: product.record.id,
+        location_id: 'equipment-bay',
+        orientation_id: 'upright',
+        origin_mm: [0, 0, 20],
+      },
+    ],
+    fixed_placements: [],
+    routes: [],
+    terminations: [],
+    settings: [],
+    fitted_parts: [
+      {
+        owner_instance_id: owner,
+        requirement_id: 'clip',
+        component_id: assumedClipCode,
+        quantity: 1,
+        included_from: { owner_instance_id: owner, constituent_id: 'MC-10' },
+      },
+    ],
+    purchasing: [],
+    commissioning: [],
+  };
+  const cases = [
+    ['measured bay and one allocated clip', plan, 'satisfied', 'satisfied', 1],
+    [
+      'ventilation envelope extends beyond the bay',
+      {
+        ...plan,
+        locations: [
+          { ...plan.locations[0], volume: { origin_mm: [0, 0, 0], size_mm: [200, 200, 130] } },
+        ],
+      },
+      'blocked',
+      'satisfied',
+      1,
+    ],
+    [
+      'required clip absent from the project fit',
+      { ...plan, fitted_parts: [] },
+      'satisfied',
+      'unresolved',
+      0,
+    ],
+  ].map(([label, proposed_installation, expectedClearance, expectedAllocation, expectedUsed]) => {
+    const input = {
+      architecture: {
+        installation: {
+          id: 'fictional.placement',
+          name: 'Fictional placement',
+          status: 'selected',
+          schema_version: '1.0.0',
+          component_instances: [{ id: owner, component_id: product.record.id, status: 'selected' }],
+        },
+        power_topology: {
+          domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 24 }],
+          bindings: [],
+          edges: [],
+          proposed_installation,
+        },
+      },
+      requirements: {
+        id: 'fictional.placement.requirements',
+        house_domain_id: 'house',
+        supplies: [],
+        battery_banks: [],
+        load_states: [],
+      },
+      assumptions: [
+        {
+          id: 'project.floor-layout',
+          origin: 'project',
+          statement:
+            'Measured bay, mounting surface and independently selected installation hardware.',
+        },
+      ],
+    };
+    const catalog = [product.record];
+    const replay = replayEngineeringPassport(evaluateInstalledSystem(input, catalog), catalog);
+    if (!replay.ok) throw Error(replay.message);
+    const { passport } = replay;
+    const { findings, purchasing } = passport.practical_installation;
+    const clearance = findings.find(
+      (row) => row.id === '["thermal","panel","clearance:ventilation"]',
+    );
+    const allocation = findings.find((row) => row.id === '["procurement","panel","part:clip"]');
+    const used = purchasing.kit.find(
+      (item) => item.part.component_id === assumedClipCode,
+    )?.used_quantity;
+    if (
+      clearance?.status !== expectedClearance ||
+      allocation?.status !== expectedAllocation ||
+      used !== expectedUsed
+    )
+      throw Error(
+        `Fictional installation findings differ from independent project premises for ${label}.`,
+      );
+    return {
+      label,
+      expected: {
+        clearance: expectedClearance,
+        allocation: expectedAllocation,
+        used: expectedUsed,
+      },
+      clearance,
+      allocation,
+      passport,
+    };
+  });
+  return { product, cases };
+}
+
+async function fictionalSwitchingReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.fitted-selector',
+    host: 'fixture-channel-switching',
+    manufacturer: 'Fictional Channel Equipment',
+    model: 'Local Disconnect',
+    code: 'LD-42',
+    category: 'switch',
+    productRole: 'disconnect',
+    approvedFields: ['ports', 'conductive_relationships', 'switching'],
+    rows: [
+      ['DC bidirectional port line', '20 to 56 VDC'],
+      ['DC bidirectional port load', '20 to 56 VDC'],
+      ['Conductive contact link', 'Port line to port load'],
+      ['Switch controlled contacts', 'link'],
+      ['Switch position service', 'link'],
+      ['Switch position isolated', 'none'],
+    ],
+  });
+  const cases = [
+    ['closed service position', product.record, 'service', 'satisfied'],
+    ['isolated position', product.record, 'isolated', 'blocked'],
+    ['position unavailable', product.record, undefined, 'unresolved'],
+    ['unverified publication', product.unverified_record, 'service', 'unresolved'],
+  ].map(([label, record, position, expected]) => {
+    const input = {
+      architecture: {
+        installation: {
+          id: 'fixture.switch-installation',
+          name: 'Fitted disconnect circuit',
+          status: 'selected',
+          schema_version: '1.0.0',
+          component_instances: [{ id: 'disconnect', component_id: record.id, status: 'selected' }],
+        },
+        power_topology: {
+          domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 28 }],
+          bindings: [
+            { id: 'input-stud', instance_id: 'disconnect', port_id: 'line', domain_id: 'house' },
+            { id: 'output-stud', instance_id: 'disconnect', port_id: 'load', domain_id: 'house' },
+          ],
+          edges: [
+            { id: 'incoming', kind: 'wire', from: 'house', to: 'input-stud' },
+            {
+              id: 'fitted-contact',
+              kind: 'conductive',
+              from: 'input-stud',
+              to: 'output-stud',
+              instance_id: 'disconnect',
+              relationship_id: 'link',
+              ...(position === undefined ? {} : { switching_configuration_id: position }),
+            },
+          ],
+        },
+      },
+      requirements: {
+        id: 'fixture.switch.requirements',
+        house_domain_id: 'house',
+        supplies: [],
+        battery_banks: [],
+        load_states: [],
+      },
+      assumptions: [
+        {
+          id: 'project.switch-circuit',
+          origin: 'project',
+          statement:
+            'Declare the installed direction, supply voltage, wiring and selected switch position.',
+        },
+      ],
+    };
+    const catalog = [record];
+    const replay = replayEngineeringPassport(evaluateInstalledSystem(input, catalog), catalog);
+    if (!replay.ok) throw Error(replay.message);
+    const check = replay.passport.decisions.find((item) => item.id === 'edge:fitted-contact');
+    if (check?.status !== expected)
+      throw Error(
+        `Fictional fitted DC continuity differs from the independent premise for ${label}.`,
+      );
+    return { label, expected, check, passport: replay.passport };
+  });
+  return { product, cases };
+}
+
+async function fictionalFittedAcReceipt() {
+  const publication = (code, model, role, ports, extra = []) => {
+    const acService = (label, value) => ['Single-phase AC service: ' + label, value];
+    const acPorts = ports.filter(([type]) => type.startsWith('AC'));
+    const conductors = acPorts.flatMap(([, , port]) =>
+      [
+        ['l', 'Line'],
+        ['n', 'Neutral'],
+        ['pe', 'Protective earth'],
+      ].flatMap(([id, conductor]) => [
+        [`Connection point ${port}.${id} on port ${port}`, 'Field conductor terminal'],
+        [`Terminal ${port}.${id}: conductor role`, conductor],
+        ...(id === 'pe' ? [] : [[`Terminal ${port}.${id}: continuous AC current`, '30 A RMS']]),
+      ]),
+    );
+    const switching = role === 'combined';
+    return fictionalPublication({
+      id: 'fixture.fitted-ac-' + code.toLowerCase(),
+      host: 'fixture-fitted-ac-' + code.toLowerCase(),
+      manufacturer: 'Fictional Aster Equipment',
+      model,
+      code,
+      category: 'other',
+      approvedFields: [
+        'ports',
+        'connection_points',
+        'physical_connection_model',
+        'ac_equipment',
+        ...(switching
+          ? ['conductive_relationships', 'switching', 'capabilities', 'power_paths']
+          : []),
+      ],
+      rows: [
+        ...ports.map(([type, , port, voltage]) => [`${type} power port ${port}`, voltage]),
+        ...acPorts.map(([, name, port]) => acService(name + ' port', port)),
+        ...ports
+          .filter(([type]) => type.startsWith('DC'))
+          .map(([, name, port]) => acService(name + ' port', port)),
+        ...conductors,
+        acService('equipment role', role),
+        acService('voltage range', '104 to 132 VAC'),
+        acService('frequency range', '58 to 62 Hz'),
+        acService('ambient temperature', '0 to 45 °C'),
+        acService('waveform', 'Sinusoidal'),
+        acService('continuous real power', '3000 W'),
+        acService('continuous apparent power', '3000 VA'),
+        acService('continuous RMS current', '25 A'),
+        ...extra,
+      ],
+    });
+  };
+  const shore = await publication('IN-41', 'Cove AC Inlet', 'shore', [
+    ['AC output', 'source', 'inlet', '104 to 132 VAC'],
+  ]);
+  const outlet = await publication('OT-42', 'Cove Outlet', 'outlet', [
+    ['AC input', 'input', 'load', '104 to 132 VAC'],
+  ]);
+  const combined = await publication(
+    'CB-43',
+    'Cove Storage Interface',
+    'combined',
+    [
+      ['AC input', 'input', 'mains', '104 to 132 VAC'],
+      ['AC output', 'output', 'out', '104 to 132 VAC'],
+      ['DC bidirectional', 'dc', 'bank', '20 to 29 VDC'],
+    ],
+    [
+      ['AC transfer path bypass', 'From mains to out'],
+      ['AC inversion path inverse', 'From bank to out'],
+      ['AC charging path charger', 'From mains to bank'],
+      ['Conductive contact bypass-line', 'Connection point mains.l to connection point out.l'],
+      ['Conductive contact bypass-neutral', 'Connection point mains.n to connection point out.n'],
+      ['Conductive contact earth-link', 'Connection point mains.pe to connection point out.pe'],
+      ['Switch controlled contacts', 'bypass-line, bypass-neutral'],
+      ['Switch position shore-live', 'bypass-line, bypass-neutral'],
+      ['Switch position island', 'none'],
+      ['Single-phase AC service: shore configuration', 'shore-live'],
+      ['Single-phase AC service: inverter configuration', 'island'],
+      ['Pass-through: path', 'bypass'],
+      ['Pass-through: continuous rating', '2400 W, 2400 VA, 20 A RMS'],
+      ['Pass-through: input voltage', '104 to 132 VAC'],
+      ['Pass-through: input frequency', '58 to 62 Hz'],
+      ['Inverter: path', 'inverse'],
+      ['Inverter: continuous rating', '1500 W, 1500 VA, 13 A RMS'],
+      ['Inverter: battery voltage', '20 to 29 VDC'],
+      ['Inverter: maximum battery current', '85 A'],
+      ['Inverter: fixed efficiency', '90%'],
+      ['Charger: path', 'charger'],
+      ['Charger: continuous input rating', '720 W, 720 VA, 6 A RMS'],
+      ['Charger: input voltage', '104 to 132 VAC'],
+      ['Charger: input frequency', '58 to 62 Hz'],
+      ['Charger: input power factor', '1'],
+      ['Charger: battery voltage', '20 to 29 VDC'],
+      ['Charger: maximum charge current', '24 A'],
+      ['Charger: maximum charge power', '480 W'],
+      ['Charger: fixed efficiency', '90%'],
+      ['Charger: voltage regulation', 'Bulk at 27 VDC; reverse current blocked'],
+      ['Charger: shared input response', 'Reduces charging when AC input is limited'],
+      ['Shared AC input: continuous rating', '2400 W, 2400 VA, 20 A RMS'],
+      ['Power assist: mode', 'synchronous'],
+      ['Power assist: external sources', 'Shore'],
+      ['Power assist: input voltage', '104 to 132 VAC'],
+      ['Power assist: input frequency', '58 to 62 Hz'],
+      ['Power assist: synchronization', 'Tracks the selected external source'],
+      ['Power assist: export', 'Prevents reverse power flow'],
+      ['Power assist: charger response', 'Reduces charging and restores it after assistance'],
+      ['Power assist: external input rating', '1920 W, 1920 VA, 16 A RMS'],
+      ['Power assist: inverter contribution', '1200 W, 1200 VA, 10 A RMS'],
+      ['Power assist: combined output rating', '2880 W, 2880 VA, 24 A RMS'],
+      [
+        'Power assist: current injection',
+        'In phase at the output terminals; inverter path inverse; charger path charger; bypass path bypass; output 104 to 132 VAC',
+      ],
+    ],
+  );
+  // Independent installation, measured conductor/contact values, settings and
+  // loads. IDs name the specified terminals. Numeric premises do not read
+  // back calculated values from the equipment envelope or the fitted solver.
+  const measurements = {
+    assumption_id: 'project.cove-received-test',
+    operating_model: 'fitted-operating-model.v3',
+    field_contacts: [{ material: 'copper', mating_family: 'field-lug', resistance_ohm: 0.001 }],
+    ac_cables: [{ cable_id: 'project.measured-wire', real_resistance_ohm_per_m: 0.003 }],
+    passive_contacts: [
+      { component_id: combined.record.id, relationship_id: 'bypass-line', resistance_ohm: 0.001 },
+      {
+        component_id: combined.record.id,
+        relationship_id: 'bypass-neutral',
+        resistance_ohm: 0.001,
+      },
+    ],
+  };
+  const leg = {
+    length_m: 1,
+    material: 'copper',
+    area_mm2: 4,
+    insulation_type: 'xlpe',
+    ac_impedance_ohm_per_m: 0.003,
+    thermal: { ambient_c: 25, ampacity_a: 27 },
+  };
+  const leads = [
+    ['l', 'ac_line'],
+    ['n', 'ac_neutral'],
+    ['pe', 'protective_earth'],
+  ].flatMap(([key, conductor]) =>
+    [
+      ['incoming', 'ac.shore', 'inlet', 'ac.combined', 'mains'],
+      ['outgoing', 'ac.combined', 'out', 'ac.outlet.demand', 'load'],
+    ].map(([direction, fromInstance, fromPoint, toInstance, toPoint]) => {
+      const terminal = (endpoint_id, port) => ({
+        endpoint_id,
+        point_id: port + '.' + key,
+        conductor,
+        mating_family: 'field-lug',
+        mating_verified: true,
+      });
+      return {
+        id: direction + '.' + key,
+        conductor,
+        from: terminal(fromInstance, fromPoint),
+        to: terminal(toInstance, toPoint),
+        leg,
+        cable_id: 'project.measured-wire',
+      };
+    }),
+  );
+  const catalog = new Map([shore, combined, outlet].map(({ record }) => [record.id, record]));
+  const equipment = [
+    { instance_id: 'ac.shore', component_id: shore.record.id },
+    { instance_id: 'ac.combined', component_id: combined.record.id },
+    { instance_id: 'ac.outlet.demand', component_id: outlet.record.id },
+  ];
+  const cases = [
+    ['light draw and charging', 300, true, leads, 'charging_or_passthrough', true],
+    ['higher draw and zero charging', 1900, true, leads, 'supplementing', false],
+    ['recovery with charging', 300, true, leads, 'charging_or_passthrough', true],
+    [
+      'neutral route evidence missing',
+      1900,
+      true,
+      leads.filter(({ id }) => id !== 'incoming.n'),
+      undefined,
+      false,
+    ],
+  ].map(([label, watts, charge_enabled, routes, state, charging]) => {
+    const requirements = {
+      phases: 1,
+      voltage_v: 120,
+      frequency_hz: 60,
+      waveform: 'sinusoidal',
+      installation: { ambient_c: 25, maximum_drop_v: 4 },
+      maximum_input_a: 12,
+      maximum_charging_a: 18,
+      conversion: { inverter: true, charger: true },
+      power_assist: { assumption_id: 'project.cove-received-test', mode_id: 'synchronous' },
+      sources: {
+        shore: {
+          voltage_v: { min: 120, max: 120 },
+          frequency_hz: { min: 60, max: 60 },
+          waveform: 'sinusoidal',
+          real_w: 1800,
+          apparent_va: 1800,
+          rms_a: 15,
+        },
+      },
+      loads: [
+        {
+          id: 'demand',
+          running_w: watts,
+          power_factor: 1,
+          steady_power_model: 'constant_real_power',
+          linear_current: 'sinusoidal_in_phase_with_voltage',
+          operating_voltage_v: { min: 112, max: 126 },
+          operating_frequency_hz: { min: 59, max: 61 },
+          startup: { kind: 'steady_only' },
+        },
+      ],
+    };
+    const system = {
+      version: 'installed-ac-system.v5',
+      arrangement: 'combined',
+      equipment,
+      leads: routes,
+      requirements,
+    };
+    const point = {
+      source: 'shore',
+      available_sources: ['shore'],
+      active_load_ids: ['demand'],
+      charge_enabled,
+    };
+    const profile = qualifiedAcProfile(combined.record);
+    const plan = planAcPoint(requirements, point, 24, profile, profile, true);
+    if (!plan) throw Error('Fictional AC project cannot resolve the nominal point.');
+    const result = planWithFittedAcLoss(
+      system,
+      point,
+      catalog,
+      measurements,
+      plan,
+      undefined,
+      undefined,
+      true,
+      24,
+    );
+    if (
+      result.power_assist?.state !== state ||
+      (state === undefined
+        ? result.fitted_ac?.status !== 'unresolved'
+        : result.fitted_ac?.status !== 'satisfied') ||
+      (state !== undefined && result.available_charger_input_w > 0 !== charging)
+    )
+      throw Error(
+        `Fictional AC fit differs for ${label}: ${JSON.stringify({ fitted: result.fitted_ac?.status, checks: result.checks, reason: result.fitted_ac?.reason, assist: result.power_assist?.state })}`,
+      );
+    return { label, expected: { state: state ?? null, charging }, system, point, result };
+  });
+  return {
+    installation_safety: 'not_evaluated',
+    products: [shore, combined, outlet],
+    measurements,
+    cases,
+  };
+}
+
+async function fictionalProtectionCurveReceipt() {
+  const publication = (code, model, early, clear) =>
+    fictionalPublication({
+      id: 'fixture.protection-curve-' + code.toLowerCase(),
+      host: 'fixture-protection-' + code.toLowerCase(),
+      manufacturer: 'Fictional Tamarack Protection',
+      model,
+      code,
+      category: 'fuse',
+      approvedFields: ['ports', 'conductive_relationships', 'protection', 'circuit_protection'],
+      rows: [
+        ['DC bidirectional power port line', '12 to 60 VDC'],
+        ['DC bidirectional power port load', '12 to 60 VDC'],
+        ['Conductive contact link', 'Port line to port load'],
+        ['DC fuse cartridge: Protected contacts', 'link'],
+        ['DC fuse: Form factor', 'Fixture-S1'],
+        ['DC fuse: Standard', 'Fictional manufacturer test specification TP-20'],
+        ['DC fuse: Application use', 'Primary'],
+        ['DC fuse: Operating ambient', '-10 to 55 °C'],
+        ['DC fuse: Working voltage', '60 VDC'],
+        ['DC fuse: Continuous current', '20 A'],
+        ['DC fuse: Interrupting prospective current', '40 to 500 A'],
+        ['DC fuse: Interrupting voltage', '12 to 60 VDC'],
+        ['DC fuse: Interrupting DC time constant', '1 to 4 ms'],
+        ['DC fuse time-current curve: Prospective current', '100 to 300 A'],
+        ['DC fuse curve: Applied voltage', '24 to 48 VDC'],
+        ['DC fuse curve: DC time constant', '1 to 3 ms'],
+        ['DC fuse curve: Thermal state', 'Throughout application'],
+        ['DC fuse curve: Interpolation', 'Linear'],
+        ['Earliest operation at 100 A', early[0]],
+        ['Earliest operation at 300 A', early[1]],
+        ['Latest total clearing at 100 A', clear[0]],
+        ['Latest total clearing at 300 A', clear[1]],
+      ],
+    });
+  const upstream = await publication(
+    'UP-55',
+    'Tamarack Time-Delay',
+    ['0.8 s', '0.4 s'],
+    ['1.0 s', '0.6 s'],
+  );
+  const downstream = await publication(
+    'DN-56',
+    'Tamarack Rapid',
+    ['0.3 s', '0.1 s'],
+    ['0.5 s', '0.2 s'],
+  );
+  const exposure = {
+    prospective_a: { min: 150, max: 275 },
+    working_voltage_v: { min: 28, max: 30 },
+    dc_time_constant_ms: 2,
+  };
+  const cases = [
+    ['separate clearing and operation curves', exposure, downstream.record, 'full'],
+    [
+      'exposure extends beyond published dynamics',
+      { ...exposure, dc_time_constant_ms: 3.5 },
+      downstream.record,
+      'unresolved',
+    ],
+    ['independent verification unavailable', exposure, downstream.unverified_record, 'unresolved'],
+  ].map(([label, fault, device, expected]) => {
+    const curve = (record) => {
+      const app = record.circuit_protection.applications[0];
+      return hasCurrentCanonicalVerification(record) &&
+        dcFaultQualification(app.interruption, fault) === 'satisfied' &&
+        dcFaultQualification(app.time_current.conditions, fault) === 'satisfied'
+        ? app.time_current
+        : undefined;
+    };
+    // The known gap is retained in the ledger. This is a scoped curve
+    // comparison, without an installed selectivity or fault clearance claim.
+    const result = compareTimeCurrentSelectivity(
+      fault.prospective_a,
+      curve(device)?.latest_total_clearing,
+      curve(upstream.record)?.earliest_operation,
+    );
+    if (result.status !== expected) throw Error(`Fictional curve comparison differs for ${label}.`);
+    return { label, fault, expected, result };
+  });
+  return { upstream, downstream, cases, installation_safety: 'not_evaluated' };
+}
+
+async function fictionalFittedTerminationReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.fitted-termination',
+    host: 'fixture-terminated-pair',
+    manufacturer: 'Fictional Vale Terminals',
+    model: 'Mountable Terminal',
+    code: 'VT-10',
+    category: 'other',
+    approvedFields: ['dimensions_mm', 'ports', 'connection_points', 'installation_requirements'],
+    rows: [
+      ['DC bidirectional power port terminal', '18 to 36 VDC'],
+      ['Connection point stud on port terminal', 'Field conductor terminal'],
+      ['Connection point stud tightening torque', '4 to 5 N·m'],
+      [
+        'Installation termination stud',
+        'stud-and-nut; accepts ring-lug; torque required; no separately required fasteners',
+      ],
+      ['Outer dimensions (h x w x d)', '50 x 30 x 20 mm'],
+      ['Mounting position upright', 'Body axes xyz; permitted surface: bulkhead'],
+      ['Clearance for upright: all faces', 'None required'],
+    ],
+  });
+  const endpoints = ['feed', 'branch'];
+  const component = product.record.id;
+  const cases = [
+    [
+      'measured route with approved construction and torque',
+      2,
+      'ring-lug',
+      4.5,
+      ['satisfied', 'satisfied', 'satisfied'],
+    ],
+    [
+      'measured length, terminal construction and torque disagree',
+      3,
+      'fork',
+      7,
+      ['blocked', 'blocked', 'blocked'],
+    ],
+    ['torque unavailable', 2, 'ring-lug', undefined, ['satisfied', 'satisfied', 'unresolved']],
+  ].map(([label, measured, construction, torque, expected]) => {
+    const plan = {
+      version: 'proposed-installation.v2',
+      id: 'fixture.run-plan',
+      assumption_id: 'project.measured-run',
+      locations: [
+        {
+          id: 'panel',
+          surface_kind: 'bulkhead',
+          volume: { origin_mm: [0, 0, 0], size_mm: [200, 100, 80] },
+          obstructions: [],
+        },
+      ],
+      placements: endpoints.map((instance_id, index) => ({
+        instance_id,
+        component_id: component,
+        location_id: 'panel',
+        orientation_id: 'upright',
+        origin_mm: [100 * index, 0, 0],
+      })),
+      fixed_placements: [],
+      routes: [
+        {
+          conductor_id: 'wire:positive',
+          assumption_id: 'project.measured-run',
+          length: { kind: 'measured', one_way_m: measured },
+          location_ids: ['panel'],
+        },
+      ],
+      terminations: endpoints.map((id) => ({
+        conductor_id: 'wire:positive',
+        endpoint_id: id + '-port',
+        point_id: 'stud',
+        construction: id === 'branch' ? construction : 'ring-lug',
+      })),
+      purchasing: [],
+      fitted_parts: [],
+      settings: [],
+      commissioning: [],
+    };
+    const input = {
+      architecture: {
+        installation: {
+          id: 'fixture.termination',
+          name: 'Fitted terminal circuit',
+          status: 'selected',
+          schema_version: '1.0.0',
+          component_instances: endpoints.map((id) => ({
+            id,
+            component_id: component,
+            status: 'selected',
+          })),
+        },
+        power_topology: {
+          domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 24 }],
+          bindings: endpoints.map((instance_id) => ({
+            id: instance_id + '-port',
+            instance_id,
+            port_id: 'terminal',
+            domain_id: 'house',
+          })),
+          edges: [{ id: 'wire', kind: 'wire', from: 'feed-port', to: 'branch-port' }],
+          fitted_conductors: [
+            {
+              wire_edge_id: 'wire',
+              outgoing: { length_m: 2, area_mm2: 4, material: 'copper', insulation_type: 'xlpe' },
+              terminations: [
+                {
+                  endpoint_id: 'feed-port',
+                  point_id: 'stud',
+                  conductor: 'positive',
+                  torque_nm: 4.5,
+                },
+                {
+                  endpoint_id: 'branch-port',
+                  point_id: 'stud',
+                  conductor: 'positive',
+                  ...(torque === undefined ? {} : { torque_nm: torque }),
+                },
+              ],
+            },
+          ],
+          proposed_installation: plan,
+        },
+      },
+      requirements: {
+        id: 'fixture.termination.requirements',
+        house_domain_id: 'house',
+        supplies: [],
+        battery_banks: [],
+        load_states: [],
+      },
+      assumptions: [
+        {
+          id: 'project.measured-run',
+          origin: 'project',
+          statement:
+            'Measured bay and wire route, with explicitly selected lug construction and fastening inputs.',
+        },
+      ],
+    };
+    const catalog = [product.record];
+    const replay = replayEngineeringPassport(evaluateInstalledSystem(input, catalog), catalog);
+    if (!replay.ok) throw Error(replay.message);
+    const subjects = [
+      '["connection","wire:positive","route"]',
+      '["connection","wire:positive:branch-port","termination"]',
+      '["connection","wire:positive:branch-port","torque"]',
+    ];
+    const findings = subjects.map((id) =>
+      replay.passport.practical_installation.findings.find((item) => item.id === id),
+    );
+    if (findings.some((item, index) => item?.status !== expected[index]))
+      throw Error(`Fictional termination checks differ for ${label}: ${JSON.stringify(findings)}`);
+    return { label, expected, findings, passport: replay.passport };
+  });
+  return { product, cases };
+}
+
+async function fictionalInstalledCommunicationReceipt() {
+  const manufacturer = 'Fictional Tarn Instruments';
+  const publication = (id, model, code, statement) =>
+    fictionalPublication({
+      id: 'fixture.tarn-' + id,
+      host: 'fixture-tarn-' + id,
+      manufacturer,
+      model,
+      code,
+      category: 'other',
+      approvedFields: ['interaction_endpoints'],
+      rows: [
+        ['Communication interface local', 'Present'],
+        ['Local data exchange', statement],
+      ],
+    });
+  const sends =
+    'The Local interface publishes Sample Count to the Tarn Display TD-44 in direct mode.';
+  const receives =
+    'The Local interface consumes Sample Count from the Tarn Counter TC-43 in direct mode.';
+  const source = await publication('counter', 'Tarn Counter', 'TC-43', sends);
+  const sink = await publication('display', 'Tarn Display', 'TD-44', receives);
+  const catalog = [source.record, sink.record];
+  const sourceIds = [source.product_sources[0].id, sink.product_sources[0].id];
+  const rawWitnesses = [source, sink].map((item) =>
+    item.qualified_facts.find((fact) => fact.metadata.source_label === 'Local data exchange'),
+  );
+  if (
+    rawWitnesses.some(
+      (fact, index) =>
+        fact?.metadata.raw_value !== [sends, receives][index] ||
+        fact?.metadata.applicability.kind !== 'exact_mpn_or_sku',
+    )
+  )
+    throw Error('The fictional relationship does not bind both retained exact source claims.');
+  const factIds = rawWitnesses.map((fact) => fact.id);
+  const normalized_participants = ['source', 'consumer'].map((id, index) => ({
+    id,
+    role: id,
+    reference: {
+      kind: 'interaction_endpoint',
+      component_id: catalog[index].id,
+      endpoint_id: 'local',
+    },
+  }));
+  // An explicit reviewed interpretation binds the two independent publisher
+  // statements. The ordinary endpoint intake does not infer this relationship.
+  const relationship = {
+    schema_version: '1.0',
+    id: 'fixture.tarn.sample-count',
+    relationship_kind: 'information_sharing',
+    assertion: 'positive',
+    participants: normalized_participants.map(({ reference, role }) => ({
+      ref: reference.component_id,
+      endpoint_id: 'local',
+      kind: 'interaction_endpoint',
+      role,
+    })),
+    normalized_participants,
+    scope: 'exact_product',
+    information: [
+      {
+        direction: 'exposes',
+        participant_ref: source.record.id,
+        term: 'Sample Count',
+        raw_wording: sends,
+      },
+      {
+        direction: 'consumes',
+        participant_ref: sink.record.id,
+        term: 'Sample Count',
+        raw_wording: receives,
+      },
+    ],
+    normalized_information: [
+      {
+        id: 'publish.count',
+        direction: 'exposes',
+        participant_id: 'source',
+        term: 'Sample Count',
+        raw_wording: sends,
+      },
+      {
+        id: 'consume.count',
+        direction: 'consumes',
+        participant_id: 'consumer',
+        term: 'Sample Count',
+        raw_wording: receives,
+      },
+    ],
+    evidence: {
+      source_ids: sourceIds,
+      fact_ids: factIds,
+      applicability: catalog.map((record) => ({
+        scope: 'exact_product',
+        ref: record.id,
+        manufacturer: record.manufacturer,
+        model: record.model,
+      })),
+    },
+    state: 'verified',
+  };
+  const review = {
+    schema_version: '1.0',
+    id: 'review.fixture-tarn-sample-count',
+    relationship_id: relationship.id,
+    candidate_id: 'candidate.fixture-tarn-sample-count',
+    decision: 'approved',
+    reviewer_id: 'reviewer.fictional-relationship',
+    reviewed_at: '2026-12-13T12:00:00Z',
+    expected_snapshot: canonicalInteractionRelationshipSnapshot(relationship),
+    evidence_acknowledged: true,
+    source_ids: sourceIds,
+    fact_ids: factIds,
+  };
+  const promotion = proposeCanonicalInteractionRelationship({
+    current: relationship,
+    review,
+    componentReferenceResolver: (id) => catalog.some((item) => item.id === id),
+    endpointReferenceResolver: (id, endpoint) =>
+      catalog.some(
+        (item) => item.id === id && item.interaction_endpoints?.some(({ id }) => id === endpoint),
+      ),
+  });
+  if (promotion.status !== 'proposed')
+    throw Error(
+      `Fictional independent relationship was not admitted: ${JSON.stringify(promotion.issues)}`,
+    );
+  const ids = ['counter', 'display'];
+  const target = (id) => ({
+    kind: 'interaction_endpoint',
+    endpoint: { instance_id: id, endpoint_id: 'local' },
+  });
+  const cases = [
+    ['connected endpoints', 'connected', 'satisfied'],
+    ['installed connection disconnected', 'disconnected', 'unknown'],
+  ].map(([label, state, expected]) => {
+    const reference_system = {
+      schema_version: '0.1.0',
+      id: 'fixture.tarn-installation',
+      name: 'Tarn instrument installation',
+      status: 'installed',
+      component_instances: ids.map((id, index) => ({
+        id,
+        component_id: catalog[index].id,
+        status: 'installed',
+      })),
+      interaction_relationships: [
+        {
+          id: 'project.tarn-link',
+          kind: 'direct',
+          participants: ids.map((instance_id) => ({
+            endpoint: { instance_id, endpoint_id: 'local' },
+          })),
+          state,
+        },
+      ],
+    };
+    const evaluated = evaluateInstalledInteraction({
+      relationship: promotion.proposal,
+      reference_system,
+      catalog,
+      mappings: normalized_participants.map(({ id }, index) => ({
+        participant_id: id,
+        target: target(ids[index]),
+      })),
+      selected_topology: { kind: 'direct', relationship_id: 'project.tarn-link' },
+    });
+    const interaction = interpretInstalledCommunicationSystem({
+      interactions: [{ reviewed_relationship: promotion.proposal, evaluation: evaluated }],
+    });
+    const result = evaluateInstalledCommunicationRequirements({
+      requirements: [
+        {
+          id: 'project.sample-count',
+          kind: 'information',
+          term: 'Sample Count',
+          source: target('counter'),
+          consumer: target('display'),
+        },
+      ],
+      interpretation: interaction,
+    });
+    if (result.results[0]?.status !== expected)
+      throw Error(
+        `Fictional installed communication result differs for ${label}: ${JSON.stringify(result)}`,
+      );
+    return { label, expected, reference_system, evaluated, result };
+  });
+  return {
+    products: [source, sink],
+    review,
+    promotion,
+    cases,
+    installation_safety: 'not_evaluated',
+  };
 }
 
 for (const record of pinned.records) {
@@ -816,21 +2036,88 @@ for (const file of outputNames) {
   });
   if (existing) throw Error(`Inspection output already exists: ${target}`);
 }
+const checkpointComparison = comparisonCheckpoints.map(([commit, checkpoint]) => ({
+  commit,
+  candidate_publications: checkpoint.records.filter((row) => row.candidate).length,
+  projected_proposals: checkpoint.records.reduce(
+    (sum, row) => sum + row.counts.projected_proposals,
+    0,
+  ),
+  consumer_receipts: checkpoint.current_engineering_receipts.length,
+  publications: records.map((row) => {
+    const earlier = checkpoint.records.find((item) => item.label === row.label);
+    if (
+      !earlier ||
+      artifactDigest(earlier.input.publications) !== artifactDigest(row.input.publications)
+    )
+      throw Error(`Retained publication bindings changed since ${commit}: ${row.label}`);
+    return {
+      label: row.label,
+      prior_candidate: !!earlier.candidate,
+      current_candidate: !!row.candidate,
+      prior_counts: earlier.counts,
+      current_counts: row.counts,
+      current_local_ratings: row.product_facts
+        .filter(
+          (fact) => fact.semantic_source?.assertion.rule.interpreter === 'publication-ratings.v1',
+        )
+        .map(({ field, qualified_value, semantic_source }) => ({
+          field,
+          qualified_value,
+          qualified_fact_id: semantic_source.fact.id,
+        })),
+      holds: row.proposals.flatMap((proposal) => {
+        const projection = row.unresolved.find((item) => item.proposal_id === proposal.id);
+        if (!projection) return [];
+        return [
+          {
+            proposal_id: proposal.id,
+            target: proposal.target,
+            layer: proposal.disposition === 'mapped' ? 'candidate_projection' : 'semantic_proposal',
+            reason: projection.reason,
+            interpretation: proposal.provenance.rationale,
+            qualification: proposal.semantic_assertions?.map((item) => ({
+              fact_id: item.source_fact_id,
+              reasons: item.review_required_reasons,
+            })),
+          },
+        ];
+      }),
+    };
+  }),
+}));
+const currentCounts = {
+  publications: records.length,
+  candidate_publications: records.filter((row) => row.candidate).length,
+  projected_proposals: records.reduce((sum, row) => sum + row.counts.projected_proposals, 0),
+  consumer_receipts: engineeringReceipts.length,
+};
 const inspection = {
   version: revision,
   authority: 'isolated retained-source replay for human review',
   requirements,
+  production_consumer_and_publication_audit: auditAndCohort.trim(),
   historical_inventory_identities: previousInspection.independent_inventory_identities,
   historical_acquisition_exception:
     previousInspection.products.find((product) => product.historical_manual)?.historical_manual ??
     null,
   historical_engineering_receipts: previousInspection.engineering_consumer_results,
   current_engineering_receipts: engineeringReceipts,
+  current_counts: currentCounts,
+  checkpoint_comparison: checkpointComparison,
   synthetic_pv_voltage: await fictionalVoltageReceipts(),
   synthetic_battery_operating: await fictionalBatteryReceipt(),
+  synthetic_battery_hard_charge: await fictionalHardChargeReceipt(),
   synthetic_communications_dependency: await fictionalDependencyReceipt(),
+  synthetic_placement_procurement: await fictionalProcurementReceipt(),
+  synthetic_dc_switching: await fictionalSwitchingReceipt(),
+  synthetic_fitted_ac: await fictionalFittedAcReceipt(),
+  synthetic_scope_bound_protection_curves: await fictionalProtectionCurveReceipt(),
+  synthetic_fitted_termination: await fictionalFittedTerminationReceipt(),
+  synthetic_installed_communication: await fictionalInstalledCommunicationReceipt(),
   historical_pv_envelope_replay: historicalPvReplay,
   historical_preservation: previousInspection.preservation,
+  accepted_preservation_checks: await preserveAcceptedInputs(),
   records,
   omissions,
 };
@@ -847,10 +2134,19 @@ const markdown = [
   ),
   '',
   'The accompanying JSON contains the complete candidate assertions, supporting source bindings, comparison rows, unresolved items and retained independent expectations.',
+  'It compares the same publication bindings against 4f03127 and 5ab8b8d and records semantic holds separately from candidate projection holds.',
   '',
-  `Current engineering receipts generated from replayed candidates: ${engineeringReceipts.length}.`,
+  '| Checkpoint | Candidate publications | Projected proposals | Current-cohort consumer receipts |',
+  '| --- | ---: | ---: | ---: |',
+  ...checkpointComparison.map(
+    (row) =>
+      `| ${row.commit} | ${row.candidate_publications} | ${row.projected_proposals} | ${row.consumer_receipts} |`,
+  ),
+  `| V4 | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
   '',
-  'The JSON also contains fictional publication, isolated admission, verification and consumer receipts for PV operating voltage, battery charging temperature and a communications accessory dependency.',
+  'The JSON contains fictional publication-to-consumer receipts for PV operating and module system voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, DC continuity, fitted synchronous AC assistance and charging, scoped protection curve comparison, and fitted termination construction, routing and torque.',
+  '',
+  'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',
   '## Contract coverage',
   '',
@@ -892,6 +2188,9 @@ const packageManifest = {
     [previousInspectionPath, previousInspectionBytes],
     [previousExecutionPath, previousExecutionBytes],
     [previousContractCheckpoint, previousContractBytes],
+    [continuationCheckpoint, continuationBytes],
+    [acceptedPreservationPath, acceptedPreservationBytes],
+    [acceptedSystemCPath, acceptedSystemCBytes],
   ].map(([file, bytes]) => ({ file: basename(file), bytes: bytes.length, sha256: hash(bytes) })),
   outputs: Object.entries(outputTexts).map(([file, text]) => ({
     file,

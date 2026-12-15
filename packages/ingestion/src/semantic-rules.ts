@@ -9,6 +9,10 @@ import { parseExactUnitValue, resolveUnit } from './units.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
 import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
+import {
+  PUBLICATION_RATING_INTERPRETER,
+  recognizePublicationRating,
+} from './publication-ratings.js';
 
 export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v8';
 export const PRESENTATION_SEMANTIC_INTERPRETER = 'semantic-assertions.v9';
@@ -1112,6 +1116,8 @@ export const replaySemanticAssertion = (
   stored: SemanticAssertion,
 ): SemanticAssertion | undefined => {
   const interpreter = stored.rule.interpreter;
+  if (interpreter === PUBLICATION_RATING_INTERPRETER)
+    return recognizePublicationRating(fact, peers);
   if (
     interpreter !== 'semantic-assertions.v2' &&
     interpreter !== 'semantic-assertions.v3' &&

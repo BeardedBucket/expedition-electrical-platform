@@ -1635,7 +1635,7 @@
               "enum": ["battery_cell", "ambient", "unknown"]
             },
             "source_basis_evidence": {
-              "const": "battery-operating-publication.v1"
+              "enum": ["battery-operating-publication.v1", "battery-operating-publication.v2"]
             },
             "prerequisite": {
               "enum": ["after_heating", "none", "unknown"]

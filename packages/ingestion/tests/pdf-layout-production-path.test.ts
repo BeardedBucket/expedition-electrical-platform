@@ -85,6 +85,7 @@ async function prepareHtmlProduct(
   rows: readonly (readonly [string, string])[],
   manufacturer = 'Fictional Panels',
   format: 'metadata' | 'table' = 'metadata',
+  revision?: Revision,
 ) {
   const uri = 'https://panels.example.test/specification';
   const data = {
@@ -112,6 +113,7 @@ async function prepareHtmlProduct(
     <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
   const bytes = new TextEncoder().encode(text);
   const prepared = await prepareProductionIngestReview({
+    preparation_revision: revision,
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
@@ -188,6 +190,113 @@ async function admitTestProduct(
 }
 
 describe('independent PDF layout production mechanisms', () => {
+  it('admits a continuous charge ceiling only from an independently owned battery row', async () => {
+    const prepareBattery = (role: string, current: string, revision?: Revision) =>
+      prepareHtmlProduct(
+        'Birch Pack',
+        'BP-33',
+        [
+          ['Product role', role],
+          ['Nominal battery capacity', '80 Ah'],
+          ['Maximum continuous charge current', current],
+        ],
+        'Fictional Birch Equipment',
+        'metadata',
+        revision,
+      );
+    const current = await prepareBattery('Battery', '45 A');
+    const archived = await prepareBattery('Battery', '45 A', 'engineering-ingestion-contract.v3');
+    const timed = await prepareBattery('Battery', '90 A for 20 s');
+    const charger = await prepareBattery('Charger', '45 A');
+    const field = 'battery.charge_current.maximum_continuous_a';
+    expect(current.bridge.candidate?.field_evidence[field]).toHaveLength(1);
+    expect(current.bridge.candidate?.component_data).toMatchObject({
+      battery: { charge_current: { maximum_continuous_a: 45 }, nominal_capacity_ah: 80 },
+    });
+    for (const held of [archived, timed, charger])
+      expect(held.bridge.candidate?.field_evidence[field]).toBeUndefined();
+  });
+
+  it('keeps paired heated cell limits bound to agreeing Celsius and Fahrenheit endpoints', async () => {
+    const prepareRange = (fahrenheit: string, revision?: Revision) =>
+      prepareHtmlProduct(
+        'Alder Pack',
+        'AP-33',
+        [['Battery / cell charge range', '0°C to 55°C / ' + fahrenheit + ' after heating']],
+        'Fictional Alder Equipment',
+        'metadata',
+        revision,
+      );
+    const ready = await prepareRange('32°F to 131°F');
+    expect(ready.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      battery_operating: {
+        charge_range: {
+          min_c: 0,
+          max_c: 55,
+          measurement_point: 'battery_cell',
+          prerequisite: 'after_heating',
+          source_basis_evidence: 'battery-operating-publication.v2',
+        },
+      },
+    });
+    const legacy = await prepareRange('32°F to 131°F', 'engineering-ingestion-contract.v3');
+    const conflicting = await prepareRange('32°F to 141°F');
+    for (const held of [legacy, conflicting])
+      expect(held.bridge.candidate?.component_data.engineering_profile).toBeUndefined();
+  });
+
+  it('admits explicit line, neutral and protective-earth group membership without assigning PE to a power port', async () => {
+    const prepareTerminals = (neutral: string) =>
+      prepareHtmlProduct(
+        'Single-phase Inlet',
+        'AI-18',
+        [
+          ['AC output power port grid', '104 to 132 VAC'],
+          ['Connection point line on port grid', 'Field conductor terminal'],
+          ['Connection point neutral on port grid', 'Field conductor terminal'],
+          ['Connection point earth on port grid', 'Field conductor terminal'],
+          ['Terminal line: conductor role', 'Line'],
+          ['Terminal neutral: conductor role', neutral],
+          ['Terminal earth: conductor role', 'Protective earth'],
+          ['Terminal line: continuous AC current', '20 A RMS'],
+        ],
+        'Fictional Alder Equipment',
+      );
+    const prepared = await prepareTerminals('Neutral');
+    const conflicting = await prepareTerminals('Negative');
+    expect(conflicting.bridge.candidate?.component_data.physical_connection_model).toBeUndefined();
+    const root = await mkdtemp(join(tmpdir(), 'expedition-physical-terminals-'));
+    try {
+      const { verified } = await admitTestProduct(prepared, root, {
+        approved_fields: ['ports', 'connection_points', 'physical_connection_model'],
+        category: 'other',
+        product_role: 'other',
+      });
+      expect(verified.physical_connection_model?.groups[0]?.terminal_ids).toEqual([
+        'earth',
+        'line',
+        'neutral',
+      ]);
+      expect(verified.physical_connection_model?.terminals).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ point_id: 'earth', conductor: 'protective_earth' }),
+          expect.objectContaining({ point_id: 'neutral', conductor: 'ac_neutral' }),
+        ]),
+      );
+      expect(
+        verified.connection_points?.find((point) => point.id === 'earth')?.port_id,
+      ).toBeUndefined();
+      expect(
+        verified.connection_points?.find((point) => point.id === 'line')?.termination_rating,
+      ).toMatchObject({
+        domain: 'ac',
+        continuous_a: 20,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
   it('composes separate battery-bank permissions and consumes them under current authority', async () => {
     const specification = [
       ['Nominal battery voltage', '24 V'],

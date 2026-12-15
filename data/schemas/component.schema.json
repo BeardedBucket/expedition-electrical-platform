@@ -8247,7 +8247,7 @@
                   "enum": ["battery_cell", "ambient", "unknown"]
                 },
                 "source_basis_evidence": {
-                  "const": "battery-operating-publication.v1"
+                  "enum": ["battery-operating-publication.v1", "battery-operating-publication.v2"]
                 },
                 "prerequisite": {
                   "enum": ["after_heating", "none", "unknown"]
@@ -10635,6 +10635,8 @@
                 "electrical.output_power_w",
                 "electrical.peak_power_w",
                 "electrical.apparent_power_va",
+                "switch.contact_current_a",
+                "electrical.transfer_current_a",
                 "electrical.frequency_hz",
                 "electrical.pv_open_circuit_voltage_v",
                 "electrical.idle_current_a",

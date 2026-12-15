@@ -193,7 +193,7 @@ export interface BatteryTemperatureRange {
   measurement_point: 'battery_cell' | 'ambient' | 'unknown';
   prerequisite: 'after_heating' | 'none' | 'unknown';
   /** Binds native publication grammar to exact retained and verified evidence. */
-  source_basis_evidence?: 'battery-operating-publication.v1';
+  source_basis_evidence?: 'battery-operating-publication.v1' | 'battery-operating-publication.v2';
   evidence_ids: string[];
 }
 export interface BankPermission {

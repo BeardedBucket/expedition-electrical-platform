@@ -15,10 +15,16 @@ import {
   semanticAssertionComparisonKey,
   assertionQualifiedValue,
 } from './semantic-rules.js';
+import {
+  PUBLICATION_RATING_INTERPRETER,
+  publicationRatingContext,
+  recognizePublicationRating,
+} from './publication-ratings.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 
 export const SEMANTIC_BRIDGE_REVISION = 'production-semantic-bridge.v13';
 export const PRESENTATION_BRIDGE_REVISION = 'production-semantic-bridge.v14';
+export const PUBLICATION_RATING_BRIDGE_REVISION = 'production-semantic-bridge.v15';
 
 /** Source-native F remains immutable diagnostic evidence. This comparison is a
  * separately versioned semantic comparison: it knows the concept, applicability
@@ -28,6 +34,7 @@ export const buildSemanticAssertionProposals = (
   legacy: readonly SemanticProposal[],
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
   normalizePresentation = false,
+  preserveLocalRatings = false,
 ): readonly SemanticProposal[] => {
   const rules = semanticRulesFor(interpreter);
   const scoped = new Map(
@@ -47,9 +54,10 @@ export const buildSemanticAssertionProposals = (
   for (const fact of input.facts) {
     const recognized = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
     const assertion =
-      normalizePresentation && recognized && reconcilesSourcePresentation(recognized.target)
+      (preserveLocalRatings ? recognizePublicationRating(fact, input.facts) : undefined) ??
+      (normalizePresentation && recognized && reconcilesSourcePresentation(recognized.target)
         ? recognizeSemanticAssertion(fact, input.facts, rules, PRESENTATION_SEMANTIC_INTERPRETER)
-        : recognized;
+        : recognized);
     if (!assertion || !scoped.has(fact.id)) continue;
     // Retain existing reviewed battery vocabulary and already-safe direct scalar
     // mappings. New rules handle otherwise unsupported/contextual observations.
@@ -113,6 +121,7 @@ export const buildSemanticAssertionProposals = (
     entries.sort((a, b) => a.fact.id.localeCompare(b.fact.id));
     const assertions = entries.map((e) => e.assertion),
       a = assertions[0];
+    const localRating = a.rule.interpreter === PUBLICATION_RATING_INTERPRETER;
     const reasons = [...new Set(assertions.flatMap((a) => a.review_required_reasons))];
     const same = assertions.every(
       (b) =>
@@ -160,8 +169,9 @@ export const buildSemanticAssertionProposals = (
       ].sort((a, b) => a.digest.localeCompare(b.digest)),
       provenance: {
         method: 'rule' as const,
-        rule_version:
-          a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
+        rule_version: localRating
+          ? PUBLICATION_RATING_BRIDGE_REVISION
+          : a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
             ? PRESENTATION_BRIDGE_REVISION
             : interpreter === 'semantic-assertions.v2'
               ? 'production-semantic-bridge.v7'
@@ -181,6 +191,11 @@ export const buildSemanticAssertionProposals = (
       input_artifact_digests: [
         ...new Set([
           ...factRefs.map((r) => r.digest),
+          ...(localRating
+            ? entries.flatMap(({ fact }) =>
+                publicationRatingContext(fact, input.facts).map(artifactDigest),
+              )
+            : []),
           artifactDigest(input.reconciliation),
           artifactDigest(rules),
           ...assertions.map((a) => a.rule.digest),

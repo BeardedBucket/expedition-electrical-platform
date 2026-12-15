@@ -267,7 +267,15 @@ const profile = obj(
                 max_c: { type: 'number' },
                 unit: { const: 'degC' },
                 measurement_point: { enum: ['battery_cell', 'ambient', 'unknown'] },
-                source_basis_evidence: { const: 'battery-operating-publication.v1' },
+                source_basis_evidence:
+                  key === 'charge_range'
+                    ? {
+                        enum: [
+                          'battery-operating-publication.v1',
+                          'battery-operating-publication.v2',
+                        ],
+                      }
+                    : { const: 'battery-operating-publication.v1' },
                 prerequisite: { enum: ['after_heating', 'none', 'unknown'] },
                 ...evidence,
               },

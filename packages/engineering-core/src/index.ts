@@ -41,9 +41,11 @@ export {
 } from './pv-operating-voltage-publication.js';
 export {
   BATTERY_OPERATING_SOURCE_EVIDENCE,
+  PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE,
   batteryOperatingHeading,
   batteryOperatingMeaning,
   readPublishedBatteryOperating,
+  pairedBatteryChargeLabel,
 } from './battery-operating-publication.js';
 export * from './engineering-property-catalog.js';
 export * from './qualified-engineering-properties.js';

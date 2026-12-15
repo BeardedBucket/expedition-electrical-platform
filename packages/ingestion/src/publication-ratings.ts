@@ -1,0 +1,456 @@
+import { canonicalEngineeringTargetDefinitions } from '@expedition/engineering-core';
+import { artifactDigest, type QualifiedFactArtifact } from './production-contracts.js';
+import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
+import type { SemanticAssertion, SourceRatingQualifiers } from './semantic-rules.js';
+import { parseExactUnitValue } from './units.js';
+
+export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
+
+const partialNote =
+  'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
+const unassignedPage = 'Unassigned source page context requires condition/section scope review.';
+const noteScope = 'Source note scope is unresolved.';
+
+const cableLabel = /^cable size to meet ratings\*?$/i;
+const batteryRoleLabel = /^product (?:type|role)$/i;
+const descriptiveBatteryLabel = /^(?:continuous charge current|nominal voltage)$/i;
+const batteryTypeLabel = /^battery type$/i;
+const explicitBatteryType =
+  /^(?:(?:heated|bluetooth|deep[ -]cycle|rechargeable) )*(?:lifepo4|lithium[ -]ion|lead[ -]acid) battery$/i;
+const batteryScalarTargets: Readonly<Record<string, string>> = {
+  'nominal capacity': 'battery.nominal_capacity_ah',
+  'nominal battery capacity': 'battery.nominal_capacity_ah',
+  'maximum continuous charge current': 'battery.charge_current.maximum_continuous_a',
+  'maximum continuous battery charge current': 'battery.charge_current.maximum_continuous_a',
+  'battery charging voltage range': 'battery.charging_voltage_range_v',
+};
+const cleanLabel = (fact: QualifiedFactArtifact) =>
+  fact.metadata.source_label?.trim().replace(/\s+/g, ' ') ?? '';
+
+const exactDocumentRow = (fact: QualifiedFactArtifact, kind: 'html' | 'pdf' = 'pdf') => {
+  const { metadata, document_extraction, evidence } = fact;
+  return (
+    document_extraction &&
+    ['exact', 'structurally_supported'].includes(fact.qualification_state ?? '') &&
+    ['exact_product', 'exact_mpn_or_sku', 'exact_sku'].includes(metadata.applicability.kind) &&
+    metadata.applicability.value &&
+    !fact.human_source &&
+    !metadata.derivation &&
+    metadata.derived_value === undefined &&
+    metadata.duration === undefined &&
+    metadata.revision_context === undefined &&
+    metadata.temperature_context === undefined &&
+    evidence?.some(
+      (item) =>
+        item.role === 'value' &&
+        item.locator?.kind === kind &&
+        item.source_reference?.digest === fact.source_capture.digest,
+    )
+  );
+};
+
+export function publicationRatingContext(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): QualifiedFactArtifact[] {
+  const page = fact.evidence?.find((item) => item.role === 'value')?.locator;
+  const samePublication = (peer: QualifiedFactArtifact) =>
+    peer.source_capture.digest === fact.source_capture.digest &&
+    peer.document_extraction?.digest === fact.document_extraction?.digest &&
+    peer.metadata.applicability.kind === fact.metadata.applicability.kind &&
+    peer.metadata.applicability.value === fact.metadata.applicability.value &&
+    peer.qualifier === fact.qualifier &&
+    peer.qualifier_version === fact.qualifier_version;
+  if (Object.hasOwn(batteryScalarTargets, cleanLabel(fact).toLowerCase()))
+    return peers.filter((peer) => samePublication(peer) && batteryRoleLabel.test(cleanLabel(peer)));
+  if (descriptiveBatteryLabel.test(cleanLabel(fact)))
+    return peers.filter(
+      (peer) =>
+        samePublication(peer) &&
+        (batteryRoleLabel.test(cleanLabel(peer)) || batteryTypeLabel.test(cleanLabel(peer))),
+    );
+  if (page?.kind !== 'pdf') return [];
+  return peers.filter((peer) => {
+    const peerPage = peer.evidence?.find((item) => item.role === 'value')?.locator;
+    return (
+      cableLabel.test(cleanLabel(peer)) &&
+      exactDocumentRow(peer) &&
+      samePublication(peer) &&
+      peerPage?.kind === 'pdf' &&
+      peerPage.page === page.page
+    );
+  });
+}
+
+function readOwnedBatteryScalar(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): SemanticAssertion | undefined {
+  const label = cleanLabel(fact);
+  if (!Object.hasOwn(batteryScalarTargets, label.toLowerCase())) return;
+  const target = batteryScalarTargets[label.toLowerCase()];
+  const ownedUnconditional = (row: QualifiedFactArtifact) =>
+    row.qualifier === 'source-product-html' &&
+    exactDocumentRow(row, 'html') &&
+    !row.metadata.conditions?.length &&
+    !row.metadata.alternative_interpretations?.length &&
+    row.evidence?.every(
+      (item) =>
+        !['qualifier', 'context'].includes(item.role) || isQualificationProvenance(item, row),
+    );
+  if (!ownedUnconditional(fact)) return;
+  const roles = publicationRatingContext(fact, peers);
+  if (
+    !roles.length ||
+    !roles.every(
+      (peer) =>
+        ownedUnconditional(peer) && /^battery$/i.test(String(peer.metadata.raw_value).trim()),
+    )
+  )
+    return;
+  if (target === 'battery.charging_voltage_range_v') {
+    const interval =
+      /^(\d+(?:\.\d+)?)\s*(?:V(?:DC)?\s*)?(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*V(?:DC)?$/i.exec(
+        String(fact.metadata.raw_value).trim(),
+      );
+    if (!interval || (fact.metadata.source_unit && !/^V(?:DC)?$/i.test(fact.metadata.source_unit)))
+      return;
+    const min = Number(interval[1]);
+    const max = Number(interval[2]);
+    return Number.isFinite(min) && Number.isFinite(max) && min > 0 && min <= max
+      ? assertion(fact, label, target, { min, max }, {}, 'scalar')
+      : undefined;
+  }
+  const amount = parseExactUnitValue(String(fact.metadata.raw_value), fact.metadata.source_unit);
+  if (amount?.unit.dimension !== canonicalEngineeringTargetDefinitions[target].dimension) return;
+  const value = amount.unit.toCanonical(amount.value);
+  if (!Number.isFinite(value) || value <= 0) return;
+  // Only an explicitly unconditional continuous ceiling on the published unit
+  // enters the hard acceptance field. Installed current sharing, the charge
+  // voltage window and control remain owned by the consumer.
+  return assertion(fact, label, target, value, {}, 'scalar');
+}
+
+function readDescriptiveBatteryRating(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): SemanticAssertion | undefined {
+  const label = cleanLabel(fact);
+  if (
+    !descriptiveBatteryLabel.test(label) ||
+    !exactDocumentRow(fact, 'html') ||
+    fact.qualifier !== 'source-product-html' ||
+    fact.metadata.source_unit ||
+    fact.metadata.alternative_interpretations?.length
+  )
+    return;
+  const ownedHeading = (text: string) => /^(?:voltage and capacity|current ratings)$/i.test(text);
+  const owned = (row: QualifiedFactArtifact) =>
+    exactDocumentRow(row, 'html') &&
+    !row.metadata.alternative_interpretations?.length &&
+    (row.metadata.conditions ?? []).every(ownedHeading) &&
+    row.evidence?.every(
+      (item) =>
+        !['qualifier', 'context'].includes(item.role) ||
+        isQualificationProvenance(item, row) ||
+        (isSourceSemanticContext(item) &&
+          item.source_reference?.digest === row.source_capture.digest &&
+          !!item.text &&
+          ownedHeading(item.text)),
+    );
+  const roles = publicationRatingContext(fact, peers);
+  if (
+    !owned(fact) ||
+    !roles.length ||
+    !roles.every(
+      (row) =>
+        owned(row) &&
+        (batteryRoleLabel.test(cleanLabel(row)) ? /^battery$/i : explicitBatteryType).test(
+          String(row.metadata.raw_value).trim(),
+        ),
+    )
+  )
+    return;
+  const raw = String(fact.metadata.raw_value).trim();
+  const charge =
+    /^(\d+(?:\.\d+)?)\s*A recommended\s*\/\s*(\d+(?:\.\d+)?)\s*% charge-rate guidance$/i.exec(raw);
+  const voltage = /^(\d+(?:\.\d+)?)\s*V system class\s*\/\s*(\d+(?:\.\d+)?)\s*V nominal$/i.exec(
+    raw,
+  );
+  const ruleValue = /^continuous charge current$/i.test(label) ? charge?.[1] : voltage?.[2];
+  const target = /^continuous charge current$/i.test(label)
+    ? 'electrical.charge_current_a'
+    : 'electrical.nominal_voltage_v';
+  const value = Number(ruleValue);
+  if (!Number.isFinite(value) || value <= 0) return;
+  return assertion(
+    fact,
+    label,
+    target,
+    value,
+    {
+      product_role: 'battery',
+      ...(target === 'electrical.nominal_voltage_v' ? { rating_basis: 'nominal' as const } : {}),
+      source_conditions: [raw, ...(fact.metadata.conditions ?? [])].sort(),
+    },
+    'qualified',
+  );
+}
+
+/** A literal local rating can survive unresolved document context. The
+ * source_rating entry is descriptive, carries the hold, and never populates an
+ * executable profile, operating envelope, scalar or protection field. */
+export function recognizePublicationRating(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): SemanticAssertion | undefined {
+  const battery = readOwnedBatteryScalar(fact, peers);
+  if (battery) return battery;
+  const descriptive = readDescriptiveBatteryRating(fact, peers);
+  if (descriptive) return descriptive;
+  if (!exactDocumentRow(fact)) return;
+  const { metadata } = fact;
+  const label = cleanLabel(fact);
+  const valueText = String(metadata.raw_value).trim();
+  const context = (fact.evidence ?? []).filter(
+    (item) =>
+      ['qualifier', 'context'].includes(item.role) && !isQualificationProvenance(item, fact),
+  );
+  const sourceConditions = [
+    label,
+    ...(metadata.conditions ?? []),
+    ...context.flatMap((item) => (item.text?.trim() ? [item.text.trim()] : [])),
+  ];
+  const alternatives = metadata.alternative_interpretations ?? [];
+  const ownDocumentContext = context.every(
+    (item) =>
+      item.context?.producer === 'document-qualification' &&
+      item.source_reference &&
+      [fact.source_capture.digest, fact.document_extraction?.digest].includes(
+        item.source_reference.digest,
+      ),
+  );
+  let target: string;
+  let value: number | { min: number; max: number } | undefined;
+  let scope: SourceRatingQualifiers = {};
+  const contact =
+    /^(?:continuous(?: contact carry)? rating:?|(intermittent|cranking)(?: contact carry)? rating:\s*(\d+(?:\.\d+)?)\s*(min\.?|sec\.?|s)(?:\s*\([^()]+\))?)$/i.exec(
+      label,
+    );
+  const partial =
+    /^(?:pdf-source-layout|pdf-vector-grid)\.v1$/.test(fact.qualifier ?? '') &&
+    /^(?:1|2)\.0\.0\+pdf-partial-context\.v1$/.test(fact.qualifier_version ?? '') &&
+    alternatives.every((reason) => reason === unassignedPage) &&
+    ownDocumentContext &&
+    context.some(
+      (item) =>
+        item.note === partialNote &&
+        item.context?.kind === 'unresolved' &&
+        item.source_reference?.digest === fact.document_extraction?.digest,
+    );
+  if (
+    contact &&
+    fact.qualifier === 'production-qualified-fact' &&
+    metadata.applicability.reason?.startsWith('pdf-positioned-label-value.v1:') &&
+    !alternatives.length &&
+    ownDocumentContext &&
+    context.every(isSourceSemanticContext) &&
+    context.some((item) =>
+      /^reducing cable sizes will reduce current ratings\.?$/i.test(item.text ?? ''),
+    )
+  ) {
+    const cable = publicationRatingContext(fact, peers);
+    if (cable.length !== 1) return;
+    const current = /^([\d.]+)\s*A\s*DC$/i.exec(valueText);
+    if (!current) return;
+    sourceConditions.push(`${cleanLabel(cable[0])} ${cable[0].metadata.raw_value}`);
+    target = 'switch.contact_current_a';
+    value = Number(current[1]);
+    scope = contact[1]
+      ? {
+          electrical_domain: 'dc',
+          duration: `${Number(contact[2]) * (/^min/i.test(contact[3]) ? 60 : 1)} s`,
+        }
+      : { electrical_domain: 'dc', rating_basis: 'continuous' };
+  } else if (partial) {
+    sourceConditions.push(valueText, partialNote, ...alternatives);
+    if (alternatives.length) sourceConditions.push('Adjacent page text has unassigned scope.');
+    const row = partialRating(label, valueText, metadata.source_unit);
+    if (!row) return;
+    ({ target, value, scope } = row);
+  } else if (
+    fact.qualifier === 'pdf-source-layout.v1' &&
+    fact.qualifier_version === '2.0.0' &&
+    alternatives.length === 1 &&
+    alternatives[0] === noteScope &&
+    ownDocumentContext
+  ) {
+    sourceConditions.push(noteScope);
+    const range = /^(\d+(?:\.\d+)?)\s*~\s*(\d+(?:\.\d+)?)\s*(Vdc|V)$/i.exec(valueText);
+    if (
+      /^voltage range note\.\d+$/i.test(label) &&
+      range?.[3].toLowerCase() === 'vdc' &&
+      context.some((item) =>
+        /derating may be needed under low input voltage/i.test(item.text ?? ''),
+      )
+    ) {
+      target = 'electrical.input_voltage_v';
+      value = { min: Number(range[1]), max: Number(range[2]) };
+      scope = { direction: 'input', electrical_domain: 'dc' };
+    } else if (
+      /^voltage adj\. range$/i.test(label) &&
+      range &&
+      context.some((item) => /^output$/i.test(item.text ?? ''))
+    ) {
+      target = 'electrical.output_voltage_v';
+      value = { min: Number(range[1]), max: Number(range[2]) };
+      scope = { direction: 'output' };
+    } else if (/^efficiency \(typ\.\)$/i.test(label)) {
+      target = 'efficiency_fraction';
+      value = percent(valueText);
+    } else {
+      return;
+    }
+  } else {
+    return;
+  }
+  if (
+    value === undefined ||
+    (typeof value === 'number'
+      ? !Number.isFinite(value) || value <= 0
+      : !Number.isFinite(value.min) || !Number.isFinite(value.max) || value.min > value.max)
+  )
+    return;
+  return assertion(
+    fact,
+    label,
+    target,
+    value,
+    {
+      ...scope,
+      source_conditions: [...new Set(sourceConditions)].sort(),
+    },
+    'qualified',
+  );
+}
+
+function assertion(
+  fact: QualifiedFactArtifact,
+  label: string,
+  target: string,
+  value: number | { min: number; max: number },
+  qualifiers: SourceRatingQualifiers,
+  projection: SemanticAssertion['projection'],
+): SemanticAssertion {
+  const { dimension, unit } = canonicalEngineeringTargetDefinitions[target];
+  const rule = {
+    id: `publication-rating.${target}`,
+    label_pattern: label,
+    concept: target,
+    target,
+    dimension,
+    unit,
+    projection,
+    rationale:
+      projection === 'scalar'
+        ? 'The exact publication independently identifies the product as a battery and states the unconditional quantity.'
+        : 'Preserve the literal local rating with its named basis and unresolved source scope.',
+    revision: 1,
+  } as const;
+  return {
+    concept: target,
+    target,
+    rule: {
+      id: rule.id,
+      revision: rule.revision,
+      interpreter: PUBLICATION_RATING_INTERPRETER,
+      digest: artifactDigest({ rule, interpreter: PUBLICATION_RATING_INTERPRETER }),
+      definition: rule,
+    },
+    source_fact_id: fact.id,
+    source_fact_digest: artifactDigest(fact),
+    normalized_unit: unit,
+    normalized_value: value,
+    qualifiers,
+    projection,
+    review_required_reasons: [],
+  };
+}
+
+const percent = (text: string) => {
+  const matched = /^(\d+(?:\.\d+)?)\s*%$/.exec(text);
+  if (matched && Number(matched[1]) <= 100) return Number(matched[1]) / 100;
+};
+
+function partialRating(label: string, valueText: string, sourceUnit: string | undefined) {
+  const amount = (dimension: string, text = valueText) => {
+    const parsed = parseExactUnitValue(text, sourceUnit);
+    if (parsed?.unit.dimension === dimension) return parsed.unit.toCanonical(parsed.value);
+  };
+  const rating = (target: string, value: number | undefined, scope: SourceRatingQualifiers) => ({
+    target,
+    value,
+    scope,
+  });
+  switch (label.toLowerCase()) {
+    case 'continuous output power':
+      return rating('electrical.apparent_power_va', amount('apparent_power'), {
+        direction: 'output',
+        rating_basis: 'continuous',
+      });
+    case 'maximum continuous dc input current':
+      return rating('electrical.input_current_a', amount('current'), {
+        direction: 'input',
+        electrical_domain: 'dc',
+        rating_basis: 'maximum',
+      });
+    case 'continuous ac output current':
+      return rating('electrical.output_current_a', amount('current'), {
+        direction: 'output',
+        electrical_domain: 'ac',
+        rating_basis: 'continuous',
+      });
+    case 'rated continuous ac input current':
+      return rating(
+        'electrical.input_current_a',
+        amount('current', valueText.replace(/,\s*AC$/i, '')),
+        {
+          direction: 'input',
+          electrical_domain: 'ac',
+          rating_basis: 'continuous',
+        },
+      );
+    case 'inverter efficiency (peak)':
+      return rating('efficiency_fraction', percent(valueText), { rating_basis: 'peak' });
+    case 'transfer relay type and capacity':
+      if (!/^(?:SPDT|DPDT),\s*/i.test(valueText)) return;
+      return rating(
+        'electrical.transfer_current_a',
+        amount('current', valueText.replace(/^[^,]+,\s*/, '')),
+        {},
+      );
+    case 'weight':
+    case 'weights':
+    case 'weight:':
+    case 'weights:':
+      return rating('weight_kg', compatiblePrintedMass(valueText, sourceUnit), {});
+    default:
+      return;
+  }
+}
+
+function compatiblePrintedMass(value: string, unit: string | undefined) {
+  const pair = /^(\d+(?:\.\d+)?)\s*kg\s*\/\s*(\d+(?:\.\d+)?)\s*lbs?\.?$/i.exec(value);
+  if (unit || !pair) return;
+  const metric = Number(pair[1]);
+  const imperial = parseExactUnitValue(pair[2] + ' lb');
+  const kilograms = imperial?.unit.toCanonical(imperial.value);
+  if (!metric || !kilograms) return;
+  // A dual presentation can print different rounded precisions. Use only the
+  // primary metric literal and retain the imperial spelling as evidence when
+  // their last-digit rounding intervals overlap in the same unit.
+  const halfStep = (literal: string) => 0.5 * 10 ** -(literal.split('.')[1]?.length ?? 0);
+  const kgHalfStep = halfStep(pair[1]);
+  const lbHalfStep = imperial!.unit.toCanonical(halfStep(pair[2]));
+  return Math.abs(metric - kilograms) <= kgHalfStep + lbHalfStep ? metric : undefined;
+}
