@@ -7,6 +7,8 @@ import {
 } from './production-contracts.js';
 import { parseExactUnitValue, resolveUnit } from './units.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
+import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
+import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
 
 export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v8';
 export const PRESENTATION_SEMANTIC_INTERPRETER = 'semantic-assertions.v9';
@@ -419,6 +421,34 @@ export const semanticRulesFor = (interpreter: SemanticInterpreter): readonly Sem
             ? legacySemanticRulesV6
             : genericSemanticRules;
 
+// The native producer proves an unmarked, locally owned minimum row. A floor
+// must remain a one-sided assertion and plain volts do not establish AC or DC.
+const supplyMinimumRule = rule(
+  'input_voltage_minimum',
+  '(?:minimum|min\\.?)(?: operating| supply| input) voltage',
+  'electrical.input_voltage_v',
+  'voltage',
+  'V',
+  { direction: 'input', projection: 'qualified' },
+);
+const scopedDcOutputRules = [
+  rule('dc_output_voltage', 'dc voltage', 'electrical.output_voltage_v', 'voltage', 'V', {
+    required_domain: 'dc',
+    direction: 'output',
+    projection: 'qualified',
+  }),
+  rule('dc_output_rated_current', 'rated current', 'electrical.output_current_a', 'current', 'A', {
+    required_domain: 'dc',
+    direction: 'output',
+    projection: 'qualified',
+  }),
+  rule('dc_output_rated_power', 'rated power', 'electrical.output_power_w', 'power', 'W', {
+    required_domain: 'dc',
+    direction: 'output',
+    projection: 'qualified',
+  }),
+];
+
 export interface SemanticAssertion {
   readonly concept: string;
   readonly target: string;
@@ -520,7 +550,22 @@ export const recognizeSemanticAssertion = (
     ? originalLabel.slice(0, labelUnit!.index).trim().replace(/,$/, '').trim()
     : originalLabel;
   const assertedUnit = fact.metadata.source_unit ?? (bracketUnit ? labelUnit![1] : undefined);
-  const matches = rules.filter((r) => new RegExp(`^(?:${r.label_pattern})$`, 'i').test(label));
+  const qualifiedMinimum =
+    fact.qualifier === 'native-model-review' &&
+    fact.qualifier_version === NATIVE_SUPPLY_MINIMUM_REVISION &&
+    fact.evidence?.some(
+      (item) =>
+        item.note === NATIVE_SUPPLY_MINIMUM_REVISION && isQualificationProvenance(item, fact),
+    );
+  const dcOutput = hasScopedPdfDcOutput(fact);
+  const applicableRules = dcOutput
+    ? scopedDcOutputRules
+    : qualifiedMinimum
+      ? [...rules, supplyMinimumRule]
+      : rules;
+  const matches = applicableRules.filter((r) =>
+    new RegExp(`^(?:${r.label_pattern})$`, 'i').test(label),
+  );
   // Multiple matching meanings abstain rather than using rule order as authority.
   if (matches.length !== 1) return undefined;
   const r = matches[0];
@@ -559,6 +604,7 @@ export const recognizeSemanticAssertion = (
   const explicitTime = timedCurrent && chargingDuration(timedCurrent[2] ?? timedCurrent[3]);
   const quantityRaw = explicitTime ? timedCurrent![1] : raw;
   const domains = new Set<'ac' | 'dc'>();
+  if (dcOutput) domains.add('dc');
   for (const text of [label, raw, assertedUnit ?? '']) {
     if (/\bac\b|vac\b/i.test(text)) domains.add('ac');
     if (/\bdc\b|vdc\b/i.test(text)) domains.add('dc');
@@ -930,7 +976,9 @@ export const recognizeSemanticAssertion = (
             } as const
           )[relation as '<'],
         }
-      : {}),
+      : r === supplyMinimumRule
+        ? { comparison: 'greater_than_or_equal' as const }
+        : {}),
     ...(sourceConditions.length
       ? { source_conditions: [...new Set(sourceConditions)].sort() }
       : {}),

@@ -6,7 +6,10 @@ import {
   type EngineeringValue,
   type PvControllerLimits,
   type PvQuantity,
+  type PvTracker,
 } from './engineering-profile.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 
 export interface EngineeringCheck {
   code: string;
@@ -80,15 +83,37 @@ export interface OperatingScenario {
     protocol?: string;
   }[];
 }
-export interface EngineeringEnvelopeInput {
-  schema_version: 'engineering-envelope-input.v1';
+interface EngineeringEnvelopePremises {
   profiles: EngineeringProfile[];
   pv?: PvInstallation;
   operating?: OperatingScenario;
 }
+export type EngineeringEnvelopeInput = EngineeringEnvelopePremises &
+  (
+    | { schema_version: 'engineering-envelope-input.v1' }
+    | {
+        schema_version: 'engineering-envelope-input.v2';
+        pv_controller_record: ComponentLibraryRecord;
+      }
+  );
+
+/** Previously issued proofs cannot contain the source-basis member. Retain
+ * their exact input shape when assembling a new proof from historical records. */
+export function pvEnvelopeInputVersion(
+  controller: ComponentLibraryRecord | undefined,
+):
+  | Pick<
+      Extract<EngineeringEnvelopeInput, { schema_version: 'engineering-envelope-input.v2' }>,
+      'schema_version' | 'pv_controller_record'
+    >
+  | { schema_version: 'engineering-envelope-input.v1' } {
+  return controller && hasPublishedPvOperatingBasis(controller)
+    ? { schema_version: 'engineering-envelope-input.v2', pv_controller_record: controller }
+    : { schema_version: 'engineering-envelope-input.v1' };
+}
 export interface EngineeringEnvelopeResult {
-  schema_version: 'engineering-envelope-result.v2';
-  rule_version: typeof ENGINEERING_ENVELOPE_RULE;
+  schema_version: 'engineering-envelope-result.v2' | 'engineering-envelope-result.v3';
+  rule_version: typeof ENGINEERING_ENVELOPE_RULE | 'engineering-envelope.v3';
   status: EngineeringStatus;
   envelope_status: EngineeringStatus;
   authority: 'controlled_synthetic' | 'provisional';
@@ -170,12 +195,33 @@ export function evaluateEngineeringEnvelope(
   raw: EngineeringEnvelopeInput,
   exactPvInputs = false,
 ): EngineeringEnvelopeResult {
+  return evaluateEngineeringEnvelopeWithPublishedBasis(raw, exactPvInputs);
+}
+
+/** The installed and portable proof entry points supply canonical authority.
+ * The same dependency-free kernel serves provisional browser diagnostics. */
+export function evaluateEngineeringEnvelopeWithPublishedBasis(
+  raw: EngineeringEnvelopeInput,
+  exactPvInputs: boolean,
+  verifyBasis?: (
+    record: ComponentLibraryRecord,
+    profile: EngineeringProfile | undefined,
+    tracker: PvTracker,
+  ) => 'voc_envelope' | 'vmp_envelope' | undefined,
+): EngineeringEnvelopeResult {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.profiles))
     throw new Error('Invalid envelope input');
-  if (Object.keys(raw).some((k) => !['schema_version', 'profiles', 'pv', 'operating'].includes(k)))
-    throw new Error('Unmodeled input property');
-  if (raw.schema_version !== 'engineering-envelope-input.v1')
+  const sourceBasis = raw.schema_version === 'engineering-envelope-input.v2';
+  if (!sourceBasis && raw.schema_version !== 'engineering-envelope-input.v1')
     throw new Error('Unsupported input version');
+  const properties = ['schema_version', 'profiles', 'pv', 'operating'];
+  if (sourceBasis) {
+    properties.push('pv_controller_record');
+    if (!raw.pv_controller_record || typeof raw.pv_controller_record !== 'object')
+      throw new Error('Missing PV controller record');
+  }
+  if (Object.keys(raw).some((k) => !properties.includes(k)))
+    throw new Error('Unmodeled input property');
   const profiles = raw.profiles.map(parseEngineeringProfile);
   if (new Set(profiles.map((p) => p.component_id)).size !== profiles.length)
     throw new Error('Duplicate profile owner');
@@ -515,29 +561,28 @@ export function evaluateEngineeringEnvelope(
       const vmpIds = idsFor(`${tracker.id}.cold_vmp`, `${tracker.id}.hot_vmp`);
       bound('absolute_cold_voc', tracker.id, coldVoc, tracker.absolute_voc_v, 'max', vocIds);
       bound('module_system_voltage', tracker.id, coldVoc, ref.max_system_v, 'max', vocIds);
-      // An enum is interpretation, not source proof. This narrow consumer accepts
-      // an explicit Vmp/Voc operating-maximum clause on the actual limit's evidence,
-      // in controlled synthetic models. Production adjudication currently has no
-      // operating-basis member, so real evidence abstains even with an enum or a
-      // human interpretation of another quantity. A future source-context basis
-      // consumer must establish that relation; synthetic proof grants no authority.
+      // V2 retains the original synthetic witness grammar for exact replay.
+      // V3 separately binds the quantity and limit to the reviewed publication
+      // row and current verification of the controller named in this scenario.
       const basisQuantity =
         tracker.operating_max_basis === 'voc_envelope'
           ? 'Voc'
           : tracker.operating_max_basis === 'vmp_envelope'
             ? 'Vmp'
             : undefined;
-      const basisSupported =
-        basisQuantity !== undefined &&
-        tracker.operating_max_v?.evidence_ids.some((id) => {
-          const evidence = controller?.evidence.find((e) => e.id === id);
-          return (
-            evidence?.origin === 'synthetic' &&
-            new RegExp(`operating maximum voltage applies to ${basisQuantity} envelope`, 'i').test(
-              evidence.statement,
-            )
-          );
-        });
+      const basisSupported = sourceBasis
+        ? verifyBasis?.(raw.pv_controller_record, controller, tracker) !== undefined
+        : basisQuantity !== undefined &&
+          tracker.operating_max_v?.evidence_ids.some((id) => {
+            const evidence = controller?.evidence.find((e) => e.id === id);
+            return (
+              evidence?.origin === 'synthetic' &&
+              new RegExp(
+                `operating maximum voltage applies to ${basisQuantity} envelope`,
+                'i',
+              ).test(evidence.statement)
+            );
+          });
       if (basisSupported && tracker.operating_max_basis === 'voc_envelope')
         bound(
           'operating_upper_voltage',
@@ -1007,8 +1052,10 @@ export function evaluateEngineeringEnvelope(
       : 'provisional';
   const envelope_status = aggregate(checks);
   return {
-    schema_version: 'engineering-envelope-result.v2',
-    rule_version: ENGINEERING_ENVELOPE_RULE,
+    schema_version: sourceBasis
+      ? 'engineering-envelope-result.v3'
+      : 'engineering-envelope-result.v2',
+    rule_version: sourceBasis ? 'engineering-envelope.v3' : ENGINEERING_ENVELOPE_RULE,
     status:
       envelope_status === 'BLOCKED'
         ? 'BLOCKED'

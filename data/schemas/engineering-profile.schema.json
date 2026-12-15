@@ -986,6 +986,9 @@
           "operating_max_basis": {
             "enum": ["voc_envelope", "vmp_envelope", "source_defined_unmodeled"]
           },
+          "operating_max_basis_evidence": {
+            "const": "pv-operating-voltage-basis.v1"
+          },
           "operating_min_v": {
             "type": "object",
             "additionalProperties": false,
@@ -1631,6 +1634,9 @@
             "measurement_point": {
               "enum": ["battery_cell", "ambient", "unknown"]
             },
+            "source_basis_evidence": {
+              "const": "battery-operating-publication.v1"
+            },
             "prerequisite": {
               "enum": ["after_heating", "none", "unknown"]
             },
@@ -1668,6 +1674,9 @@
             },
             "measurement_point": {
               "enum": ["battery_cell", "ambient", "unknown"]
+            },
+            "source_basis_evidence": {
+              "const": "battery-operating-publication.v1"
             },
             "prerequisite": {
               "enum": ["after_heating", "none", "unknown"]

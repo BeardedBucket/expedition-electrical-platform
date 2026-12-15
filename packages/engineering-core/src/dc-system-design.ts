@@ -14,6 +14,7 @@ import {
 } from './ac-design-operating.js';
 import { acInstallationInventory, fitAcSystem, qualifiedAcProfile } from './ac-design-fitting.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { conversionPowerToCurrent } from './calculations.js';
 import {
   directionalDcRating,
@@ -3144,9 +3145,17 @@ function buildDcDesign(request: DcDesignInput, current = false) {
                                         : input.schema_version === 'dc-system-design.v2'
                                           ? ('dc-system-design-result.v3' as const)
                                           : ('dc-system-design-result.v2' as const);
+  const publishedPvBasis = solarRequirements(input).some((solar) =>
+    input.catalog.some(
+      (record) =>
+        (!solar.fixed_controller_id || record.id === solar.fixed_controller_id) &&
+        hasPublishedPvOperatingBasis(record),
+    ),
+  );
   const body = {
-    schema_version:
-      input.fitted_operation?.operating_model === currentFittedOperatingModel
+    schema_version: publishedPvBasis
+      ? ('dc-system-design-result.v30' as const)
+      : input.fitted_operation?.operating_model === currentFittedOperatingModel
         ? ('dc-system-design-result.v29' as const)
         : input.fitted_operation?.operating_model === 'fitted-operating-model.v2'
           ? ('dc-system-design-result.v28' as const)
@@ -3250,7 +3259,8 @@ export function serializeDcDesign(result: DcDesignResult): string {
     result.schema_version !== 'dc-system-design-result.v26' &&
     result.schema_version !== 'dc-system-design-result.v27' &&
     result.schema_version !== 'dc-system-design-result.v28' &&
-    result.schema_version !== 'dc-system-design-result.v29'
+    result.schema_version !== 'dc-system-design-result.v29' &&
+    result.schema_version !== 'dc-system-design-result.v30'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   // The fresh reconstruction still owns the full comparison and the emitted bytes.
@@ -3290,7 +3300,8 @@ export function parseDcDesign(json: string): DcDesignResult {
     result.schema_version !== 'dc-system-design-result.v26' &&
     result.schema_version !== 'dc-system-design-result.v27' &&
     result.schema_version !== 'dc-system-design-result.v28' &&
-    result.schema_version !== 'dc-system-design-result.v29'
+    result.schema_version !== 'dc-system-design-result.v29' &&
+    result.schema_version !== 'dc-system-design-result.v30'
   )
     throw new TypeError('Unsupported DC design result schema version.');
   return JSON.parse(serializeDcDesign(result)) as DcDesignResult;

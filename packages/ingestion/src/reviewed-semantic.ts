@@ -19,6 +19,7 @@ import {
   buildLegacyProductionSemanticProposals,
   hasProductionEngineeringComposition,
   hasProductionPresentationReconciliation,
+  hasProductionSourceBasis,
 } from './production-semantic-bridge.js';
 import {
   productionSemanticFieldDescriptor,
@@ -658,7 +659,13 @@ export const buildReviewedSemanticInterpretation = (
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
   hasProductionPresentationReconciliation(input.proposals)
-    ? buildProductionSemanticProposals(input, undefined, true, true)
+    ? buildProductionSemanticProposals(
+        input,
+        undefined,
+        true,
+        true,
+        hasProductionSourceBasis(input.proposals),
+      )
     : hasProductionEngineeringComposition(input.proposals)
       ? buildProductionSemanticProposals(input, undefined, true)
       : input.proposals.some((p) => p.provenance.rule_version === 'production-semantic-bridge.v13')

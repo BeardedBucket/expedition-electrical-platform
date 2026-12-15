@@ -25,11 +25,31 @@ import {
   projectFuseApplication,
   projectFuseTopology,
 } from './production-fuse-application.js';
+import {
+  INSTALLATION_LAYOUT_REVISION,
+  isKitObservation,
+  isMountingObservation,
+  composeKit,
+  composeMounting,
+} from './production-installation-layout.js';
+import {
+  AC_OPERATION_COMPOSITION_REVISION,
+  acOperationGroup,
+  composeAcOperation,
+  isAcOperationObservation,
+} from './production-ac-service.js';
 
 export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
+export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
+export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
 export const isProductionComponentStructure = (revision: string | undefined) =>
-  revision === COMPONENT_STRUCTURE_REVISION || revision === COMPONENT_CONSTRAINTS_REVISION;
+  revision === COMPONENT_STRUCTURE_REVISION ||
+  revision === COMPONENT_CONSTRAINTS_REVISION ||
+  revision === BATTERY_BANK_COMPOSITION_REVISION ||
+  revision === INSTALLATION_LAYOUT_REVISION ||
+  revision === AC_OPERATION_COMPOSITION_REVISION ||
+  revision === DC_OPERATING_COMPOSITION_REVISION;
 
 const identifier = '[a-z0-9][a-z0-9._-]*';
 const connectionLabel = new RegExp(
@@ -68,6 +88,7 @@ const auxiliaryTargets = [
   'preterminated_dc_cable',
   'protection',
   'circuit_protection',
+  'conditional_engineering',
 ] as const;
 type AuxiliaryRoot = (typeof auxiliaryTargets)[number];
 const isAuxiliaryRoot = (target: string): target is AuxiliaryRoot =>
@@ -385,7 +406,10 @@ function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | un
   const continuous: Record<string, number> = {};
   const ports: Record<string, string> = {};
   const seen = new Set<string>();
-  for (const fact of facts) {
+  const operationRows = facts.filter(isAcOperationObservation);
+  const operating = composeAcOperation(operationRows, ownedAcOperation);
+  if (!operating) return undefined;
+  for (const fact of facts.filter((item) => !isAcOperationObservation(item))) {
     const key = acServiceLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
     if (!key || seen.has(key) || !allowOwnedRow(fact, /^single-phase ac service$/i))
       return undefined;
@@ -424,8 +448,43 @@ function acServiceValue(facts: readonly QualifiedFactArtifact[]): JsonValue | un
     )
   )
     return undefined;
-  return { ...result, phases: 1, continuous, ports, source_ref_ids: [sourceRefId(facts[0])] };
+  if (
+    operating.power_assist &&
+    (result.role !== 'combined' ||
+      !['inversion', 'charging', 'passthrough', 'shared_input'].every((required) =>
+        Object.hasOwn(operating, required),
+      ) ||
+      (operating.charging as Record<string, JsonValue>).shared_input_response !== 'reduce_charge')
+  )
+    return undefined;
+  const injection = (operating.power_assist as { injection?: Record<string, string> } | undefined)
+    ?.injection;
+  if (
+    injection &&
+    (
+      [
+        ['inverter_path_id', 'inversion'],
+        ['charger_path_id', 'charging'],
+        ['bypass_path_id', 'passthrough'],
+      ] as const
+    ).some(([key, path]) => injection[key] !== (operating[path] as { path_id?: string }).path_id)
+  )
+    return undefined;
+  return {
+    ...result,
+    ...operating,
+    phases: 1,
+    continuous,
+    ports,
+    source_ref_ids: [sourceRefId(facts[0])],
+  };
 }
+
+const ownedAcOperation = (fact: QualifiedFactArtifact) =>
+  allowOwnedRow(
+    fact,
+    /^(?:(?:single-phase )?ac (?:service|operating limits)|(?:power assist|inverter|charger|pass-through|transfer) (?:specifications|ratings))$/i,
+  );
 
 function exactAmount(
   raw: string,
@@ -443,7 +502,25 @@ function exactAmount(
     : undefined;
 }
 
-function dcOperatingValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+const dcOperatingAliases: Readonly<Record<string, string>> = {
+  'input dc voltage range': 'input voltage range',
+  'output dc voltage range': 'output voltage range',
+  'input current limit': 'maximum input current',
+  'input power limit': 'maximum input power',
+  'output current limit': 'maximum output current',
+  'output power limit': 'maximum output power',
+  'efficiency across the stated operating range': 'fixed efficiency',
+  'operating mode': 'mode',
+};
+const usesOrdinaryDcOperatingLabel = (fact: QualifiedFactArtifact) => {
+  const label = dcOperatingLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[2].toLowerCase();
+  return !!label && Object.hasOwn(dcOperatingAliases, label);
+};
+
+function dcOperatingValue(
+  facts: readonly QualifiedFactArtifact[],
+  ordinaryWording = true,
+): JsonValue | undefined {
   const names = {
     'maximum input current': ['maximum_input_a', 'A'],
     'maximum input power': ['maximum_input_w', 'W'],
@@ -454,9 +531,13 @@ function dcOperatingValue(facts: readonly QualifiedFactArtifact[]): JsonValue | 
   const envelope: Record<string, JsonValue> = {};
   const seen = new Set<string>();
   for (const fact of facts) {
-    const label = dcOperatingLabel
+    const literal = dcOperatingLabel
       .exec(fact.metadata.source_label?.trim() ?? '')?.[2]
       .toLowerCase();
+    const label =
+      literal && ordinaryWording && Object.hasOwn(dcOperatingAliases, literal)
+        ? dcOperatingAliases[literal]
+        : literal;
     if (!label || seen.has(label) || !allowOwnedRow(fact, /^dc conversion operating limits$/i))
       return undefined;
     seen.add(label);
@@ -557,10 +638,125 @@ function integralValue(facts: readonly QualifiedFactArtifact[]): JsonValue | und
     .map(([port_id, row]) => ({ port_id, source_ref_id: sourceRefId(facts[0]), ...row }));
 }
 
+const bankMembers = [
+  ['dc_class_v', /^(?:nominal battery voltage|battery system voltage)$/i, 'V'],
+  ['continuous_discharge_a', /^(?:maximum )?continuous discharge current$/i, 'A'],
+  ['recommended_charge_a', /^(?:recommended charge current|recommended charging current)$/i, 'A'],
+  ['timed', /^(?:peak|maximum pulse) discharge current$/i, 'A'],
+  [
+    'max_series',
+    /^(?:max(?:imum)? (?:number of )?(?:batteries|units) in series|series connection limit)$/i,
+    'series',
+  ],
+  [
+    'max_parallel',
+    /^(?:max(?:imum)? (?:number of )?(?:batteries|units) in parallel|parallel connection limit)$/i,
+    'parallel',
+  ],
+  [
+    'combined_supported',
+    /^(?:combined series.parallel (?:connection|operation)|series and parallel in the same bank)$/i,
+    '',
+  ],
+] as const;
+
+const bankMember = (fact: QualifiedFactArtifact) =>
+  bankMembers.find(([, label]) => label.test(fact.metadata.source_label?.trim() ?? ''));
+const isBatteryBankRow = (fact: QualifiedFactArtifact) => bankMember(fact) !== undefined;
+
+function batteryBankValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+  const parts: { id: string; value: JsonValue }[] = [];
+  const models = new Set(facts.map((fact) => fact.metadata.applicability.value));
+  if (models.size !== 1) return undefined;
+  for (const fact of facts) {
+    const definition = bankMember(fact);
+    if (
+      !definition ||
+      !allowOwnedRow(
+        fact,
+        /^(?:battery (?:bank |assembly )?(?:ratings|specifications|connections)|battery bank configuration|current ratings)$/i,
+      )
+    )
+      return undefined;
+    const [id, , unit] = definition;
+    const raw = String(fact.metadata.raw_value).trim();
+    const publishedUnit = fact.metadata.source_unit;
+    if (id === 'combined_supported') {
+      if (publishedUnit || !/^(?:permitted|prohibited|allowed|not allowed)$/i.test(raw))
+        return undefined;
+      parts.push({ id, value: /^(?:permitted|allowed)$/i.test(raw) });
+    } else if (id === 'timed') {
+      const timed =
+        /^(\d+(?:\.\d+)?)\s*A\s+(?:for|up to)\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)$/i.exec(raw);
+      const [amperes, seconds] = [Number(timed?.[1]), Number(timed?.[2])];
+      if (
+        (publishedUnit && !/^A$/i.test(publishedUnit)) ||
+        ![amperes, seconds].every((x) => Number.isFinite(x) && x > 0)
+      )
+        return undefined;
+      parts.push({ id, value: { amperes, seconds } });
+    } else if (unit === 'series' || unit === 'parallel') {
+      const count = new RegExp(
+        `^(?:up to )?(\\d+)(?: (?:batteries|units)(?: in ${unit})?)?$`,
+        'i',
+      ).exec(raw);
+      const value = Number(count?.[1]);
+      if ((publishedUnit && publishedUnit !== 'count') || !Number.isSafeInteger(value) || value < 1)
+        return undefined;
+      parts.push({ id, value });
+    } else {
+      const amount = parseExactUnitValue(raw.replace(/VDC$/i, 'V'), publishedUnit);
+      if (!amount || amount.unit.dimension !== (unit === 'V' ? 'voltage' : 'current'))
+        return undefined;
+      const value = amount.unit.toCanonical(amount.value);
+      if (!Number.isFinite(value) || value <= 0) return undefined;
+      parts.push({ id, value });
+    }
+  }
+  const distinct = uniqueFacts(parts, (part) => part.id);
+  if (!distinct) return undefined;
+  const members = Object.fromEntries(distinct.map((part) => [part.id, part.value]));
+  const timed = members.timed as { amperes: number; seconds: number } | undefined;
+  const anchor = facts.find((fact) => bankMember(fact)?.[0] === 'max_series');
+  const locator = anchor?.evidence?.find((item) => item.role === 'value')?.locator;
+  if (
+    bankMembers.some(([id]) => id !== 'combined_supported' && !Object.hasOwn(members, id)) ||
+    !timed ||
+    timed.amperes < Number(members.continuous_discharge_a) ||
+    !anchor ||
+    !locator
+  )
+    return undefined;
+  // A missing combined-operation clause conveys no permission. Age, capacity,
+  // matching and installed BMS state remain premises owned by the bank consumer.
+  return {
+    kind: 'battery_bank',
+    model: anchor.metadata.applicability.value!,
+    source_ref_id: sourceRefId(anchor),
+    locator: deterministicSerialize(locator),
+    dc_class_v: members.dc_class_v,
+    continuous_discharge_a: members.continuous_discharge_a,
+    recommended_charge_a: members.recommended_charge_a,
+    max_series: members.max_series,
+    max_parallel: members.max_parallel,
+    peak_discharge_a: timed.amperes,
+    peak_duration_s: timed.seconds,
+    ...(typeof members.combined_supported === 'boolean'
+      ? { combined_supported: members.combined_supported }
+      : {}),
+    observations: [
+      ...new Set(
+        facts.map((fact) => `${fact.metadata.source_label}: ${String(fact.metadata.raw_value)}`),
+      ),
+    ].sort(),
+  };
+}
+
 function auxiliaryValue(
   target: AuxiliaryRoot,
   facts: readonly QualifiedFactArtifact[],
 ): JsonValue | undefined {
+  if (target === 'conditional_engineering') return batteryBankValue(facts);
   if (target === 'integral_source_protection') return integralValue(facts);
   if (target === 'ac_equipment') return acServiceValue(facts);
   if (target === 'protection')
@@ -713,14 +909,27 @@ function auxiliaryValue(
   const validSettings =
     settings.every((item) => item !== undefined) && uniqueFacts(settings, (item) => item.id);
   const thermalRows = facts.filter((fact) => installationThermalLabel.test(label(fact)));
+  const mountingRows = facts.filter(isMountingObservation);
+  const kitRows = facts.filter(isKitObservation);
   const thermal = thermalRows.length ? installationThermalValue(thermalRows) : undefined;
-  if (!requiredParts || !validSettings || (thermalRows.length && !thermal)) return undefined;
+  const mounting = mountingRows.length ? composeMounting(mountingRows, allowOwnedRow) : undefined;
+  const kit = kitRows.length ? composeKit(kitRows, allowOwnedRow) : undefined;
+  if (
+    !requiredParts ||
+    !validSettings ||
+    (thermalRows.length && !thermal) ||
+    (mountingRows.length && !mounting) ||
+    (kitRows.length && !kit)
+  )
+    return undefined;
   return {
     version: 'equipment-installation-requirements.v1',
     source_ref_ids: [sourceRefId(facts[0])],
     ...(requiredParts.length ? { required_parts: requiredParts } : {}),
     ...(validSettings.length ? { settings: validSettings } : {}),
     ...(thermal ? { thermal } : {}),
+    ...(mounting ? { mounting } : {}),
+    ...(kit ? { kit } : {}),
   };
 }
 
@@ -812,6 +1021,7 @@ export function composeComponentStructure(
 export function productionComponentProposals(
   input: ProductionSemanticBridgeInput,
   extended = false,
+  sourceBasis = false,
 ): SemanticProposal[] {
   const all = [...input.facts].sort((a, b) => a.id.localeCompare(b.id));
   const labels = (fact: QualifiedFactArtifact) => fact.metadata.source_label?.trim() ?? '';
@@ -849,7 +1059,7 @@ export function productionComponentProposals(
     .filter((facts) => {
       const id = dcOperatingLabel.exec(labels(facts[0]))![1].toLowerCase();
       return (
-        !dcOperatingValue(facts) ||
+        !dcOperatingValue(facts, sourceBasis) ||
         !pathRows.some(
           (path) =>
             readPath(path)?.id === id &&
@@ -875,6 +1085,7 @@ export function productionComponentProposals(
     preterminated_dc_cable: [],
     protection: [],
     circuit_protection: [],
+    conditional_engineering: [],
   };
   const auxiliaryRows = auxiliaryTargets.map((target): [AuxiliaryRoot, QualifiedFactArtifact[]] => [
     target,
@@ -885,7 +1096,15 @@ export function productionComponentProposals(
           ? extended && hasFuseTopologyLabel(fact)
           : target === 'circuit_protection'
             ? extended && (hasFuseApplicationLabel(fact) || hasFuseTopologyLabel(fact))
-            : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
+            : target === 'conditional_engineering'
+              ? sourceBasis &&
+                isBatteryBankRow(fact) &&
+                all.some((row) =>
+                  ['max_series', 'max_parallel', 'combined_supported'].includes(
+                    bankMember(row)?.[0] ?? '',
+                  ),
+                )
+              : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
     ),
   ]);
   const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
@@ -914,6 +1133,63 @@ export function productionComponentProposals(
       .size === 1 &&
     installationThermalValue(thermalRows);
   if (thermalComplete) installationRows.push(...thermalRows);
+  const mountingRows = sourceBasis ? all.filter(isMountingObservation) : [];
+  const kitRows = sourceBasis ? all.filter(isKitObservation) : [];
+  const appendInstallation = (rows: typeof mountingRows) => {
+    if (
+      !rows.length ||
+      !composeComponentStructure('installation_requirements', [...installationRows, ...rows])
+    )
+      return false;
+    installationRows.push(...rows);
+    return true;
+  };
+  const mountingComplete = appendInstallation(mountingRows);
+  const kitComplete = appendInstallation(kitRows);
+  const acRows = auxiliaryRows.find(([target]) => target === 'ac_equipment')![1];
+  const acGroups = new Map<string, QualifiedFactArtifact[]>();
+  for (const fact of sourceBasis ? all.filter(isAcOperationObservation) : []) {
+    const group = acOperationGroup(fact)!;
+    acGroups.set(group, [...(acGroups.get(group) ?? []), fact]);
+  }
+  const acHeld: QualifiedFactArtifact[] = [];
+  const acPathKinds = new Map([
+    ['inverter', 'inversion'],
+    ['charger', 'charging'],
+    ['pass-through', 'ac_transfer'],
+  ]);
+  const selectAcPath = (value: Record<string, JsonValue>) =>
+    Object.values(value).find(
+      (member) =>
+        member &&
+        typeof member === 'object' &&
+        !Array.isArray(member) &&
+        typeof member.path_id === 'string',
+    ) as { path_id: string } | undefined;
+  for (const [group, rows] of [...acGroups].sort(
+    ([a], [b]) =>
+      (a === 'power assist' ? 1 : 0) - (b === 'power assist' ? 1 : 0) || a.localeCompare(b),
+  )) {
+    const operations = composeAcOperation(rows, ownedAcOperation);
+    const pathKind = acPathKinds.get(group);
+    const matchingPath = operations && selectAcPath(operations);
+    if (
+      operations &&
+      (!pathKind ||
+        (matchingPath &&
+          pathRows.some((fact) => {
+            const knownPath = readPath(fact);
+            return (
+              knownPath?.id === matchingPath.path_id &&
+              knownPath.type === pathKind &&
+              rows.every((member) => member.source_capture.digest === fact.source_capture.digest)
+            );
+          }))) &&
+      composeComponentStructure('ac_equipment', [...acRows, ...rows])
+    )
+      acRows.push(...rows);
+    else acHeld.push(...rows);
+  }
   const fuseRows = auxiliaryRows.find(([target]) => target === 'circuit_protection')![1];
   const curveRows = extended ? all.filter(hasFuseCurveLabel) : [];
   const curveComplete =
@@ -928,7 +1204,10 @@ export function productionComponentProposals(
       | 'connection_points.constraints'
       | 'ports.reverse_input_blocking'
       | 'installation_requirements.thermal'
+      | 'installation_requirements.mounting'
+      | 'installation_requirements.kit'
       | 'circuit_protection.time_current'
+      | 'ac_equipment.operating_modes'
     ),
     QualifiedFactArtifact[],
   ][] = [
@@ -941,7 +1220,10 @@ export function productionComponentProposals(
     ['connection_points.constraints', constraints.held],
     ['ports.reverse_input_blocking', reverseHeld.map(({ fact }) => fact)],
     ['installation_requirements.thermal', thermalComplete ? [] : thermalRows],
+    ['installation_requirements.mounting', mountingComplete ? [] : mountingRows],
+    ['installation_requirements.kit', kitComplete ? [] : kitRows],
     ['circuit_protection.time_current', curveComplete ? [] : curveRows],
+    ['ac_equipment.operating_modes', acHeld],
     ...auxiliaryRows,
   ];
   const contactRows = auxiliaryRows.find(([target]) => target === 'conductive_relationships')![1];
@@ -1103,18 +1385,27 @@ export function productionComponentProposals(
         ...(proposed !== undefined ? { proposed_value: proposed } : {}),
         provenance: {
           method: 'rule',
-          rule_version: facts.some(
-            (fact) =>
-              hasTerminalConstraintLabel(fact) ||
-              hasCableConstraintLabel(fact) ||
-              reversePortLabel.test(labels(fact)) ||
-              installationThermalLabel.test(labels(fact)) ||
-              hasFuseTopologyLabel(fact) ||
-              hasFuseApplicationLabel(fact) ||
-              hasFuseCurveLabel(fact),
-          )
-            ? COMPONENT_CONSTRAINTS_REVISION
-            : COMPONENT_STRUCTURE_REVISION,
+          rule_version:
+            target === 'conditional_engineering'
+              ? BATTERY_BANK_COMPOSITION_REVISION
+              : facts.some((fact) => isKitObservation(fact) || isMountingObservation(fact))
+                ? INSTALLATION_LAYOUT_REVISION
+                : facts.some(isAcOperationObservation)
+                  ? AC_OPERATION_COMPOSITION_REVISION
+                  : sourceBasis && facts.some(usesOrdinaryDcOperatingLabel)
+                    ? DC_OPERATING_COMPOSITION_REVISION
+                    : facts.some(
+                          (fact) =>
+                            hasTerminalConstraintLabel(fact) ||
+                            hasCableConstraintLabel(fact) ||
+                            reversePortLabel.test(labels(fact)) ||
+                            installationThermalLabel.test(labels(fact)) ||
+                            hasFuseTopologyLabel(fact) ||
+                            hasFuseApplicationLabel(fact) ||
+                            hasFuseCurveLabel(fact),
+                        )
+                      ? COMPONENT_CONSTRAINTS_REVISION
+                      : COMPONENT_STRUCTURE_REVISION,
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

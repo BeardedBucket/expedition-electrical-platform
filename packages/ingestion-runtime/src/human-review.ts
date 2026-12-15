@@ -9,6 +9,7 @@ import {
   buildProductionSemanticProposals,
   hasProductionEngineeringComposition,
   hasProductionPresentationReconciliation,
+  hasProductionSourceBasis,
   reconcileQualifiedFactsForWholeIntake,
   reviewedSemanticInputSnapshot,
   buildProductionProductCandidate,
@@ -181,6 +182,7 @@ export function rebuildHumanPreparation(
     undefined,
     reconcilePresentation || hasProductionEngineeringComposition(original.proposals),
     reconcilePresentation,
+    hasProductionSourceBasis(original.proposals),
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,

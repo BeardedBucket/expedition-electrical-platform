@@ -6,10 +6,11 @@ import {
   type DcDesignSource,
 } from './dc-system-design-contracts.js';
 import {
-  evaluateEngineeringEnvelope,
+  pvEnvelopeInputVersion,
   evaluatePvControllerCapacity,
   type PvInstallation,
 } from './engineering-envelope.js';
+import { evaluatePublishedEngineeringEnvelope } from './engineering-envelope-authority.js';
 import type { PvTracker } from './engineering-profile.js';
 import {
   availablePvInputW,
@@ -272,9 +273,9 @@ export function evaluateSolarArray(
   const profiles = [array.module.engineering_profile, controller.engineering_profile];
   const envelope =
     profiles.every((p) => p !== undefined) && hasCurrentCanonicalVerification(controller)
-      ? evaluateEngineeringEnvelope(
+      ? evaluatePublishedEngineeringEnvelope(
           {
-            schema_version: 'engineering-envelope-input.v1',
+            ...pvEnvelopeInputVersion(controller),
             profiles: profiles.filter((p) => p !== undefined),
             pv,
           },

@@ -69,10 +69,12 @@ it('borrows publisher metadata only from exact verified publication evidence', a
     body = original,
     overrides: Partial<ProductIntake> = {},
     catalog: readonly ComponentLibraryRecord[] = [canonical],
+    exactModel = false,
   ) =>
     acquireOfficialSources({
       intake: intake({ official_product_uri: uri, ...overrides }),
       reviewed_publisher_catalog: catalog,
+      reviewed_publisher_exact_model: exactModel,
       adapter: adapterFor({ [uri]: source(uri, body, 'application/pdf') }),
       policy: { max_captured_candidates: 0, now: () => '2026-10-02T00:00:00Z' },
     });
@@ -92,6 +94,28 @@ it('borrows publisher metadata only from exact verified publication evidence', a
     await capture(original, {}, [{ ...canonical, verification_status: 'unverified' }]),
   ])
     expect(missing.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
+  const {
+    part_number: savedPart,
+    engineering_verification_history: savedHistory,
+    ...modelOnlyContent
+  } = canonical;
+  expect(savedPart).toBeDefined();
+  expect(savedHistory).toBeDefined();
+  const modelOnly = verifySyntheticRecord(modelOnlyContent);
+  const intakeCode = { manufacturer_part_number: canonical.model! };
+  const fallback = await capture(original, intakeCode, [modelOnly], true);
+  expect(fallback.seed_capture.artifact.source_provenance).toMatchObject({
+    publisher: sourceDocument.publisher,
+    publisher_basis: 'reviewed_canonical_publication.v2',
+    publisher_observation: { content_digest: hash(original) },
+  });
+  for (const held of [
+    await capture(original, intakeCode, [modelOnly]),
+    await capture(original, { manufacturer_part_number: 'EX-2' }, [modelOnly], true),
+    await capture(original, intakeCode, [modelOnly, modelOnly], true),
+    await capture(bytes('%PDF-1.7\nDifferent edition.'), intakeCode, [modelOnly], true),
+  ])
+    expect(held.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
 });
 
 describe('one-level manual child-document discovery', () => {

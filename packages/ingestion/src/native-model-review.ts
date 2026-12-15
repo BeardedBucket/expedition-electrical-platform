@@ -18,6 +18,8 @@ import type { CapturedSource } from './capture-types.js';
 import type { SourceOwnedSpecification } from './source-owned-specification.js';
 import { parseContextualMeasurement } from './qualified-values.js';
 
+export const NATIVE_SUPPLY_MINIMUM_REVISION = 'native-model-supply-minimum.v1';
+
 /** Native HTML spans assert source column membership; they do not assert tracker
  * grouping, hardware revision or engineering meaning. This independently versioned
  * review adapter retains the complete table and source document alongside each
@@ -29,6 +31,7 @@ export function prepareNativeModelReview(input: {
   document: DocumentExtractionArtifact;
   intake: ProductIntake;
   qualifySupplyRange?: boolean;
+  qualifySupplyMinimum?: boolean;
 }) {
   const { source, capture, acquisition, document, intake } = input;
   const captureRef = artifactReference('source_capture', capture);
@@ -92,9 +95,8 @@ export function prepareNativeModelReview(input: {
     observations[0].table_start_byte,
     observations[0].table_end_byte,
   );
-  const containing = sourceText(parse(new TextDecoder('utf-8', { fatal: true }).decode(table)))
-    .replace(/\s+/g, ' ')
-    .trim();
+  const parsedTable = parse(new TextDecoder('utf-8', { fatal: true }).decode(table));
+  const containing = sourceText(parsedTable).replace(/\s+/g, ' ').trim();
   // The complete retained document remains available for all headings/outside
   // notes. Include these conservatively: no guessed backward footnote scope.
   const surrounding = document.blocks
@@ -123,6 +125,59 @@ export function prepareNativeModelReview(input: {
       ),
   );
   const specification = sourceTables.length === 1 ? sourceTables[0] : undefined;
+  const isolatedSupplyMinimum = (
+    record: SourceOwnedSpecification,
+    observation: (typeof observations)[number],
+  ) => {
+    if (
+      !input.qualifySupplyMinimum ||
+      !specification ||
+      !/^(?:minimum|min\.?)(?: operating| supply| input) voltage$/i.test(record.label) ||
+      !/^\d+(?:\.\d+)?\s*V(?:DC)?$/i.test(record.value) ||
+      observation.referenced_notes?.length
+    )
+      return false;
+    const cells = specification.cells ?? [];
+    const row = cells.filter((cell) => cell.row === observation.source_row);
+    const owner = cells.filter((cell) => cell.row === 1);
+    if (
+      row.find((cell) => cell.column === 1)?.value !== record.label ||
+      row.find((cell) => cell.column === observation.value_dom_column)?.value !== record.value ||
+      [...row, ...owner].some(
+        (cell) =>
+          /[*†‡]|\([1-9]\d*\)|\[[1-9]\d*\]/.test(cell.value) ||
+          cell.inline_segments?.some((segment) => segment.kind !== 'text'),
+      )
+    )
+      return false;
+    // A footer about exceeding nominal operating power can coexist with an
+    // independently stated voltage floor. Preserve the entire table as
+    // provenance, and withhold the row when any other marked scope is present.
+    const unrelatedPowerNote =
+      /^\*+\s*Input power can exceed Nominal Operating Power\. (?:The )?Controller will limit and provide its rated continuous maximum output current into batteries\.$/i;
+    const footerText = (node: { tagName?: string; childNodes?: unknown[] }): string[] =>
+      node.tagName === 'tfoot'
+        ? [sourceText(node).replace(/\s+/g, ' ').trim()]
+        : (node.childNodes ?? []).flatMap((child) => footerText(child as typeof node));
+    return (
+      footerText(parsedTable).every((footer) => !footer || unrelatedPowerNote.test(footer)) &&
+      cells
+        .filter((cell) => !row.includes(cell) && !owner.includes(cell))
+        .every(
+          (cell) =>
+            unrelatedPowerNote.test(cell.value) ||
+            !/[*†‡]|\([1-9]\d*\)|\[[1-9]\d*\]|(?:minimum|min\.?) (?:operating|supply|input) voltage/i.test(
+              cell.value,
+            ),
+        ) &&
+      surrounding.every(
+        (text) =>
+          !/\b(?:(?:minimum|min\.?) (?:operating|supply|input) voltage|all (?:values|ratings) (?:apply|assume)|unless otherwise specified)\b/i.test(
+            text,
+          ),
+      )
+    );
+  };
   const markers = (text: string) =>
     [...text.matchAll(/\(([1-9]\d*)\)|\[([1-9]\d*)\]/g)].map((m) => m[1] ?? m[2]);
   const isolatedSupplyRow = (record: SourceOwnedSpecification, row: number, column: number) => {
@@ -250,6 +305,7 @@ export function prepareNativeModelReview(input: {
     const observation = observations[index];
     const row = observation.source_row;
     const supply = isolatedSupplyRow(r, row, observation.value_dom_column);
+    const minimum = isolatedSupplyMinimum(r, observation);
     return buildQualifiedFactArtifact({
       source_capture: captureRef,
       source_acquisition: acquisitionRef,
@@ -267,7 +323,7 @@ export function prepareNativeModelReview(input: {
             ? 'native-model-review.v2: model and exact order code in source header; full context retained, hardware applicability and semantic interpretation require review'
             : 'native-model-review.v1: literal exact header and source-declared HTML spans; full context retained, retail MPN/revision and semantic interpretation unresolved',
         },
-        ...(supply ? {} : { conditions: [r.containing_context] }),
+        ...(supply || minimum ? {} : { conditions: [r.containing_context] }),
       },
       evidence: [
         evidence('subject', observations[0].model_literal, r.identity_locator),
@@ -287,18 +343,36 @@ export function prepareNativeModelReview(input: {
         ...(observations[index].referenced_notes ?? []).map((note) =>
           evidence('qualifier', note.text, `utf8:${note.start_byte}:${note.end_byte}`),
         ),
-        ...(supply
-          ? []
-          : [
-              evidence(
-                'qualifier',
-                r.containing_context,
-                `utf8-table:${observations[0].table_start_byte}:${observations[0].table_end_byte}`,
-              ),
-            ]),
+        ...(minimum
+          ? [
+              {
+                ...evidence(
+                  'context',
+                  r.containing_context,
+                  `utf8-table:${observation.table_start_byte}:${observation.table_end_byte}`,
+                ),
+                note: NATIVE_SUPPLY_MINIMUM_REVISION,
+                context: qualifiedContext('qualification_provenance', 'document-qualification'),
+              },
+            ]
+          : supply
+            ? []
+            : [
+                evidence(
+                  'qualifier',
+                  r.containing_context,
+                  `utf8-table:${observations[0].table_start_byte}:${observations[0].table_end_byte}`,
+                ),
+              ]),
       ],
       qualifier: 'native-model-review',
-      qualifier_version: input.qualifySupplyRange ? '3.0.0' : orderCode ? '2.0.0' : '1.0.0',
+      qualifier_version: minimum
+        ? NATIVE_SUPPLY_MINIMUM_REVISION
+        : input.qualifySupplyRange
+          ? '3.0.0'
+          : orderCode
+            ? '2.0.0'
+            : '1.0.0',
       qualification_state: 'structurally_supported',
     });
   });

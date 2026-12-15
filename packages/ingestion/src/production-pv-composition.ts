@@ -4,6 +4,11 @@ import {
   type PvReference,
   type PvTracker,
 } from '@expedition/engineering-core/engineering-profile';
+import {
+  PV_OPERATING_BASIS_EVIDENCE,
+  readPublishedPvOperatingBasis,
+  readPublishedPvOperatingVoltage,
+} from '@expedition/engineering-core';
 import type { JsonValue, ProductFact, ProductIdentity, ProductSource } from './contracts.js';
 import {
   artifactDigest,
@@ -18,14 +23,25 @@ import { isQualificationProvenance } from './qualified-context.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 import {
   PV_LIMITS_COMPOSITION_REVISION,
+  PV_MEASUREMENT_CONTEXT_REVISION,
+  PV_PHYSICAL_COMPOSITION_REVISION,
+  isPvPhysicalMember,
   pvReferenceMembers,
+  readPvPhysicalLimit,
+  readPvCoefficientDomain,
   readPvSupplement,
   type PvSupplement,
+  type PvPhysicalLimit,
 } from './production-pv-member-meaning.js';
 
 export const PV_COMPOSITION_REVISION = 'production-pv-profile.v1';
+export const PV_BASIS_COMPOSITION_REVISION = 'production-pv-operating-basis.v1';
 export const isProductionPvComposition = (revision: string | undefined) =>
-  revision === PV_COMPOSITION_REVISION || revision === PV_LIMITS_COMPOSITION_REVISION;
+  revision === PV_COMPOSITION_REVISION ||
+  revision === PV_LIMITS_COMPOSITION_REVISION ||
+  revision === PV_BASIS_COMPOSITION_REVISION ||
+  revision === PV_PHYSICAL_COMPOSITION_REVISION ||
+  revision === PV_MEASUREMENT_CONTEXT_REVISION;
 
 const quantities = [
   ['voc_v', 'V', /^(?:voc|(?:voltage )?open[- ]circuit(?: voltage)?(?: voc)?)(?:\s*\(v\))?$/i],
@@ -45,6 +61,7 @@ type ModuleObservation = {
 };
 type TrackerObservation = { key: string; tracker: string } & (
   | { member: 'terminal_ids'; terminals: string[] }
+  | { member: 'input_sharing'; permission: 'permitted' | 'prohibited' }
   | { member: 'absolute_voc_v' | 'max_isc_a'; value: number }
   | {
       member: 'operating_range';
@@ -57,7 +74,7 @@ type TrackerObservation = { key: string; tracker: string } & (
       value: number;
     }
 );
-type Observation = ModuleObservation | TrackerObservation | PvSupplement;
+type Observation = ModuleObservation | TrackerObservation | PvSupplement | PvPhysicalLimit;
 type ObservationResult = { key: string; observation?: Observation; reason?: string };
 
 function referenceCondition(text: string): Reference | undefined {
@@ -169,30 +186,37 @@ function trackerObservation(
 function trackerOperatingObservation(
   fact: QualifiedFactArtifact,
   label: string,
+  sourceBasis: boolean,
 ): ObservationResult | undefined {
   const scope = /^(?:(?:pv )?tracker|mppt)\s+#?([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*(.+)$/i.exec(label);
   if (!scope) return undefined;
   const tracker = scope[1].toLowerCase();
   const description = scope[2].toLowerCase();
   const range = /^(voc|vmp) (?:operating voltage range|operating range)$/i.exec(description);
+  const publishedBasis = sourceBasis ? readPublishedPvOperatingBasis(label) : undefined;
   const headroom =
     /^(?:pv )?(startup|start|running|run|restart) voltage above (?:the )?battery(?: voltage)?$/i.exec(
       description,
     );
   const current = /^(?:maximum|max) (?:operating input current|mpp current)$/i.test(description);
+  const sharing =
+    sourceBasis &&
+    /^(?:parallel strings|parallel input operation|simultaneous input use)$/i.test(description);
   const mode = headroom?.[1].replace('startup', 'start').replace('running', 'run');
   const modeMembers = {
     start: 'start_headroom_v',
     run: 'run_headroom_v',
     restart: 'restart_headroom_v',
   } as const;
-  const member = range
+  const member = (sourceBasis ? publishedBasis : range)
     ? 'operating_range'
     : mode
       ? modeMembers[mode as keyof typeof modeMembers]
       : current
         ? 'max_imp_a'
-        : undefined;
+        : sharing
+          ? 'input_sharing'
+          : undefined;
   if (!member) return undefined;
   const key = `trackers.${tracker}.${member}`;
   if (
@@ -205,6 +229,32 @@ function trackerOperatingObservation(
     return { key, reason: 'The named tracker and condition scope need exact source evidence.' };
   const raw = String(fact.metadata.raw_value).trim();
   const unit = fact.metadata.source_unit?.toUpperCase();
+  if (sharing) {
+    if (unit || !/^(?:permitted|allowed|prohibited|not allowed|not permitted)$/i.test(raw))
+      return {
+        key,
+        reason: 'The source must explicitly permit or prohibit parallel use on this named tracker.',
+      };
+    return {
+      key,
+      observation: {
+        key,
+        tracker,
+        member: 'input_sharing',
+        permission: /^(?:allowed|permitted)$/i.test(raw) ? 'permitted' : 'prohibited',
+      },
+    };
+  }
+  if (publishedBasis) {
+    const published = readPublishedPvOperatingVoltage(
+      label,
+      fact.metadata.raw_value,
+      fact.metadata.source_unit,
+    );
+    return published
+      ? { key, observation: { key, member: 'operating_range', ...published } }
+      : { key, reason: 'An ordered DC voltage interval with its published basis is required.' };
+  }
   if (range) {
     const measured =
       /^(\d+(?:\.\d+)?)\s*(V(?:DC)?)?\s*(?:to|[–-])\s*(\d+(?:\.\d+)?)\s*(V(?:DC)?)?$/i.exec(raw);
@@ -249,20 +299,23 @@ function trackerOperatingObservation(
     observation: {
       key,
       tracker,
-      member: member as Exclude<typeof member, 'operating_range'>,
+      member: member as Exclude<typeof member, 'operating_range' | 'input_sharing'>,
       value,
     },
   };
 }
 
 const isExtendedMember = (member: string) =>
-  /^(?:coefficients\.|uncertainty_fraction\.)|\.(?:operating_range|start_headroom_v|run_headroom_v|restart_headroom_v|max_imp_a)$/.test(
+  isPvPhysicalMember(member) ||
+  /^(?:coefficients\.|uncertainty_fraction\.)|\.(?:operating_range|start_headroom_v|run_headroom_v|restart_headroom_v|max_imp_a|input_sharing)$/.test(
     member,
   );
 
 function readPvObservation(
   fact: QualifiedFactArtifact,
   extended = false,
+  sourceBasis = false,
+  coefficientDomain?: string,
 ): ObservationResult | undefined {
   const metadata = fact.metadata;
   const label = metadata.source_label?.trim().replace(/\s+/g, ' ');
@@ -272,9 +325,17 @@ function readPvObservation(
   if (!quantity)
     return (
       trackerObservation(fact, label) ??
+      (sourceBasis
+        ? readPvPhysicalLimit(fact, label, sourceConditions(fact), exactSourceFact(fact))
+        : undefined) ??
       (extended
-        ? (readPvSupplement(fact, label, sourceConditions(fact), exactSourceFact(fact)) ??
-          trackerOperatingObservation(fact, label))
+        ? (readPvSupplement(
+            fact,
+            label,
+            [...sourceConditions(fact), ...(coefficientDomain ? [coefficientDomain] : [])],
+            exactSourceFact(fact),
+            sourceBasis,
+          ) ?? trackerOperatingObservation(fact, label, sourceBasis))
         : undefined)
     );
   const [key, unit] = quantity;
@@ -347,16 +408,86 @@ function readPvObservation(
   return { key, observation: { key, unit, value, reference: references[0] } };
 }
 
+/** Validity in a separate row applies only to its explicitly named
+ * coefficient in the identical publication and applicability scope. Keep
+ * both atomic rows as supporting evidence for the resulting coefficient. */
+function publishedMeasurementContexts(facts: readonly QualifiedFactArtifact[]) {
+  const observations = new Map<string, ObservationResult>();
+  const groups = new Map<
+    string,
+    {
+      coefficients: QualifiedFactArtifact[];
+      domains: {
+        fact: QualifiedFactArtifact;
+        key: string;
+        context?: string;
+      }[];
+    }
+  >();
+  for (const fact of facts) {
+    const label = fact.metadata.source_label?.trim().replace(/\s+/g, ' ') ?? '';
+    const domain = readPvCoefficientDomain(
+      fact,
+      label,
+      sourceConditions(fact),
+      exactSourceFact(fact),
+    );
+    const direct = domain ? undefined : readPvObservation(fact, true, true);
+    if (direct?.key.startsWith('uncertainty_fraction.') && !readPvObservation(fact, true))
+      observations.set(fact.id, direct);
+    const key =
+      domain?.key ?? (direct && direct.key.startsWith('coefficients.') ? direct.key : undefined);
+    if (!key) continue;
+    const owner = fact.metadata.applicability;
+    const groupId = deterministicSerialize([
+      fact.source_capture.digest,
+      owner.kind,
+      owner.value,
+      key,
+    ]);
+    const group = groups.get(groupId) ?? { coefficients: [], domains: [] };
+    if (domain) group.domains.push({ fact, ...domain });
+    else group.coefficients.push(fact);
+    groups.set(groupId, group);
+  }
+  for (const { coefficients, domains } of groups.values()) {
+    if (!domains.length) continue;
+    const contexts = new Set(domains.map((row) => row.context));
+    const context = contexts.size === 1 ? domains[0].context : undefined;
+    const reads = context
+      ? coefficients.map((fact) => readPvObservation(fact, true, true, context))
+      : [];
+    const sameQuantity =
+      reads.length &&
+      reads.every((read) => read?.observation) &&
+      new Set(reads.map((read) => deterministicSerialize(read?.observation))).size === 1;
+    const result = sameQuantity
+      ? reads[0]!
+      : {
+          key: domains[0].key,
+          reason:
+            'The published coefficient and its separate cell-temperature domain must agree within the same product and edition.',
+        };
+    for (const fact of [...coefficients, ...domains.map((row) => row.fact)])
+      observations.set(fact.id, result);
+  }
+  return observations;
+}
+
 export function productionPvProposals(
   input: ProductionSemanticBridgeInput,
   extended = false,
+  sourceBasis = false,
 ): SemanticProposal[] {
   const groups = new Map<
     string,
     { fact: QualifiedFactArtifact; read: NonNullable<ReturnType<typeof readPvObservation>> }[]
   >();
+  const measured = sourceBasis
+    ? publishedMeasurementContexts(input.facts)
+    : new Map<string, ObservationResult>();
   for (const fact of input.facts) {
-    const read = readPvObservation(fact, extended);
+    const read = measured.get(fact.id) ?? readPvObservation(fact, extended, sourceBasis);
     if (read) groups.set(read.key, [...(groups.get(read.key) ?? []), { fact, read }]);
   }
   const scoped = [...groups.values()].flat().filter(({ read }) => read.observation);
@@ -375,6 +506,13 @@ export function productionPvProposals(
     baseRows.some(
       ({ fact: referenceFact, read }) =>
         read.key === pvReferenceMembers[quantity] &&
+        fact.source_capture.digest === referenceFact.source_capture.digest,
+    );
+  const hasModuleReference = (fact: QualifiedFactArtifact) =>
+    baseRows.some(
+      ({ fact: referenceFact, read }) =>
+        read.observation &&
+        'reference' in read.observation &&
         fact.source_capture.digest === referenceFact.source_capture.digest,
     );
   const terminalOwners = new Map<string, Set<string>>();
@@ -399,7 +537,15 @@ export function productionPvProposals(
       return (
         item &&
         editions.has(fact.source_capture.digest) &&
-        (!('supplement' in item) || hasReference(fact, item.quantity))
+        (!('supplement' in item) || hasReference(fact, item.quantity)) &&
+        (!('physical_limit' in item) || hasModuleReference(fact)) &&
+        (!('member' in item) ||
+          item.member !== 'input_sharing' ||
+          baseRows.some(
+            ({ fact: baseFact, read: base }) =>
+              base.key === `trackers.${item.tracker}.terminal_ids` &&
+              baseFact.source_capture.digest === fact.source_capture.digest,
+          ))
       );
     });
     const meanings = new Set(usable.map(({ read }) => deterministicSerialize(read.observation)));
@@ -415,7 +561,14 @@ export function productionPvProposals(
     });
     const conflicting =
       meanings.size > 1 || terminalConflict || (!trackerMember && referenceGroups.size > 1);
-    const canCompose = !!usable.length && !conflicting && editions.size === 1;
+    const needsCompleteScope =
+      sourceBasis &&
+      (isPvPhysicalMember(member) || /\.(?:operating_range|input_sharing)$/.test(member));
+    const canCompose =
+      !!usable.length &&
+      !conflicting &&
+      editions.size === 1 &&
+      (!needsCompleteScope || usable.length === ordered.length);
     const support = canCompose ? usable : ordered;
     const refs = support.map(({ fact }) =>
       artifactReference('qualified_fact', fact, fact.id, fact.schema_version),
@@ -467,9 +620,15 @@ export function productionPvProposals(
       ].sort(),
       provenance: {
         method: 'rule' as const,
-        rule_version: isExtendedMember(member)
-          ? PV_LIMITS_COMPOSITION_REVISION
-          : PV_COMPOSITION_REVISION,
+        rule_version: ordered.some(({ fact }) => measured.has(fact.id))
+          ? PV_MEASUREMENT_CONTEXT_REVISION
+          : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
+            ? PV_PHYSICAL_COMPOSITION_REVISION
+            : sourceBasis && trackerMember && member.endsWith('.operating_range')
+              ? PV_BASIS_COMPOSITION_REVISION
+              : isExtendedMember(member)
+                ? PV_LIMITS_COMPOSITION_REVISION
+                : PV_COMPOSITION_REVISION,
         rationale: reason,
       },
     };
@@ -500,11 +659,21 @@ export function composeProductionPvProfile(
   const trackers = new Map<string, PvTracker>();
   const referenceEvidence: string[] = [];
   const sourceEditions = new Set<string>();
+  const measured = publishedMeasurementContexts(
+    facts
+      .filter((fact) => fact.normalization?.method_version === PV_MEASUREMENT_CONTEXT_REVISION)
+      .flatMap((fact) => (fact.pv_reference_source ? [fact.pv_reference_source] : [])),
+  );
   let reference: Reference | undefined;
   for (const fact of facts) {
     const qualified = fact.pv_reference_source;
     const source = sources.find((item) => item.id === fact.source_id);
-    const observation = qualified && readPvObservation(qualified, true)?.observation;
+    const sourceBasis = [PV_BASIS_COMPOSITION_REVISION, PV_PHYSICAL_COMPOSITION_REVISION].includes(
+      fact.normalization?.method_version ?? '',
+    );
+    const observation =
+      qualified &&
+      (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))?.observation;
     const owner = qualified?.metadata.applicability;
     const expected = owner?.kind === 'exact_product' ? model : identity.manufacturer_part_number;
     const cited = qualified?.evidence?.find((item) => item.role === 'value' && item.locator);
@@ -585,6 +754,14 @@ export function composeProductionPvProfile(
           evidence_ids: [...(pv.uncertainty_fraction[quantity]?.evidence_ids ?? []), id].sort(),
         };
       }
+    } else if ('physical_limit' in observation) {
+      Object.assign(pv, {
+        [observation.key]: {
+          value: observation.physical_limit,
+          unit: observation.unit,
+          evidence_ids: [...(pv[observation.key]?.evidence_ids ?? []), id].sort(),
+        },
+      });
     } else {
       const entry: PvTracker = trackers.get(observation.tracker) ?? {
         id: observation.tracker,
@@ -600,6 +777,8 @@ export function composeProductionPvProfile(
           unit: 'V',
           evidence_ids: [...(entry.absolute_voc_v?.evidence_ids ?? []), id].sort(),
         };
+      } else if (observation.member === 'input_sharing') {
+        entry.input_sharing = observation.permission;
       } else if (observation.member === 'operating_range') {
         entry.operating_min_v = {
           value: observation.min,
@@ -612,6 +791,7 @@ export function composeProductionPvProfile(
           evidence_ids: [...(entry.operating_max_v?.evidence_ids ?? []), id].sort(),
         };
         entry.operating_max_basis = observation.basis;
+        if (sourceBasis) entry.operating_max_basis_evidence = PV_OPERATING_BASIS_EVIDENCE;
       } else if (observation.member === 'max_isc_a' || observation.member === 'max_imp_a') {
         const member = observation.member;
         entry[member] = {
@@ -632,6 +812,8 @@ export function composeProductionPvProfile(
     }
   }
   profile.evidence.sort((a, b) => a.id.localeCompare(b.id));
+  if ([...members.values()].some((member) => 'physical_limit' in member) && !reference)
+    throw Error('A PV physical limit requires identification with the same publication module.');
   for (const key of Object.keys({ ...pv.coefficients, ...pv.uncertainty_fraction })) {
     const quantity = key as keyof typeof pvReferenceMembers;
     // A coefficient or uncertainty has no meaning for a different reference
@@ -653,6 +835,12 @@ export function composeProductionPvProfile(
     profile.pv = pv;
   }
   if (trackers.size) {
+    if (
+      [...trackers.values()].some(
+        (tracker) => tracker.input_sharing && !tracker.terminal_ids?.length,
+      )
+    )
+      throw Error('Tracker input sharing requires exact terminal ownership.');
     profile.trackers = [...trackers.values()].sort((a, b) => a.id.localeCompare(b.id));
     for (const tracker of profile.trackers) tracker.evidence_ids.sort();
   }

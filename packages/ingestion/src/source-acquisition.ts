@@ -70,6 +70,8 @@ export interface SourceAcquisitionRequest {
   readonly profile?: ManufacturerAcquisitionProfile;
   /** Trusted local catalog input for exact-publication publisher attribution. */
   readonly reviewed_publisher_catalog?: readonly ComponentLibraryRecord[];
+  /** Exact source reuse can establish a publisher without asserting a SKU. */
+  readonly reviewed_publisher_exact_model?: boolean;
   readonly policy?: SourceAcquisitionPolicy;
   readonly expected_content?: readonly ExpectedContentAssertion[];
 }
@@ -291,14 +293,24 @@ function publisherFromReviewedPublication(
     return capture;
   const { intake } = request;
   const key = (value: string | null | undefined) => value?.trim().toLowerCase() || undefined;
-  const identity = catalog.filter(
+  const modelOwners = catalog.filter(
     (record) =>
       key(record.manufacturer) === key(intake.manufacturer) &&
-      key(record.model) === key(intake.product_model) &&
-      key(record.part_number) === key(intake.manufacturer_part_number),
+      key(record.model) === key(intake.product_model),
   );
-  if (identity.length !== 1) return capture;
-  const record = identity[0];
+  const orderCode = key(intake.manufacturer_part_number);
+  const identity = modelOwners.filter((record) => key(record.part_number) === orderCode);
+  const exactModelOnly =
+    request.reviewed_publisher_exact_model &&
+    identity.length === 0 &&
+    modelOwners.length === 1 &&
+    !!orderCode &&
+    orderCode === key(intake.product_model) &&
+    !key(modelOwners[0].part_number);
+  if (identity.length !== 1 && !exactModelOnly) return capture;
+  // Older reviewed records sometimes establish a model without a separate
+  // part number. Only the publisher of the exact verified bytes is reused.
+  const record = identity[0] ?? modelOwners[0];
   const canonical = record as unknown as Record<string, unknown>;
   if (!hasCurrentCanonicalVerification(canonical)) return capture;
   const digest = artifact.content_digest.slice('sha256:'.length);
@@ -319,7 +331,9 @@ function publisherFromReviewedPublication(
       source_provenance: {
         ...artifact.source_provenance,
         publisher: publishers[0],
-        publisher_basis: 'reviewed_canonical_publication.v1',
+        publisher_basis: exactModelOnly
+          ? 'reviewed_canonical_publication.v2'
+          : 'reviewed_canonical_publication.v1',
         publisher_observation: {
           canonical_component_id: record.id,
           canonical_verification_snapshot: canonicalVerificationSnapshot(canonical),

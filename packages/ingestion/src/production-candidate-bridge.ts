@@ -40,12 +40,16 @@ import {
 import { isQualificationProvenance } from './qualified-context.js';
 import { previewHumanMapping } from './human-adjudication.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
-import { canonicalIdForIdentity } from './promotion.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
+import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
+import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
+import { isProductionPvComposition } from './production-pv-composition.js';
 import {
-  composeProductionPvProfile,
-  isProductionPvComposition,
-} from './production-pv-composition.js';
+  composeAutomaticEngineeringProfile,
+  isNativeProfileComposition,
+  isNativeProfileFact,
+} from './production-native-profile.js';
 import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
@@ -109,7 +113,17 @@ const applicableIdentity = (
     return { manufacturer_part_number: binding.value };
   // Fresh supply facts keep the source's model authority even when the
   // requested order code happens to have identical spelling.
-  if (binding.kind === 'exact_product' && hasScopedHtmlSupply(fact))
+  if (
+    binding.kind === 'exact_product' &&
+    (hasScopedHtmlSupply(fact) ||
+      hasScopedPdfDcOutput(fact) ||
+      (fact.qualifier === 'native-model-review' &&
+        fact.qualifier_version === NATIVE_SUPPLY_MINIMUM_REVISION &&
+        fact.evidence?.some(
+          (item) =>
+            item.note === NATIVE_SUPPLY_MINIMUM_REVISION && isQualificationProvenance(item, fact),
+        )))
+  )
     return binding.value === intake.product_model ? { model: binding.value } : undefined;
   if (binding.kind === 'exact_product' && matches(binding.value, intake.manufacturer_part_number))
     return { manufacturer_part_number: binding.value };
@@ -270,8 +284,18 @@ export const buildProductionProductCandidate = (
       const revision = proposal.provenance.rule_version;
       if (
         !useHumanMapping &&
-        (isProductionPvComposition(revision) || isProductionComponentStructure(revision))
+        (isProductionPvComposition(revision) ||
+          isProductionComponentStructure(revision) ||
+          isNativeProfileComposition(revision))
       ) {
+        if (
+          effectiveTarget === 'conditional_engineering' &&
+          (effectiveValue as { model?: string } | undefined)?.model !==
+            (input.intake.manufacturer_part_number ?? input.intake.product_model)
+        ) {
+          reason = 'Conditional bank rule lacks the exact canonical part identity.';
+          break;
+        }
         const sourceResult = projectSource(fact, input);
         if (!sourceResult.source) {
           reason = sourceResult.reason;
@@ -291,7 +315,9 @@ export const buildProductionProductCandidate = (
           normalized_unit: 'structured',
           ...(isProductionPvComposition(revision)
             ? { pv_reference_source: fact }
-            : { component_structure_source: fact }),
+            : isNativeProfileComposition(revision)
+              ? { native_profile_source: fact }
+              : { component_structure_source: fact }),
           normalization: {
             method: 'semantic_normalization',
             method_version: revision,
@@ -821,8 +847,8 @@ export const buildProductionProductCandidate = (
           : {}),
       };
       const componentId = canonicalIdForIdentity(identity);
-      const profile = profileFacts.every((f) => f.pv_reference_source)
-        ? composeProductionPvProfile(identity, componentId, profileFacts, candidateSources)
+      const profile = profileFacts.every(isNativeProfileFact)
+        ? composeAutomaticEngineeringProfile(identity, componentId, profileFacts, candidateSources)
         : composeAdjudicatedProfile(input.intake, componentId, profileFacts, candidateSources);
       // Structural composition is not a manufacturer derivation. Each atomic
       // support fact retains its independent source proof; validation reconstructs

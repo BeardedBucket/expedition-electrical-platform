@@ -1,10 +1,11 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
-  evaluateEngineeringEnvelope,
   evaluatePvControllerCapacity,
+  pvEnvelopeInputVersion,
   type PvInstallation,
 } from './engineering-envelope.js';
+import { evaluatePublishedEngineeringEnvelope } from './engineering-envelope-authority.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
   circuitLegResistance,
@@ -172,9 +173,9 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     !!array.cell_assumption_id && projectWitness(context, array.cell_assumption_id);
   const electrical =
     profile && cellAuthority
-      ? evaluateEngineeringEnvelope(
+      ? evaluatePublishedEngineeringEnvelope(
           {
-            schema_version: 'engineering-envelope-input.v1',
+            ...pvEnvelopeInputVersion(controller),
             profiles: [...moduleProfiles.values(), profile],
             pv,
           },

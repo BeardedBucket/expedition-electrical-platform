@@ -34,6 +34,17 @@ export * from './system-evaluation.js';
 export { installedSourceDraftQuantityUnits } from './source-draft-consumer-contracts.js';
 
 export * from './engineering-property-definitions.js';
+export {
+  PV_OPERATING_BASIS_EVIDENCE,
+  readPublishedPvOperatingBasis,
+  readPublishedPvOperatingVoltage,
+} from './pv-operating-voltage-publication.js';
+export {
+  BATTERY_OPERATING_SOURCE_EVIDENCE,
+  batteryOperatingHeading,
+  batteryOperatingMeaning,
+  readPublishedBatteryOperating,
+} from './battery-operating-publication.js';
 export * from './engineering-property-catalog.js';
 export * from './qualified-engineering-properties.js';
 export * from './engineering-property-meaning.js';

@@ -13,6 +13,10 @@ import type {
 } from './contracts.js';
 import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
+import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import { BATTERY_OPERATING_COMPOSITION_REVISION } from './production-native-profile.js';
+export { canonicalIdForIdentity } from './product-canonical-identity.js';
 
 export type PromotionResultStatus = 'success' | 'blocked' | 'invalid';
 export type PromotionIssueCode =
@@ -228,18 +232,8 @@ export const promotionCandidateSnapshot = (
     .digest('hex')}`;
 };
 
-const slug = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
 export const canonicalIdFor = (candidate: ProductCandidate): string => {
   return canonicalIdForIdentity(candidate.identity);
-};
-export const canonicalIdForIdentity = (identity: ProductCandidate['identity']): string => {
-  const key = identity.manufacturer_part_number ?? `${identity.manufacturer}-${identity.model}`;
-  return `${slug(identity.manufacturer ?? 'component')}.${slug(key)}`;
 };
 
 export const canonicalProposalSchemaIssues = (proposal: JsonObject): PromotionIssue[] => {
@@ -364,13 +358,17 @@ const sourceRefsFor = (
           : {}),
         ...(sourceFactIds.some(
           (id) =>
-            factsById.get(id)?.pv_reference_source || factsById.get(id)?.component_structure_source,
+            factsById.get(id)?.pv_reference_source ||
+            factsById.get(id)?.native_profile_source ||
+            factsById.get(id)?.component_structure_source,
         )
           ? {
               structured_source_evidence: sourceFactIds.flatMap((id) => {
                 const supporting = factsById.get(id);
                 const fact =
-                  supporting?.pv_reference_source ?? supporting?.component_structure_source;
+                  supporting?.pv_reference_source ??
+                  supporting?.native_profile_source ??
+                  supporting?.component_structure_source;
                 // Duplicate capture references are JSON values in a canonical
                 // record. Independent copies avoid aliases across sorted keys.
                 return fact ? [{ fact_id: id, fact: JSON.parse(JSON.stringify(fact)) }] : [];
@@ -926,6 +924,23 @@ const evaluateCandidatePromotion = (
     (fact) =>
       fact.component_structure_source && selectedFieldEvidence[fact.field]?.includes(fact.id),
   );
+  const approvedBy = (revision: string) =>
+    facts.some(
+      (fact) =>
+        fact.normalization?.method_version === revision &&
+        selectedFieldEvidence[fact.field]?.includes(fact.id),
+    );
+  if (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) && review.product_role !== 'battery')
+    return {
+      status: 'invalid',
+      issues: [
+        issue(
+          'promotion_invalid_component',
+          'engineering_profile.battery_operating',
+          'A product-owned battery temperature profile requires an explicitly approved battery role.',
+        ),
+      ],
+    };
   if (approvedStructure) {
     // Explicit field selection can omit a prerequisite from a complete
     // candidate. Validate the exact record selected for writing as well.
@@ -938,6 +953,37 @@ const evaluateCandidatePromotion = (
         ),
       };
     const service = validated.value.battery_discharge_service;
+    const ac = validated.value.ac_equipment;
+    if (ac && approvedBy(AC_OPERATION_COMPOSITION_REVISION)) {
+      const pathIds = [ac.inversion?.path_id, ac.charging?.path_id, ac.passthrough?.path_id].filter(
+        (pathId) => pathId !== undefined,
+      );
+      if (
+        !Object.values(ac.ports).every((id) =>
+          validated.value.ports?.some((port) => port.id === id),
+        ) ||
+        pathIds.some(
+          (id) =>
+            !validated.value.power_paths?.some(
+              (path) =>
+                path.id === id &&
+                validated.value.capabilities?.some(
+                  (capability) => capability.id === path.capability_id,
+                ),
+            ),
+        )
+      )
+        return {
+          status: 'invalid',
+          issues: [
+            issue(
+              'promotion_invalid_component',
+              'ac_equipment',
+              'Approve the named ports, capabilities and paths with the AC operating publication.',
+            ),
+          ],
+        };
+    }
     if (
       service &&
       !validated.value.ports?.some(

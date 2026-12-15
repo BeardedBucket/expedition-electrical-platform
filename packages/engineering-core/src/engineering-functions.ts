@@ -3873,9 +3873,14 @@ function evaluateFunctionalArrays(
         headroom?.ids ?? [],
       );
       const max = trackerContract?.operating_max_v;
-      const operatingLimit =
-        trackerContract?.operating_max_basis === 'vmp_envelope' ||
-        trackerContract?.operating_max_basis === 'voc_envelope'
+      const sourceBasis = trackerContract?.operating_max_basis_evidence;
+      // Fresh publisher claims need the installed, verification-aware PV
+      // envelope. This shared diagnostic has only a selected operating point
+      // and may execute in the browser without local canonical authority.
+      const operatingLimit = sourceBasis
+        ? undefined
+        : trackerContract?.operating_max_basis === 'vmp_envelope' ||
+            trackerContract?.operating_max_basis === 'voc_envelope'
           ? max?.value
           : undefined;
       add(
@@ -3887,7 +3892,9 @@ function evaluateFunctionalArrays(
               (trackerContract?.operating_min_v
                 ? operatingInputVoltage >= trackerContract.operating_min_v.value
                 : true),
-        'Conditional MPPT window uses only the source-qualified voltage basis; absolute Voc never fills this gate',
+        sourceBasis
+          ? 'The installed PV envelope owns the verified publication voltage-basis comparison (pv-operating-voltage-basis.v1)'
+          : 'Conditional MPPT window uses only the source-qualified voltage basis; absolute Voc never fills this gate',
         max?.evidence_ids ?? [],
       );
     }

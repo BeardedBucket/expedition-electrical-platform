@@ -10,6 +10,12 @@ import {
 } from '@expedition/engineering-core/engineering-envelope-replay';
 import type { EngineeringProfile } from '@expedition/engineering-core/engineering-profile';
 import { timeCurrentExtrema, type ComponentLibraryRecord } from '@expedition/engineering-core';
+import { evaluateCanonicalBatteryChargeAcceptance } from '../../engineering-core/src/canonical-battery-charge.js';
+import { batteryAssemblyBasis } from '../../engineering-core/src/conditional-engineering.js';
+import { qualifiedAcProfile } from '../../engineering-core/src/ac-design-fitting.js';
+import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
+import type { WholeSystemEvaluationInput } from '../../engineering-core/src/engineering-passport-contracts.js';
+import { qualifyDcSource } from '../../engineering-core/src/dc-system-design-operating.js';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import {
   matingPoint,
@@ -28,7 +34,9 @@ import {
   replaySemanticAssertion,
   artifactReference,
   finalizeProductionIngest,
+  readEngineeringVerificationPreview,
   reviewPackageSnapshot,
+  verifyCanonicalEngineering,
   type ProductionApproval,
 } from '../src/index.js';
 import { layoutPdfSource } from './fixtures/layout-pdf.js';
@@ -136,7 +144,378 @@ async function prepareHtmlProduct(
   return prepared;
 }
 
+async function admitTestProduct(
+  prepared: Awaited<ReturnType<typeof prepareHtmlProduct>>,
+  root: string,
+  promotion: Pick<
+    ProductionApproval['promotion_decisions'],
+    'approved_fields' | 'product_role' | 'category'
+  >,
+) {
+  const approval: ProductionApproval = {
+    schema_version: '1.0',
+    artifact_kind: 'approval',
+    id: `approval.${prepared.intake.id}`,
+    review_package: artifactReference('review_package', prepared.review_package),
+    review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+    semantic_snapshot: prepared.review_package.semantic_snapshot,
+    reviewer_id: 'reviewer.fictional',
+    decision: 'approved',
+    reviewed_at: '2026-10-08T00:00:00.000Z',
+    promotion_decisions: { ...promotion, evidence_acknowledged: true },
+  };
+  const finalization = await finalizeProductionIngest(prepared, approval, {
+    destinationRoot: root,
+    write: true,
+  });
+  expect(finalization.write_result.status).toBe('written');
+  const origin = { job_id: prepared.intake.id, approval, finalization };
+  const preview = await readEngineeringVerificationPreview(root, origin);
+  expect(preview.current).toBe(false);
+  await verifyCanonicalEngineering({
+    root,
+    origin,
+    expected_snapshot: preview.snapshot,
+    operator_label: 'Fictional fixture engineering reviewer',
+    recorded_at: '2026-10-09T00:00:00.000Z',
+  });
+  const verified = await readEngineeringVerificationPreview(root, origin);
+  expect(verified.current).toBe(true);
+  return {
+    unverified: preview.record as ComponentLibraryRecord,
+    verified: verified.record as ComponentLibraryRecord,
+  };
+}
+
 describe('independent PDF layout production mechanisms', () => {
+  it('composes separate battery-bank permissions and consumes them under current authority', async () => {
+    const specification = [
+      ['Nominal battery voltage', '24 V'],
+      ['Nominal capacity', '100 Ah'],
+      ['Continuous discharge current', '100 A'],
+      ['Recommended charging current', '40 A'],
+      ['Peak discharge current', '200 A for 5 seconds'],
+      ['Maximum batteries in series', '2 batteries in series'],
+      ['Maximum units in parallel', 'up to 4 units'],
+      ['Series and parallel in the same bank', 'Not allowed'],
+      ['Charging cell temperature range', '5 to 40 °C; after preheating'],
+      ['Charging BMS low-temperature cutoff at cell', 'Trip at -5 °C; resume at 5 °C'],
+    ] as const;
+    const prepareBank = (rows: readonly (readonly [string, string])[]) =>
+      prepareHtmlProduct('RB-40', 'RB-40', rows, 'Fixture');
+    const prepared = await prepareBank(specification);
+    const incomplete = await prepareBank(
+      specification.filter(([name]) => !name.startsWith('Peak')),
+    );
+    const conflicting = await prepareBank([
+      ...specification,
+      ['Series connection limit', '3 batteries'],
+    ]);
+    expect(prepared.bridge.candidate?.component_data.conditional_engineering).toMatchObject({
+      kind: 'battery_bank',
+      max_series: 2,
+      max_parallel: 4,
+      combined_supported: false,
+      recommended_charge_a: 40,
+      peak_duration_s: 5,
+    });
+    expect(prepared.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      battery_operating: {
+        charge_range: {
+          min_c: 5,
+          max_c: 40,
+          measurement_point: 'battery_cell',
+          prerequisite: 'after_heating',
+        },
+        bms_cutoffs: [{ operation: 'charge', threshold_c: -5, recovery_c: 5 }],
+      },
+    });
+    for (const held of [incomplete, conflicting])
+      expect(held.proposals).toContainEqual(
+        expect.objectContaining({
+          target: 'conditional_engineering',
+          disposition: 'unresolved',
+        }),
+      );
+    const root = await mkdtemp(join(tmpdir(), 'expedition-bank-'));
+    try {
+      const records = await admitTestProduct(prepared, root, {
+        approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),
+        category: 'battery',
+        product_role: 'battery',
+      });
+      const bank = records.verified.conditional_engineering;
+      if (bank?.kind !== 'battery_bank') throw Error('Isolated bank was not admitted.');
+      const basis = {
+        assumption_id: 'verified-members',
+        instance_id: 'bank',
+        matched_installation: 'confirmed' as const,
+        members: [0, 1].map((index) => ({
+          unit_id: `battery-${index}`,
+          component_id: records.verified.id,
+          publication_applicability: 'confirmed' as const,
+          age_group: 'matched',
+          capacity_ah: 100,
+          state_of_charge_percent: 70,
+        })),
+      };
+      expect(batteryAssemblyBasis(bank, records.verified.id, 'bank', 1, 2, basis)).toBe(
+        'satisfied',
+      );
+      expect(batteryAssemblyBasis(bank, records.verified.id, 'bank', 2, 2, basis)).toBe('blocked');
+      expect(batteryAssemblyBasis(bank, records.verified.id, 'bank', 1, 2)).toBe('unresolved');
+      const available = {
+        currentA: 35,
+        powerW: 840,
+        totalResolved: true,
+        sourceIds: ['fixture-source'],
+      };
+      const charge = (component: ComponentLibraryRecord) =>
+        evaluateCanonicalBatteryChargeAcceptance({
+          component,
+          instanceId: 'bank',
+          selectedTopology: { seriesCount: 1, parallelCount: 1 },
+          chargingScenario: {
+            scenarioId: 'independent-35-a',
+            batteryVoltageV: 24,
+            severity: 'PASS',
+            code: 'fixture',
+            message: 'Independently specified current',
+            installedCapability: available,
+            activeConfiguredCapability: available,
+            availableCapability: available,
+            contributingSources: [],
+            inactiveSources: [],
+            unresolvedSources: [],
+            invalidSources: [],
+            issues: [],
+          },
+        });
+      expect(charge(records.verified)).toMatchObject({
+        canonicalAuthority: 'current_content',
+        publicationComparison: {
+          comparedCurrentA: 35,
+          unitRecommendationA: 40,
+          status: 'within_recommendation',
+        },
+        hardAcceptanceResolved: false,
+      });
+      expect(charge(records.unverified).canonicalAuthority).toBe('withheld');
+      const input = {
+        requirements: {},
+        architecture: {
+          installation: {
+            component_instances: [{ id: 'bank', component_id: records.verified.id }],
+          },
+        },
+      } as WholeSystemEvaluationInput;
+      const operating = (
+        component: ComponentLibraryRecord,
+        value_c: number,
+        measurement_point: 'battery_cell' | 'ambient',
+        heater_state: 'after_heating' | 'not_after_heating',
+      ) => {
+        const receipt = bindInstalledOperating(input, [component], {
+          version: 'installed-operating-scenario.v1',
+          uses: [
+            {
+              instance_id: 'bank',
+              battery: {
+                operation: 'charge',
+                heater_state,
+                requires_bms_recovery: true,
+                temperature: {
+                  value_c,
+                  measurement_point,
+                  rationale: 'Independently supplied temperature point',
+                },
+              },
+            },
+          ],
+        });
+        expect(receipt.version).toBe('installed-operating-binding.v3');
+        return Object.fromEntries(receipt.checks.map((row) => [row.code, row.status]));
+      };
+      expect(operating(records.verified, 5, 'battery_cell', 'after_heating')).toMatchObject({
+        battery_temperature_range: 'ELIGIBLE',
+        bms_recovery_unmodeled: 'UNRESOLVED',
+      });
+      expect(
+        operating(records.verified, 4, 'battery_cell', 'after_heating').battery_temperature_range,
+      ).toBe('BLOCKED');
+      expect(
+        operating(records.verified, 10, 'ambient', 'after_heating')
+          .battery_temperature_location_unknown,
+      ).toBe('UNRESOLVED');
+      expect(
+        operating(records.verified, 10, 'battery_cell', 'not_after_heating')
+          .battery_heating_context_unknown,
+      ).toBe('UNRESOLVED');
+      expect(
+        operating(records.unverified, 10, 'battery_cell', 'after_heating')
+          .battery_temperature_source_unknown,
+      ).toBe('UNRESOLVED');
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it('admits an exact AC pass-through rating and withholds an unrelated or incomplete path', async () => {
+    const rows = [
+      ['AC input power port grid', '100 to 130 VAC'],
+      ['AC output power port load', '100 to 130 VAC'],
+      ['AC transfer path relay', 'from grid to load'],
+      ['Single-phase AC service: equipment role', 'transfer'],
+      ['Single-phase AC service: input port', 'grid'],
+      ['Single-phase AC service: output port', 'load'],
+      ['Single-phase AC service: voltage range', '100 to 130 VAC'],
+      ['Single-phase AC service: frequency range', '59 to 61 Hz'],
+      ['Single-phase AC service: ambient temperature', '0 to 45 °C'],
+      ['Single-phase AC service: continuous real power', '1500 W'],
+      ['Single-phase AC service: continuous apparent power', '1600 VA'],
+      ['Single-phase AC service: continuous RMS current', '15 A'],
+      ['Single-phase AC service: waveform', 'Sinusoidal'],
+      ['Transfer: path', 'relay'],
+      ['Pass-through: input voltage', '104 to 126 VAC'],
+      ['Pass-through: input frequency', '59 to 61 Hz'],
+      ['Pass-through: continuous rating', '1200 W; 1400 VA; 12 A RMS'],
+    ] as const;
+    const prepareTransfer = (source: readonly (readonly [string, string])[]) =>
+      prepareHtmlProduct('Transit Switch', 'TS-12', source, 'Fixture');
+    const prepared = await prepareTransfer(rows);
+    const wrongPath = await prepareTransfer(
+      rows.map(([name, value]) => [name, name === 'Transfer: path' ? 'other-relay' : value]),
+    );
+    expect(wrongPath.bridge.candidate?.component_data.ac_equipment).not.toHaveProperty(
+      'passthrough',
+    );
+    expect(wrongPath.proposals).toContainEqual(
+      expect.objectContaining({
+        target: 'ac_equipment.operating_modes',
+        disposition: 'unresolved',
+      }),
+    );
+    const root = await mkdtemp(join(tmpdir(), 'expedition-transfer-'));
+    try {
+      const records = await admitTestProduct(prepared, root, {
+        approved_fields: ['ports', 'capabilities', 'power_paths', 'ac_equipment'],
+        category: 'other',
+        product_role: 'other',
+      });
+      expect(qualifiedAcProfile(records.unverified)).toBeUndefined();
+      expect(qualifiedAcProfile(records.verified)?.passthrough).toMatchObject({
+        path_id: 'relay',
+        input_voltage_v: { min: 104, max: 126 },
+        real_w: 1200,
+        apparent_va: 1400,
+        rms_a: 12,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it('composes separate mounting and kit publications and preserves the usable member on a conflict', async () => {
+    const rows = [
+      ['Mounting position upright', 'Body axes xyz; permitted surfaces: bulkhead'],
+      ['Clearance for upright: ventilation', 'Before 0, 0, 20 mm; after 0, 0, 40 mm; required'],
+      ['Kit includes BKT-44', '2 supplied'],
+      ['Included package part HDW-50', '4 pieces'],
+      ['Kit weight basis', 'Includes all included parts'],
+      [
+        'Control adapter required for remote monitoring',
+        '1 × Wren Controls, model Data Bridge, part DB-41; hardware revision B2; protocol LocalBus/2',
+      ],
+    ] as const;
+    const prepareKit = (source: readonly (readonly [string, string])[]) =>
+      prepareHtmlProduct('Wren Mounting Pack', 'WM-52', source, 'Fixture');
+    const prepared = await prepareKit(rows);
+    const incomplete = await prepareKit(rows.filter(([label]) => !label.startsWith('Clearance')));
+    const conflict = await prepareKit([...rows, ['Kit includes BKT-44', '3 supplied']]);
+    expect(
+      incomplete.bridge.candidate?.component_data.installation_requirements,
+    ).not.toHaveProperty('mounting');
+    expect(conflict.bridge.candidate?.component_data.installation_requirements).toHaveProperty(
+      'mounting',
+    );
+    expect(conflict.bridge.candidate?.component_data.installation_requirements).not.toHaveProperty(
+      'kit',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'expedition-mounting-kit-'));
+    try {
+      const records = await admitTestProduct(prepared, root, {
+        approved_fields: ['installation_requirements', 'engineering_profile'],
+        category: 'other',
+        product_role: 'other',
+      });
+      expect(records.verified.installation_requirements).toMatchObject({
+        mounting: {
+          orientations: [
+            { id: 'upright', clearances: [{ requirement: 'mandatory', after_mm: [0, 0, 40] }] },
+          ],
+        },
+        kit: {
+          mass_basis: 'assembly_includes_constituents',
+          contents: [
+            { id: 'BKT-44', quantity: 2 },
+            { id: 'HDW-50', quantity: 4 },
+          ],
+        },
+      });
+      expect(
+        records.verified.installation_requirements?.kit?.contents[0]?.component_id,
+      ).toBeUndefined();
+      const profile = records.verified.engineering_profile!;
+      const peer = {
+        component_id: 'wren-controls.db-41',
+        model: 'Data Bridge',
+        revision: 'B2',
+        protocol: 'LocalBus/2',
+        count: 1,
+      };
+      const evaluate = (installed_modules: (typeof peer)[]) =>
+        replayEngineeringEnvelope(
+          buildPortableEngineeringEnvelope({
+            schema_version: 'engineering-envelope-input.v1',
+            profiles: [profile],
+            operating: {
+              component_id: profile.component_id,
+              mode: 'remote-monitoring',
+              demands: [],
+              installed_modules,
+            },
+          }),
+        ).result;
+      const matching = evaluate([peer]);
+      expect(matching.checks).toContainEqual(
+        expect.objectContaining({
+          code: 'assembly_protocol',
+          status: 'ELIGIBLE',
+        }),
+      );
+      expect(matching.installation_safety).toBe('not_evaluated');
+      expect(evaluate([{ ...peer, protocol: 'LocalBus/1' }]).checks).toContainEqual(
+        expect.objectContaining({
+          code: 'assembly_protocol',
+          status: 'BLOCKED',
+        }),
+      );
+      expect(evaluate([]).checks).toContainEqual(
+        expect.objectContaining({
+          code: 'assembly_member_missing',
+          status: 'UNRESOLVED',
+        }),
+      );
+      expect(evaluate([{ ...peer, model: 'Parallel Bridge' }]).checks).toContainEqual(
+        expect.objectContaining({
+          code: 'assembly_identity_count',
+          status: 'BLOCKED',
+        }),
+      );
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
   it('retains the uniquely matching input axis as held evidence without assigning a load fraction', async () => {
     const current = await prepare({ derating: 'matched' }, 'review-readiness.v1');
     const mismatch = await prepare({ derating: 'different-endpoint' }, 'review-readiness.v1');
@@ -353,6 +732,7 @@ describe('independent PDF layout production mechanisms', () => {
       ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
       ['Open circuit voltage measurement uncertainty', '±2 %'],
       ['Relative measurement uncertainty for Vmp', '1 %'],
+      ['Maximum module system voltage', '25 V'],
     ] as const;
     const module = await prepareHtmlProduct(
       'Aspen Module',
@@ -367,16 +747,14 @@ describe('independent PDF layout production mechanisms', () => {
       [
         [`Open-circuit voltage (${reference})`, '20 V'],
         [`Voltage at maximum power (${reference})`, '17 V'],
-        [
-          'Voc temperature coefficient',
-          '-0.4 percent per °C (valid over module temperatures -20 to 70 °C)',
-        ],
+        ['Voc temperature coefficient', '-0.4 percent per °C'],
+        ['Cell temperature validity range for Voc coefficient', '-20 to 70 °C'],
         [
           'Temperature coefficient for maximum power point voltage',
           '-0.05 V/°C; valid from -20 to 70 °C cell temperature',
         ],
         ['Measurement uncertainty of Voc', '0.02 fraction'],
-        ['Vmp relative measurement uncertainty', '±1 %'],
+        ['Measurement tolerance for Vmp', '±1 %'],
       ],
       'Osprey Energy',
     );
@@ -393,6 +771,12 @@ describe('independent PDF layout production mechanisms', () => {
     expect(alternative.bridge.candidate?.component_data.engineering_profile).toMatchObject({
       pv: fixtureMeaning,
     });
+    expect(
+      (
+        alternative.bridge.candidate?.component_data
+          .engineering_profile as unknown as EngineeringProfile
+      ).pv?.coefficients?.voc?.evidence_ids,
+    ).toHaveLength(2);
     const incomplete = await prepareHtmlProduct(
       'Aspen Module',
       'AM-34',
@@ -423,7 +807,7 @@ describe('independent PDF layout production mechanisms', () => {
       [
         ['Tracker primary: input terminals', 'pv-in'],
         ['Tracker primary: absolute open-circuit voltage', '45 V'],
-        ['MPPT primary: Vmp operating voltage range', '14 to 42 VDC'],
+        ['MPPT primary: operating voltage window (Vmp)', '14 to 21 VDC'],
         ['MPPT primary: PV startup voltage above the battery', '3 V'],
         ['MPPT primary: running voltage above battery voltage', '2 V'],
         ['MPPT primary: restart voltage above battery', '3.5 V'],
@@ -462,15 +846,41 @@ describe('independent PDF layout production mechanisms', () => {
           await readFile(admitted.write_result.path!, 'utf8'),
         ) as ComponentLibraryRecord;
         expect(record.verification_status).toBe('unverified');
-        const verified = verifySyntheticRecord({ ...record, verification_status: 'verified' });
+        const origin = { job_id: prepared.intake.id, approval, finalization: admitted };
+        const preview = await readEngineeringVerificationPreview(root, origin);
+        expect(preview.current).toBe(false);
+        await verifyCanonicalEngineering({
+          root,
+          origin,
+          expected_snapshot: preview.snapshot,
+          operator_label: 'Fictional fixture engineering reviewer',
+          recorded_at: '2026-10-09T00:00:00.000Z',
+        });
+        const completed = await readEngineeringVerificationPreview(root, origin);
+        expect(completed.current).toBe(true);
+        const verified = completed.record as ComponentLibraryRecord;
         expect(verified).toHaveProperty('engineering_verification_history');
-        return verified.engineering_profile!;
+        expect(
+          verified.engineering_profile?.evidence.every((e) => e.origin === 'source_stated'),
+        ).toBe(true);
+        return { record, verified };
       };
-      const pvModule = await admit(module, 'solar_panel');
-      const pvController = await admit(controller, 'solar_charge_controller');
-      const run = (series_count: number, cell_min_c = -10, battery_max_v = 13) => {
+      const pvModule = (await admit(module, 'solar_panel')).verified.engineering_profile!;
+      const controllerRecords = await admit(controller, 'solar_charge_controller');
+      const pvController = controllerRecords.verified.engineering_profile!;
+      const run = (
+        series_count: number,
+        cell_min_c = -10,
+        battery_max_v = 13,
+        authority: ComponentLibraryRecord | null = controllerRecords.verified,
+      ) => {
         const receipt = buildPortableEngineeringEnvelope({
-          schema_version: 'engineering-envelope-input.v1',
+          ...(authority
+            ? {
+                schema_version: 'engineering-envelope-input.v2' as const,
+                pv_controller_record: authority,
+              }
+            : { schema_version: 'engineering-envelope-input.v1' as const }),
           profiles: [pvModule, pvController],
           pv: {
             controller_id: pvController.component_id,
@@ -494,6 +904,10 @@ describe('independent PDF layout production mechanisms', () => {
               'Project test cell temperatures within the publication domain unless varied.',
           },
         });
+        expect(receipt.result.rule_version).toBe(
+          authority ? 'engineering-envelope.v3' : 'engineering-envelope.v2',
+        );
+        expect(receipt.result.installation_safety).toBe('not_evaluated');
         expect(replayEngineeringEnvelope(receipt)).toEqual(receipt);
         return Object.fromEntries(receipt.result.checks.map((check) => [check.code, check]));
       };
@@ -508,6 +922,10 @@ describe('independent PDF layout production mechanisms', () => {
         actual: expect.closeTo(15.5925),
         limit: 14,
       });
+      expect(eligible.operating_upper_voltage).toMatchObject({
+        status: 'ELIGIBLE',
+        limit: 21,
+      });
       expect(eligible.start_headroom).toMatchObject({
         status: 'ELIGIBLE',
         actual: expect.closeTo(16.335),
@@ -517,9 +935,21 @@ describe('independent PDF layout production mechanisms', () => {
         status: 'BLOCKED',
         actual: expect.closeTo(46.512),
       });
+      expect(eligible.module_system_voltage).toMatchObject({ status: 'ELIGIBLE', limit: 25 });
+      expect(run(2).module_system_voltage).toMatchObject({ status: 'BLOCKED', limit: 25 });
+      expect(run(2).operating_upper_voltage).toMatchObject({ status: 'BLOCKED', limit: 21 });
       expect(run(1, -10, 14).start_headroom).toMatchObject({ status: 'BLOCKED', limit: 17 });
       expect(run(1, -30).absolute_cold_voc).toMatchObject({ status: 'UNRESOLVED' });
-      expect(eligible.operating_max_basis_unknown).toMatchObject({ status: 'UNRESOLVED' });
+      for (const withheld of [
+        null,
+        controllerRecords.record,
+        { ...controllerRecords.verified, source_refs: [] },
+        { ...controllerRecords.verified, model: 'Different exact SKU' },
+      ]) {
+        expect(run(1, -10, 13, withheld).operating_max_basis_unknown).toMatchObject({
+          status: 'UNRESOLVED',
+        });
+      }
     } finally {
       await rm(root, { recursive: true });
     }
@@ -890,6 +1320,14 @@ describe('independent PDF layout production mechanisms', () => {
         ['DC input port supply', '18 to 34 VDC'],
         [output, output.startsWith('DC') ? '11 to 15 VDC' : '108 to 132 VAC'],
         ['DC conversion path regulated', 'From supply to load; isolated'],
+        ['DC conversion path regulated: operating mode', 'Charge'],
+        ['DC conversion path regulated: input DC voltage range', '18 to 34 VDC'],
+        ['DC conversion path regulated: output DC voltage range', '11 to 15 VDC'],
+        ['DC conversion path regulated: input current limit', '10 A'],
+        ['DC conversion path regulated: input power limit', '200 W'],
+        ['DC conversion path regulated: output current limit', '12 A'],
+        ['DC conversion path regulated: output power limit', '120 W'],
+        ['DC conversion path regulated: efficiency across the stated operating range', '90 %'],
       ]);
     const compatible = await prepareConverter('DC output port load');
     const incompatible = await prepareConverter('AC output port load');
@@ -897,7 +1335,20 @@ describe('independent PDF layout production mechanisms', () => {
       capabilities: [
         { id: 'regulated', type: 'dc_to_dc_conversion', port_ids: ['load', 'supply'] },
       ],
-      power_paths: [{ id: 'regulated', from_port: 'supply', to_port: 'load', isolated: true }],
+      power_paths: [
+        {
+          id: 'regulated',
+          from_port: 'supply',
+          to_port: 'load',
+          isolated: true,
+          dc_conversion: {
+            mode: 'charge',
+            maximum_input_a: 10,
+            maximum_output_w: 120,
+            efficiency_fraction: 0.9,
+          },
+        },
+      ],
       ports: [
         { id: 'load', voltage_v: { min: 11, max: 15 } },
         { id: 'supply', voltage_v: { min: 18, max: 34 } },
@@ -905,6 +1356,27 @@ describe('independent PDF layout production mechanisms', () => {
     });
     expect(incompatible.bridge.candidate?.component_data).toHaveProperty('ports');
     expect(incompatible.bridge.candidate?.component_data).not.toHaveProperty('power_paths');
+    const root = await mkdtemp(join(tmpdir(), 'expedition-dc-ordinary-'));
+    try {
+      const records = await admitTestProduct(compatible, root, {
+        approved_fields: ['ports', 'capabilities', 'power_paths'],
+        category: 'other',
+        product_role: 'other',
+      });
+      const source = { id: 'supply', voltage_v: 24, maximum_current_a: 6 };
+      expect(qualifyDcSource(source, records.unverified, 13, 'regulated')).toBeUndefined();
+      expect(qualifyDcSource(source, records.verified, 13, 'regulated')).toMatchObject({
+        efficiency: 0.9,
+        output_max_w: 120,
+        operating_status: 'unresolved',
+      });
+      expect(
+        qualifyDcSource({ ...source, voltage_v: 35 }, records.verified, 13, 'regulated')
+          ?.operating_status,
+      ).toBe('blocked');
+    } finally {
+      await rm(root, { recursive: true });
+    }
   });
   it('composes terminal, switch, monitoring, part, setting and protection scopes independently', async () => {
     const rows = [

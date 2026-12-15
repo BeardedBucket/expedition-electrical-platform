@@ -51,7 +51,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'qualification-automation.v2'
     | 'review-readiness.v1'
     | 'engineering-ingestion-contract.v1'
-    | 'engineering-ingestion-contract.v2';
+    | 'engineering-ingestion-contract.v2'
+    | 'engineering-ingestion-contract.v3';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -95,9 +96,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const reconcilePresentation =
+  const sourceBasis =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v2';
+    request.preparation_revision === 'engineering-ingestion-contract.v3';
+  const reconcilePresentation =
+    sourceBasis || request.preparation_revision === 'engineering-ingestion-contract.v2';
   const composeEngineering =
     reconcilePresentation || request.preparation_revision === 'engineering-ingestion-contract.v1';
   const retainPartialStructure =
@@ -105,6 +108,7 @@ export const prepareProductionIngestReview = async (
   const acquisition = await acquireOfficialSources({
     ...request,
     reviewed_publisher_catalog: composeEngineering ? request.reviewed_publisher_catalog : undefined,
+    reviewed_publisher_exact_model: sourceBasis,
   });
   const source_acquisitions = acquisition.artifact ? [acquisition.artifact] : [];
   const captured = [
@@ -184,6 +188,7 @@ export const prepareProductionIngestReview = async (
       {
         pdf_layout_version: archived ? '1.0.0' : '2.0.0',
         retain_pdf_conditional_context: retainPartialStructure,
+        qualify_pdf_dc_output: sourceBasis,
       },
     );
     const qualification = scopeSupply?.(original) ?? original;
@@ -200,6 +205,7 @@ export const prepareProductionIngestReview = async (
         document: extraction,
         intake: request.intake,
         qualifySupplyRange: !archived,
+        qualifySupplyMinimum: sourceBasis,
       });
       if (nativeReview) {
         document_extractions.push(nativeReview.document);
@@ -261,6 +267,7 @@ export const prepareProductionIngestReview = async (
     archived ? 'semantic-assertions.v7' : undefined,
     composeEngineering,
     reconcilePresentation,
+    sourceBasis,
   );
   const bridge = buildProductionProductCandidate({
     intake: request.intake,

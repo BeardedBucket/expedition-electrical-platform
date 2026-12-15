@@ -4,6 +4,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { buildPortableEngineeringEnvelope } from './engineering-envelope-replay.js';
+import { pvEnvelopeInputVersion } from './engineering-envelope.js';
 import type { PvInstallation } from './engineering-envelope.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
@@ -189,9 +190,10 @@ export function bindInstalledPv(
   // Null deliberately withholds numerical Ns/Np conclusions when hardware count,
   // identity or output port is unproven. A present envelope is a model diagnostic,
   // never an installed wiring assertion or manufacturer/installation approval.
+  const envelopeInputVersion = pvEnvelopeInputVersion(controller);
   const envelope = inventoryEstablished
     ? buildPortableEngineeringEnvelope({
-        schema_version: 'engineering-envelope-input.v1',
+        ...envelopeInputVersion,
         profiles: distinct.flatMap((r) => (r.engineering_profile ? [r.engineering_profile] : [])),
         pv: scenario.pv,
       })
@@ -209,7 +211,10 @@ export function bindInstalledPv(
       ? ('BLOCKED' as const)
       : ('UNRESOLVED' as const);
   const body = {
-    version: 'installed-pv-binding.v2' as const,
+    version:
+      envelopeInputVersion.schema_version === 'engineering-envelope-input.v2'
+        ? ('installed-pv-binding.v3' as const)
+        : ('installed-pv-binding.v2' as const),
     input,
     catalog,
     scenario,

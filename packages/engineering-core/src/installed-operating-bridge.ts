@@ -10,6 +10,7 @@ import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
+import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
 
 export interface InstalledOperatingScenario {
   version: 'installed-operating-scenario.v1';
@@ -180,6 +181,7 @@ function bindOperatingVersion(
     throw new Error('Ambiguous operating catalog');
   const scenario = JSON.parse(JSON.stringify(raw)) as InstalledOperatingScenario;
   const checks: OperatingCheck[] = [];
+  let publishedBatteryScope = false;
   const examined: ComponentLibraryRecord[] = [];
   for (const u of scenario.uses) {
     const add = (
@@ -235,7 +237,15 @@ function bindOperatingVersion(
           : p?.battery_operating?.discharge_range;
       const q =
         b.operation === 'charge' ? 'battery_cell_charge_range_c' : 'battery_discharge_range_c';
-      if (!p || !range || !supported(p, range.evidence_ids, q))
+      const published = !legacy && !!range?.source_basis_evidence;
+      publishedBatteryScope ||= published;
+      if (
+        !p ||
+        !range ||
+        (published
+          ? !verifiedPublishedBatteryTemperature(r, p, range, b.operation)
+          : !supported(p, range.evidence_ids, q))
+      )
         add(
           'battery_temperature_source_unknown',
           'UNRESOLVED',
@@ -532,9 +542,11 @@ function bindOperatingVersion(
   // Copies and content-bound reconstruction protect callers from mutable preview
   // objects. This gate can only add a failure/unknown; it never clears Phase 5.
   const content = {
-    version: legacy
-      ? ('installed-operating-binding.v1' as const)
-      : ('installed-operating-binding.v2' as const),
+    version: publishedBatteryScope
+      ? ('installed-operating-binding.v3' as const)
+      : legacy
+        ? ('installed-operating-binding.v1' as const)
+        : ('installed-operating-binding.v2' as const),
     assertion_scope: 'bounded-temperature-bank-permission-and-measurement' as const,
     scenario,
     catalog: JSON.parse(JSON.stringify(examined)) as ComponentLibraryRecord[],
@@ -580,9 +592,12 @@ function evaluateOperatingVersion(
 ) {
   const binding = bindOperatingVersion(input, catalog, scenario, legacy);
   const content = {
-    version: legacy
-      ? ('installed-operating-evaluation.v1' as const)
-      : ('installed-operating-evaluation.v2' as const),
+    version:
+      binding.version === 'installed-operating-binding.v3'
+        ? ('installed-operating-evaluation.v3' as const)
+        : legacy
+          ? ('installed-operating-evaluation.v1' as const)
+          : ('installed-operating-evaluation.v2' as const),
     original_input: JSON.parse(JSON.stringify(input)) as WholeSystemEvaluationInput,
     catalog: JSON.parse(JSON.stringify(catalog)) as ComponentLibraryRecord[],
     binding,
@@ -601,11 +616,15 @@ export function replayInstalledOperating(raw: unknown) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid operating replay');
   const r = raw as ReturnType<typeof evaluateInstalledOperating>;
   if (
-    !['installed-operating-evaluation.v1', 'installed-operating-evaluation.v2'].includes(r.version)
+    ![
+      'installed-operating-evaluation.v1',
+      'installed-operating-evaluation.v2',
+      'installed-operating-evaluation.v3',
+    ].includes(r.version)
   )
     throw new Error('Unsupported operating replay version');
-  // Historical diagnostics replay their original rule. Only fresh evaluation
-  // uses v2 applicability; replay never silently upgrades an archived decision.
+  // Native publication authority is opt-in through the new evidence marker.
+  // The historical snapshots retain the original rule and digest.
   const reconstructed = evaluateOperatingVersion(
     r.original_input,
     r.catalog,

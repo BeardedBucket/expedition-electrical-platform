@@ -1,19 +1,24 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { lstat, readFile, readdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parse } from 'yaml';
 import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   artifactDigest,
+  artifactReference,
   auditProductionIngestCoverage,
   bindProductionSupply,
   compareProductionCandidateToCanonical,
+  finalizeProductionIngest,
   prepareProductionIngestReview,
   productionPreparationCounts,
   projectAuthoredComponent,
+  readEngineeringVerificationPreview,
+  reviewPackageSnapshot,
+  verifyCanonicalEngineering,
   verifiedInstalledCoverageCheck,
 } from '../packages/ingestion/dist/index.js';
 import { deserializeJob } from '../packages/ingestion-runtime/dist/codec.js';
@@ -26,6 +31,7 @@ import {
   buildPortableEngineeringEnvelope,
   replayEngineeringEnvelope,
 } from '../packages/engineering-core/dist/engineering-envelope-replay.js';
+import { bindInstalledOperating } from '../packages/engineering-core/dist/installed-operating-bridge.js';
 
 const [manifestArgument, destinationArgument] = process.argv.slice(2);
 if (!manifestArgument || !destinationArgument)
@@ -88,7 +94,29 @@ const canonicalRecords = await readDirectory(
   },
 );
 
-const revision = 'engineering-ingestion-contract.v2';
+const revision = 'engineering-ingestion-contract.v3';
+const previousContractCheckpoint = join(
+  dirname(dirname(manifestPath)),
+  'engineering-ingestion-contract-integration-pr86',
+  'checkpoint-4f03127',
+  'CHATGPT_PRODUCT_INSPECTION.json',
+);
+const previousContractBytes = await readFile(previousContractCheckpoint);
+if (
+  hash(previousContractBytes) !==
+  'sha256:c1dad65012adb384f55ff88694c5152293d4dd5caa0594c395f7bc96ed6eb698'
+)
+  throw Error('The accepted engineering-ingestion checkpoint changed.');
+const historicalPvReplay = JSON.parse(previousContractBytes).synthetic_pv_voltage.cases.map(
+  ({ receipt }) => {
+    if (receipt.schema_version !== 'portable-engineering-envelope.v2')
+      throw Error('The previous PV checkpoint has an unexpected replay revision.');
+    return {
+      schema_version: receipt.schema_version,
+      digest: replayEngineeringEnvelope(receipt).digest,
+    };
+  },
+);
 const records = [];
 const engineeringReceipts = [];
 const contractPath = join(repository, 'docs', 'MANUFACTURER_INGESTION_RECONCILIATION.md');
@@ -124,7 +152,18 @@ function auditBlockingLayer(observation) {
     return 'exact_current_consumer_witness_unavailable';
   return undefined;
 }
-async function fictionalPvPublication({ manufacturer, model, code, rows, format, id, host }) {
+async function fictionalPublication({
+  manufacturer,
+  model,
+  code,
+  rows,
+  format,
+  id,
+  host,
+  category,
+  productRole,
+  approvedFields = ['engineering_profile'],
+}) {
   const uri = `https://${host}.example.test/specification`;
   const product = {
     '@type': 'Product',
@@ -186,10 +225,11 @@ async function fictionalPvPublication({ manufacturer, model, code, rows, format,
   });
   if (
     prepared.status !== 'review_ready' ||
-    !prepared.bridge.candidate?.component_data.engineering_profile
+    !prepared.bridge.candidate ||
+    !approvedFields.every((field) => prepared.bridge.candidate.field_evidence[field]?.length)
   )
     throw Error(`The project-authored publication for ${model} failed to compose.`);
-  return {
+  const report = {
     source_uri: uri,
     source_html: text,
     source_digest: hash(bytes),
@@ -200,10 +240,66 @@ async function fictionalPvPublication({ manufacturer, model, code, rows, format,
     proposals: prepared.proposals,
     profile: prepared.bridge.candidate.component_data.engineering_profile,
   };
+  if (!category) return report;
+  // Isolated fictional promotion uses the normal approval, write and separate
+  // verification implementation. Real retained-source records stay read-only.
+  if (!id.startsWith('fixture.') || !uri.endsWith('.example.test/specification'))
+    throw Error('Fictional publication admission requires a fixture-only identity.');
+  const isolatedRoot = await mkdtemp(join(destination, '.fictional-canonical-'));
+  if (
+    dirname(isolatedRoot) !== destination ||
+    !basename(isolatedRoot).startsWith('.fictional-canonical-')
+  )
+    throw Error('Unexpected fictional fixture directory.');
+  try {
+    const approval = {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: `approval.${id}`,
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'reviewer.fictional-handoff',
+      decision: 'approved',
+      reviewed_at: date,
+      promotion_decisions: {
+        approved_fields: approvedFields,
+        evidence_acknowledged: true,
+        product_role: productRole ?? (category === 'solar_panel' ? 'other' : category),
+        category,
+      },
+    };
+    const finalization = await finalizeProductionIngest(prepared, approval, {
+      destinationRoot: isolatedRoot,
+      write: true,
+    });
+    const origin = { job_id: id, approval, finalization };
+    const unverified = await readEngineeringVerificationPreview(isolatedRoot, origin);
+    const event = await verifyCanonicalEngineering({
+      root: isolatedRoot,
+      origin,
+      expected_snapshot: unverified.snapshot,
+      operator_label: 'Fictional inspection engineering reviewer',
+      recorded_at: date,
+    });
+    const verified = await readEngineeringVerificationPreview(isolatedRoot, origin);
+    if (unverified.current || !verified.current)
+      throw Error('Fictional verification did not replay.');
+    return {
+      ...report,
+      approval,
+      verification_event: event,
+      record: verified.record,
+      unverified_record: unverified.record,
+      profile: verified.record.engineering_profile,
+    };
+  } finally {
+    await rm(isolatedRoot, { recursive: true });
+  }
 }
 
 const fictionalTrackerPublication = () =>
-  fictionalPvPublication({
+  fictionalPublication({
     id: 'fixture.tracker-replay',
     host: 'tracker-fixture',
     manufacturer: 'Fictional Array Controls',
@@ -217,13 +313,14 @@ const fictionalTrackerPublication = () =>
 
 async function fictionalVoltageReceipts() {
   const conditions = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
-  const module = await fictionalPvPublication({
+  const module = await fictionalPublication({
     id: 'fixture.voltage-module',
     host: 'volt-fixture-module',
     manufacturer: 'Fictional River Panels',
     model: 'Trillium Module',
     code: 'TR-30',
     format: 'table',
+    category: 'solar_panel',
     rows: [
       [`Open-circuit voltage (${conditions})`, '20 V'],
       [`Vmp (${conditions})`, '17 V'],
@@ -231,18 +328,20 @@ async function fictionalVoltageReceipts() {
       ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
       ['Voc measurement uncertainty', '2 %'],
       ['Vmp measurement uncertainty', '1 %'],
+      ['Maximum module system voltage', '25 V'],
     ],
   });
-  const controller = await fictionalPvPublication({
+  const controller = await fictionalPublication({
     id: 'fixture.voltage-controller',
     host: 'volt-fixture-controller',
     manufacturer: 'Fictional Creek Controls',
     model: 'Brook Regulator',
     code: 'BK-31',
+    category: 'solar_charge_controller',
     rows: [
       ['Tracker primary: input terminals', 'pv-in'],
       ['Tracker primary: absolute open-circuit voltage', '45 V'],
-      ['MPPT primary: Vmp operating voltage range', '14 to 42 VDC'],
+      ['MPPT primary: operating voltage window (Vmp)', '14 to 21 VDC'],
       ['MPPT primary: startup voltage above battery', '3 V'],
     ],
   });
@@ -251,14 +350,27 @@ async function fictionalVoltageReceipts() {
   // and the 2% upper uncertainty yields 23.256 V per module. Outside the
   // published cell-temperature domain, the check must abstain.
   const cases = [
-    { series_count: 1, cell_min_c: -10, expected_status: 'ELIGIBLE', expected_v: 23.256 },
-    { series_count: 2, cell_min_c: -10, expected_status: 'BLOCKED', expected_v: 46.512 },
-    { series_count: 1, cell_min_c: -30, expected_status: 'UNRESOLVED' },
+    {
+      series_count: 1,
+      cell_min_c: -10,
+      expected_status: 'ELIGIBLE',
+      expected_v: 23.256,
+      upper_status: 'ELIGIBLE',
+    },
+    {
+      series_count: 2,
+      cell_min_c: -10,
+      expected_status: 'BLOCKED',
+      expected_v: 46.512,
+      upper_status: 'BLOCKED',
+    },
+    { series_count: 1, cell_min_c: -30, expected_status: 'UNRESOLVED', upper_status: 'UNRESOLVED' },
   ].map((expectation) => {
     const receipt = replayEngineeringEnvelope(
       buildPortableEngineeringEnvelope({
-        schema_version: 'engineering-envelope-input.v1',
+        schema_version: 'engineering-envelope-input.v2',
         profiles: [module.profile, controller.profile],
+        pv_controller_record: controller.record,
         pv: {
           controller_id: controller.profile.component_id,
           strings: [
@@ -282,17 +394,179 @@ async function fictionalVoltageReceipts() {
       }),
     );
     const check = receipt.result.checks.find((item) => item.code === 'absolute_cold_voc');
+    const upper = receipt.result.checks.find((item) => item.code === 'operating_upper_voltage');
     const matched =
       check?.status === expectation.expected_status &&
       (expectation.expected_v === undefined
         ? check.actual === undefined
         : // IEEE-754 arithmetic need only agree to one microvolt in this receipt.
           Math.abs(check.actual - expectation.expected_v) < 0.000001);
-    if (!matched || (expectation.expected_v !== undefined && check.limit !== 45))
+    if (
+      !matched ||
+      upper?.status !== expectation.upper_status ||
+      (expectation.expected_v !== undefined && check.limit !== 45)
+    )
       throw Error('The fictional PV voltage receipt did not match its independent premise.');
-    return { expectation, matched, check, receipt };
+    return { expectation, matched, check, upper, receipt };
   });
   return { module, controller, cases };
+}
+
+async function fictionalBatteryReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.thermal-battery',
+    host: 'thermal-fixture-battery',
+    manufacturer: 'Fictional Battery Works',
+    model: 'CW-30',
+    code: 'CW-30',
+    category: 'battery',
+    rows: [
+      ['Permitted cell temperature while charging', '5 to 45 °C; after heating'],
+      ['Charge BMS low-temperature cutoff at cell', 'Trip at -4 °C; resume at 7 °C'],
+    ],
+  });
+  const input = {
+    requirements: {},
+    architecture: {
+      installation: { component_instances: [{ id: 'pack', component_id: product.record.id }] },
+    },
+  };
+  const cases = [
+    [
+      'at lower endpoint',
+      5,
+      'battery_cell',
+      'after_heating',
+      true,
+      'battery_temperature_range',
+      'ELIGIBLE',
+    ],
+    [
+      'below lower endpoint',
+      4,
+      'battery_cell',
+      'after_heating',
+      true,
+      'battery_temperature_range',
+      'BLOCKED',
+    ],
+    [
+      'ambient reading',
+      10,
+      'ambient',
+      'after_heating',
+      true,
+      'battery_temperature_location_unknown',
+      'UNRESOLVED',
+    ],
+    [
+      'heater state unestablished',
+      10,
+      'battery_cell',
+      'not_after_heating',
+      true,
+      'battery_heating_context_unknown',
+      'UNRESOLVED',
+    ],
+    [
+      'approval and write without verification',
+      10,
+      'battery_cell',
+      'after_heating',
+      false,
+      'battery_temperature_source_unknown',
+      'UNRESOLVED',
+    ],
+  ].map(([label, value_c, measurement_point, heater_state, verified, code, expected]) => {
+    const receipt = bindInstalledOperating(
+      input,
+      [verified ? product.record : product.unverified_record],
+      {
+        version: 'installed-operating-scenario.v1',
+        uses: [
+          {
+            instance_id: 'pack',
+            battery: {
+              operation: 'charge',
+              heater_state,
+              requires_bms_recovery: true,
+              temperature: {
+                value_c,
+                measurement_point,
+                rationale: 'Independent fictional installation premise',
+              },
+            },
+          },
+        ],
+      },
+    );
+    const check = receipt.checks.find((item) => item.code === code);
+    if (
+      check?.status !== expected ||
+      receipt.checks.find((item) => item.code === 'bms_recovery_unmodeled')?.status !== 'UNRESOLVED'
+    )
+      throw Error(`Fictional battery check differs from the independent premise for ${label}.`);
+    return { label, expected, check, receipt };
+  });
+  return { product, cases };
+}
+
+async function fictionalDependencyReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.communications-mounting-kit',
+    host: 'communication-kit-fixture',
+    manufacturer: 'Fictional Ridge Controls',
+    model: 'Ridge Installation Pack',
+    code: 'RP-70',
+    category: 'other',
+    approvedFields: ['engineering_profile', 'installation_requirements'],
+    rows: [
+      ['Mounting orientation upright', 'Body axes xyz; permitted surface: bulkhead'],
+      ['Clearance for upright: ventilation', 'Before 0, 0, 15 mm; after 0, 0, 30 mm; required'],
+      ['Kit includes BK-14', '2 supplied'],
+      ['Assembled weight basis', 'Includes kit contents'],
+      [
+        'Communication accessory required for remote monitoring',
+        '1 x Summit Electrics, model Network Bridge, order code NB-18; hardware revision R2; protocol LinkBus/2',
+      ],
+    ],
+  });
+  const peer = {
+    component_id: 'summit-electrics.nb-18',
+    model: 'Network Bridge',
+    revision: 'R2',
+    protocol: 'LinkBus/2',
+    count: 1,
+  };
+  const cases = [
+    ['exact published dependency', [peer], 'assembly_protocol', 'ELIGIBLE'],
+    ['wrong protocol', [{ ...peer, protocol: 'LinkBus/1' }], 'assembly_protocol', 'BLOCKED'],
+    [
+      'wrong peer model',
+      [{ ...peer, model: 'Network Bridge Plus' }],
+      'assembly_identity_count',
+      'BLOCKED',
+    ],
+    ['dependency absent', [], 'assembly_member_missing', 'UNRESOLVED'],
+  ].map(([label, installed_modules, code, expected]) => {
+    const receipt = replayEngineeringEnvelope(
+      buildPortableEngineeringEnvelope({
+        schema_version: 'engineering-envelope-input.v1',
+        profiles: [product.profile],
+        operating: {
+          component_id: product.profile.component_id,
+          mode: 'remote-monitoring',
+          demands: [],
+          installed_modules,
+        },
+      }),
+    );
+    const check = receipt.result.checks.find((item) => item.code === code);
+    if (check?.status !== expected || receipt.result.installation_safety !== 'not_evaluated')
+      throw Error(`Fictional dependency check differs from the independent premise for ${label}.`);
+    return { label, expected, check, receipt };
+  });
+  return { product, cases };
 }
 
 for (const record of pinned.records) {
@@ -538,6 +812,9 @@ const inspection = {
   historical_engineering_receipts: previousInspection.engineering_consumer_results,
   current_engineering_receipts: engineeringReceipts,
   synthetic_pv_voltage: await fictionalVoltageReceipts(),
+  synthetic_battery_operating: await fictionalBatteryReceipt(),
+  synthetic_communications_dependency: await fictionalDependencyReceipt(),
+  historical_pv_envelope_replay: historicalPvReplay,
   historical_preservation: previousInspection.preservation,
   records,
   omissions,
@@ -558,7 +835,7 @@ const markdown = [
   '',
   `Current engineering receipts generated from replayed candidates: ${engineeringReceipts.length}.`,
   '',
-  'The JSON also contains fictional manufacturer publications, their composed candidates, and three replayed checks for cold open-circuit voltage.',
+  'The JSON also contains fictional publication, isolated admission, verification and consumer receipts for PV operating voltage, battery charging temperature and a communications accessory dependency.',
   '',
   '## Contract coverage',
   '',
@@ -599,6 +876,7 @@ const packageManifest = {
   retained_reference_inputs: [
     [previousInspectionPath, previousInspectionBytes],
     [previousExecutionPath, previousExecutionBytes],
+    [previousContractCheckpoint, previousContractBytes],
   ].map(([file, bytes]) => ({ file: basename(file), bytes: bytes.length, sha256: hash(bytes) })),
   outputs: Object.entries(outputTexts).map(([file, text]) => ({
     file,

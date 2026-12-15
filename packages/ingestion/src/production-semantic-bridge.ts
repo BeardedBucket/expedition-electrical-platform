@@ -27,13 +27,29 @@ import {
 import { classifyRetainedEvidenceProposal } from './retained-evidence-rules.js';
 import { SEMANTIC_RULE_INTERPRETER, type SemanticInterpreter } from './semantic-rules.js';
 import { isQualificationProvenance } from './qualified-context.js';
-import { productionPvProposals, isProductionPvComposition } from './production-pv-composition.js';
-import { PV_LIMITS_COMPOSITION_REVISION } from './production-pv-member-meaning.js';
+import {
+  productionPvProposals,
+  isProductionPvComposition,
+  PV_BASIS_COMPOSITION_REVISION,
+} from './production-pv-composition.js';
+import {
+  PV_LIMITS_COMPOSITION_REVISION,
+  PV_MEASUREMENT_CONTEXT_REVISION,
+  PV_PHYSICAL_COMPOSITION_REVISION,
+} from './production-pv-member-meaning.js';
 import {
   productionComponentProposals,
   isProductionComponentStructure,
   COMPONENT_CONSTRAINTS_REVISION,
+  BATTERY_BANK_COMPOSITION_REVISION,
+  DC_OPERATING_COMPOSITION_REVISION,
 } from './production-component-structure.js';
+import { INSTALLATION_LAYOUT_REVISION } from './production-installation-layout.js';
+import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import {
+  isNativeProfileComposition,
+  productionNativeProfileProposals,
+} from './production-native-profile.js';
 import type { CanonicalQualifiedValue, JsonValue } from './contracts.js';
 import {
   parseContextualMeasurement,
@@ -54,12 +70,36 @@ export function hasProductionEngineeringComposition(
 }
 
 export const hasProductionPresentationReconciliation = (proposals: readonly SemanticProposal[]) =>
-  proposals.some((proposal) =>
-    [
-      PRESENTATION_BRIDGE_REVISION,
-      PV_LIMITS_COMPOSITION_REVISION,
-      COMPONENT_CONSTRAINTS_REVISION,
-    ].includes(proposal.provenance.rule_version ?? ''),
+  proposals.some(
+    (proposal) =>
+      isNativeProfileComposition(proposal.provenance.rule_version) ||
+      [
+        PRESENTATION_BRIDGE_REVISION,
+        PV_LIMITS_COMPOSITION_REVISION,
+        PV_BASIS_COMPOSITION_REVISION,
+        PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_PHYSICAL_COMPOSITION_REVISION,
+        COMPONENT_CONSTRAINTS_REVISION,
+        BATTERY_BANK_COMPOSITION_REVISION,
+        INSTALLATION_LAYOUT_REVISION,
+        AC_OPERATION_COMPOSITION_REVISION,
+        DC_OPERATING_COMPOSITION_REVISION,
+      ].includes(proposal.provenance.rule_version ?? ''),
+  );
+
+export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[]) =>
+  proposals.some(
+    (proposal) =>
+      isNativeProfileComposition(proposal.provenance.rule_version) ||
+      [
+        PV_BASIS_COMPOSITION_REVISION,
+        PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_PHYSICAL_COMPOSITION_REVISION,
+        BATTERY_BANK_COMPOSITION_REVISION,
+        INSTALLATION_LAYOUT_REVISION,
+        AC_OPERATION_COMPOSITION_REVISION,
+        DC_OPERATING_COMPOSITION_REVISION,
+      ].includes(proposal.provenance.rule_version ?? ''),
   );
 
 export const buildProductionSemanticProposals = (
@@ -67,6 +107,7 @@ export const buildProductionSemanticProposals = (
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
   composeEngineering = false,
   reconcilePresentation = false,
+  sourceBasis = false,
 ): readonly SemanticProposal[] => {
   const proposals = buildSemanticAssertionProposals(
     input,
@@ -124,8 +165,9 @@ export const buildProductionSemanticProposals = (
         });
   const structured = composeEngineering
     ? [
-        ...productionPvProposals(input, reconcilePresentation),
-        ...productionComponentProposals(input, reconcilePresentation),
+        ...productionPvProposals(input, reconcilePresentation, sourceBasis),
+        ...productionComponentProposals(input, reconcilePresentation, sourceBasis),
+        ...(sourceBasis ? productionNativeProfileProposals(input) : []),
       ]
     : [];
   const interpretedFacts = new Set(

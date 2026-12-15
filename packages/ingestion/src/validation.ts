@@ -18,7 +18,10 @@ import {
   type QualifiedFactArtifact,
 } from './production-contracts.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
-import { composeProductionPvProfile } from './production-pv-composition.js';
+import {
+  composeAutomaticEngineeringProfile,
+  isNativeProfileFact,
+} from './production-native-profile.js';
 import {
   composeComponentStructure,
   isComponentStructureTarget,
@@ -605,7 +608,7 @@ export const validateProductCandidate = (
         throw new Error('Atomic profile needs complete source support');
       if (!checkAuthoredCandidateProof(candidate, sources, facts, authoredPreview)) {
         const proof = support[0]!.human_source?.human_source;
-        const automatic = support.every((fact) => fact.pv_reference_source);
+        const automatic = support.every(isNativeProfileFact);
         if (!automatic && !proof)
           throw new Error('Atomic profile requires source-adjudication proof');
         if (
@@ -616,7 +619,7 @@ export const validateProductCandidate = (
         )
           throw new Error('Atomic profile intake/identity mismatch');
         const rebuilt = automatic
-          ? composeProductionPvProfile(
+          ? composeAutomaticEngineeringProfile(
               candidate.identity,
               canonicalIdFor(candidate),
               support,
