@@ -68,6 +68,18 @@ type TrackerObservation = { key: string; tracker: string } & (
   | { member: 'input_sharing'; permission: 'permitted' | 'prohibited' }
   | { member: 'absolute_voc_v' | 'max_isc_a'; value: number }
   | {
+      member: 'terminal_limit';
+      terminal: string;
+      quantity: 'max_isc_a' | 'max_imp_a';
+      value: number;
+    }
+  | {
+      member: 'conditional_power';
+      battery_v: number;
+      value: number;
+      clipping: 'permitted' | 'prohibited';
+    }
+  | {
       member: 'operating_range';
       min: number;
       max: number;
@@ -198,6 +210,83 @@ function controllerObservation(fact: QualifiedFactArtifact): ObservationResult |
   return !unit && position >= 0
     ? { key, observation: { key, controller_limit: member, value: position === 0 } }
     : { key, reason: 'Positive and negative controller claims need an explicit source statement.' };
+}
+
+function trackerDutyObservation(source: QualifiedFactArtifact): ObservationResult | undefined {
+  const fact = reviewedStructureView(source);
+  const header = /^(?:pv tracker|tracker|mppt) ([a-z0-9][a-z0-9._-]*): (.+)$/i.exec(
+    fact.metadata.source_label?.trim() ?? '',
+  );
+  if (!header) return undefined;
+  const tracker = header[1].toLowerCase();
+  const terminal =
+    /^terminal ([a-z0-9][a-z0-9._-]*) maximum (operating|short-circuit) current$/i.exec(header[2]);
+  const load = /^maximum array reference power$/i.test(header[2]);
+  if (!terminal && !load) return undefined;
+  const terminalId = terminal?.[1].toLowerCase();
+  const quantity = terminal?.[2].toLowerCase() === 'operating' ? 'max_imp_a' : 'max_isc_a';
+  const value = String(fact.metadata.raw_value).trim();
+  const powerRow = load
+    ? /^(\d+(?:\.\d+)?)\s*W for (\d+(?:\.\d+)?)\s*V battery class;\s*clipping (permitted|prohibited)$/i.exec(
+        value,
+      )
+    : null;
+  const battery = Number(powerRow?.[2]);
+  const key = `trackers.${tracker}.${terminal ? `terminal.${terminalId}.${quantity}` : `conditional_power.${battery}`}`;
+  if (
+    !exactSourceFact(fact) ||
+    fact.metadata.alternative_interpretations?.length ||
+    sourceConditions(fact).some(
+      (context) => !/^pv (?:input|tracker) specifications$/i.test(context),
+    )
+  )
+    return { key, reason: 'Exact tracker and condition scope are required.' };
+  const unit = fact.metadata.source_unit?.toUpperCase();
+  if (terminalId) {
+    const matched = /^(\d+(?:\.\d+)?)\s*A$/i.exec(value);
+    const current = Number(matched?.[1]);
+    return current > 0 && Number.isFinite(current) && (!unit || unit === 'A')
+      ? {
+          key,
+          observation: {
+            key,
+            tracker,
+            member: 'terminal_limit',
+            terminal: terminalId,
+            quantity,
+            value: current,
+          },
+        }
+      : {
+          key,
+          reason: 'A physical input current must carry its exact terminal, quantity and units.',
+        };
+  }
+  const power = Number(powerRow?.[1]);
+  if (
+    !powerRow ||
+    battery <= 0 ||
+    !Number.isFinite(battery) ||
+    power <= 0 ||
+    !Number.isFinite(power) ||
+    (unit && unit !== 'W')
+  )
+    return {
+      key,
+      reason:
+        'The source must establish battery class, reference power, and explicit clipping permission.',
+    };
+  return {
+    key,
+    observation: {
+      key,
+      tracker,
+      member: 'conditional_power',
+      battery_v: battery,
+      value: power,
+      clipping: powerRow[3].toLowerCase() === 'permitted' ? 'permitted' : 'prohibited',
+    },
+  };
 }
 
 function trackerObservation(
@@ -562,7 +651,9 @@ export function productionPvProposals(
     const read =
       measured.get(fact.id) ??
       readPvObservation(fact, extended, sourceBasis) ??
-      (controllerLimits ? controllerObservation(fact) : undefined);
+      (controllerLimits
+        ? (controllerObservation(fact) ?? trackerDutyObservation(fact))
+        : undefined);
     if (read) groups.set(read.key, [...(groups.get(read.key) ?? []), { fact, read }]);
   }
   const scoped = [...groups.values()].flat().filter(({ read }) => read.observation);
@@ -615,17 +706,22 @@ export function productionPvProposals(
         (!('supplement' in item) || hasReference(fact, item.quantity)) &&
         (!('physical_limit' in item) || hasModuleReference(fact)) &&
         (!('member' in item) ||
-          item.member !== 'input_sharing' ||
+          !['input_sharing', 'terminal_limit', 'conditional_power'].includes(item.member) ||
           baseRows.some(
             ({ fact: baseFact, read: base }) =>
               base.key === `trackers.${item.tracker}.terminal_ids` &&
-              baseFact.source_capture.digest === fact.source_capture.digest,
+              baseFact.source_capture.digest === fact.source_capture.digest &&
+              (item.member !== 'terminal_limit' ||
+                (base.observation &&
+                  'terminals' in base.observation &&
+                  base.observation.terminals.includes(item.terminal))),
           ))
       );
     });
     const meanings = new Set(usable.map(({ read }) => deterministicSerialize(read.observation)));
     const trackerMember = member.startsWith('trackers.');
     const controllerMember = member.startsWith('controller.');
+    const trackerDuty = trackerMember && /\.(?:terminal|conditional_power)\./.test(member);
     const terminalConflict = usable.some(({ read }) => {
       const item = read.observation;
       return (
@@ -639,7 +735,9 @@ export function productionPvProposals(
       meanings.size > 1 || terminalConflict || (!trackerMember && referenceGroups.size > 1);
     const needsCompleteScope =
       sourceBasis &&
-      (isPvPhysicalMember(member) || /\.(?:operating_range|input_sharing)$/.test(member));
+      (isPvPhysicalMember(member) ||
+        trackerDuty ||
+        /\.(?:operating_range|input_sharing)$/.test(member));
     const canCompose =
       !!usable.length &&
       !conflicting &&
@@ -698,17 +796,18 @@ export function productionPvProposals(
       ].sort(),
       provenance: {
         method: 'rule' as const,
-        rule_version: controllerMember
-          ? PV_CONTROLLER_COMPOSITION_REVISION
-          : ordered.some(({ fact }) => measured.has(fact.id))
-            ? PV_MEASUREMENT_CONTEXT_REVISION
-            : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
-              ? PV_PHYSICAL_COMPOSITION_REVISION
-              : sourceBasis && trackerMember && member.endsWith('.operating_range')
-                ? PV_BASIS_COMPOSITION_REVISION
-                : isExtendedMember(member)
-                  ? PV_LIMITS_COMPOSITION_REVISION
-                  : PV_COMPOSITION_REVISION,
+        rule_version:
+          controllerMember || trackerDuty
+            ? PV_CONTROLLER_COMPOSITION_REVISION
+            : ordered.some(({ fact }) => measured.has(fact.id))
+              ? PV_MEASUREMENT_CONTEXT_REVISION
+              : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
+                ? PV_PHYSICAL_COMPOSITION_REVISION
+                : sourceBasis && trackerMember && member.endsWith('.operating_range')
+                  ? PV_BASIS_COMPOSITION_REVISION
+                  : isExtendedMember(member)
+                    ? PV_LIMITS_COMPOSITION_REVISION
+                    : PV_COMPOSITION_REVISION,
         rationale: reason,
       },
     };
@@ -756,7 +855,7 @@ export function composeProductionPvProfile(
     const observation =
       qualified &&
       (controllerRevision
-        ? controllerObservation(qualified)
+        ? (controllerObservation(qualified) ?? trackerDutyObservation(qualified))
         : (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))
       )?.observation;
     const owner = qualified?.metadata.applicability;
@@ -877,6 +976,35 @@ export function composeProductionPvProfile(
         };
       } else if (observation.member === 'input_sharing') {
         entry.input_sharing = observation.permission;
+      } else if (observation.member === 'terminal_limit') {
+        entry.terminal_limits ??= [];
+        const terminal = entry.terminal_limits.find(({ id }) => id === observation.terminal) ?? {
+          id: observation.terminal,
+        };
+        if (!entry.terminal_limits.includes(terminal)) entry.terminal_limits.push(terminal);
+        const key = observation.quantity;
+        terminal[key] = {
+          value: observation.value,
+          unit: 'A',
+          evidence_ids: [...(terminal[key]?.evidence_ids ?? []), id].sort(),
+        };
+      } else if (observation.member === 'conditional_power') {
+        entry.power_limits ??= [];
+        const previous = entry.power_limits.find(
+          ({ battery_nominal_v }) => battery_nominal_v.value === observation.battery_v,
+        );
+        const ids = [...(previous?.evidence_ids ?? []), id].sort();
+        if (previous) {
+          previous.evidence_ids = ids;
+          previous.battery_nominal_v.evidence_ids = [...ids];
+          previous.max_pmax_w.evidence_ids = [...ids];
+        } else
+          entry.power_limits.push({
+            battery_nominal_v: { value: observation.battery_v, unit: 'V', evidence_ids: [...ids] },
+            max_pmax_w: { value: observation.value, unit: 'W', evidence_ids: [...ids] },
+            clipping: observation.clipping,
+            evidence_ids: ids,
+          });
       } else if (observation.member === 'operating_range') {
         entry.operating_min_v = {
           value: observation.min,
@@ -940,7 +1068,16 @@ export function composeProductionPvProfile(
     )
       throw Error('Tracker input sharing requires exact terminal ownership.');
     profile.trackers = [...trackers.values()].sort((a, b) => a.id.localeCompare(b.id));
-    for (const tracker of profile.trackers) tracker.evidence_ids.sort();
+    for (const tracker of profile.trackers) {
+      tracker.evidence_ids.sort();
+      if (
+        tracker.terminal_limits?.some(({ id }) => !tracker.terminal_ids?.includes(id)) ||
+        (tracker.power_limits?.length && !tracker.terminal_ids?.length)
+      )
+        throw Error('Tracker duties require their exact named terminal inventory.');
+      tracker.terminal_limits?.sort((a, b) => a.id.localeCompare(b.id));
+      tracker.power_limits?.sort((a, b) => a.battery_nominal_v.value - b.battery_nominal_v.value);
+    }
   }
   return parseEngineeringProfile(profile);
 }

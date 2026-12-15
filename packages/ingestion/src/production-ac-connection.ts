@@ -14,11 +14,51 @@ export function acConnectionIsBound(
   equipment: Equipment,
   structure: Pick<
     ComponentLibraryRecord,
-    'switching' | 'conductive_relationships' | 'physical_connection_model' | 'power_paths'
+    | 'switching'
+    | 'conductive_relationships'
+    | 'physical_connection_model'
+    | 'power_paths'
+    | 'connection_points'
   >,
 ) {
   const { switching, conductive_relationships, physical_connection_model, power_paths } = structure;
   const configurations = new Map(switching?.configurations.map((item) => [item.id, item]));
+  if (
+    equipment.inverter_coordination?.some(
+      ({ communication_point_id }) =>
+        !structure.connection_points?.some(
+          (point) =>
+            point.id === communication_point_id && point.connection_kind === 'mating_connector',
+        ),
+    )
+  )
+    return false;
+  const split = equipment.split_phase;
+  if (split) {
+    const ports = new Set(Object.values(equipment.ports));
+    const points = new Map(structure.connection_points?.map((item) => [item.id, item]));
+    const contacts = new Set(conductive_relationships?.map(({ id }) => id));
+    if (
+      !Object.entries(split.terminals).every(
+        ([port, assignments]) =>
+          ports.has(port) &&
+          Object.values(assignments).every(
+            (point) =>
+              points.has(point) &&
+              (points.get(point)?.port_id === port ||
+                physical_connection_model?.groups.some(
+                  ({ port_id, terminal_ids }) => port_id === port && terminal_ids.includes(point),
+                )),
+          ),
+      ) ||
+      !Object.keys(split.port_operating_applications ?? {}).every((port) =>
+        Object.hasOwn(split.terminals, port),
+      ) ||
+      !Object.keys(split.contact_operating_applications ?? {}).every((id) => contacts.has(id)) ||
+      split.common_trip?.some((id) => !contacts.has(id))
+    )
+      return false;
+  }
   if (equipment.bond_relationship_id) {
     const bond = conductive_relationships?.find(({ id }) => id === equipment.bond_relationship_id);
     const terminals = new Map(

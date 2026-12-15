@@ -43,7 +43,11 @@ import {
   planAcPoint,
 } from '../packages/engineering-core/dist/ac-design-operating.js';
 import { planWithFittedAcLoss } from '../packages/engineering-core/dist/ac-fitted-operation.js';
-import { qualifiedAcProfile } from '../packages/engineering-core/dist/ac-design-fitting.js';
+import {
+  acInstallationInventory,
+  acPointConductor,
+  qualifiedAcProfile,
+} from '../packages/engineering-core/dist/ac-design-fitting.js';
 import { dcFaultQualification } from '../packages/engineering-core/dist/installed-circuit.js';
 import { compareTimeCurrentSelectivity } from '../packages/engineering-core/dist/protective-device-time-current.js';
 import { hasCurrentCanonicalVerification } from '../packages/engineering-core/dist/canonical-verification.js';
@@ -51,7 +55,11 @@ import { evaluateInstalledInteraction } from '../packages/engineering-core/dist/
 import { interpretInstalledCommunicationSystem } from '../packages/engineering-core/dist/installed-communication-interpretation.js';
 import { evaluateInstalledCommunicationRequirements } from '../packages/engineering-core/dist/installed-communication-requirements.js';
 import { captiveKeyStates } from '../packages/engineering-core/dist/circuit-demand-evidence.js';
-import { exactPvInputChecks } from '../packages/engineering-core/dist/pv-controller-operating.js';
+import { qualifyAcCoordination } from '../packages/engineering-core/dist/ac-inverter-coordination.js';
+import {
+  exactPvInputChecks,
+  pvControllerOperating,
+} from '../packages/engineering-core/dist/pv-controller-operating.js';
 
 const [manifestArgument, destinationArgument] = process.argv.slice(2);
 if (!manifestArgument || !destinationArgument)
@@ -468,10 +476,14 @@ async function fictionalVoltageReceipts() {
     rows: [
       [`Open-circuit voltage (${conditions})`, '20 V'],
       [`Vmp (${conditions})`, '17 V'],
+      [`Isc (${conditions})`, '5 A'],
+      [`Imp (${conditions})`, '4.5 A'],
+      [`Pmax (${conditions})`, '75 W'],
       ['Temperature coefficient of Voc', '-0.4 %/K; valid over -20 °C to 70 °C cell temperature'],
       ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
       ['Voc measurement uncertainty', '2 %'],
       ['Vmp measurement uncertainty', '1 %'],
+      ['Pmax measurement uncertainty', '1 %'],
       ['Maximum module system voltage', '25 V'],
     ],
   });
@@ -482,14 +494,38 @@ async function fictionalVoltageReceipts() {
     model: 'Brook Regulator',
     code: 'BK-31',
     category: 'solar_charge_controller',
-    approvedFields: ['engineering_profile', 'ports'],
+    approvedFields: ['engineering_profile', 'ports', 'capabilities', 'power_paths'],
     rows: [
       ['DC input power port pv-in', '12 to 28 VDC'],
+      ['DC output power port battery', '10 to 15 VDC'],
+      ['DC input port pv-in: maximum operating current', '12 A'],
+      ['DC input port pv-in: maximum operating power', '150 W'],
+      ['DC output port battery: maximum operating current', '10 A'],
+      ['DC output port battery: maximum operating power', '115 W'],
       ['PV input port pv-in: maximum open-circuit voltage', '30 VDC'],
+      ['Solar conversion path tracking', 'From pv-in to battery'],
+      ...[
+        ['input voltage range', '12 to 28 VDC'],
+        ['output voltage range', '10 to 15 VDC'],
+        ['maximum input current', '12 A'],
+        ['maximum input power', '150 W'],
+        ['maximum output current', '10 A'],
+        ['maximum output power', '115 W'],
+        ['fixed efficiency', '94%'],
+        ['mode', 'Charge'],
+      ].map(([label, value]) => ['Solar conversion path tracking: ' + label, value]),
       ['Tracker primary: input terminals', 'pv-in'],
       ['Tracker primary: absolute open-circuit voltage', '45 V'],
       ['MPPT primary: operating voltage window (Vmp)', '14 to 21 VDC'],
       ['MPPT primary: startup voltage above battery', '3 V'],
+      [
+        'MPPT primary: maximum array reference power',
+        '100 W for 12 V battery class; clipping permitted',
+      ],
+      ['MPPT primary: terminal pv-in maximum short-circuit current', '9 A'],
+      ['MPPT primary: terminal pv-in maximum operating current', '8 A'],
+      ['PV controller: maximum aggregate input power', '120 W'],
+      ['PV controller: output power clipping', 'Power clipping permitted'],
       ['PV controller: maximum battery backfeed current', '0 A'],
       ['PV controller: tracker electrical isolation', 'Tracker inputs electrically common'],
     ],
@@ -501,7 +537,7 @@ async function fictionalVoltageReceipts() {
     Object.hasOwn(port.pv_input_limits, 'maximum_short_circuit_a') ||
     controllerLimits?.maximum_battery_backfeed_a.value !== 0 ||
     controllerLimits.tracker_inputs_isolated.value !== false ||
-    Object.hasOwn(controllerLimits, 'maximum_total_input_w')
+    Object.hasOwn(controllerLimits, 'maximum_total_isc_a')
   )
     throw Error('Fictional PV controller omitted a published limit or inferred an unknown bound.');
   // Constants in these expectations are authored independently of the
@@ -525,31 +561,32 @@ async function fictionalVoltageReceipts() {
     },
     { series_count: 1, cell_min_c: -30, expected_status: 'UNRESOLVED', upper_status: 'UNRESOLVED' },
   ].map((expectation) => {
+    const scenario = {
+      controller_id: controller.profile.component_id,
+      strings: [
+        {
+          id: 'fixture-string',
+          tracker_id: 'primary',
+          terminal_id: 'pv-in',
+          module_id: module.profile.component_id,
+          series_count: expectation.series_count,
+        },
+      ],
+      cell_min_c: expectation.cell_min_c,
+      cell_max_c: 50,
+      start_cell_c: 35,
+      battery_nominal_v: 12,
+      battery_max_v: 13,
+      irradiance_w_m2: 1000,
+      spectrum: 'AM1.5G',
+      cell_temperature_rationale: 'Fictional project cell-temperature premises for voltage checks.',
+    };
     const receipt = replayEngineeringEnvelope(
       buildPortableEngineeringEnvelope({
         schema_version: 'engineering-envelope-input.v2',
         profiles: [module.profile, controller.profile],
         pv_controller_record: controller.record,
-        pv: {
-          controller_id: controller.profile.component_id,
-          strings: [
-            {
-              id: 'fixture-string',
-              tracker_id: 'primary',
-              terminal_id: 'pv-in',
-              module_id: module.profile.component_id,
-              series_count: expectation.series_count,
-            },
-          ],
-          cell_min_c: expectation.cell_min_c,
-          cell_max_c: 50,
-          start_cell_c: 35,
-          battery_max_v: 13,
-          irradiance_w_m2: 1000,
-          spectrum: 'AM1.5G',
-          cell_temperature_rationale:
-            'Fictional project cell-temperature premises for voltage checks.',
-        },
+        pv: scenario,
       }),
     );
     const check = receipt.result.checks.find((item) => item.code === 'absolute_cold_voc');
@@ -572,6 +609,14 @@ async function fictionalVoltageReceipts() {
     );
     const physicalVoltage = inputChecks.find(({ code }) => code === 'exact_input_absolute_voc');
     const physicalCurrent = inputChecks.find(({ code }) => code === 'exact_input_short_circuit');
+    const operating = pvControllerOperating(
+      controller.record,
+      controllerLimits,
+      scenario,
+      receipt.result.checks,
+      12,
+      true,
+    );
     const matched =
       check?.status === expectation.expected_status &&
       (expectation.expected_v === undefined
@@ -584,6 +629,9 @@ async function fictionalVoltageReceipts() {
       moduleSystem?.status !== expectation.expected_status ||
       physicalVoltage?.status !== expectation.expected_status ||
       physicalCurrent?.status !== 'UNRESOLVED' ||
+      (expectation.series_count === 1 &&
+        expectation.expected_status === 'ELIGIBLE' &&
+        operating.status !== 'satisfied') ||
       (expectation.expected_v !== undefined && moduleSystem.limit !== 25) ||
       (expectation.expected_v !== undefined && check.limit !== 45)
     )
@@ -595,6 +643,7 @@ async function fictionalVoltageReceipts() {
       upper,
       module_system_voltage: moduleSystem,
       inputChecks,
+      operating,
       receipt,
     };
   });
@@ -1131,6 +1180,163 @@ async function fictionalSwitchingReceipt() {
   return { product, cases };
 }
 
+async function fictionalDependentSettingsReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.harbor-settings',
+    host: 'fixture-harbor-settings',
+    manufacturer: 'Fictional Harbor Equipment',
+    model: 'Harbor Charge Control',
+    code: 'HC-16',
+    category: 'other',
+    approvedFields: ['installation_requirements', 'dimensions_mm'],
+    rows: [
+      ['Outer dimensions (h x w x d)', '100 x 80 x 30 mm'],
+      ['Mounting position upright', 'Body axes xyz; permitted surface: bulkhead'],
+      ['Clearance for upright: all faces', 'None required'],
+      ['Operating ambient temperature', '0 to 40 °C'],
+      ['Storage ambient temperature', '-20 to 55 °C'],
+      ['Allowed cooling airflow', 'forced-air'],
+      ['Allowed enclosure types', 'ventilated'],
+      ['Maximum heat rejection in operating', '30 W'],
+      ['Maximum continuous output across ambient interval', '150 W from 0 to 30 °C'],
+      ['Installation setting cooling-mode', 'Choices: normal,bypass'],
+      ['Installation setting fan-control', 'Choices: auto,forced'],
+      [
+        'Installation setting cooling-mode: dependency fan',
+        'Requires fan-control = forced; when selected = bypass',
+      ],
+      ['Installation setting charge-limit: range', '5 to 20 A'],
+      ['Installation setting charge-limit: factory default', '10 A'],
+    ],
+  });
+  const unit = 'controller';
+  const owner = product.record.id;
+  const settings = (fan) => [
+    { instance_id: unit, component_id: owner, setting_id: 'cooling-mode', proposed: 'bypass' },
+    { instance_id: unit, component_id: owner, setting_id: 'charge-limit', proposed: 14 },
+    ...(fan === undefined
+      ? []
+      : [{ instance_id: unit, component_id: owner, setting_id: 'fan-control', proposed: fan }]),
+  ];
+  const cases = [
+    ['declared bypass interlock satisfied', 'forced', 50, 'satisfied', 'satisfied'],
+    ['ordinary fan mode conflicts with bypass', 'auto', 50, 'blocked', 'satisfied'],
+    ['independent fan setting unavailable', undefined, 50, 'unresolved', 'satisfied'],
+    ['independent cooling capacity understated', 'forced', 20, 'satisfied', 'blocked'],
+    ['independent cooling capacity unknown', 'forced', undefined, 'satisfied', 'unresolved'],
+  ].map(([label, fan, cooling, expected, expectedCooling]) => {
+    const input = {
+      architecture: {
+        installation: {
+          id: 'fictional.harbor-settings',
+          name: 'Fictional Harbor configuration',
+          status: 'selected',
+          schema_version: '1.0.0',
+          component_instances: [{ id: unit, component_id: owner, status: 'selected' }],
+        },
+        power_topology: {
+          domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 24 }],
+          bindings: [],
+          edges: [],
+          proposed_installation: {
+            version: 'proposed-installation.v2',
+            id: 'fictional.harbor-plan',
+            assumption_id: 'project.harbor-settings',
+            locations: [
+              {
+                id: 'cabinet',
+                surface_kind: 'bulkhead',
+                volume: { origin_mm: [0, 0, 0], size_mm: [200, 200, 200] },
+                obstructions: [],
+                thermal: {
+                  ambient_c: { min: 20, max: 25 },
+                  storage_ambient_c: { min: 4, max: 35 },
+                  airflow: 'forced-air',
+                  enclosure: 'ventilated',
+                  ...(cooling === undefined
+                    ? {}
+                    : {
+                        cooling_capacity: [
+                          {
+                            mode_id: 'operating',
+                            maximum_w: cooling,
+                            assumption_id: 'project.harbor-settings',
+                          },
+                        ],
+                      }),
+                },
+              },
+            ],
+            placements: [
+              {
+                instance_id: unit,
+                component_id: owner,
+                location_id: 'cabinet',
+                orientation_id: 'upright',
+                origin_mm: [0, 0, 0],
+              },
+            ],
+            fixed_placements: [],
+            routes: [],
+            terminations: [],
+            settings: settings(fan),
+            fitted_parts: [],
+            purchasing: [],
+            commissioning: [],
+          },
+        },
+      },
+      requirements: {
+        id: 'fictional.harbor-settings.requirements',
+        house_domain_id: 'house',
+        supplies: [],
+        battery_banks: [],
+        load_states: [],
+      },
+      assumptions: [
+        {
+          id: 'project.harbor-settings',
+          origin: 'project',
+          statement:
+            'The project selects bypass and a 14 amp charging limit. Fan configuration is stated independently.',
+        },
+      ],
+    };
+    const passport = evaluateInstalledSystem(input, [product.record]);
+    const results = passport.practical_installation.settings;
+    const bypass = results.find((entry) => entry.requirement.id === 'cooling-mode');
+    const charge = results.find((entry) => entry.requirement.id === 'charge-limit');
+    const coolingFinding = passport.practical_installation.findings.find(
+      ({ id }) => id === '["thermal","cabinet","cooling:operating"]',
+    );
+    const output = passport.practical_installation.findings.find(
+      ({ id }) => id === '["thermal","controller","output_derating"]',
+    );
+    if (
+      bypass?.status !== expected ||
+      charge?.status !== 'satisfied' ||
+      coolingFinding?.status !== expectedCooling ||
+      output?.status !== 'unresolved' ||
+      charge.requirement.factory_default !== 10 ||
+      charge.proposal.proposed !== 14
+    )
+      throw Error(
+        `Fictional configuration does not match the dependent equipment setting for ${label}: ${JSON.stringify(results)}`,
+      );
+    return {
+      label,
+      expected,
+      expectedCooling,
+      bypass,
+      charge,
+      cooling: coolingFinding,
+      output,
+      passport,
+    };
+  });
+  return { product, cases, installation_safety: 'not_evaluated' };
+}
+
 async function fictionalFittedAcReceipt() {
   const publication = (code, model, role, ports, extra = []) => {
     const acService = (label, value) => ['Single-phase AC service: ' + label, value];
@@ -1638,6 +1844,297 @@ async function fictionalFittedAcReceipt() {
   };
 }
 
+async function fictionalScheduledAcReceipt({ products, grounding, measurements }) {
+  const [shore, combined, outlet] = products;
+  const breaker = grounding.products[1];
+  const panel = await fictionalPublication({
+    id: 'fixture.transition-panel',
+    host: 'fixture-transition-panel',
+    manufacturer: 'Fictional Aster Equipment',
+    model: 'Cove Branch Panel',
+    code: 'BP-46',
+    category: 'other',
+    approvedFields: [
+      'ports',
+      'ac_equipment',
+      'connection_points',
+      'physical_connection_model',
+      'conductive_relationships',
+    ],
+    rows: [
+      ['AC input power port feed', '104 to 132 VAC'],
+      ['AC output power port tap', '104 to 132 VAC'],
+      ...[
+        ['equipment role', 'panel'],
+        ['input port', 'feed'],
+        ['branch.1 port', 'tap'],
+        ['voltage range', '104 to 132 VAC'],
+        ['frequency range', '58 to 62 Hz'],
+        ['ambient temperature', '0 to 45 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '3000 W'],
+        ['continuous apparent power', '3000 VA'],
+        ['continuous RMS current', '25 A'],
+      ].map(([key, val]) => ['Single-phase AC service: ' + key, val]),
+      ...['feed', 'tap'].flatMap((port) =>
+        [
+          ['l', 'Line'],
+          ['n', 'Neutral'],
+          ['pe', 'Protective earth'],
+        ].flatMap(([id, role]) => [
+          ['Connection point ' + port + '.' + id + ' on port ' + port, 'Field conductor terminal'],
+          ['Terminal ' + port + '.' + id + ': conductor role', role],
+          ...(id === 'pe'
+            ? []
+            : [['Terminal ' + port + '.' + id + ': continuous AC current', '30 A RMS']]),
+        ]),
+      ),
+      ...['l', 'n', 'pe'].map((id) => [
+        'Conductive contact through.' + id,
+        'Connection point feed.' + id + ' to connection point tap.' + id,
+      ]),
+    ],
+  });
+  const base = grounding.cases[0].passport.input;
+  const groundSystem = base.architecture.power_topology.ac_system;
+  const assumption = groundSystem.requirements.installation.assumption_id;
+  const transitionAssumption = 'project.cove-transfer-tolerance';
+  const byKind = {
+    shore: shore.record,
+    combined: combined.record,
+    panel: panel.record,
+    protection: breaker.record,
+    outlet: outlet.record,
+  };
+  const range = (min, max = min) => ({ min, max });
+  const cases = [];
+  for (const [tolerance, transitionAuthorized, expected] of [
+    [30, true, 'satisfied'],
+    [10, true, 'blocked'],
+    [30, false, 'unresolved'],
+  ]) {
+    const requirements = {
+      ...groundSystem.requirements,
+      conversion: { inverter: true, charger: true },
+      loads: [
+        {
+          id: 'demand',
+          running_w: 300,
+          power_factor: 1,
+          steady_power_model: 'constant_real_power',
+          linear_current: 'sinusoidal_in_phase_with_voltage',
+          lead_length_m: 1,
+          operating_voltage_v: range(112, 126),
+          operating_frequency_hz: range(59, 61),
+          startup: { kind: 'steady_only' },
+          maximum_interruption_ms: tolerance,
+        },
+      ],
+      transitions: [
+        {
+          id: 'island',
+          assumption_id: transitionAssumption,
+          from: 'shore',
+          to: 'inverter',
+          activation: 'scheduled',
+          load_ids: ['demand'],
+          required: true,
+        },
+      ],
+    };
+    const selection = acInstallationInventory(requirements, 'combined');
+    const roleRecords = new Map(selection.roles.map(({ id, kind }) => [id, byKind[kind]]));
+    const inventory = Array.from(roleRecords, ([instance_id, record]) => ({
+      instance_id,
+      component_id: record.id,
+    }));
+    const lead = groundSystem.leads[0];
+    const newLeg = { ...lead.leg };
+    const terminal = (endpoint, letter, conductor) => ({
+      endpoint_id: endpoint.instance,
+      point_id: roleRecords.get(endpoint.instance).ac_equipment.ports[endpoint.port] + '.' + letter,
+      conductor,
+      mating_family: 'field-lug',
+      mating_verified: true,
+    });
+    const leads = selection.segments.flatMap(({ id, from, to, length }) =>
+      [
+        ['l', 'ac_line'],
+        ['n', 'ac_neutral'],
+        ['pe', 'protective_earth'],
+      ].map(([letter, conductor]) => ({
+        id: id + '.' + conductor,
+        conductor,
+        from: terminal(from, letter, conductor),
+        to: terminal(to, letter, conductor),
+        leg: { ...newLeg, length_m: length },
+        cable_id: lead.cable_id,
+      })),
+    );
+    const points = [
+      {
+        source: 'shore',
+        available_sources: ['shore'],
+        active_load_ids: ['demand'],
+        charge_enabled: false,
+      },
+      {
+        source: 'inverter',
+        available_sources: [],
+        active_load_ids: ['demand'],
+        charge_enabled: false,
+      },
+    ];
+    const point = points[0];
+    const basis = {
+      ...measurements,
+      assumption_id: assumption,
+      passive_contacts: [
+        ...measurements.passive_contacts,
+        ...['live', 'return'].map((relationship_id) => ({
+          component_id: breaker.record.id,
+          relationship_id,
+          resistance_ohm: 0.001,
+        })),
+        ...['through.l', 'through.n'].map((relationship_id) => ({
+          component_id: panel.record.id,
+          relationship_id,
+          resistance_ohm: 0.001,
+        })),
+      ],
+    };
+    const automatic_faults = {
+      basis: {
+        version: 'automatic-ac-fault-basis.v2',
+        assumption_id: assumption,
+        ambient_c: range(20, 30),
+        conductor_temperature_c: range(30, 55),
+        frequency_hz: range(59, 61),
+        maximum_clearing_s: 0.03,
+        cases: [
+          {
+            id: 'bolted-neutral',
+            fault_class: 'l1_neutral',
+            fault: { kind: 'bolted' },
+            qualification: 'automatic_required',
+          },
+        ],
+        sources: [
+          {
+            assumption_id: assumption,
+            source_instance_id: 'ac.shore',
+            component_id: shore.record.id,
+            port_id: 'inlet',
+            mode: 'shore',
+            fault_class: 'l1_neutral',
+            voltage_v: range(118, 122),
+            frequency_hz: range(59, 61),
+            available_s: 0.1,
+            response: {
+              kind: 'series_voltage_source',
+              internal: { resistance_ohm: range(0.1, 0.15), reactance_ohm: range(0.08, 0.12) },
+            },
+          },
+        ],
+        cables: [
+          {
+            cable_id: lead.cable_id,
+            area_mm2: 4,
+            material: 'copper',
+            resistance_ohm_per_m: range(0.003, 0.004),
+            reactance_ohm_per_m: range(0.001),
+          },
+        ],
+        field_contacts: [
+          {
+            mating_family: 'field-lug',
+            material: 'copper',
+            impedance: { resistance_ohm: range(0.001), reactance_ohm: range(0.0001) },
+          },
+        ],
+        passive_paths: [],
+      },
+    };
+    const catalog = [
+      ...new Map([...roleRecords.values()].map((record) => [record.id, record])).values(),
+    ];
+    const plan = planAcPoint(
+      requirements,
+      point,
+      24,
+      qualifiedAcProfile(combined.record),
+      qualifiedAcProfile(combined.record),
+      true,
+    );
+    const system = {
+      version: 'installed-ac-system.v8',
+      arrangement: 'combined',
+      requirements,
+      equipment: inventory,
+      leads,
+      points,
+      point,
+      hours: 1,
+      flow: acOperatingFlow(plan, undefined, 0, 1),
+      fitted_operating: { version: 'fitted-ac-operating.v4', basis },
+      automatic_faults,
+    };
+    const input = {
+      ...base,
+      assumptions: [
+        ...base.assumptions,
+        ...(transitionAuthorized
+          ? [
+              {
+                id: transitionAssumption,
+                origin: 'project',
+                statement:
+                  'The fictional load has the independently specified interruption tolerance. Both service modes are fitted.',
+              },
+            ]
+          : []),
+      ],
+      architecture: {
+        ...base.architecture,
+        installation: {
+          ...base.architecture.installation,
+          component_instances: inventory.map(({ instance_id, component_id }) => ({
+            id: instance_id,
+            component_id,
+            status: 'selected',
+          })),
+        },
+        power_topology: { ...base.architecture.power_topology, ac_system: system },
+      },
+    };
+    const proof = evaluateInstalledSystem(input, catalog);
+    const verdict = proof.decisions.find(({ id }) => id === 'installed-ac:transition.island');
+    const neutral = proof.decisions.find(
+      ({ id }) => id === 'installed-ac:contact.ac.combined.bypass-neutral',
+    );
+    const switching = proof.decisions.find(({ id }) => id === 'installed-ac:switch.ac.combined');
+    if (
+      verdict?.status !== expected ||
+      neutral?.status !== 'satisfied' ||
+      switching?.status !== 'satisfied'
+    )
+      throw Error(
+        'Fictional fitted transfer, neutral or static isolation differed: ' +
+          JSON.stringify({ tolerance, verdict, neutral, switching }),
+      );
+    cases.push({
+      tolerance,
+      transition_authorized: transitionAuthorized,
+      expected,
+      verdict,
+      neutral,
+      switching,
+      passport: proof,
+    });
+  }
+  return { panel, cases, installation_safety: 'not_evaluated' };
+}
+
 async function fictionalProtectionCurveReceipt() {
   const publication = (code, model, early, clear) =>
     fictionalPublication({
@@ -1719,6 +2216,71 @@ async function fictionalProtectionCurveReceipt() {
     return { label, fault, expected, result };
   });
   return { upstream, downstream, cases, installation_safety: 'not_evaluated' };
+}
+
+async function fictionalSplitAcSourceReceipt() {
+  const product = await fictionalPublication({
+    id: 'fixture.meadow-split-inlet',
+    host: 'fixture-meadow-split-inlet',
+    manufacturer: 'Fictional Meadow Equipment',
+    model: 'Meadow Four-Wire Inlet',
+    code: 'MI-42',
+    category: 'other',
+    approvedFields: ['ports', 'connection_points', 'ac_equipment'],
+    rows: [
+      ['AC output power port inlet', '110 to 130 VAC'],
+      ...['live-a', 'live-b', 'return', 'earth'].map((id) => [
+        `Connection point ${id} on port inlet`,
+        'Field conductor terminal',
+      ]),
+      ...[
+        ['equipment role', 'shore'],
+        ['source port', 'inlet'],
+        ['voltage range', '110 to 130 VAC'],
+        ['frequency range', '58 to 62 Hz'],
+        ['ambient temperature', '0 to 45 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '7200 W'],
+        ['continuous apparent power', '7200 VA'],
+        ['continuous RMS current', '30 A'],
+      ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+      ...[
+        ['line 1', 'live-a'],
+        ['line 2', 'live-b'],
+        ['neutral', 'return'],
+        ['protective earth', 'earth'],
+      ].map(([role, point]) => ['Split AC port inlet: ' + role + ' terminal', point]),
+      ['Split AC supply: connection', 'Split phase'],
+      ['Split AC supply: phase relationship', '180 degrees'],
+      ['Split AC supply: line-to-line voltage', '220 to 260 VAC'],
+      ['Split AC supply: line 1 current', '30 A RMS'],
+      ['Split AC supply: line 2 current', '28 A RMS'],
+      ['Split AC supply: neutral current', '24 A RMS'],
+      ['Split AC port inlet pair line to line: voltage', '220 to 260 VAC'],
+      ['Split AC port inlet pair line to line: frequency', '58 to 62 Hz'],
+    ],
+  });
+  const profile = qualifiedAcProfile(product.record);
+  const terminals = ['live-a', 'live-b', 'return', 'earth'].map((id) => [
+    id,
+    acPointConductor(product.record, id),
+  ]);
+  const expected = [
+    ['live-a', 'ac_line'],
+    ['live-b', 'ac_line_2'],
+    ['return', 'ac_neutral'],
+    ['earth', 'protective_earth'],
+  ];
+  if (
+    artifactDigest(terminals) !== artifactDigest(expected) ||
+    profile?.split_phase?.supply?.phase_angle_degrees !== 180 ||
+    profile.split_phase.supply.l2_a !== 28 ||
+    profile.split_phase.port_operating_applications.inlet?.[0]?.connection !== 'l1_l2'
+  )
+    throw Error(
+      'Fictional split-phase publication did not reach its exact verified terminal and pair consumer.',
+    );
+  return { product, terminals, expected, installation_safety: 'not_evaluated' };
 }
 
 async function fictionalTestedCombinationPublicationReceipt() {
@@ -1808,6 +2370,135 @@ async function fictionalTestedCombinationPublicationReceipt() {
     published_test: combination,
     installation_safety: 'not_evaluated',
   };
+}
+
+async function fictionalInverterCoordinationReceipt() {
+  const manufacturer = 'Fictional Rowan Power';
+  const link = await fictionalPublication({
+    id: 'fixture.rowan-coordination-link',
+    host: 'fixture-rowan-coordination-link',
+    manufacturer,
+    model: 'Rowan Pair Link',
+    code: 'RL-19',
+    category: 'other',
+    approvedFields: ['connection_points'],
+    rows: [
+      ['Signal connection point primary', 'Mating connector'],
+      ['Signal connection point secondary', 'Mating connector'],
+    ],
+  });
+  const inverter = (role, code, peer, firmware, watts) =>
+    fictionalPublication({
+      id: 'fixture.rowan-' + role,
+      host: 'fixture-rowan-' + role,
+      manufacturer,
+      model: 'Rowan Inverter ' + role,
+      code,
+      category: 'other',
+      approvedFields: ['ports', 'connection_points', 'capabilities', 'power_paths', 'ac_equipment'],
+      rows: [
+        ['AC output power port output', '112 to 126 VAC'],
+        ['DC input power port battery', '20 to 29 VDC'],
+        ['Signal connection point communications', 'Mating connector'],
+        ['AC inversion path invert', 'From battery to output'],
+        ...[
+          ['equipment role', 'inverter'],
+          ['output port', 'output'],
+          ['dc port', 'battery'],
+          ['voltage range', '112 to 126 VAC'],
+          ['frequency range', '59 to 61 Hz'],
+          ['ambient temperature', '0 to 45 °C'],
+          ['waveform', 'Sinusoidal'],
+          ['continuous real power', '1500 W'],
+          ['continuous apparent power', '1500 VA'],
+          ['continuous RMS current', '13 A'],
+        ].map(([key, value]) => ['Single-phase AC service: ' + key, value]),
+        ['Inverter: path', 'invert'],
+        ['Inverter: continuous rating', '1500 W, 1500 VA, 13 A RMS'],
+        ['Inverter: battery voltage', '20 to 29 VDC'],
+        ['Inverter: maximum battery current', '85 A'],
+        ['Inverter: fixed efficiency', '90%'],
+        ...[
+          ['configuration designation', 'rowan-group'],
+          ['role', role],
+          ['arrangement', 'Same phase parallel'],
+          ['phase', '0 degrees'],
+          ['compatible firmware revisions', firmware],
+          ['communication accessory manufacturer', manufacturer],
+          ['communication accessory part number', 'RL-19'],
+          ['inverter communication point', 'communications'],
+          ['accessory communication point', role],
+          ['synchronization', 'Requires communication'],
+          ['unavailable peer response', 'Group service unavailable'],
+          ['maximum group real power', watts + ' W'],
+          ['maximum group apparent power', '2600 VA'],
+          ['common output share', '50 %'],
+          ['common output voltage', '120 VAC'],
+          ['peer companion manufacturer', manufacturer],
+          ['peer companion part number', peer],
+        ].map(([key, value]) => ['AC coordination matched: ' + key, value]),
+      ],
+    });
+  const primary = await inverter('primary', 'RQ-10', 'RQ-11', '7.2', 2500);
+  const secondary = await inverter('secondary', 'RQ-11', 'RQ-10', '8.3', 2300);
+  const catalog = new Map([link, primary, secondary].map(({ record }) => [record.id, record]));
+  const equipment = [
+    { instance_id: 'ac.inverter', component_id: primary.record.id },
+    { instance_id: 'ac.inverter.secondary', component_id: secondary.record.id },
+    { instance_id: 'ac.coordination-link', component_id: link.record.id },
+  ];
+  const association = {
+    equipment_id: 'ac.coordination-link',
+    connections: [
+      {
+        inverter_instance_id: 'ac.inverter',
+        inverter_point_id: 'communications',
+        accessory_point_id: 'primary',
+      },
+      {
+        inverter_instance_id: 'ac.inverter.secondary',
+        inverter_point_id: 'communications',
+        accessory_point_id: 'secondary',
+      },
+    ],
+  };
+  const cases = [
+    ['reviewed compatible units and hardware link', '8.3', 'available', 'satisfied'],
+    ['unlisted firmware', '8.1', 'available', 'blocked'],
+    ['installed link unavailable', '8.3', 'unavailable', 'blocked'],
+  ].map(([label, firmware, communication, expected]) => {
+    const system = {
+      equipment,
+      coordination_link: association,
+      requirements: {
+        coordinated_inverters: {
+          assumption_id: 'project.rowan-commissioned-link',
+          configuration_id: 'rowan-group',
+          arrangement: 'same_phase_parallel',
+          communication_component_id: link.record.id,
+          primary: { component_id: primary.record.id, firmware_id: '7.2' },
+          secondary: { component_id: secondary.record.id, firmware_id: firmware },
+        },
+      },
+    };
+    const point = {
+      source: 'inverter',
+      charge_enabled: false,
+      active_load_ids: [],
+      coordination: { communication, primary: 'available', secondary: 'available' },
+    };
+    const result = qualifyAcCoordination(system, point, catalog);
+    if (
+      result?.status !== expected ||
+      (expected === 'satisfied' &&
+        (result.maximum_group_w !== 2300 || result.maximum_group_va !== 2600))
+    )
+      throw Error(
+        `Fictional inverter coordination differs for ${label}: ${JSON.stringify(result)}`,
+      );
+    return { label, expected, system, point, result };
+  });
+  return { products: [primary, secondary, link], cases, installation_safety: 'not_evaluated' };
 }
 
 async function fictionalExclusionControlReceipt() {
@@ -2527,6 +3218,7 @@ const currentCounts = {
   projected_proposals: records.reduce((sum, row) => sum + row.counts.projected_proposals, 0),
   consumer_receipts: engineeringReceipts.length,
 };
+const fittedAc = await fictionalFittedAcReceipt();
 const inspection = {
   version: revision,
   authority: 'isolated retained-source replay for human review',
@@ -2546,8 +3238,12 @@ const inspection = {
   synthetic_battery_hard_charge: await fictionalHardChargeReceipt(),
   synthetic_communications_dependency: await fictionalDependencyReceipt(),
   synthetic_placement_procurement: await fictionalProcurementReceipt(),
+  synthetic_dependent_installation_settings: await fictionalDependentSettingsReceipt(),
   synthetic_dc_switching: await fictionalSwitchingReceipt(),
-  synthetic_fitted_ac: await fictionalFittedAcReceipt(),
+  synthetic_fitted_ac: fittedAc,
+  synthetic_fitted_ac_scheduled_transfer: await fictionalScheduledAcReceipt(fittedAc),
+  synthetic_split_ac_source: await fictionalSplitAcSourceReceipt(),
+  synthetic_published_inverter_coordination: await fictionalInverterCoordinationReceipt(),
   synthetic_scope_bound_protection_curves: await fictionalProtectionCurveReceipt(),
   synthetic_published_tested_combination: await fictionalTestedCombinationPublicationReceipt(),
   synthetic_exclusion_control_states: await fictionalExclusionControlReceipt(),
@@ -2580,9 +3276,9 @@ const markdown = [
     (row) =>
       `| ${row.commit} | ${row.candidate_publications} | ${row.projected_proposals} | ${row.consumer_receipts} |`,
   ),
-  `| V4 | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
+  `| Current inspection | ${currentCounts.candidate_publications} | ${currentCounts.projected_proposals} | ${currentCounts.consumer_receipts} |`,
   '',
-  'The JSON contains fictional publication-to-consumer receipts for PV operating and module system voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, DC continuity, fitted synchronous AC assistance and charging, scoped protection curve comparison, and fitted termination construction, routing and torque.',
+  'The JSON contains fictional publication-to-consumer receipts for PV operating, module system and physical input voltage, charging temperature and routed hard charge acceptance, accessory dependence, clearances and kit allocation, dependent settings and cooling capacity, DC continuity, fitted AC assistance, grounding and scheduled transfer, split-phase terminal scope, inverter coordination eligibility, scoped protection curves, and fitted terminations.',
   '',
   'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
   '',

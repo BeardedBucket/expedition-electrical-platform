@@ -4,7 +4,7 @@ import { deterministicSerialize } from './production-contracts.js';
 import { parseExactUnitValue, resolveUnit } from './units.js';
 
 const terminal =
-  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity)$/i;
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working dc voltage|continuous dc current|dc fault energy withstand)$/i;
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
@@ -19,6 +19,7 @@ type Member = {
   kind: 'termination_rating' | 'dc_mating';
   property: string;
   value: JsonValue;
+  domain?: 'dc';
 };
 
 function tokenList(raw: string) {
@@ -95,6 +96,25 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
   const label = match[2].toLowerCase();
   const raw = String(fact.metadata.raw_value).trim();
   const sourceUnit = fact.metadata.source_unit;
+  const electrical = {
+    'working dc voltage': ['working_voltage_v', 'VDC'],
+    'continuous dc current': ['continuous_a', 'A'],
+    'dc fault energy withstand': ['withstand_a2s', 'A²s'],
+  } as const;
+  if (Object.hasOwn(electrical, label)) {
+    const [property, unit] = electrical[label as keyof typeof electrical];
+    const quantity = /^(\d+(?:\.\d+)?)\s*(\S+)$/i.exec(raw);
+    const value = Number(quantity?.[1]);
+    if (
+      !quantity ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      quantity[2].toLowerCase() !== unit.toLowerCase() ||
+      (sourceUnit && sourceUnit.toLowerCase() !== unit.toLowerCase())
+    )
+      return undefined;
+    return { point, kind: 'termination_rating', property, value, domain: 'dc' };
+  }
   if (/^conductor (?:area|size|cross[- ]section)$/.test(label)) {
     // Area is required explicitly. AWG is a gauge designation and this parser
     // establishes no equivalence or permissible terminal geometry from it.
@@ -139,7 +159,7 @@ function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | u
     : undefined;
 }
 
-type Point = { id: string; port_id: string; connection_kind: string };
+type Point = { id: string; port_id?: string; connection_kind: string };
 
 /** Hold a conflicting member independently of valid neighboring terminal
  * values. Exact mates cannot be projected until their point, connector identity,
@@ -159,6 +179,7 @@ export function qualifyTerminalConstraints(
     if (
       !member ||
       !point ||
+      (member.domain === 'dc' && !dcPort(point, fact)) ||
       (member.kind === 'dc_mating' &&
         (point.connection_kind !== 'mating_connector' || !dcPort(point, fact)))
     ) {
@@ -227,7 +248,10 @@ export function composeTerminalConstraints(
   )
     return undefined;
   return {
-    rating: fields('termination_rating'),
+    rating: {
+      ...fields('termination_rating'),
+      ...(members.some(({ domain }) => domain === 'dc') ? { domain: 'dc' } : {}),
+    },
     ...(Object.keys(mating).length ? { mating: { ...mating, source_ref_id: sourceRef } } : {}),
   };
 }

@@ -992,6 +992,27 @@ const evaluateCandidatePromotion = (
     const ac = validated.value.ac_equipment;
     const breaker = validated.value.circuit_protection;
     if (
+      validated.value.installation_requirements?.version ===
+        'equipment-installation-requirements.v2' &&
+      validated.value.installation_requirements.settings?.some(
+        ({ electrical_binding }) =>
+          electrical_binding?.kind === 'switch_configuration' &&
+          !validated.value.switching?.controlled_relationship_ids.includes(
+            electrical_binding.relationship_id,
+          ),
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'installation_requirements.settings',
+            'Approve the named switched contact with the setting that depends on its installed state.',
+          ),
+        ],
+      };
+    if (
       breaker?.kind === 'breaker' &&
       (approvedBy(BREAKER_COMPOSITION_REVISION) ||
         approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))

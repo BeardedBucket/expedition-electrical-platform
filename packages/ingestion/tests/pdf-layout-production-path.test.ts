@@ -16,6 +16,8 @@ import { qualifiedAcProfile } from '../../engineering-core/src/ac-design-fitting
 import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
 import type { WholeSystemEvaluationInput } from '../../engineering-core/src/engineering-passport-contracts.js';
 import { qualifyDcSource } from '../../engineering-core/src/dc-system-design-operating.js';
+import { designDcSystems } from '../../engineering-core/src/dc-system-design.js';
+import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import {
   matingPoint,
@@ -23,6 +25,7 @@ import {
   pvMates,
 } from '../../engineering-core/src/pv-mating-assembly.js';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
+import { designCorrectedPvRequirements } from '../../engineering-core/tests/fixtures/dc-design-products.js';
 import {
   prepareProductionIngestReview,
   buildProductionSemanticProposals,
@@ -190,6 +193,106 @@ async function admitTestProduct(
 }
 
 describe('independent PDF layout production mechanisms', () => {
+  it('uses admitted module reverse and fault limits in the fitted two-pole PV string consumer', async () => {
+    const stc = 'STC: 25 °C cell temperature; 1000 W/m² irradiance; AM1.5G spectrum';
+    const rows: [string, string][] = [
+      [`Voc (${stc})`, '32 V'],
+      [`Vmp (${stc})`, '25 V'],
+      [`Isc (${stc})`, '5 A'],
+      [`Imp (${stc})`, '4 A'],
+      [`Pmax (${stc})`, '100 W'],
+      ['Voc temperature coefficient', '-0.3 %/K; valid over -40 °C to 85 °C cell temperature'],
+      ['Vmp temperature coefficient', '-0.10 V/K (valid for cell temperatures -40 to 85 °C)'],
+      ['Voc measurement uncertainty', '0 %'],
+      ['Vmp measurement uncertainty', '0 %'],
+      ['Pmax measurement uncertainty', '0 %'],
+      ['Maximum module system voltage', '150 V'],
+      ['Maximum module series fuse rating', '12 A'],
+      ['Maximum module reverse current', '8 A'],
+      ['Module reverse current withstand', '1 A2s'],
+      ['Maximum modules per string', '6 modules'],
+      ['Maximum parallel strings', '4 strings'],
+      ['Outer dimensions (h x w x d)', '700 x 600 x 25 mm'],
+      ['DC output power port module', '20 to 35 VDC'],
+      ['DC output port module: maximum operating current', '8 A'],
+      ['DC output port module: maximum operating power', '100 W'],
+    ];
+    for (const polarity of ['positive', 'negative']) {
+      const point = 'module.' + polarity;
+      rows.push(
+        [`Connection point ${point} on port module`, 'Field conductor terminal'],
+        [`Terminal ${point}: conductor role`, polarity],
+        [`Terminal ${point}: conductor area`, '1 to 25 mm²'],
+        [`Terminal ${point}: conductor material`, 'Copper'],
+        [`Terminal ${point}: insulation type`, 'XLPE'],
+        [`Terminal ${point}: working DC voltage`, '150 VDC'],
+        [`Terminal ${point}: continuous DC current`, '20 A'],
+        [`Terminal ${point}: DC fault energy withstand`, '900 A²s'],
+      );
+    }
+    const prepared = await prepareHtmlProduct(
+      'Fable Solar Module',
+      'FS-60',
+      rows,
+      'Fictional Fable Panels',
+      'metadata',
+      'engineering-ingestion-contract.v4',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'fitted-solar-source-'));
+    try {
+      const { verified } = await admitTestProduct(prepared, root, {
+        approved_fields: [
+          'dimensions_mm',
+          'engineering_profile',
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+        ],
+        category: 'solar_panel',
+        product_role: 'other',
+      });
+      const base = designCorrectedPvRequirements(true);
+      const catalog = base.catalog.map((item) =>
+        item.id.endsWith('.e4-pv-module') ? verified : item,
+      );
+      const design = designDcSystems(base).candidates[0]!;
+      const install = structuredClone(
+        design.scenarios![0]!.recommendation.options[0]!.passport.input,
+      );
+      const array = install.architecture.power_topology!.pv_array!;
+      const moduleIds = new Set(
+        array.strings.flatMap(({ module_instance_ids }) => module_instance_ids),
+      );
+      for (const instance of install.architecture.installation.component_instances)
+        if (moduleIds.has(instance.id)) Object.assign(instance, { component_id: verified.id });
+      Object.assign(array.installation, { spectrum: 'AM1.5G' });
+      for (const string of array.installation.strings)
+        Object.assign(string, { module_id: verified.id });
+      const passport = evaluateInstalledSystem(install, catalog);
+      const decisionId = 'installed-pv:charging.solar:pv-string-1';
+      const installed = passport.decisions.find(({ id }) => id === decisionId);
+      expect(installed).toMatchObject({
+        inputs: {
+          reverse_current_a: 12,
+          protection_checks: { reverse_continuity: 'satisfied', reverse_withstand: 'satisfied' },
+        },
+      });
+      expect(passport.component_bindings.some(({ record }) => record.id === verified.id)).toBe(
+        true,
+      );
+      const adverse = structuredClone(passport.input);
+      const fault = adverse.architecture.power_topology!.pv_array!.fault!;
+      Object.assign(fault, { maximum_clearing_s: 0.001 });
+      const refitted = evaluateInstalledSystem(adverse, catalog);
+      expect(refitted.decisions.find(({ id }) => id === decisionId)).toMatchObject({
+        status: 'blocked',
+        inputs: { protection_checks: { total_clearing: 'satisfied', time: 'blocked' } },
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 90_000);
+
   it('admits a continuous charge ceiling only from an independently owned battery row', async () => {
     const prepareBattery = (role: string, current: string, revision?: Revision) =>
       prepareHtmlProduct(

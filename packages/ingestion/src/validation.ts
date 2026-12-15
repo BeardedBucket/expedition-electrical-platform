@@ -886,7 +886,18 @@ export const validateProductCandidate = (
       ].includes(base)
     )
       return;
-    if (!fieldPath.test(field))
+    // A structured field (for example a voltage range) is one atomic source
+    // assertion. Its parent evidence covers both members; it must not require
+    // fictitious independent min/max source facts.
+    // Historical direct-ingestion artifacts retain their existing replay
+    // report shape. Atomic structures also own literal keys such as branch.1.
+    // Their schema validates those keys without treating them as review paths.
+    const supportedByParent =
+      candidate.id.startsWith('production-candidate.') &&
+      Object.keys(fieldEvidence).some(
+        (path) => atomicProductFields.has(path) && field.startsWith(`${path}.`),
+      );
+    if (!supportedByParent && !fieldPath.test(field))
       issues.push(
         issue(
           'malformed_field_path',
@@ -894,16 +905,6 @@ export const validateProductCandidate = (
           `component_data.${field}`,
           'must be a dot-separated canonical field path.',
         ),
-      );
-    // A structured field (for example a voltage range) is one atomic source
-    // assertion. Its parent evidence covers both members; it must not require
-    // fictitious independent min/max source facts.
-    // Historical direct-ingestion artifacts retain their existing replay
-    // report shape; this atomic field contract is production-bridge owned.
-    const supportedByParent =
-      candidate.id.startsWith('production-candidate.') &&
-      Object.keys(fieldEvidence).some(
-        (path) => atomicProductFields.has(path) && field.startsWith(`${path}.`),
       );
     if (!fieldEvidence[field] && !supportedByParent) {
       issues.push(
