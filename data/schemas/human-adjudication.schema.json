@@ -76,6 +76,16 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["kind", "target", "composition_label"],
+          "properties": {
+            "kind": { "const": "component_structure" },
+            "target": { "const": "component_structure" },
+            "composition_label": { "$ref": "#/$defs/text" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["kind", "target"],
           "properties": {
             "kind": {

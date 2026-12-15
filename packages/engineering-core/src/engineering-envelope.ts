@@ -150,7 +150,7 @@ export function evaluatePvControllerCapacity(
     explanation,
     evidence_ids: [
       ...(rating?.evidence_ids ?? []),
-      ...(allowClipping ? limits!.output_clipping.evidence_ids : []),
+      ...(allowClipping ? (limits?.output_clipping?.evidence_ids ?? []) : []),
     ],
     assumptions: [],
     ...(actual === undefined ? {} : { actual }),
@@ -174,7 +174,7 @@ export function evaluatePvControllerCapacity(
       'Combined reference power requires shared capacity or explicit clipping authority.',
       values.referenceW,
       limits?.maximum_total_input_w,
-      limits?.output_clipping.value,
+      limits?.output_clipping?.value,
     ),
   ];
 }

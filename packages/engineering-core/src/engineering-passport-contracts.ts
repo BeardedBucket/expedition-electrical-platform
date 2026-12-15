@@ -22,6 +22,8 @@ export interface PassportAssumption {
   readonly statement: string;
   /** A separately bound project assertion of the exact observed inspection. */
   readonly commissioning_evidence_digest?: string;
+  /** The reviewed link between an exact manufacturer test and the fitted study. */
+  readonly tested_protection_association_digest?: string;
 }
 
 /** Schedule attribution is independent of the endpoint's identity/domain/W locator.

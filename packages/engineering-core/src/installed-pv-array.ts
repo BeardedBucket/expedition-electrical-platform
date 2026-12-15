@@ -346,13 +346,13 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     const own = currents[ordinal];
     const others = currents.flatMap((current, index) =>
       index !== ordinal &&
-      (!limits?.tracker_inputs_isolated.value ||
+      (!limits?.tracker_inputs_isolated?.value ||
         pv.strings[index]?.tracker_id === string.tracker_id)
         ? [current]
         : [],
     );
     const reverse =
-      limits && others.every((current) => current !== undefined)
+      limits?.maximum_battery_backfeed_a && others.every((current) => current !== undefined)
         ? limits.maximum_battery_backfeed_a.value +
           others.reduce((sum, current) => sum + current!.isc, 0)
         : undefined;

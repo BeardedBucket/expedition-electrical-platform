@@ -1,0 +1,88 @@
+# Engineering product contract audit
+
+The product contract starts at the production consumer. A stored quantity is
+ready for engineering use when its meaning, units, owner, source applicability,
+approval and verification all match that consumer's expectations. A fitted
+result also needs independent project evidence. The checks below identify the
+live code that owns those decisions. The retained manufacturer cohort exercises
+the contract after it has been established.
+
+## Product-owned input families
+
+The canonical paths are rooted in `data/schemas/component.schema.json`. A source
+profile is part of the canonical record. Applicable installed ratings still
+depend on the production consumer's authority and scope checks.
+
+| Existing capability | Canonical root or member | Production consumer and required input | Ordinary source path or open binding |
+| --- | --- | --- | --- |
+| Functional declarations and product role | `product_role`, `capabilities`, `engineering_profile.functional_model`, `engineering_profile.property_bindings` | `functional-engineering-evaluation.ts` and the installed power evaluator qualify exact functions, modes and interfaces before using any numeric member. Multiple functions share one component identity. | Ordinary qualification supplies selected properties. Source-grounded review separately supports functional properties. Generic composition of a complete multi-function profile from ordinary retained facts still requires verification across supported roles. |
+| Exact electrical interfaces and directed paths | `ports`, `capabilities`, `power_paths` | `installed-power-evaluation.ts` checks exact instance, endpoint direction, domain and applicable mode. The installation owns edges and operating direction. | Ordinary composition and field approval bind the path to ports from the same publication. Compatible variants or unnamed unrelated ports cannot fill a missing endpoint. |
+| Native battery data and permitted banks | `battery`, `electrical.nominal_voltage_v`, `conditional_engineering` | `canonical-battery-charge.ts`, `installed-storage-assembly.ts` and `battery-power.ts` consume per-unit V, Ah, Wh, charge acceptance and explicit limits by placement. Series or parallel operation depends on the applicable exact installed units. | Ordinary paths support exact role-owned nominal data, a continuous ceiling and separate bank permissions. A recommendation, usable energy and a protection trip all have separate meanings. |
+| Battery discharge, BMS and heating | `battery_discharge_service`, `engineering_profile.battery_operating` | `mission-storage.ts`, `installed-energy-evaluation.ts` and `installed-operating-bridge.ts` use named terminations, V, A, s, repeat interval, sensed °C, state of charge and documented prerequisite. | Source-backed current, thermal range and static BMS evidence have functional review paths. Heater activation and BMS recovery transitions lack an executable model. A cutoff temperature alone cannot exercise either behavior. |
+| DC regulation and reverse paths | `power_paths[].dc_conversion`, `ports[].reverse_input_blocking`, `engineering_profile.functional_model` | `directional-dc-conversion.ts` and `installed-power-evaluation.ts` distinguish rated V/A/W, fixed conversion efficiency, direction and actual project mode. | Ordinary source composition binds complete directional envelopes and unconditional published reverse blocking. The input-voltage axis for output-power derating is new engineering behavior. Rule-specific off-state and source interactions require a source-to-consumer proof. |
+| PV reference, trackers, current and fault limits | `engineering_profile.pv`, `engineering_profile.trackers`, `engineering_profile.pv_controller_limits`, `ports[].pv_input_limits`, `preterminated_dc_cable` | `engineering-envelope.ts`, `installed-pv-array.ts` and `installed-pv-circuit.ts` require reference W/m², spectrum, measured cells, exact slots, source and return paths, and applicable absolute, operating and fault bounds. | The fictional Brook publication admits a 30 VDC physical input limit and a separately published 0 A backfeed limit. The exact-input consumer exercises eligible, blocked and unresolved voltage cases while an unspecified physical short-circuit limit stays unresolved. Fitted reverse-current, thermal and cable exposure still need the complete source-to-installed proof. |
+| AC source and conversion duty | `ac_equipment`, `ports`, `power_paths`, `physical_connection_model` | `ac-design-fitting.ts`, `ac-fitted-operation.ts` and `installed-ac-system.ts` use VAC, Hz, A RMS, W and VA with separate source, bypass, charger, inverter and synchronized injection boundaries. | The ordinary path admits and exercises measured bypass, assistance and charging response. Independently sourced timed service, split-phase configuration, broader coordination and fault isolation still need ordinary composition and fitted proofs. |
+| AC conductor identity and transitions | `connection_points`, `physical_connection_model`, `conductive_relationships`, `switching`, `ac_equipment.mode_configurations`, `ac_equipment.transition_service`, `ac_equipment.bond_relationship_id` | `installed-ac-system.ts` reconstructs the selected line and neutral paths, a separately reachable PE path, active bonds, source isolation and state transition evidence. | The Cove publications provide line and neutral contact identities, independent PE, a named bond and a scheduled transfer bound. The installed charger project exercises a verified single shore bond and shows that ending the PE lead on a line terminal blocks both PE continuity and the reachable bond. The transition and switched-neutral scope still need their own fitted execution. |
+| Switching and distribution | `ports`, `connection_points`, `conductive_relationships`, `switching`, `conditional_engineering` and `operating_exclusion_controls` | `installed-power-evaluation.ts` tests actual named positions. `installed-circuit.ts` and `circuit-demand-evidence.ts` require applicable carrying conditions and exact installed control witnesses before reducing duty. | Explicit positions compose and execute. Generic carry applicability, multi-use distribution and noncoincidence control witnesses must be admitted independently of the switch topology. |
+| Interrupting and coordination data | `integral_source_protection`, `circuit_protection`, `tested_dc_protection_combinations` | `installed-circuit.ts`, `installed-ac-faults.ts`, `installed-dc-selectivity.ts` and `tested-dc-protection-combination.ts` distinguish continuous current, interruption V/A and dynamics, clearing s, I²t, peak let-through and exact constituent arrangement. | Integral envelopes, scoped fuse curves and published breaker applications have ordinary compositions. A source-owned tested arrangement records its published conditions. The installed design binds a separately reviewed association to that publication and its two fault studies. Historical V1 combinations keep their original fitted digest. |
+| Conductors, connectors and installation fit | `connection_points`, `physical_connection_model`, `physical_connectors`, `physical_connector_associations`, `preterminated_dc_cable`, `installation_requirements.terminations` | `installed-circuit.ts`, `physical-connections.ts`, `pv-mating-assembly.ts` and `installation-connections.ts` require named points, conductor construction, area, material, arrangement and independent measured routing or fastening. | Source-admitted exact mating, preterminated leads, approved construction and torque have production comparisons. Connector associations, multiplicity and published fault duty require separate composition and execution. |
+| Monitoring, measurement and control | `measurement`, `interaction_endpoints`, `qualified_values`, `engineering_profile.instrumentation` and `engineering_profile.assembly` | `installed-energy-evaluation.ts` consumes an exact supply/state schedule. `installed-operating-bridge.ts` binds instrument magnitude, accuracy basis and shunt applicability. The installed interaction and communication evaluators bind reviewed relationships to configured endpoints. The catalog validates the separate measurement-target inventory; no installed predicate reads the measurement instances as live sensing or control input. | A connected/disconnected fictional information link and model-scoped accessory requirements execute through ordinary product review. Published logical endpoints, physical mating, firmware applicability, exact control action and source measurement scope stay separate. Using the measurement-target inventory to drive installed control or to execute failed-link transitions requires additional engineering behavior. |
+| Body geometry, installation settings and procurement | `dimensions_mm`, `weight_kg`, `installation_requirements` | `practical-installation.ts`, `installation-placement.ts`, `installation-purchasing.ts` and configuration consumers reconcile actual locations, clearances, settings, fit, quantities and separately supplied project quotes. | Ordinary review reaches measured clearances, exact kit use and purchasing. Thermal response and conditional cross-setting constraints require their own source and execution evidence. |
+
+Project loads, schedules, selected settings, wiring and routes, environmental
+observations, assembly witness digests, actual commissioned behavior and
+adopted rules remain separately owned. Their absence may hold a fitted result
+without removing an independently supported product observation.
+
+## Structural source review
+
+A reviewer chooses the composition label and cites the whole source assertion.
+The value stays as published, including its units and any modeled conditions.
+The source validator checks the original text and model relationship before the
+composer sees an interpreted label. Phrases containing separate or ambiguous
+conditions need a composition rule that preserves those conditions. For example,
+a manual heading can own a statement about incoming supply lugs, while the
+reviewer identifies it as a DC input port. The publication controls the voltage
+envelope. The named port controls which path can use it. The fictional Bridge Wren
+lifecycle covers rejected cropped evidence, saved-source replay, field admission
+and separate engineering verification.
+
+The AC composer groups each named transfer event separately. A published timing
+bound applies to its exact source pair, contact sequence and switch positions.
+Automatic fallback also needs the named all-open position, inverter path,
+readiness and restoration behavior. A neutral-to-PE bond points to two
+conductor-identified terminals on the named relationship. Project lead
+continuity, source grounding and load tolerance remain independent premises.
+
+The breaker composer groups AC or DC ratings by their published application.
+A clearing envelope carries its own fault conditions and is independent of
+continuous carry and interrupting limits. A tested combination requires a test
+designation, exact constituents, tested installation conditions and documented
+electrical envelopes. The project supplies a separately committed association
+against each condition. The production consumer still checks the exact contacts,
+source paths, time constant, voltage, current, clearing and assembly exposure.
+
+The ordinary authored admission service now accepts the core's existing
+functional preparation alongside separately reviewed supporting fact IDs.
+This connects conditional modes, peak duty, ambient curves and altitude
+relationships to the same admission snapshot as the selected function. The
+runtime test supplies an applicable firmware version, an earlier version and
+unknown firmware to the admitted forward-mode consumer after separate
+engineering verification. The peak, ambient and altitude members still need
+that complete lifecycle demonstrated independently.
+
+The controller-wide PV envelope and each physical port can retain independent
+limits. Aggregate operating current, aggregate short-circuit current, shared
+power, clipping, battery backfeed and tracker isolation have separate source
+owners. Without published isolation, the reverse-exposure calculation keeps all
+potential contributing trackers in its upper bound. The fitted control path
+needs shared power and clipping evidence before allocating regulated output.
+
+## Completion evidence
+
+Each row needs traceable source, schema and consumer evidence. The V4 member
+ledger records the narrower predicates already exercised. A fixture is counted
+as fitted only for the decisions reached with independently supplied installation
+inputs. A verified field or an isolated arithmetic comparison is evidence for
+its own layer. The audit remains open while any existing consumer input lacks
+generic admission or its required execution evidence.

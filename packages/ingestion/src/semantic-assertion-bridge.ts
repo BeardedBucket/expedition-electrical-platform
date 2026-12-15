@@ -52,6 +52,7 @@ export const buildSemanticAssertionProposals = (
   const covered = new Set<string>();
   const rangeProposals = new Set<string>();
   for (const fact of input.facts) {
+    if (fact.human_source?.statement.mapping?.kind === 'component_structure') continue;
     const recognized = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
     const assertion =
       (preserveLocalRatings ? recognizePublicationRating(fact, input.facts) : undefined) ??

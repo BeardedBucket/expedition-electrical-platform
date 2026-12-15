@@ -49,7 +49,9 @@ const meaningMode = (s: HumanSourceStatement): HumanDiscoveryRepresentation =>
     ? { kind: s.mapping.kind, quantity: s.mapping.quantity }
     : s.mapping?.kind === 'source_rating'
       ? { kind: 'source_rating', qualifiers: s.mapping.qualifiers }
-      : { kind: s.mapping?.kind ?? 'scalar' };
+      : s.mapping?.kind === 'component_structure'
+        ? { kind: 'component_structure', composition_label: s.mapping.composition_label }
+        : { kind: s.mapping?.kind ?? 'scalar' };
 export function HumanSourceEditor({
   job,
   client,
@@ -236,6 +238,7 @@ export function HumanSourceEditor({
       !mode ||
       !wantsMeaning ||
       !sourceComplete ||
+      (representation.kind === 'component_structure' && !representation.composition_label.trim()) ||
       !reviewer.trim() ||
       stale ||
       activeAction === 'incomplete'
@@ -364,7 +367,9 @@ export function HumanSourceEditor({
               ...(s.temperature ? { temperature_context: s.temperature } : {}),
             },
           }
-        : { kind };
+        : kind === 'component_structure'
+          ? { kind, composition_label: '' }
+          : { kind };
     setRepresentations((old) => ({ ...old, [slot]: next }));
     // The prior selection stays inspectable in the current record; a changed
     // representation requires an explicit eligible target, never a default.
@@ -926,6 +931,9 @@ export function HumanSourceEditor({
                       <option value="source_observation">
                         Supported range, body dimensions or operating consumption
                       </option>
+                      <option value="component_structure">
+                        Member of an engineering structure
+                      </option>
                     </select>
                   </label>
                   {representation.kind === 'source_rating' && (
@@ -1018,17 +1026,43 @@ export function HumanSourceEditor({
                       </span>
                     </label>
                   )}
-                  <div id="human-property-picker">
-                    <ReviewerPropertyPicker
-                      targets={targets}
-                      loading={discovery === 'loading'}
-                      discoveryState={discovery}
-                      value={s.mapping?.target ?? ''}
-                      onChange={(target) =>
-                        patch({ mapping: { ...representation, target } as HumanMappingIntent })
-                      }
-                    />
-                  </div>
+                  {representation.kind === 'component_structure' ? (
+                    <label>
+                      Interpreted specification label
+                      <input
+                        value={representation.composition_label}
+                        onChange={(event) => {
+                          const composition_label = event.target.value;
+                          const selected = {
+                            kind: 'component_structure' as const,
+                            composition_label,
+                          };
+                          setRepresentations((old) => ({ ...old, [slot]: selected }));
+                          patch({
+                            mapping: composition_label.trim()
+                              ? { ...selected, target: 'component_structure' }
+                              : undefined,
+                          });
+                        }}
+                      />
+                      <span>
+                        Choose the shared composition meaning. The retained publication supplies the
+                        complete value and scope.
+                      </span>
+                    </label>
+                  ) : (
+                    <div id="human-property-picker">
+                      <ReviewerPropertyPicker
+                        targets={targets}
+                        loading={discovery === 'loading'}
+                        discoveryState={discovery}
+                        value={s.mapping?.target ?? ''}
+                        onChange={(target) =>
+                          patch({ mapping: { ...representation, target } as HumanMappingIntent })
+                        }
+                      />
+                    </div>
+                  )}
                   {representation.kind === 'source_rating' && (
                     <details>
                       <summary>Measurement basis, comparison and product role</summary>

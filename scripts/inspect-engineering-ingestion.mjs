@@ -38,7 +38,10 @@ import {
 } from '../packages/engineering-core/dist/engineering-envelope-replay.js';
 import { bindInstalledOperating } from '../packages/engineering-core/dist/installed-operating-bridge.js';
 import { evaluateCanonicalBatteryChargeAcceptance } from '../packages/engineering-core/dist/canonical-battery-charge.js';
-import { planAcPoint } from '../packages/engineering-core/dist/ac-design-operating.js';
+import {
+  acOperatingFlow,
+  planAcPoint,
+} from '../packages/engineering-core/dist/ac-design-operating.js';
 import { planWithFittedAcLoss } from '../packages/engineering-core/dist/ac-fitted-operation.js';
 import { qualifiedAcProfile } from '../packages/engineering-core/dist/ac-design-fitting.js';
 import { dcFaultQualification } from '../packages/engineering-core/dist/installed-circuit.js';
@@ -47,6 +50,8 @@ import { hasCurrentCanonicalVerification } from '../packages/engineering-core/di
 import { evaluateInstalledInteraction } from '../packages/engineering-core/dist/installed-interaction-evaluation.js';
 import { interpretInstalledCommunicationSystem } from '../packages/engineering-core/dist/installed-communication-interpretation.js';
 import { evaluateInstalledCommunicationRequirements } from '../packages/engineering-core/dist/installed-communication-requirements.js';
+import { captiveKeyStates } from '../packages/engineering-core/dist/circuit-demand-evidence.js';
+import { exactPvInputChecks } from '../packages/engineering-core/dist/pv-controller-operating.js';
 
 const [manifestArgument, destinationArgument] = process.argv.slice(2);
 if (!manifestArgument || !destinationArgument)
@@ -223,6 +228,8 @@ const records = [];
 const engineeringReceipts = [];
 const contractPath = join(repository, 'docs', 'MANUFACTURER_INGESTION_RECONCILIATION.md');
 const contractDocument = await readFile(contractPath, 'utf8');
+const consumerAuditPath = join(repository, 'docs', 'ENGINEERING_PRODUCT_CONTRACT_AUDIT.md');
+const consumerAudit = await readFile(consumerAuditPath, 'utf8');
 const contractSection = contractDocument
   .split('### Production contract alignment')[1]
   ?.split('## Representative source reconciliation')[0]
@@ -475,13 +482,28 @@ async function fictionalVoltageReceipts() {
     model: 'Brook Regulator',
     code: 'BK-31',
     category: 'solar_charge_controller',
+    approvedFields: ['engineering_profile', 'ports'],
     rows: [
+      ['DC input power port pv-in', '12 to 28 VDC'],
+      ['PV input port pv-in: maximum open-circuit voltage', '30 VDC'],
       ['Tracker primary: input terminals', 'pv-in'],
       ['Tracker primary: absolute open-circuit voltage', '45 V'],
       ['MPPT primary: operating voltage window (Vmp)', '14 to 21 VDC'],
       ['MPPT primary: startup voltage above battery', '3 V'],
+      ['PV controller: maximum battery backfeed current', '0 A'],
+      ['PV controller: tracker electrical isolation', 'Tracker inputs electrically common'],
     ],
   });
+  const port = controller.record.ports?.find(({ id }) => id === 'pv-in');
+  const controllerLimits = controller.record.engineering_profile.pv_controller_limits;
+  if (
+    port?.pv_input_limits?.maximum_open_circuit_v !== 30 ||
+    Object.hasOwn(port.pv_input_limits, 'maximum_short_circuit_a') ||
+    controllerLimits?.maximum_battery_backfeed_a.value !== 0 ||
+    controllerLimits.tracker_inputs_isolated.value !== false ||
+    Object.hasOwn(controllerLimits, 'maximum_total_input_w')
+  )
+    throw Error('Fictional PV controller omitted a published limit or inferred an unknown bound.');
   // Constants in these expectations are authored independently of the
   // composed profile. At -10 °C, Voc increases 14% from the 25 °C reference
   // and the 2% upper uncertainty yields 23.256 V per module. Outside the
@@ -535,6 +557,21 @@ async function fictionalVoltageReceipts() {
     const moduleSystem = receipt.result.checks.find(
       (item) => item.code === 'module_system_voltage',
     );
+    const inputChecks = exactPvInputChecks(
+      controller.record,
+      {
+        id: 'fixture-string',
+        module_id: module.record.id,
+        series_count: expectation.series_count,
+        tracker_id: 'primary',
+        terminal_id: 'pv-in',
+      },
+      receipt.result.checks,
+      receipt.result.calculations,
+      0,
+    );
+    const physicalVoltage = inputChecks.find(({ code }) => code === 'exact_input_absolute_voc');
+    const physicalCurrent = inputChecks.find(({ code }) => code === 'exact_input_short_circuit');
     const matched =
       check?.status === expectation.expected_status &&
       (expectation.expected_v === undefined
@@ -545,11 +582,21 @@ async function fictionalVoltageReceipts() {
       !matched ||
       upper?.status !== expectation.upper_status ||
       moduleSystem?.status !== expectation.expected_status ||
+      physicalVoltage?.status !== expectation.expected_status ||
+      physicalCurrent?.status !== 'UNRESOLVED' ||
       (expectation.expected_v !== undefined && moduleSystem.limit !== 25) ||
       (expectation.expected_v !== undefined && check.limit !== 45)
     )
       throw Error('The fictional PV voltage receipt did not match its independent premise.');
-    return { expectation, matched, check, upper, module_system_voltage: moduleSystem, receipt };
+    return {
+      expectation,
+      matched,
+      check,
+      upper,
+      module_system_voltage: moduleSystem,
+      inputChecks,
+      receipt,
+    };
   });
   return { module, controller, cases };
 }
@@ -1100,21 +1147,27 @@ async function fictionalFittedAcReceipt() {
       ]),
     );
     const switching = role === 'combined';
+    const hasContacts = extra.some(([label]) => label.startsWith('Conductive contact '));
+    const hasBreaker = extra.some(([label]) => label.startsWith('Circuit breaker '));
+    const hasPaths = extra.some(([label]) =>
+      /^AC (?:transfer|inversion|charging) path /.test(label),
+    );
     return fictionalPublication({
       id: 'fixture.fitted-ac-' + code.toLowerCase(),
       host: 'fixture-fitted-ac-' + code.toLowerCase(),
       manufacturer: 'Fictional Aster Equipment',
       model,
       code,
-      category: 'other',
+      category: hasBreaker ? 'breaker' : 'other',
       approvedFields: [
         'ports',
         'connection_points',
         'physical_connection_model',
         'ac_equipment',
-        ...(switching
-          ? ['conductive_relationships', 'switching', 'capabilities', 'power_paths']
-          : []),
+        ...(hasContacts ? ['conductive_relationships'] : []),
+        ...(switching ? ['switching'] : []),
+        ...(hasPaths ? ['capabilities', 'power_paths'] : []),
+        ...(hasBreaker ? ['protection', 'circuit_protection'] : []),
       ],
       rows: [
         ...ports.map(([type, , port, voltage]) => [`${type} power port ${port}`, voltage]),
@@ -1135,9 +1188,16 @@ async function fictionalFittedAcReceipt() {
       ],
     });
   };
-  const shore = await publication('IN-41', 'Cove AC Inlet', 'shore', [
-    ['AC output', 'source', 'inlet', '104 to 132 VAC'],
-  ]);
+  const shore = await publication(
+    'IN-41',
+    'Cove AC Inlet',
+    'shore',
+    [['AC output', 'source', 'inlet', '104 to 132 VAC']],
+    [
+      ['Conductive contact return-bond', 'Connection point inlet.n to connection point inlet.pe'],
+      ['AC connection service: bond relationship', 'return-bond'],
+    ],
+  );
   const outlet = await publication('OT-42', 'Cove Outlet', 'outlet', [
     ['AC input', 'input', 'load', '104 to 132 VAC'],
   ]);
@@ -1162,6 +1222,15 @@ async function fictionalFittedAcReceipt() {
       ['Switch position island', 'none'],
       ['Single-phase AC service: shore configuration', 'shore-live'],
       ['Single-phase AC service: inverter configuration', 'island'],
+      ['AC connection service: neutral switching', 'Switched'],
+      ['AC connection service: reverse feed isolation', 'Positive isolation between sources'],
+      ['AC transition fallback: prior source', 'Utility inlet'],
+      ['AC transition fallback: next source', 'Battery inverter'],
+      ['AC transition fallback: prior position', 'shore-live'],
+      ['AC transition fallback: next position', 'island'],
+      ['AC transition fallback: contact sequence', 'Opens before closing'],
+      ['AC transition fallback: maximum interruption', '18 ms'],
+      ['AC transition fallback: activation', 'Operator initiated'],
       ['Pass-through: path', 'bypass'],
       ['Pass-through: continuous rating', '2400 W, 2400 VA, 20 A RMS'],
       ['Pass-through: input voltage', '104 to 132 VAC'],
@@ -1341,11 +1410,231 @@ async function fictionalFittedAcReceipt() {
       );
     return { label, expected: { state: state ?? null, charging }, system, point, result };
   });
+  const breaker = await publication(
+    'PB-44',
+    'Cove Feeder Interrupter',
+    'protection',
+    [
+      ['AC input', 'input', 'supply', '104 to 132 VAC'],
+      ['AC output', 'output', 'load', '104 to 132 VAC'],
+    ],
+    [
+      ['Conductive contact live', 'Connection point supply.l to connection point load.l'],
+      ['Conductive contact return', 'Connection point supply.n to connection point load.n'],
+      ['Conductive contact earth', 'Connection point supply.pe to connection point load.pe'],
+      ['Circuit breaker feed: protected relationship', 'live'],
+      ...[
+        ['standard', 'Fictional Cove interruption protocol CX-32'],
+        ['application use', 'Primary'],
+        ['operating ambient', '0 to 45 °C'],
+        ['working voltage', '132 VAC'],
+        ['continuous current', '25 A'],
+        ['feed direction', 'Line to load'],
+        ['line port', 'supply'],
+        ['series poles', '1'],
+        ['phases', '1'],
+        ['frequency', '58 to 62 Hz'],
+        ['interruption prospective current', '100 to 2000 A'],
+        ['interruption voltage', '104 to 132 VAC'],
+        ['interruption power factor', '0.4 to 1 PF'],
+        ['interruption test basis', 'Published RMS power-factor test'],
+      ].map(([key, value]) => ['AC breaker application cx: ' + key, value]),
+    ],
+  );
+  const charger = await publication(
+    'CH-45',
+    'Cove Shore Charger',
+    'charger',
+    [
+      ['AC input', 'input', 'supply', '104 to 132 VAC'],
+      ['DC output', 'dc', 'battery', '20 to 30 VDC'],
+    ],
+    [
+      ['AC charging path charge', 'From supply to battery'],
+      ['Charger: path', 'charge'],
+      ['Charger: continuous input rating', '480 W, 480 VA, 4 A RMS'],
+      ['Charger: input voltage', '104 to 132 VAC'],
+      ['Charger: input frequency', '58 to 62 Hz'],
+      ['Charger: input power factor', '1'],
+      ['Charger: battery voltage', '20 to 30 VDC'],
+      ['Charger: maximum charge current', '12 A'],
+      ['Charger: maximum charge power', '300 W'],
+      ['Charger: fixed efficiency', '90%'],
+      ['Charger: voltage regulation', 'Bulk at 27 VDC; reverse current blocked'],
+    ],
+  );
+  const requirements = {
+    phases: 1,
+    voltage_v: 120,
+    frequency_hz: 60,
+    waveform: 'sinusoidal',
+    autonomous_required: false,
+    maximum_input_a: 12,
+    maximum_charging_a: 10,
+    conversion: { inverter: false, charger: true },
+    sources: {
+      shore: {
+        assumption_id: 'project.cove-grounding',
+        voltage_v: { min: 118, max: 122 },
+        frequency_hz: { min: 59, max: 61 },
+        waveform: 'sinusoidal',
+        real_w: 1500,
+        apparent_va: 1500,
+        rms_a: 12,
+        bonding: 'bonded',
+      },
+    },
+    loads: [],
+    installation: {
+      assumption_id: 'project.cove-grounding',
+      ambient_c: 25,
+      source_lead_m: 1,
+      equipment_lead_m: 1,
+      feeder_m: 1,
+      source_to_protector_m: 1,
+      maximum_drop_v: 4,
+      bonding: 'one_active_bond',
+      branch_residual_protection: 'unresolved',
+      external_grounding: 'within_declared_source_basis',
+    },
+  };
+  const groundingPoint = {
+    source: 'shore',
+    available_sources: ['shore'],
+    active_load_ids: [],
+    charge_enabled: false,
+  };
+  const groundingPlan = planAcPoint(
+    requirements,
+    groundingPoint,
+    24,
+    undefined,
+    qualifiedAcProfile(charger.record),
+    true,
+  );
+  if (!groundingPlan) throw Error('Fictional charger project lacks its nominal operating point.');
+  const groundingEquipment = [
+    { instance_id: 'ac.shore', component_id: shore.record.id },
+    { instance_id: 'ac.shore-protection', component_id: breaker.record.id },
+    { instance_id: 'ac.charger', component_id: charger.record.id },
+  ];
+  const groundingLeads = [
+    ['l', 'ac_line'],
+    ['n', 'ac_neutral'],
+    ['pe', 'protective_earth'],
+  ].flatMap(([letter, conductor]) =>
+    [
+      ['ac.shore.exposure', 'ac.shore', 'inlet', 'ac.shore-protection', 'supply'],
+      ['ac.charger.input', 'ac.shore-protection', 'load', 'ac.charger', 'supply'],
+    ].map(([segment, from, fromPort, to, toPort]) => {
+      const terminal = (endpoint_id, port) => ({
+        endpoint_id,
+        point_id: port + '.' + letter,
+        conductor,
+        mating_family: 'field-lug',
+        mating_verified: true,
+      });
+      return {
+        id: segment + '.' + conductor,
+        conductor,
+        from: terminal(from, fromPort),
+        to: terminal(to, toPort),
+        cable_id: 'project.measured-wire',
+        leg: {
+          ...leg,
+          insulation_voltage_v: 300,
+          thermal: {
+            ...leg.thermal,
+            assumption_id: 'project.cove-grounding',
+            routing: 'open',
+            bundle_size: 1,
+            terminal_temperature_basis_c: 75,
+            maximum_clearing_s: 0.03,
+            withstand_a2s: 250,
+          },
+        },
+      };
+    }),
+  );
+  const groundingCases = [
+    [
+      'one bonded shore source and separate PE',
+      groundingLeads,
+      ['satisfied', 'satisfied', 'satisfied'],
+    ],
+    [
+      'charger PE lead ends on a line terminal',
+      groundingLeads.map((lead) =>
+        lead.id === 'ac.charger.input.protective_earth'
+          ? { ...lead, to: { ...lead.to, point_id: 'supply.l' } }
+          : lead,
+      ),
+      ['blocked', 'blocked', 'satisfied'],
+    ],
+  ].map(([label, routes, expected]) => {
+    const input = {
+      architecture: {
+        installation: {
+          id: 'fictional.cove-grounding',
+          name: 'Fictional Cove charger grounding',
+          status: 'selected',
+          schema_version: '1.0.0',
+          component_instances: groundingEquipment.map(({ instance_id, component_id }) => ({
+            id: instance_id,
+            component_id,
+            status: 'selected',
+          })),
+        },
+        power_topology: {
+          domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 24 }],
+          bindings: [],
+          edges: [],
+          ac_system: {
+            version: 'installed-ac-system.v3',
+            arrangement: 'separate',
+            equipment: groundingEquipment,
+            leads: routes,
+            requirements,
+            points: [groundingPoint],
+            point: groundingPoint,
+            flow: acOperatingFlow(groundingPlan, undefined, 0, 1),
+            hours: 1,
+          },
+        },
+      },
+      requirements: {
+        id: 'fictional.cove-grounding.requirements',
+        house_domain_id: 'house',
+        supplies: [],
+        battery_banks: [],
+        load_states: [],
+      },
+      assumptions: [
+        {
+          id: 'project.cove-grounding',
+          origin: 'project',
+          statement:
+            'Inspected shore grounding and separate conductor routes. The supply has one neutral-to-PE bond.',
+        },
+      ],
+    };
+    const catalog = [shore.record, breaker.record, charger.record];
+    const passport = evaluateInstalledSystem(input, catalog);
+    const decisions = [
+      'installed-ac:earth',
+      'installed-ac:bond',
+      'installed-ac:contact.ac.shore-protection.return',
+    ].map((id) => passport.decisions.find((decision) => decision.id === id));
+    if (decisions.some((decision, index) => decision?.status !== expected[index]))
+      throw Error(`Fictional grounding proof differs for ${label}: ${JSON.stringify(decisions)}`);
+    return { label, expected, decisions, passport };
+  });
   return {
     installation_safety: 'not_evaluated',
     products: [shore, combined, outlet],
     measurements,
     cases,
+    grounding: { products: [shore, breaker, charger], cases: groundingCases },
   };
 }
 
@@ -1430,6 +1719,152 @@ async function fictionalProtectionCurveReceipt() {
     return { label, fault, expected, result };
   });
   return { upstream, downstream, cases, installation_safety: 'not_evaluated' };
+}
+
+async function fictionalTestedCombinationPublicationReceipt() {
+  const manufacturer = 'Fictional Quarry Electric';
+  const pairedRows = [
+    ['arrangement designation', 'Q7'],
+    ['condition return', 'One dedicated copper return to the supplying battery.'],
+    ['condition feed', 'The house battery is the only supplying source.'],
+    ['thermal state', 'Throughout application'],
+    ['behavior', 'Backup'],
+    ['downstream interruption credit', 'Permitted'],
+    ['ambient', '20 to 20 °C'],
+    ['voltage', '23 to 25 VDC'],
+    ['prospective current', '12 to 180 A'],
+    ['time constant', '0.9 to 1.1 ms'],
+    ['maximum clearing time', '0.0015 s'],
+    ['maximum clearing integral', '45 A²s'],
+    ['maximum let-through peak', '110 A'],
+    ['maximum let-through integral', '38 A²s'],
+    ['maximum tested assembly peak withstand', '125 A'],
+    ['maximum tested assembly integral withstand', '50 A²s'],
+    ...[
+      ['upstream', 'QEU-90'],
+      ['downstream', 'QED-45'],
+    ].flatMap(([side, part]) => [
+      [side + ' manufacturer', manufacturer],
+      [side + ' part number', part],
+      [side + ' relationship', 'series'],
+      [side + ' supplied port', 'line'],
+      [side + ' polarity', 'Positive'],
+      [side + ' series poles', '1'],
+    ]),
+  ].map(([key, value]) => ['Tested DC combination q7: ' + key, value]);
+  const record = await fictionalPublication({
+    id: 'fixture.quarry-backup-pair',
+    host: 'fixture-quarry-backup-pair',
+    manufacturer,
+    model: 'Quarry Feeder Protector',
+    code: 'QEU-90',
+    category: 'breaker',
+    approvedFields: [
+      'ports',
+      'conductive_relationships',
+      'protection',
+      'circuit_protection',
+      'tested_dc_protection_combinations',
+    ],
+    rows: [
+      ['DC bidirectional power port line', '23 to 28 VDC'],
+      ['DC bidirectional power port load', '23 to 28 VDC'],
+      ['Conductive contact series', 'Port line to port load'],
+      ['Circuit breaker supply: protected relationship', 'series'],
+      ...[
+        ['standard', 'Fictional Quarry Q7 Bench Protocol'],
+        ['application use', 'Primary'],
+        ['operating ambient', '15 to 30 °C'],
+        ['working voltage', '28 VDC'],
+        ['continuous current', '90 A'],
+        ['feed direction', 'Line to load'],
+        ['line polarity', 'Positive'],
+        ['line port', 'line'],
+        ['series poles', '1'],
+        ['interruption prospective current', '12 to 240 A'],
+        ['interruption voltage', '23 to 28 VDC'],
+        ['interruption DC time constant', '0.9 to 1.1 ms'],
+      ].map(([key, value]) => ['DC breaker application bench-q7: ' + key, value]),
+      ...pairedRows,
+    ],
+  });
+  const [combination] = record.record.tested_dc_protection_combinations;
+  if (
+    combination.version !== 'tested-dc-protection-combination.v2' ||
+    Object.hasOwn(combination, 'fitted_arrangement_digest') ||
+    Object.hasOwn(combination.upstream, 'application_index') ||
+    combination.upstream.component_id !== 'fictional-quarry-electric.qeu-90' ||
+    combination.downstream.component_id !== 'fictional-quarry-electric.qed-45' ||
+    combination.tested_arrangement.id !== 'q7' ||
+    combination.tested_arrangement.conditions.length !== 2 ||
+    combination.clearing.maximum_s !== 0.0015 ||
+    combination.let_through.maximum_peak_a !== 110
+  )
+    throw Error(
+      'Fictional backup combination did not preserve the manufacturer-owned pair and test arrangement.',
+    );
+  return {
+    product: record,
+    published_test: combination,
+    installation_safety: 'not_evaluated',
+  };
+}
+
+async function fictionalExclusionControlReceipt() {
+  const control = await fictionalPublication({
+    id: 'fixture.sedge-key-exchange',
+    host: 'fixture-sedge-key-exchange',
+    manufacturer: 'Fictional Sedge Controls',
+    model: 'Tandem Key Station',
+    code: 'SK-22',
+    category: 'other',
+    approvedFields: ['operating_exclusion_controls'],
+    rows: [
+      ['Exclusion control exchange: control kind', 'Interlock'],
+      ['Exclusion control exchange: state coverage', 'All permitted states'],
+      ['Exclusion control exchange: state compressor-active', 'compressor-key'],
+      ['Exclusion control exchange: state lift-active', 'lift-key'],
+      ['Exclusion control exchange: state stored', 'None'],
+      [
+        'Exclusion control exchange: coupling compressor-key manufacturer',
+        'Fictional Quarry Electric',
+      ],
+      ['Exclusion control exchange: coupling compressor-key part number', 'QED-45'],
+      ['Exclusion control exchange: coupling compressor-key relationship', 'series'],
+      ['Exclusion control exchange: coupling lift-key manufacturer', 'Fictional Quarry Electric'],
+      ['Exclusion control exchange: coupling lift-key part number', 'QEU-90'],
+      ['Exclusion control exchange: coupling lift-key relationship', 'series'],
+    ],
+  });
+  const demand = ['compressor', 'lift', 'lighting'];
+  const linked = [
+    { output_id: 'compressor-key', demand_id: 'compressor' },
+    { output_id: 'lift-key', demand_id: 'lift' },
+  ];
+  const expected = [
+    { id: 'compressor-active', demandIds: ['lighting', 'compressor'] },
+    { id: 'lift-active', demandIds: ['lighting', 'lift'] },
+    { id: 'stored', demandIds: ['lighting'] },
+  ];
+  const expectedCases = [
+    ['complete control assignment', linked, expected],
+    ['one mechanical output unassigned', linked.slice(0, 1), null],
+    [
+      'both mechanical outputs assigned to the same load',
+      [linked[0], { ...linked[1], demand_id: 'compressor' }],
+      null,
+    ],
+  ];
+  const cases = expectedCases.map(([label, links, expectedStates]) => {
+    const reviewedControl = hasCurrentCanonicalVerification(control.record)
+      ? control.record.operating_exclusion_controls?.[0]
+      : undefined;
+    const states = captiveKeyStates(reviewedControl, demand, links) ?? null;
+    if (artifactDigest(states) !== artifactDigest(expectedStates))
+      throw Error(`Fictional control scenarios differ for ${label}`);
+    return { label, links, expected_states: expectedStates, states };
+  });
+  return { control, demand, cases, installation_safety: 'not_evaluated' };
 }
 
 async function fictionalFittedTerminationReceipt() {
@@ -2097,6 +2532,7 @@ const inspection = {
   authority: 'isolated retained-source replay for human review',
   requirements,
   production_consumer_and_publication_audit: auditAndCohort.trim(),
+  engineering_product_contract_audit: consumerAudit,
   historical_inventory_identities: previousInspection.independent_inventory_identities,
   historical_acquisition_exception:
     previousInspection.products.find((product) => product.historical_manual)?.historical_manual ??
@@ -2113,6 +2549,8 @@ const inspection = {
   synthetic_dc_switching: await fictionalSwitchingReceipt(),
   synthetic_fitted_ac: await fictionalFittedAcReceipt(),
   synthetic_scope_bound_protection_curves: await fictionalProtectionCurveReceipt(),
+  synthetic_published_tested_combination: await fictionalTestedCombinationPublicationReceipt(),
+  synthetic_exclusion_control_states: await fictionalExclusionControlReceipt(),
   synthetic_fitted_termination: await fictionalFittedTerminationReceipt(),
   synthetic_installed_communication: await fictionalInstalledCommunicationReceipt(),
   historical_pv_envelope_replay: historicalPvReplay,
@@ -2152,6 +2590,8 @@ const markdown = [
   '',
   contractSection,
   '',
+  consumerAudit.trim(),
+  '',
   '## Omissions',
   '',
   ...omissions.map((item) => '- ' + item),
@@ -2178,6 +2618,11 @@ const packageManifest = {
     file: relative(repository, contractPath),
     bytes: Buffer.byteLength(contractDocument),
     sha256: hash(contractDocument),
+  },
+  engineering_product_contract_audit: {
+    file: relative(repository, consumerAuditPath),
+    bytes: Buffer.byteLength(consumerAudit),
+    sha256: hash(consumerAudit),
   },
   retained_manifest: {
     file: basename(manifestPath),

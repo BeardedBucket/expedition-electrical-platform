@@ -13,6 +13,8 @@ export const atomicProductFields = new Set([
   'installation_requirements',
   'preterminated_dc_cable',
   'circuit_protection',
+  'tested_dc_protection_combinations',
+  'operating_exclusion_controls',
   'protection',
   'battery.allowed_series_count',
   'battery.charging_voltage_range_v',

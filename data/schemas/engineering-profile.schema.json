@@ -894,14 +894,8 @@
           "required": ["value", "evidence_ids"]
         }
       },
-      "required": [
-        "maximum_total_input_w",
-        "maximum_total_operating_a",
-        "maximum_total_isc_a",
-        "maximum_battery_backfeed_a",
-        "tracker_inputs_isolated",
-        "output_clipping"
-      ]
+      "required": [],
+      "minProperties": 1
     },
     "trackers": {
       "type": "array",

@@ -31,7 +31,7 @@ function put<T>(members: Map<string, T>, name: string, value: T) {
   return true;
 }
 
-function amount(fact: QualifiedFactArtifact, unit: string) {
+export function protectiveQuantity(fact: QualifiedFactArtifact, unit: string) {
   const match = /^(\d+(?:\.\d+)?)\s*(\S+)$/i.exec(rawOf(fact));
   const value = Number(match?.[1]);
   return Number.isFinite(value) &&
@@ -42,7 +42,7 @@ function amount(fact: QualifiedFactArtifact, unit: string) {
     : undefined;
 }
 
-function window(fact: QualifiedFactArtifact, unit: string, floor: number) {
+export function protectiveRange(fact: QualifiedFactArtifact, unit: string, floor: number) {
   const match = /^(-?\d+(?:\.\d+)?)\s*(?:to|–)\s*(-?\d+(?:\.\d+)?)\s*(\S+)$/i.exec(rawOf(fact));
   const min = Number(match?.[1]);
   const max = Number(match?.[2]);
@@ -55,6 +55,9 @@ function window(fact: QualifiedFactArtifact, unit: string, floor: number) {
     ? { min, max }
     : undefined;
 }
+
+const amount = protectiveQuantity;
+const window = protectiveRange;
 
 export function projectFuseTopology(
   facts: readonly QualifiedFactArtifact[],

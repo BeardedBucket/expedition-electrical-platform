@@ -2,7 +2,7 @@
 // Project-authored, invented products and source pages. Human actions below are
 // test-author-controlled fixtures, never real operator review or product approval.
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { IngestionJobService } from '../src/job-service.js';
 import { FileIngestionJobStore } from '../src/job-store.js';
 import {
   artifactDigest,
+  artifactReference,
   LocalSnapshotStore,
   replaySourceCaptureSnapshot,
   reviewPackageSnapshot,
@@ -102,6 +103,123 @@ function intent(p: ReviewReadyProductionIngest): HumanAdjudicationIntent {
   };
 }
 describe('Wave 2 native source to durable human correction', () => {
+  it('preserves independently worded terminal evidence through structural review and separate engineering verification', async () => {
+    const source = `<html><head><script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Invented Labs","url":"https://example.test"},{"@type":"Product","name":"Bridge Wren","sku":"BW-19","additionalProperty":[{"@type":"PropertyValue","name":"Nominal voltage","value":"24 V"}]}]}</script></head><body><main><h1>Bridge Wren</h1><p>Supply lugs take: 18 to 32 VDC.</p><p>Delivered rail: 12 to 14 VDC.</p><p>Energy traverses: From feed to load; isolated.</p></main></body></html>`;
+    const f = await fixture(source, 'Bridge Wren', 'BW-19');
+    const document = f.p.document_extractions.find((entry) =>
+      entry.blocks.some((block) => block.content === 'Supply lugs take: 18 to 32 VDC.'),
+    )!;
+    const cite = (wording: string) => {
+      const block = document?.blocks.find((entry) => entry.content === wording);
+      if (!block) throw Error(`Missing retained fixture text ${wording}`);
+      return { document_id: document.id, block_id: block.id, quote: wording };
+    };
+    const model = cite('Bridge Wren');
+    const statement = (label: string, value: string, composition_label: string) => {
+      const wording = `${label}: ${value}.`;
+      return {
+        label,
+        value,
+        wording,
+        citations: [cite(wording)],
+        applicability: { relationship: 'text_heading' as const, citation: model },
+        mapping: {
+          kind: 'component_structure' as const,
+          target: 'component_structure' as const,
+          composition_label,
+        },
+      };
+    };
+    const request = {
+      expected_review_snapshot: reviewPackageSnapshot(f.p.review_package),
+      actor_label: 'Fictional source reviewer',
+      intent: {
+        version: 'human-adjudication.v1' as const,
+        group_id: 'fictional.terminal-claims',
+        replaces_fact_ids: [],
+        action: 'add' as const,
+        disposition: 'ready' as const,
+        rationale: 'Review the exact names of the incoming lugs and the delivered rail.',
+        statements: [
+          statement('Supply lugs take', '18 to 32 VDC', 'DC input port feed'),
+          statement('Delivered rail', '12 to 14 VDC', 'DC output port load'),
+          statement(
+            'Energy traverses',
+            'From feed to load; isolated',
+            'DC conversion path forward',
+          ),
+        ],
+      },
+    };
+    const [incoming] = request.intent.statements;
+    await expect(
+      f.service.previewHumanAdjudication(f.job.id, {
+        ...request,
+        intent: {
+          ...request.intent,
+          statements: [{ ...incoming, wording: '18 to 32 VDC' }],
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    const preview = await f.service.previewHumanAdjudication(f.job.id, request);
+    expect(preview.candidate?.ports).toEqual([
+      { id: 'feed', domain: 'dc', direction: 'input', voltage_v: { min: 18, max: 32 } },
+      { id: 'load', domain: 'dc', direction: 'output', voltage_v: { min: 12, max: 14 } },
+    ]);
+    expect(preview.candidate?.power_paths).toEqual([
+      {
+        id: 'forward',
+        capability_id: 'forward',
+        from_port: 'feed',
+        to_port: 'load',
+        isolated: true,
+      },
+    ]);
+    const saved = await f.service.recordHumanAdjudication(f.job.id, request);
+    const replay = await f.make().getJob(f.job.id);
+    expect(artifactDigest(replay)).toBe(artifactDigest(saved));
+    expect(replay.approval).toBeUndefined();
+    const prepared = replay.preparation;
+    if (prepared?.status !== 'review_ready')
+      throw Error('Expected a prepared structural candidate');
+    await f.service.submitApproval(f.job.id, {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.fictional.bridge-wren',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'fixture.admission-reviewer',
+      reviewed_at: '2026-10-14T00:00:00Z',
+      decision: 'approved',
+      promotion_decisions: {
+        approved_fields: ['ports', 'power_paths', 'capabilities'],
+        evidence_acknowledged: true,
+        product_role: 'dc_dc_converter',
+        category: 'converter',
+      },
+    });
+    const destinationRoot = join(f.root, 'canonical');
+    await mkdir(destinationRoot);
+    const admitted = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
+    expect(
+      admitted.final_result?.write_result.status,
+      JSON.stringify(admitted.final_result?.write_result.issues),
+    ).toBe('written');
+    const verification = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(verification.current).toBe(false);
+    await f.service.verifyEngineering(
+      f.job.id,
+      destinationRoot,
+      verification.snapshot,
+      'Fictional engineering verifier',
+    );
+    const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(verified.current).toBe(true);
+    expect(verified.record.ports).toEqual(preview.candidate?.ports);
+    expect(verified.record.power_paths).toEqual(preview.candidate?.power_paths);
+  });
+
   it('fails the separately invoked retained-byte replay on tampered or missing private snapshots', async () => {
     const f = await fixture();
     const capture = f.p.captures.find((c) => c.disposition === 'authoritative')!;

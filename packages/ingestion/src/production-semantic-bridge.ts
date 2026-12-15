@@ -32,6 +32,7 @@ import {
   productionPvProposals,
   isProductionPvComposition,
   PV_BASIS_COMPOSITION_REVISION,
+  PV_CONTROLLER_COMPOSITION_REVISION,
 } from './production-pv-composition.js';
 import {
   PV_LIMITS_COMPOSITION_REVISION,
@@ -49,6 +50,11 @@ import {
 } from './production-component-structure.js';
 import { INSTALLATION_LAYOUT_REVISION } from './production-installation-layout.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import { REVIEWED_STRUCTURE_COMPOSITION_REVISION } from './reviewed-structure-source.js';
+import { TESTED_PROTECTION_COMPOSITION_REVISION } from './production-tested-protection.js';
+import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
+import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import { EXCLUSION_CONTROL_COMPOSITION_REVISION } from './production-exclusion-control.js';
 import {
   isNativeProfileComposition,
   PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -69,6 +75,12 @@ export const hasSourceContractV4 = (proposals: readonly SemanticProposal[]) =>
       proposal.provenance.rule_version === PUBLICATION_RATING_BRIDGE_REVISION ||
       proposal.provenance.rule_version === INSTALLATION_PART_IDENTITY_REVISION ||
       proposal.provenance.rule_version === PHYSICAL_TERMINAL_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === REVIEWED_STRUCTURE_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === TESTED_PROTECTION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === AC_CONNECTION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === BREAKER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === PV_CONTROLLER_COMPOSITION_REVISION ||
       proposal.provenance.rule_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
   );
 
@@ -91,6 +103,12 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         PUBLICATION_RATING_BRIDGE_REVISION,
         INSTALLATION_PART_IDENTITY_REVISION,
         PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+        REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+        TESTED_PROTECTION_COMPOSITION_REVISION,
+        AC_CONNECTION_COMPOSITION_REVISION,
+        BREAKER_COMPOSITION_REVISION,
+        EXCLUSION_CONTROL_COMPOSITION_REVISION,
+        PV_CONTROLLER_COMPOSITION_REVISION,
         PV_LIMITS_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
@@ -111,6 +129,12 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         PUBLICATION_RATING_BRIDGE_REVISION,
         INSTALLATION_PART_IDENTITY_REVISION,
         PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+        REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+        TESTED_PROTECTION_COMPOSITION_REVISION,
+        AC_CONNECTION_COMPOSITION_REVISION,
+        BREAKER_COMPOSITION_REVISION,
+        EXCLUSION_CONTROL_COMPOSITION_REVISION,
+        PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
@@ -129,9 +153,20 @@ export const buildProductionSemanticProposals = (
   sourceBasis = false,
   sourceContractV4 = false,
 ): readonly SemanticProposal[] => {
+  const reviewedStructureIds = new Set(
+    input.facts
+      .filter((fact) => fact.human_source?.statement.mapping?.kind === 'component_structure')
+      .map((fact) => fact.id),
+  );
   const proposals = buildSemanticAssertionProposals(
     input,
-    buildLegacyProductionSemanticProposals(input),
+    buildLegacyProductionSemanticProposals(input).filter(
+      (proposal) =>
+        proposal.disposition !== 'mapped' ||
+        !proposal.fact_refs?.some(
+          (ref) => ref.reference && reviewedStructureIds.has(ref.reference),
+        ),
+    ),
     interpreter,
     reconcilePresentation,
     sourceContractV4,
@@ -186,7 +221,7 @@ export const buildProductionSemanticProposals = (
         });
   const structured = composeEngineering
     ? [
-        ...productionPvProposals(input, reconcilePresentation, sourceBasis),
+        ...productionPvProposals(input, reconcilePresentation, sourceBasis, sourceContractV4),
         ...productionComponentProposals(
           input,
           reconcilePresentation,

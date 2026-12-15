@@ -1051,6 +1051,35 @@
     }
   },
   "$defs": {
+    "tested_dc_arrangement_association": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "publication_digest",
+        "fitted_arrangement_digest",
+        "condition_evidence"
+      ],
+      "properties": {
+        "version": { "const": "installed-dc-arrangement-association.v1" },
+        "publication_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "fitted_arrangement_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "condition_evidence": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["condition_id", "evidence_reference", "applicability"],
+            "properties": {
+              "condition_id": { "$ref": "#/$defs/id" },
+              "evidence_reference": { "type": "string", "pattern": "\\S" },
+              "applicability": { "enum": ["confirmed", "incompatible", "unresolved"] }
+            }
+          }
+        }
+      }
+    },
     "proposed_installation": {
       "$comment": "These limits bound placement comparisons, conductor projections and repeated Passport reconstruction. A project exceeding them needs a partitioned or larger versioned model.",
       "type": "object",
@@ -5694,6 +5723,9 @@
             },
             "upstream_protective_edge_id": {
               "$ref": "#/$defs/id"
+            },
+            "arrangement_association": {
+              "$ref": "#/$defs/tested_dc_arrangement_association"
             },
             "assumption_id": {
               "$ref": "#/$defs/id"

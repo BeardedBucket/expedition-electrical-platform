@@ -3,6 +3,7 @@ import {
   type EngineeringProfile,
   type PvReference,
   type PvTracker,
+  type PvControllerLimits,
 } from '@expedition/engineering-core/engineering-profile';
 import {
   PV_OPERATING_BASIS_EVIDENCE,
@@ -20,6 +21,7 @@ import {
   type SemanticProposal,
 } from './production-contracts.js';
 import { isQualificationProvenance } from './qualified-context.js';
+import { reviewedStructureView } from './reviewed-structure-source.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 import {
   PV_LIMITS_COMPOSITION_REVISION,
@@ -36,10 +38,12 @@ import {
 
 export const PV_COMPOSITION_REVISION = 'production-pv-profile.v1';
 export const PV_BASIS_COMPOSITION_REVISION = 'production-pv-operating-basis.v1';
+export const PV_CONTROLLER_COMPOSITION_REVISION = 'production-pv-controller-limits.v1';
 export const isProductionPvComposition = (revision: string | undefined) =>
   revision === PV_COMPOSITION_REVISION ||
   revision === PV_LIMITS_COMPOSITION_REVISION ||
   revision === PV_BASIS_COMPOSITION_REVISION ||
+  revision === PV_CONTROLLER_COMPOSITION_REVISION ||
   revision === PV_PHYSICAL_COMPOSITION_REVISION ||
   revision === PV_MEASUREMENT_CONTEXT_REVISION;
 
@@ -74,7 +78,11 @@ type TrackerObservation = { key: string; tracker: string } & (
       value: number;
     }
 );
-type Observation = ModuleObservation | TrackerObservation | PvSupplement | PvPhysicalLimit;
+type ControllerObservation = { key: string; controller_limit: keyof PvControllerLimits } & (
+  { unit: 'A' | 'W'; value: number } | { value: boolean }
+);
+type Observation =
+  ModuleObservation | TrackerObservation | PvSupplement | PvPhysicalLimit | ControllerObservation;
 type ObservationResult = { key: string; observation?: Observation; reason?: string };
 
 function referenceCondition(text: string): Reference | undefined {
@@ -127,6 +135,69 @@ function sourceConditions(fact: QualifiedFactArtifact) {
       )
       .map((item) => item.text ?? '') ?? []),
   ];
+}
+
+const controllerQuantities = {
+  'maximum aggregate input power': ['maximum_total_input_w', 'W'],
+  'maximum aggregate operating current': ['maximum_total_operating_a', 'A'],
+  'maximum aggregate short-circuit current': ['maximum_total_isc_a', 'A'],
+  'maximum battery backfeed current': ['maximum_battery_backfeed_a', 'A'],
+} as const;
+
+function controllerObservation(fact: QualifiedFactArtifact): ObservationResult | undefined {
+  const view = reviewedStructureView(fact);
+  const heading = /^pv controller: (.+)$/i
+    .exec(view.metadata.source_label?.trim() ?? '')?.[1]
+    .toLowerCase();
+  if (!heading) return undefined;
+  const quantity = Object.hasOwn(controllerQuantities, heading)
+    ? controllerQuantities[heading as keyof typeof controllerQuantities]
+    : undefined;
+  const member =
+    quantity?.[0] ??
+    (heading === 'tracker electrical isolation'
+      ? 'tracker_inputs_isolated'
+      : heading === 'output power clipping'
+        ? 'output_clipping'
+        : undefined);
+  if (!member) return undefined;
+  const key = 'controller.' + member;
+  if (
+    !exactSourceFact(view) ||
+    view.metadata.alternative_interpretations?.length ||
+    sourceConditions(view).some(
+      (entry) => !/^pv controller (?:ratings|specifications)$/i.test(entry),
+    )
+  )
+    return {
+      key,
+      reason: 'Controller-wide duties need an exact, independently applicable source assertion.',
+    };
+  const text = String(view.metadata.raw_value).trim();
+  const unit = view.metadata.source_unit?.toUpperCase();
+  if (quantity) {
+    const measured = /^(\d+(?:\.\d+)?)\s*([AW])$/i.exec(text);
+    const value = Number(measured?.[1]);
+    if (
+      !measured ||
+      !Number.isFinite(value) ||
+      measured[2].toUpperCase() !== quantity[1] ||
+      (unit && unit !== quantity[1]) ||
+      (member === 'maximum_total_input_w' && value <= 0)
+    )
+      return { key, reason: 'An exact controller-wide value needs its published units and scope.' };
+    return { key, observation: { key, controller_limit: member, value, unit: quantity[1] } };
+  }
+  const declarations =
+    member === 'tracker_inputs_isolated'
+      ? ['Tracker inputs electrically isolated', 'Tracker inputs electrically common']
+      : ['Power clipping permitted', 'Power clipping prohibited'];
+  const position = declarations.findIndex(
+    (assertion) => assertion.toLowerCase() === text.toLowerCase(),
+  );
+  return !unit && position >= 0
+    ? { key, observation: { key, controller_limit: member, value: position === 0 } }
+    : { key, reason: 'Positive and negative controller claims need an explicit source statement.' };
 }
 
 function trackerObservation(
@@ -478,6 +549,7 @@ export function productionPvProposals(
   input: ProductionSemanticBridgeInput,
   extended = false,
   sourceBasis = false,
+  controllerLimits = false,
 ): SemanticProposal[] {
   const groups = new Map<
     string,
@@ -487,7 +559,10 @@ export function productionPvProposals(
     ? publishedMeasurementContexts(input.facts)
     : new Map<string, ObservationResult>();
   for (const fact of input.facts) {
-    const read = measured.get(fact.id) ?? readPvObservation(fact, extended, sourceBasis);
+    const read =
+      measured.get(fact.id) ??
+      readPvObservation(fact, extended, sourceBasis) ??
+      (controllerLimits ? controllerObservation(fact) : undefined);
     if (read) groups.set(read.key, [...(groups.get(read.key) ?? []), { fact, read }]);
   }
   const scoped = [...groups.values()].flat().filter(({ read }) => read.observation);
@@ -550,6 +625,7 @@ export function productionPvProposals(
     });
     const meanings = new Set(usable.map(({ read }) => deterministicSerialize(read.observation)));
     const trackerMember = member.startsWith('trackers.');
+    const controllerMember = member.startsWith('controller.');
     const terminalConflict = usable.some(({ read }) => {
       const item = read.observation;
       return (
@@ -603,7 +679,9 @@ export function productionPvProposals(
       artifact_kind: 'semantic_proposal' as const,
       target: canCompose
         ? 'engineering_profile'
-        : `engineering_profile.${trackerMember ? '' : 'pv.'}${member}`,
+        : controllerMember
+          ? `engineering_profile.pv_controller_limits.${member.slice('controller.'.length)}`
+          : `engineering_profile.${trackerMember ? '' : 'pv.'}${member}`,
       disposition: canCompose
         ? ('mapped' as const)
         : conflicting
@@ -620,15 +698,17 @@ export function productionPvProposals(
       ].sort(),
       provenance: {
         method: 'rule' as const,
-        rule_version: ordered.some(({ fact }) => measured.has(fact.id))
-          ? PV_MEASUREMENT_CONTEXT_REVISION
-          : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
-            ? PV_PHYSICAL_COMPOSITION_REVISION
-            : sourceBasis && trackerMember && member.endsWith('.operating_range')
-              ? PV_BASIS_COMPOSITION_REVISION
-              : isExtendedMember(member)
-                ? PV_LIMITS_COMPOSITION_REVISION
-                : PV_COMPOSITION_REVISION,
+        rule_version: controllerMember
+          ? PV_CONTROLLER_COMPOSITION_REVISION
+          : ordered.some(({ fact }) => measured.has(fact.id))
+            ? PV_MEASUREMENT_CONTEXT_REVISION
+            : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
+              ? PV_PHYSICAL_COMPOSITION_REVISION
+              : sourceBasis && trackerMember && member.endsWith('.operating_range')
+                ? PV_BASIS_COMPOSITION_REVISION
+                : isExtendedMember(member)
+                  ? PV_LIMITS_COMPOSITION_REVISION
+                  : PV_COMPOSITION_REVISION,
         rationale: reason,
       },
     };
@@ -671,15 +751,23 @@ export function composeProductionPvProfile(
     const sourceBasis = [PV_BASIS_COMPOSITION_REVISION, PV_PHYSICAL_COMPOSITION_REVISION].includes(
       fact.normalization?.method_version ?? '',
     );
+    const controllerRevision =
+      fact.normalization?.method_version === PV_CONTROLLER_COMPOSITION_REVISION;
     const observation =
       qualified &&
-      (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))?.observation;
+      (controllerRevision
+        ? controllerObservation(qualified)
+        : (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))
+      )?.observation;
     const owner = qualified?.metadata.applicability;
     const expected = owner?.kind === 'exact_product' ? model : identity.manufacturer_part_number;
     const cited = qualified?.evidence?.find((item) => item.role === 'value' && item.locator);
     if (
       !qualified ||
-      validateQualifiedFact(qualified).length ||
+      (controllerRevision &&
+      qualified.human_source?.statement.mapping?.kind === 'component_structure'
+        ? reviewedStructureView(qualified) === qualified
+        : validateQualifiedFact(qualified).length) ||
       !observation ||
       !source ||
       source.applicability !== 'direct_identity' ||
@@ -760,6 +848,16 @@ export function composeProductionPvProfile(
           value: observation.physical_limit,
           unit: observation.unit,
           evidence_ids: [...(pv[observation.key]?.evidence_ids ?? []), id].sort(),
+        },
+      });
+    } else if ('controller_limit' in observation) {
+      profile.pv_controller_limits ??= {};
+      const member = observation.controller_limit;
+      Object.assign(profile.pv_controller_limits, {
+        [member]: {
+          value: observation.value,
+          ...('unit' in observation ? { unit: observation.unit } : {}),
+          evidence_ids: [...(profile.pv_controller_limits[member]?.evidence_ids ?? []), id].sort(),
         },
       });
     } else {

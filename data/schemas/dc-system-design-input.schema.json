@@ -96,6 +96,9 @@
               "combination_id": {
                 "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
               },
+              "arrangement_association": {
+                "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/tested_dc_arrangement_association"
+              },
               "assumption_id": {
                 "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/id"
               }

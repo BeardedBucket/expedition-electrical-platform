@@ -38,6 +38,7 @@ import {
 
 export type HumanDiscoveryRepresentation =
   | { readonly kind: 'engineering_profile_fact'; readonly quantity?: ProfileQuantity }
+  | { readonly kind: 'component_structure'; readonly composition_label: string }
   | { readonly kind: 'scalar' | 'source_observation' }
   | { readonly kind: 'source_rating'; readonly qualifiers: SourceRatingQualifiers };
 // Read-only discovery/preview can precede the reason field. This marker is
@@ -63,9 +64,13 @@ export function isHumanDiscoveryRepresentation(
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const v = value as HumanDiscoveryRepresentation;
   if (
-    !['scalar', 'source_rating', 'source_observation', 'engineering_profile_fact'].includes(
-      v.kind,
-    ) ||
+    ![
+      'scalar',
+      'source_rating',
+      'source_observation',
+      'engineering_profile_fact',
+      'component_structure',
+    ].includes(v.kind) ||
     Object.keys(v).some(
       (key) =>
         ![
@@ -74,7 +79,9 @@ export function isHumanDiscoveryRepresentation(
             ? ['qualifiers']
             : v.kind === 'engineering_profile_fact'
               ? ['quantity']
-              : []),
+              : v.kind === 'component_structure'
+                ? ['composition_label']
+                : []),
         ].includes(key),
     )
   )
@@ -100,11 +107,13 @@ export function isHumanDiscoveryRepresentation(
           target:
             v.kind === 'engineering_profile_fact'
               ? 'engineering_profile'
-              : v.kind === 'scalar'
-                ? 'weight_kg'
-                : v.kind === 'source_rating'
-                  ? 'electrical.output_current_a'
-                  : 'dimensions_mm',
+              : v.kind === 'component_structure'
+                ? 'component_structure'
+                : v.kind === 'scalar'
+                  ? 'weight_kg'
+                  : v.kind === 'source_rating'
+                    ? 'electrical.output_current_a'
+                    : 'dimensions_mm',
         },
       },
     ],
@@ -1566,15 +1575,17 @@ export class IngestionJobService {
       const fields =
         mapping.kind === 'engineering_profile_fact'
           ? ['engineering_profile']
-          : mapping.kind === 'scalar'
-            ? productionSemanticFieldDescriptors().map((d) => d.canonical_field)
-            : mapping.kind === 'source_rating'
-              ? [...new Set(genericSemanticRules.map((r) => r.target))]
-              : [
-                  'electrical.input_voltage_range_v',
-                  'electrical.power_consumption_w',
-                  'dimensions_mm',
-                ];
+          : mapping.kind === 'component_structure'
+            ? ['component_structure']
+            : mapping.kind === 'scalar'
+              ? productionSemanticFieldDescriptors().map((d) => d.canonical_field)
+              : mapping.kind === 'source_rating'
+                ? [...new Set(genericSemanticRules.map((r) => r.target))]
+                : [
+                    'electrical.input_voltage_range_v',
+                    'electrical.power_consumption_w',
+                    'dimensions_mm',
+                  ];
       const targets = fields.flatMap((target) => {
         try {
           const intent = { ...mapping, target } as HumanMappingIntent;
@@ -1589,7 +1600,9 @@ export class IngestionJobService {
               value_shapes: ['number', 'object'] as const,
               dimension: resolveUnit(preview.normalized_unit)?.dimension ?? 'structured',
               unit: preview.normalized_unit,
-              allows_unit_conversion: mapping.kind !== 'engineering_profile_fact',
+              allows_unit_conversion:
+                mapping.kind !== 'engineering_profile_fact' &&
+                mapping.kind !== 'component_structure',
               human_adjudication:
                 mapping.kind === 'scalar' ? ('source_fact' as const) : ('qualified_only' as const),
               normalizer_version:

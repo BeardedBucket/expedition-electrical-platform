@@ -2855,7 +2855,9 @@ it('grants only the exact tested backup or selective combination on the installe
       })),
     },
   });
-  const catalogFor = (row?: typeof publication) =>
+  const catalogFor = (
+    row?: NonNullable<ComponentLibraryRecord['tested_dc_protection_combinations']>[number],
+  ) =>
     base.catalog.map((record) =>
       record.id === down.id
         ? lowInterrupt
@@ -2929,6 +2931,80 @@ it('grants only the exact tested backup or selective combination on the installe
   const { let_through: _exposure, ...missingExposure } = publication;
   expect(fail(missingClearing)).toBe('unresolved');
   expect(fail(missingExposure)).toBe('unresolved');
+  const { fitted_arrangement_digest: independentStudyDigest, ...benchPublication } = publication;
+  const { application_index: _upstreamIndex, ...upstreamContact } = publication.upstream;
+  const { application_index: _downstreamIndex, ...downstreamContact } = publication.downstream;
+  const separatelyPublished = {
+    ...benchPublication,
+    upstream: upstreamContact,
+    downstream: downstreamContact,
+    version: 'tested-dc-protection-combination.v2' as const,
+    locator: 'Fictional pair-test notebook, drawing Q7 and test envelope entry',
+    tested_arrangement: {
+      id: 'q7',
+      conditions: [
+        { id: 'return', statement: 'One dedicated copper return to the supplying battery.' },
+        { id: 'feed', statement: 'The house battery is the only supplying source.' },
+      ],
+    },
+  };
+  const association = {
+    version: 'installed-dc-arrangement-association.v1' as const,
+    publication_digest: passportDigest(separatelyPublished),
+    fitted_arrangement_digest: independentStudyDigest,
+    condition_evidence: [
+      {
+        condition_id: 'return',
+        evidence_reference: 'Project as-built return drawing and continuity inspection',
+        applicability: 'confirmed' as const,
+      },
+      {
+        condition_id: 'feed',
+        evidence_reference: 'Project source inventory and open-contact inspection',
+        applicability: 'confirmed' as const,
+      },
+    ],
+  };
+  const assessAssociation = (
+    fitted: typeof association | undefined,
+    authority: string | undefined,
+  ) => {
+    const fittedInput = {
+      ...proof.input,
+      assumptions: proof.input.assumptions.map((assumption) =>
+        assumption.id === base.installation.assumption_id && authority
+          ? { ...assumption, tested_protection_association_digest: authority }
+          : assumption,
+      ),
+      architecture: {
+        ...proof.input.architecture,
+        power_topology: {
+          ...proof.input.architecture.power_topology!,
+          installed_circuits: proof.input.architecture.power_topology!.installed_circuits!.map(
+            (circuit) =>
+              circuit.tested_protection_combination && fitted
+                ? {
+                    ...circuit,
+                    tested_protection_combination: {
+                      ...circuit.tested_protection_combination,
+                      arrangement_association: fitted,
+                    },
+                  }
+                : circuit,
+          ),
+        },
+      },
+    };
+    return evaluateInstalledSystem(fittedInput, catalogFor(separatelyPublished)).decisions.find(
+      ({ id }) => id === comboId,
+    )?.status;
+  };
+  expect(assessAssociation(undefined, undefined)).toBe('unresolved');
+  expect(assessAssociation(association, undefined)).toBe('unresolved');
+  expect(assessAssociation(association, passportDigest(association))).toBe('satisfied');
+  const partial = { ...association, condition_evidence: association.condition_evidence.slice(1) };
+  expect(assessAssociation(partial, passportDigest(partial))).toBe('unresolved');
+  expect(assessAssociation(partial, passportDigest(association))).toBe('blocked');
   const weakTerminal = revisedFixture(lowInterrupt, {
     connection_points: lowInterrupt.connection_points?.map((point) =>
       point.termination_rating

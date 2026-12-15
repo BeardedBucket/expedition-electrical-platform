@@ -1,5 +1,10 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import { atomicProductFields } from './atomic-product-fields.js';
+import {
+  REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+  reviewedStructureView,
+} from './reviewed-structure-source.js';
+import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
 import { checkAuthoredCandidateProof } from './authored-admission.js';
 import addFormats from 'ajv-formats';
 import candidateSchema from '../../../data/schemas/product-candidate.schema.json' with { type: 'json' };
@@ -661,22 +666,36 @@ export const validateProductCandidate = (
           qf?.metadata.applicability.kind === 'exact_product'
             ? candidate.identity.model
             : candidate.identity.manufacturer_part_number;
-        return (
-          qf &&
-          validateQualifiedFact(qf).length === 0 &&
-          expected === qf.metadata.applicability.value &&
-          source?.applicability === 'direct_identity' &&
-          source.id === `production-source.${qf.source_capture.digest.slice(7, 31)}`
-        );
+        if (
+          !qf ||
+          expected !== qf.metadata.applicability.value ||
+          source?.applicability !== 'direct_identity' ||
+          source.id !== `production-source.${qf.source_capture.digest.slice(7, 31)}`
+        )
+          return false;
+        if (qf.human_source?.statement.mapping?.kind === 'component_structure') {
+          if (fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION)
+            return false;
+          try {
+            return reviewedStructureView(qf) !== qf;
+          } catch {
+            return false;
+          }
+        }
+        return validateQualifiedFact(qf).length === 0;
       });
       const rebuilt =
         matched && isComponentStructureTarget(field)
           ? composeComponentStructure(
               field,
               support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
-              [INSTALLATION_PART_IDENTITY_REVISION, PHYSICAL_TERMINAL_COMPOSITION_REVISION].some(
-                (revision) =>
-                  support.every((fact) => fact?.normalization?.method_version === revision),
+              [
+                INSTALLATION_PART_IDENTITY_REVISION,
+                PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+                REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+                AC_CONNECTION_COMPOSITION_REVISION,
+              ].some((revision) =>
+                support.every((fact) => fact?.normalization?.method_version === revision),
               ),
             )
           : undefined;

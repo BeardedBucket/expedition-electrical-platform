@@ -16,6 +16,11 @@ import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qual
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
 import {
+  AC_CONNECTION_COMPOSITION_REVISION,
+  acConnectionIsBound,
+} from './production-ac-connection.js';
+import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import {
   BATTERY_OPERATING_COMPOSITION_REVISION,
   PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
 } from './production-native-profile.js';
@@ -23,6 +28,7 @@ import {
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
 } from './production-component-structure.js';
+import { REVIEWED_STRUCTURE_COMPOSITION_REVISION } from './reviewed-structure-source.js';
 export { canonicalIdForIdentity } from './product-canonical-identity.js';
 
 export type PromotionResultStatus = 'success' | 'blocked' | 'invalid';
@@ -343,7 +349,9 @@ const sourceRefsFor = (
         const fact = factsById.get(id);
         return fact?.field === 'physical_connection_model' &&
           selectedFieldEvidence.physical_connection_model?.includes(id) &&
-          fact.normalization?.method_version === PHYSICAL_TERMINAL_COMPOSITION_REVISION &&
+          [PHYSICAL_TERMINAL_COMPOSITION_REVISION, REVIEWED_STRUCTURE_COMPOSITION_REVISION].some(
+            (revision) => fact.normalization?.method_version === revision,
+          ) &&
           fact.component_structure_source
           ? [fact.component_structure_source.id]
           : [];
@@ -982,8 +990,58 @@ const evaluateCandidatePromotion = (
       };
     const service = validated.value.battery_discharge_service;
     const ac = validated.value.ac_equipment;
+    const breaker = validated.value.circuit_protection;
     if (
-      approvedBy(INSTALLATION_PART_IDENTITY_REVISION) &&
+      breaker?.kind === 'breaker' &&
+      (approvedBy(BREAKER_COMPOSITION_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
+    ) {
+      const protection = validated.value.protection?.instances.find(
+        ({ id }) => id === breaker.protection_id,
+      );
+      const contact = validated.value.conductive_relationships?.find(
+        ({ id }) =>
+          protection?.target?.kind === 'conductive_relationship' && id === protection.target.id,
+      );
+      if (
+        !contact ||
+        !breaker.applications.every((entry) =>
+          validated.value.ports?.some(
+            ({ id, domain }) => id === entry.breaker?.line_port_id && domain === entry.domain,
+          ),
+        )
+      )
+        return {
+          status: 'invalid',
+          issues: [
+            issue(
+              'promotion_invalid_component',
+              'circuit_protection',
+              'Approve the exact line ports and protected relationship alongside the breaker application.',
+            ),
+          ],
+        };
+    }
+    if (
+      validated.value.tested_dc_protection_combinations?.some(
+        (entry) =>
+          entry.version === 'tested-dc-protection-combination.v2' &&
+          entry.upstream.component_id !== validated.value.id,
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'tested_dc_protection_combinations',
+            'The tested combination belongs to the exact upstream component named by the publication.',
+          ),
+        ],
+      };
+    if (
+      (approvedBy(INSTALLATION_PART_IDENTITY_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION)) &&
       !(validated.value.installation_requirements?.terminations ?? []).every(({ point_id }) =>
         validated.value.connection_points?.some((point) => point.id === point_id),
       )
@@ -1001,12 +1059,15 @@ const evaluateCandidatePromotion = (
     if (
       ac &&
       (approvedBy(AC_OPERATION_COMPOSITION_REVISION) ||
-        approvedBy(PHYSICAL_TERMINAL_COMPOSITION_REVISION))
+        approvedBy(AC_CONNECTION_COMPOSITION_REVISION) ||
+        approvedBy(PHYSICAL_TERMINAL_COMPOSITION_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
     ) {
       const pathIds = [ac.inversion?.path_id, ac.charging?.path_id, ac.passthrough?.path_id].filter(
         (pathId) => pathId !== undefined,
       );
       if (
+        !acConnectionIsBound(ac, validated.value) ||
         !Object.values(ac.ports).every((id) =>
           validated.value.ports?.some((port) => port.id === id),
         ) ||

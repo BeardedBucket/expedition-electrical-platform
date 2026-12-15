@@ -19,6 +19,10 @@ import { isCanonicalQualifiedValue, parseSourceObservations } from './qualified-
 import { profileMemberValue, type ProfileQuantity } from './engineering-profile-adjudication.js';
 import { readSourceOwnedSpecification } from './source-owned-specification.js';
 import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
+import {
+  validateReviewedStructureSource,
+  type ReviewedStructureMapping,
+} from './reviewed-structure-source.js';
 
 export const HUMAN_ADJUDICATION_VERSION = 'human-adjudication.v1';
 export interface HumanCitation {
@@ -29,6 +33,7 @@ export interface HumanCitation {
   readonly quote: string;
 }
 export type HumanMappingIntent =
+  | ReviewedStructureMapping
   | {
       readonly kind: 'engineering_profile_fact';
       readonly target: 'engineering_profile';
@@ -175,6 +180,11 @@ export function humanSourceContext(
     const retained = retainedCitation(citation, documents);
     const { document, block, cell, text } = retained;
     if (!text.includes(statement.wording)) continue;
+    // A structural interpretation may carry a compound literal. Keeping the
+    // whole retained block lets its composer validate every clause without
+    // allowing a reviewer to remove a qualifier from another assertion.
+    const fullStructuralLiteral =
+      statement.mapping?.kind === 'component_structure' && text.trim() === statement.wording.trim();
     const segments = text.split(/\n|;|(?<=[.!?])\s+(?=[A-Z])/).filter((s) => s.trim());
     if (
       (text.match(measurement)?.length ?? 0) > 1 &&
@@ -184,8 +194,12 @@ export function humanSourceContext(
     const matches = segments.filter((s) => s.includes(statement.wording));
     let assertion = matches.length === 1 ? matches[0] : text;
     if (matches.length > 1) uncertain = true;
-    if (!matches.length && segments.length > 1) uncertain = true;
-    if ((assertion.match(measurement)?.length ?? 0) > 1 && /\band\b/i.test(assertion)) {
+    if (!matches.length && segments.length > 1 && !fullStructuralLiteral) uncertain = true;
+    if (
+      !fullStructuralLiteral &&
+      (assertion.match(measurement)?.length ?? 0) > 1 &&
+      /\band\b/i.test(assertion)
+    ) {
       if (materialContext.test(assertion)) uncertain = true;
       else {
         const clauses = assertion.split(/\band\b/i).filter((s) => s.includes(statement.wording));
@@ -354,7 +368,10 @@ export function validateHumanSourceStatement(
   if (!quoted.includes(statement.wording) || !statement.wording.includes(statement.value))
     fail('Original wording and the complete source value must be present in the cited text.');
   const valueText = statement.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (!new RegExp(`(?<![\\d.])${valueText}(?![\\d.])`).test(statement.wording))
+  if (
+    statement.mapping?.kind !== 'component_structure' &&
+    !new RegExp(`(?<![\\d.])${valueText}(?![\\d.])`).test(statement.wording)
+  )
     fail('The complete source value must match a retained numeric boundary.');
   if (statement.unit && !containsIdentity(context.text, statement.unit))
     fail('The declared source unit must be explicit in the cited evidence.');
@@ -388,7 +405,11 @@ export function validateHumanSourceStatement(
       fail('Source-owned row identity does not exactly match this intake and statement');
     // Native ownership retains the entire context but does not interpret it.
     // Scalar/rating projection cannot discard neighboring conditional source text.
-    if (statement.mapping && statement.mapping.kind !== 'engineering_profile_fact')
+    if (
+      statement.mapping &&
+      statement.mapping.kind !== 'engineering_profile_fact' &&
+      statement.mapping.kind !== 'component_structure'
+    )
       fail('Source-record meaning currently requires a context-retaining engineering profile');
   } else if (scope.relationship === 'table_column') {
     if (
@@ -614,6 +635,14 @@ export function previewHumanMapping(
     ],
   };
   const target = intent.target;
+  if (intent.kind === 'component_structure') {
+    validateReviewedStructureSource(statement, intent, fact.human_source.documents);
+    return {
+      target,
+      normalized_value: { composition_label: intent.composition_label, source_value: s.value },
+      normalized_unit: 'structured',
+    };
+  }
   // Discovery and save share this selected-statement guard. Broad catalog
   // discovery can never substitute a schema shape for engineering meaning.
   if (strictMeaning && intent.kind !== 'engineering_profile_fact') {

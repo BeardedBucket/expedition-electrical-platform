@@ -975,8 +975,8 @@ export function functionalModelErrors(profile: EngineeringProfile): string[] {
       errors.push(...conditionalModeErrors(draft, m));
       if (
         !['dc_converter', 'charge_controller'].includes(fn.kind) ||
-        !fn.interfaces.some((i) => i.port_id === m.from_port_id && i.direction !== 'input') ||
-        !fn.interfaces.some((i) => i.port_id === m.to_port_id && i.direction !== 'output')
+        !fn.interfaces.some((i) => i.port_id === m.from_port_id && i.direction !== 'output') ||
+        !fn.interfaces.some((i) => i.port_id === m.to_port_id && i.direction !== 'input')
       )
         errors.push('Conditional mode does not resolve its directed interfaces');
     }

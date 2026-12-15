@@ -70,12 +70,12 @@ export interface PvReference {
 /** Installation-qualified controller-wide limits apply across every active
  * tracker. Grouping alone conveys neither electrical isolation nor limits. */
 export interface PvControllerLimits {
-  maximum_total_input_w: EngineeringValue<'W'>;
-  maximum_total_operating_a: EngineeringValue<'A'>;
-  maximum_total_isc_a: EngineeringValue<'A'>;
-  maximum_battery_backfeed_a: EngineeringValue<'A'>;
-  tracker_inputs_isolated: { value: boolean; evidence_ids: string[] };
-  output_clipping: { value: boolean; evidence_ids: string[] };
+  maximum_total_input_w?: EngineeringValue<'W'>;
+  maximum_total_operating_a?: EngineeringValue<'A'>;
+  maximum_total_isc_a?: EngineeringValue<'A'>;
+  maximum_battery_backfeed_a?: EngineeringValue<'A'>;
+  tracker_inputs_isolated?: { value: boolean; evidence_ids: string[] };
+  output_clipping?: { value: boolean; evidence_ids: string[] };
 }
 export interface PvTracker {
   id: string;

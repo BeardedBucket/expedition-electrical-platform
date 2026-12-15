@@ -173,7 +173,11 @@ export function rebuildHumanPreparation(
     facts,
     source_acquisitions: original.source_acquisitions,
   });
-  const reconcilePresentation = hasProductionPresentationReconciliation(original.proposals);
+  const structuralReview = facts.some(
+    (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
+  );
+  const reconcilePresentation =
+    structuralReview || hasProductionPresentationReconciliation(original.proposals);
   const proposals = buildProductionSemanticProposals(
     {
       source_acquisitions: original.source_acquisitions,
@@ -183,8 +187,8 @@ export function rebuildHumanPreparation(
     undefined,
     reconcilePresentation || hasProductionEngineeringComposition(original.proposals),
     reconcilePresentation,
-    hasProductionSourceBasis(original.proposals),
-    hasSourceContractV4(original.proposals),
+    structuralReview || hasProductionSourceBasis(original.proposals),
+    structuralReview || hasSourceContractV4(original.proposals),
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,
@@ -202,6 +206,8 @@ export function rebuildHumanPreparation(
       );
       const human = bound.filter((f) => f.human_source);
       if (!human.length) continue;
+      if (human.some((f) => f.human_source?.statement.mapping?.kind === 'component_structure'))
+        continue;
       const prior = decisions.filter((d) => d.proposal_ref.reference === proposal.id).at(-1);
       if (prior?.input_snapshot === inputSnapshot) continue;
       // Competing or combined meanings are retained for explicit resolution, not chosen by order.

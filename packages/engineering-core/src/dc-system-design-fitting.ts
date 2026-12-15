@@ -1445,6 +1445,12 @@ export function fitDcDesign(
               upstream_protective_edge_id:
                 'feeder-protector.' + load.tested_protection_combination.feeder_id + '.device',
               assumption_id: load.tested_protection_combination.assumption_id,
+              ...(load.tested_protection_combination.arrangement_association
+                ? {
+                    arrangement_association:
+                      load.tested_protection_combination.arrangement_association,
+                  }
+                : {}),
             },
           }
         : {}),

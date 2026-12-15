@@ -12,6 +12,7 @@ import {
 } from '../src/index.js';
 import { serializeJob } from '../src/codec.js';
 import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import * as replacement from '../src/file-replacement.js';
@@ -547,7 +548,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       expect((await read()).job.authored_fact_reviews).toHaveLength(2);
     },
   );
-  it('replays source and role history through the ordinary approval and guarded no-write finalizer', async () => {
+  it('replays reviewed source, role and operating mode through ordinary admission and verification', async () => {
     const storage = await root();
     const prepared = await prepare('10 A', '', await root());
     const { runtime } = service(storage, prepared);
@@ -619,6 +620,21 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         'none',
       ),
       fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
+      {
+        ...fact(
+          'fixture.mode',
+          'mode_transfer_direction',
+          'forward',
+          'text',
+          'descriptive',
+          'input',
+        ),
+        mode: 'service',
+      },
+      {
+        ...fact('fixture.firmware', 'mode_firmware_min', '1.15', 'text', 'descriptive', 'input'),
+        mode: 'service',
+      },
     ];
     const proposal = {
       version: 'authored-draft-proposal.v1',
@@ -737,6 +753,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       'fixture.current',
       'fixture.path',
       'fixture.input.terminals',
+      'fixture.mode',
+      'fixture.firmware',
     ]);
     await vote(['fixture.held'], true);
     const pending = await current();
@@ -863,7 +881,44 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     await expect(runtime.previewAuthoredProductAdmission(job.id, pending)).rejects.toThrow(
       /job version is stale/,
     );
-    const finalSelection = await current();
+    const functionalPreparation = {
+      rationale:
+        'The fictional converter publishes the forward service mode and its firmware condition.',
+      supporting_fact_ids: ['fixture.mode', 'fixture.firmware'],
+      contracts: {
+        version: 'functional-product-preparation.v2' as const,
+        peak_duties: [],
+        operating_modes: [
+          {
+            function_kind: 'dc_converter' as const,
+            modes: [
+              {
+                version: 'conditional-operating-mode.v1' as const,
+                id: 'service',
+                path_id: 'mode.service',
+                direction: 'forward' as const,
+                from_port_id: 'source.in',
+                to_port_id: 'source.out',
+                source_fact_ids: ['fixture.mode'],
+                firmware_min_fact_id: 'fixture.firmware',
+                interlocks: [],
+                requires_return_path: false,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const finalSelection = { ...(await current()), functional_preparation: functionalPreparation };
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...finalSelection,
+        functional_preparation: {
+          ...functionalPreparation,
+          supporting_fact_ids: ['fixture.mode', 'fixture.held'],
+        },
+      }),
+    ).rejects.toThrow(/reviewed source assertion/);
     const finalPreview = await runtime.previewAuthoredProductAdmission(job.id, finalSelection);
     expect(finalPreview.pendingRoles).toEqual([]);
     const collision = await runtime.previewAuthoredProductAdmission(job.id, finalSelection, {
@@ -877,11 +932,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     ).rejects.toThrow(/exact authored engineering selection/);
     const authorized = approvalFrom(finalPreview);
     await runtime.submitApproval(job.id, authorized, undefined, finalSelection);
-    const finished = await runtime.finalizeJob(job.id, {
-      destinationRoot: await root(),
-      write: false,
-    });
-    expect(finished.final_result?.write_result.status).toBe('dry_run');
+    const destinationRoot = await root();
+    const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
+    expect(finished.final_result?.write_result.status).toBe('written');
     expect(artifactDigest(finished.final_result?.promotion.result.proposal)).toBe(
       finalPreview.content_digest,
     );
@@ -889,6 +942,46 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(finished.authored_draft_imports?.[0]?.proposal_digest).toBe(
       finalSelection.proposal_digest,
     );
+    const verification = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+    expect(verification.current).toBe(false);
+    await runtime.verifyEngineering(
+      job.id,
+      destinationRoot,
+      verification.snapshot,
+      'Fictional engineering verifier',
+    );
+    const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+    const parsed = validateComponentLibraryRecord(verified.record);
+    if (!parsed.ok) throw Error(parsed.errors.join(', '));
+    const product = parsed.value;
+    const check = (firmware_version: string | undefined) =>
+      evaluateFunctionalEngineering(
+        {
+          version: 'functional-engineering.v2',
+          operating_point: 'electrical-operating-point.v1',
+          uses: [
+            {
+              id: 'service',
+              instance_id: 'converter',
+              function_id: 'function.dc_converter',
+              power_path_id: 'mode.service',
+              mode: 'service',
+              direction: 'forward',
+              input_voltage_v: 24,
+              output_voltage_v: 12,
+              current_a: 5,
+              output_power_w: 60,
+              conditions: [],
+              mode_state: { enabled: true, ...(firmware_version ? { firmware_version } : {}) },
+            },
+          ],
+        },
+        [{ id: 'converter', component_id: product.id }],
+        [product],
+      ).checks.find(({ id }) => id.endsWith('firmware_min_fact_id'));
+    expect(check('1.15')?.truth).toBe('YES');
+    expect(check('1.9')?.truth).toBe('NO');
+    expect(check(undefined)?.truth).toBe('UNKNOWN');
   });
 });
 function assertReviewReady(

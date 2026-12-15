@@ -5,6 +5,7 @@ import {
   qualifyEngineeringProperty,
   validateComponentLibraryRecord,
   type ComponentLibraryRecord,
+  type FunctionalProductPreparation,
 } from '@expedition/engineering-core';
 import { projectAuthoredComponent } from './authored-component-projection.js';
 import {
@@ -41,6 +42,13 @@ export interface AuthoredAdmissionRequest {
     rationale: string;
     model: NonNullable<ComponentLibraryRecord['physical_connection_model']>;
   };
+  /** Selects existing core interpretations and the already reviewed source
+   * facts they require. The core revalidates every nominated relationship. */
+  functional_preparation?: {
+    rationale: string;
+    supporting_fact_ids: string[];
+    contracts: FunctionalProductPreparation;
+  };
   expected_job_version: string;
   proposal_digest: string;
   review_snapshot: string;
@@ -72,6 +80,7 @@ export function assertAuthoredAdmissionRequest(
           'review_snapshot',
           'engineering_fact_ids',
           'physical_layout',
+          'functional_preparation',
         ].includes(k),
     ) ||
     !/^[0-9a-f]{64}$/.test(r.expected_job_version) ||
@@ -92,6 +101,44 @@ export function assertAuthoredAdmissionRequest(
       !Array.isArray(r.physical_layout.model.groups))
   )
     throw new AuthoredAdmissionError(400, 'Invalid proposed physical layout');
+  if (r.functional_preparation !== undefined) {
+    const proposed = r.functional_preparation;
+    const contracts = proposed?.contracts;
+    if (
+      !proposed ||
+      typeof proposed.rationale !== 'string' ||
+      !proposed.rationale.trim() ||
+      Object.keys(proposed).some(
+        (key) => !['contracts', 'rationale', 'supporting_fact_ids'].includes(key),
+      ) ||
+      !Array.isArray(proposed.supporting_fact_ids) ||
+      !proposed.supporting_fact_ids.length ||
+      proposed.supporting_fact_ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+      new Set(proposed.supporting_fact_ids).size !== proposed.supporting_fact_ids.length ||
+      contracts?.version !== 'functional-product-preparation.v2' ||
+      Object.keys(contracts).some(
+        (key) =>
+          ![
+            'version',
+            'peak_duties',
+            'altitude_duties',
+            'thermal_curves',
+            'operating_modes',
+          ].includes(key),
+      ) ||
+      !Array.isArray(contracts.peak_duties) ||
+      [contracts.altitude_duties, contracts.thermal_curves, contracts.operating_modes].some(
+        (part) => part !== undefined && !Array.isArray(part),
+      ) ||
+      !(
+        contracts.peak_duties.length ||
+        contracts.altitude_duties?.length ||
+        contracts.thermal_curves?.length ||
+        contracts.operating_modes?.length
+      )
+    )
+      throw new AuthoredAdmissionError(400, 'Invalid proposed functional preparation');
+  }
 }
 
 export interface AuthoredAdmissionInput {
@@ -168,6 +215,7 @@ export function buildAuthoredAdmission({
   if (
     protection &&
     (request.physical_layout ||
+      request.functional_preparation ||
       artifactDigest([...request.engineering_fact_ids].sort()) !==
         artifactDigest([...protection.property_fact_ids].sort()))
   )
@@ -242,6 +290,26 @@ export function buildAuthoredAdmission({
       artifactDigest(row.fact) === artifactDigest(row.effective_fact)
     );
   };
+  const proposedFunction = request.functional_preparation;
+  for (const id of proposedFunction?.supporting_fact_ids ?? []) {
+    const row = byId.get(id);
+    if (
+      !row ||
+      !exactAccepted(row) ||
+      row.review?.kind !== 'source_assertion' ||
+      (row.review.decision.applicability === 'conditional' &&
+        !row.effective_fact.conditions.length &&
+        !row.effective_fact.unresolved_conditions.length)
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'Functional preparation needs a reviewed source assertion: ' + id,
+      );
+    if (!available.has(id)) {
+      sourceFacts.push(row.effective_fact);
+      available.add(id);
+    }
+  }
   // Use the existing author-owned physical group only if its premises survived
   // review independently. A logical interface never proves a pinout.
   // A reviewed publication can establish a physical group while installed
@@ -295,11 +363,54 @@ export function buildAuthoredAdmission({
     ...(paths ? { power_paths: paths } : {}),
   };
   const authored = projectAuthoredComponent(sourceDraft);
-  const functional = protection ? authored : prepareFunctionalProduct(authored);
+  const functional = protection
+    ? authored
+    : prepareFunctionalProduct(authored, proposedFunction?.contracts);
   const model = functional.engineering_profile?.functional_model;
   if (!protection && !model?.functions.length)
     throw Error('No supported engineering function on the selected role');
   const functions = model?.functions ?? [];
+  if (proposedFunction) {
+    const { contracts } = proposedFunction;
+    const present = (contract: unknown, projections: unknown[]) =>
+      projections.some((item) => item && artifactDigest(contract) === artifactDigest(item));
+    if (
+      contracts.peak_duties.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => f.peak_duty),
+          ),
+      ) ||
+      contracts.altitude_duties?.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => ('altitude_thermal' in f ? f.altitude_thermal : undefined)),
+          ),
+      ) ||
+      contracts.thermal_curves?.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => ('thermal_curve' in f ? f.thermal_curve : undefined)),
+          ),
+      ) ||
+      contracts.operating_modes?.some(
+        ({ function_kind, modes }) =>
+          !present(
+            modes,
+            functions
+              .filter((f) => f.kind === function_kind)
+              .map((f) => ('operating_modes' in f ? f.operating_modes : undefined)),
+          ),
+      )
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'The selected engineering function does not own the nominated publication contract',
+      );
+  }
   const interfaces = functions.flatMap((f) => f.interfaces);
   const connectionPoints = (ports ?? []).flatMap((port) => {
     const bindings = interfaces.filter(
@@ -502,6 +613,7 @@ export function buildAuthoredAdmission({
     review_snapshot: request.review_snapshot,
     fact_decisions: sourceFacts.map((f) => [f.id, byId.get(f.id)?.review?.decision_digest ?? null]),
     ...(request.physical_layout ? { physical_layout: request.physical_layout } : {}),
+    ...(proposedFunction ? { functional_preparation: proposedFunction } : {}),
   };
   const candidate: ProductCandidate = {
     schema_version: '1.0',

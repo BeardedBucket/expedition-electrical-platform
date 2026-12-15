@@ -4,10 +4,14 @@ import type { InstalledSystemContext } from './installed-system-context.js';
 import type { AutomaticDcFaultEvaluation } from './installed-dc-fault.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import { passportDigest } from './portable-json.js';
+import {
+  assessTestedDcArrangementAssociation,
+  type InstalledDcArrangementAssociation,
+  type PublishedDcTestArrangement,
+} from './tested-dc-arrangement-association.js';
 
 interface TestedContact {
   readonly component_id: string;
-  readonly application_index: number;
   readonly relationship_id: string;
   readonly supplied_port_id: string;
   readonly polarity: 'positive' | 'negative';
@@ -15,17 +19,12 @@ interface TestedContact {
   readonly holder_model_id?: string;
 }
 
-export interface TestedDcProtectionCombination {
-  readonly version: 'tested-dc-protection-combination.v1';
+type LegacyTestedContact = TestedContact & { readonly application_index: number };
+
+interface TestedDcProtectionPublication {
   readonly id: string;
   readonly source_ref_ids: readonly string[];
   readonly locator: string;
-  readonly upstream: TestedContact;
-  readonly downstream: TestedContact;
-  /** Commitment to the two independently reconstructed physical studies.
-   * It binds the fitted conductors, holders, field contacts, returns, and
-   * exact source paths. The publication separately supplies electrical limits. */
-  readonly fitted_arrangement_digest: string;
   readonly thermal_state: 'throughout_application';
   readonly ambient_c: Range;
   readonly voltage_v: Range;
@@ -47,10 +46,28 @@ export interface TestedDcProtectionCombination {
   };
 }
 
+export type TestedDcProtectionCombination = TestedDcProtectionPublication &
+  (
+    | {
+        readonly version: 'tested-dc-protection-combination.v1';
+        readonly upstream: LegacyTestedContact;
+        readonly downstream: LegacyTestedContact;
+        /** Historical binding to the two reconstructed physical studies. */
+        readonly fitted_arrangement_digest: string;
+      }
+    | {
+        readonly version: 'tested-dc-protection-combination.v2';
+        readonly upstream: TestedContact;
+        readonly downstream: TestedContact;
+        readonly tested_arrangement: PublishedDcTestArrangement;
+      }
+  );
+
 export interface InstalledDcProtectionCombination {
   readonly combination_id: string;
   readonly upstream_protective_edge_id: string;
   readonly assumption_id: string;
+  readonly arrangement_association?: InstalledDcArrangementAssociation;
 }
 
 const spans = (range: Range, min: number, max: number) => range.min <= min && range.max >= max;
@@ -107,13 +124,54 @@ export function qualifyTestedDcProtectionCombination(
     upstream: upstreamScope.coverage_digest,
     downstream: downstreamScope.coverage_digest,
   });
+  // New publications own the test arrangement. The project owns assessment
+  // against the two independently reconstructed installed studies.
+  if (publication.version === 'tested-dc-protection-combination.v2') {
+    const associationBasis = {
+      intent,
+      arrangement_digest: arrangement,
+      publication_digest: passportDigest(publication),
+      tested_arrangement: publication.tested_arrangement,
+      source_ref_ids: publication.source_ref_ids,
+      locator: publication.locator,
+    };
+    const status = assessTestedDcArrangementAssociation(
+      publication,
+      arrangement,
+      intent.arrangement_association,
+      context.assumptions.get(intent.assumption_id)?.tested_protection_association_digest,
+    );
+    // A project can inspect the pair of commitments needed for review without
+    // receiving credit for an association it has not supplied and attested.
+    if (status !== 'satisfied') return { ...associationBasis, status };
+  }
   const upstreamSpec = owner.circuit_protection;
+  const applicationsAt = (
+    spec: typeof upstreamSpec,
+    claim: TestedContact | LegacyTestedContact,
+  ) => {
+    if (!spec || spec.kind === 'fuse_holder') return [];
+    if ('application_index' in claim) {
+      const application = spec.applications[claim.application_index];
+      return application ? [application] : [];
+    }
+    // An ordinary publisher identifies the poles and supplied contact. The
+    // actual application must match that scope without an internal array index.
+    return spec.applications.filter(
+      (app) =>
+        app.use === 'primary' &&
+        app.domain === 'dc' &&
+        app.breaker?.poles_in_series === claim.poles_in_series &&
+        (!app.breaker.polarity || app.breaker.polarity === claim.polarity) &&
+        (app.breaker.direction === 'bidirectional' ||
+          app.breaker.line_port_id === claim.supplied_port_id),
+    );
+  };
+  const upstreamApplications = applicationsAt(upstreamSpec, publication.upstream);
   const upstreamApplication =
-    upstreamSpec?.kind !== 'fuse_holder'
-      ? upstreamSpec?.applications[publication.upstream.application_index]
-      : undefined;
+    upstreamApplications.length === 1 ? upstreamApplications[0] : undefined;
   const exactContact = (
-    claim: TestedContact,
+    claim: TestedContact | LegacyTestedContact,
     edge: typeof upstream | typeof downstream,
     proof: InstalledCircuitWitness,
     selected: InterruptingApplication | undefined,
@@ -123,12 +181,14 @@ export function qualifyTestedDcProtectionCombination(
     const mapped = context.bindings.get(edge.from);
     const holder = proof.holder && context.componentFor(proof.holder.instance_id);
     const app =
-      spec?.kind !== 'fuse_holder' ? spec?.applications[claim.application_index] : undefined;
+      selected &&
+      applicationsAt(spec, claim).find(
+        (member) => passportDigest(selected) === passportDigest(member),
+      );
     return (
       selected &&
       app &&
       context.canUse(record, 'circuit_protection') &&
-      passportDigest(selected) === passportDigest(app) &&
       claim.component_id === record.id &&
       claim.relationship_id === edge.relationship_id &&
       claim.supplied_port_id === mapped?.port_id &&
@@ -199,7 +259,8 @@ export function qualifyTestedDcProtectionCombination(
       upstreamDuty.dc_time_constant_ms,
       upstreamDuty.dc_time_constant_ms,
     ) ||
-    arrangement !== publication.fitted_arrangement_digest ||
+    (publication.version === 'tested-dc-protection-combination.v1' &&
+      arrangement !== publication.fitted_arrangement_digest) ||
     !exactContact(publication.upstream, upstream, upstreamCircuit, upstreamApplication) ||
     !exactContact(publication.downstream, downstream, circuit, downstreamApplication) ||
     !spans(publication.ambient_c, circuit.ambient_c, circuit.ambient_c) ||

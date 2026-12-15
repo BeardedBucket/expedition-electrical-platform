@@ -75,24 +75,17 @@ const evidencedBoolean = obj({ value: { type: 'boolean' }, ...evidence }, [
   'value',
   'evidence_ids',
 ]);
-const pvControllerLimits = obj(
-  {
+const pvControllerLimits = {
+  ...obj({
     maximum_total_input_w: fact('W', 0),
     maximum_total_operating_a: fact('A', 0),
     maximum_total_isc_a: fact('A', 0),
     maximum_battery_backfeed_a: fact('A', 0),
     tracker_inputs_isolated: evidencedBoolean,
     output_clipping: evidencedBoolean,
-  },
-  [
-    'maximum_total_input_w',
-    'maximum_total_operating_a',
-    'maximum_total_isc_a',
-    'maximum_battery_backfeed_a',
-    'tracker_inputs_isolated',
-    'output_clipping',
-  ],
-);
+  }),
+  minProperties: 1,
+};
 const tracker = obj(
   {
     id: text,
