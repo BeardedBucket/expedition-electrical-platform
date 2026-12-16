@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -17,6 +19,7 @@ import {
   type FunctionalEngineeringResult,
 } from '../../engineering-core/src/engineering-functions.js';
 import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
+import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
@@ -318,7 +321,46 @@ async function admitAuthoredFixture(
   const created = await runtime.createJob(prepared.intake);
   const job = await runtime.prepareJob(created.id);
   assertReviewReady(job);
-  await runtime.importAuthoredDraft(job.id, (await store.loadVersioned(job.id)).version, proposal);
+  const before = await store.loadVersioned(job.id);
+  let operatorImport: { preview: unknown; attachment: unknown } | undefined;
+  if (batteryPublicationFields) {
+    const file = join(await root(), 'source-interpretation.json');
+    await writeFile(file, JSON.stringify({ proposal }));
+    const script = resolve('scripts/import-authored-source.mjs');
+    const operator = async (...args: string[]) =>
+      JSON.parse(
+        (
+          await promisify(execFile)(process.execPath, [script, ...args], {
+            env: { ...process.env, INGESTION_JOB_ROOT: storage },
+          })
+        ).stdout,
+      );
+    const preview = await operator('preview', job.id, file);
+    expect(preview).toMatchObject({
+      authority: 'codex_prepared_unreviewed',
+      expected_job_version: before.version,
+      proposal_digest: artifactDigest(proposal),
+    });
+    expect((await store.loadVersioned(job.id)).version).toBe(before.version);
+    await expect(
+      operator('import', job.id, file, preview.expected_job_version, 'sha256:' + '0'.repeat(64)),
+    ).rejects.toThrow('The previewed authored request changed');
+    expect((await store.loadVersioned(job.id)).version).toBe(before.version);
+    const attachment = await operator(
+      'import',
+      job.id,
+      file,
+      preview.expected_job_version,
+      preview.request_digest,
+    );
+    expect(attachment).toMatchObject({
+      state: 'review_ready',
+      proposal_digest: preview.proposal_digest,
+    });
+    operatorImport = { preview, attachment };
+  } else {
+    await runtime.importAuthoredDraft(job.id, before.version, proposal);
+  }
   const facts = proposal.draft.facts;
   const selected = async () => {
     const { job: saved, version } = await store.loadVersioned(job.id);
@@ -397,6 +439,7 @@ async function admitAuthoredFixture(
     review: {
       publication: prepared.acquisition.seed_capture.source?.body.text,
       proposal,
+      ...(operatorImport ? { operator_import: operatorImport } : {}),
       approval,
       verification: verified.snapshot,
     },
@@ -830,7 +873,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Supply landing', 'FEED powers the measuring head and supplies the main outgoing loads.'],
         ['Sense landing', 'SENSE measures the external shunt differential.'],
         ['Outgoing landing', 'WAYS is the two-circuit output group.'],
-        ['Supply fuse notice', 'Use an upstream fuse no greater than 30 A.'],
+        [
+          'Mandatory feeder protection',
+          'The upstream protective device must be rated at or below 30 A.',
+        ],
+        ['Suggested feeder fuse', 'For the standard light-duty build, a 20 A fuse is recommended.'],
         ['Main distribution conditions', 'Distribution strip ambient rating 0 to 50 °C.'],
         [
           'Measuring head conditions',
@@ -1031,10 +1078,97 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       ({ quantity }) => quantity === 'upstream_protection_max',
     );
     expect(ceiling?.normalized).toEqual({ value: 30, unit: 'A' });
+    const standalone = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Fleet Channel Equipment',
+      model: 'Sixway Passive Service Block',
+      code: 'SW-06',
+      role: 'distribution_panel',
+      format: 'table',
+      rows: [
+        ['Service block', 'Six independently protected ways'],
+        ['Electrical circuit', 'FEED is the input group. WAYS is the group of six outgoing ways.'],
+        ['Mandatory incoming circuit protection', 'A protective device above 40 A is prohibited.'],
+        ['Feeder recommendation', 'The publisher recommends a 25 A fuse for the standard harness.'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'distribution', 'text', 'descriptive', 'none'],
+        ['six-ways', 'branch_count', 6, 'count', 'descriptive', 'none'],
+        [
+          'maximum-incoming-protection',
+          'upstream_protection_max',
+          40,
+          'A',
+          'installation',
+          'input',
+        ],
+        [
+          'feed-layout',
+          'functional_terminal_role',
+          'distribution.input',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'way-layout',
+          'functional_terminal_role',
+          'distribution.branches',
+          'text',
+          'descriptive',
+          'output',
+        ],
+      ],
+      ports: [
+        {
+          id: 'FEED',
+          label: 'Supply group',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['feed-layout'],
+        },
+        {
+          id: 'WAYS',
+          label: 'Outgoing group',
+          domain: 'dc',
+          direction: 'output',
+          source_fact_ids: ['way-layout'],
+        },
+      ],
+    });
+    const draft = standalone.verified.engineering_profile!.source_specification!;
+    const compareUpstreamMaximum = (value: number) =>
+      compareEngineeringProperty(draft, {
+        property_id: 'distribution.maximum_upstream_protection_a',
+        predicate: 'at_most',
+        mode: 'all',
+        basis: 'installation',
+        direction: 'input',
+        electrical_domain: 'dc',
+        unit: 'A',
+        value,
+        conditions: [],
+      });
+    const maximumOnly = {
+      aboveRecommendation: compareUpstreamMaximum(30),
+      atMaximum: compareUpstreamMaximum(40),
+      aboveMaximum: compareUpstreamMaximum(41),
+    };
+    expect(maximumOnly.aboveRecommendation).toMatchObject({
+      comparison: 'SATISFIED',
+      status: 'UNRESOLVED',
+      fact_ids: ['sw-06.maximum-incoming-protection'],
+    });
+    expect(maximumOnly.atMaximum.comparison).toBe('SATISFIED');
+    expect(maximumOnly.aboveMaximum).toMatchObject({ comparison: 'BLOCKED', status: 'BLOCKED' });
     captureEngineeringProof('ordinary-fitted-distribution-ways', {
       manufacturer_review: panel.review,
       admitted_product: panel.verified,
       support_catalog: project.catalog,
+      upstream_maximum_diagnostic: {
+        publication_review: standalone.review,
+        admitted_product: standalone.verified,
+        cases: maximumOnly,
+      },
       cases: {
         installed,
         tooMany,
@@ -1427,8 +1561,13 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Product Role', 'Battery'],
         ['Nominal battery voltage', '24 V'],
         ['Nominal battery capacity', '100 Ah'],
+        ['Nominal battery energy', '2400 Wh'],
         ['Maximum continuous charge current', '8 A'],
         ['Battery charging voltage range', '22 to 28 VDC'],
+        ['Absorption target at the battery terminals', '26.4 to 27.6 VDC'],
+        ['Maximum configured charge voltage', '28.8 VDC'],
+        ['Battery float voltage range', '25.2 to 25.6 VDC'],
+        ['Cell chemistry', 'Lithium iron phosphate (LiFePO4)'],
         ['Battery terminal operating range', '20 to 29 VDC'],
         ['Battery cell charge temperature', '5 to 40 °C at the cell'],
         ['Battery cell discharge temperature', '-10 to 45 °C at the cell'],
@@ -1453,10 +1592,19 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     const batteryDigest = batteryCapture.artifact.content_digest!;
     const batteryLocator = 'Heather product specifications';
     const batterySource = 'battery.publication';
+    const citedValues = new Map([
+      ['storage.energy', '2400 Wh'],
+      ['storage.absorption', '26.4 to 27.6 VDC'],
+      ['storage.ceiling', '28.8 VDC'],
+      ['storage.float', '25.2 to 25.6 VDC'],
+      ['storage.chemistry', 'Lithium iron phosphate (LiFePO4)'],
+    ]);
+    const batteryBytes = Buffer.from(batteryCapture.source!.body.bytes);
     const batteryFacts = [
       fact('storage.role', 'supported_function', 'battery', 'text', 'descriptive', 'none'),
       fact('storage.voltage', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'),
       fact('storage.capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional'),
+      fact('storage.energy', 'energy', 2400, 'Wh', 'nominal', 'bidirectional'),
       fact(
         'storage.range',
         'operating_voltage_range',
@@ -1466,6 +1614,24 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         'bidirectional',
       ),
       fact('storage.charge', 'charge_current', 8, 'A', 'continuous', 'input'),
+      fact(
+        'storage.absorption',
+        'bulk_absorption_range',
+        { min: 26.4, max: 27.6 },
+        'V',
+        'operating',
+        'input',
+      ),
+      fact('storage.ceiling', 'charge_voltage_max', 28.8, 'V', 'absolute', 'input'),
+      fact(
+        'storage.float',
+        'float_voltage_range',
+        { min: 25.2, max: 25.6 },
+        'V',
+        'recommended',
+        'input',
+      ),
+      fact('storage.chemistry', 'chemistry', 'LiFePO4', 'text', 'descriptive', 'none'),
       fact('storage.discharge', 'discharge_current', 90, 'A', 'continuous', 'output'),
       {
         ...fact(
@@ -1502,13 +1668,19 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ...fact('storage.reconnect', 'bms_reconnect_voltage', 22, 'V', 'protection', 'input'),
         conditions: [{ key: 'trip_kind', unit: 'text', value: 'low_voltage' }],
       },
-    ].map((entry) => ({
-      ...entry,
-      mode: 'all',
-      source_id: batterySource,
-      locator: batteryLocator,
-      context_digest: batteryDigest,
-    }));
+    ].map((entry) => {
+      const wording = citedValues.get(entry.id);
+      if (wording !== undefined && !batteryBytes.includes(Buffer.from(wording)))
+        throw Error('Missing exact published value for ' + entry.id);
+      return {
+        ...entry,
+        mode: 'all',
+        source_id: batterySource,
+        locator: wording ? 'Retained specification row ' + entry.id : batteryLocator,
+        context_digest: batteryDigest,
+        original: wording ? { ...entry.original, source_literal: wording } : entry.original,
+      };
+    });
     const battery = await admitAuthoredFixture(
       storagePrepared,
       {
@@ -1564,6 +1736,13 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             start_byte: 0,
             end_byte: batteryCapture.source!.body.bytes.length,
           },
+          ...[...citedValues.keys()].map((id) => ({
+            source_id: batterySource,
+            locator: 'Retained specification row ' + id,
+            context_digest: batteryDigest,
+            start_byte: 0,
+            end_byte: batteryBytes.length,
+          })),
         ],
       },
       [
@@ -1728,12 +1907,89 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(functionalDecision(cold, 'battery-use.temperature')).toBe('blocked');
     expect(functionalDecision(atReconnect, 'battery-use.bms_restore')).toBe('blocked');
     expect(functionalDecision(aboveReconnect, 'battery-use.bms_restore')).toBe('satisfied');
+    const checkChargeSettings = (maxVoltage: number, chemistry: string, verified = true) => {
+      const input = structuredClone(fixture.handoff.input);
+      delete input.requirements.operational_plan;
+      for (const entry of input.architecture.installation.component_instances!) {
+        if (entry.id === 'storage') entry.component_id = battery.verified.id;
+        if (entry.id === 'charging.aux') entry.component_id = charger.verified.id;
+      }
+      const functional = input.requirements.functional_engineering!;
+      const receiving = functional.uses.find(({ id }) => id === 'battery-use')!;
+      const supplying = functional.uses.find(({ id }) => id === 'charger-use')!;
+      receiving.mode = 'charge';
+      receiving.current_a = 6;
+      supplying.charger_settings = {
+        chemistry,
+        max_voltage_v: maxVoltage,
+        max_current_a: 6,
+        equalization: false,
+        temperature_compensation: false,
+      };
+      functional.connections = [
+        {
+          id: 'fitted-charge-link',
+          kind: 'charging',
+          from_use_id: supplying.id,
+          from_port_id: 'source.batt',
+          to_use_id: receiving.id,
+          to_port_id: 'source.batt',
+          installation: {
+            version: 'functional-connection-installation.v1',
+            from_terminal_group_id: 'BATT',
+            to_terminal_group_id: 'BATT',
+            voltage_v: 24,
+            current_a: 6,
+            protection: receiving.circuit_protection!,
+          },
+        },
+      ];
+      const catalog = fixture.handoff.catalog.map((record) =>
+        record.id === 'fixture.operational.ocpd'
+          ? record
+          : record.conditional_engineering?.kind === 'battery_bank'
+            ? verified
+              ? battery.verified
+              : battery.unverified
+            : charger.verified,
+      );
+      return { input, result: evaluateInstalledSystem(input, catalog).functional_engineering! };
+    };
+    const setpointCases = {
+      absorption: checkChargeSettings(27, 'LiFePO4'),
+      floatAsAbsorption: checkChargeSettings(25.4, 'LiFePO4'),
+      exceedsAbsolute: checkChargeSettings(29, 'LiFePO4'),
+      incompatibleChemistry: checkChargeSettings(27, 'AGM'),
+      unverifiedBattery: checkChargeSettings(27, 'LiFePO4', false),
+    };
+    expect(
+      battery.verified.engineering_profile?.source_specification?.facts.find(
+        ({ quantity }) => quantity === 'float_voltage_range',
+      )?.normalized,
+    ).toEqual({ value: { min: 25.2, max: 25.6 }, unit: 'V' });
+    expect(battery.verified.battery?.nominal_energy_wh).toBe(2400);
+    const chargeLink = (name: keyof typeof setpointCases, check: string) => {
+      const { result } = setpointCases[name];
+      return functionalCheckStatus(
+        result.checks.find(({ id }) => id === 'fitted-charge-link.' + check)!,
+        result.version,
+      );
+    };
+    expect(chargeLink('absorption', 'installation')).toBe('satisfied');
+    expect(chargeLink('absorption', 'charge_setpoint')).toBe('satisfied');
+    expect(chargeLink('absorption', 'charge_voltage')).toBe('satisfied');
+    expect(chargeLink('floatAsAbsorption', 'charge_setpoint')).toBe('blocked');
+    expect(chargeLink('floatAsAbsorption', 'charge_voltage')).toBe('satisfied');
+    expect(chargeLink('exceedsAbsolute', 'charge_voltage')).toBe('blocked');
+    expect(chargeLink('incompatibleChemistry', 'chemistry')).toBe('blocked');
+    expect(chargeLink('unverifiedBattery', 'charge_setpoint')).toBe('unresolved');
     captureEngineeringProof('ordinary-fitted-charger-battery', {
       charger: charger.review,
       battery: battery.review,
       cases,
       charger_before_verification: pending,
       operating_boundaries: { cold, atReconnect, aboveReconnect },
+      fitted_charge_settings: setpointCases,
     });
   }, 240_000);
 

@@ -806,7 +806,10 @@ Product-owned engineering changes include a lifecycle contract. Define the canon
 
 The [engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
 starts with the current production consumers and traces the source and installation
-inputs needed by each. A structural source reviewer can place a complete quoted
+inputs needed by each. Reconcile changes against the current member entries and
+their receipt bindings before closing the contract review. An existing production
+decision with missing generic representation, admission, consumer binding or
+execution evidence keeps that review open. A structural source reviewer can place a complete quoted
 assertion into the shared composition vocabulary. The composed field retains
 the original exact wording, model ownership and source location. The same
 composer replays those facts before promotion, and the separate engineering

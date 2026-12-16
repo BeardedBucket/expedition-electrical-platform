@@ -113,8 +113,9 @@ candidate still requires field approval, write confirmation, and separate
 content verification before it can participate in verified installed checks.
 The earlier coverage column preserves the checkpoint account. The V4 column
 identifies the validated step or the specific layer still holding each member.
-Later fitted execution, open integration work and model limits appear in the
-[engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md#fitted-evidence-added-after-the-v4-ledger).
+The [current architectural closure](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md#current-architectural-closure)
+cross-references each historical row to the production members, authority and
+execution evidence that control its present disposition.
 
 | Requirement | Product-owned scope and units | Canonical target and consumer | Ingestion and review | Pre-V4 coverage and evidence | V4 disposition |
 | --- | --- | --- | --- | --- | --- |

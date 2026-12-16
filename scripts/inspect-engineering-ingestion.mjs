@@ -300,12 +300,64 @@ const currentRequirementAccounting = {
     'canonical_members',
     'production_consumer',
     'ordinary_source_path',
+    'current_members',
   ]),
   fitted_members: currentAuditRows('### Fitted evidence added after the V4 ledger', [
     'member',
     'verified_execution',
     'remaining_boundary',
+    'current_members',
   ]),
+};
+
+const closureMembers = currentAuditRows('### Current members', [
+  'id',
+  'requirement',
+  'category',
+  'consumer',
+  'canonical_representation',
+  'source_contract',
+  'composition_and_admission',
+  'approval_and_verification',
+  'execution_or_boundary',
+]).map(({ category, ...member }) => {
+  if (!/^[1-6]$/.test(category)) throw Error('Unclassified engineering contract: ' + member.id);
+  return { ...member, category: Number(category) };
+});
+const legacyClosure = currentAuditRows('### Historical requirement crosswalk', [
+  'requirement',
+  'current_members',
+]);
+const closureIds = new Set(closureMembers.map(({ id }) => id));
+const historicalRequirementNames = new Set(requirements.map(({ requirement }) => requirement));
+if (
+  closureIds.size !== closureMembers.length ||
+  historicalRequirementNames.size !== requirements.length ||
+  legacyClosure.length !== requirements.length ||
+  new Set(legacyClosure.map(({ requirement }) => requirement)).size !== legacyClosure.length ||
+  legacyClosure.some(({ requirement }) => !historicalRequirementNames.has(requirement))
+)
+  throw Error('The current engineering closure must reconcile each historical requirement once.');
+
+for (const row of [
+  ...legacyClosure,
+  ...currentRequirementAccounting.families,
+  ...currentRequirementAccounting.fitted_members,
+]) {
+  const ids = row.current_members.split(', ');
+  if (new Set(ids).size !== ids.length || ids.some((id) => !closureIds.has(id)))
+    throw Error(
+      'The engineering audit refers to a missing or repeated member: ' + row.current_members,
+    );
+  row.current_members = ids;
+}
+
+const engineeringClosure = {
+  members: closureMembers,
+  historical_crosswalk: legacyClosure,
+  category_four_members: closureMembers
+    .filter(({ category }) => category === 4)
+    .map(({ id }) => id),
 };
 
 function auditBlockingLayer(observation) {
@@ -528,6 +580,26 @@ async function fictionalMeterScheduleReceipt() {
     ],
   });
   const values = monitor.record.qualified_values;
+  const controller = await fictionalPublication({
+    id: 'fixture.bracken-controller',
+    host: 'fixture-bracken-controller',
+    manufacturer: 'Fictional Bracken Instruments',
+    model: 'Bracken Charge Controller',
+    code: 'BC-91',
+    format: 'table',
+    category: 'solar_charge_controller',
+    approvedFields: ['ports'],
+    approveQualifiedValues: true,
+    rows: [
+      ['DC input power port service', '18 to 32 VDC'],
+      ['Power consumption while the unit is idle', '4 W @ 24 V DC'],
+      ['Power draw in device mode off', '0.5 W @ 24 V DC'],
+    ],
+  });
+  const controllerState = (state) =>
+    controller.record.qualified_values?.find(
+      ({ qualifiers }) => qualifiers.operating_state === state,
+    );
   const active = values.find(({ qualifiers }) => qualifiers.operating_state === 'active');
   const standby = values.find(({ qualifiers }) => qualifiers.operating_state === 'standby');
   const display = values.find(({ qualifiers }) => qualifiers.display?.state === 'off');
@@ -554,64 +626,95 @@ async function fictionalMeterScheduleReceipt() {
       undefined,
       'unresolved',
     ],
-  ].map(([label, state, assertion, hours, nominal_voltage_v, wattHours, expected]) => {
-    if (!assertion) throw Error('The fictional Bracken power publication was not fully admitted.');
-    const passport = evaluateInstalledSystem(
-      {
-        architecture: {
-          installation: {
-            schema_version: '1.0.0',
-            id: 'fixture.bracken-installation',
-            name: 'Bracken time-budget installation',
-            status: 'selected',
-            component_instances: [
-              { id: 'meter', component_id: monitor.record.id, status: 'selected' },
-            ],
+    ['controller device idle', 'idle', controllerState('idle'), 2, 24, 8, 'satisfied', controller],
+    ['controller device off', 'off', controllerState('off'), 2, 24, 1, 'satisfied', controller],
+    [
+      'controller idle offered as off',
+      'off',
+      controllerState('idle'),
+      2,
+      24,
+      undefined,
+      'unresolved',
+      controller,
+    ],
+  ].map(
+    ([
+      label,
+      state,
+      assertion,
+      hours,
+      nominal_voltage_v,
+      wattHours,
+      expected,
+      product = monitor,
+    ]) => {
+      if (!assertion)
+        throw Error('The fictional Bracken power publication was not fully admitted.');
+      const passport = evaluateInstalledSystem(
+        {
+          architecture: {
+            installation: {
+              schema_version: '1.0.0',
+              id: 'fixture.bracken-installation',
+              name: 'Bracken time-budget installation',
+              status: 'selected',
+              component_instances: [
+                { id: 'meter', component_id: product.record.id, status: 'selected' },
+              ],
+            },
+            power_topology: {
+              domains: [{ id: 'house', kind: 'dc', nominal_voltage_v }],
+              bindings: [
+                {
+                  id: 'meter.service',
+                  instance_id: 'meter',
+                  port_id: 'service',
+                  domain_id: 'house',
+                },
+              ],
+              edges: [{ id: 'feed', kind: 'wire', from: 'house', to: 'meter.service' }],
+            },
           },
-          power_topology: {
-            domains: [{ id: 'house', kind: 'dc', nominal_voltage_v }],
-            bindings: [
-              { id: 'meter.service', instance_id: 'meter', port_id: 'service', domain_id: 'house' },
-            ],
-            edges: [{ id: 'feed', kind: 'wire', from: 'house', to: 'meter.service' }],
-          },
-        },
-        requirements: {
-          id: 'fixture.bracken-time-budget',
-          house_domain_id: 'house',
-          supplies: [],
-          battery_banks: [],
-          load_states: [
-            {
-              id: 'schedule',
-              binding_id: 'meter.service',
-              state,
-              duration_hours: hours,
-              power: {
-                kind: 'component',
-                qualified_value_id: assertion.id,
-                context: assertion.qualifiers,
+          requirements: {
+            id: 'fixture.bracken-time-budget',
+            house_domain_id: 'house',
+            supplies: [],
+            battery_banks: [],
+            load_states: [
+              {
+                id: 'schedule',
+                binding_id: 'meter.service',
+                state,
+                duration_hours: hours,
+                power: {
+                  kind: 'component',
+                  qualified_value_id: assertion.id,
+                  context: assertion.qualifiers,
+                },
               },
+            ],
+          },
+          assumptions: [
+            {
+              id: 'fixture.bracken-schedule',
+              origin: 'project',
+              statement:
+                'The independent operating schedule specifies the device state and measured supply.',
             },
           ],
         },
-        assumptions: [
-          {
-            id: 'fixture.bracken-schedule',
-            origin: 'project',
-            statement:
-              'The independent operating schedule specifies the meter device state and measured supply.',
-          },
-        ],
-      },
-      [monitor.record],
-    );
-    const decision = passport.decisions.find(({ id }) => id === 'load-state:schedule');
-    if (decision?.status !== expected || decision.output.energyWh !== wattHours)
-      throw Error(`Fictional metering schedule differs for ${label}: ${JSON.stringify(decision)}`);
-    return { label, expected, watt_hours: wattHours ?? null, decision, passport };
-  });
-  return { monitor, cases, installation_safety: 'not_evaluated' };
+        [product.record],
+      );
+      const decision = passport.decisions.find(({ id }) => id === 'load-state:schedule');
+      if (decision?.status !== expected || decision.output.energyWh !== wattHours)
+        throw Error(
+          `Fictional metering schedule differs for ${label}: ${JSON.stringify(decision)}`,
+        );
+      return { label, expected, watt_hours: wattHours ?? null, decision, passport };
+    },
+  );
+  return { monitor, controller, cases, installation_safety: 'not_evaluated' };
 }
 
 async function fictionalVoltageReceipts() {
@@ -631,7 +734,11 @@ async function fictionalVoltageReceipts() {
       [`Imp (${conditions})`, '4.5 A'],
       [`Pmax (${conditions})`, '75 W'],
       ['Temperature coefficient of Voc', '-0.4 %/K; valid over -20 °C to 70 °C cell temperature'],
-      ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
+      ['Vmp temperature coefficient', '-0.05 V/K'],
+      ['Vmp coefficient cell temperature validity range', '-20 to 70 °C'],
+      ['Isc temperature coefficient', '0.04 %/K; valid over -20 °C to 70 °C cell temperature'],
+      ['Imp temperature coefficient', '0.03 %/K; valid over -20 °C to 70 °C cell temperature'],
+      ['Pmax temperature coefficient', '-0.39 %/K; valid over -20 °C to 70 °C cell temperature'],
       ['Voc measurement uncertainty', '2 %'],
       ['Vmp measurement uncertainty', '1 %'],
       ['Pmax measurement uncertainty', '1 %'],
@@ -683,7 +790,13 @@ async function fictionalVoltageReceipts() {
   });
   const port = controller.record.ports?.find(({ id }) => id === 'pv-in');
   const controllerLimits = controller.record.engineering_profile.pv_controller_limits;
+  const moduleCoefficients = module.record.engineering_profile.pv.coefficients;
   if (
+    !['voc', 'vmp', 'isc', 'imp', 'pmax'].every(
+      (quantity) =>
+        moduleCoefficients[quantity]?.cell_domain_c.min === -20 &&
+        moduleCoefficients[quantity]?.cell_domain_c.max === 70,
+    ) ||
     port?.pv_input_limits?.maximum_open_circuit_v !== 30 ||
     Object.hasOwn(port.pv_input_limits, 'maximum_short_circuit_a') ||
     controllerLimits?.maximum_battery_backfeed_a.value !== 0 ||
@@ -730,6 +843,12 @@ async function fictionalVoltageReceipts() {
       battery_max_v: 13,
       irradiance_w_m2: 1000,
       spectrum: 'AM1.5G',
+      current_upper_factors: {
+        isc: 1.15,
+        imp: 1.1,
+        rationale:
+          'Independent project current factors for the exact short-circuit and operating points.',
+      },
       cell_temperature_rationale: 'Fictional project cell-temperature premises for voltage checks.',
     };
     const receipt = replayEngineeringEnvelope(
@@ -744,6 +863,15 @@ async function fictionalVoltageReceipts() {
     const upper = receipt.result.checks.find((item) => item.code === 'operating_upper_voltage');
     const moduleSystem = receipt.result.checks.find(
       (item) => item.code === 'module_system_voltage',
+    );
+    const terminalShort = receipt.result.checks.find(
+      (item) => item.code === 'terminal_short_circuit_current',
+    );
+    const terminalOperating = receipt.result.checks.find(
+      (item) => item.code === 'terminal_operating_current',
+    );
+    const referencePower = receipt.result.calculations.find(
+      (item) => item.id === 'primary.reference_power',
     );
     const inputChecks = exactPvInputChecks(
       controller.record,
@@ -780,6 +908,11 @@ async function fictionalVoltageReceipts() {
       moduleSystem?.status !== expectation.expected_status ||
       physicalVoltage?.status !== expectation.expected_status ||
       physicalCurrent?.status !== 'UNRESOLVED' ||
+      terminalShort?.status !== 'ELIGIBLE' ||
+      Math.abs(terminalShort.actual - 5.75) > 0.000001 ||
+      terminalOperating?.status !== 'ELIGIBLE' ||
+      Math.abs(terminalOperating.actual - 4.95) > 0.000001 ||
+      Math.abs((referencePower?.value ?? Infinity) - 75.75 * expectation.series_count) > 0.000001 ||
       (expectation.series_count === 1 &&
         expectation.expected_status === 'ELIGIBLE' &&
         operating.status !== 'satisfied') ||
@@ -793,6 +926,9 @@ async function fictionalVoltageReceipts() {
       check,
       upper,
       module_system_voltage: moduleSystem,
+      terminal_short_circuit_current: terminalShort,
+      terminal_operating_current: terminalOperating,
+      reference_power: referencePower,
       inputChecks,
       operating,
       receipt,
@@ -5040,6 +5176,7 @@ const inspection = {
   authority: 'isolated retained-source replay for human review',
   requirements,
   current_requirement_accounting: currentRequirementAccounting,
+  engineering_closure: engineeringClosure,
   production_consumer_and_publication_audit: auditAndCohort.trim(),
   engineering_product_contract_audit: consumerAudit,
   historical_inventory_identities: previousInspection.independent_inventory_identities,
@@ -5087,6 +5224,16 @@ const inspection = {
   records,
   omissions,
 };
+const availableExecutions = new Set([
+  ...Object.keys(inspection),
+  ...exactFittedPublications.map(({ id }) => id),
+]);
+for (const member of closureMembers)
+  for (const [reference] of member.execution_or_boundary.matchAll(
+    /\b(?:synthetic_[a-z0-9_]+|ordinary-(?:fitted|functional|product)-[a-z0-9-]+)\b/g,
+  ))
+    if (!availableExecutions.has(reference))
+      throw Error('Missing generated execution evidence for ' + member.id + ': ' + reference);
 // Preserve the entire generated value in an uploadable JSON file. The 24-bit
 // Brotli window sees repeated fitted passports across scenarios. Ordinary
 // reports and the exact requirement ledger are also available before decoding.
@@ -5111,6 +5258,7 @@ const portableInspection = json({
   checkpoint_comparison: checkpointComparison,
   requirements,
   current_requirement_accounting: currentRequirementAccounting,
+  engineering_closure: engineeringClosure,
   accepted_preservation_checks: inspection.accepted_preservation_checks,
   fitted_test_receipts: exactFittedPublications.map(({ id, bytes, sha256 }) => ({
     id,
@@ -5149,7 +5297,7 @@ const markdown = [
   '',
   'The JSON contains fictional source-to-consumer receipts for PV limits, battery thermal and routed hard charge acceptance, accessory dependence, fitted installation and kit allocation, dependent settings and cooling capacity, DC continuity and parallel terminals, connector mating, AC assistance and transfer, timed pass-through and coordinated inverter duty, grounding and source isolation, and installed protection scope and selectivity. The fitted receipts preserve the independent project inputs and engineering decisions.',
   '',
-  'Installation safety remains `not_evaluated`. The member ledger identifies remaining source mappings, required project premises and engineering capability gaps.',
+  'Installation safety remains `not_evaluated`. The closure ledger resolves the historical requirements against the current production members and names the remaining evidence and engineering boundaries.',
   '',
   '## Read the full JSON inspection',
   '',
