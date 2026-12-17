@@ -414,6 +414,38 @@ describe('nonauthoritative direct source authoring', () => {
         .bytes[0],
     ).not.toBe(0);
   });
+  it('pins new supporting preparations to the authored order code even for the same marketing model', async () => {
+    const f = await fixture();
+    const main = await f.store.loadVersioned(f.job.id);
+    const support = await f.service.createJob({
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: 'synthetic.supporting',
+      manufacturer: 'Invented Test Author',
+      product_model: 'Manual-Only',
+      manufacturer_part_number: 'MO-B',
+      official_product_uri: 'https://example.test/edition-b',
+    });
+    await f.service.prepareJob(support.id);
+    const { version } = await f.store.loadVersioned(support.id);
+    const supporting = [{ id: support.id, version }];
+    const proposal = structuredClone(f.proposal);
+    proposal.draft.sources[0]!.url = 'https://example.test/edition-b';
+    proposal.draft.product.manufacturer_part_number = 'MO-A';
+    await expect(
+      f.service.importAuthoredDraft(f.job.id, main.version, proposal, supporting),
+    ).rejects.toThrow('Foreign supporting source job order code');
+    expect((await f.store.loadVersioned(f.job.id)).version).toBe(main.version);
+    proposal.draft.product.manufacturer_part_number = 'MO-B';
+    const preview = await f.service.previewAuthoredDraft(
+      f.job.id,
+      main.version,
+      proposal,
+      supporting,
+    );
+    expect(preview.authority).toBe('codex_prepared_unreviewed');
+    expect((await f.store.loadVersioned(f.job.id)).version).toBe(main.version);
+  });
   it.each([
     'model',
     'publisher',

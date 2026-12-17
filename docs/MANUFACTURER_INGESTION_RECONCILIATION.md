@@ -17,6 +17,37 @@ structured data, and reviewed profile recovery already enter that path.
 | Batch creation | Correct the creation order. Reserve the ordered child IDs and exact intakes before the first child write. A retry finishes the same batch and only changes creation state. |
 | Product binding, fitted design, Passport and recommendation | Reuse the engineering consumers and explicit provisional evaluation. A candidate field requires an applicable engineering consumer and its own review, promotion and verification decisions. |
 
+## Whole-product reconciliation
+
+Use a focused product category and start with the actual proposed use, the
+existing canonical records and all reasonably discoverable relevant official
+publications. Inspect the text, tables, drawings, footnotes and linked
+restrictions. Record access and extraction limits, mismatched models, source
+editions and conditions, and the evidence for any claimed supersession. Keep the
+publication bytes and private receipts in the consolidated storage.
+
+Independently inventory the material information before measuring production
+coverage. Record the raw assertion, unit, locator, applicability and
+relationships for every claim. Reuse exact-scope mapping and composition.
+When the contract already fits and automation leaves a gap, use the guarded
+authored preview and import. Preserve descriptive and advisory observations,
+different editions, contradictory statements and unknowns as source evidence.
+Review the affected category across manufacturers before adding a generic
+representation. A missing connection to an existing consumer calls for a
+contract or lifecycle correction. A genuinely unimplemented engineering
+behavior stays visible with its dependent use unresolved when required.
+
+Replay the whole affected product after related changes and compare the actual
+proposal with the bound canonical snapshot. The operator comparison shows
+canonical members without a corresponding candidate member or comparison so
+the reviewer can preserve richer evidence and decide each amendment
+explicitly. This coverage view does not supply values to promotion, change the
+review snapshot or grant authority. Measure claim coverage, actual consumer
+execution and remaining decisions independently of extraction or candidate
+counts. Require attributable human evidence and semantic decisions, exact
+product approval, separate guarded canonical write confirmation, then
+content-bound engineering verification. See [human product review](HUMAN_PRODUCT_REVIEW.md).
+
 ## Engineering requirements and authority
 
 The production consumers below establish how each proposed fact can be used.
