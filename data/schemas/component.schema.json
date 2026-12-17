@@ -947,7 +947,11 @@
           "pv_input_limits": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["source_ref_id", "maximum_open_circuit_v", "maximum_short_circuit_a"],
+            "required": ["source_ref_id"],
+            "anyOf": [
+              { "required": ["maximum_open_circuit_v"] },
+              { "required": ["maximum_short_circuit_a"] }
+            ],
             "properties": {
               "source_ref_id": {
                 "type": "string",
@@ -4161,7 +4165,6 @@
           "locator",
           "upstream",
           "downstream",
-          "fitted_arrangement_digest",
           "thermal_state",
           "ambient_c",
           "voltage_v",
@@ -4169,9 +4172,29 @@
           "dc_time_constant_ms",
           "behavior"
         ],
+        "oneOf": [
+          {
+            "properties": {
+              "version": { "const": "tested-dc-protection-combination.v1" },
+              "upstream": { "required": ["application_index"] },
+              "downstream": { "required": ["application_index"] }
+            },
+            "required": ["fitted_arrangement_digest"],
+            "not": { "required": ["tested_arrangement"] }
+          },
+          {
+            "properties": {
+              "version": { "const": "tested-dc-protection-combination.v2" },
+              "upstream": { "not": { "required": ["application_index"] } },
+              "downstream": { "not": { "required": ["application_index"] } }
+            },
+            "required": ["tested_arrangement"],
+            "not": { "required": ["fitted_arrangement_digest"] }
+          }
+        ],
         "properties": {
           "version": {
-            "const": "tested-dc-protection-combination.v1"
+            "enum": ["tested-dc-protection-combination.v1", "tested-dc-protection-combination.v2"]
           },
           "id": {
             "type": "string",
@@ -4195,7 +4218,6 @@
             "additionalProperties": false,
             "required": [
               "component_id",
-              "application_index",
               "relationship_id",
               "supplied_port_id",
               "polarity",
@@ -4236,7 +4258,6 @@
             "additionalProperties": false,
             "required": [
               "component_id",
-              "application_index",
               "relationship_id",
               "supplied_port_id",
               "polarity",
@@ -4275,6 +4296,28 @@
           "fitted_arrangement_digest": {
             "type": "string",
             "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "tested_arrangement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "conditions"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+              "conditions": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "statement"],
+                  "properties": {
+                    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                    "statement": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
           },
           "thermal_state": {
             "const": "throughout_application"
@@ -7506,14 +7549,8 @@
               "required": ["value", "evidence_ids"]
             }
           },
-          "required": [
-            "maximum_total_input_w",
-            "maximum_total_operating_a",
-            "maximum_total_isc_a",
-            "maximum_battery_backfeed_a",
-            "tracker_inputs_isolated",
-            "output_clipping"
-          ]
+          "required": [],
+          "minProperties": 1
         },
         "trackers": {
           "type": "array",
@@ -7597,6 +7634,9 @@
               },
               "operating_max_basis": {
                 "enum": ["voc_envelope", "vmp_envelope", "source_defined_unmodeled"]
+              },
+              "operating_max_basis_evidence": {
+                "const": "pv-operating-voltage-basis.v1"
               },
               "operating_min_v": {
                 "type": "object",
@@ -8243,6 +8283,9 @@
                 "measurement_point": {
                   "enum": ["battery_cell", "ambient", "unknown"]
                 },
+                "source_basis_evidence": {
+                  "enum": ["battery-operating-publication.v1", "battery-operating-publication.v2"]
+                },
                 "prerequisite": {
                   "enum": ["after_heating", "none", "unknown"]
                 },
@@ -8280,6 +8323,9 @@
                 },
                 "measurement_point": {
                   "enum": ["battery_cell", "ambient", "unknown"]
+                },
+                "source_basis_evidence": {
+                  "const": "battery-operating-publication.v1"
                 },
                 "prerequisite": {
                   "enum": ["after_heating", "none", "unknown"]
@@ -10626,6 +10672,8 @@
                 "electrical.output_power_w",
                 "electrical.peak_power_w",
                 "electrical.apparent_power_va",
+                "switch.contact_current_a",
+                "electrical.transfer_current_a",
                 "electrical.frequency_hz",
                 "electrical.pv_open_circuit_voltage_v",
                 "electrical.idle_current_a",

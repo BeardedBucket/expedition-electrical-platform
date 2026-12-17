@@ -13,6 +13,7 @@ import {
 import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-library.js';
 import { validateComponentLibraryRecord } from './component-library.js';
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
+import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import {
   currentFittedOperatingModel,
@@ -416,10 +417,32 @@ const usesExpandedProtectionProof = (input: WholeSystemEvaluationInput) => {
   );
 };
 
+function usesPublishedPvBasis(
+  input: WholeSystemEvaluationInput,
+  records: readonly ComponentLibraryRecord[],
+) {
+  const { installation, power_topology: topology } = input.architecture;
+  const arrays = topology.pv_arrays ?? (topology.pv_array ? [topology.pv_array] : []);
+  if (!arrays.length) return false;
+  const controllers = new Set(arrays.map((array) => array.controller_instance_id));
+  const componentIds = new Set(
+    installation.component_instances
+      ?.filter((instance) => controllers.has(instance.id))
+      .map((instance) => instance.component_id),
+  );
+  return records.some(
+    (record) => componentIds.has(record.id) && hasPublishedPvOperatingBasis(record),
+  );
+}
+
 export function installedProofRevision(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) {
+  // Callers use Map.values(). Revision selection and the fallback protection
+  // rule must both see the complete record set.
+  const snapshot = Array.from(records);
+  if (usesPublishedPvBasis(input, snapshot)) return 'installed-system-proof/1.34.0';
   const model = installedFittedOperatingModel(input.architecture.power_topology);
   if (model === currentFittedOperatingModel) return 'installed-system-proof/1.33.0';
   if (model === 'fitted-operating-model.v2') return 'installed-system-proof/1.32.0';
@@ -429,7 +452,7 @@ export function installedProofRevision(
       : 'installed-system-proof/1.30.0'
     : usesExpandedProtectionProof(input)
       ? 'installed-system-proof/1.29.0'
-      : usesReconciledProtectionProof(input, records)
+      : usesReconciledProtectionProof(input, snapshot)
         ? 'installed-system-proof/1.28.0'
         : usesIntegratedProtectionProof(input)
           ? 'installed-system-proof/1.27.0'
@@ -437,6 +460,24 @@ export function installedProofRevision(
 }
 
 export function installedProofRuleData(
+  input: WholeSystemEvaluationInput,
+  records: Iterable<ComponentLibraryRecord>,
+) {
+  const snapshot = Array.from(records);
+  const established = fittedInstalledProofRuleData(input, snapshot);
+  return usesPublishedPvBasis(input, snapshot)
+    ? {
+        ...established,
+        version: '1.34.0',
+        assumptions: [
+          ...('assumptions' in established ? established.assumptions : []),
+          'A PV operating maximum requires the exact applicable publication row and current canonical verification on its controller.',
+        ],
+      }
+    : established;
+}
+
+function fittedInstalledProofRuleData(
   input: WholeSystemEvaluationInput,
   records: Iterable<ComponentLibraryRecord>,
 ) {

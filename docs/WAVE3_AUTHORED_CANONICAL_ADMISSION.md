@@ -7,6 +7,25 @@ The authored admission selection binds a new candidate at the existing product
 approval transition. The original preparation and all previous attachments and
 decisions stay in the job.
 
+## Attach a source interpretation
+
+Use the operator's configured `INGESTION_JOB_ROOT` after preparing the job
+with retained source. Run `node scripts/import-authored-source.mjs preview
+JOB_ID INPUT.json` from the repository. The JSON file contains `proposal`
+in the existing `authored-draft-proposal.v1` format and, when applicable, a
+`supporting_jobs` array of retained job IDs and versions. Each proof binds
+the whole retained document. Use locators to cite exact rows or groups within
+that document. Include the published wording or declared value
+reconstruction, original and normalized units, applicability conditions, and
+separate evidence for role, physical terminal or other relationships.
+
+The preview returns the job version and the request digest. Supply both to
+`node scripts/import-authored-source.mjs import JOB_ID INPUT.json JOB_VERSION
+REQUEST_DIGEST` after inspecting the preview. The import attaches the
+previewed revision for separate source and role review. Both
+commands use the ordinary job store and retained bytes. The import has no
+product approval, canonical write or verification authority.
+
 ## Run a preview
 
 Use `POST /api/ingestion/jobs/{id}/authored-admission-preview` on the established

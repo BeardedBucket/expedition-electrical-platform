@@ -77,6 +77,7 @@ export function layoutPdfSource(
           [0, 'Voltage Open Circuit Voc(V)', '24.34V', '32V'],
           [1, 'Temperature Coefficient Of Voc', '-0.36%/K', '-0.5%/K'],
           [2, 'Power Output(W)', '200W', '240W'],
+          [3, 'Short Circuit Current Isc(A)', '11.2A', '15A'],
         ]
       : options.quantities
         ? [
@@ -120,7 +121,7 @@ export function layoutPdfSource(
   if (options.pvReference) {
     stream += text(
       options.pvReference === 'matched' ? 40 : 285,
-      590,
+      680 - rows.length * 30,
       'STC: 1000W/m² Irradiance, 25°C module temperature, AM1.5g spectrum',
       10,
     );

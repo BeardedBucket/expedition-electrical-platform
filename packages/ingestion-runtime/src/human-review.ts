@@ -7,6 +7,10 @@ import {
   replayHumanSourceFacts,
   previewHumanMapping,
   buildProductionSemanticProposals,
+  hasSourceContractV4,
+  hasProductionEngineeringComposition,
+  hasProductionPresentationReconciliation,
+  hasProductionSourceBasis,
   reconcileQualifiedFactsForWholeIntake,
   reviewedSemanticInputSnapshot,
   buildProductionProductCandidate,
@@ -169,11 +173,27 @@ export function rebuildHumanPreparation(
     facts,
     source_acquisitions: original.source_acquisitions,
   });
-  const proposals = buildProductionSemanticProposals({
-    source_acquisitions: original.source_acquisitions,
-    facts,
-    reconciliation,
-  });
+  const structuralReview = facts.some(
+    (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
+  );
+  const sourceContractV5 = original.preparation_revision === 'engineering-ingestion-contract.v5';
+  const reconcilePresentation =
+    sourceContractV5 ||
+    structuralReview ||
+    hasProductionPresentationReconciliation(original.proposals);
+  const proposals = buildProductionSemanticProposals(
+    {
+      source_acquisitions: original.source_acquisitions,
+      facts,
+      reconciliation,
+    },
+    undefined,
+    reconcilePresentation || hasProductionEngineeringComposition(original.proposals),
+    reconcilePresentation,
+    sourceContractV5 || structuralReview || hasProductionSourceBasis(original.proposals),
+    sourceContractV5 || structuralReview || hasSourceContractV4(original.proposals),
+    sourceContractV5,
+  );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,
     source_acquisitions: original.source_acquisitions,
@@ -190,6 +210,8 @@ export function rebuildHumanPreparation(
       );
       const human = bound.filter((f) => f.human_source);
       if (!human.length) continue;
+      if (human.some((f) => f.human_source?.statement.mapping?.kind === 'component_structure'))
+        continue;
       const prior = decisions.filter((d) => d.proposal_ref.reference === proposal.id).at(-1);
       if (prior?.input_snapshot === inputSnapshot) continue;
       // Competing or combined meanings are retained for explicit resolution, not chosen by order.
@@ -242,6 +264,7 @@ export function rebuildHumanPreparation(
       });
     }
   const bridge = buildProductionProductCandidate({
+    preparation_revision: original.preparation_revision,
     intake: original.intake,
     captures: original.captures,
     source_acquisitions: original.source_acquisitions,

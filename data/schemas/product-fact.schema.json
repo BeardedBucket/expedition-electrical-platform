@@ -229,6 +229,12 @@
     "qualified_value": {
       "$ref": "#/$defs/canonicalQualifiedValue"
     },
+    "pv_reference_source": {
+      "$ref": "#/$defs/qualifiedFact"
+    },
+    "component_structure_source": {
+      "$ref": "#/$defs/qualifiedFact"
+    },
     "semantic_source": {
       "type": "object",
       "required": ["fact", "context_facts", "assertion"],
@@ -453,6 +459,8 @@
                 "electrical.output_power_w",
                 "electrical.peak_power_w",
                 "electrical.apparent_power_va",
+                "switch.contact_current_a",
+                "electrical.transfer_current_a",
                 "electrical.frequency_hz",
                 "electrical.pv_open_circuit_voltage_v",
                 "electrical.idle_current_a",

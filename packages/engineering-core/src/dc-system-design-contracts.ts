@@ -157,6 +157,7 @@ export interface DcDesignLoad {
     readonly feeder_id: string;
     readonly combination_id: string;
     readonly assumption_id: string;
+    readonly arrangement_association?: import('./tested-dc-arrangement-association.js').InstalledDcArrangementAssociation;
   };
   readonly requires_isolation?: boolean;
 }

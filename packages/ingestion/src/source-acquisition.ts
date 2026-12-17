@@ -1,5 +1,10 @@
 import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
+import type { ComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  canonicalVerificationSnapshot,
+  hasCurrentCanonicalVerification,
+} from '@expedition/engineering-core/canonical-verification';
 import { DEFAULT_DOCUMENT_EXTRACTION_LIMITS } from './document-extraction.js';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import {
@@ -63,6 +68,12 @@ export interface SourceAcquisitionRequest {
   readonly adapter: SourceCaptureAdapter;
   readonly profiles?: readonly ManufacturerAcquisitionProfile[];
   readonly profile?: ManufacturerAcquisitionProfile;
+  /** Trusted local catalog input for exact-publication publisher attribution. */
+  readonly reviewed_publisher_catalog?: readonly ComponentLibraryRecord[];
+  /** Exact source reuse can establish a publisher without asserting a SKU. */
+  readonly reviewed_publisher_exact_model?: boolean;
+  /** Recognize reviewed source references carried by current canonical lineage. */
+  readonly reviewed_publisher_source_lineage?: boolean;
   readonly policy?: SourceAcquisitionPolicy;
   readonly expected_content?: readonly ExpectedContentAssertion[];
 }
@@ -262,6 +273,123 @@ const sourceDeclaredPublisher = (
     },
   };
 };
+
+/** Publisher attribution can reuse a verified observation of these exact bytes.
+ * A catalog manufacturer label, matching hostname, or earlier publication at
+ * the same URL cannot supply this evidence. This adds metadata to a capture
+ * only. Existing source officiality, fact qualification and review still run. */
+function publisherFromReviewedPublication(
+  capture: ProductionSourceCaptureResult,
+  request: SourceAcquisitionRequest,
+): ProductionSourceCaptureResult {
+  const { artifact } = capture;
+  const catalog = request.reviewed_publisher_catalog;
+  if (
+    !catalog?.length ||
+    capture.disposition !== 'authoritative' ||
+    artifact.source_provenance?.publisher !== undefined ||
+    !artifact.final_uri ||
+    typeof artifact.content_digest !== 'string' ||
+    !/^sha256:[a-f0-9]{64}$/.test(artifact.content_digest)
+  )
+    return capture;
+  const { intake } = request;
+  const key = (value: string | null | undefined) => value?.trim().toLowerCase() || undefined;
+  const manufacturerRecords = catalog.filter(
+    (record) => key(record.manufacturer) === key(intake.manufacturer),
+  );
+  const modelOwners = manufacturerRecords.filter(
+    (record) => key(record.model) === key(intake.product_model),
+  );
+  const orderCode = key(intake.manufacturer_part_number);
+  const identity = modelOwners.filter((record) => key(record.part_number) === orderCode);
+  const exactModelOnly =
+    request.reviewed_publisher_exact_model &&
+    identity.length === 0 &&
+    modelOwners.length === 1 &&
+    !!orderCode &&
+    orderCode === key(intake.product_model) &&
+    !key(modelOwners[0].part_number);
+  // An intake can use the explicit order code as its display label, while
+  // canonical retains a descriptive model. Only one exact SKU owner is
+  // eligible and the bridge still needs a source-qualified SKU of its own.
+  const exactSkuOwner =
+    request.reviewed_publisher_source_lineage &&
+    modelOwners.length === 0 &&
+    orderCode &&
+    orderCode === key(intake.product_model)
+      ? manufacturerRecords.filter((record) => key(record.part_number) === orderCode)
+      : [];
+  if (identity.length !== 1 && !exactModelOnly && exactSkuOwner.length !== 1) return capture;
+  // Older reviewed records sometimes establish a model without a separate
+  // part number. Only the publisher of the exact verified bytes is reused.
+  const record = identity[0] ?? modelOwners[0] ?? exactSkuOwner[0];
+  const canonical = record as unknown as Record<string, unknown>;
+  if (!hasCurrentCanonicalVerification(canonical)) return capture;
+  const digest = artifact.content_digest.slice('sha256:'.length);
+  const evidence = (
+    exactSkuOwner.length ? [] : (record.engineering_profile?.evidence ?? [])
+  ).filter(
+    (item) =>
+      item.origin === 'source_stated' &&
+      key(item.model) === key(record.model) &&
+      item.source_url === artifact.final_uri &&
+      item.source_digest === digest &&
+      item.publisher.trim(),
+  );
+  // Some reviewed publications only appear in the verified source lineage.
+  // Current verification binds that lineage to this exact component. A source
+  // reference must also bind a review, the facts it reviewed and captured bytes.
+  const lineage = request.reviewed_publisher_source_lineage
+    ? (record.source_refs ?? []).flatMap((item) =>
+        /^manufacturer_(?:manual|datasheet|page|website)$/.test(item.type ?? '') &&
+        item.uri === artifact.final_uri &&
+        item.content_hash === artifact.content_digest &&
+        typeof item.id === 'string' &&
+        item.id.trim() &&
+        typeof item.review_id === 'string' &&
+        item.review_id.trim() &&
+        Array.isArray(item.fact_ids) &&
+        item.fact_ids.length &&
+        item.fact_ids.every((id) => typeof id === 'string' && id.trim()) &&
+        typeof item.publisher === 'string' &&
+        item.publisher.trim()
+          ? [{ id: item.id, publisher: item.publisher.trim() }]
+          : [],
+      )
+    : [];
+  const publishers = [
+    ...new Set([
+      ...evidence.map((item) => item.publisher.trim()),
+      ...lineage.map((item) => item.publisher),
+    ]),
+  ];
+  if (publishers.length !== 1) return capture;
+  return {
+    ...capture,
+    artifact: {
+      ...artifact,
+      source_provenance: {
+        ...artifact.source_provenance,
+        publisher: publishers[0],
+        publisher_basis: evidence.length
+          ? exactModelOnly
+            ? 'reviewed_canonical_publication.v2'
+            : 'reviewed_canonical_publication.v1'
+          : 'reviewed_canonical_publication.v3',
+        publisher_observation: {
+          canonical_component_id: record.id,
+          canonical_verification_snapshot: canonicalVerificationSnapshot(canonical),
+          ...(evidence.length
+            ? { source_evidence_ids: evidence.map((item) => item.id).sort() }
+            : { reviewed_source_ref_ids: lineage.map((item) => item.id).sort() }),
+          canonical_uri: artifact.final_uri,
+          content_digest: artifact.content_digest,
+        },
+      },
+    },
+  };
+}
 
 const manualDocumentContextFor = (anchor: Element): string => {
   let parent = anchor.parentNode;
@@ -843,12 +971,13 @@ export const acquireOfficialSources = async (
       ...(profile ? { publisher: profile.publisher } : {}),
     },
   };
-  const seed = sourceDeclaredPublisher(
+  const declaredSeed = sourceDeclaredPublisher(
     await captureSourceForProduction(request.adapter, seedRequest, {
       snapshot_store: policy.snapshot_store,
       now: policy.now,
     }),
   );
+  const seed = publisherFromReviewedPublication(declaredSeed, request);
   const seedObservedBytes = seed.bytes_observed ?? seed.source?.body.bytes.byteLength ?? 0;
   const seedFinalOfficiality =
     seed.source && candidateOfficiality(seed.source.final_uri, domain) === 'official'

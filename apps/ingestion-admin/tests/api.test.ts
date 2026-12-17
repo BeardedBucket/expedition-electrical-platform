@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HttpSourceCaptureAdapter } from '@expedition/ingestion';
 import { IngestionJobService, FileIngestionJobStore } from '@expedition/ingestion-runtime';
+import { verifySyntheticRecord } from '../../../packages/engineering-core/tests/fixtures/verification.js';
 import { createOperatorApi, type OperatorService } from '../server/api.js';
 import { jobDetail } from '../server/operator-views.js';
 import {
@@ -13,6 +15,7 @@ import {
   createProductionOperatorService,
 } from '../server/runtime.js';
 import {
+  fixtureAdapter,
   fixtureService,
   fixturePreparation,
   input,
@@ -855,5 +858,62 @@ describe('operator HTTP API and durable DTO boundary', () => {
     expect(config.canonicalRoot).toContain('reserved');
     const service = await createProductionOperatorService(config);
     expect((await service.createJob(intake)).state).toBe('created');
+  });
+
+  it('reads current publisher evidence for fresh jobs from the configured local catalog', async () => {
+    const testRoot = await root();
+    const canonicalRoot = join(testRoot, 'canonical');
+    const config = operatorConfiguration({
+      INGESTION_REPOSITORY_ROOT: process.cwd(),
+      INGESTION_JOB_ROOT: join(testRoot, 'jobs'),
+      INGESTION_BATCH_ROOT: join(testRoot, 'batches'),
+      INGESTION_CANONICAL_ROOT: canonicalRoot,
+    });
+    const adapter = fixtureAdapter(false);
+    const uri = intake.official_product_uri;
+    const sample = await adapter.capture({ uri });
+    if (!sample.source?.content_hash) throw new Error('Fixture lacks a capture digest');
+    vi.spyOn(HttpSourceCaptureAdapter.prototype, 'capture').mockImplementation(adapter.capture);
+    const service = await createProductionOperatorService(config);
+    const prepareNextJob = async () => {
+      const job = await service.jobService.createJob(intake);
+      const prepared = await service.jobService.prepareJob(job.id);
+      expect(prepared.state).toBe('review_ready');
+      return prepared.preparation?.acquisition.seed_capture.artifact.source_provenance;
+    };
+    expect(await prepareNextJob()).not.toHaveProperty('publisher');
+
+    const componentId = 'fixture.operator-publication';
+    const record = verifySyntheticRecord({
+      id: componentId,
+      manufacturer: intake.manufacturer,
+      model: intake.product_model,
+      part_number: intake.manufacturer_part_number,
+      verification_status: 'verified',
+      category: 'test',
+      engineering_profile: {
+        model: intake.product_model,
+        evidence: [
+          {
+            id: 'fixture.operator-source',
+            model: intake.product_model,
+            origin: 'source_stated',
+            publisher: 'Example Manufacturer Publications',
+            source_url: uri,
+            source_digest: sample.source.content_hash.slice('sha256:'.length),
+          },
+        ],
+      },
+    });
+    const file = join(canonicalRoot, 'exact-publication.json');
+    const original = JSON.stringify(record);
+    await mkdir(canonicalRoot);
+    await writeFile(file, original);
+    expect(await prepareNextJob()).toMatchObject({
+      publisher: 'Example Manufacturer Publications',
+      publisher_basis: 'reviewed_canonical_publication.v1',
+      publisher_observation: { canonical_component_id: componentId },
+    });
+    expect(await readFile(file, 'utf8')).toBe(original);
   });
 });

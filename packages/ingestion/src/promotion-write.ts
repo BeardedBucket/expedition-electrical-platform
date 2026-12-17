@@ -86,7 +86,9 @@ const proposalFrom = (promotion: PromotionResult): JsonObject | undefined =>
   promotion.status === 'success' ? promotion.proposal : undefined;
 
 export const serializeCanonicalComponent = (proposal: JsonObject): string =>
-  stringifyYaml(proposal, { sortMapEntries: true });
+  // Shared in-memory source witnesses are portable values. With sorted keys,
+  // reusing their YAML anchors can place an alias before its definition.
+  stringifyYaml(proposal, { sortMapEntries: true, aliasDuplicateObjects: false });
 
 export const writeCanonicalComponent = async (
   request: CanonicalWriteRequest,

@@ -242,6 +242,9 @@ export function compareEngineeringProperty(
     (f) =>
       qualifyEngineeringProperty(f).typed &&
       f.conditions.every((c) => {
+        // This generic comparison has no canonical function binding. A
+        // requested condition cannot select another function's authority.
+        if (c.key === 'function_scope') return false;
         const provided = requirement.conditions.find((v) => v.key === c.key && v.unit === c.unit);
         return provided !== undefined && applies(c.value, provided.value);
       }),

@@ -13,6 +13,23 @@ import type {
 } from './contracts.js';
 import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
+import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import {
+  AC_CONNECTION_COMPOSITION_REVISION,
+  acConnectionIsBound,
+} from './production-ac-connection.js';
+import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import {
+  BATTERY_OPERATING_COMPOSITION_REVISION,
+  PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
+} from './production-native-profile.js';
+import {
+  INSTALLATION_PART_IDENTITY_REVISION,
+  PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+} from './production-component-structure.js';
+import { REVIEWED_STRUCTURE_COMPOSITION_REVISION } from './reviewed-structure-source.js';
+export { canonicalIdForIdentity } from './product-canonical-identity.js';
 
 export type PromotionResultStatus = 'success' | 'blocked' | 'invalid';
 export type PromotionIssueCode =
@@ -228,18 +245,8 @@ export const promotionCandidateSnapshot = (
     .digest('hex')}`;
 };
 
-const slug = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
 export const canonicalIdFor = (candidate: ProductCandidate): string => {
   return canonicalIdForIdentity(candidate.identity);
-};
-export const canonicalIdForIdentity = (identity: ProductCandidate['identity']): string => {
-  const key = identity.manufacturer_part_number ?? `${identity.manufacturer}-${identity.model}`;
-  return `${slug(identity.manufacturer ?? 'component')}.${slug(key)}`;
 };
 
 export const canonicalProposalSchemaIssues = (proposal: JsonObject): PromotionIssue[] => {
@@ -335,6 +342,20 @@ const sourceRefsFor = (
             .filter((factId) => candidate.fact_ids.includes(factId)),
         ]),
       ].sort();
+      // Physical terminal ownership uses atomic qualification IDs, while the
+      // review selects projected product facts. Publish the original IDs only
+      // from those selected physical-model rows under their exact capture.
+      const physicalWitnessIds = sourceFactIds.flatMap((id) => {
+        const fact = factsById.get(id);
+        return fact?.field === 'physical_connection_model' &&
+          selectedFieldEvidence.physical_connection_model?.includes(id) &&
+          [PHYSICAL_TERMINAL_COMPOSITION_REVISION, REVIEWED_STRUCTURE_COMPOSITION_REVISION].some(
+            (revision) => fact.normalization?.method_version === revision,
+          ) &&
+          fact.component_structure_source
+          ? [fact.component_structure_source.id]
+          : [];
+      });
       return {
         id: source.id,
         type: source.source_type,
@@ -351,7 +372,12 @@ const sourceRefsFor = (
               ),
             }
           : {}),
-        fact_ids: sourceFactIds.filter((factId) => candidate.fact_ids.includes(factId)),
+        fact_ids: [
+          ...new Set([
+            ...sourceFactIds.filter((factId) => candidate.fact_ids.includes(factId)),
+            ...physicalWitnessIds,
+          ]),
+        ].sort(),
         // Exact rule/source lineage accompanies each selected generic assertion;
         // an ID alone would be insufficient to reproduce its normalization.
         ...(sourceFactIds.some((id) => factsById.get(id)?.semantic_source)
@@ -359,6 +385,25 @@ const sourceRefsFor = (
               semantic_assertion_evidence: sourceFactIds.flatMap((id) => {
                 const lineage = factsById.get(id)?.semantic_source;
                 return lineage ? [{ fact_id: id, ...lineage }] : [];
+              }) as unknown as JsonValue,
+            }
+          : {}),
+        ...(sourceFactIds.some(
+          (id) =>
+            factsById.get(id)?.pv_reference_source ||
+            factsById.get(id)?.native_profile_source ||
+            factsById.get(id)?.component_structure_source,
+        )
+          ? {
+              structured_source_evidence: sourceFactIds.flatMap((id) => {
+                const supporting = factsById.get(id);
+                const fact =
+                  supporting?.pv_reference_source ??
+                  supporting?.native_profile_source ??
+                  supporting?.component_structure_source;
+                // Duplicate capture references are JSON values in a canonical
+                // record. Independent copies avoid aliases across sorted keys.
+                return fact ? [{ fact_id: id, fact: JSON.parse(JSON.stringify(fact)) }] : [];
               }) as unknown as JsonValue,
             }
           : {}),
@@ -906,6 +951,197 @@ const evaluateCandidatePromotion = (
   };
   if (!canonicalProposalSchemaValid(proposal))
     return { status: 'invalid', issues: canonicalProposalSchemaIssues(proposal) };
+
+  const approvedStructure = facts.some(
+    (fact) =>
+      fact.component_structure_source && selectedFieldEvidence[fact.field]?.includes(fact.id),
+  );
+  const approvedBy = (revision: string) =>
+    facts.some(
+      (fact) =>
+        fact.normalization?.method_version === revision &&
+        selectedFieldEvidence[fact.field]?.includes(fact.id),
+    );
+  if (
+    (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) ||
+      approvedBy(PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION)) &&
+    review.product_role !== 'battery'
+  )
+    return {
+      status: 'invalid',
+      issues: [
+        issue(
+          'promotion_invalid_component',
+          'engineering_profile.battery_operating',
+          'A product-owned battery temperature profile requires an explicitly approved battery role.',
+        ),
+      ],
+    };
+  if (approvedStructure) {
+    // Explicit field selection can omit a prerequisite from a complete
+    // candidate. Validate the exact record selected for writing as well.
+    const validated = validateComponentLibraryRecord(proposal);
+    if (!validated.ok)
+      return {
+        status: 'invalid',
+        issues: validated.errors.map((message) =>
+          issue('promotion_invalid_component', 'component_structure', message),
+        ),
+      };
+    const service = validated.value.battery_discharge_service;
+    const ac = validated.value.ac_equipment;
+    const breaker = validated.value.circuit_protection;
+    if (
+      validated.value.installation_requirements?.version ===
+        'equipment-installation-requirements.v2' &&
+      validated.value.installation_requirements.settings?.some(
+        ({ electrical_binding }) =>
+          electrical_binding?.kind === 'switch_configuration' &&
+          !validated.value.switching?.controlled_relationship_ids.includes(
+            electrical_binding.relationship_id,
+          ),
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'installation_requirements.settings',
+            'Approve the named switched contact with the setting that depends on its installed state.',
+          ),
+        ],
+      };
+    if (
+      breaker?.kind === 'breaker' &&
+      (approvedBy(BREAKER_COMPOSITION_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
+    ) {
+      const protection = validated.value.protection?.instances.find(
+        ({ id }) => id === breaker.protection_id,
+      );
+      const contact = validated.value.conductive_relationships?.find(
+        ({ id }) =>
+          protection?.target?.kind === 'conductive_relationship' && id === protection.target.id,
+      );
+      if (
+        !contact ||
+        !breaker.applications.every((entry) =>
+          validated.value.ports?.some(
+            ({ id, domain }) => id === entry.breaker?.line_port_id && domain === entry.domain,
+          ),
+        )
+      )
+        return {
+          status: 'invalid',
+          issues: [
+            issue(
+              'promotion_invalid_component',
+              'circuit_protection',
+              'Approve the exact line ports and protected relationship alongside the breaker application.',
+            ),
+          ],
+        };
+    }
+    if (
+      validated.value.tested_dc_protection_combinations?.some(
+        (entry) =>
+          entry.version === 'tested-dc-protection-combination.v2' &&
+          entry.upstream.component_id !== validated.value.id,
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'tested_dc_protection_combinations',
+            'The tested combination belongs to the exact upstream component named by the publication.',
+          ),
+        ],
+      };
+    if (
+      (approvedBy(INSTALLATION_PART_IDENTITY_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION)) &&
+      !(validated.value.installation_requirements?.terminations ?? []).every(({ point_id }) =>
+        validated.value.connection_points?.some((point) => point.id === point_id),
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'installation_requirements.terminations',
+            'Approve the named connection points with their published installation termination requirements.',
+          ),
+        ],
+      };
+    if (
+      ac &&
+      (approvedBy(AC_OPERATION_COMPOSITION_REVISION) ||
+        approvedBy(AC_CONNECTION_COMPOSITION_REVISION) ||
+        approvedBy(PHYSICAL_TERMINAL_COMPOSITION_REVISION) ||
+        approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
+    ) {
+      const pathIds = [ac.inversion?.path_id, ac.charging?.path_id, ac.passthrough?.path_id].filter(
+        (pathId) => pathId !== undefined,
+      );
+      if (
+        !acConnectionIsBound(ac, validated.value) ||
+        !Object.values(ac.ports).every((id) =>
+          validated.value.ports?.some((port) => port.id === id),
+        ) ||
+        pathIds.some(
+          (id) =>
+            !validated.value.power_paths?.some(
+              (path) =>
+                path.id === id &&
+                validated.value.capabilities?.some(
+                  (capability) => capability.id === path.capability_id,
+                ),
+            ),
+        ) ||
+        !Object.values(ac.mode_configurations ?? {}).every((id) =>
+          validated.value.switching?.configurations.some(
+            (configuration) => configuration.id === id,
+          ),
+        ) ||
+        (Object.keys(ac.mode_configurations ?? {}).length > 0 &&
+          !validated.value.switching?.controlled_relationship_ids.every((id) =>
+            validated.value.conductive_relationships?.some(
+              (relationship) => relationship.id === id,
+            ),
+          ))
+      )
+        return {
+          status: 'invalid',
+          issues: [
+            issue(
+              'promotion_invalid_component',
+              'ac_equipment',
+              'Approve the named ports, capabilities, paths and any declared switching states with the AC operating publication.',
+            ),
+          ],
+        };
+    }
+    if (
+      service &&
+      !validated.value.ports?.some(
+        (port) => port.id === service.port_id && port.domain === 'dc' && port.direction !== 'input',
+      )
+    )
+      return {
+        status: 'invalid',
+        issues: [
+          issue(
+            'promotion_invalid_component',
+            'battery_discharge_service',
+            'Approve the exact DC service port with the battery discharge service.',
+          ),
+        ],
+      };
+  }
 
   const audit: PromotionAudit = {
     candidate_id: candidate.id,

@@ -1,5 +1,23 @@
 # Architecture
 
+## Local project storage and retained review runs
+
+The consolidated project root contains the sole `repository` checkout and the
+existing `review-archive` sibling. Use a run-specific directory below
+`review-archive/runs` for intentional private ingestion evidence, engineering
+proofs, inspection and preservation reports, validation receipts, screenshots,
+and handoffs. Source originals, job envelopes and restricted data follow the
+applicable retention and licensing policy. The application can keep its own
+caches and UI copies. The project handoff links the archive copy.
+
+Private deliverable producers derive the archive from the physical checkout.
+Reuse `scripts/project-review-archive.mjs` to validate and create their run
+directories. It checks each child before descending and rejects symbolic links
+and junctions. The archive must be owner-controlled throughout a run. The
+inspection writer uses exclusive file creation and writes the manifest last.
+Keep reviewed or superseded runs separate. Identify the complete package by the
+containing directory, filenames, byte lengths, and SHA-256 digests.
+
 Wave 3's opt-in functional contracts, normal Phase 4/5/3 connections, provisional
 diagnostic authority, replay and source-unit boundaries are documented in
 [Engineering capability closure](WAVE3_ENGINEERING_CAPABILITY_CLOSURE.md).
@@ -783,6 +801,27 @@ selection, and artifact snapshots.
 Deferred work remains future-facing: live advisory feeds and embed/widget integration for later phases.
 
 ## Canonical qualified product values
+
+Product-owned engineering changes include a lifecycle contract. Define the canonical field and its units and scope, the source claim that may populate it, generic qualification and composition, human review and canonical admission, and the authority the production consumer requires. Exercise the ordinary paths through separate engineering verification and the actual production consumer. Use a manufacturer-neutral fictional publication where real evidence is unavailable. A fitted proof supplies independent project premises such as wiring, settings and operating state and shows the result when a required premise is absent. This contract can use the shared intake and review path for a neutral source form. It does not require a new manufacturer-specific parser for each field.
+
+The [engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
+starts with the current production consumers and traces the source and installation
+inputs needed by each. Reconcile changes against the current member entries and
+their receipt bindings before closing the contract review. An existing production
+decision with missing generic representation, admission, consumer binding or
+execution evidence keeps that review open. A structural source reviewer can place a complete quoted
+assertion into the shared composition vocabulary. The composed field retains
+the original exact wording, model ownership and source location. The same
+composer replays those facts before promotion, and the separate engineering
+review still controls verified use.
+
+A tested DC protection combination publication owns the constituent devices,
+the supplied contacts and poles, the tested arrangement, its conditions and
+electrical limits. The project supplies its assessment of each published condition
+and commits to the exact publication and independently reconstructed upstream
+and downstream fault studies. An incomplete association withholds credit. A
+conflicting association blocks credit. Historical combinations keep their
+original fitted digest and replay rules.
 
 Published consumption observations extend this lifecycle through
 `electrical.power_consumption_w`; see

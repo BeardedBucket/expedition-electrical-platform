@@ -7,6 +7,15 @@ export const atomicProductFields = new Set([
   // Source-adjudicated members compose a single replay-validated profile. Product
   // approval remains a separate human operation over the complete root value.
   'engineering_profile',
+  'battery_discharge_service',
+  'ac_equipment',
+  'physical_connection_model',
+  'installation_requirements',
+  'preterminated_dc_cable',
+  'circuit_protection',
+  'tested_dc_protection_combinations',
+  'operating_exclusion_controls',
+  'protection',
   'battery.allowed_series_count',
   'battery.charging_voltage_range_v',
   'battery.float_voltage_range_v',

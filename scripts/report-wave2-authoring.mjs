@@ -1,10 +1,12 @@
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, copyFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { resolve, join, basename, relative, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseSourceGroundedDraft } from '../packages/engineering-core/dist/source-grounded-draft.js';
 import { projectAuthoredComponent, artifactDigest } from '../packages/ingestion/dist/index.js';
 import { validateComponentLibraryRecord } from '../packages/engineering-core/dist/component-library.js';
 import { format, resolveConfig } from 'prettier';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 const option = (k) => {
   const i = process.argv.indexOf(k);
   if (i < 0 || !process.argv[i + 1]) throw Error('Required ' + k);
@@ -22,6 +24,8 @@ for (const p of [input, output]) {
 }
 if (basename(input) !== 'engineering-wave2-authored-private')
   throw Error('Exact authoring run required');
+const checkout = resolve(import.meta.dirname, '..');
+await prepareReviewArchiveDirectory(checkout, output);
 const parse = (b) => JSON.parse(b.toString('utf8').replace(/^\uFEFF/, ''));
 const run = parse(await readFile(join(input, 'AUTHORING_RUN_METADATA.json')));
 const requirementsBytes = await readFile('data/ingestion/engineering-wave2/requirements.json'),
@@ -84,7 +88,7 @@ const projected = new Set([
 ]);
 const products = [],
   sources = [];
-await mkdir(join(output, 'PRODUCT_DRAFTS'), { recursive: true });
+await prepareReviewArchiveDirectory(checkout, join(output, 'PRODUCT_DRAFTS'), { create: true });
 const json = async (name, value) =>
   writeFile(
     join(output, name),
@@ -92,6 +96,7 @@ const json = async (name, value) =>
       ...(await resolveConfig('package.json')),
       parser: 'json',
     }),
+    { flag: 'wx' },
   );
 for (const id of ['p25', 'p26', 'p07', 'p22', 'p23', 'p24', 'p10', 'p15']) {
   const row = run.results.find((r) => r.id === id);
@@ -111,6 +116,7 @@ for (const id of ['p25', 'p26', 'p07', 'p22', 'p23', 'p24', 'p10', 'p15']) {
   await copyFile(
     join(input, id + '.proposal.json'),
     join(output, 'PRODUCT_DRAFTS', id + '.proposal.json'),
+    constants.COPYFILE_EXCL,
   );
   const facts = draft.facts.map((f) => ({
     ...f,
@@ -341,6 +347,7 @@ for (const name of [
   await writeFile(
     join(output, name),
     `# Direct-source authoring and engineering coverage\n\nEight model-owned drafts retain ${factCount} fact proposals and ${sources.length} source bindings. All are Codex-prepared/unreviewed. Each fact's original unit/value, normalization, basis, direction, mode, conditions and complete-context locator/hash is in the JSON inventory. Retained source facts are not discarded when a consumer cannot yet use them.\n\n| ID | Model | Facts | Stage | Specific remaining prerequisites |\n| --- | --- | ---: | --- | --- |\n${summary}\n\nThe original intended-use-complete goal was not fully reached: zero of eight satisfy the frozen complete inventories. Hardware applicability, protection/connector evidence, coefficient domains, BMS/measurement conditions and stateful AC/thermal behavior remain product-specific holds. These eight drafts are ready for partial source-fact review, not installed-system certification. Human-source-reviewed, approved, promoted and independently verified remain zero. Historical47/37/21 investigation/capture states and automatic256/35/5 observations/proposals/candidates are preserved separately in the ledger; direct authoring adds no historical product IDs.\n\nCoverage is bounded to the genuine sources actually examined. Missing in those sources does not assert the manufacturer never publishes it. Categories a–g distinguish uncaptured evidence, extractor failure, human association, schema semantics, consumer deficiency, physical contradiction and insufficient source. Detailed dynamic controls, protection/recovery, protocol interoperability and installed geometry remain explicit gaps rather than scalar limits.\n`,
+    { flag: 'wx' },
   );
 console.log(
   JSON.stringify({

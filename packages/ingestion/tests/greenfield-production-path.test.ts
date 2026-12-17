@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { classifyCapturePriority } from '../src/capture-priority.js';
 import {
+  artifactReference,
   prepareProductionIngestReview,
+  promoteProductionCandidate,
+  reviewPackageSnapshot,
   evaluateSemanticReviewCompletion,
+  type CanonicalQualifiedValue,
+  type ProductionApproval,
   type ProductIntake,
   type SourceCaptureAdapter,
   recognizeSemanticAssertion,
@@ -35,7 +40,10 @@ const html = (spec: string, sku = 'EX-42', extra = '') => `<html><body>
   { '@context': 'https://schema.org', '@type': 'Product', name: 'Example Device', sku },
 ])}</script>
 <main><h1>Example Device</h1><section><h2>Specifications</h2>${spec}</section>${extra}</main></body></html>`;
-const prepare = (body: string) => {
+const prepare = (
+  body: string,
+  revision?: Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'],
+) => {
   const bytes = new TextEncoder().encode(body);
   const adapter: SourceCaptureAdapter = {
     async capture(request) {
@@ -54,7 +62,12 @@ const prepare = (body: string) => {
       };
     },
   };
-  return prepareProductionIngestReview({ intake, adapter, policy: { max_captured_candidates: 0 } });
+  return prepareProductionIngestReview({
+    intake,
+    adapter,
+    policy: { max_captured_candidates: 0 },
+    preparation_revision: revision,
+  });
 };
 
 describe('greenfield production source-to-candidate path', () => {
@@ -512,6 +525,92 @@ describe('greenfield production source-to-candidate path', () => {
       'dimensions_mm.x',
       'dimensions_mm.z',
     ]);
+  });
+
+  it('aggregates repeated body and timed charge quantities while retaining each authored citation', async () => {
+    const publication = (alternateCurrent: string) =>
+      html(
+        `<table><tr><th colspan="2">Weights &amp; Dimensions</th></tr>
+          <tr><th>Width</th><td>10 in</td></tr>
+          <tr><th>Weight</th><td>5 kg</td></tr></table>
+        <table><tr><th colspan="2">Current ratings</th></tr>
+          <tr><th>Max charge current</th><td>40 A for 10 seconds</td></tr>
+          <tr><th>Max Charge Current Amps</th><td>${alternateCurrent}</td></tr>
+          <tr><th>Maximum charge current</th><td>40 A (30 seconds)</td></tr></table>`,
+        'EX-42',
+        `<section><h2>Dimensions and weight</h2>
+          <dl><dt>Width</dt><dd>254 mm</dd><dt>Net weight</dt><dd>5.0 kg</dd></dl>
+        </section>`,
+      );
+    const current = await prepare(publication('40 A (10 Seconds)'));
+    const historical = await prepare(
+      publication('40 A (10 Seconds)'),
+      'engineering-ingestion-contract.v1',
+    );
+    if (current.status !== 'review_ready' || historical.status !== 'review_ready')
+      throw new Error('Unexpected preparation failure');
+    const candidate = current.bridge.candidate;
+    if (!candidate) throw new Error('Expected the ordinary prepared candidate');
+    const fields = candidate.component_data.qualified_values as CanonicalQualifiedValue[];
+    const positive = fields.find(
+      (field) =>
+        field.target === 'electrical.charge_current_a' &&
+        'duration' in field.qualifiers &&
+        field.qualifiers.duration === '10 s',
+    );
+    expect(positive).toMatchObject({ value: 40, qualifiers: { rating_basis: 'maximum' } });
+    expect(candidate.qualified_value_evidence?.[positive!.id]).toHaveLength(2);
+    expect(
+      fields
+        .filter((field) => field.target === 'electrical.charge_current_a')
+        .map((field) => ('duration' in field.qualifiers ? field.qualifiers.duration : null))
+        .sort(),
+    ).toEqual(['10 s', '30 s']);
+    for (const target of ['dimensions_mm.x', 'weight_kg']) {
+      const matching = fields.filter((field) => field.target === target);
+      expect(matching).toHaveLength(1);
+      expect(candidate.qualified_value_evidence?.[matching[0].id]).toHaveLength(2);
+    }
+    expect(
+      historical.proposals.some((proposal) => proposal.provenance.rule_version.endsWith('.v14')),
+    ).toBe(false);
+    const approval: ProductionApproval = {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.presentation.synthetic',
+      review_package: artifactReference('review_package', current.review_package),
+      review_package_snapshot: reviewPackageSnapshot(current.review_package),
+      semantic_snapshot: current.review_package.semantic_snapshot,
+      reviewer_id: 'reviewer.synthetic',
+      decision: 'approved',
+      reviewed_at: '2026-10-06T00:00:00Z',
+      promotion_decisions: {
+        approved_fields: [],
+        approved_qualified_value_ids: fields.map((field) => field.id),
+        evidence_acknowledged: true,
+        product_role: 'battery',
+        category: 'battery',
+      },
+    };
+    const promotion = promoteProductionCandidate(
+      approval,
+      current.review_package,
+      current.bridge,
+    ).result;
+    expect(promotion.status).toBe('success');
+    expect(promotion.proposal?.qualified_values).toHaveLength(fields.length);
+
+    const adverse = await prepare(publication('35 A (10 Seconds)'));
+    if (adverse.status !== 'review_ready') throw new Error('Unexpected preparation failure');
+    const conflict = adverse.proposals.find(
+      (proposal) =>
+        proposal.target === 'electrical.charge_current_a' && proposal.disposition === 'conflicting',
+    );
+    expect(conflict?.fact_refs).toHaveLength(2);
+    expect(adverse.bridge.projected_proposal_ids).not.toContain(conflict?.id);
+    expect(adverse.bridge.candidate?.component_data.qualified_values).toEqual(
+      expect.arrayContaining([expect.objectContaining({ target: 'weight_kg' })]),
+    );
   });
 
   it('withholds bare input without electrical domain and connected-battery ownership', async () => {

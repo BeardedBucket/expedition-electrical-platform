@@ -8,7 +8,7 @@ import {
   type PdfLayoutItem,
   type PdfSourceLayout,
 } from './pdf-layout-structure.js';
-import { qualifiedContext } from './qualified-context.js';
+import { isQualificationProvenance, qualifiedContext } from './qualified-context.js';
 import { pdfGridCells, PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
 import {
   artifactReference,
@@ -39,6 +39,12 @@ interface Relationship {
   unresolved?: string;
   useSourceOrder?: boolean;
 }
+export const PDF_DC_OUTPUT_SCOPE = 'pdf-dc-output-scope.v1';
+export const hasScopedPdfDcOutput = (fact: QualifiedFactArtifact) =>
+  fact.qualifier === PDF_SOURCE_LAYOUT &&
+  !!fact.evidence?.some(
+    (item) => item.note === PDF_DC_OUTPUT_SCOPE && isQualificationProvenance(item, fact),
+  );
 const words = (items: readonly Item[]) =>
   [...items]
     .sort((a, b) => (sameLine(a, b) ? a.x - b.x : b.y - a.y || a.x - b.x))
@@ -793,12 +799,63 @@ function pvReferenceContext(layout: PdfSourceLayout, relationships: readonly Rel
   return { heading, declaration, rows };
 }
 
+/**
+ * A vertically centered section label can sit below its first specification
+ * rows. Bind it using the literal model matrix, the next input group, and the
+ * ordered output/adjustment rows in the same repeated label column.
+ */
+function dcOutputSection(row: Relationship, rows: readonly Relationship[], items: readonly Item[]) {
+  if (!/^(?:dc voltage|rated current|rated power)$/i.test(words(row.label))) return;
+  const label = row.label[0];
+  const identity = row.identity[0];
+  if (!label || !identity) return;
+  const headings = items.filter(
+    (item) =>
+      item.upright && item.x + item.width < label.x && /^(?:input|output)$/i.test(item.text),
+  );
+  const output = headings.find((item) => /^output$/i.test(item.text));
+  const input = headings.find((item) => /^input$/i.test(item.text));
+  if (headings.length !== 2 || !output || !input || output.x !== input.x || input.y >= output.y)
+    return;
+  const column = rows.filter(
+    (item) => item.identity[0] === identity && item.label[0]?.x === label.x,
+  );
+  const find = (pattern: RegExp) => {
+    const matches = column.filter((item) => pattern.test(words(item.label)));
+    return matches.length === 1 ? matches[0]!.label[0] : undefined;
+  };
+  const dc = find(/^dc voltage$/i);
+  const ratedI = find(/^rated current$/i);
+  const ratedW = find(/^rated power$/i);
+  const adjust = find(/^voltage adj(?:ustment)?\.? range$/i);
+  const supply = find(/^(?:input )?voltage range(?: Note\.?\s*\d+)?$/i);
+  if (
+    !dc ||
+    !ratedI ||
+    !ratedW ||
+    !adjust ||
+    !supply ||
+    !(
+      identity.y > dc.y &&
+      dc.y > ratedI.y &&
+      ratedI.y > ratedW.y &&
+      ratedW.y > output.y &&
+      output.y > adjust.y &&
+      adjust.y > supply.y &&
+      supply.y > input.y
+    )
+  )
+    return;
+  return output;
+}
+
 export function qualifyPdfLayout(
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   target: DocumentQualificationTarget,
   version: '1.0.0' | '2.0.0' = '2.0.0',
   retainConditionalContext = false,
+  qualifyDcOutput = false,
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -913,6 +970,10 @@ export function qualifyPdfLayout(
     const relevant: Item[] = [],
       unknown: Item[] = [];
     let deratingAxis: Item[] = [];
+    const outputRow =
+      qualifyDcOutput && aligned.includes(r) && !r.unresolved
+        ? dcOutputSection(r, aligned, layout.items)
+        : undefined;
     const referenceStc =
       pvContext?.rows.includes(r) &&
       /^(?:voltage open circuit voc\s*\(v\)|short circuit current isc\s*\(a\)|voltage mpp vmp\s*\(v\)|current mpp imp\s*\(a\)|power output\s*\(w\))$/i.test(
@@ -958,7 +1019,11 @@ export function qualifyPdfLayout(
           relevant.push(...group.items);
       } else unknown.push(...group.items);
     }
-    if (version === '2.0.0' && aligned.includes(r) && /^(?:nominal |rated )power$/i.test(label)) {
+    if (
+      version === '2.0.0' &&
+      aligned.includes(r) &&
+      (/^(?:nominal |rated )power$/i.test(label) || (outputRow && /^rated current$/i.test(label)))
+    ) {
       // Close the cross-reference through another row in the same model column
       // and a caption in the same captured edition. The graph itself remains
       // unparsed. Its threshold, applicable operating domain and available
@@ -999,7 +1064,7 @@ export function qualifyPdfLayout(
             ),
           }))
           .filter(({ range }) => range !== null);
-        if (retainConditionalContext && inputRanges.length === 1) {
+        if (retainConditionalContext && inputRanges.length === 1 && /power$/i.test(label)) {
           const [{ row, range }] = inputRanges;
           const chart = inputDeratingAxis(document, Number(range![1]), Number(range![2]));
           if (chart.length) deratingAxis = [...row.label, ...row.value, ...chart];
@@ -1010,6 +1075,45 @@ export function qualifyPdfLayout(
         }
       }
     }
+    const adjacentMarkers: Item[] = [];
+    if (outputRow) {
+      for (const item of unknown) {
+        const number = /^Note\.?\s*(\d+)$/i.exec(item.text)?.[1];
+        if (!number || r.label.some((labelItem) => sameLine(labelItem, item))) continue;
+        const rows = layout.items.filter(
+          (candidate) =>
+            candidate.upright &&
+            candidate.x === r.label[0]?.x &&
+            candidate.x + candidate.width < item.x &&
+            sameLine(candidate, item),
+        );
+        const notes = noteGroups.filter((group) => words(group.items).startsWith(`${number}.`));
+        const sibling = rows.length === 1 ? rows[0].text : '';
+        const note = notes.length === 1 ? words(notes[0].items) : '';
+        if (
+          (/^ripple\s*&\s*noise/i.test(sibling) && /ripple\s*&\s*noise are measured/i.test(note)) ||
+          (/^voltage tolerance/i.test(sibling) && /tolerance\s*:\s*includes/i.test(note)) ||
+          (/^peak (?:current|power)/i.test(sibling) &&
+            /please refer to peak loading curves/i.test(note))
+        )
+          adjacentMarkers.push(item);
+      }
+    }
+    const unresolved = unknown.filter((item) => !adjacentMarkers.includes(item));
+    // The measurement note independently binds the printed output rating at
+    // the reference input, load and ambient conditions. The original chart
+    // remains attached with its locators. Its unread curve cannot supply a
+    // lower-input available-power estimate or expand the rated reference point.
+    const referenceRating =
+      outputRow &&
+      deratingAxis.length &&
+      noteGroups.some(
+        (group) =>
+          group.items.every((item) => relevant.includes(item)) &&
+          /\bmeasured at normal input\b.*\brated load\b.*\bambient temperature\b/i.test(
+            words(group.items),
+          ),
+      );
     const base = buildQualifiedFactArtifact({
       source_capture: document.source_capture,
       source_acquisition: document.source_acquisition,
@@ -1028,10 +1132,10 @@ export function qualifyPdfLayout(
         ...(value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)
           ? { duration: value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)![1] }
           : {}),
-        ...(unknown.length || r.unresolved
+        ...(unresolved.length || r.unresolved
           ? {
               alternative_interpretations: [
-                ...(unknown.length ? ['Source note scope is unresolved.'] : []),
+                ...(unresolved.length ? ['Source note scope is unresolved.'] : []),
                 ...(r.unresolved ? [r.unresolved] : []),
               ],
             }
@@ -1043,6 +1147,15 @@ export function qualifyPdfLayout(
         ...r.label.map((i) => evidence('label', i)),
         ...r.value.map((i) => evidence('value', i)),
         ...r.sections.map((i) => evidence('qualifier', i, 'source_semantic')),
+        ...(outputRow
+          ? [
+              {
+                ...evidence('context', outputRow, 'qualification_provenance'),
+                note: PDF_DC_OUTPUT_SCOPE,
+              },
+            ]
+          : []),
+        ...adjacentMarkers.map((i) => evidence('context', i, 'qualification_provenance')),
         ...(referenceStc?.map((item) => evidence('qualifier', item, 'source_semantic')) ?? []),
         ...relevant.map((i) => evidence('qualifier', i, 'source_semantic')),
         // Keep the complete scoped paragraph as well as every original fragment
@@ -1054,9 +1167,13 @@ export function qualifyPdfLayout(
             ...evidence('qualifier', g.items[0], 'source_semantic'),
             text: words(g.items),
           })),
-        ...unknown.map((i) => evidence('qualifier', i, 'unresolved')),
+        ...unresolved.map((i) => evidence('qualifier', i, 'unresolved')),
         ...deratingAxis.map((i) => ({
-          ...evidence('qualifier', i, 'unresolved'),
+          ...evidence(
+            referenceRating ? 'context' : 'qualifier',
+            i,
+            referenceRating ? 'qualification_provenance' : 'unresolved',
+          ),
           note: 'Printed input derating axes and type applicability. Curve coordinates, available output and full operating limits require review.',
         })),
         {

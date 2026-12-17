@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { resolve, join, basename, relative, isAbsolute } from 'node:path';
+import { resolve, join, basename, dirname, relative, isAbsolute } from 'node:path';
 import assert from 'node:assert/strict';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   evaluateInstalledSourceDrafts,
   replayInstalledSourceDrafts,
@@ -38,6 +39,7 @@ for (const p of [root, output]) {
 }
 if (basename(root) !== 'engineering-wave2-authored-private')
   throw Error('Exact authored private run required');
+await prepareReviewArchiveDirectory(resolve(import.meta.dirname, '..'), dirname(output));
 const run = JSON.parse(await readFile(join(root, 'AUTHORING_RUN_METADATA.json'), 'utf8'));
 assert.equal(run.version, 'wave2-authored-run.v1');
 const store = new FileIngestionJobStore(join(root, 'jobs')),

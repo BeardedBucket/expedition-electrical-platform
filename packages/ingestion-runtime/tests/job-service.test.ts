@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +14,16 @@ import {
 } from '../src/index.js';
 import { serializeJob } from '../src/codec.js';
 import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import {
+  functionalCheckStatus,
+  type FunctionalEngineeringResult,
+} from '../../engineering-core/src/engineering-functions.js';
+import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
+import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
+import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
+import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
+import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
+import { prepareHtmlProduct } from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import * as replacement from '../src/file-replacement.js';
@@ -123,13 +135,16 @@ const prepare = async (
   current = '10 A',
   additionalTable = '',
   snapshotRoot?: string,
+  pageSupplement = '',
 ): Promise<ReviewReadyProductionIngest> => {
   const fixtureAdapter: SourceCaptureAdapter = {
     async capture(request) {
       const html =
         request.uri === documentUri
           ? `<html><body>${specifications('24 V', current)}${specifications('24.0 V', current)}${additionalTable}</body></html>`
-          : responses[request.uri];
+          : request.uri === productUri
+            ? responses[productUri].replace('</body>', pageSupplement + '</body>')
+            : responses[request.uri];
       return html === undefined
         ? {
             status: 'failed',
@@ -294,7 +309,1690 @@ const createReviewReady = async (runtime: IngestionJobService) => {
   return ready;
 };
 
+async function admitAuthoredFixture(
+  prepared: ReviewReadyProductionIngest,
+  proposal: AuthoredDraftProposal,
+  batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
+  auxiliaryFactIds: string[] = [],
+) {
+  const storage = await root();
+  const { runtime } = service(storage, prepared);
+  const store = new FileIngestionJobStore(storage);
+  const created = await runtime.createJob(prepared.intake);
+  const job = await runtime.prepareJob(created.id);
+  assertReviewReady(job);
+  const before = await store.loadVersioned(job.id);
+  let operatorImport: { preview: unknown; attachment: unknown } | undefined;
+  if (batteryPublicationFields) {
+    const file = join(await root(), 'source-interpretation.json');
+    await writeFile(file, JSON.stringify({ proposal }));
+    const script = resolve('scripts/import-authored-source.mjs');
+    const operator = async (...args: string[]) =>
+      JSON.parse(
+        (
+          await promisify(execFile)(process.execPath, [script, ...args], {
+            env: { ...process.env, INGESTION_JOB_ROOT: storage },
+          })
+        ).stdout,
+      );
+    const preview = await operator('preview', job.id, file);
+    expect(preview).toMatchObject({
+      authority: 'codex_prepared_unreviewed',
+      expected_job_version: before.version,
+      proposal_digest: artifactDigest(proposal),
+    });
+    expect((await store.loadVersioned(job.id)).version).toBe(before.version);
+    await expect(
+      operator('import', job.id, file, preview.expected_job_version, 'sha256:' + '0'.repeat(64)),
+    ).rejects.toThrow('The previewed authored request changed');
+    expect((await store.loadVersioned(job.id)).version).toBe(before.version);
+    const attachment = await operator(
+      'import',
+      job.id,
+      file,
+      preview.expected_job_version,
+      preview.request_digest,
+    );
+    expect(attachment).toMatchObject({
+      state: 'review_ready',
+      proposal_digest: preview.proposal_digest,
+    });
+    operatorImport = { preview, attachment };
+  } else {
+    await runtime.importAuthoredDraft(job.id, before.version, proposal);
+  }
+  const facts = proposal.draft.facts;
+  const selected = async () => {
+    const { job: saved, version } = await store.loadVersioned(job.id);
+    const entry = saved.authored_draft_imports!.at(-1)!;
+    return {
+      expected_job_version: version,
+      proposal_digest: entry.proposal_digest,
+      review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
+      engineering_fact_ids: facts
+        .filter(({ quantity }) => quantity !== 'supported_function')
+        .map(({ id }) => id),
+      ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
+      ...(auxiliaryFactIds.length ? { auxiliary_function_fact_ids: auxiliaryFactIds } : {}),
+    };
+  };
+  const imported = await selected();
+  await runtime.reviewAuthoredFacts(job.id, {
+    version: 'authored-fact-review-request.v1',
+    expected_job_version: imported.expected_job_version,
+    expected_snapshot: imported.review_snapshot,
+    proposal_digest: imported.proposal_digest,
+    actor_label: 'Fictional publication reviewer',
+    decisions: facts.map(({ id }) => ({
+      fact_id: id,
+      outcome: 'accept',
+      applicability: 'exact_model',
+      rationale: 'Exact model and operating conditions are established in the retained source.',
+      prior_decision_digest: null,
+    })),
+  });
+  const selection = await selected();
+  if (auxiliaryFactIds.length) {
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...selection,
+        auxiliary_function_fact_ids: [
+          facts.find(({ quantity }) => quantity !== 'supported_function')!.id,
+        ],
+      }),
+    ).rejects.toThrow('Auxiliary function requires exact reviewed evidence');
+  }
+  const candidate = await runtime.previewAuthoredProductAdmission(job.id, selection);
+  const approval: ProductionApproval = {
+    ...approvalFor(prepared),
+    id: candidate.selection.id,
+    review_package: artifactReference('review_package', candidate.reviewPackage),
+    review_package_snapshot: reviewPackageSnapshot(candidate.reviewPackage),
+    semantic_snapshot: candidate.reviewPackage.semantic_snapshot,
+    promotion_decisions: {
+      approved_fields: candidate.selection.approved_fields,
+      evidence_acknowledged: true,
+      product_role: candidate.selection.product_role,
+      category: candidate.selection.category,
+      topology_evidence: candidate.selection.topology_evidence,
+    },
+  };
+  const destinationRoot = await root();
+  await runtime.submitApproval(job.id, approval, undefined, selection);
+  const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
+  expect(finished.final_result?.write_result.status).toBe('written');
+  const pending = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+  expect(pending.current).toBe(false);
+  await runtime.verifyEngineering(
+    job.id,
+    destinationRoot,
+    pending.snapshot,
+    'Fictional engineering verifier',
+  );
+  const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+  const product = validateComponentLibraryRecord(verified.record);
+  const previous = validateComponentLibraryRecord(pending.record);
+  if (!product.ok || !previous.ok) throw Error('Invalid authored fictional product');
+  return {
+    verified: product.value,
+    unverified: previous.value,
+    review: {
+      publication: prepared.acquisition.seed_capture.source?.body.text,
+      proposal,
+      ...(operatorImport ? { operator_import: operatorImport } : {}),
+      approval,
+      verification: verified.snapshot,
+    },
+  };
+}
+
+type PublishedFunctionalFact = readonly [
+  id: string,
+  quantity: string,
+  value: SourceGroundedFact['normalized']['value'],
+  unit: string,
+  basis: SourceGroundedFact['basis'],
+  direction: SourceGroundedFact['direction'],
+  conditions?: SourceGroundedFact['conditions'],
+  domain?: SourceGroundedFact['electrical_domain'],
+];
+
+async function admitAuthoredHtmlFixture({
+  manufacturer,
+  model,
+  code,
+  role,
+  rows,
+  fields,
+  ports,
+  format,
+  auxiliaryFactIds = [],
+}: {
+  manufacturer: string;
+  model: string;
+  code: string;
+  role: NonNullable<AuthoredDraftProposal['draft']['product']['role_proposal']>['product_role'];
+  rows: readonly (readonly [string, string])[];
+  fields: readonly PublishedFunctionalFact[];
+  ports: NonNullable<AuthoredDraftProposal['draft']['ports']>;
+  format: 'table' | 'metadata';
+  auxiliaryFactIds?: string[];
+}) {
+  const prepared = await prepareHtmlProduct(
+    model,
+    code,
+    rows,
+    manufacturer,
+    format,
+    undefined,
+    await root(),
+  );
+  const capture = prepared.acquisition.seed_capture;
+  const contentDigest = capture.artifact.content_digest!;
+  const sourceId = code.toLowerCase() + '.publication';
+  const locator = 'Exact model specifications and installation instructions';
+  // Installed traces keep one provenance entry per source fact ID.
+  const factId = (id: string) => code.toLowerCase() + '.' + id;
+  const facts = fields.map(
+    ([id, quantity, value, unit, basis, direction, conditions, domain]): SourceGroundedFact => ({
+      id: factId(id),
+      quantity,
+      basis,
+      direction,
+      mode: 'all',
+      electrical_domain: domain ?? (direction === 'none' ? 'none' : 'dc'),
+      original: { value: JSON.stringify(value), unit, presentation: 'source_value_reconstruction' },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: sourceId,
+      locator,
+      context_digest: contentDigest,
+      conditions: conditions ?? [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    }),
+  );
+  const proposal: AuthoredDraftProposal = {
+    version: 'authored-draft-proposal.v1',
+    draft: {
+      version: 'source-grounded-draft.v2',
+      authority: 'codex_prepared_unreviewed',
+      product: {
+        id: manufacturer.toLowerCase().replaceAll(' ', '-') + '.' + code.toLowerCase(),
+        manufacturer,
+        model,
+        manufacturer_part_number: code,
+        hardware_revision: null,
+        role_proposal: {
+          product_role: role,
+          category: 'other',
+          source_fact_ids: [factId('function')],
+        },
+      },
+      intended_use: 'Fictional fitted equipment with named terminals',
+      sources: [
+        {
+          id: sourceId,
+          url: capture.artifact.final_uri!,
+          publisher: manufacturer,
+          model,
+          retrieved_at: capture.artifact.retrieved_at!,
+          content_digest: contentDigest,
+          document_revision: null,
+          identity_locator: locator,
+          rights: 'metadata_and_limited_facts_only',
+          redistribution_grant: 'not_established',
+        },
+      ],
+      facts,
+      ports: ports.map((port) => ({ ...port, source_fact_ids: port.source_fact_ids.map(factId) })),
+      holds: [],
+    },
+    proofs: [
+      {
+        source_id: sourceId,
+        context_digest: contentDigest,
+        locator,
+        start_byte: 0,
+        end_byte: capture.source!.body.bytes.length,
+      },
+    ],
+  };
+  return admitAuthoredFixture(prepared, proposal, undefined, auxiliaryFactIds.map(factId));
+}
+
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('evaluates an ordinary published inverter charger and its fitted source budget', async () => {
+    const equipment = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Sable Power Works',
+      model: 'ShoreMate 41',
+      code: 'SPX-41',
+      role: 'inverter_charger',
+      format: 'metadata',
+      rows: [
+        ['Equipment class', 'Combined DC inverter, shore charger and line-through unit'],
+        [
+          'Incoming selector limits',
+          'Low and high thresholds adjustable between 85 and 136 volts RMS.',
+        ],
+        ['Incoming service', '12 A RMS maximum. 57 to 63 Hz.'],
+        ['Charging service', '22 to 29 VDC, maximum 9 A continuously.'],
+        ['Battery feed for inverter', '20 to 30 VDC.'],
+        ['Emergency line service', '120 volts RMS, 60 Hz, 720 W and 900 VA. One phase.'],
+        ['Transfer contacts', 'Line-through capacity 10 A RMS.'],
+        [
+          'Ground relay sequence',
+          'On incoming shore power the neutral link opens. With the inverter supplying the output, the bond closes.',
+        ],
+        [
+          'Connection schedule',
+          'AC-IN is shore input, AC-OUT is service output and BATT is bidirectional DC.',
+        ],
+      ],
+      fields: [
+        ['function', 'supported_function', 'multifunction', 'text', 'descriptive', 'none'],
+        [
+          'incoming-window',
+          'ac_input_acceptance_programming_range',
+          { min: 85, max: 136 },
+          'V',
+          'operating',
+          'input',
+          undefined,
+          'ac',
+        ],
+        ['incoming-current', 'input_current_max', 12, 'A', 'absolute', 'input', undefined, 'ac'],
+        [
+          'incoming-frequency',
+          'input_frequency_range',
+          { min: 57, max: 63 },
+          'Hz',
+          'operating',
+          'input',
+          undefined,
+          'ac',
+        ],
+        [
+          'charging-range',
+          'output_voltage_range',
+          { min: 22, max: 29 },
+          'V',
+          'operating',
+          'output',
+        ],
+        ['charging-current', 'charge_current', 9, 'A', 'continuous', 'output'],
+        ['battery-feed', 'input_voltage_range', { min: 20, max: 30 }, 'V', 'operating', 'input'],
+        [
+          'inversion-voltage',
+          'output_voltage_nominal',
+          120,
+          'V',
+          'nominal',
+          'output',
+          undefined,
+          'ac',
+        ],
+        [
+          'inversion-frequency',
+          'output_frequency_hz',
+          60,
+          'Hz',
+          'nominal',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['inversion-watts', 'output_power', 720, 'W', 'continuous', 'output', undefined, 'ac'],
+        [
+          'inversion-va',
+          'output_apparent_power',
+          900,
+          'VA',
+          'continuous',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['one-phase', 'ac_phase', 'single_phase', 'text', 'descriptive', 'none', undefined, 'ac'],
+        [
+          'transfer-amps',
+          'transfer_current',
+          10,
+          'A',
+          'continuous',
+          'bidirectional',
+          undefined,
+          'ac',
+        ],
+        [
+          'neutral-shore',
+          'neutral_bond_charging',
+          'opens',
+          'text',
+          'descriptive',
+          'none',
+          undefined,
+          'ac',
+        ],
+        [
+          'neutral-inverter',
+          'neutral_bond_inverting',
+          'bond closes',
+          'text',
+          'descriptive',
+          'none',
+          undefined,
+          'ac',
+        ],
+        [
+          'in-terminals',
+          'functional_terminal_role',
+          'inverter_charger.ac_input',
+          'text',
+          'descriptive',
+          'input',
+          undefined,
+          'ac',
+        ],
+        [
+          'out-terminals',
+          'functional_terminal_role',
+          'inverter_charger.ac_output',
+          'text',
+          'descriptive',
+          'output',
+          undefined,
+          'ac',
+        ],
+        [
+          'battery-terminals',
+          'functional_terminal_role',
+          'inverter_charger.battery',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+      ],
+      ports: [
+        {
+          id: 'AC-IN',
+          label: 'Shore input',
+          domain: 'ac',
+          direction: 'input',
+          source_fact_ids: ['in-terminals'],
+        },
+        {
+          id: 'AC-OUT',
+          label: 'Service output',
+          domain: 'ac',
+          direction: 'output',
+          source_fact_ids: ['out-terminals'],
+        },
+        {
+          id: 'BATT',
+          label: 'Storage connection',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['battery-terminals'],
+        },
+      ],
+    });
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = ({
+      inputVoltage = 120,
+      window = { min: 105, max: 130 },
+      shoreLimit = 8,
+      sourceBonded = true,
+      fittedBond = 'open' as const as 'open' | 'closed',
+      verified = true,
+      mode = 'charging' as const as 'charging' | 'inversion',
+    } = {}) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      input.architecture.installation.component_instances!.push({
+        id: 'shoremate',
+        component_id: equipment.verified.id,
+        status: 'selected',
+      });
+      const functional = input.requirements.functional_engineering!;
+      functional.uses.push(
+        mode === 'charging'
+          ? {
+              id: 'shoremate-use',
+              instance_id: 'shoremate',
+              function_id: 'function.inverter_charger',
+              power_path_id: 'function.inverter_charger.charge',
+              mode,
+              direction: 'forward',
+              input_voltage_v: inputVoltage,
+              output_voltage_v: 24,
+              current_a: 8,
+              output_power_w: 192,
+              frequency_hz: 60,
+              ac_acceptance_window_v: window,
+              input_power_factor: 1,
+              efficiency_assumption: {
+                fraction: 0.8,
+                rationale: 'Independent commissioning estimate at this load point.',
+              },
+              bypass_load_a: 5,
+              charger_input_a: 2,
+              source_limit_a: shoreLimit,
+              neutral_bond_state: fittedBond,
+              source_present: true,
+              source_neutral_bonded: sourceBonded,
+              conditions: [],
+            }
+          : {
+              id: 'shoremate-use',
+              instance_id: 'shoremate',
+              function_id: 'function.inverter_charger',
+              power_path_id: 'function.inverter_charger.invert',
+              mode,
+              direction: 'forward',
+              input_voltage_v: 24,
+              output_voltage_v: 120,
+              output_power_w: 600,
+              apparent_power_va: 750,
+              power_factor: 0.8,
+              frequency_hz: 60,
+              ac_relationship: 'single_phase',
+              neutral_bond_state: fittedBond,
+              conditions: [],
+            },
+      );
+      const passport = evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? equipment.verified : equipment.unverified,
+      ]);
+      return { input, result: passport.functional_engineering! };
+    };
+    const selected = run();
+    const status = ({ result }: typeof selected, id: string) => {
+      const check = result.checks.find((check) => check.id === 'shoremate-use.' + id);
+      expect(check).toBeDefined();
+      return functionalCheckStatus(check!, result.version);
+    };
+    for (const id of [
+      'active_path_mode',
+      'ac_acceptance_configuration',
+      'input_voltage',
+      'input_current',
+      'charge_power',
+      'source_current',
+      'neutral_bond',
+    ])
+      expect(status(selected, id)).toBe('satisfied');
+    expect(
+      selected.result.calculations.find(({ id }) => id === 'shoremate-use.shared_ac_current')
+        ?.value,
+    ).toBe(7);
+    const windowOutside = run({ window: { min: 80, max: 132 } });
+    const pointOutside = run({ inputVoltage: 102 });
+    const undersizedShore = run({ shoreLimit: 6 });
+    const unintendedBond = run({ fittedBond: 'closed' });
+    const inverting = run({ mode: 'inversion', fittedBond: 'closed', sourceBonded: false });
+    const unverified = run({ verified: false });
+    expect(status(windowOutside, 'ac_acceptance_configuration')).toBe('blocked');
+    expect(status(pointOutside, 'input_voltage')).toBe('blocked');
+    expect(status(undersizedShore, 'source_current')).toBe('blocked');
+    expect(status(unintendedBond, 'neutral_bond')).toBe('blocked');
+    expect(status(unintendedBond, 'source_bond_coordination')).toBe('blocked');
+    expect(status(inverting, 'neutral_bond')).toBe('satisfied');
+    expect(status(inverting, 'apparent_power')).toBe('satisfied');
+    expect(status(unverified, 'ac_acceptance_configuration')).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-functional-shore-budget', {
+      manufacturer_review: equipment.review,
+      admitted_product: equipment.verified,
+      support_catalog: project.catalog,
+      cases: {
+        selected,
+        windowOutside,
+        pointOutside,
+        undersizedShore,
+        unintendedBond,
+        inverting,
+        unverified,
+      },
+    });
+  });
+
+  it('uses the verified way count and separate circuit witnesses for fitted distribution', async () => {
+    const forDistribution = [{ key: 'function_scope', value: 'distribution', unit: 'text' }];
+    const forMonitor = [{ key: 'function_scope', value: 'monitor', unit: 'text' }];
+    const panel = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Fleet Channel Equipment',
+      model: 'Twinway DC Service Block',
+      code: 'TW-02',
+      role: 'distribution_panel',
+      format: 'table',
+      auxiliaryFactIds: ['monitor-function'],
+      rows: [
+        ['Service block', 'Two outgoing DC ways for separately protected circuits'],
+        ['Built-in measurement head', 'The digital current display reads the external sense pair.'],
+        ['Supply landing', 'FEED powers the measuring head and supplies the main outgoing loads.'],
+        ['Sense landing', 'SENSE measures the external shunt differential.'],
+        ['Outgoing landing', 'WAYS is the two-circuit output group.'],
+        [
+          'Mandatory feeder protection',
+          'The upstream protective device must be rated at or below 30 A.',
+        ],
+        ['Suggested feeder fuse', 'For the standard light-duty build, a 20 A fuse is recommended.'],
+        ['Main distribution conditions', 'Distribution strip ambient rating 0 to 50 °C.'],
+        [
+          'Measuring head conditions',
+          'Operate the display head with surrounding air between −5 and 30 °C.',
+        ],
+      ],
+      fields: [
+        ['function', 'supported_function', 'distribution', 'text', 'descriptive', 'none'],
+        ['monitor-function', 'supported_function', 'monitor', 'text', 'descriptive', 'none'],
+        ['way-count', 'branch_count', 2, 'count', 'descriptive', 'none', forDistribution],
+        [
+          'feeder-fuse-ceiling',
+          'upstream_protection_max',
+          30,
+          'A',
+          'installation',
+          'input',
+          forDistribution,
+        ],
+        [
+          'strip-ambient',
+          'ambient_temperature_range',
+          { min: 0, max: 50 },
+          'degC',
+          'operating',
+          'none',
+          forDistribution,
+        ],
+        [
+          'meter-ambient',
+          'ambient_temperature_range',
+          { min: -5, max: 30 },
+          'degC',
+          'operating',
+          'none',
+          forMonitor,
+        ],
+        [
+          'feed-layout',
+          'functional_terminal_role',
+          'distribution.input',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'way-layout',
+          'functional_terminal_role',
+          'distribution.branches',
+          'text',
+          'descriptive',
+          'output',
+        ],
+        [
+          'supply-layout',
+          'functional_terminal_role',
+          'monitor.supply',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'sense-layout',
+          'functional_terminal_role',
+          'monitor.sense',
+          'text',
+          'descriptive',
+          'input',
+        ],
+      ],
+      ports: [
+        {
+          id: 'FEED',
+          label: 'Incoming landing',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['feed-layout', 'supply-layout'],
+        },
+        {
+          id: 'WAYS',
+          label: 'Outgoing circuits',
+          domain: 'dc',
+          direction: 'output',
+          source_fact_ids: ['way-layout'],
+        },
+        {
+          id: 'SENSE',
+          label: 'Differential sense pair',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['sense-layout'],
+        },
+      ],
+    });
+    const functions = panel.verified.engineering_profile!.functional_model!.functions;
+    expect(functions.map(({ kind }) => kind)).toEqual(['distribution', 'monitor']);
+    expect(
+      functions.flatMap(({ interfaces }) =>
+        interfaces.filter(({ port_id }) => port_id === 'source.feed').map(({ role }) => role),
+      ),
+    ).toEqual(['input', 'supply']);
+    expect(panel.verified.ports?.filter(({ id }) => id === 'source.feed')).toHaveLength(1);
+
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = ({
+      ways = 2,
+      branchAmps = [2, 3],
+      branchFault = 500,
+      verified = true,
+      temperature = 25,
+    } = {}) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      const instances = input.architecture.installation.component_instances!;
+      const fuse = instances.find(({ id }) => id === 'fuse')!;
+      expect(fuse).toBeDefined();
+      instances.push(
+        { id: 'service-block', component_id: panel.verified.id, status: 'selected' },
+        { ...fuse, id: 'lighting-protection' },
+        { ...fuse, id: 'water-protection' },
+        { ...fuse, id: 'auxiliary-protection' },
+      );
+      const functional = input.requirements.functional_engineering!;
+      const fittedFeeder = functional.uses.find(
+        ({ id }) => id === 'battery-use',
+      )!.circuit_protection!;
+      functional.uses.push(
+        {
+          id: 'block-use',
+          instance_id: 'service-block',
+          function_id: 'function.distribution',
+          mode: 'distribution',
+          direction: 'forward',
+          input_voltage_v: 24,
+          current_a: 5,
+          temperature_point: 'ambient',
+          temperature_c: temperature,
+          branch_count: ways,
+          circuit_protection: fittedFeeder,
+          branch_circuits: branchAmps.map((current_a, index) => {
+            const id = ['lighting', 'water', 'auxiliary'][index]!;
+            return {
+              id,
+              voltage_v: 24,
+              current_a,
+              protection: {
+                ...fittedFeeder,
+                protective_instance_id: id + '-protection',
+                prospective_fault_a: index === 1 ? branchFault : 500,
+                assumption_id: id + '-route',
+              },
+            };
+          }),
+          conditions: [],
+        },
+        {
+          id: 'onboard-meter',
+          instance_id: 'service-block',
+          function_id: 'function.monitor',
+          mode: 'measurement',
+          direction: 'forward',
+          input_voltage_v: 24,
+          temperature_point: 'ambient',
+          temperature_c: temperature,
+          conditions: [{ key: 'function_scope', unit: 'text', value: 'distribution' }],
+        },
+      );
+      const passport = evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? panel.verified : panel.unverified,
+      ]);
+      return { input, result: passport.functional_engineering! };
+    };
+    const installed = run();
+    const status = ({ result }: typeof installed, id: string) => {
+      const check = result.checks.find((check) => check.id === id);
+      expect(check).toBeDefined();
+      return functionalCheckStatus(check!, result.version);
+    };
+    for (const id of ['branches', 'branch_protection', 'branch_budget', 'conductor_protection'])
+      expect(status(installed, 'block-use.' + id)).toBe('satisfied');
+    const tooMany = run({ ways: 3, branchAmps: [1, 2, 2] });
+    const overBudget = run({ branchAmps: [3, 3] });
+    const missingCircuit = run({ branchAmps: [2] });
+    const excessFault = run({ branchFault: 50_000 });
+    const unverified = run({ verified: false });
+    const highAmbient = run({ temperature: 40 });
+    expect(status(tooMany, 'block-use.branches')).toBe('blocked');
+    expect(status(overBudget, 'block-use.branch_budget')).toBe('blocked');
+    expect(status(missingCircuit, 'block-use.branch_protection')).toBe('unresolved');
+    expect(status(excessFault, 'block-use.branch_protection')).toBe('blocked');
+    expect(status(unverified, 'block-use.branches')).toBe('unresolved');
+    expect(status(installed, 'onboard-meter.ambient')).toBe('satisfied');
+    expect(status(highAmbient, 'block-use.ambient')).toBe('satisfied');
+    expect(status(highAmbient, 'onboard-meter.ambient')).toBe('blocked');
+    expect(status(unverified, 'onboard-meter.ambient')).toBe('unresolved');
+    const ceiling = panel.verified.engineering_profile?.source_specification?.facts.find(
+      ({ quantity }) => quantity === 'upstream_protection_max',
+    );
+    expect(ceiling?.normalized).toEqual({ value: 30, unit: 'A' });
+    const standalone = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Fleet Channel Equipment',
+      model: 'Sixway Passive Service Block',
+      code: 'SW-06',
+      role: 'distribution_panel',
+      format: 'table',
+      rows: [
+        ['Service block', 'Six independently protected ways'],
+        ['Electrical circuit', 'FEED is the input group. WAYS is the group of six outgoing ways.'],
+        ['Mandatory incoming circuit protection', 'A protective device above 40 A is prohibited.'],
+        ['Feeder recommendation', 'The publisher recommends a 25 A fuse for the standard harness.'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'distribution', 'text', 'descriptive', 'none'],
+        ['six-ways', 'branch_count', 6, 'count', 'descriptive', 'none'],
+        [
+          'maximum-incoming-protection',
+          'upstream_protection_max',
+          40,
+          'A',
+          'installation',
+          'input',
+        ],
+        [
+          'feed-layout',
+          'functional_terminal_role',
+          'distribution.input',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        [
+          'way-layout',
+          'functional_terminal_role',
+          'distribution.branches',
+          'text',
+          'descriptive',
+          'output',
+        ],
+      ],
+      ports: [
+        {
+          id: 'FEED',
+          label: 'Supply group',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['feed-layout'],
+        },
+        {
+          id: 'WAYS',
+          label: 'Outgoing group',
+          domain: 'dc',
+          direction: 'output',
+          source_fact_ids: ['way-layout'],
+        },
+      ],
+    });
+    const draft = standalone.verified.engineering_profile!.source_specification!;
+    const compareUpstreamMaximum = (value: number) =>
+      compareEngineeringProperty(draft, {
+        property_id: 'distribution.maximum_upstream_protection_a',
+        predicate: 'at_most',
+        mode: 'all',
+        basis: 'installation',
+        direction: 'input',
+        electrical_domain: 'dc',
+        unit: 'A',
+        value,
+        conditions: [],
+      });
+    const maximumOnly = {
+      aboveRecommendation: compareUpstreamMaximum(30),
+      atMaximum: compareUpstreamMaximum(40),
+      aboveMaximum: compareUpstreamMaximum(41),
+    };
+    expect(maximumOnly.aboveRecommendation).toMatchObject({
+      comparison: 'SATISFIED',
+      status: 'UNRESOLVED',
+      fact_ids: ['sw-06.maximum-incoming-protection'],
+    });
+    expect(maximumOnly.atMaximum.comparison).toBe('SATISFIED');
+    expect(maximumOnly.aboveMaximum).toMatchObject({ comparison: 'BLOCKED', status: 'BLOCKED' });
+    captureEngineeringProof('ordinary-fitted-distribution-ways', {
+      manufacturer_review: panel.review,
+      admitted_product: panel.verified,
+      support_catalog: project.catalog,
+      upstream_maximum_diagnostic: {
+        publication_review: standalone.review,
+        admitted_product: standalone.verified,
+        cases: maximumOnly,
+      },
+      cases: {
+        installed,
+        tooMany,
+        overBudget,
+        missingCircuit,
+        excessFault,
+        unverified,
+        highAmbient,
+      },
+    });
+  });
+
+  it('uses explicit reviewed terminal roles for a fitted shunt monitor and a controlled disconnect', async () => {
+    const publish = (
+      model: string,
+      code: string,
+      role: 'monitor' | 'disconnect',
+      rows: readonly (readonly [string, string])[],
+      fields: readonly PublishedFunctionalFact[],
+      ports: NonNullable<AuthoredDraftProposal['draft']['ports']>,
+    ) =>
+      admitAuthoredHtmlFixture({
+        manufacturer: 'Fictional Narrows Instruments',
+        format: 'table',
+        model,
+        code,
+        role,
+        rows,
+        fields,
+        ports,
+      });
+    const meter = await publish(
+      'Narrows Current Meter',
+      'NM-44',
+      'monitor',
+      [
+        ['Function', 'Measures battery current through the remote shunt.'],
+        ['PWR terminals', 'Supply the meter electronics between 18 and 30 VDC.'],
+        ['SIG terminals', 'Read the shunt voltage. The nominal 200 A element develops 50 mV.'],
+        ['Measurement magnitude limit', '100 A'],
+      ],
+      [
+        ['function', 'supported_function', 'monitor', 'text', 'descriptive', 'none'],
+        [
+          'supply-role',
+          'functional_terminal_role',
+          'monitor.supply',
+          'text',
+          'descriptive',
+          'input',
+        ],
+        ['sense-role', 'functional_terminal_role', 'monitor.sense', 'text', 'descriptive', 'input'],
+        ['supply-voltage', 'input_voltage_range', { min: 18, max: 30 }, 'V', 'operating', 'input'],
+        ['current', 'reference_shunt_current', 200, 'A', 'nominal', 'none'],
+        ['drop', 'reference_shunt_drop', 50, 'mV', 'nominal', 'none'],
+        ['measurement', 'shunt_measurement_max', 100, 'A', 'absolute', 'input'],
+      ],
+      [
+        {
+          id: 'PWR',
+          label: 'Meter supply',
+          domain: 'dc',
+          direction: 'input',
+          voltage_v: { min: 18, max: 30 },
+          source_fact_ids: ['supply-role', 'supply-voltage'],
+        },
+        {
+          id: 'SIG',
+          label: 'Shunt sense',
+          domain: 'dc',
+          direction: 'input',
+          source_fact_ids: ['sense-role', 'current', 'drop'],
+        },
+      ],
+    );
+    const relay = await publish(
+      'Narrows Controlled Disconnect',
+      'ND-46',
+      'disconnect',
+      [
+        ['Function', 'Opens or closes the line between common terminals J1 and J2.'],
+        ['J1 terminals', 'First side of the bidirectional passive contact.'],
+        ['J2 terminals', 'Second side of the bidirectional passive contact.'],
+        ['Contact ratings', 'Maximum contact voltage 48 VDC and 40 A continuous.'],
+        ['Control supply', '24 VDC nominal, operates from 20 to 28 VDC. Automatic or manual mode.'],
+        [
+          'Low sense voltage response',
+          'Open at 20 VDC after the low condition persists for 5 seconds.',
+        ],
+      ],
+      [
+        ['function', 'supported_function', 'switch', 'text', 'descriptive', 'none'],
+        [
+          'contact-a-role',
+          'functional_terminal_role',
+          'disconnect.contact_a',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+        [
+          'contact-b-role',
+          'functional_terminal_role',
+          'disconnect.contact_b',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+        ['contact-current', 'contact_current', 40, 'A', 'continuous', 'bidirectional'],
+        ['contact-voltage', 'max_contact_voltage', 48, 'V', 'absolute', 'bidirectional'],
+        ['control-class', 'control_nominal_voltage', 24, 'V', 'nominal', 'input'],
+        [
+          'control-range',
+          'control_operating_voltage_range',
+          { min: 20, max: 28 },
+          'V',
+          'operating',
+          'input',
+        ],
+        [
+          'switch-modes',
+          'switching_modes',
+          'Automatic or manual mode',
+          'text',
+          'descriptive',
+          'none',
+        ],
+        [
+          'low-trigger',
+          'open_low_voltage',
+          20,
+          'V',
+          'operating',
+          'input',
+          [{ key: 'duration_s', unit: 's', value: 5 }],
+        ],
+      ],
+      [
+        {
+          id: 'J1',
+          label: 'First contact side',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['contact-a-role'],
+        },
+        {
+          id: 'J2',
+          label: 'Second contact side',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['contact-b-role'],
+        },
+      ],
+    );
+    const grouping = (record: typeof meter.verified) =>
+      record.engineering_profile?.functional_model?.functions[0]?.interfaces.map(
+        ({ role, port_id, physical_terminal_group_id }) => [
+          role,
+          port_id,
+          physical_terminal_group_id,
+        ],
+      );
+    expect(grouping(meter.verified)).toEqual([
+      ['supply', 'source.pwr', 'PWR'],
+      ['sense', 'source.sig', 'SIG'],
+    ]);
+    expect(grouping(relay.verified)).toEqual([
+      ['contact_a', 'source.j1', 'J1'],
+      ['contact_b', 'source.j2', 'J2'],
+    ]);
+
+    const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
+    const run = (dwell: number, closed: boolean, calibrated: boolean, verified: boolean) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      input.architecture.installation.component_instances!.push(
+        { id: 'monitor', component_id: meter.verified.id, status: 'selected' },
+        { id: 'disconnect', component_id: relay.verified.id, status: 'selected' },
+      );
+      const functional = input.requirements.functional_engineering!;
+      const batteryUse = functional.uses.find(({ id }) => id === 'battery-use')!;
+      functional.uses.push(
+        {
+          id: 'monitor-use',
+          instance_id: 'monitor',
+          function_id: 'function.monitor',
+          mode: 'measurement',
+          direction: 'forward',
+          input_voltage_v: 24,
+          measured_current_a: 2.5,
+          measured_drop_mv: 0.625,
+          installed_shunt: {
+            current_a: 200,
+            drop_mv: 50,
+            configured: true,
+            zero_calibrated: calibrated,
+          },
+          conditions: [],
+        },
+        {
+          id: 'switch-use',
+          instance_id: 'disconnect',
+          function_id: 'function.disconnect',
+          mode: 'switching',
+          direction: 'forward',
+          input_voltage_v: 24,
+          current_a: 2.5,
+          automatic_switch: {
+            control_voltage_v: 24,
+            sensed_voltage_v: 19,
+            steady_duration_s: dwell,
+            control_mode: 'automatic',
+          },
+          switch_closed: closed,
+          conditions: [],
+        },
+      );
+      functional.connections = [
+        {
+          id: 'battery-sense',
+          from_use_id: 'battery-use',
+          to_use_id: 'monitor-use',
+          kind: 'measurement',
+          measurement_polarity: 'positive_forward',
+          from_port_id: 'source.batt',
+          to_port_id: 'source.sig',
+          installation: {
+            version: 'functional-connection-installation.v1',
+            from_terminal_group_id: 'BATT',
+            to_terminal_group_id: 'SIG',
+            voltage_v: 24,
+            current_a: 2.5,
+            protection: batteryUse.circuit_protection!,
+          },
+        },
+      ];
+      return evaluateInstalledSystem(input, [
+        ...project.catalog,
+        verified ? meter.verified : meter.unverified,
+        verified ? relay.verified : relay.unverified,
+      ]);
+    };
+    const selected = run(5, false, true, true);
+    const premature = run(4, false, false, true);
+    const wrongState = run(5, true, true, true);
+    const unverified = run(5, false, true, false);
+    const check = (passport: typeof selected, id: string) => {
+      const result = passport.functional_engineering!;
+      const value = result.checks.find((check) => check.id === id);
+      expect(value).toBeDefined();
+      return functionalCheckStatus(value!, result.version);
+    };
+    for (const id of [
+      'monitor-use.shunt_configuration',
+      'monitor-use.measurement_limit',
+      'monitor-use.calibration',
+      'battery-sense.relationship',
+    ])
+      expect(check(selected, id)).toBe('satisfied');
+    expect(check(selected, 'switch-use.automatic_state')).toBe('satisfied');
+    expect(check(premature, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(check(premature, 'monitor-use.calibration')).toBe('unresolved');
+    expect(check(wrongState, 'switch-use.automatic_state')).toBe('blocked');
+    expect(check(unverified, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(check(unverified, 'monitor-use.measurement_limit')).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-functional-terminal-roles', {
+      meter: meter.review,
+      relay: relay.review,
+      passport: selected,
+      held_calibration: premature.functional_engineering,
+      incorrect_switch_state: wrongState.functional_engineering,
+      before_engineering_verification: unverified.functional_engineering,
+    });
+  });
+
+  it('dispatches an ordinary reviewed charger through the fitted battery hard charge limit', async () => {
+    const publication = [
+      '<h2>EX-1 regulated DC charger installation sheet</h2>',
+      '<p>This unit charges a battery from a DC supply. Feed the input pair with 10 to 16 VDC.</p>',
+      '<p>The battery pair operates from 22 to 28 VDC. Continuous charge delivery is 20 A.</p>',
+    ].join('');
+    const prepared = await prepare('10 A', '', await root(), publication);
+    const capture = prepared.acquisition.seed_capture;
+    const digest = capture.artifact.content_digest!;
+    const locator = 'Regulated DC charger installation sheet';
+    const fact = (
+      id: string,
+      quantity: string,
+      value: SourceGroundedFact['normalized']['value'],
+      unit: string,
+      basis: SourceGroundedFact['basis'],
+      direction: SourceGroundedFact['direction'],
+    ): SourceGroundedFact => ({
+      id,
+      quantity,
+      basis,
+      direction,
+      electrical_domain: direction === 'none' ? 'none' : 'dc',
+      mode: 'charge',
+      original: {
+        value: JSON.stringify(value),
+        unit,
+        presentation: 'source_value_reconstruction',
+      },
+      normalized: { value, unit },
+      normalization: 'identity',
+      source_id: 'charger.publication',
+      locator,
+      context_digest: digest,
+      conditions: [],
+      unresolved_conditions: [],
+      disposition: 'retained_source_fact',
+    });
+    const inputs = { min: 10, max: 16 };
+    const outputs = { min: 22, max: 28 };
+    const facts = [
+      fact('charger.role', 'supported_function', 'dccharger', 'text', 'descriptive', 'none'),
+      fact('charger.input', 'input_voltage_range', inputs, 'V', 'operating', 'input'),
+      fact('charger.output', 'output_voltage_range', outputs, 'V', 'operating', 'output'),
+      fact('charger.current', 'charge_current', 20, 'A', 'continuous', 'output'),
+    ];
+    const proposal: AuthoredDraftProposal = {
+      version: 'authored-draft-proposal.v1',
+      draft: {
+        version: 'source-grounded-draft.v2',
+        authority: 'codex_prepared_unreviewed',
+        product: {
+          id: 'example-manufacturer.ex-1',
+          manufacturer: intake.manufacturer,
+          model: intake.product_model,
+          manufacturer_part_number: 'EX-1',
+          hardware_revision: null,
+          role_proposal: {
+            product_role: 'charger',
+            category: 'other',
+            source_fact_ids: ['charger.role'],
+          },
+        },
+        intended_use: 'Fictional fitted charge application',
+        sources: [
+          {
+            id: 'charger.publication',
+            url: capture.artifact.final_uri!,
+            publisher: intake.manufacturer,
+            model: intake.product_model,
+            retrieved_at: capture.artifact.retrieved_at!,
+            content_digest: digest,
+            document_revision: null,
+            identity_locator: locator,
+            rights: 'metadata_and_limited_facts_only',
+            redistribution_grant: 'not_established',
+          },
+        ],
+        facts,
+        holds: [],
+        ports: [
+          {
+            id: 'IN',
+            label: 'Input pair',
+            domain: 'dc',
+            direction: 'input',
+            voltage_v: inputs,
+            source_fact_ids: ['charger.input'],
+          },
+          {
+            id: 'BATT',
+            label: 'Battery pair',
+            domain: 'dc',
+            direction: 'output',
+            voltage_v: outputs,
+            source_fact_ids: ['charger.output'],
+          },
+        ],
+      },
+      proofs: [
+        {
+          source_id: 'charger.publication',
+          locator,
+          context_digest: digest,
+          start_byte: 0,
+          end_byte: capture.source!.body.bytes.length,
+        },
+      ],
+    };
+    const charger = await admitAuthoredFixture(prepared, proposal);
+    const storagePrepared = await prepareHtmlProduct(
+      'Fictional Heather Storage Pack',
+      'HT-32',
+      [
+        ['Product Role', 'Battery'],
+        ['Nominal battery voltage', '24 V'],
+        ['Nominal battery capacity', '100 Ah'],
+        ['Nominal battery energy', '2400 Wh'],
+        ['Maximum continuous charge current', '8 A'],
+        ['Battery charging voltage range', '22 to 28 VDC'],
+        ['Absorption target at the battery terminals', '26.4 to 27.6 VDC'],
+        ['Maximum configured charge voltage', '28.8 VDC'],
+        ['Battery float voltage range', '25.2 to 25.6 VDC'],
+        ['Cell chemistry', 'Lithium iron phosphate (LiFePO4)'],
+        ['Battery terminal operating range', '20 to 29 VDC'],
+        ['Battery cell charge temperature', '5 to 40 °C at the cell'],
+        ['Battery cell discharge temperature', '-10 to 45 °C at the cell'],
+        ['Battery high voltage cutoff', '29 VDC'],
+        ['Battery discharge voltage cutoff', '20 VDC'],
+        ['Battery low-voltage reconnect threshold', '22 VDC'],
+        ['Battery BMS charging overcurrent protection limit', '14 A'],
+        ['Continuous discharge current', '90 A'],
+        ['Peak discharge current', '110 A for 10 seconds'],
+        ['Recommended charging current', '6 A'],
+        ['Maximum batteries in series', '1'],
+        ['Maximum units in parallel', '1'],
+        ['DC bidirectional power port terminal', '20 to 29 VDC'],
+        ['Energy storage at DC port terminal', 'Stores and delivers DC energy'],
+      ],
+      'Fictional Heather Storage',
+      'table',
+      'engineering-ingestion-contract.v5',
+      await root(),
+    );
+    const batteryCapture = storagePrepared.acquisition.seed_capture;
+    const batteryDigest = batteryCapture.artifact.content_digest!;
+    const batteryLocator = 'Heather product specifications';
+    const batterySource = 'battery.publication';
+    const citedValues = new Map([
+      ['storage.energy', '2400 Wh'],
+      ['storage.absorption', '26.4 to 27.6 VDC'],
+      ['storage.ceiling', '28.8 VDC'],
+      ['storage.float', '25.2 to 25.6 VDC'],
+      ['storage.chemistry', 'Lithium iron phosphate (LiFePO4)'],
+    ]);
+    const batteryBytes = Buffer.from(batteryCapture.source!.body.bytes);
+    const batteryFacts = [
+      fact('storage.role', 'supported_function', 'battery', 'text', 'descriptive', 'none'),
+      fact('storage.voltage', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'),
+      fact('storage.capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional'),
+      fact('storage.energy', 'energy', 2400, 'Wh', 'nominal', 'bidirectional'),
+      fact(
+        'storage.range',
+        'operating_voltage_range',
+        { min: 20, max: 29 },
+        'V',
+        'operating',
+        'bidirectional',
+      ),
+      fact('storage.charge', 'charge_current', 8, 'A', 'continuous', 'input'),
+      fact(
+        'storage.absorption',
+        'bulk_absorption_range',
+        { min: 26.4, max: 27.6 },
+        'V',
+        'operating',
+        'input',
+      ),
+      fact('storage.ceiling', 'charge_voltage_max', 28.8, 'V', 'absolute', 'input'),
+      fact(
+        'storage.float',
+        'float_voltage_range',
+        { min: 25.2, max: 25.6 },
+        'V',
+        'recommended',
+        'input',
+      ),
+      fact('storage.chemistry', 'chemistry', 'LiFePO4', 'text', 'descriptive', 'none'),
+      fact('storage.discharge', 'discharge_current', 90, 'A', 'continuous', 'output'),
+      {
+        ...fact(
+          'storage.charge-cell',
+          'battery_cell_charge_range',
+          { min: 5, max: 40 },
+          'degC',
+          'operating',
+          'none',
+        ),
+        conditions: [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }],
+      },
+      {
+        ...fact(
+          'storage.discharge-cell',
+          'discharge_temperature_range',
+          { min: -10, max: 45 },
+          'degC',
+          'operating',
+          'none',
+        ),
+        conditions: [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }],
+      },
+      fact('storage.charge-cutoff', 'bms_high_voltage_cutoff', 29, 'V', 'protection', 'input'),
+      fact(
+        'storage.discharge-cutoff',
+        'bms_discharge_voltage_cutoff',
+        20,
+        'V',
+        'protection',
+        'output',
+      ),
+      {
+        ...fact('storage.reconnect', 'bms_reconnect_voltage', 22, 'V', 'protection', 'input'),
+        conditions: [{ key: 'trip_kind', unit: 'text', value: 'low_voltage' }],
+      },
+    ].map((entry) => {
+      const wording = citedValues.get(entry.id);
+      if (wording !== undefined && !batteryBytes.includes(Buffer.from(wording)))
+        throw Error('Missing exact published value for ' + entry.id);
+      return {
+        ...entry,
+        mode: 'all',
+        source_id: batterySource,
+        locator: wording ? 'Retained specification row ' + entry.id : batteryLocator,
+        context_digest: batteryDigest,
+        original: wording ? { ...entry.original, source_literal: wording } : entry.original,
+      };
+    });
+    const battery = await admitAuthoredFixture(
+      storagePrepared,
+      {
+        version: 'authored-draft-proposal.v1',
+        draft: {
+          version: 'source-grounded-draft.v2',
+          authority: 'codex_prepared_unreviewed',
+          product: {
+            id: 'fictional-heather-storage.ht-32',
+            manufacturer: storagePrepared.intake.manufacturer,
+            model: storagePrepared.intake.product_model,
+            manufacturer_part_number: 'HT-32',
+            hardware_revision: null,
+            role_proposal: {
+              product_role: 'battery',
+              category: 'battery',
+              source_fact_ids: ['storage.role'],
+            },
+          },
+          intended_use: 'Fictional fitted storage application',
+          sources: [
+            {
+              id: batterySource,
+              url: batteryCapture.artifact.final_uri!,
+              publisher: storagePrepared.intake.manufacturer,
+              model: storagePrepared.intake.product_model,
+              retrieved_at: batteryCapture.artifact.retrieved_at!,
+              content_digest: batteryDigest,
+              document_revision: null,
+              identity_locator: batteryLocator,
+              rights: 'metadata_and_limited_facts_only',
+              redistribution_grant: 'not_established',
+            },
+          ],
+          facts: batteryFacts,
+          holds: [],
+          ports: [
+            {
+              id: 'BATT',
+              label: 'Battery terminals',
+              domain: 'dc',
+              direction: 'bidirectional',
+              voltage_v: { min: 20, max: 29 },
+              source_fact_ids: ['storage.range'],
+            },
+          ],
+        },
+        proofs: [
+          {
+            source_id: batterySource,
+            locator: batteryLocator,
+            context_digest: batteryDigest,
+            start_byte: 0,
+            end_byte: batteryCapture.source!.body.bytes.length,
+          },
+          ...[...citedValues.keys()].map((id) => ({
+            source_id: batterySource,
+            locator: 'Retained specification row ' + id,
+            context_digest: batteryDigest,
+            start_byte: 0,
+            end_byte: batteryBytes.length,
+          })),
+        ],
+      },
+      [
+        'battery.charge_current.maximum_continuous_a',
+        'battery.charge_current.protection_limit_a',
+        'battery.charging_voltage_range_v',
+        'conditional_engineering',
+      ],
+    );
+    const fixture = completeSyntheticEnergyFixture(
+      2,
+      80,
+      100,
+      24,
+      { kind: 'vehicle', start_h: 0, end_h: 2, input_w: 400, initial_soc: 0.5 },
+      undefined,
+      undefined,
+      true,
+    );
+    const evaluate = (
+      limit: number,
+      verifiedCharger = true,
+      premises: { source_w?: number; battery_cell_c?: number; recovery_v?: number } = {},
+    ) => {
+      const input = structuredClone(fixture.handoff.input);
+      const installation = input.architecture.installation;
+      const bank = input.requirements.battery_banks[0]!;
+      for (const entry of installation.component_instances!) {
+        if (entry.id === 'storage') entry.component_id = battery.verified.id;
+        if (entry.id === 'charging.aux') entry.component_id = charger.verified.id;
+      }
+      bank.fitted_basis = {
+        instance_id: 'storage',
+        assumption_id: 'hypothetical',
+        members: [
+          {
+            unit_id: 'project.heather-installed-pack',
+            component_id: battery.verified.id,
+            publication_applicability: 'confirmed',
+            observed_terminal_voltage_v: 24,
+          },
+        ],
+        charge: {
+          version: 'conditional-battery-charge.v1',
+          operating_envelope: 'established',
+          observed_terminal_voltage_v: 24,
+        },
+      };
+      const plan = input.requirements.operational_plan!;
+      if (premises.source_w !== undefined)
+        plan.sources[0]!.intervals[0]!.input_power_w = premises.source_w;
+      const batteryUse = input.requirements.functional_engineering!.uses.find(
+        ({ id }) => id === 'battery-use',
+      )!;
+      if (premises.battery_cell_c !== undefined) batteryUse.temperature_c = premises.battery_cell_c;
+      if (premises.recovery_v !== undefined)
+        batteryUse.bms_state = {
+          ...batteryUse.bms_state,
+          recovery_requested: true,
+          previous_trip: 'low_voltage',
+          recovery_voltage_v: premises.recovery_v,
+        };
+      plan.version = 'operational-plan.v2';
+      plan.charging_control = {
+        version: 'shared-charging-control.v1',
+        bank_id: 'storage',
+        assumption_id: 'hypothetical',
+        coordination: 'battery_current_feedback',
+        load_step_response: 'confirmed',
+        bms_response: 'confirmed',
+        sources: [
+          {
+            source_id: 'aux',
+            voltage_target_v: 27,
+            stage: 'bulk',
+            reverse_current_blocking: 'confirmed',
+          },
+        ],
+        intervals: [{ start_h: 0, end_h: 2, battery_current_limit_a: limit, charge_enabled: true }],
+      };
+      const catalog = fixture.handoff.catalog.map((record) =>
+        record.id === 'fixture.operational.ocpd'
+          ? record
+          : record.conditional_engineering?.kind === 'battery_bank'
+            ? battery.verified
+            : verifiedCharger
+              ? charger.verified
+              : charger.unverified,
+      );
+      return evaluateInstalledSystem(input, catalog);
+    };
+    const functionalDecision = (
+      report: NonNullable<ReturnType<typeof evaluate>['operational_adequacy']>,
+      suffix: string,
+    ) => {
+      const trace = report.dispatched_checks[0]?.trace as
+        { functional_engineering?: FunctionalEngineeringResult } | undefined;
+      const functional = trace?.functional_engineering;
+      const check = functional?.checks.find(({ id }) => id.endsWith(suffix));
+      return check && functionalCheckStatus(check, functional!.version);
+    };
+    const cases = [
+      { limit: 6, source_w: 400, expectedCurrent: 6, code: 'battery.charge_acceptance.pass' },
+      {
+        limit: 8,
+        source_w: 400,
+        expectedCurrent: 8,
+        code: 'battery.charge_acceptance.recommended_exceeded',
+      },
+      {
+        limit: 12,
+        source_w: 400,
+        expectedCurrent: 10,
+        code: 'battery.charge_acceptance.maximum_continuous_exceeded',
+      },
+      {
+        limit: 18,
+        source_w: 580,
+        expectedCurrent: 16,
+        code: 'battery.charge_acceptance.protection_limit_exceeded',
+      },
+    ].map(({ limit, source_w, expectedCurrent, code }) => {
+      const passport = evaluate(limit, true, { source_w });
+      const report = passport.operational_adequacy!;
+      const trace = report.dispatched_checks[0]?.trace as
+        | {
+            conditional_battery_charge_acceptance?: {
+              code: string;
+              currentBalance?: { battery_charge_a?: number };
+            };
+            functional_engineering?: { checks: readonly { id: string; truth: string }[] };
+          }
+        | undefined;
+      expect(
+        trace?.conditional_battery_charge_acceptance?.code,
+        JSON.stringify({ causes: report.causes, sources: report.source_metrics }),
+      ).toBe(code);
+      expect(
+        trace?.conditional_battery_charge_acceptance?.currentBalance?.battery_charge_a,
+      ).toBeCloseTo(expectedCurrent);
+      expect(
+        trace?.functional_engineering?.checks.find(({ id }) =>
+          id.endsWith('charger-use.programmed_current'),
+        )?.truth,
+      ).toBe('YES');
+      expect(functionalDecision(report, 'charger-use.real_power')).toBe('satisfied');
+      expect(functionalDecision(report, 'battery-use.temperature')).toBe('satisfied');
+      return { limit, report };
+    });
+    const pending = evaluate(6, false).operational_adequacy!;
+    expect(pending.causes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          subject: 'review:charging.aux',
+          input: 'product_review_required',
+        }),
+      ]),
+    );
+    const cold = evaluate(6, true, { battery_cell_c: 4 }).operational_adequacy!;
+    const atReconnect = evaluate(6, true, { recovery_v: 22 }).operational_adequacy!;
+    const aboveReconnect = evaluate(6, true, { recovery_v: 22.1 }).operational_adequacy!;
+    expect(functionalDecision(cold, 'battery-use.temperature')).toBe('blocked');
+    expect(functionalDecision(atReconnect, 'battery-use.bms_restore')).toBe('blocked');
+    expect(functionalDecision(aboveReconnect, 'battery-use.bms_restore')).toBe('satisfied');
+    const checkChargeSettings = (maxVoltage: number, chemistry: string, verified = true) => {
+      const input = structuredClone(fixture.handoff.input);
+      delete input.requirements.operational_plan;
+      for (const entry of input.architecture.installation.component_instances!) {
+        if (entry.id === 'storage') entry.component_id = battery.verified.id;
+        if (entry.id === 'charging.aux') entry.component_id = charger.verified.id;
+      }
+      const functional = input.requirements.functional_engineering!;
+      const receiving = functional.uses.find(({ id }) => id === 'battery-use')!;
+      const supplying = functional.uses.find(({ id }) => id === 'charger-use')!;
+      receiving.mode = 'charge';
+      receiving.current_a = 6;
+      supplying.charger_settings = {
+        chemistry,
+        max_voltage_v: maxVoltage,
+        max_current_a: 6,
+        equalization: false,
+        temperature_compensation: false,
+      };
+      functional.connections = [
+        {
+          id: 'fitted-charge-link',
+          kind: 'charging',
+          from_use_id: supplying.id,
+          from_port_id: 'source.batt',
+          to_use_id: receiving.id,
+          to_port_id: 'source.batt',
+          installation: {
+            version: 'functional-connection-installation.v1',
+            from_terminal_group_id: 'BATT',
+            to_terminal_group_id: 'BATT',
+            voltage_v: 24,
+            current_a: 6,
+            protection: receiving.circuit_protection!,
+          },
+        },
+      ];
+      const catalog = fixture.handoff.catalog.map((record) =>
+        record.id === 'fixture.operational.ocpd'
+          ? record
+          : record.conditional_engineering?.kind === 'battery_bank'
+            ? verified
+              ? battery.verified
+              : battery.unverified
+            : charger.verified,
+      );
+      return { input, result: evaluateInstalledSystem(input, catalog).functional_engineering! };
+    };
+    const setpointCases = {
+      absorption: checkChargeSettings(27, 'LiFePO4'),
+      floatAsAbsorption: checkChargeSettings(25.4, 'LiFePO4'),
+      exceedsAbsolute: checkChargeSettings(29, 'LiFePO4'),
+      incompatibleChemistry: checkChargeSettings(27, 'AGM'),
+      unverifiedBattery: checkChargeSettings(27, 'LiFePO4', false),
+    };
+    expect(
+      battery.verified.engineering_profile?.source_specification?.facts.find(
+        ({ quantity }) => quantity === 'float_voltage_range',
+      )?.normalized,
+    ).toEqual({ value: { min: 25.2, max: 25.6 }, unit: 'V' });
+    expect(battery.verified.battery?.nominal_energy_wh).toBe(2400);
+    const chargeLink = (name: keyof typeof setpointCases, check: string) => {
+      const { result } = setpointCases[name];
+      return functionalCheckStatus(
+        result.checks.find(({ id }) => id === 'fitted-charge-link.' + check)!,
+        result.version,
+      );
+    };
+    expect(chargeLink('absorption', 'installation')).toBe('satisfied');
+    expect(chargeLink('absorption', 'charge_setpoint')).toBe('satisfied');
+    expect(chargeLink('absorption', 'charge_voltage')).toBe('satisfied');
+    expect(chargeLink('floatAsAbsorption', 'charge_setpoint')).toBe('blocked');
+    expect(chargeLink('floatAsAbsorption', 'charge_voltage')).toBe('satisfied');
+    expect(chargeLink('exceedsAbsolute', 'charge_voltage')).toBe('blocked');
+    expect(chargeLink('incompatibleChemistry', 'chemistry')).toBe('blocked');
+    expect(chargeLink('unverifiedBattery', 'charge_setpoint')).toBe('unresolved');
+    captureEngineeringProof('ordinary-fitted-charger-battery', {
+      charger: charger.review,
+      battery: battery.review,
+      cases,
+      charger_before_verification: pending,
+      operating_boundaries: { cold, atReconnect, aboveReconnect },
+      fitted_charge_settings: setpointCases,
+    });
+  }, 240_000);
+
   it.each([
     ['fuse', 'primary', 'dc'],
     ['fuse', 'supplemental', 'ac'],
@@ -547,349 +2245,713 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       expect((await read()).job.authored_fact_reviews).toHaveLength(2);
     },
   );
-  it('replays source and role history through the ordinary approval and guarded no-write finalizer', async () => {
-    const storage = await root();
-    const prepared = await prepare('10 A', '', await root());
-    const { runtime } = service(storage, prepared);
-    const store = new FileIngestionJobStore(storage);
-    const job = await createReviewReady(runtime);
-    const initial = await store.loadVersioned(job.id);
-    const capture = prepared.acquisition.seed_capture;
-    const digest = capture.artifact.content_digest!;
-    const locator = 'Synthetic source fixture';
-    const fact = (
-      id: string,
-      quantity: string,
-      value: unknown,
-      unit: string,
-      basis: string,
-      direction: string,
-      domain = 'dc',
-    ) => ({
-      id,
-      quantity,
-      basis,
-      direction,
-      electrical_domain: domain,
-      mode: 'conversion',
-      original: { value: JSON.stringify(value), unit, presentation: 'source_value_reconstruction' },
-      normalized: { value, unit },
-      normalization: 'identity',
-      source_id: 'fixture.source',
-      locator,
-      context_digest: digest,
-      conditions: [],
-      unresolved_conditions: [],
-      disposition: 'retained_source_fact',
-    });
-    const facts = [
-      fact(
-        'fixture.role',
-        'supported_function',
-        'converter',
-        'text',
-        'descriptive',
-        'none',
-        'none',
-      ),
-      fact('fixture.input', 'input_voltage_range', { min: 20, max: 28 }, 'V', 'operating', 'input'),
-      fact(
-        'fixture.output',
-        'output_voltage_range',
-        { min: 11, max: 13 },
-        'V',
-        'operating',
-        'output',
-      ),
-      fact('fixture.current', 'output_current', 10, 'A', 'continuous', 'output'),
-      fact(
-        'fixture.input.terminals',
-        'input_terminal_assignments',
-        'IN 1=FG;2=-DC;3=+DC',
-        'text',
-        'installation',
-        'input',
-      ),
-      fact(
-        'fixture.path',
-        'internal_power_direction',
-        'Input pair → output pair',
-        'text',
-        'descriptive',
-        'none',
-      ),
-      fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
-    ];
-    const proposal = {
-      version: 'authored-draft-proposal.v1',
-      draft: {
-        version: 'source-grounded-draft.v2',
-        authority: 'codex_prepared_unreviewed',
-        product: {
-          id: 'example-manufacturer.ex-1',
-          manufacturer: intake.manufacturer,
-          model: intake.product_model,
-          manufacturer_part_number: 'EX-1',
-          hardware_revision: null,
-          role_proposal: {
-            product_role: 'dc_dc_converter',
-            category: 'dc_dc_converter',
-            source_fact_ids: ['fixture.role'],
-          },
+  it.each([true, false])(
+    'replays reviewed source, role and operating mode through ordinary admission and verification (directional %s)',
+    async (directional) => {
+      const storage = await root();
+      const publication = [
+        '<h2>EX-1 application sheet</h2>',
+        '<p>One-way DC converter. Incoming DC between 20 and 28 V. Regulated DC between 11 and 13 V at the output pair.</p>',
+        '<p>Incoming connections: IN 1=FG;2=-DC;3=+DC. Power moves from the input pair to the output pair.</p>',
+        '<p>In conversion, deliver 120 W and 10 A continuously at 0 to 50 °C ambient, at elevation 0 to 1000 m. A 15 A reading elsewhere in this edition is not rated for this variant.</p>',
+        '<p>Rated conversion overload delivers 150 W and 13 A for up to 5 seconds. This is 125% of continuous output. Recovery requires 30 seconds at half continuous load or less.</p>',
+        '<p>From 1000 m up to 4000 m, lower the ambient upper limit by 3 °C for each 1000 m of additional elevation.</p>',
+        '<p>Continuous output at 50 °C effective ambient is 100% of the 120 W rating. At 70 °C effective ambient use 50%. With the elevation correction applied, interpolate in a straight line between those two points.</p>',
+        '<p>Service mode is forward only and requires firmware 1.15 or later.</p>',
+      ].join('');
+      const prepared = await prepare('10 A', '', await root(), publication);
+      const { runtime } = service(storage, prepared);
+      const store = new FileIngestionJobStore(storage);
+      const job = await createReviewReady(runtime);
+      const initial = await store.loadVersioned(job.id);
+      const capture = prepared.acquisition.seed_capture;
+      const digest = capture.artifact.content_digest!;
+      const locator = 'Synthetic source fixture';
+      const fact = (
+        id: string,
+        quantity: string,
+        value: unknown,
+        unit: string,
+        basis: string,
+        direction: string,
+        domain = 'dc',
+      ) => ({
+        id,
+        quantity,
+        basis,
+        direction,
+        electrical_domain: domain,
+        mode: 'conversion',
+        original: {
+          value: JSON.stringify(value),
+          unit,
+          presentation: 'source_value_reconstruction',
         },
-        intended_use: 'Synthetic lifecycle proof',
-        sources: [
-          {
-            id: 'fixture.source',
-            url: capture.artifact.final_uri,
-            publisher: intake.manufacturer,
-            model: intake.product_model,
-            retrieved_at: capture.artifact.retrieved_at,
-            content_digest: digest,
-            document_revision: null,
-            identity_locator: locator,
-            rights: 'metadata_and_limited_facts_only',
-            redistribution_grant: 'not_established',
-          },
-        ],
-        facts,
-        holds: [],
-        ports: [
-          {
-            id: 'IN',
-            label: 'Input pair',
-            domain: 'dc',
-            direction: 'input',
-            voltage_v: { min: 20, max: 28 },
-            source_fact_ids: ['fixture.input', 'fixture.input.terminals'],
-          },
-          {
-            id: 'OUT',
-            label: 'Output pair',
-            domain: 'dc',
-            direction: 'output',
-            voltage_v: { min: 11, max: 13 },
-            source_fact_ids: ['fixture.output'],
-          },
-        ],
-        power_paths: [
-          { id: 'forward', from_port: 'IN', to_port: 'OUT', source_fact_ids: ['fixture.path'] },
-        ],
-      },
-      proofs: [
-        {
-          source_id: 'fixture.source',
-          locator,
-          context_digest: digest,
-          start_byte: 0,
-          end_byte: capture.source!.body.bytes.length,
-        },
-      ],
-    };
-    const badPort = structuredClone(proposal);
-    badPort.draft.power_paths[0]!.from_port = 'OUT';
-    await expect(runtime.previewAuthoredDraft(job.id, initial.version, badPort)).rejects.toThrow(
-      /power path/,
-    );
-    const badHash = structuredClone(proposal);
-    badHash.draft.sources[0]!.content_digest = 'sha256:' + '0'.repeat(64);
-    await expect(runtime.previewAuthoredDraft(job.id, initial.version, badHash)).rejects.toThrow(
-      /digest/,
-    );
-    await runtime.importAuthoredDraft(job.id, initial.version, proposal);
-    const current = async () => {
-      const loaded = await store.loadVersioned(job.id);
-      const entry = loaded.job.authored_draft_imports!.at(-1)!;
-      return {
-        expected_job_version: loaded.version,
-        proposal_digest: entry.proposal_digest,
-        review_snapshot: authoredReviewSnapshot(
-          job.id,
-          entry,
-          loaded.job.authored_fact_reviews ?? [],
-        ),
-        engineering_fact_ids: ['fixture.input', 'fixture.output', 'fixture.current'],
-      };
-    };
-    const vote = async (ids: string[], held = false) => {
-      const state = await current();
-      await runtime.reviewAuthoredFacts(job.id, {
-        version: 'authored-fact-review-request.v1',
-        expected_job_version: state.expected_job_version,
-        expected_snapshot: state.review_snapshot,
-        proposal_digest: state.proposal_digest,
-        actor_label: 'Synthetic fixture reviewer',
-        decisions: ids.map((fact_id) => ({
-          fact_id,
-          outcome: held ? 'defer' : 'accept',
-          applicability: held ? 'ambiguous' : 'exact_model',
-          rationale: 'Synthetic test premise',
-          prior_decision_digest: null,
-        })),
+        normalized: { value, unit },
+        normalization: 'identity',
+        source_id: 'fixture.source',
+        locator,
+        context_digest: digest,
+        conditions: [],
+        unresolved_conditions: [],
+        disposition: 'retained_source_fact',
       });
-    };
-    await expect(runtime.previewAuthoredProductAdmission(job.id, await current())).rejects.toThrow(
-      /accepted source fact/,
-    );
-    await vote([
-      'fixture.input',
-      'fixture.output',
-      'fixture.current',
-      'fixture.path',
-      'fixture.input.terminals',
-    ]);
-    await vote(['fixture.held'], true);
-    const pending = await current();
-    const candidate = await runtime.previewAuthoredProductAdmission(job.id, pending);
-    expect(candidate.preview.status).toBe('preview');
-    expect(candidate.pendingRoles).toEqual(['fixture.role']);
-    expect(candidate.candidate.component_data.engineering_profile).toMatchObject({
-      evidence: expect.arrayContaining([
-        expect.objectContaining({ id: 'fixture.role', origin: 'engineering_interpretation' }),
-        expect.objectContaining({ id: 'fixture.input', origin: 'source_stated' }),
-      ]),
-    });
-    expect(candidate.physicalHolds).toEqual([]);
-    expect(candidate.engineeringHolds).toEqual([]);
-    const canonical = candidate.preview.proposal!;
-    const physical_layout = {
-      rationale: 'Synthetic proposed geometry, no polarity or electrical rating inference',
-      model: {
-        version: 'physical-connection-model.v1' as const,
-        terminals: ['out.a', 'out.b'].map((point_id) => ({
-          point_id,
-          label: null,
-          conductor: 'unknown' as const,
-          source_fact_ids: ['fixture.output'],
+      const facts = [
+        fact(
+          'fixture.role',
+          'supported_function',
+          'converter',
+          'text',
+          'descriptive',
+          'none',
+          'none',
+        ),
+        fact(
+          'fixture.input',
+          'input_voltage_range',
+          { min: 20, max: 28 },
+          'V',
+          'operating',
+          'input',
+        ),
+        fact(
+          'fixture.output',
+          'output_voltage_range',
+          { min: 11, max: 13 },
+          'V',
+          'operating',
+          'output',
+        ),
+        fact('fixture.current', 'output_current', 10, 'A', 'continuous', 'output'),
+        fact(
+          'fixture.input.terminals',
+          'input_terminal_assignments',
+          'IN 1=FG;2=-DC;3=+DC',
+          'text',
+          'installation',
+          'input',
+        ),
+        fact(
+          'fixture.path',
+          'internal_power_direction',
+          'Input pair → output pair',
+          'text',
+          'descriptive',
+          'none',
+        ),
+        fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
+        {
+          ...fact(
+            'fixture.mode',
+            'mode_transfer_direction',
+            'forward',
+            'text',
+            'descriptive',
+            'input',
+          ),
+          mode: 'service',
+        },
+        {
+          ...fact('fixture.firmware', 'mode_firmware_min', '1.15', 'text', 'descriptive', 'input'),
+          mode: 'service',
+        },
+      ];
+      const ambient = { key: 'ambient_temperature_c', value: { min: 0, max: 50 }, unit: 'degC' };
+      const elevation = { key: 'altitude_m', value: { min: 0, max: 1000 }, unit: 'm' };
+      const referenceConditions = [ambient, elevation];
+      const ratedLoad = { key: 'load', value: 'rated', unit: 'text' };
+      const peakTime = { key: 'duration_s', value: 5, unit: 's' };
+      const sourceScope = (f: ReturnType<typeof fact>) => ({ ...f, mode: 'all' });
+      const measures = [
+        {
+          ...fact('fixture.continuous', 'output_power', 120, 'W', 'continuous', 'output'),
+          conditions: referenceConditions,
+        },
+        {
+          ...fact('fixture.peak.power', 'output_power', 150, 'W', 'peak', 'output'),
+          conditions: [peakTime],
+        },
+        {
+          ...fact('fixture.peak.current', 'output_current_peak', 13, 'A', 'peak', 'output'),
+          conditions: [peakTime, ratedLoad],
+        },
+        fact(
+          'fixture.peak.recovery',
+          'timed_recovery_instructions',
+          'Recovery requires 30 seconds at half continuous load or less.',
+          'text',
+          'descriptive',
+          'output',
+        ),
+        sourceScope(
+          fact(
+            'fixture.altitude.onset',
+            'altitude_derating_start',
+            1000,
+            'm',
+            'installation',
+            'none',
+            'none',
+          ),
+        ),
+        sourceScope(
+          fact(
+            'fixture.altitude.ceiling',
+            'altitude_derating_ceiling',
+            4000,
+            'm',
+            'installation',
+            'none',
+            'none',
+          ),
+        ),
+        sourceScope(
+          fact(
+            'fixture.altitude.rate',
+            'ambient_altitude_reduction',
+            3,
+            'degC/km',
+            'installation',
+            'none',
+            'none',
+          ),
+        ),
+        ...(
+          [
+            [50, 1],
+            [70, 0.5],
+          ] as const
+        ).map(([temperature, fraction]) => ({
+          ...fact(
+            'fixture.curve.' + temperature,
+            'continuous_power_fraction',
+            fraction,
+            'fraction',
+            'continuous',
+            'output',
+          ),
+          conditions: [
+            elevation,
+            { key: 'ambient_temperature_c', value: temperature, unit: 'degC' },
+          ],
         })),
-        groups: [
+        fact(
+          'fixture.curve.interpolation',
+          'rating_curve_interpolation',
+          'linear',
+          'text',
+          'descriptive',
+          'none',
+          'none',
+        ),
+      ];
+      const proposal = {
+        version: 'authored-draft-proposal.v1',
+        draft: {
+          version: 'source-grounded-draft.v2',
+          authority: 'codex_prepared_unreviewed',
+          product: {
+            id: 'example-manufacturer.ex-1',
+            manufacturer: intake.manufacturer,
+            model: intake.product_model,
+            manufacturer_part_number: 'EX-1',
+            hardware_revision: null,
+            role_proposal: {
+              product_role: 'dc_dc_converter',
+              category: 'dc_dc_converter',
+              source_fact_ids: ['fixture.role'],
+            },
+          },
+          intended_use: 'Synthetic lifecycle proof',
+          sources: [
+            {
+              id: 'fixture.source',
+              url: capture.artifact.final_uri,
+              publisher: intake.manufacturer,
+              model: intake.product_model,
+              retrieved_at: capture.artifact.retrieved_at,
+              content_digest: digest,
+              document_revision: null,
+              identity_locator: locator,
+              rights: 'metadata_and_limited_facts_only',
+              redistribution_grant: 'not_established',
+            },
+          ],
+          facts: [...facts, ...measures],
+          holds: [],
+          ports: [
+            {
+              id: 'IN',
+              label: 'Input pair',
+              domain: 'dc',
+              direction: 'input',
+              voltage_v: { min: 20, max: 28 },
+              source_fact_ids: ['fixture.input', 'fixture.input.terminals'],
+            },
+            {
+              id: 'OUT',
+              label: 'Output pair',
+              domain: 'dc',
+              direction: 'output',
+              voltage_v: { min: 11, max: 13 },
+              source_fact_ids: ['fixture.output'],
+            },
+          ],
+          power_paths: [
+            { id: 'forward', from_port: 'IN', to_port: 'OUT', source_fact_ids: ['fixture.path'] },
+          ],
+        },
+        proofs: [
           {
-            id: 'output.group',
-            domain: 'dc' as const,
-            port_id: 'source.out',
-            terminal_ids: ['out.a', 'out.b'],
-            source_fact_ids: ['fixture.output'],
+            source_id: 'fixture.source',
+            locator,
+            context_digest: digest,
+            start_byte: 0,
+            end_byte: capture.source!.body.bytes.length,
           },
         ],
-      },
-    };
-    const layoutPreview = await runtime.previewAuthoredProductAdmission(job.id, {
-      ...pending,
-      physical_layout,
-    });
-    expect(layoutPreview.preview.proposal?.physical_connection_model).toEqual(
-      physical_layout.model,
-    );
-    expect(layoutPreview.content_digest).not.toBe(candidate.content_digest);
-    expect((await store.loadVersioned(job.id)).version).toBe(pending.expected_job_version);
-    const heldLayout = structuredClone(physical_layout);
-    heldLayout.model.terminals[0]!.source_fact_ids = ['fixture.held'];
-    await expect(
-      runtime.previewAuthoredProductAdmission(job.id, { ...pending, physical_layout: heldLayout }),
-    ).rejects.toThrow('accepted current source assertion');
-    const points = canonical.connection_points as {
-      id: string;
-      port_id?: string;
-      terminal_assignment: { designation: string; potential: string; source_fact_id: string };
-    }[];
-    expect(points).toHaveLength(3);
-    const fg = points.find((p) => p.terminal_assignment.potential === 'functional_ground')!;
-    expect(fg.port_id).toBeUndefined();
-    expect(points.filter((p) => p.port_id === 'source.in')).toHaveLength(2);
-    expect(
-      points.every((p) => p.terminal_assignment.source_fact_id === 'fixture.input.terminals'),
-    ).toBe(true);
-    expect(validateComponentLibraryRecord(canonical).ok).toBe(true);
-    const forged = {
-      ...canonical,
-      connection_points: points.map((p) => (p.id === fg.id ? { ...p, port_id: 'source.in' } : p)),
-    };
-    expect(validateComponentLibraryRecord(forged).ok).toBe(false);
-    const swapped = {
-      ...canonical,
-      connection_points: points.map((p) =>
-        p.terminal_assignment.potential === 'positive'
-          ? { ...p, terminal_assignment: { ...p.terminal_assignment, potential: 'negative' } }
-          : p,
-      ),
-    };
-    expect(validateComponentLibraryRecord(swapped).ok).toBe(false);
-    expect(candidate.candidate.component_data.power_paths).toEqual([
-      {
-        id: 'function.dc_converter.forward',
-        capability_id: 'function.dc_converter',
-        from_port: 'source.in',
-        to_port: 'source.out',
-      },
-    ]);
-    expect(
-      promoteCandidate(candidate.candidate, candidate.sources, candidate.facts, {
-        ...candidate.selection,
-        decision: 'approved',
-        reviewer_id: 'fixture',
-        reviewed_at: '2026-09-10T00:00:00.000Z',
-      }).status,
-    ).toBe('invalid');
-    const approvalFrom = (preview: typeof candidate): ProductionApproval => ({
-      ...approvalFor(prepared),
-      id: preview.selection.id,
-      review_package: artifactReference('review_package', preview.reviewPackage),
-      review_package_snapshot: reviewPackageSnapshot(preview.reviewPackage),
-      semantic_snapshot: preview.reviewPackage.semantic_snapshot,
-      promotion_decisions: {
-        approved_fields: preview.selection.approved_fields,
-        evidence_acknowledged: true,
-        product_role: preview.selection.product_role,
-        category: preview.selection.category,
-        topology_evidence: preview.selection.topology_evidence,
-      },
-    });
-    await expect(
-      runtime.submitApproval(job.id, approvalFrom(candidate), undefined, pending),
-    ).rejects.toThrow(/Pending engineering-role/);
-    await expect(
-      runtime.previewAuthoredProductAdmission(job.id, {
+      };
+      const badPort = structuredClone(proposal);
+      badPort.draft.power_paths[0]!.from_port = 'OUT';
+      await expect(runtime.previewAuthoredDraft(job.id, initial.version, badPort)).rejects.toThrow(
+        /power path/,
+      );
+      const badHash = structuredClone(proposal);
+      badHash.draft.sources[0]!.content_digest = 'sha256:' + '0'.repeat(64);
+      await expect(runtime.previewAuthoredDraft(job.id, initial.version, badHash)).rejects.toThrow(
+        /digest/,
+      );
+      await runtime.importAuthoredDraft(job.id, initial.version, proposal);
+      const current = async () => {
+        const loaded = await store.loadVersioned(job.id);
+        const entry = loaded.job.authored_draft_imports!.at(-1)!;
+        return {
+          expected_job_version: loaded.version,
+          proposal_digest: entry.proposal_digest,
+          review_snapshot: authoredReviewSnapshot(
+            job.id,
+            entry,
+            loaded.job.authored_fact_reviews ?? [],
+          ),
+          engineering_fact_ids: ['fixture.input', 'fixture.output', 'fixture.current'],
+        };
+      };
+      const vote = async (ids: string[], held = false) => {
+        const state = await current();
+        await runtime.reviewAuthoredFacts(job.id, {
+          version: 'authored-fact-review-request.v1',
+          expected_job_version: state.expected_job_version,
+          expected_snapshot: state.review_snapshot,
+          proposal_digest: state.proposal_digest,
+          actor_label: 'Synthetic fixture reviewer',
+          decisions: ids.map((fact_id) => ({
+            fact_id,
+            outcome: held ? 'defer' : 'accept',
+            applicability: held ? 'ambiguous' : 'exact_model',
+            rationale: 'Synthetic test premise',
+            prior_decision_digest: null,
+          })),
+        });
+      };
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, await current()),
+      ).rejects.toThrow(/accepted source fact/);
+      await vote([
+        'fixture.input',
+        'fixture.output',
+        'fixture.current',
+        'fixture.path',
+        'fixture.input.terminals',
+        'fixture.mode',
+        'fixture.firmware',
+        ...measures.map(({ id }) => id),
+      ]);
+      await vote(['fixture.held'], true);
+      const pending = await current();
+      const candidate = await runtime.previewAuthoredProductAdmission(job.id, pending);
+      expect(candidate.preview.status).toBe('preview');
+      expect(candidate.pendingRoles).toEqual(['fixture.role']);
+      expect(candidate.candidate.component_data.engineering_profile).toMatchObject({
+        evidence: expect.arrayContaining([
+          expect.objectContaining({ id: 'fixture.role', origin: 'engineering_interpretation' }),
+          expect.objectContaining({ id: 'fixture.input', origin: 'source_stated' }),
+        ]),
+      });
+      expect(candidate.physicalHolds).toEqual([]);
+      expect(candidate.engineeringHolds).toEqual([]);
+      const canonical = candidate.preview.proposal!;
+      const physical_layout = {
+        rationale: 'Synthetic proposed geometry, no polarity or electrical rating inference',
+        model: {
+          version: 'physical-connection-model.v1' as const,
+          terminals: ['out.a', 'out.b'].map((point_id) => ({
+            point_id,
+            label: null,
+            conductor: 'unknown' as const,
+            source_fact_ids: ['fixture.output'],
+          })),
+          groups: [
+            {
+              id: 'output.group',
+              domain: 'dc' as const,
+              port_id: 'source.out',
+              terminal_ids: ['out.a', 'out.b'],
+              source_fact_ids: ['fixture.output'],
+            },
+          ],
+        },
+      };
+      const layoutPreview = await runtime.previewAuthoredProductAdmission(job.id, {
         ...pending,
-        engineering_fact_ids: ['fixture.held'],
-      }),
-    ).rejects.toThrow(/accepted source fact/);
-    await expect(
-      runtime.previewAuthoredProductAdmission(job.id, {
-        ...pending,
-        proposal_digest: 'sha256:' + '0'.repeat(64),
-      }),
-    ).rejects.toThrow(/snapshot is stale/);
-    await vote(['fixture.role']);
-    await expect(runtime.previewAuthoredProductAdmission(job.id, pending)).rejects.toThrow(
-      /job version is stale/,
-    );
-    const finalSelection = await current();
-    const finalPreview = await runtime.previewAuthoredProductAdmission(job.id, finalSelection);
-    expect(finalPreview.pendingRoles).toEqual([]);
-    const collision = await runtime.previewAuthoredProductAdmission(job.id, finalSelection, {
-      components: [finalPreview.preview.proposal!],
-    });
-    expect(collision.preview.issues).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: 'promotion_already_exists' })]),
-    );
-    await expect(
-      runtime.submitApproval(job.id, approvalFrom(candidate), undefined, finalSelection),
-    ).rejects.toThrow(/exact authored engineering selection/);
-    const authorized = approvalFrom(finalPreview);
-    await runtime.submitApproval(job.id, authorized, undefined, finalSelection);
-    const finished = await runtime.finalizeJob(job.id, {
-      destinationRoot: await root(),
-      write: false,
-    });
-    expect(finished.final_result?.write_result.status).toBe('dry_run');
-    expect(artifactDigest(finished.final_result?.promotion.result.proposal)).toBe(
-      finalPreview.content_digest,
-    );
-    expect(finished.authored_fact_reviews?.length).toBe(3);
-    expect(finished.authored_draft_imports?.[0]?.proposal_digest).toBe(
-      finalSelection.proposal_digest,
-    );
-  });
+        physical_layout,
+      });
+      expect(layoutPreview.preview.proposal?.physical_connection_model).toEqual(
+        physical_layout.model,
+      );
+      expect(layoutPreview.content_digest).not.toBe(candidate.content_digest);
+      expect((await store.loadVersioned(job.id)).version).toBe(pending.expected_job_version);
+      const heldLayout = structuredClone(physical_layout);
+      heldLayout.model.terminals[0]!.source_fact_ids = ['fixture.held'];
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...pending,
+          physical_layout: heldLayout,
+        }),
+      ).rejects.toThrow('accepted current source assertion');
+      const points = canonical.connection_points as {
+        id: string;
+        port_id?: string;
+        terminal_assignment: { designation: string; potential: string; source_fact_id: string };
+      }[];
+      expect(points).toHaveLength(3);
+      const fg = points.find((p) => p.terminal_assignment.potential === 'functional_ground')!;
+      expect(fg.port_id).toBeUndefined();
+      expect(points.filter((p) => p.port_id === 'source.in')).toHaveLength(2);
+      expect(
+        points.every((p) => p.terminal_assignment.source_fact_id === 'fixture.input.terminals'),
+      ).toBe(true);
+      expect(validateComponentLibraryRecord(canonical).ok).toBe(true);
+      const forged = {
+        ...canonical,
+        connection_points: points.map((p) => (p.id === fg.id ? { ...p, port_id: 'source.in' } : p)),
+      };
+      expect(validateComponentLibraryRecord(forged).ok).toBe(false);
+      const swapped = {
+        ...canonical,
+        connection_points: points.map((p) =>
+          p.terminal_assignment.potential === 'positive'
+            ? { ...p, terminal_assignment: { ...p.terminal_assignment, potential: 'negative' } }
+            : p,
+        ),
+      };
+      expect(validateComponentLibraryRecord(swapped).ok).toBe(false);
+      expect(candidate.candidate.component_data.power_paths).toEqual([
+        {
+          id: 'function.dc_converter.forward',
+          capability_id: 'function.dc_converter',
+          from_port: 'source.in',
+          to_port: 'source.out',
+        },
+      ]);
+      expect(
+        promoteCandidate(candidate.candidate, candidate.sources, candidate.facts, {
+          ...candidate.selection,
+          decision: 'approved',
+          reviewer_id: 'fixture',
+          reviewed_at: '2026-09-10T00:00:00.000Z',
+        }).status,
+      ).toBe('invalid');
+      const approvalFrom = (preview: typeof candidate): ProductionApproval => ({
+        ...approvalFor(prepared),
+        id: preview.selection.id,
+        review_package: artifactReference('review_package', preview.reviewPackage),
+        review_package_snapshot: reviewPackageSnapshot(preview.reviewPackage),
+        semantic_snapshot: preview.reviewPackage.semantic_snapshot,
+        promotion_decisions: {
+          approved_fields: preview.selection.approved_fields,
+          evidence_acknowledged: true,
+          product_role: preview.selection.product_role,
+          category: preview.selection.category,
+          topology_evidence: preview.selection.topology_evidence,
+        },
+      });
+      await expect(
+        runtime.submitApproval(job.id, approvalFrom(candidate), undefined, pending),
+      ).rejects.toThrow(/Pending engineering-role/);
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...pending,
+          engineering_fact_ids: ['fixture.held'],
+        }),
+      ).rejects.toThrow(/accepted source fact/);
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...pending,
+          proposal_digest: 'sha256:' + '0'.repeat(64),
+        }),
+      ).rejects.toThrow(/snapshot is stale/);
+      await vote(['fixture.role']);
+      await expect(runtime.previewAuthoredProductAdmission(job.id, pending)).rejects.toThrow(
+        /job version is stale/,
+      );
+      const functionalPreparation = {
+        rationale:
+          'The converter application sheet gives distinct rated conversion, timed recovery, elevation applicability and forward service requirements.',
+        supporting_fact_ids: directional
+          ? ['fixture.mode', 'fixture.firmware']
+          : measures.map(({ id }) => id),
+        contracts: {
+          version: 'functional-product-preparation.v2' as const,
+          peak_duties: directional
+            ? []
+            : [
+                {
+                  version: 'peak-duty.v2' as const,
+                  source_id: 'fixture.source',
+                  context_digest: digest,
+                  model: intake.product_model,
+                  source_fact_ids: [
+                    'fixture.peak.power',
+                    'fixture.peak.current',
+                    'fixture.peak.recovery',
+                  ],
+                  rating_fact_ids: ['fixture.peak.power', 'fixture.peak.current'],
+                  continuous_rating_fact_ids: ['fixture.continuous', 'fixture.current'],
+                  peak_duration_s: 5,
+                  peak_fraction_of_continuous: 1.25,
+                  recovery_alternatives: [{ minimum_duration_s: 30, maximum_load_fraction: 0.5 }],
+                  reference_conditions: [ratedLoad],
+                  validity: {
+                    mode: 'conversion',
+                    domain: 'dc' as const,
+                    direction: 'output' as const,
+                    conditions: [],
+                  },
+                  unresolved_conditions: [],
+                  hold_resolutions: [],
+                },
+              ],
+          ...(!directional
+            ? {
+                altitude_duties: [
+                  {
+                    version: 'altitude-thermal.v1' as const,
+                    source_id: 'fixture.source',
+                    context_digest: digest,
+                    model: intake.product_model,
+                    rating_fact_ids: ['fixture.continuous'],
+                    onset_fact_id: 'fixture.altitude.onset',
+                    ceiling_fact_id: 'fixture.altitude.ceiling',
+                    rate_fact_id: 'fixture.altitude.rate',
+                    reference_conditions: referenceConditions,
+                  },
+                ],
+                thermal_curves: [
+                  {
+                    version: 'continuous-power-thermal-curve.v1' as const,
+                    function_kind: 'dc_converter' as const,
+                    source_id: 'fixture.source',
+                    context_digest: digest,
+                    model: intake.product_model,
+                    base_rating_fact_id: 'fixture.continuous',
+                    fraction_fact_ids: ['fixture.curve.50', 'fixture.curve.70'],
+                    interpolation_fact_id: 'fixture.curve.interpolation',
+                    altitude_correction: 'source_ambient_shift' as const,
+                  },
+                ],
+              }
+            : {}),
+          ...(directional
+            ? {
+                operating_modes: [
+                  {
+                    function_kind: 'dc_converter' as const,
+                    modes: [
+                      {
+                        version: 'conditional-operating-mode.v1' as const,
+                        id: 'service',
+                        path_id: 'mode.service',
+                        direction: 'forward' as const,
+                        from_port_id: 'source.in',
+                        to_port_id: 'source.out',
+                        source_fact_ids: ['fixture.mode'],
+                        firmware_min_fact_id: 'fixture.firmware',
+                        interlocks: [],
+                        requires_return_path: false,
+                      },
+                    ],
+                  },
+                ],
+              }
+            : {}),
+        },
+      };
+      const finalSelection = {
+        ...(await current()),
+        functional_preparation: functionalPreparation,
+      };
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...finalSelection,
+          functional_preparation: {
+            ...functionalPreparation,
+            supporting_fact_ids: ['fixture.mode', 'fixture.held'],
+          },
+        }),
+      ).rejects.toThrow(/reviewed source assertion/);
+      const finalPreview = await runtime.previewAuthoredProductAdmission(job.id, finalSelection);
+      expect(finalPreview.pendingRoles).toEqual([]);
+      const collision = await runtime.previewAuthoredProductAdmission(job.id, finalSelection, {
+        components: [finalPreview.preview.proposal!],
+      });
+      expect(collision.preview.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: 'promotion_already_exists' })]),
+      );
+      await expect(
+        runtime.submitApproval(job.id, approvalFrom(candidate), undefined, finalSelection),
+      ).rejects.toThrow(/exact authored engineering selection/);
+      const authorized = approvalFrom(finalPreview);
+      await runtime.submitApproval(job.id, authorized, undefined, finalSelection);
+      const destinationRoot = await root();
+      const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
+      expect(finished.final_result?.write_result.status).toBe('written');
+      expect(artifactDigest(finished.final_result?.promotion.result.proposal)).toBe(
+        finalPreview.content_digest,
+      );
+      expect(finished.authored_fact_reviews?.length).toBe(3);
+      expect(finished.authored_draft_imports?.[0]?.proposal_digest).toBe(
+        finalSelection.proposal_digest,
+      );
+      const verification = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+      expect(verification.current).toBe(false);
+      await runtime.verifyEngineering(
+        job.id,
+        destinationRoot,
+        verification.snapshot,
+        'Fictional engineering verifier',
+      );
+      const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
+      const parsed = validateComponentLibraryRecord(verified.record);
+      if (!parsed.ok) throw Error(parsed.errors.join(', '));
+      const product = parsed.value;
+      const check = (firmware_version: string | undefined) =>
+        evaluateFunctionalEngineering(
+          {
+            version: 'functional-engineering.v2',
+            operating_point: 'electrical-operating-point.v1',
+            uses: [
+              {
+                id: 'service',
+                instance_id: 'converter',
+                function_id: 'function.dc_converter',
+                power_path_id: 'mode.service',
+                mode: 'service',
+                direction: 'forward',
+                input_voltage_v: 24,
+                output_voltage_v: 12,
+                current_a: 5,
+                output_power_w: 60,
+                conditions: [],
+                mode_state: { enabled: true, ...(firmware_version ? { firmware_version } : {}) },
+              },
+            ],
+          },
+          [{ id: 'converter', component_id: product.id }],
+          [product],
+        ).checks.find(({ id }) => id.endsWith('firmware_min_fact_id'));
+      if (directional) {
+        const outcomes = {
+          current: check('1.15'),
+          earlier: check('1.9'),
+          unknown: check(undefined),
+        };
+        expect(outcomes.current?.truth).toBe('YES');
+        expect(outcomes.earlier?.truth).toBe('NO');
+        expect(outcomes.unknown?.truth).toBe('UNKNOWN');
+        captureEngineeringProof('ordinary-functional-firmware', {
+          publication: capture.source?.body.text,
+          approval: authorized,
+          record: product,
+          outcomes,
+        });
+        return;
+      }
+      const conversion = (
+        temperature_c: number,
+        altitude_m: number,
+        recovery: number,
+        continuousWatts?: number,
+      ) =>
+        evaluateFunctionalEngineering(
+          {
+            version: 'functional-engineering.v2',
+            operating_point: 'electrical-operating-point.v1',
+            uses: [
+              {
+                id: 'conversion',
+                instance_id: 'converter',
+                function_id: 'function.dc_converter',
+                mode: 'conversion',
+                input_voltage_v: 24,
+                output_voltage_v: 12,
+                ...(continuousWatts === undefined
+                  ? {
+                      current_a: 12,
+                      output_power_w: 144,
+                      rating_basis: 'peak' as const,
+                      duration_s: 5,
+                      duty_history: { duration_s: recovery, fraction_of_continuous: 0.5 },
+                    }
+                  : {
+                      current_a: continuousWatts / 12,
+                      output_power_w: continuousWatts,
+                      rating_basis: 'continuous' as const,
+                    }),
+                temperature_c,
+                temperature_point: 'ambient',
+                altitude_m,
+                conditions: [],
+              },
+            ],
+          },
+          [{ id: 'converter', component_id: product.id }],
+          [product],
+        );
+      const allowed = conversion(44, 3000, 30);
+      const hot = conversion(65, 3000, 30);
+      const early = conversion(44, 3000, 20);
+      const above = conversion(20, 4500, 30);
+      expect(allowed.checks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'conversion.altitude_scope', truth: 'YES' }),
+          expect.objectContaining({ id: 'conversion.altitude_thermal', truth: 'YES' }),
+          expect.objectContaining({ id: 'conversion.peak_recovery', truth: 'YES' }),
+          expect.objectContaining({ id: 'conversion.real_power', truth: 'YES' }),
+        ]),
+      );
+      expect(hot.checks.find(({ id }) => id === 'conversion.altitude_thermal')?.truth).toBe(
+        'UNKNOWN',
+      );
+      expect(early.checks.find(({ id }) => id === 'conversion.peak_recovery')?.truth).toBe('NO');
+      expect(above.checks.find(({ id }) => id === 'conversion.altitude_scope')?.truth).toBe('NO');
+      const withinCurve = conversion(54, 3000, 30, 90);
+      const beyondCurve = conversion(54, 3000, 30, 91);
+      expect(
+        withinCurve.calculations.find(({ id }) => id === 'conversion.continuous_thermal_power')
+          ?.value,
+      ).toBe(90);
+      expect(withinCurve.checks.find(({ id }) => id === 'conversion.real_power')?.truth).toBe(
+        'YES',
+      );
+      expect(beyondCurve.checks.find(({ id }) => id === 'conversion.real_power')?.truth).toBe('NO');
+      captureEngineeringProof('ordinary-functional-environment', {
+        publication: capture.source?.body.text,
+        approval: authorized,
+        record: product,
+        outcomes: { allowed, hot, early, above, withinCurve, beyondCurve },
+      });
+    },
+  );
 });
 function assertReviewReady(
   job: IngestionJob,

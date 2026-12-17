@@ -1,10 +1,11 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
-  evaluateEngineeringEnvelope,
   evaluatePvControllerCapacity,
+  pvEnvelopeInputVersion,
   type PvInstallation,
 } from './engineering-envelope.js';
+import { evaluatePublishedEngineeringEnvelope } from './engineering-envelope-authority.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
   circuitLegResistance,
@@ -172,9 +173,9 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     !!array.cell_assumption_id && projectWitness(context, array.cell_assumption_id);
   const electrical =
     profile && cellAuthority
-      ? evaluateEngineeringEnvelope(
+      ? evaluatePublishedEngineeringEnvelope(
           {
-            schema_version: 'engineering-envelope-input.v1',
+            ...pvEnvelopeInputVersion(controller),
             profiles: [...moduleProfiles.values(), profile],
             pv,
           },
@@ -345,13 +346,13 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     const own = currents[ordinal];
     const others = currents.flatMap((current, index) =>
       index !== ordinal &&
-      (!limits?.tracker_inputs_isolated.value ||
+      (!limits?.tracker_inputs_isolated?.value ||
         pv.strings[index]?.tracker_id === string.tracker_id)
         ? [current]
         : [],
     );
     const reverse =
-      limits && others.every((current) => current !== undefined)
+      limits?.maximum_battery_backfeed_a && others.every((current) => current !== undefined)
         ? limits.maximum_battery_backfeed_a.value +
           others.reduce((sum, current) => sum + current!.isc, 0)
         : undefined;

@@ -1,4 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { completeSyntheticEnergyFixture } from './fixtures/operational-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
@@ -415,6 +422,121 @@ type Fixture = ReturnType<typeof fixture>;
 const check = (f: Fixture, id: string) =>
   f.run().decisions.find((d) => d.id === 'circuit:protect:' + id)!;
 describe('fitted branch protection and wiring in Phase 3', () => {
+  it.each(['dc', 'ac'] as const)(
+    'uses an independently verified ordinary fuse-holder assembly on the fitted %s fuse',
+    async (domain) => {
+      const f = fixture(domain, 'fuse');
+      f.device.manufacturer = 'Fixture';
+      f.device.part_number = 'PROTECTIVE-DEVICE';
+      const dc = domain === 'dc';
+      const voltage = dc ? '27 VDC' : '123 VAC';
+      const rows = [
+        ['Fuse holder: form factor', 'fixture-ferrule'],
+        ...[
+          ['fuse manufacturer', 'Fixture'],
+          ['fuse part number', 'PROTECTIVE-DEVICE'],
+          ['mounting arrangement', 'fixture-mounted'],
+          ['occupied poles', '1'],
+          ['standard or test method', 'Fictional formed-terminal bench test'],
+          ['operating ambient', '0 to 40 °C'],
+          ['working voltage', voltage],
+          ['continuous current', '12 A'],
+          ['assembly short-circuit rating', '700 A'],
+          ['short circuit prospective current', '100 to 700 A'],
+          ['short circuit voltage', dc ? '22 to 27 VDC' : '118 to 123 VAC'],
+          ...(dc
+            ? [['short circuit dc time constant', '0 to 5 ms']]
+            : [
+                ['short circuit power factor', '0.7 to 1 PF'],
+                ['short circuit test basis', 'Published RMS power-factor test'],
+                ['phases', '1'],
+                ['frequency', '59 to 61 Hz'],
+              ]),
+          ['termination conductor area', '1.5 to 6 mm²'],
+          ['termination conductor materials', 'Copper'],
+          ['termination insulation types', 'fixture-insulation'],
+          ['termination terminal mating family', 'fixture-lug'],
+          ['termination terminal rating temperature', '75 °C'],
+          ['termination maximum conductor temperature', '90 °C'],
+          ['termination operating ambient temperature', '0 to 40 °C'],
+          ['termination working ' + domain + ' voltage', voltage],
+          ['termination continuous ' + domain + ' current', dc ? '15 A' : '15 A RMS'],
+          ['termination ' + domain + ' fault energy withstand', '500 A²s'],
+          ['tightening torque', '1 to 2 N·m'],
+        ].map(
+          ([key, value]) =>
+            [domain.toUpperCase() + ' fuse holder assembly ferrule: ' + key, value] as const,
+        ),
+      ] as const;
+      const draft = await prepareHtmlProduct(
+        'Alder Enclosed Holder',
+        'HOLDER',
+        rows,
+        'Fixture',
+        'metadata',
+        'engineering-ingestion-contract.v4',
+      );
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-holder-assembly-'));
+      try {
+        const promotion = {
+          approved_fields: ['circuit_protection'],
+          product_role: 'fuse_holder' as const,
+          category: 'other',
+        };
+        const ordinary = await admitTestProduct(draft, root, promotion);
+        expect(ordinary.verified.id).toBe(f.holder.id);
+        const evaluate = (record: ComponentLibraryRecord) =>
+          evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        const decision = (passport: ReturnType<typeof evaluate>) =>
+          passport.decisions.find(({ id }) => id === 'circuit:protect:holder');
+        const fit = evaluate(ordinary.verified);
+        const pending = evaluate(ordinary.unverified);
+        expect(decision(fit)?.status).toBe('satisfied');
+        expect(decision(pending)?.status).toBe('unresolved');
+        const missing = dc ? 'short circuit dc time constant' : 'short circuit test basis';
+        const partialDraft = await prepareHtmlProduct(
+          'Alder Enclosed Holder',
+          'HOLDER',
+          rows.filter(([label]) => !label.endsWith(missing)),
+          'Fixture',
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        );
+        const partial = await admitTestProduct(
+          partialDraft,
+          await mkdtemp(join(root, 'partial-')),
+          promotion,
+        );
+        const passive = partial.verified.circuit_protection;
+        expect(passive?.kind).toBe('fuse_holder');
+        if (passive?.kind !== 'fuse_holder')
+          throw new Error('Expected the reviewed passive assembly');
+        expect(passive.assemblies[0]?.termination).toMatchObject({ continuous_a: 15, domain });
+        expect(passive.assemblies[0]?.short_circuit).toBeUndefined();
+        const incomplete = evaluate(partial.verified);
+        expect(decision(incomplete)?.status).toBe('unresolved');
+        f.circuit.holder!.occupied_poles = 2;
+        const wrongPoles = evaluate(ordinary.verified);
+        expect(decision(wrongPoles)?.status).toBe('blocked');
+        captureEngineeringProof(
+          dc ? 'ordinary-fitted-fuse-holder' : 'ordinary-fitted-ac-fuse-holder',
+          {
+            source: rows,
+            review: ordinary.review,
+            passport: fit,
+            wrong_poles: decision(wrongPoles),
+            pre_verification: decision(pending),
+            incomplete_fault_scope: { review: partial.review, decision: decision(incomplete) },
+          },
+        );
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+  );
   it('requires the fuse holder on the exact fitted circuit independently of stock availability', () => {
     const fitted = fixture('dc', 'fuse');
     expect(check(fitted, 'holder').status).toBe('satisfied');
@@ -1609,6 +1731,131 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
   });
 
+  it('uses an ordinary reviewed breaker service curve on a fitted repeating load', async () => {
+    const f = fixture('dc', 'breaker');
+    f.device.manufacturer = 'Fixture';
+    f.device.part_number = 'PROTECTIVE-DEVICE';
+    const demand = loadEnvelope(f);
+    demand.timed_a = 14;
+    demand.timed_duration_s = 0.05;
+    demand.timed_kind = 'repeating';
+    const source = [
+      ['DC bidirectional port line', '20 to 30 VDC'],
+      ['DC bidirectional port load', '20 to 30 VDC'],
+      ['Conductive contact series', 'Port line to port load'],
+      ['Circuit breaker branch: protected relationship', 'series'],
+      ...[
+        ['application use', 'Primary'],
+        ['standard', 'Fictional Alder repetitive pulse test'],
+        ['operating ambient', '0 to 40 °C'],
+        ['working voltage', '30 VDC'],
+        ['continuous current', '10 A'],
+        ['feed direction', 'Line to load'],
+        ['line polarity', 'Positive'],
+        ['line port', 'line'],
+        ['series poles', '2'],
+        ['interruption prospective current', '100 to 800 A'],
+        ['interruption voltage', '22 to 27 VDC'],
+        ['interruption dc time constant', '0 to 5 ms'],
+        ['pre-arcing prospective current', '200 to 650 A'],
+        ['pre-arcing voltage', '22 to 27 VDC'],
+        ['pre-arcing dc time constant', '1 to 3 ms'],
+        ['pre-arcing maximum time', '0.01 s'],
+        ['pre-arcing maximum integral', '80 A²s'],
+        ['peak let-through prospective current', '250 to 700 A'],
+        ['peak let-through voltage', '23 to 27 VDC'],
+        ['peak let-through dc time constant', '1 to 4 ms'],
+        ['peak let-through maximum current', '220 A'],
+        ['ride-through tested current', '12 to 16 A'],
+        ['ride-through minimum non-operation time', '0.03 s'],
+        ['ride-through minimum repeat interval', '0.5 s'],
+        ['ride-through service curve earliest operation interpolation', 'Linear'],
+        ['ride-through service curve earliest operation at 12 A', '0.08 s'],
+        ['ride-through service curve earliest operation at 16 A', '0.05 s'],
+      ].map(([key, value]) => ['DC breaker application coil: ' + key, value] as const),
+      ...['line', 'load'].flatMap(
+        (point) =>
+          [
+            ['Connection point ' + point + ' on port ' + point, 'Field conductor terminal'],
+            ['Terminal ' + point + ': conductor role', 'Positive'],
+            ['Terminal ' + point + ': operating ambient temperature', '0 to 40 °C'],
+            ['Terminal ' + point + ': conductor material', 'Copper'],
+            ['Terminal ' + point + ': conductor area', '1.5 to 6 mm²'],
+            ['Terminal ' + point + ': insulation type', 'fixture-insulation'],
+            ['Connection point ' + point + ' tightening torque', '1 to 2 N·m'],
+            ['Terminal ' + point + ': terminal rating temperature', '75 °C'],
+            ['Terminal ' + point + ': maximum conductor temperature', '90 °C'],
+            ['Terminal ' + point + ': terminal mating family', 'fixture-lug'],
+            ['Terminal ' + point + ': working DC voltage', '30 VDC'],
+            ['Terminal ' + point + ': DC fault energy withstand', '500 A²s'],
+            ['Terminal ' + point + ': continuous DC current', '15 A'],
+          ] as const,
+      ),
+    ] as const;
+    const draft = await prepareHtmlProduct(
+      'Alder Pulse Protector',
+      'PROTECTIVE-DEVICE',
+      source,
+      'Fixture',
+      'metadata',
+      'engineering-ingestion-contract.v4',
+    );
+    const temp = await mkdtemp(join(tmpdir(), 'ordinary-breaker-service-'));
+    try {
+      const ordinary = await admitTestProduct(draft, temp, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'conductive_relationships',
+          'protection',
+          'circuit_protection',
+        ],
+        product_role: 'breaker',
+        category: 'breaker',
+      });
+      expect(ordinary.verified.circuit_protection).toMatchObject({
+        applications: [
+          {
+            pre_arcing: { prospective_a: { min: 200, max: 650 }, maximum_a2s: 80 },
+            peak_let_through: { prospective_a: { min: 250, max: 700 }, maximum_peak_a: 220 },
+          },
+        ],
+      });
+      const evaluate = (interval: number, record: ComponentLibraryRecord) => {
+        demand.timed_minimum_interval_s = interval;
+        const passport = evaluateInstalledSystem(
+          f.input,
+          f.records().map((item) => (item.id === record.id ? record : item)),
+        );
+        const output = passport.decisions.find(
+          ({ id }) => id === 'installed-sizing:protect',
+        )?.output;
+        return {
+          passport,
+          service: (output as { service_events?: unknown[] } | undefined)?.service_events,
+        };
+      };
+      const recovery = evaluate(0.6, ordinary.verified);
+      const early = evaluate(0.4, ordinary.verified);
+      const unverified = evaluate(0.6, ordinary.unverified);
+      expect(recovery.service).toMatchObject([
+        { protector: 'satisfied', protector_nonoperation: { service_curve: {} } },
+      ]);
+      expect(early.service).toMatchObject([{ protector: 'unresolved' }]);
+      expect(unverified.service).toMatchObject([{ protector: 'unresolved' }]);
+      captureEngineeringProof('ordinary-fitted-breaker-service-curve', {
+        source,
+        review: ordinary.review,
+        recovery,
+        early,
+        unverified,
+      });
+    } finally {
+      await rm(temp, { recursive: true });
+    }
+  });
+
   it('carries an explicit owner default through Phases 4/5/3 without a standards plan and seals the chosen version', () => {
     const f = fixture('dc', 'breaker', undefined, ownerProfile);
     f.circuit.sizing!.cases[0]!.loads[0]!.duty = {
@@ -2013,7 +2260,7 @@ describe('fitted branch protection and wiring in Phase 3', () => {
 
   it.each(['manufacturer_modes', 'interlock', 'load_control'] as const)(
     'enforces %s states and rejects advisory-only noncoincidence',
-    (kind) => {
+    async (kind) => {
       const f = fixture('dc', 'breaker');
       const cases = f.circuit.sizing!.cases;
       const loads = cases[0]!.loads;
@@ -2104,6 +2351,89 @@ describe('fitted branch protection and wiring in Phase 3', () => {
           },
         },
       });
+      if (kind === 'load_control') {
+        const rows = [
+          ['DC bidirectional power port input', '16 to 27 VDC'],
+          ['DC bidirectional power port second', '16 to 27 VDC'],
+          ['DC input power port return', '16 to 27 VDC'],
+          ['Connection point input on port input', 'Field conductor terminal'],
+          ['Connection point second on port second', 'Field conductor terminal'],
+          ['Connection point return on port return', 'Field conductor terminal'],
+          ['Terminal input: conductor role', 'Positive'],
+          ['Terminal second: conductor role', 'Positive'],
+          ['Terminal return: conductor role', 'Negative'],
+          ['Exclusion control control: control kind', 'Load control'],
+          ['Exclusion control control: state coverage', 'All permitted states'],
+          ['Exclusion control control: state first', 'input'],
+          ['Exclusion control control: state second', 'second'],
+          ['Exclusion control control: state stopped', 'None'],
+          ...[
+            ['demand', 'input', '30 A'],
+            ['second-demand', 'second', '38 A'],
+          ].flatMap(([id, port, load]) => [
+            [
+              'DC operating service ' + id + ' at port ' + port + ': service type',
+              'Draws from the circuit',
+            ],
+            [
+              'DC operating service ' + id + ' at port ' + port + ': operating voltage',
+              '16 to 27 VDC',
+            ],
+            ['DC operating service ' + id + ' at port ' + port + ': continuous current', load],
+          ]),
+        ] as readonly (readonly [string, string])[];
+        const prepared = await prepareHtmlProduct(
+          'Twin Duty Actuator Station',
+          'SINK',
+          rows,
+          'Fixture',
+          'metadata',
+          'engineering-ingestion-contract.v4',
+        );
+        const root = await mkdtemp(join(tmpdir(), 'fitted-electrical-control-source-'));
+        try {
+          const ordinary = await admitTestProduct(prepared, root, {
+            approved_fields: [
+              'ports',
+              'connection_points',
+              'physical_connection_model',
+              'operating_exclusion_controls',
+            ],
+            category: 'other',
+            product_role: 'other',
+          });
+          const evaluate = (record: ComponentLibraryRecord) =>
+            evaluateInstalledSystem(
+              f.input,
+              f.records().map((product) => (product.id === record.id ? record : product)),
+            );
+          const fit = evaluate(ordinary.verified);
+          const pending = evaluate(ordinary.unverified);
+          const fitSizing = fit.decisions.find(({ id }) => id === verified.id);
+          const pendingSizing = pending.decisions.find(({ id }) => id === verified.id);
+          expect(fitSizing).toMatchObject({
+            output: {
+              requirements: { continuous_required_a: 38 },
+              diversity: {
+                method: 'load_control',
+                connected_load_a: 68,
+                design_case_maximum_a: 38,
+              },
+            },
+          });
+          expect(pendingSizing).toMatchObject({
+            output: { requirements: { continuous_required_a: null } },
+          });
+          captureEngineeringProof('ordinary-fitted-electrical-control', {
+            source: rows,
+            review: ordinary.review,
+            passport: fit,
+            pre_verification_sizing: pendingSizing,
+          });
+        } finally {
+          await rm(root, { recursive: true });
+        }
+      }
       f.input.assumptions.push({
         id: 'advisory',
         origin: 'user',

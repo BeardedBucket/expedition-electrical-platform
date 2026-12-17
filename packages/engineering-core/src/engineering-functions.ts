@@ -660,6 +660,72 @@ const interfaceRoles: Record<
     ['branches', 'dc', 'output'],
   ],
 };
+
+type SourceGroup = NonNullable<SourceGroundedDraft['ports']>[number];
+type InterfaceRole = EngineeringFunction['interfaces'][number]['role'];
+
+const isFunctionScope = (condition: SourceGroundedFact['conditions'][number]) =>
+  condition.key === 'function_scope';
+
+function sourceForFunction(draft: SourceGroundedDraft, kind: EngineeringFunctionKind) {
+  // Scope comes from the reviewed publication. Resolve it against the canonical
+  // function, before looking at any project inputs or applying duty predicates.
+  const facts = draft.facts.flatMap((fact) => {
+    const scope = fact.conditions.find(isFunctionScope);
+    if (!scope) return [fact];
+    return scope.unit === 'text' && scope.value === kind
+      ? [
+          {
+            ...fact,
+            conditions: fact.conditions.filter((condition) => !isFunctionScope(condition)),
+          },
+        ]
+      : [];
+  });
+  return { ...draft, facts };
+}
+
+function carriesInterfaceRole(
+  draft: SourceGroundedDraft,
+  port: SourceGroup,
+  kind: EngineeringFunctionKind,
+  role?: InterfaceRole,
+) {
+  const prefix = kind + '.';
+  return port.source_fact_ids.some((id) =>
+    draft.facts.some(
+      (fact) =>
+        fact.id === id &&
+        fact.quantity === 'functional_terminal_role' &&
+        fact.basis === 'descriptive' &&
+        fact.normalized.unit === 'text' &&
+        fact.mode === 'all' &&
+        fact.conditions.length === 0 &&
+        fact.unresolved_conditions.length === 0 &&
+        typeof fact.normalized.value === 'string' &&
+        (role ? fact.normalized.value === prefix + role : fact.normalized.value.startsWith(prefix)),
+    ),
+  );
+}
+
+function ownedInterfaceGroup(
+  draft: SourceGroundedDraft,
+  kind: EngineeringFunctionKind,
+  role: InterfaceRole,
+  domain: 'ac' | 'dc',
+  direction: SourceGroup['direction'],
+): SourceGroup | undefined {
+  const possible =
+    draft.ports?.filter((port) => port.domain === domain && port.direction === direction) ?? [];
+  if (possible.some((port) => carriesInterfaceRole(draft, port, kind))) {
+    // A common electrical domain and direction cannot distinguish monitor
+    // supply from sense, or either side of the same passive contact. Retain
+    // the separately reviewed role when it identifies exactly one group.
+    const named = possible.filter((port) => carriesInterfaceRole(draft, port, kind, role));
+    return named.length === 1 ? named[0] : undefined;
+  }
+  return possible.length === 1 ? possible[0] : undefined;
+}
 /** Pure new proposal revision. Original source/draft is never mutated, and this
  * function refuses to silently alter an already admitted record. Electrical role
  * interfaces deliberately do not assert physical terminal identity or pinout. */
@@ -671,22 +737,25 @@ export function prepareFunctionalProduct(
     throw Error('Only unreviewed proposals may be prepared');
   const profile = record.engineering_profile;
   if (!profile?.source_specification) throw Error('Source-owned draft required');
-  const draft = parseSourceGroundedDraft(profile.source_specification);
-  const support = draft.facts.filter((f) => f.quantity === 'supported_function');
+  const sourceDraft = parseSourceGroundedDraft(profile.source_specification);
+  const support = sourceDraft.facts.filter((f) => f.quantity === 'supported_function');
+  const scoped =
+    sourceDraft.facts.some((f) => f.conditions.some(isFunctionScope)) ||
+    (support.length > 1 &&
+      sourceDraft.product.role_proposal !== undefined &&
+      support.some((f) => !sourceDraft.product.role_proposal!.source_fact_ids.includes(f.id)));
   const functions: EngineeringFunction[] = support.flatMap((f) => {
     const kind = kinds[String(f.normalized.value)];
     if (!kind) return [];
+    const draft = sourceForFunction(sourceDraft, kind);
     const interfaces: EngineeringFunction['interfaces'] = interfaceRoles[kind].map(
       ([role, domain, direction]) => {
-        const physical = draft.ports?.filter(
-          (p) => p.domain === domain && p.direction === direction,
-        );
-        const known = physical?.length === 1 ? physical[0] : undefined;
+        const known = ownedInterfaceGroup(draft, kind, role, domain, direction);
         return {
           role,
           port_id: known
             ? 'source.' + known.id.toLowerCase().replace(/[^a-z0-9._-]/g, '_')
-            : 'function.' + role,
+            : (scoped ? 'function.' + kind + '.' : 'function.') + role,
           domain,
           direction,
           source_fact_ids: known?.source_fact_ids ?? [f.id],
@@ -722,11 +791,13 @@ export function prepareFunctionalProduct(
     }
     if (preparation && preparation.version !== 'functional-product-preparation.v2')
       throw Error('Unsupported functional preparation');
-    const peaks = preparation?.peak_duties ?? [];
+    const peaks = scoped && kind !== 'dc_converter' ? [] : (preparation?.peak_duties ?? []);
     if (peaks.length > 1 || peaks.some((p) => peakContractErrors(draft, p).length))
       throw Error('Unqualified or competing typed peak contract');
     const peak = kind === 'dc_converter' ? peaks[0] : undefined;
-    const altitudeDuties = preparation?.altitude_duties ?? [];
+    const altitudeDuties = (preparation?.altitude_duties ?? []).filter(
+      (duty) => !scoped || draft.facts.some((fact) => fact.id === duty.onset_fact_id),
+    );
     if (
       altitudeDuties.length > 1 ||
       altitudeDuties.some((a) => altitudeContractErrors(draft, a).length)
@@ -784,6 +855,7 @@ export function prepareFunctionalProduct(
     ];
   });
   const unconditioned = (
+    draft: SourceGroundedDraft,
     quantities: string[],
     domain: 'dc' | 'ac',
     direction?: string,
@@ -804,12 +876,14 @@ export function prepareFunctionalProduct(
   };
   const ports: ComponentLogicalPort[] = functions.flatMap((f) =>
     f.interfaces.map((i) => {
+      const draft = sourceForFunction(sourceDraft, f.kind);
       const input = ['input', 'supply', 'ac_input'].includes(i.role);
       const voltage =
         f.kind === 'battery'
-          ? (unconditioned(['system_voltage_class'], 'dc') ??
-            unconditioned(['nominal_voltage'], 'dc'))
+          ? (unconditioned(draft, ['system_voltage_class'], 'dc') ??
+            unconditioned(draft, ['nominal_voltage'], 'dc'))
           : unconditioned(
+              draft,
               input ? ['input_voltage_range'] : ['output_voltage_range'],
               i.domain,
               input ? 'input' : 'output',
@@ -828,12 +902,27 @@ export function prepareFunctionalProduct(
       };
     }),
   );
+  const distinctPorts = new Map<string, ComponentLogicalPort>();
+  for (const port of ports) {
+    const existing = distinctPorts.get(port.id);
+    if (scoped && existing) {
+      if (existing.domain !== port.domain || existing.direction !== port.direction)
+        throw Error('Functions disagree about the direction of terminal group: ' + port.id);
+      // Distinct function envelopes do not imply a product-wide port rating.
+      if (!equivalentJson(existing.voltage_v ?? null, port.voltage_v ?? null)) {
+        const common = { ...existing };
+        delete common.voltage_v;
+        distinctPorts.set(port.id, common);
+      }
+    } else distinctPorts.set(port.id, port);
+  }
   const caps = functions.map((f) => ({
     id: f.id,
     type: capability[f.kind],
     port_ids: f.interfaces.map((i) => i.port_id),
   }));
   const paths = functions.flatMap((f) => {
+    const draft = sourceForFunction(sourceDraft, f.kind);
     if (f.operating_modes)
       return f.operating_modes.map((m) => ({
         id: m.path_id,
@@ -929,11 +1018,12 @@ export function prepareFunctionalProduct(
     }
     return [];
   });
-  const nominal = unconditioned(['nominal_voltage'], 'dc');
-  const capacity = draft.facts.find(
+  const batteryDraft = sourceForFunction(sourceDraft, 'battery');
+  const nominal = unconditioned(batteryDraft, ['nominal_voltage'], 'dc');
+  const capacity = batteryDraft.facts.find(
     (f) => f.quantity === 'capacity' && !f.conditions.length && qualifyEngineeringProperty(f).typed,
   )?.normalized.value;
-  const energy = draft.facts.find(
+  const energy = batteryDraft.facts.find(
     (f) => f.quantity === 'energy' && !f.conditions.length && qualifyEngineeringProperty(f).typed,
   )?.normalized.value;
   return {
@@ -951,12 +1041,12 @@ export function prepareFunctionalProduct(
           },
         }
       : {}),
-    ports,
+    ports: scoped ? [...distinctPorts.values()] : ports,
     capabilities: caps,
     power_paths: paths,
     engineering_profile: {
       ...structuredClone(profile),
-      property_bindings: proposedEngineeringPropertyBindings(draft),
+      property_bindings: proposedEngineeringPropertyBindings(sourceDraft),
       functional_model: { version: FUNCTIONAL_ENGINEERING_VERSION, functions },
     },
   };
@@ -966,17 +1056,28 @@ export function functionalModelErrors(profile: EngineeringProfile): string[] {
   const model = profile.functional_model;
   if (!model) return [];
   if (model.version === 'functional-engineering.v1') return modelErrorsV1(profile as never);
-  const draft = profile.source_specification;
-  if (!draft) return ['Functional model requires source specification'];
+  const sourceDraft = profile.source_specification;
+  if (!sourceDraft) return ['Functional model requires source specification'];
   const errors: string[] = [];
+  for (const fact of sourceDraft.facts) {
+    const scopes = fact.conditions.filter(isFunctionScope);
+    if (
+      scopes.length > 0 &&
+      (scopes.length !== 1 ||
+        scopes[0]!.unit !== 'text' ||
+        !model.functions.some((fn) => fn.kind === scopes[0]!.value))
+    )
+      errors.push('Source fact lacks one exact functional scope: ' + fact.id);
+  }
   const ids = new Set<string>();
   for (const fn of model.functions) {
+    const draft = sourceForFunction(sourceDraft, fn.kind);
     for (const m of fn.operating_modes ?? []) {
       errors.push(...conditionalModeErrors(draft, m));
       if (
         !['dc_converter', 'charge_controller'].includes(fn.kind) ||
-        !fn.interfaces.some((i) => i.port_id === m.from_port_id && i.direction !== 'input') ||
-        !fn.interfaces.some((i) => i.port_id === m.to_port_id && i.direction !== 'output')
+        !fn.interfaces.some((i) => i.port_id === m.from_port_id && i.direction !== 'output') ||
+        !fn.interfaces.some((i) => i.port_id === m.to_port_id && i.direction !== 'input')
       )
         errors.push('Conditional mode does not resolve its directed interfaces');
     }
@@ -1064,6 +1165,14 @@ export function functionalModelErrors(profile: EngineeringProfile): string[] {
         )
       )
         errors.push('Physical terminal grouping lacks exact source ownership');
+    for (const i of fn.interfaces)
+      if (
+        i.physical_terminal_status === 'source_grouped' &&
+        draft.ports?.some((port) => carriesInterfaceRole(draft, port, fn.kind)) &&
+        ownedInterfaceGroup(draft, fn.kind, i.role, i.domain, i.direction)?.id !==
+          i.physical_terminal_group_id
+      )
+        errors.push('Physical terminal grouping disagrees with the explicit source role');
   }
   return errors;
 }
@@ -1332,7 +1441,10 @@ export function evaluateFunctionalDiagnostic(
       continue;
     }
     if (functionalModelErrors(profile).length) throw Error('Invalid source-owned functional model');
-    const draft = parseSourceGroundedDraft(profile.source_specification);
+    const draft = sourceForFunction(
+      parseSourceGroundedDraft(profile.source_specification),
+      fn.kind,
+    );
     state.set(use.id, { use, record, draft, fn });
     add(
       use.id + '.authority',
@@ -3873,9 +3985,14 @@ function evaluateFunctionalArrays(
         headroom?.ids ?? [],
       );
       const max = trackerContract?.operating_max_v;
-      const operatingLimit =
-        trackerContract?.operating_max_basis === 'vmp_envelope' ||
-        trackerContract?.operating_max_basis === 'voc_envelope'
+      const sourceBasis = trackerContract?.operating_max_basis_evidence;
+      // Fresh publisher claims need the installed, verification-aware PV
+      // envelope. This shared diagnostic has only a selected operating point
+      // and may execute in the browser without local canonical authority.
+      const operatingLimit = sourceBasis
+        ? undefined
+        : trackerContract?.operating_max_basis === 'vmp_envelope' ||
+            trackerContract?.operating_max_basis === 'voc_envelope'
           ? max?.value
           : undefined;
       add(
@@ -3887,7 +4004,9 @@ function evaluateFunctionalArrays(
               (trackerContract?.operating_min_v
                 ? operatingInputVoltage >= trackerContract.operating_min_v.value
                 : true),
-        'Conditional MPPT window uses only the source-qualified voltage basis; absolute Voc never fills this gate',
+        sourceBasis
+          ? 'The installed PV envelope owns the verified publication voltage-basis comparison (pv-operating-voltage-basis.v1)'
+          : 'Conditional MPPT window uses only the source-qualified voltage basis; absolute Voc never fills this gate',
         max?.evidence_ids ?? [],
       );
     }

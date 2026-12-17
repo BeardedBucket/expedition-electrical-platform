@@ -34,6 +34,19 @@ export * from './system-evaluation.js';
 export { installedSourceDraftQuantityUnits } from './source-draft-consumer-contracts.js';
 
 export * from './engineering-property-definitions.js';
+export {
+  PV_OPERATING_BASIS_EVIDENCE,
+  readPublishedPvOperatingBasis,
+  readPublishedPvOperatingVoltage,
+} from './pv-operating-voltage-publication.js';
+export {
+  BATTERY_OPERATING_SOURCE_EVIDENCE,
+  PAIRED_BATTERY_OPERATING_SOURCE_EVIDENCE,
+  batteryOperatingHeading,
+  batteryOperatingMeaning,
+  readPublishedBatteryOperating,
+  pairedBatteryChargeLabel,
+} from './battery-operating-publication.js';
 export * from './engineering-property-catalog.js';
 export * from './qualified-engineering-properties.js';
 export * from './engineering-property-meaning.js';
@@ -63,5 +76,16 @@ export {
 export type { InstalledConnectionVerification } from './physical-connections.js';
 export type { CircuitPortEnvelope, CircuitSizingIntent } from './circuit-sizing.js';
 export type { FittedProtectionOption } from './discrete-protection-selection.js';
-export type { InstalledCircuitWitness, TerminalRating } from './installed-circuit.js';
+export type {
+  InstalledCircuitWitness,
+  PublishedTimeCurrent,
+  TerminalRating,
+} from './installed-circuit.js';
+export {
+  checkTimeCurrentConsistency,
+  timeCurrentExtrema,
+  validTimeCurrentSections,
+  type TimeCurrentPoint,
+  type TimeCurrentSection,
+} from './protective-device-time-current.js';
 export type { InstalledReturnLink } from './installed-return-path.js';

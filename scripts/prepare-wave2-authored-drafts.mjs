@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   IngestionJobService,
   FileIngestionJobStore,
@@ -33,6 +34,7 @@ for (const root of [input, output]) {
 }
 if (basename(output) !== 'engineering-wave2-authored-private' || input === output)
   throw Error('Fresh bounded authored output required');
+await prepareReviewArchiveDirectory(resolve(import.meta.dirname, '..'), output);
 await mkdir(output, { recursive: false });
 const sha = (b) => 'sha256:' + createHash('sha256').update(b).digest('hex');
 const parse = (b) => JSON.parse(b.toString('utf8').replace(/^\uFEFF/, ''));

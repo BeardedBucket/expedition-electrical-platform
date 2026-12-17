@@ -2,14 +2,18 @@
 // Project-authored, invented products and source pages. Human actions below are
 // test-author-controlled fixtures, never real operator review or product approval.
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateComponentLibraryRecord } from '@expedition/engineering-core';
+import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
+import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { IngestionJobService } from '../src/job-service.js';
 import { FileIngestionJobStore } from '../src/job-store.js';
 import {
   artifactDigest,
+  artifactReference,
   LocalSnapshotStore,
   replaySourceCaptureSnapshot,
   reviewPackageSnapshot,
@@ -102,6 +106,361 @@ function intent(p: ReviewReadyProductionIngest): HumanAdjudicationIntent {
   };
 }
 describe('Wave 2 native source to durable human correction', () => {
+  it.each(['external shunt', 'direct current'] as const)(
+    'admits an independently reviewed shunt measurement scope or direct path through the installed monitor consumer (%s)',
+    async (path) => {
+      const direct = path === 'direct current';
+      const [model, part] = direct ? ['Juniper Panel Meter', 'JM-10'] : ['Birch Gauge', 'BG-18'];
+      const rows = direct
+        ? [
+            [
+              'Accuracy of current measurement',
+              '±0.08 % of reading; range -10 to 10 A; ambient 10 to 40 °C',
+            ],
+            ['Measurement circuit domain', 'DC'],
+          ]
+        : [
+            [
+              'Accuracy of current measurement',
+              '±0.05 % of reading; range -250 to 250 A; ambient 20 to 30 °C; with a 250 A / 75 mV shunt',
+            ],
+            [
+              'Accuracy of voltage measurement',
+              '±0.2 % of full scale; range 18 to 32 V; ambient 10 to 40 °C',
+            ],
+            ['Shunt (included)', '250 A / 75 mV'],
+            ['Measurement circuit domain', 'DC'],
+            ['Maximum shunt measurement current', '260 A'],
+          ];
+      const specifications = rows
+        .map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`)
+        .join('');
+      const source = `<html><head><script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Invented Labs","url":"https://example.test"},{"@type":"Product","name":"${model}","sku":"${part}","additionalProperty":[{"@type":"PropertyValue","name":"DC input power port supply","value":"18 to 32 VDC"}]}]}</script></head><body><main><h1>${model}</h1><section><h2>Technical Specifications</h2><table><tr><th colspan="2">Measurement</th></tr>${specifications}</table></section></main></body></html>`;
+      const f = await fixture(source, model, part);
+      const selectors = [
+        'instrument_current_accuracy_percent',
+        'instrument_measurement_domain',
+        ...(direct
+          ? []
+          : [
+              'instrument_voltage_accuracy_percent',
+              'instrument_shunt_rating',
+              'instrument_shunt_measurement_max_a',
+            ]),
+      ];
+      const suggestions = suggestEngineeringProfileSources(
+        f.p.intake,
+        f.p.document_extractions,
+        f.p.qualified_facts,
+      ).filter(
+        ({ statement }) =>
+          statement.mapping?.kind === 'engineering_profile_fact' &&
+          selectors.includes(statement.mapping.quantity!),
+      );
+      expect(suggestions).toHaveLength(selectors.length);
+      await f.service.recordHumanAdjudication(f.job.id, {
+        expected_review_snapshot: reviewPackageSnapshot(f.p.review_package),
+        actor_label: 'Fictional source reviewer',
+        intent: {
+          version: 'human-adjudication.v1',
+          group_id: direct ? 'fictional.juniper-measurement' : 'fictional.birch-measurement',
+          replaces_fact_ids: [
+            ...new Set(suggestions.flatMap(({ replaces_fact_ids }) => replaces_fact_ids ?? [])),
+          ],
+          action: suggestions.some(({ replaces_fact_ids }) => replaces_fact_ids?.length)
+            ? 'correct'
+            : 'add',
+          disposition: 'ready',
+          rationale: direct
+            ? 'The direct measurement specification gives the DC quantity, denominator, range and ambient.'
+            : 'The manual gives exact accuracy, separate shunt transfer, circuit domain and measurement ceiling.',
+          statements: suggestions.map(({ statement }) => statement),
+        },
+      });
+      const replayed = await f.make().getJob(f.job.id);
+      const prepared = replayed.preparation;
+      if (prepared?.status !== 'review_ready')
+        throw Error('Expected a prepared measurement candidate');
+      const approval = {
+        schema_version: '1.0' as const,
+        artifact_kind: 'approval' as const,
+        id: direct ? 'approval.fictional.juniper-monitor' : 'approval.fictional.birch-monitor',
+        review_package: artifactReference('review_package', prepared.review_package),
+        review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+        semantic_snapshot: prepared.review_package.semantic_snapshot,
+        reviewer_id: 'fixture.admission-reviewer',
+        reviewed_at: '2026-10-14T00:00:00Z',
+        decision: 'approved' as const,
+        promotion_decisions: {
+          approved_fields: ['ports', 'engineering_profile'],
+          evidence_acknowledged: true,
+          product_role: 'monitor' as const,
+          category: 'monitor',
+        },
+      };
+      await f.service.submitApproval(f.job.id, approval);
+      const destinationRoot = join(f.root, 'canonical');
+      await mkdir(destinationRoot);
+      const admitted = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
+      expect(admitted.final_result?.write_result.status).toBe('written');
+      const pending = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+      expect(pending.current).toBe(false);
+      await f.service.verifyEngineering(
+        f.job.id,
+        destinationRoot,
+        pending.snapshot,
+        'Fictional engineering verifier',
+      );
+      const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+      const parsed = validateComponentLibraryRecord(verified.record);
+      if (!parsed.ok) throw Error(parsed.errors.join(', '));
+      const record = parsed.value;
+      type Monitoring = NonNullable<
+        Parameters<typeof bindInstalledOperating>[2]['uses'][number]['monitoring']
+      >;
+      const compare = (monitoring: Monitoring) =>
+        bindInstalledOperating(
+          {
+            architecture: {
+              installation: {
+                schema_version: '1.0.0',
+                id: 'fixture.monitor-measured-scope',
+                name: 'Independent measurement scope',
+                status: 'selected',
+                component_instances: [
+                  { id: 'monitor', component_id: record.id, status: 'selected' },
+                ],
+              },
+              power_topology: {
+                domains: [{ id: 'supply', kind: 'dc', nominal_voltage_v: 24 }],
+                bindings: [
+                  {
+                    id: 'monitor.supply',
+                    instance_id: 'monitor',
+                    port_id: 'supply',
+                    domain_id: 'supply',
+                  },
+                ],
+                edges: [],
+              },
+            },
+            requirements: {
+              id: 'fixture.monitor-point',
+              supplies: [],
+              load_states: [],
+              battery_banks: [],
+            },
+            assumptions: [],
+          },
+          [record],
+          {
+            version: 'installed-operating-scenario.v1',
+            uses: [
+              {
+                instance_id: 'monitor',
+                monitoring,
+              },
+            ],
+          },
+        );
+      const status = (value: ReturnType<typeof compare>, code: string) =>
+        value.checks.find((item) => item.code === code)?.status;
+      if (direct) {
+        const current: Monitoring = {
+          quantity: 'dc_current',
+          basis: 'reading',
+          max_error_percent: 0.1,
+          measured_value: 4,
+          temperature_c: 25,
+        };
+        const scoped = compare(current);
+        const strict = compare({ ...current, max_error_percent: 0.05 });
+        const outside = compare({ ...current, measured_value: 11 });
+        expect(status(scoped, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+        expect(status(strict, 'measurement_accuracy_bound')).toBe('BLOCKED');
+        expect(status(outside, 'measurement_accuracy_conditions_applicability_unknown')).toBe(
+          'UNRESOLVED',
+        );
+        captureEngineeringProof('ordinary-fitted-monitor-direct-current', {
+          publication: source,
+          approval,
+          record,
+          outcomes: { scoped, strict, outside },
+        });
+        return;
+      }
+      const current: Monitoring = {
+        quantity: 'dc_current',
+        basis: 'reading',
+        max_error_percent: 0.1,
+        measured_value: 10,
+        temperature_c: 25,
+        measurement_path: 'external_shunt',
+        shunt_current_a: 250,
+        shunt_drop_mv: 75,
+        current_path_a: 260,
+      };
+      const scoped = compare(current);
+      const exceeded = compare({ ...current, current_path_a: 261 });
+      const mismatch = compare({ ...current, shunt_current_a: 500, shunt_drop_mv: 50 });
+      const voltage: Monitoring = {
+        quantity: 'dc_voltage',
+        basis: 'full_scale',
+        max_error_percent: 0.25,
+        measured_value: 24,
+        temperature_c: 25,
+      };
+      const voltageInRange = compare(voltage);
+      const voltageLimit = compare({ ...voltage, max_error_percent: 0.15 });
+      const wrongBasis = compare({ ...voltage, basis: 'reading' });
+      const voltageOutside = compare({ ...voltage, measured_value: 36 });
+      expect(status(scoped, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+      expect(status(scoped, 'measurement_shunt_explicit_limit')).toBe('ELIGIBLE');
+      expect(status(exceeded, 'measurement_shunt_explicit_limit')).toBe('BLOCKED');
+      expect(status(mismatch, 'measurement_accuracy_shunt_applicability_unknown')).toBe(
+        'UNRESOLVED',
+      );
+      expect(status(mismatch, 'measurement_shunt_limit_applicability_unknown')).toBe('UNRESOLVED');
+      expect(status(scoped, 'measurement_calibration_unmodeled')).toBe('UNRESOLVED');
+      expect(status(voltageInRange, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+      expect(status(voltageLimit, 'measurement_accuracy_bound')).toBe('BLOCKED');
+      expect(status(wrongBasis, 'measurement_accuracy_basis_unknown')).toBe('UNRESOLVED');
+      expect(status(voltageOutside, 'measurement_accuracy_conditions_applicability_unknown')).toBe(
+        'UNRESOLVED',
+      );
+      captureEngineeringProof('ordinary-fitted-monitor-shunt', {
+        publication: source,
+        approval,
+        record,
+        outcomes: {
+          scoped,
+          exceeded,
+          mismatch,
+          voltageInRange,
+          voltageLimit,
+          wrongBasis,
+          voltageOutside,
+        },
+      });
+    },
+  );
+  it('preserves independently worded terminal evidence through structural review and separate engineering verification', async () => {
+    const source = `<html><head><script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Invented Labs","url":"https://example.test"},{"@type":"Product","name":"Bridge Wren","sku":"BW-19","additionalProperty":[{"@type":"PropertyValue","name":"Nominal voltage","value":"24 V"}]}]}</script></head><body><main><h1>Bridge Wren</h1><p>Supply lugs take: 18 to 32 VDC.</p><p>Delivered rail: 12 to 14 VDC.</p><p>Energy traverses: From feed to load; isolated.</p></main></body></html>`;
+    const f = await fixture(source, 'Bridge Wren', 'BW-19');
+    const document = f.p.document_extractions.find((entry) =>
+      entry.blocks.some((block) => block.content === 'Supply lugs take: 18 to 32 VDC.'),
+    )!;
+    const cite = (wording: string) => {
+      const block = document?.blocks.find((entry) => entry.content === wording);
+      if (!block) throw Error(`Missing retained fixture text ${wording}`);
+      return { document_id: document.id, block_id: block.id, quote: wording };
+    };
+    const model = cite('Bridge Wren');
+    const statement = (label: string, value: string, composition_label: string) => {
+      const wording = `${label}: ${value}.`;
+      return {
+        label,
+        value,
+        wording,
+        citations: [cite(wording)],
+        applicability: { relationship: 'text_heading' as const, citation: model },
+        mapping: {
+          kind: 'component_structure' as const,
+          target: 'component_structure' as const,
+          composition_label,
+        },
+      };
+    };
+    const request = {
+      expected_review_snapshot: reviewPackageSnapshot(f.p.review_package),
+      actor_label: 'Fictional source reviewer',
+      intent: {
+        version: 'human-adjudication.v1' as const,
+        group_id: 'fictional.terminal-claims',
+        replaces_fact_ids: [],
+        action: 'add' as const,
+        disposition: 'ready' as const,
+        rationale: 'Review the exact names of the incoming lugs and the delivered rail.',
+        statements: [
+          statement('Supply lugs take', '18 to 32 VDC', 'DC input port feed'),
+          statement('Delivered rail', '12 to 14 VDC', 'DC output port load'),
+          statement(
+            'Energy traverses',
+            'From feed to load; isolated',
+            'DC conversion path forward',
+          ),
+        ],
+      },
+    };
+    const [incoming] = request.intent.statements;
+    await expect(
+      f.service.previewHumanAdjudication(f.job.id, {
+        ...request,
+        intent: {
+          ...request.intent,
+          statements: [{ ...incoming, wording: '18 to 32 VDC' }],
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    const preview = await f.service.previewHumanAdjudication(f.job.id, request);
+    expect(preview.candidate?.ports).toEqual([
+      { id: 'feed', domain: 'dc', direction: 'input', voltage_v: { min: 18, max: 32 } },
+      { id: 'load', domain: 'dc', direction: 'output', voltage_v: { min: 12, max: 14 } },
+    ]);
+    expect(preview.candidate?.power_paths).toEqual([
+      {
+        id: 'forward',
+        capability_id: 'forward',
+        from_port: 'feed',
+        to_port: 'load',
+        isolated: true,
+      },
+    ]);
+    const saved = await f.service.recordHumanAdjudication(f.job.id, request);
+    const replay = await f.make().getJob(f.job.id);
+    expect(artifactDigest(replay)).toBe(artifactDigest(saved));
+    expect(replay.approval).toBeUndefined();
+    const prepared = replay.preparation;
+    if (prepared?.status !== 'review_ready')
+      throw Error('Expected a prepared structural candidate');
+    await f.service.submitApproval(f.job.id, {
+      schema_version: '1.0',
+      artifact_kind: 'approval',
+      id: 'approval.fictional.bridge-wren',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'fixture.admission-reviewer',
+      reviewed_at: '2026-10-14T00:00:00Z',
+      decision: 'approved',
+      promotion_decisions: {
+        approved_fields: ['ports', 'power_paths', 'capabilities'],
+        evidence_acknowledged: true,
+        product_role: 'dc_dc_converter',
+        category: 'converter',
+      },
+    });
+    const destinationRoot = join(f.root, 'canonical');
+    await mkdir(destinationRoot);
+    const admitted = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
+    expect(
+      admitted.final_result?.write_result.status,
+      JSON.stringify(admitted.final_result?.write_result.issues),
+    ).toBe('written');
+    const verification = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(verification.current).toBe(false);
+    await f.service.verifyEngineering(
+      f.job.id,
+      destinationRoot,
+      verification.snapshot,
+      'Fictional engineering verifier',
+    );
+    const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(verified.current).toBe(true);
+    expect(verified.record.ports).toEqual(preview.candidate?.ports);
+    expect(verified.record.power_paths).toEqual(preview.candidate?.power_paths);
+  });
+
   it('fails the separately invoked retained-byte replay on tampered or missing private snapshots', async () => {
     const f = await fixture();
     const capture = f.p.captures.find((c) => c.disposition === 'authoritative')!;

@@ -1,6 +1,7 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve, join, basename, relative, isAbsolute } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve, join, basename } from 'node:path';
 import { createHash } from 'node:crypto';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   HttpSourceCaptureAdapter,
   extractDocumentAsync,
@@ -19,7 +20,7 @@ const selected = inventory.products.filter((p) => selectedIds.includes(p.id));
 if (new Set(selectedIds).size !== selectedIds.length || selected.length !== selectedIds.length)
   throw new Error('Unknown or repeated exact investigation ID');
 
-function outputRoot() {
+async function outputRoot(create = false) {
   if (!process.argv.includes('--output')) throw new Error('Explicit private --output required');
   const root = resolve(option('--output'));
   // This tool owns one named private campaign directory, not canonical data or
@@ -33,10 +34,7 @@ function outputRoot() {
     throw new Error(
       'Use an explicit engineering-corpus-wave1-private directory outside canonical paths',
     );
-  const rel = relative(resolve('.'), root);
-  if (!isAbsolute(rel) && !rel.startsWith('..'))
-    throw new Error('Private manufacturer bytes must stay outside this checkout');
-  return root;
+  return prepareReviewArchiveDirectory(resolve(import.meta.dirname, '..'), root, { create });
 }
 
 if (mode === 'inventory') {
@@ -68,8 +66,7 @@ if (mode === 'inventory') {
   );
 } else if (mode === 'capture') {
   if (!selected.length) throw new Error('Explicit bounded --ids required');
-  const root = outputRoot();
-  await mkdir(root, { recursive: true });
+  const root = await outputRoot(true);
   const adapter = new HttpSourceCaptureAdapter();
   // Sequential capture deliberately shares no mutable extraction state. The
   // existing transport owns byte/time/redirect bounds; campaign adds no quotas.
@@ -115,7 +112,7 @@ if (mode === 'inventory') {
   }
 } else if (mode === 'extract') {
   if (!selected.length) throw new Error('Explicit bounded --ids required');
-  const root = outputRoot();
+  const root = await outputRoot();
   for (const p of selected) {
     const m = JSON.parse(await readFile(join(root, `${p.id}.capture.json`), 'utf8'));
     if (
@@ -162,7 +159,7 @@ if (mode === 'inventory') {
   }
 } else if (mode === 'prepare-production') {
   if (!selected.length) throw new Error('Explicit bounded --ids required');
-  const root = outputRoot();
+  const root = await outputRoot();
   for (const p of selected) {
     const m = JSON.parse(await readFile(join(root, `${p.id}.capture.json`), 'utf8'));
     if (m.status !== 'success' || m.body_file !== `${p.id}.source`)
@@ -237,7 +234,7 @@ if (mode === 'inventory') {
 } else if (mode === 'prepare-pv' || mode === 'prepare-tracker') {
   if (selected.length !== 1 || !process.argv.includes('--model'))
     throw new Error('prepare-pv requires one --ids and exact --model');
-  const root = outputRoot();
+  const root = await outputRoot();
   const p = selected[0];
   const m = JSON.parse(await readFile(join(root, `${p.id}.capture.json`), 'utf8'));
   if (m.status !== 'success' || m.body_file !== `${p.id}.source`)

@@ -70,12 +70,12 @@ export interface PvReference {
 /** Installation-qualified controller-wide limits apply across every active
  * tracker. Grouping alone conveys neither electrical isolation nor limits. */
 export interface PvControllerLimits {
-  maximum_total_input_w: EngineeringValue<'W'>;
-  maximum_total_operating_a: EngineeringValue<'A'>;
-  maximum_total_isc_a: EngineeringValue<'A'>;
-  maximum_battery_backfeed_a: EngineeringValue<'A'>;
-  tracker_inputs_isolated: { value: boolean; evidence_ids: string[] };
-  output_clipping: { value: boolean; evidence_ids: string[] };
+  maximum_total_input_w?: EngineeringValue<'W'>;
+  maximum_total_operating_a?: EngineeringValue<'A'>;
+  maximum_total_isc_a?: EngineeringValue<'A'>;
+  maximum_battery_backfeed_a?: EngineeringValue<'A'>;
+  tracker_inputs_isolated?: { value: boolean; evidence_ids: string[] };
+  output_clipping?: { value: boolean; evidence_ids: string[] };
 }
 export interface PvTracker {
   id: string;
@@ -88,6 +88,9 @@ export interface PvTracker {
   /** Proposed quantity, not proof. The consumer independently checks basis
    * provenance; current durable production adjudication has no basis member. */
   operating_max_basis?: 'voc_envelope' | 'vmp_envelope' | 'source_defined_unmodeled';
+  /** Opt-in source row replay. Engineering use still requires the content-bound
+   * canonical record and publication lineage for this exact voltage value. */
+  operating_max_basis_evidence?: 'pv-operating-voltage-basis.v1';
   operating_min_v?: EngineeringValue<'V'>;
   start_headroom_v?: EngineeringValue<'V'>;
   run_headroom_v?: EngineeringValue<'V'>;
@@ -189,6 +192,8 @@ export interface BatteryTemperatureRange {
   unit: 'degC';
   measurement_point: 'battery_cell' | 'ambient' | 'unknown';
   prerequisite: 'after_heating' | 'none' | 'unknown';
+  /** Binds native publication grammar to exact retained and verified evidence. */
+  source_basis_evidence?: 'battery-operating-publication.v1' | 'battery-operating-publication.v2';
   evidence_ids: string[];
 }
 export interface BankPermission {

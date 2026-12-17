@@ -1,0 +1,393 @@
+# Engineering product contract audit
+
+The product contract starts at the production consumer. A stored quantity is
+ready for engineering use when its meaning, units, owner, source applicability,
+approval and verification all match that consumer's expectations. A fitted
+result also needs independent project evidence. The checks below identify the
+live code that owns those decisions. The retained manufacturer cohort exercises
+the contract after it has been established.
+
+## Product-owned input families
+
+The canonical paths are rooted in `data/schemas/component.schema.json`. A source
+profile is part of the canonical record. Applicable installed ratings still
+depend on the production consumer's authority and scope checks.
+
+| Existing capability | Canonical root or member | Production consumer and required input | Ordinary source path or open binding | Current members |
+| --- | --- | --- | --- | --- |
+| Functional declarations and product role | `product_role`, `capabilities`, `engineering_profile.functional_model`, `engineering_profile.source_specification.facts[].conditions`, `engineering_profile.property_bindings` | `functional-engineering-evaluation.ts` and the installed power evaluator qualify exact functions, modes and interfaces before using any numeric member. Multiple independently supported functions share one component identity. | The authored approval selects the separately reviewed auxiliary function assertion and the properties that apply to each function. Twinway binds its distribution strip and measuring head to one product and a shared supply group, then checks their distinct published temperature limits in one installed evaluation. | R01 |
+| Explicit capability exclusions and named companion inventories | `unsupported_capabilities`, `required_accessories`, `required_converters`, `interfaces` | `product-binding-evaluation.ts` distinguishes an explicit source-backed NO from an unknown capability. `component-library.ts` compares the exact installation inventory, and `installation-purchasing.ts` accounts for required accessories. | Moor passes its exact interface and companion checks, blocks a different converter, and holds when the installed accessory list is missing. Its explicit conversion exclusion blocks the selected Phase 5 predicate only after verification. | R02 |
+| Exact electrical interfaces and directed paths | `ports`, `capabilities`, `power_paths` | `installed-power-evaluation.ts` checks exact instance, endpoint direction, domain and applicable mode. The installation owns edges and operating direction. | Ordinary composition and field approval bind the path to ports from the same publication. Compatible variants or unnamed unrelated ports cannot fill a missing endpoint. | D01, A01, P06 |
+| Native battery data and permitted banks | `battery`, `electrical.nominal_voltage_v`, `capabilities`, `conditional_engineering` | `canonical-battery-charge.ts`, `installed-storage-assembly.ts`, `installed-operational-adequacy.ts` and `battery-power.ts` consume per-unit V, Ah, Wh, charge acceptance and explicit limits by placement. Series or parallel operation depends on the applicable exact installed units. | An exact source declaration binds energy storage to its named bidirectional port. The fitted bank computes energy from the verified voltage and capacity. The Heather dispatch compares actual routed charge to source guidance and the hard ceiling while the charger uses independently supplied project settings. | B01, B02, B03, B06, B07, B08, B11 |
+| Battery discharge, BMS and heating | `battery_discharge_service`, `engineering_profile.battery_operating` | `mission-storage.ts`, `installed-energy-evaluation.ts` and `installed-operating-bridge.ts` use named terminations, V, A, s, repeat interval, sensed °C, state of charge and documented prerequisite. | Source-backed current, thermal range and static BMS evidence have functional review paths. Heater activation and BMS recovery transitions lack an executable model. A cutoff temperature alone cannot exercise either behavior. | B04, B05, B09, B10, B14, B15 |
+| DC regulation and reverse paths | `power_paths[].dc_conversion`, `efficiency_fraction`, `ports[].reverse_input_blocking`, `engineering_profile.functional_model` | `directional-dc-conversion.ts` and `installed-power-evaluation.ts` distinguish rated V/A/W, fixed conversion efficiency, direction and actual project mode. | Ordinary composition binds complete directional envelopes and unconditional published reverse blocking. The fitted Loon consumer takes 75 W at 24 V for the independent 60 W load using its fixed 80% conversion rating. Typical-only evidence remains unresolved as a fixed rating. Wren and Sedge exercise reciprocal paths, the disabled charge direction and bounded reverse voltage. The input-voltage axis for output-power derating needs new engineering behavior. | D01, D02, D03, D04 |
+| PV reference, trackers, current and fault limits | `engineering_profile.pv`, `engineering_profile.trackers`, `engineering_profile.pv_controller_limits`, `ports[].pv_input_limits`, `preterminated_dc_cable` | `engineering-envelope.ts`, `installed-pv-array.ts` and `installed-pv-circuit.ts` require reference W/m², spectrum, measured cells, exact slots, source and return paths, and applicable absolute, operating and fault bounds. | Brook exercises the separate 30 VDC port limit, tracker duties, aggregate power, clipping and the directed DC solar conversion. The fitted Fable module test exercises a 12 A reverse exposure against the published 8 A continuous limit, the clearing envelope and the product's 1 A²s withstand. Shortening the project clearing window blocks that predicate without changing the interruption scope. | P01, P02, P03, P04, P05, P06, P07, P08, P09, P10 |
+| AC source and conversion duty | `ac_equipment`, `ports`, `power_paths`, `physical_connection_model` | `ac-design-fitting.ts`, `ac-fitted-operation.ts` and `installed-ac-system.ts` use VAC, Hz, A RMS, W and VA with separate source, bypass, charger, inverter and synchronized injection boundaries. | Rowan exercises normal same-phase operation with two separately published shares, firmware compatibility and a confirmed link. Linden and Kestrel exercise chronological timed inversion and actual battery receipt. Larch exercises timed synchronized assistance and independent bypass source isolation. Cove exercises timed single-phase bypass and the separately required recovery interval. | A01, A02, A03, A04, A06, A07 |
+| AC conductor identity and transitions | `connection_points`, `physical_connection_model`, `conductive_relationships`, `switching`, `ac_equipment.mode_configurations`, `ac_equipment.transition_service`, `ac_equipment.bond_relationship_id` | `installed-ac-system.ts` reconstructs the selected line and neutral paths, a separately reachable PE path, active bonds, source isolation and state transition evidence. | Cove exercises a reachable shore bond, a miswired PE lead, a switched neutral and static source isolation. Its scheduled 18 ms transfer satisfies a 30 ms tolerance, blocks a 10 ms tolerance and holds without the independent project premise. Its automatic transfer establishes the all-open interval and records interrupted demand. The independently authorized 20 ms interval satisfies a 30 ms load tolerance, blocks at 19 ms and holds without project authority. The Meadow split-phase case exercises both live poles, the shared trip and one measured downstream line-to-line loop. | A03, A05, F01 |
+| Switching and distribution | `ports`, `connection_points`, `conductive_relationships`, `switching`, `conditional_engineering`, `operating_exclusion_controls` and the functional branch count | `installed-power-evaluation.ts` tests actual named positions. `installed-circuit.ts` and `circuit-demand-evidence.ts` require applicable carrying conditions and exact installed control witnesses before reducing duty. `engineering-functions.ts` compares the independently fitted outgoing circuits against the published count. | Reviewed contact carry retains gauge, conductor count, stack, torque and mounting applicability. The routed 300 A predicate compares each of those premises and withholds the rating for a different fitted gauge or count. The captive-key and electrical controller proofs exercise installed sizing with separately authorized states. The electrical proof reconstructs 38 A from 68 A of connected load. Twinway exercises simultaneous branch demand and separate fitted protection on each declared circuit. | S01, F04, F06, F07, R04 |
+| Interrupting and coordination data | `integral_source_protection`, `circuit_protection`, `tested_dc_protection_combinations` | `installed-circuit.ts`, `installed-ac-faults.ts`, `installed-dc-selectivity.ts` and `tested-dc-protection-combination.ts` distinguish continuous current, interruption V/A and dynamics, clearing s, I²t, peak let-through and exact constituent arrangement. | Integral envelopes, scoped fuse curves and published breaker applications have ordinary compositions. An ordinary verified Q7 publication supplies the upstream breaker and its paired test arrangement. The installed predicate withholds credit before separately reviewing the association to the exact publication and two fault studies. With the association it accepts backup interruption while preserving the failed standalone rating. Unverified product evidence withholds credit. Historical V1 combinations keep their original fitted digest. | F01, F02, F03, F05 |
+| Conductors, connectors and installation fit | `connection_points`, `physical_connection_model`, `physical_connectors`, `physical_connector_associations`, `preterminated_dc_cable`, `installation_requirements.terminations` | `installed-circuit.ts`, `installed-parallel-conductors.ts`, `physical-connections.ts`, `pv-mating-assembly.ts` and `installation-connections.ts` require named points, conductor construction, area, material, arrangement and independent measured routing or fastening. | Hawthorn exercises inventory and installed mating. Briar exercises exact paired positions, the relationship's continuous carry, the terminal timed duty, and the published fault and open-leg-response scopes. Preterminated leads, approved construction and torque retain their independent comparisons. | C01, C02, C03 |
+| Monitoring, measurement and control | `measurement`, `interaction_endpoints`, `qualified_values`, `engineering_profile.instrumentation` and `engineering_profile.assembly` | `installed-energy-evaluation.ts` consumes an exact supply/state schedule. `installed-operating-bridge.ts` binds instrument magnitude, accuracy basis and shunt applicability. The installed interaction and communication evaluators bind reviewed relationships to configured endpoints. The catalog validates the separate measurement-target inventory; no installed predicate reads the measurement instances as live sensing or control input. | A connected/disconnected fictional information link and model-scoped accessory requirements execute through ordinary product review. Published logical endpoints, physical mating, firmware applicability, exact control action and source measurement scope stay separate. Using the measurement-target inventory to drive installed control or to execute failed-link transitions requires additional engineering behavior. | M01, M02, M03, M04, M05, M06, M07, M08 |
+| Body geometry, installation settings and procurement | `dimensions_mm`, `weight_kg`, `installation_requirements` | `practical-installation.ts`, `installation-placement.ts`, `installation-purchasing.ts` and configuration consumers reconcile actual locations, clearances, settings, fit, quantities and separately supplied project quotes. | Ordinary review reaches measured clearances, exact kit use and purchasing. Harbor exercises a bypass setting's dependent installed fan choice, an independently configured range value and project cooling capacity. The thermal consumer compares actual dispatch to the published 150 W limit at the applicable ambient. Reconciled dispatch satisfies at 120 W and blocks at 170 W. A mismatched declared point withholds the thermal comparison. | I01, I02, I03, I04, I05 |
+
+Project loads, schedules, selected settings, wiring and routes, environmental
+observations, assembly witness digests, actual commissioned behavior and
+adopted rules remain separately owned. Their absence may hold a fitted result
+without removing an independently supported product observation.
+
+## Structural source review
+
+Preparation V5 adds exact storage port declarations, connector inventory and
+attachments, and parallel DC terminal evidence. It records the preparation
+revision so human review replays the same interpretation. Explicit V4
+preparations retain their prior proposal grammar.
+
+A reviewer chooses the composition label and cites the whole source assertion.
+The value stays as published, including its units and any modeled conditions.
+The source validator checks the original text and model relationship before the
+composer sees an interpreted label. Phrases containing separate or ambiguous
+conditions need a composition rule that preserves those conditions. For example,
+a manual heading can own a statement about incoming supply lugs, while the
+reviewer identifies it as a DC input port. The publication controls the voltage
+envelope. The named port controls which path can use it. The fictional Bridge Wren
+lifecycle covers rejected cropped evidence, saved-source replay, field admission
+and separate engineering verification.
+
+The AC composer groups each named transfer event separately. A published timing
+bound applies to its exact source pair, contact sequence and switch positions.
+Automatic fallback also needs the named all-open position, inverter path,
+readiness and restoration behavior. A neutral-to-PE bond points to two
+conductor-identified terminals on the named relationship. Project lead
+continuity, source grounding and load tolerance remain independent premises.
+
+The breaker composer groups AC or DC ratings by their published application.
+A clearing envelope carries its own fault conditions and is independent of
+continuous carry and interrupting limits. A tested combination requires a test
+designation, exact constituents, tested installation conditions and documented
+electrical envelopes. The project supplies a separately committed association
+against each condition. The production consumer still checks the exact contacts,
+source paths, time constant, voltage, current, clearing and assembly exposure.
+
+The split-phase breaker associates a published one-pole application with its
+explicit reference pole. The other overcurrent contact and the common-trip
+relationship have separate source evidence. The fitted Meadow proof traces
+both live conductors to the load and qualifies interruption and withstand for
+its exact line-to-line fault site. The matched parts without shared-trip
+evidence block that fault decision. The scoped proof leaves other fault sites
+and system-wide fault inventory subject to their own installation evidence.
+
+Residual protection follows the fitted conductor pair. The split line-to-line
+contract declares both sensed live conductors. Each line-to-neutral contract
+declares its distinct line and neutral contacts. The installed consumer
+reconstructs the neutral route and checks for a downstream bond or an
+unseparated protective-earth path. Published waveform, test-current window,
+pickup and time travel with the applicable contact pair. Other electrical duty
+and the independently selected project thresholds remain separate.
+
+A passive fuse-holder assembly owns the exact fuse identity it was tested with,
+its physical form, mount, occupied poles and the two assembly terminations.
+An SCCR marking and a scoped short-circuit test have separate inputs. An
+incomplete test leaves the passive assembly and valid terminal ratings
+reviewable, while the installed SCCR comparison stays unresolved until its
+fault dynamics and voltage window are available.
+
+The exact external DC source needs a published generating capability bound to
+its named output port. Its fitted source alias defines one bus boundary without
+adding a conductive edge. A separately reviewed non-sinking limit applies to
+that source while the project selects reciprocal charge and supply paths and
+commits their mutually exclusive availability. The Wren and Sedge comparison
+satisfies 24 V, blocks a disabled charging direction and blocks 25.5 V against
+the published 25 V limit. A publication held before engineering verification
+leaves the reverse-current decision unresolved.
+
+A product-wide fixed conversion efficiency can qualify the published single
+DC path. The exact source must separately identify that path and bound the
+efficiency across its stated operating range. A typical measurement remains
+reviewable without establishing a fixed loss model. Path-owned efficiency
+takes precedence when the consumer has a complete directional rating.
+
+An energy-storage declaration identifies the exact bidirectional DC port and
+its stored-energy function. A nominal voltage, nominal capacity or port alone
+does not establish that function. The production dispatch uses the approved
+and separately verified capability to calculate bank energy. Actual regulated
+current is evaluated after route loading and project control. The Heather
+source publishes an 8 A continuous ceiling and 6 A recommendation. A separate
+charger publication owns the 20 A source rating. A 400 W source resource, 80%
+loaded efficiency and 80 W coincident load independently establish the
+dispatch. The fitted acceptance passes at 6 A, reaches the hard ceiling with
+an advisory at 8 A, and blocks 10 A. Source protection and discharge coverage
+continue to require their own fitted evidence.
+
+The authored Heather profile uses the same prepared publication and exact
+identity as the separately composed charging limits and matched-bank
+declaration. The operator selects each additional field for the combined
+approval. The admission service replays the original field evidence. The
+fitted charge case satisfies the cell temperature limit at 20 °C and blocks
+4 °C. The low-voltage reconnect prerequisite blocks at the published 22 V and
+satisfies at 22.1 V. A second independently specified resource level supplies
+16 A and the published 14 A overcurrent threshold blocks that point. The 8 A sustained ceiling
+retains its separate decision and rating.
+
+The compatibility readers treat an admitted companion or interface list as
+complete. The publisher must explicitly assert completeness before the
+composer supplies that list. A block attributable to an explicit capability
+exclusion requires exact, current source authority.
+
+Two groups with the same electrical direction can have distinct functions.
+An authored publication can bind a group to its explicit functional role with
+a reviewed group-owned fact. The preparer and replay validator use that claim
+to distinguish monitor supply from sense and the two bidirectional sides of a
+disconnect. The grouping does not supply a pinout, physical mating, or circuit
+protection. Product-scoped author fact IDs keep the installed evidence trace
+unambiguous between the two separately reviewed products.
+
+In an authored multifunction product, the catalog role remains a property of
+the whole product. The admission request separately selects exact auxiliary
+function assertions already accepted in source review. Numeric and descriptive
+engineering properties carry the published function as a text
+`function_scope` condition when admitted alongside those functions. The
+canonical value preserves that condition, and the functional evaluator consumes
+it against the selected canonical function before evaluating project
+conditions. A project-supplied label cannot select a different source scope.
+Two functions can share one declared terminal group when they agree on its
+domain and direction. A common port omits a general voltage rating when the
+individual function envelopes differ. Physical joints and simultaneous
+capacity still depend on their own evidence and installed consumers.
+
+Parallel DC terminal permission binds two published same-pole positions to
+their named common relationship. A scoped fault claim supplies VDC, A²s, s and
+the maximum DC time constant in ms together. A separate open-leg response
+needs a permitted pair on that port and its own maximum current and response
+time. A complete topology remains available when an optional fault test is
+incomplete. Current sharing, leg impairment and fault exposure come from the
+installed project. A physical connector family and panel marking remain
+available when an attachment lacks an exact published target. Attachment
+evidence does not establish a fitted mate, pinout or protocol.
+
+Circuit service rows bind draw, supplied capacity and maximum acceptance
+independently to the exact named port. A directed conversion load also needs
+an exact path and its named output envelope. A scheduled state does not
+establish noncoincidence. The reviewed controller must declare every energized
+state and the installation must witness its connections to the fitted loads.
+
+The ordinary authored admission service now accepts the core's existing
+functional preparation alongside separately reviewed supporting fact IDs.
+This connects conditional modes, peak duty, ambient curves and altitude
+relationships to the same admission snapshot as the selected function. The
+runtime tests admit and verify exact firmware, peak, recovery, altitude and
+thermal-curve evidence from a fictional converter application sheet. The
+forward-mode consumer resolves firmware 1.15, 1.9 and an unknown version
+independently. The continuous-power consumer interpolates a published segment
+at the corrected ambient. The timed consumer compares the separately published
+peak and recovery. The directional-mode and generic peak/curve branches are
+separate in the existing model. Evaluating both in one operating point requires
+defined planned-duty scope, evidence precedence and joint evaluation semantics.
+
+The controller-wide PV envelope and each physical port can retain independent
+limits. Aggregate operating current, aggregate short-circuit current, shared
+power, clipping, battery backfeed and tracker isolation have separate source
+owners. Without published isolation, the reverse-exposure calculation keeps all
+potential contributing trackers in its upper bound. The fitted control path
+needs shared power and clipping evidence before allocating regulated output.
+
+## Completion evidence
+
+Each row needs traceable source, schema and consumer evidence. The V4 member
+ledger records the narrower predicates already exercised. A fixture is counted
+as fitted only for the decisions reached with independently supplied installation
+inputs. A verified field or an isolated arithmetic comparison is evidence for
+its own layer. See the current architectural closure for dispositions and precise boundaries.
+
+### Fitted evidence added after the V4 ledger
+
+| Product member and canonical ownership | Ordinary verification and actual decision | Checkpoint observation | Current members |
+| --- | --- | --- | --- |
+| `ac_equipment` timed inverter output, short duty, bypass and simultaneous battery input | `ordinary-fitted-timed-inversion` qualifies the Kestrel 1,020 W event and the measured battery route. `ordinary-fitted-timed-opposed-inverters` uses two admitted Linden profiles with a separate timing-link publication, proving both fitted battery routes and withholding qualification before the secondary is verified. Cove supplies its timed bypass rating separately. Recovery passes at 90 s and blocks at 30 s. The fitted branch carries about 5.26 A. Its 7 A transient qualifies the 1 s event, and its 4 A continuous limit blocks the 1.75 s event after the published 1.5 s allowance expires. | Existing timed split-phase support includes inversion and qualified assist. Split-phase timed bypass and same-phase coordinated timed inversion need separate phase/contact, group and source-recovery models. | A02, A07 |
+| `ac_equipment.split_phase.passthrough`, `charging` and `power_assist` phase, timed and isolation contracts | `ordinary-fitted-timed-assist` exercises an independently authored project occurrence with the ordinary admitted Larch converter in the exact fitted instance. The actual fitted energy and split-phase transient decisions satisfy the scheduled occurrence. The fault-isolation comparison holds before the exact study association and satisfies with it. Widening the independently studied input exposure to 1,050 A blocks the published 1,000 A scope. Pre-verification content withholds the fitted result. The separately fitted shore bypass passes when the verified product publishes physical inverter separation and blocks with an independently verified variant that omits it. | Source protection and project fault coverage remain separately evaluated. | A03, A04, F01 |
+| `ac_equipment` split-phase residual pickup and time, conductor sensing and contact topology | Meadow compares the published 25 mA line-to-line pickup against 30 mA and 20 mA thresholds. The fitted line-to-neutral routes use their own sensed line and neutral cut. At a 27 mA project threshold, line 1 satisfies its 26 mA pickup and line 2 blocks at 28 mA. Line 2 satisfies a 30 mA requirement. Removing common trip blocks the separate line-to-line fault decision. | Verify corresponding source-side fault limits for equipment with other switching and supply arrangements. | A05, F01, F02 |
+| `circuit_protection` exact Q7 breaker overload, service ride-through and coordination curves | Q7 accepts its 0.1 s overload envelope against 0.2 s and blocks 0.09 s. Its startup non-operation window qualifies 110 A for 0.05 s and leaves 121 A unresolved. Alder qualifies the recurring 14 A event at a 0.6 s interval and holds at 0.4 s against the published 0.5 s minimum. Meadow applies admitted feeder and branch curves and an independent V2 selection. Line-to-line selectivity is full on both selected poles with common trip. It is unresolved where the product lacks common trip. Both line-to-neutral cases use their own exposure and curve. | Standalone pre-arcing and peak let-through have canonical validation and source scopes. The current standalone protector consumers use interruption and total clearing. The exact tested-combination consumer reads its own peak and I²t fields. | F02, F03, F05 |
+| `physical_connection_model.parallel_dc_connections`, `parallel_dc_shutdown` and exact contact and terminal ratings | `ordinary-fitted-parallel-conductors` uses separately verified Briar ratings in the installed shared pair. The consumer reconstructs 50 A after opening one leg and applies a 0.1 s latch-off bound. The unverified publication withholds the pair's authority. | Match further port and fault arrangements only where the source and project each establish their scope. | C02 |
+| `physical_connectors` and `physical_connector_associations` | `ordinary-fitted-connector-inventory` binds Hawthorn's published terminal assembly to a declared port, preserves the reserve marking while its family and competing attachments are held, and exercises satisfied, unresolved and reversed-polarity installed mates. | Installed mating, pinout and any protocol require independent evidence. | C03 |
+| `circuit_protection` passive fuse-holder assembly | `ordinary-fitted-fuse-holder` and `ordinary-fitted-ac-fuse-holder` use the exact fuse manufacturer and part, form factor, mounting, number of occupied poles, scoped SCCR and both terminations. The AC case uses source-owned frequency and RMS power-factor conditions. Both branches accept one occupied pole, block two and withhold the decision before separate engineering verification. | Match additional documented fuse sizes and mounting layouts through the same contract when the publication owns each exact assembly. | F01, F03 |
+| `qualified_values` monitor supply and whole-device operating footprint | The Bracken schedule uses separate active, standby and quiescent claims at the published voltage, yielding 12 Wh, 6 Wh and 3 Wh. A display-only state cannot establish whole-device standby. A differing supply leaves the comparison unresolved. | Reconcile the existing operating schedule consumers for their other instrument and controller duties. | M01, M05, M08 |
+| `engineering_profile.instrumentation` exact measurement quantities, denominator, range, ambient, measurement circuit and fitted shunt | `ordinary-fitted-monitor-shunt` reviews each native Birch specification row, admits the composed profile and verifies it separately. The installed consumer qualifies 0.05% of reading and 260 A on the published 250 A/75 mV shunt. It blocks 261 A and withholds those ratings when the shunt changes. A separately reviewed 0.2%-of-full-scale voltage accuracy satisfies a 0.25% requirement and blocks 0.15%. A reading-based requirement and an out-of-range measured point leave applicability unresolved. `ordinary-fitted-monitor-direct-current` separately exercises Juniper's 0.08%-of-reading accuracy on a direct DC path. | Automatic calibration behavior requires a new model. The current functional checks evaluate independently reported zero calibration, reference shunt settings and the exact sense relationship. | M06 |
+| `engineering_profile.functional_model` exact monitor supply and sense and disconnect contact roles | `ordinary-fitted-functional-terminal-roles` uses separately reviewed Narrows products in the installed project. The fitted monitor checks its 200 A/50 mV reference, zero calibration, measured magnitude and sense connection. The disconnect checks the published 20 V threshold after 5 s. The 4 s point leaves the prior state unresolved. The 5 s point satisfies the expected open-state comparison and rejects a reported closed state. Unverified publications withhold the product-owned decisions. | Automatic switching evidence checks the reported state and published triggering prerequisite. Simulating controller state transitions across independent unobserved intervals would require a new behavior contract. | S01, M06, R01 |
+| Functional profile exact firmware, timed recovery, altitude and continuous thermal curves | `ordinary-functional-firmware` evaluates exact forward applicability. `ordinary-functional-environment` supplies 144 W against the verified 150 W/5 s maximum, with 30 s at half-load required. The verified 120 W base and exact 50 °C/100% and 70 °C/50% anchors qualify 90 W at 60 °C effective ambient and block 91 W. | Functional source applicability and environmental predicates use common evaluation code. The timed conversion, inverter output, transfer contact and synchronized assist routes have separate role-specific evidence. Combining conditional mode selection and thermal or timed derating in one operating point requires a joint behavior contract. | D02, R03 |
+| `engineering_profile.functional_model` combined inverter, charger and AC transfer paths | `ordinary-fitted-functional-shore-budget` reviews ShoreMate's programmable 85–136 V AC span and separately supplies a 105–130 V project window, a 192 W charge point and 5 A coincident bypass load. Actual input reconciles to 7 A. An 8 A shore budget satisfies and 6 A blocks. A window outside the published span and a point below the selected window block their own comparisons. The source-specific neutral relay admits an open bond on shore supply, blocks a second bond and accepts the closed inverter bond. | This functional receipt compares configuration, duty and reported bond state. Cove and Larch separately exercise physical AC conductor paths, protective earth, timed transfer and source isolation. | A01, A03, A04, A05 |
+| `engineering_profile.functional_model` on one distribution and monitoring product | `ordinary-fitted-distribution-ways` verifies two independently protected 24 V branches and an explicit 5 A budget. It blocks three declared ways, excess simultaneous load and an over-limit fitted branch fault. A missing branch circuit remains unresolved. At 40 °C the fitted distribution strip satisfies its own range and the measuring head blocks on its own range, even when the project supplies a different scope label. Both functions share the reviewed FEED terminal group. | The 30 A recommendation ceiling is retained under `distribution.maximum_upstream_protection_a`. The current functional consumer compares branch count and fitted protection and conductor witnesses. It has no installed decision applying that separate published ceiling to a selected upstream device. Such a decision needs exact feeder-device association and a defined coordination predicate. | F04, F06, F07, R01 |
+| Reviewed interaction control claim, exact firmware and installed prerequisites | Fenwick's three source publications identify a controller command, receiver firmware, an armed setting and a required shared-network relay. The relationship is separately approved and read back from an isolated write after the endpoint records are independently verified. The actual control requirement passes with matching installed firmware, setting and intermediary. Different firmware, missing intermediary evidence and a disarmed setting withhold control availability for distinct causes. | Firmware negotiation and transitions after link failure require new behavior. A partial intermediary inventory leaves completeness unresolved. | M03, M04, M07 |
+
+
+## Current architectural closure
+
+The member entries below control the assessment. The earlier capability and
+fitted tables preserve checkpoint descriptions. Their final column points to
+current member IDs. The historical crosswalk covers all 61 requirement names,
+including the earlier umbrella rows. Historical columns and evidence remain
+in the manufacturer reconciliation ledger and prior packages.
+
+Each member has one classification. Split entries keep existing decisions
+independent from proposed behavior and missing evidence.
+
+1. Existing production decision connected through the canonical source lifecycle.
+2. Existing architecture connected with remaining automatic interpretation for particular wording or layout.
+3. Existing architecture connected with missing publication or independent project evidence.
+4. Existing production decision missing a representation, ordinary source or admission path, consumer binding or its required execution evidence.
+5. New or previously unimplemented engineering behavior.
+6. Project-owned, advisory or outside the product-owned engineering contract.
+
+The composition column uses **N** for normal semantic or scalar qualification
+and field approval, **S** for structural source review and deterministic
+composition, and **A** for source-grounded authored import. A retains the exact
+publication/model, whole-source digest and precise locator alongside original
+wording or declared value reconstruction, unit, normalized value, operating
+conditions, and supporting groups or relationships. The local operator command
+previews and attaches this unreviewed input to the normal durable job. Source
+and role reviews remain explicit. The existing admission preview reconstructs
+the selected typed facts into a standard candidate. Product approval binds
+the review package and exact selected fields. The ordinary guarded writer
+and separate content verification govern the resulting record.
+
+**V** requires exact-source field or profile approval, ordinary admission or
+approved amendment, and current separate engineering verification. **R** also
+requires an approved, exact, content-bound relationship for its verified
+endpoint records. **P** denotes independent project inputs or authority. A
+source diagnostic can show a contradiction without proving a fitted success.
+The receipt column names inspection payload keys or fitted test receipt IDs.
+It also names relevant regression tests for independent project-owned behavior.
+
+### Current members
+
+| ID | Requirement | Category | Production consumer and required member | Canonical representation | Generic source fact or reviewed interpretation | Composition and admission | Approval and verification | Actual execution or precise boundary |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B01 | Battery chemistry | 1 | engineering-functions.ts charging connection .chemistry | engineering_profile.source_specification and battery.chemistry | chemistry text for exact battery, source domain none or DC | A typed source fact or N canonical chemistry for catalog identity | V | ordinary-fitted-charger-battery fitted_charge_settings compares LiFePO4 with independently configured LiFePO4 and AGM |
+| B02 | Battery nominal voltage | 1 | battery-power.ts deriveNativeBatteryUnit and installed-energy-evaluation.ts battery bank basis | electrical.nominal_voltage_v and operating-point system_voltage_class | nominal_voltage in V. Independent system_voltage_class in V | A functional battery scalar projection or N named battery voltage | V | ordinary-fitted-charger-battery Heather 24 V nominal storage and fitted 24 V route |
+| B03 | Battery charge and energy capacity | 1 | battery-power.ts deriveBatteryBank and installed-energy-evaluation.ts | battery.nominal_capacity_ah and battery.nominal_energy_wh | capacity Ah, energy Wh under exact published reference | A functional battery scalar projection or N named battery capacity admit verified unit values | V | synthetic_battery_hard_charge and ordinary-fitted-charger-battery use Heather 100 Ah in an independently declared fitted bank |
+| B04 | Continuous discharge rating | 1 | mission-storage.ts and engineering-functions.ts battery discharge | battery_discharge_service and source_specification discharge_current | named supplying port, continuous A, applicable V, temperature, SOC and BMS premises | S named battery discharge service or A typed source scope | V | synthetic_battery_operating and accepted E10 independent fitted bank port case |
+| B05 | Timed discharge and repeat duty | 1 | mission-storage.ts scheduled and repeated battery discharge | battery_discharge_service timed envelopes | peak A, permitted seconds and minimum repeat interval on exact supplying port | S compose exact publication duty and repeat conditions | V | synthetic_battery_operating and engineering-core dc-design-mission and e10-independent-validation fitted storage duties |
+| B06 | Battery charge target and float | 1 | engineering-functions.ts charging connection .charge_setpoint and .charge_voltage | engineering_profile.source_specification and property_bindings | bulk_absorption_range V and separate hard charge_voltage_max V on exact battery | A accepted stage and ceiling assertions selected independently. Authored selection can also carry N voltage fields | V | ordinary-fitted-charger-battery passes 27 V, rejects 25.4 V for absorption, blocks the 29 V absolute exceedance and holds before verification. Stage coordination and float limits are B13 and B14 |
+| B07 | Recommended charge current | 1 | canonical-battery-charge.ts recommendation branch and routed-current.ts | battery.charge_current.recommended_a and scoped conditional acceptance | recommended A independent of hard output and BMS bounds | N charge-current mapping or S conditional battery-bank composition | V | ordinary-fitted-charger-battery Heather warns above 6 A while the 8 A hard limit still admits the routed current |
+| B08 | Charge current limit and protection | 1 | canonical-battery-charge.ts hard limit and engineering-functions.ts charge connection .charge_current | battery.charge_current.maximum_continuous_a, protection_limit_a and source_specification charge_current | battery-owned continuous A and independent protection A. Fitted charger setpoint remains project input | N exact typed limits or A functional charge_current | V | ordinary-fitted-charger-battery blocks the continuous exceedance and separately blocks 16 A against the published 14 A protection limit |
+| B09 | Cell and ambient charging temperature | 1 | installed-operating-bridge.ts battery operating and engineering-functions.ts battery temperature | engineering_profile.battery_operating, source_specification and conditional_engineering | °C interval and named sensing location, explicit heater prerequisite where applicable | S native battery operating or A exact typed range with measurement_point and conditions | V | synthetic_battery_operating plus ordinary-fitted-charger-battery temperature point against 5–40 °C at the cell |
+| B10 | BMS trip and recovery, heater | 1 | engineering-functions.ts static BMS operating predicates and installed-operating-bridge.ts sourced prerequisite | engineering_profile.battery_operating and source_specification BMS quantities | typed cutoff and reconnect V, trip_kind, Celsius and heater condition | A exact independent source assertions or S reviewed operating interval/condition | V | ordinary-fitted-charger-battery static low-voltage recovery comparison blocks 22 V and accepts 22.1 V. Dynamic behavior is B15 |
+| B11 | Series and parallel assembly permissions | 1 | installed-storage-assembly.ts and installed-operating-bridge.ts fitted permissions | conditional_engineering battery_bank and allowed_series_count and allowed_parallel_count | same-model counts and explicit simultaneous permission, with project member identities separately supplied | S compose source branch and member counts. A can include exact reviewed prepared battery publication fields | V | synthetic_battery_operating and synthetic_battery_hard_charge exercise separately admitted permissions in a fitted bank |
+| D01 | DC conversion input and output | 1 | directional-dc-conversion.ts and installed-power-evaluation.ts exact power edge | ports, capabilities and power_paths[].dc_conversion | exact endpoints and independent V, A and W envelopes by direction and mode | S path grammar or A typed port groups and directed mode preparation | V | ordinary-fitted-fixed-dc-efficiency and synthetic_dc_switching use separately rated selected endpoints |
+| D02 | DC conversion efficiency and mode | 1 | installed-power-evaluation.ts loss and engineering-functions.ts mode applicability | efficiency_fraction, power_paths[].dc_conversion and functional_model.operating_modes | single-path fixed fraction with exact applicability or path-specific efficiency. Typical/peak hold | N fixed single DC guarantee, S path rating or A condition-bound mode facts | V | ordinary-fitted-fixed-dc-efficiency at verified 80% needs 75 W input for 60 W. Ordinary-functional-firmware contrasts exact and unestablished modes |
+| D03 | DC conversion input voltage derating | 5 | directional-dc-conversion.ts compares independently bounded input V and output W. The engineering-functions.ts thermal_curve uses temperature | power_paths[].dc_conversion and thermal_curve retain their individual axes | available output W indexed by input V would be a new executable axis | Held. Source observations may remain reviewable | — | ordinary-functional-environment exercises the existing ambient/altitude model while retained MEAN WELL W and V remain separate |
+| D04 | Reverse and off-state conduction | 1 | installed-power-evaluation.ts reverse boundary and conditional-operating-modes.ts availability | ports[].reverse_input_blocking, power_paths and functional_model.operating_modes | bounded non-sinking input V and function/direction/firmware-specific published availability | S source port reverse declaration and reciprocal paths or A conditional mode preparation | V | synthetic_dc_switching Wren/Sedge reconstructs reversed exposure and disabled charging direction. Ordinary-functional-firmware supplies conditional applicability |
+| P01 | PV open-circuit voltage and MPP voltage | 1 | engineering-envelope.ts temperature and installed-pv-array.ts envelope binding | engineering_profile.pv.voc_v and vmp_v | V at exact source cell temperature, irradiance, spectrum and model | S PV reference tuple or reviewed semantic member and composition | V | synthetic_pv_voltage Trillium/Brook exact replay, cold/open-circuit rejection and hot operating comparisons |
+| P02 | PV short-circuit and MPP current | 1 | engineering-envelope.ts tracker and terminal current. The installed-pv-circuit.ts physical branch | engineering_profile.pv.isc_a and imp_a, tracker terminal limits | A at source reference. Exact terminal/slot limit. Project upper factors | S PV tuple and named terminal quantities | V | synthetic_pv_voltage exact terminal Isc/Imp. Ordinary-fitted-pv-reverse tests a physical string and clearance exposure |
+| P03 | PV rated power and reference basis | 1 | engineering-envelope.ts conditional_pv_power. The pv-controller-operating.ts shared limit | engineering_profile.pv.pmax_w and reference basis. Trackers[].power_limits | W, cell °C, W/m², spectrum, reference uncertainty and battery-class controller limit | S explicit PV reference tuple, uncertainty and tracker power group | V | synthetic_pv_voltage reference power 75.75 W with 1% uncertainty and exact battery-class limit |
+| P04 | PV voltage coefficient and uncertainty | 1 | engineering-envelope.ts Voc/Vmp temperature and uncertainty bounds | engineering_profile.pv.coefficients.voc/vmp and uncertainty_fraction.voc/vmp | signed %/K, fraction/K or V/K, named coefficient cell range and quantity-specific uncertainty | S PV composition pairs independently cited, exact-edition domain and coefficient rows | V | synthetic_pv_voltage exercises a joined Vmp validity row, separate uncertainty, and a cold point outside the source domain |
+| P05 | PV current and power coefficients | 5 | engineering-envelope.ts current uses rated Isc/Imp and project upper factors. Reference_power uses Pmax and uncertainty | engineering_profile.pv.coefficients.isc/imp/pmax are representable and composable | signed quantity-specific temperature slopes and ranges are retained. Deriving temperature-adjusted current/power would need a model | S accepts qualified coefficients with exact source temperature range | V for the retained profile | synthetic_pv_voltage verifies the coefficients survive admission and current/reference power use the existing independent premises. P02 and P03 bind those active consumers |
+| P06 | PV tracker input assignment | 1 | engineering-envelope.ts tracker allocation and installed-pv-array.ts fitted assignment | engineering_profile.trackers[].input_terminal_ids, ports and named paths | same-edition tracker-to-exact-terminal identity and independently fitted string layout | S explicit tracker and terminal groups | V | synthetic_pv_voltage binds primary to pv-in. Ordinary-fitted-pv-reverse uses an exact verified module string and fitted controller |
+| P07 | PV tracker maximum absolute and short-circuit limits | 1 | engineering-envelope.ts absolute Voc and tracker/terminal Isc. The pv-controller-operating.ts exactPvInputChecks | trackers[] voltage/current, terminal_limits and ports[].pv_input_limits | distinct tracker, terminal and physical port V/A boundaries | S same-edition named PV limits and separately approved exact port | V | synthetic_pv_voltage compares the separate 30 VDC port and 45 V tracker limits and independently scoped terminal current |
+| P08 | PV operating range and startup | 1 | engineering-envelope.ts operating envelope and headroom | trackers[].operating_min_v, operating_max_v, operating_max_basis and start/run/restart_headroom_v | named Voc/Vmp interval, startup or restart V over battery and retained source basis | S reviewed PV operating domain and each headroom quantity | V | synthetic_pv_voltage exact retained start and operating limits. Engineering-envelope.test.ts tests run and restart with separate project cell points |
+| P09 | PV reverse limits, fuse and module system voltage | 1 | installed-pv-circuit.ts module fault, reverse and clearing. The engineering-envelope.ts module_system_voltage | engineering_profile.pv physical module limits and preterminated_dc_cable | maximum V, reverse A or A²s with scope, permitted fuse and series count | S same-source explicit PV physical limits. Conductor and fitted fault study separate | V | ordinary-fitted-pv-reverse compares Fable reverse and clearing duty and synthetic_pv_voltage checks the 25 V module limit |
+| A01 | AC V RMS, Hz, W, VA and RMS A | 1 | ac-design-fitting.ts and ac-fitted-operation.ts fitted routes. The engineering-functions.ts exact functional budgets | ac_equipment supply, inversion and passthrough, ports and functional_model | AC voltage/current/frequency, real and apparent output by phase and active path | S native AC envelope or A exact voltage, current, frequency and power quantities | V | synthetic_fitted_ac, synthetic_split_ac_source and ordinary-fitted-functional-shore-budget use separate rated W, VA and RMS A |
+| A02 | AC timed and startup service | 1 | ac-fitted-operation.ts and installed operating chronology | ac_equipment timed inverter and timed bypass duty plus contact duty | W, VA and A, interval and recovery, phase and contact scope | S exact published transient and recovery terms | V | ordinary-fitted-timed-inversion, ordinary-fitted-timed-opposed-inverters and synthetic_fitted_ac_scheduled_transfer timed Cove contact. New AC modes are A07 |
+| A03 | AC transfer and permitted sources | 1 | installed-ac-system.ts transfer sequence and source isolation. The ac-fitted-operation.ts bypass | power_paths, switching, ac_equipment.passthrough and transition_service | named source/outgoing pair, operating V/Hz/A/VA/W and timed state transition | S AC path, exact contact configuration and source-specific transitions reviewed independently | V | synthetic_fitted_ac_scheduled_transfer and synthetic_fitted_ac_automatic_transfer, plus ordinary-fitted-timed-assist separate bypass isolation outcome |
+| A04 | AC charging, assistance and synchronization | 1 | ac-fitted-operation.ts and ac-inverter-coordination.ts shared shore and inverter flows. The engineering-functions.ts shared functional AC input | ac_equipment charging, power_assist, split_phase and coordinated group. Functional_model | measured phase paths, released resource bounds, common synchronization condition and declared charging duty | S native coordinated source claims or A shared input and acceptance programming assertions | V | ordinary-fitted-timed-assist and ordinary-fitted-functional-shore-budget, plus synthetic_published_inverter_coordination |
+| A05 | AC neutral, PE and bonding | 1 | installed-ac-system.ts conductor reachability, mode bonding and source coordination | connection_points, conductive_relationships, switching, mode_configurations and bond_relationship_id | separate line, neutral, PE, effective bond and mode state on exact pair | S AC structural rows or A functional neutral bond comparison only | V | synthetic_fitted_ac_scheduled_transfer Cove with open/closed or miswired return. Synthetic_split_ac_source Meadow independently fitted poles and shared trip |
+| S01 | Contact and selector operation | 1 | installed-power-evaluation.ts contact continuity and installed-circuit.ts conditioned carry | conductive_relationships, switching and conditional_engineering contact carry | named sides, selector states and conductor count, size, stack, torque or mounting conditions | S exact contact-position and source carry rules or A explicit disconnect terminal roles and reported triggers | V | synthetic_dc_switching, ordinary-fitted-contact-carry and ordinary-fitted-functional-terminal-roles |
+| F01 | Protective continuous, interruption and time constant | 1 | installed-circuit.ts and installed-ac-faults.ts fitted fault devices | integral_source_protection, protection and circuit_protection application | exact supplying contact/domain, A, V, DC time constant or applicable AC conditions | S port-owned integral and AC/DC application composition or A bounded breaker/fuse interpretation | V | ordinary-fitted-tested-dc, synthetic_split_ac_source and ordinary-fitted-ac-fuse-holder |
+| F02 | Protection clearing and let-through | 1 | installed-circuit.ts overload and fault clearing, installed-dc-selectivity.ts and protective-device-time-current.ts | circuit_protection.time_current and tested combination clearing/let-through fields | A versus total clearing s, qualified interpolation and applicable dynamics. Tested peak/I²t scoped to assembly | S typed curves and combination publication, A authored bounded protection application | V | ordinary-fitted-breaker-service-curve, ordinary-fitted-tested-dc and synthetic_split_ac_source. Absent standalone models are F05 |
+| F03 | Tested device, holder and conductor combinations | 1 | tested-dc-protection-combination.ts, installed-circuit.ts and fitted fuse-holder consumers | tested_dc_protection_combinations and circuit_protection fuse-holder assembly | exact constituent parts, mount, poles, exact test and fitted study association | S publication composes exact profile. Fitted assertion must bind specific upstream and downstream studies | V plus fitted association | ordinary-fitted-tested-dc independent satisfied/rejected association. Ordinary-fitted-fuse-holder and ordinary-fitted-ac-fuse-holder admit the exact constituent and number of poles |
+| C01 | Physical connection identity and torque | 1 | installation-connections.ts and physical-connections.ts exact point/route | connection_points, installation_requirements.terminations and physical_connection_model | physical ID and range in N·m with exact end and conductor form | S reviewed named point and torque or A retained point relationship | V | synthetic_fitted_termination tests exact route, incompatible terminal, over-torque and missing measurement |
+| C02 | Conductor material, gauges and allowed multiplicity | 1 | installed-circuit.ts terminated conductors and installed-parallel-conductors.ts | connection_points[].termination_rating and physical_connection_model.parallel_dc_connections | material, cross-section in mm², termination arrangement, named pair and timed current/fault scope | S termination plus parallel-connection V5 preparation. Independently review each contact/rating | V | ordinary-fitted-parallel-conductors Briar 50 A and latch-off plus synthetic_fitted_termination |
+| C03 | Mating and preterminated cable | 1 | physical-connections.ts and pv-mating-assembly.ts exact fitted mates | physical_connectors, physical_connector_associations, connection_points[].dc_mating and preterminated_dc_cable | manufacturer part, keyed family, exact mate/polarity, lead geometry, conductor and insulation | S named connector and exact attachments, supplying-port cable assembly | V plus fitted wiring | ordinary-fitted-connector-inventory Hawthorn positive/unknown/reverse and ordinary-fitted-pv-reverse fitted cable/connection premises |
+| M01 | Monitor supply and consumption | 1 | installed-energy-evaluation.ts evaluateInstalledScheduledDemand. Installed source-draft bridge bounded voltage | ports, qualified_values and electrical.power_consumption_w | domain, supply V and separate W by active, idle, standby, off or quiescent evidence | S “power consumption while the unit is” or exact human source selection with qualified value approval | V plus scheduled hours and matching source context | synthetic_installed_meter_schedule compares 12/6/3 Wh and controller 8/1 Wh, rejects mismatched mode or supply. M05 identifies the unscheduled sleep state |
+| M02 | Communications and control endpoints | 1 | installed-interaction-evaluation.ts and installed-communication-interpretation.ts | interaction_endpoints, physical_connection_model and protocol/relationship | exact endpoint/interface, physical point, role and relation class | S explicitly named endpoints and distinct physical declaration, then exact reviewed relationship | R | synthetic_installed_communication and synthetic_installed_control confirm direction, exact identity and independent fitted link |
+| M03 | Communications peers, protocol and firmware | 1 | installed-communication-requirements.ts and engineering-envelope.ts assembly dependencies | engineering_profile.assembly and reviewed interaction_relationship protocol/firmware/prerequisite | exact source-owned peer identity, required relationship, applicable firmware and intermediate endpoint | S independently published endpoints plus reviewed canonical relationship bound to exact records | R | synthetic_communications_dependency, synthetic_installed_communication and synthetic_installed_control with exact/earlier/unknown firmware and missing intermediary |
+| M04 | Control dependency and failure behavior | 1 | installed-interaction-evaluation.ts and installed-communication-requirements.ts static state and availability | interaction_relationship conditions and assembly dependencies | required or optional exact companion, reported standby/control/configuration state and relationship | S assembly or R explicit control relation after product admission | R | synthetic_installed_control uses Fenwick verified command, relay, configured and missing-state cases. Dynamic transitions are M07 |
+| I01 | Installation body dimensions and mass | 1 | practical-installation.ts and installation-placement.ts body extent and mass | dimensions_mm and weight_kg | explicit body axes mm, mass kg. Preserve exclusions and separately published kits | N scalar/complete body geometry or S scoped physical geometry | V | synthetic_placement_procurement and e9-practical-installation tested placed bodies and package inventory |
+| I02 | Installation orientation, clearance and access | 1 | installation-placement.ts and practical-installation.ts fitted placement | installation_requirements.mounting, clearance and commissioning requirements | allowed mounting face/orientation, minimum clearance mm and documented access criterion | S scoped installation rows. Project measured geometry remains independent | V | synthetic_placement_procurement and e9-practical-installation exercise positive orientation, access, missing route and clearance alternatives |
+| I03 | Installation cooling and thermal behavior | 1 | practical-installation.ts and installed operating/energy consumer, engineering-functions.ts thermal curve | installation_requirements.thermal and functional_model.thermal_curve/altitude_thermal | ambient °C, airflow/enclosure premise, loss W, phase/duty and validated interpolation | S exact installation environment or A reviewed thermal and altitude preparation | V | synthetic_dependent_installation_settings Harbor 120/170 W/unknown or ordinary-functional-environment 90/91 W under corrected ambient |
+| I04 | Required accessories and settings | 1 | product-binding-evaluation.ts, installation-purchasing.ts and practical-installation.ts | required_accessories, required_converters and installation_requirements settings/dependencies | exact publisher model/order code, count, inclusive list, setting/state and selected scope | S explicit complete inventory or installation dependency composition | V | ordinary-product-fit-inventory Moor and synthetic_dependent_installation_settings Harbor named companion, missing inventory and dependent setting |
+| I05 | Included kit contents | 1 | installation-purchasing.ts kit allocation and practical-installation.ts | installation_requirements.kit | exact constituent code/count and inclusion, independently used part and optional price | S scoped kit publications. Exact manufacturer/part linkage reviewed | V | synthetic_placement_procurement and e9-practical-installation allocate used/unused independently with exact quantities |
+| X01 | Project and jurisdictional premises | 6 | installed system evaluators, commissioned evidence, project-owned demand and policy control | project requirements, schedules, fitted studies and policy configuration | actual wiring, current, dwell, selected mode, adopted law and recorded commissioning | No manufacturer admission supplies these decisions | P | fitted receipts preserve their independent project witnesses. Installation safety remains not_evaluated |
+| B13 | Independently reported charge stage and delivery state | 6 | charging-control.ts evaluateChargingControl and installed-operational-adequacy.ts | operational-plan.v2 charging_control.sources[].stage and explicit regulator settings | project declares bulk, absorption or float, actual voltage and feedback/BMS response | P stage selection, distinct from B06 publication limits | P | charging-control.test.ts checks mixed target/stage, same-target absorption, feedback and stalled load-response |
+| B14 | Float, stage transitions and disabled charging options | 5 | engineering-functions.ts has absorption and hard limits. The charging-control.ts uses reported stage only | typed float value or conditional charge-option evidence and explicit project settings can be retained | independent fitted float target comparison, automatic stage transitions or enforcement of published equalization/temperature-compensation restrictions require new decision semantics | A records the independently scoped float and typed facts through the ordinary admitted source profile. No assumed setting behavior | V for stored evidence, P for settings | ordinary-fitted-charger-battery admits float separately and blocks treating its value as an absorption target. Existing disable dispatch is a project/BMS-state witness |
+| B15 | Dynamic BMS recovery and heater transitions | 5 | engineering-functions.ts current static temperature, BMS state and strict reconnect prerequisites | engineering_profile.battery_operating and source_specification retain state bounds and triggers | execute hysteresis, heater activation, elapsed recovery or behavior between observations | A or S for static requirements. No dynamic rule is inferred | V for static facts, P for observed state | ordinary-fitted-charger-battery checks sourced cutoff/reconnect premises, a separate dynamic transition model remains outside this proof |
+| P10 | Unpublished PV scope and fitted conditions | 3 | engineering-envelope.ts exact coefficient and terminal applicability | engineering_profile.pv.coefficients with cell_domain_c and named tracker/terminal members | unavailable Newpowa interval and unowned ProStar grouping. Project current and temperature remain independent | S can populate from complete exact evidence | V | synthetic_pv_voltage Trillium and Brook cover the supported mechanisms. Current retained report preserves the held facts |
+| A06 | Retained AC wording, geometry and context | 2 | ac-fitted-operation.ts and installed-ac-system.ts consume independent AC member types | ac_equipment and the independent physical relationship model | partial supplier extraction can isolate VA, RMS A and mass while holding joined modes | S evidence-bound reviewed interpretation for exact publication. Automatic cross-page understanding remains incomplete | V | synthetic_fitted_ac and ordinary-fitted-functional-shore-budget prove generic destinations. Retained Samlex details stay attached to exact evidence |
+| A07 | Unimplemented AC timed mode combinations | 5 | ac-fitted-operation.ts currently has qualified inversion and supported assist, separate single-phase timed bypass | ac_equipment timed service, split_phase and coordinated groups | timed split-phase bypass with its own active legs/source restoration, and coordinated same-phase timed inversion with group duty and recovery | S retains relevant scope. Unsupported combinations need new production behavior | V for supported modes | ordinary-fitted-timed-inversion, ordinary-fitted-timed-opposed-inverters, ordinary-fitted-timed-assist and Cove split the already supported paths |
+| F04 | Distribution ways and mandatory upstream maximum | 1 | engineering-functions.ts compares ways, branch demand and each fitted protector. The compareEngineeringProperty function supports an explicit scalar diagnostic | functional_model distribution, source_specification branch_count and upstream_protection_max | count and exact named branch. Maximum upstream A uses absolute/installation basis. Recommendation remains source guidance | A reviewed distribution and monitor assertions. Source qualification keeps maximum and recommendation separate | V for existing fitted branch decisions. Diagnostic has limited authority | ordinary-fitted-distribution-ways exercises fitted branches and separately compares a documented 40 A mandatory maximum against a 25 A recommendation. The positive diagnostic remains unresolved overall |
+| F05 | Standalone pre-arcing and peak let-through models | 5 | installed-circuit.ts standalone protection uses applicable interruption and total clearing. The tested-dc-protection-combination.ts applies documented assembly bounds | circuit_protection documented curve criteria and tested combination exact peak/I²t | standalone pre-arcing or peak-based coordination credit requires a new fitted response/energy model and exact exposure pairing | S retains source scopes and supports the tested combination as F03 | V plus fitted association for the existing combination | ordinary-fitted-tested-dc shows assembly-specific authority with no standalone credit from matching labels |
+| F06 | Fitted upstream protection maximum and advisory ceiling | 5 | engineering-functions.ts distribution branch witness proves downstream circuit protection. No consumer binds an upstream maximum to a selected feeder protector | source_specification upstream_protection_max, typed property distribution.maximum_upstream_protection_a | a mandatory scoped A ceiling requires the exact upstream device/arrangement and a separate fitted decision. Recommendation stays source guidance | A admission and generic diagnostic exist. No association is inferred | V cannot create fitted credit | ordinary-fitted-distribution-ways retains the field plus a positive uncommitted diagnostic and separate fitted branch decisions. Neither supplies upstream interruption, clearing, withstand or selection credit |
+| M05 | Schedule inputs and unavailable operating evidence | 3 | installed-energy-evaluation.ts evaluateInstalledScheduledDemand binds exact qualified values | qualified_values and project load_states | an absent whole-device duty observation or schedule remains unknown. Sleep is not a schedule enum | S may admit exact qualified observations. Project supplies state, duration, binding and context | V plus P | synthetic_installed_meter_schedule holds for wrong supply or device mode and preserves exact display-off as a separate observation |
+| M06 | Measurement-target inventory and live sensor semantics | 5 | component-library.ts validates measurement.instances. The installed-operating-bridge.ts and engineering-functions.ts use separate installed instrumentation/sense inputs | measurement.instances, engineering_profile.instrumentation and functional_model | current/voltage inventory names exact port or connection point. Consuming inventory as a live sensor mapping or autonomously calibrating it requires new behavior | Review a measurement instance through the existing promotion or canonical-amendment topology evidence contract. A or S for instrumentation and distinct installed sense | V plus fitted measurement witness | ordinary-fitted-monitor-shunt and ordinary-fitted-monitor-direct-current and ordinary-fitted-functional-terminal-roles exercise actual measurement predicates, limits and recorded calibration through existing inputs |
+| M07 | Dynamic firmware negotiation and failed links | 5 | installed-communication-requirements.ts static requirement, firmware and intermediary decision | reviewed interaction_relationship and engineering_profile.assembly | automatic firmware negotiation, live link transition and post-failure control state require new observations and executable transitions | R separately reviewed exact relationship for supported status checks | R plus P | synthetic_installed_control proves static exact firmware, disarmed mode and missing relay holds |
+| R01 | Separately supported functional roles and terminals | 1 | functional-engineering-evaluation.ts and engineering-functions.ts sourceForFunction, exact ports and selected modes | product_role, capabilities, functional_model, source_specification conditions and property_bindings | exact supported_function, separately reviewed auxiliary functions, function_scope and functional_terminal_role | A claim and role/terminal evidence imported through same retained job lifecycle, approved as one exact candidate | V | ordinary-fitted-functional-terminal-roles plus ordinary-fitted-distribution-ways share the exact FEED without crossing ambient or ownership scopes |
+| R02 | Explicit capability exclusions and companion inventory | 1 | product-binding-evaluation.ts and component-library.ts mandatory selection | unsupported_capabilities, interfaces, required_accessories and required_converters | explicit manufacturer-backed exclusion or complete named inventory | S reviewed complete list or source-owned suppression declaration | V | ordinary-product-fit-inventory approved Moor facts compare matched, incompatible and unknown fitted requests |
+| R03 | Static versus joint converter duty and firmware/thermal scopes | 5 | engineering-functions.ts power qualification and conditional-operating-modes.ts handle independent typed branches | functional_model.operating_modes, peak_duty, thermal_curve and altitude_thermal | the existing firmware, peak, recovery and interpolation predicates can each qualify. A joint mode-and-thermal comparison requires precedence and an explicit shared planned-duty scope | A qualified supporting fact IDs and functional preparation compose the existing separate contracts | V | ordinary-functional-environment and ordinary-functional-firmware execute independent exact paths |
+| R04 | Operating exclusion, captive-key and electrical control | 1 | circuit-demand-evidence.ts and installed-circuit.ts fit current with named energized states | operating_exclusion_controls, named power ports and current envelopes | complete source-owned energized state sets, independent projected load currents and actual controller relationship | S exact control and port envelopes plus separate installed authority | V plus P | ordinary-fitted-captive-key and ordinary-fitted-electrical-control with different headroom conclusions and independent authority holds |
+| F07 | Suggested upstream device rating | 6 | No fitted protection consumer accepts a recommended upstream value as an applicable maximum | retained publication and source-review evidence | recommended A for exact example build. Separate mandatory maximum may coexist | Retain exact source wording. No rating selected for a mere recommendation | P | ordinary-fitted-distribution-ways retains the 25 A source example outside the mandatory 40 A comparison |
+| M08 | Sleep scheduling and automatic device transitions | 5 | installed-energy-evaluation.ts load_states supports active, idle, standby, off and quiescent | qualified_values may retain qualified published device state. Load_state enum does not include sleep | automatic transition, dwell or independent scheduled sleep requires a distinct state with deliberate energy semantics | Preserve the source observation and never relabel it standby or off | P for an installed schedule | synthetic_installed_meter_schedule proves idle and off compare independently. Absent mode is unresolved |
+| R05 | Source wording and exact-edition layout outside automatic rules | 2 | Existing battery, protection, connection and functional property consumers use bounded typed members | Same fields as B01, B09, A01, F01 and C01 | alternate exact chemistry terminology, paired units, AC labels and manufacturer diagram/table layouts | S human interpretation from a complete retained assertion or A typed draft with separate proof spans and exact product ownership | V | ordinary-fitted-charger-battery uses generic CLI import. Ordinary-fitted-ac-fuse-holder and synthetic_fitted_termination exercise typed composition. Retained cohort reports unresolved interpretation or qualification |
+
+### Historical requirement crosswalk
+
+| Historical requirement | Current members |
+| --- | --- |
+| Battery chemistry, nominal voltage, capacity and energy | B01, B02, B03 |
+| Continuous and timed battery discharge | B04, B05 |
+| Battery charging, thermal behavior, series and parallel | B06, B07, B08, B09, B10, B11, B13, B14, B15 |
+| Directed DC and AC ports and power paths | D01, A01, R01 |
+| DC operating loss, reverse behavior and availability | D02, D03, D04, R03 |
+| PV module STC reference | P01, P02, P03 |
+| PV coefficients, uncertainty and terminal rating | P04, P05, P09, P10 |
+| PV trackers and controller | P06, P07, P08, P10 |
+| AC installation and operating envelopes | A01, A02, A03, A04, A05, A06, A07 |
+| Switching and conductive contact configuration | S01, F04, F06, F07, R04 |
+| Protection and coordinated fault duty | F01, F02, F03, F05 |
+| Connections, conductors, cables and mating | C01, C02, C03 |
+| Monitoring and exact control relationships | M01, M02, M03, M04, M05, M06, M07, M08 |
+| Installation, settings, kit and procurement | I01, I02, I03, I04, I05, R02 |
+| Installation and normative inputs | X01 |
+| Battery chemistry | B01 |
+| Battery nominal voltage | B02 |
+| Battery charge and energy capacity | B03 |
+| Continuous discharge rating | B04 |
+| Timed discharge and repeat duty | B05 |
+| Battery charge target and float | B06 |
+| Recommended charge current | B07 |
+| Charge current limit and protection | B08 |
+| Cell and ambient charging temperature | B09 |
+| BMS trip and recovery, heater | B10 |
+| Series and parallel assembly permissions | B11 |
+| DC conversion input and output | D01 |
+| DC conversion efficiency and mode | D02 |
+| DC conversion input voltage derating | D03 |
+| Reverse and off-state conduction | D04 |
+| PV open-circuit voltage and MPP voltage | P01 |
+| PV short-circuit and MPP current | P02 |
+| PV rated power and reference basis | P03 |
+| PV voltage coefficient and uncertainty | P04 |
+| PV current and power coefficients | P05 |
+| PV tracker input assignment | P06 |
+| PV tracker maximum absolute and short-circuit limits | P07 |
+| PV operating range and startup | P08 |
+| PV reverse limits, fuse and module system voltage | P09 |
+| AC V RMS, Hz, W, VA and RMS A | A01 |
+| AC timed and startup service | A02 |
+| AC transfer and permitted sources | A03 |
+| AC charging, assistance and synchronization | A04 |
+| AC neutral, PE and bonding | A05 |
+| Contact and selector operation | S01 |
+| Protective continuous, interruption and time constant | F01 |
+| Protection clearing and let-through | F02 |
+| Tested device, holder and conductor combinations | F03 |
+| Physical connection identity and torque | C01 |
+| Conductor material, gauges and allowed multiplicity | C02 |
+| Mating and preterminated cable | C03 |
+| Monitor supply and consumption | M01 |
+| Communications and control endpoints | M02 |
+| Communications peers, protocol and firmware | M03 |
+| Control dependency and failure behavior | M04 |
+| Installation body dimensions and mass | I01 |
+| Installation orientation, clearance and access | I02 |
+| Installation cooling and thermal behavior | I03 |
+| Required accessories and settings | I04 |
+| Included kit contents | I05 |
+| Project and jurisdictional premises | X01 |

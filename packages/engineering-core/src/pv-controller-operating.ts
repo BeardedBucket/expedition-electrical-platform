@@ -185,7 +185,8 @@ export function pvControllerOperating(
     trackers: [] as PvTrackerOperatingCapacity[],
   };
   if (
-    !profile ||
+    !profile?.maximum_total_input_w ||
+    !profile.output_clipping ||
     !assigned.length ||
     assigned.some(({ rating, inputPort, path }) => !rating || !inputPort || !path)
   )

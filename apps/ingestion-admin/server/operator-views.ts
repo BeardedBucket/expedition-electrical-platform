@@ -11,6 +11,7 @@ import type {
   ArtifactReference,
   CanonicalQualifiedValue,
   HumanAdjudicationEvent,
+  compareProductionCandidateToCanonical,
 } from '@expedition/ingestion';
 import {
   artifactDigest,
@@ -96,7 +97,13 @@ const operatorIssues = (issues: readonly { code: string; path: string; message: 
       : message,
   }));
 
-export function productReviewView(job: IngestionJob) {
+type CanonicalComparison = ReturnType<typeof compareProductionCandidateToCanonical>;
+type CanonicalComparisonView = {
+  canonical_comparisons?: CanonicalComparison[];
+  canonical_comparison_unavailable?: boolean;
+};
+
+export function productReviewView(job: IngestionJob, comparison: CanonicalComparisonView = {}) {
   const p = job.preparation;
   if (p?.status !== 'review_ready' || isHistoricalIngestionReview(job)) return undefined;
   const effective = (id: string) =>
@@ -209,6 +216,7 @@ export function productReviewView(job: IngestionJob) {
     ),
   ];
   return {
+    ...comparison,
     roles: productRoles,
     canonical_id: p.bridge.candidate ? canonicalIdFor(p.bridge.candidate) : undefined,
     truncated:

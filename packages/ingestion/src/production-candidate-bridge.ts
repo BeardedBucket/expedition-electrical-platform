@@ -33,6 +33,7 @@ import {
 import { parseExactUnitValue, resolveUnit } from './units.js';
 import { reviewedSemanticContext } from './semantic-context.js';
 import { replaySemanticAssertion, recognizeSemanticAssertion } from './semantic-rules.js';
+import { isPublicationRatingInterpreter, publicationRatingContext } from './publication-ratings.js';
 import {
   reconcileProductFacts,
   type QualifiedFactWholeIntakeReconciliationResult,
@@ -40,10 +41,20 @@ import {
 import { isQualificationProvenance } from './qualified-context.js';
 import { previewHumanMapping } from './human-adjudication.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
-import { canonicalIdForIdentity } from './promotion.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
+import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
+import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
+import { isProductionPvComposition } from './production-pv-composition.js';
+import {
+  composeAutomaticEngineeringProfile,
+  isNativeProfileComposition,
+  isNativeProfileFact,
+} from './production-native-profile.js';
+import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
+  readonly preparation_revision?: 'engineering-ingestion-contract.v5';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -104,7 +115,17 @@ const applicableIdentity = (
     return { manufacturer_part_number: binding.value };
   // Fresh supply facts keep the source's model authority even when the
   // requested order code happens to have identical spelling.
-  if (binding.kind === 'exact_product' && hasScopedHtmlSupply(fact))
+  if (
+    binding.kind === 'exact_product' &&
+    (hasScopedHtmlSupply(fact) ||
+      hasScopedPdfDcOutput(fact) ||
+      (fact.qualifier === 'native-model-review' &&
+        fact.qualifier_version === NATIVE_SUPPLY_MINIMUM_REVISION &&
+        fact.evidence?.some(
+          (item) =>
+            item.note === NATIVE_SUPPLY_MINIMUM_REVISION && isQualificationProvenance(item, fact),
+        )))
+  )
     return binding.value === intake.product_model ? { model: binding.value } : undefined;
   if (binding.kind === 'exact_product' && matches(binding.value, intake.manufacturer_part_number))
     return { manufacturer_part_number: binding.value };
@@ -193,6 +214,7 @@ export const buildProductionProductCandidate = (
   input: ProductionCandidateBridgeInput,
 ): ProductionCandidateBridgeResult => {
   const interpretation = buildReviewedSemanticInterpretation({
+    preparation_revision: input.preparation_revision,
     intake: input.intake,
     source_acquisitions: input.source_acquisitions,
     facts: input.facts,
@@ -262,6 +284,70 @@ export const buildProductionProductCandidate = (
     }[] = [];
     let reason: string | undefined;
     for (const fact of proposalFacts as QualifiedFactArtifact[]) {
+      const revision = proposal.provenance.rule_version;
+      if (
+        !useHumanMapping &&
+        (isProductionPvComposition(revision) ||
+          isProductionComponentStructure(revision) ||
+          isNativeProfileComposition(revision))
+      ) {
+        if (
+          effectiveTarget === 'conditional_engineering' &&
+          (effectiveValue as { model?: string } | undefined)?.model !==
+            (input.intake.manufacturer_part_number ?? input.intake.product_model)
+        ) {
+          reason =
+            (effectiveValue as { kind?: string }).kind === 'contact_carry'
+              ? 'Conditional contact rule lacks the exact canonical part identity.'
+              : 'Conditional bank rule lacks the exact canonical part identity.';
+          break;
+        }
+        const sourceResult = projectSource(fact, input);
+        if (!sourceResult.source) {
+          reason = sourceResult.reason;
+          break;
+        }
+        // The reviewed-semantic input check above replays the proposal. The
+        // candidate and promotion each recompose the complete profile separately.
+        const projectedFact: ProductFact = {
+          schema_version: '1.0',
+          id: `production-fact.${artifactDigest({ fact: artifactDigest(fact), proposal: proposal.id }).slice(7, 31)}`,
+          source_id: sourceResult.source.id,
+          field: effectiveTarget,
+          raw_label: fact.metadata.source_label!,
+          raw_value: fact.metadata.raw_value,
+          ...(fact.metadata.source_unit ? { raw_unit: fact.metadata.source_unit } : {}),
+          normalized_value: effectiveValue,
+          normalized_unit: 'structured',
+          ...(isProductionPvComposition(revision)
+            ? { pv_reference_source: fact }
+            : isNativeProfileComposition(revision)
+              ? { native_profile_source: fact }
+              : { component_structure_source: fact }),
+          normalization: {
+            method: 'semantic_normalization',
+            method_version: revision,
+          },
+          extraction_method: 'other',
+          fact_state: 'provisional',
+          review_required: true,
+        };
+        staged.push({
+          source: sourceResult.source,
+          fact: projectedFact,
+          normalized: {
+            fact: projectedFact,
+            source: sourceResult.source,
+            canonical_field: effectiveTarget,
+            normalized_value: effectiveValue,
+            normalized_unit: 'structured',
+            dimension: 'structured',
+            source_authority: sourceResult.source.authority,
+            target_kind: 'canonical',
+          },
+        });
+        continue;
+      }
       // Frozen artifacts retain their historical interpretation, but replay is
       // not permission to discard now-identifiable source conditions or promote
       // a maximum as continuous. Abstain explicitly; never rewrite old evidence.
@@ -315,19 +401,21 @@ export const buildProductionProductCandidate = (
           reason = sourceResult.reason;
           break;
         }
-        const contextFacts = input.facts.filter(
-          (p) =>
-            p.source_capture.digest === fact.source_capture.digest &&
-            p.metadata.applicability.kind === fact.metadata.applicability.kind &&
-            p.metadata.applicability.value === fact.metadata.applicability.value &&
-            [
-              'power type - ac dc',
-              'product type',
-              'product role',
-              'dimension scope',
-              'physical scope',
-            ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
-        );
+        const contextFacts = isPublicationRatingInterpreter(a.rule.interpreter)
+          ? publicationRatingContext(fact, input.facts)
+          : input.facts.filter(
+              (p) =>
+                p.source_capture.digest === fact.source_capture.digest &&
+                p.metadata.applicability.kind === fact.metadata.applicability.kind &&
+                p.metadata.applicability.value === fact.metadata.applicability.value &&
+                [
+                  'power type - ac dc',
+                  'product type',
+                  'product role',
+                  'dimension scope',
+                  'physical scope',
+                ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
+            );
         const projectedFact: ProductFact = {
           schema_version: '1.0',
           id: `production-fact.${artifactDigest({ fact: artifactDigest(fact), proposal: proposal.id }).slice(7, 31)}`,
@@ -766,12 +854,10 @@ export const buildProductionProductCandidate = (
           ? { manufacturer_part_number: input.intake.manufacturer_part_number }
           : {}),
       };
-      const profile = composeAdjudicatedProfile(
-        input.intake,
-        canonicalIdForIdentity(identity),
-        profileFacts,
-        candidateSources,
-      );
+      const componentId = canonicalIdForIdentity(identity);
+      const profile = profileFacts.every(isNativeProfileFact)
+        ? composeAutomaticEngineeringProfile(identity, componentId, profileFacts, candidateSources)
+        : composeAdjudicatedProfile(input.intake, componentId, profileFacts, candidateSources);
       // Structural composition is not a manufacturer derivation. Each atomic
       // support fact retains its independent source proof; validation reconstructs
       // the complete profile from ALL contributing facts, never one selected leaf.

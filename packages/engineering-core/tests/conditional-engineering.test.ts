@@ -1,4 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
 import {
   batteryAssemblyBasis,
@@ -11,6 +18,7 @@ import {
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import type { WholeSystemEvaluationInput } from '../src/engineering-passport-contracts.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 
 const common = { model: 'Model', source_ref_id: 'manufacturer.manual', locator: 'Synthetic p1' };
 const contact = {
@@ -98,68 +106,82 @@ function phase3Contact(
   config: string,
   amps: number,
   volts: number,
-  damaged?: 'wire' | 'size' | 'torque' | 'endpoint' | 'conflict' | 'overlarge' | 'legacy_gauge',
+  damaged?:
+    'wire' | 'size' | 'torque' | 'endpoint' | 'conflict' | 'overlarge' | 'legacy_gauge' | 'double',
 ) {
-  const product = verifySyntheticRecord({
-    id: 'fixture.conditional-contact',
-    manufacturer: 'Publisher',
-    model: 'Model',
-    product_role: 'disconnect',
-    verification_status: 'verified',
-    source_refs: source,
-    conditional_engineering: contact,
-    ports: ['p1', 'p2'].map((id) => ({ id, domain: 'dc', direction: 'bidirectional' })),
-    capabilities: [{ id: 'passive', type: 'distribution', port_ids: ['p1', 'p2'] }],
-    connection_points: ['point.a', 'point.b'].map((id) => ({ id })),
-    physical_connection_model: {
-      version: 'physical-connection-model.v1',
-      terminals: ['point.a', 'point.b'].map((point_id) => ({
-        point_id,
-        label: null,
-        conductor: 'switch_contact',
-        source_fact_ids: ['fixture.contact'],
-      })),
-      groups: [
-        {
-          id: 'side.a',
-          domain: 'dc',
-          port_id: 'p1',
-          terminal_ids: ['point.a'],
+  const { findings } = fittedContact(config, amps, volts, damaged);
+  return findings;
+}
+
+function fittedContact(
+  config: string,
+  amps: number,
+  volts: number,
+  damaged?: Parameters<typeof phase3Contact>[3],
+  admitted?: ComponentLibraryRecord,
+) {
+  const product =
+    admitted ??
+    verifySyntheticRecord({
+      id: 'fixture.conditional-contact',
+      manufacturer: 'Publisher',
+      model: 'Model',
+      product_role: 'disconnect',
+      verification_status: 'verified',
+      source_refs: source,
+      conditional_engineering: contact,
+      ports: ['p1', 'p2'].map((id) => ({ id, domain: 'dc', direction: 'bidirectional' })),
+      capabilities: [{ id: 'passive', type: 'distribution', port_ids: ['p1', 'p2'] }],
+      connection_points: ['point.a', 'point.b'].map((id) => ({ id })),
+      physical_connection_model: {
+        version: 'physical-connection-model.v1',
+        terminals: ['point.a', 'point.b'].map((point_id) => ({
+          point_id,
+          label: null,
+          conductor: 'switch_contact',
           source_fact_ids: ['fixture.contact'],
-        },
-        {
-          id: 'side.b',
-          domain: 'dc',
-          port_id: 'p2',
-          terminal_ids: ['point.b'],
-          source_fact_ids: ['fixture.contact'],
-        },
-      ],
-    },
-    conductive_relationships: [
-      {
-        id: 'contact',
-        participants: ['point.a', 'point.b'].map((id) => ({ id, kind: 'connection_point' })),
-        constraints: [
+        })),
+        groups: [
           {
-            id: 'max',
+            id: 'side.a',
             domain: 'dc',
-            quantity: 'voltage',
-            kind: 'absolute_maximum',
-            unit: 'V',
-            value: 48,
+            port_id: 'p1',
+            terminal_ids: ['point.a'],
+            source_fact_ids: ['fixture.contact'],
+          },
+          {
+            id: 'side.b',
+            domain: 'dc',
+            port_id: 'p2',
+            terminal_ids: ['point.b'],
+            source_fact_ids: ['fixture.contact'],
           },
         ],
       },
-    ],
-    switching: {
-      controlled_relationship_ids: ['contact'],
-      configurations: [
-        { id: 'closed', label: 'ON', active_relationship_ids: ['contact'] },
-        { id: 'open', label: 'OFF', active_relationship_ids: [] },
+      conductive_relationships: [
+        {
+          id: 'contact',
+          participants: ['point.a', 'point.b'].map((id) => ({ id, kind: 'connection_point' })),
+          constraints: [
+            {
+              id: 'max',
+              domain: 'dc',
+              quantity: 'voltage',
+              kind: 'absolute_maximum',
+              unit: 'V',
+              value: 48,
+            },
+          ],
+        },
       ],
-    },
-  } as const);
+      switching: {
+        controlled_relationship_ids: ['contact'],
+        configurations: [
+          { id: 'closed', label: 'ON', active_relationship_ids: ['contact'] },
+          { id: 'open', label: 'OFF', active_relationship_ids: [] },
+        ],
+      },
+    } as const);
   const protector = verifySyntheticRecord({
     id: 'fixture.conditional-fuse',
     manufacturer: 'Publisher',
@@ -231,6 +253,7 @@ function phase3Contact(
                       ? {}
                       : {
                           wire_awgs: [
+                            ...(damaged === 'double' ? ['4/0'] : []),
                             damaged === 'size' ? '2/0' : damaged === 'overlarge' ? '5/0' : '4/0',
                           ],
                         }),
@@ -269,6 +292,7 @@ function phase3Contact(
               area_mm2: 107,
               length_m: 0.3,
               insulation_type: 'fictional',
+              ...(outbound && damaged === 'double' ? { parallel_count: 2 } : {}),
               ...(outbound && damaged === 'wire' ? {} : { size_awg: gauge }),
               ...(outbound && damaged === 'legacy_gauge'
                 ? { table_installation: { assumption_id: 'fitted', awg: '0000' } }
@@ -322,9 +346,80 @@ function phase3Contact(
   const limit = (
     zone.inputs as { source_side_limits: { owner: string; current_a: number | null }[] }
   ).source_side_limits.find((r) => r.owner === 'sw')!.current_a;
-  return [edge.status, limit];
+  return { findings: [edge.status, limit], passport: result };
 }
 describe('conditioned passive contact in Phase 3', () => {
+  it('uses a verified ordinary contact publication for the fitted carry and conductor count', async () => {
+    const rows = [
+      ['DC bidirectional power port p1', '12 to 48 VDC'],
+      ['DC bidirectional power port p2', '12 to 48 VDC'],
+      ['Connection point point.a on port p1', 'Field conductor terminal'],
+      ['Connection point point.b on port p2', 'Field conductor terminal'],
+      ['Terminal point.a: conductor role', 'Switch contact'],
+      ['Terminal point.b: conductor role', 'Switch contact'],
+      ['Conductive contact contact', 'Connection point point.a to connection point point.b'],
+      ['Conductive contact contact: maximum DC voltage', '48 VDC'],
+      ['Switch controlled contacts', 'contact'],
+      ['Switch position closed', 'contact'],
+      ['Switch position open', 'None'],
+      ['Contact carry contact: continuous current', '300 A'],
+      ['Contact carry contact: cable for full rating', '4/0 AWG'],
+      ['Contact carry contact: largest conductor', '4/0 AWG'],
+      ['Contact carry contact: conductors at each terminal', '1 conductor'],
+      ['Contact carry contact: tightening torque', '13.56 N·m'],
+      ['Contact carry contact: terminal stack', 'Lug > lock washer > nut'],
+      ['Contact carry contact: mounting positions', 'Front'],
+      ['Contact carry contact: intermittent duty', '440 A for 120 s'],
+      ['Contact carry contact: cranking duty', '760 A for 15 s'],
+    ] as const;
+    const prepared = await prepareHtmlProduct(
+      'Marsh Rotary Isolator',
+      'MC-300',
+      rows,
+      'Fictional Marsh Controls',
+      'metadata',
+      'engineering-ingestion-contract.v4',
+    );
+    const root = await mkdtemp(join(tmpdir(), 'fitted-contact-source-'));
+    try {
+      const { verified, unverified, review } = await admitTestProduct(prepared, root, {
+        approved_fields: [
+          'ports',
+          'connection_points',
+          'physical_connection_model',
+          'conductive_relationships',
+          'switching',
+          'conditional_engineering',
+        ],
+        category: 'switch',
+        product_role: 'disconnect',
+      });
+      const installed = fittedContact('closed', 300, 48, undefined, verified);
+      const wrongCable = fittedContact('closed', 300, 48, 'size', verified);
+      const wrongCount = fittedContact('closed', 300, 48, 'double', verified);
+      const overCurrent = fittedContact('closed', 301, 48, undefined, verified);
+      const overVoltage = fittedContact('closed', 300, 49, undefined, verified);
+      const pending = fittedContact('closed', 300, 48, undefined, unverified);
+      expect(installed.findings).toEqual(['satisfied', 300]);
+      expect(wrongCount.findings).toEqual(['unresolved', null]);
+      expect(wrongCable.findings).toEqual(['unresolved', null]);
+      expect(overCurrent.findings).toEqual(['blocked', 300]);
+      expect(overVoltage.findings[0]).toBe('blocked');
+      expect(pending.findings).toEqual(['unresolved', null]);
+      captureEngineeringProof('ordinary-fitted-contact-carry', {
+        review,
+        source: rows,
+        supported: installed,
+        wrong_cable: wrongCable.findings,
+        wrong_count: wrongCount.findings,
+        over_current: overCurrent.findings,
+        over_voltage: overVoltage.findings,
+        unverified: pending.findings,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
   it('uses the same evidence for the installed operating point and protection exposure', () => {
     expect(phase3Contact('closed', 300, 48)).toEqual(['satisfied', 300]);
     expect(phase3Contact('closed', 300, 48, 'legacy_gauge')).toEqual(['satisfied', 300]);

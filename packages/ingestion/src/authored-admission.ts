@@ -5,7 +5,9 @@ import {
   qualifyEngineeringProperty,
   validateComponentLibraryRecord,
   type ComponentLibraryRecord,
+  type FunctionalProductPreparation,
 } from '@expedition/engineering-core';
+import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import { projectAuthoredComponent } from './authored-component-projection.js';
 import {
   authoredReviewProgress,
@@ -14,7 +16,13 @@ import {
 } from './authored-fact-review.js';
 import type { AuthoredFactReviewEvent } from './authored-fact-review.js';
 import { validateAuthoredImports, type AuthoredDraftImport } from './source-grounded-authoring.js';
-import type { JsonObject, ProductCandidate, ProductFact, ProductSource } from './contracts.js';
+import type {
+  JsonObject,
+  JsonValue,
+  ProductCandidate,
+  ProductFact,
+  ProductSource,
+} from './contracts.js';
 import {
   artifactDigest,
   artifactReference,
@@ -33,6 +41,17 @@ import {
   type PromotionCatalogContext,
 } from './promotion.js';
 
+const batteryPublicationFields = [
+  'battery.charging_voltage_range_v',
+  'battery.float_voltage_range_v',
+  'battery.charge_current.recommended_a',
+  'battery.charge_current.maximum_continuous_a',
+  'battery.charge_current.protection_limit_a',
+  'battery.allowed_series_count',
+  'battery.allowed_parallel_count',
+  'conditional_engineering',
+] as const;
+
 export interface AuthoredAdmissionRequest {
   /** Explicit proposed interpretation of accepted physical source statements.
    * No numeric ratings, power paths or role permission are admitted here. The
@@ -41,6 +60,19 @@ export interface AuthoredAdmissionRequest {
     rationale: string;
     model: NonNullable<ComponentLibraryRecord['physical_connection_model']>;
   };
+  /** Selects existing core interpretations and the already reviewed source
+   * facts they require. The core revalidates every nominated relationship. */
+  functional_preparation?: {
+    rationale: string;
+    supporting_fact_ids: string[];
+    contracts: FunctionalProductPreparation;
+  };
+  /** Additional published functions on this same product. Each selected ID must
+   * identify a separate accepted source assertion, outside the catalog role. */
+  auxiliary_function_fact_ids?: string[];
+  /** Select already composed facts from the same prepared publication for
+   * the battery profile's final product approval. No value is caller supplied. */
+  battery_publication_fields?: (typeof batteryPublicationFields)[number][];
   expected_job_version: string;
   proposal_digest: string;
   review_snapshot: string;
@@ -72,6 +104,9 @@ export function assertAuthoredAdmissionRequest(
           'review_snapshot',
           'engineering_fact_ids',
           'physical_layout',
+          'functional_preparation',
+          'auxiliary_function_fact_ids',
+          'battery_publication_fields',
         ].includes(k),
     ) ||
     !/^[0-9a-f]{64}$/.test(r.expected_job_version) ||
@@ -92,6 +127,130 @@ export function assertAuthoredAdmissionRequest(
       !Array.isArray(r.physical_layout.model.groups))
   )
     throw new AuthoredAdmissionError(400, 'Invalid proposed physical layout');
+  if (
+    r.auxiliary_function_fact_ids !== undefined &&
+    (!Array.isArray(r.auxiliary_function_fact_ids) ||
+      !r.auxiliary_function_fact_ids.length ||
+      r.auxiliary_function_fact_ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+      new Set(r.auxiliary_function_fact_ids).size !== r.auxiliary_function_fact_ids.length)
+  )
+    throw new AuthoredAdmissionError(400, 'Invalid auxiliary function selection');
+  if (r.functional_preparation !== undefined) {
+    const proposed = r.functional_preparation;
+    const contracts = proposed?.contracts;
+    if (
+      !proposed ||
+      typeof proposed.rationale !== 'string' ||
+      !proposed.rationale.trim() ||
+      Object.keys(proposed).some(
+        (key) => !['contracts', 'rationale', 'supporting_fact_ids'].includes(key),
+      ) ||
+      !Array.isArray(proposed.supporting_fact_ids) ||
+      !proposed.supporting_fact_ids.length ||
+      proposed.supporting_fact_ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+      new Set(proposed.supporting_fact_ids).size !== proposed.supporting_fact_ids.length ||
+      contracts?.version !== 'functional-product-preparation.v2' ||
+      Object.keys(contracts).some(
+        (key) =>
+          ![
+            'version',
+            'peak_duties',
+            'altitude_duties',
+            'thermal_curves',
+            'operating_modes',
+          ].includes(key),
+      ) ||
+      !Array.isArray(contracts.peak_duties) ||
+      [contracts.altitude_duties, contracts.thermal_curves, contracts.operating_modes].some(
+        (part) => part !== undefined && !Array.isArray(part),
+      ) ||
+      !(
+        contracts.peak_duties.length ||
+        contracts.altitude_duties?.length ||
+        contracts.thermal_curves?.length ||
+        contracts.operating_modes?.length
+      )
+    )
+      throw new AuthoredAdmissionError(400, 'Invalid proposed functional preparation');
+  }
+  if (
+    r.battery_publication_fields !== undefined &&
+    (!Array.isArray(r.battery_publication_fields) ||
+      !r.battery_publication_fields.length ||
+      new Set(r.battery_publication_fields).size !== r.battery_publication_fields.length ||
+      r.battery_publication_fields.some((name) => !batteryPublicationFields.includes(name)))
+  )
+    throw new AuthoredAdmissionError(400, 'Invalid selected battery publication fields');
+}
+
+function selectBatteryPublicationFields(
+  preparation: ReviewReadyProductionIngest,
+  requested: NonNullable<AuthoredAdmissionRequest['battery_publication_fields']>,
+  identity: ProductCandidate['identity'],
+  data: Record<string, JsonValue>,
+  sources: ProductSource[],
+  facts: ProductFact[],
+  fieldEvidence: Record<string, string[]>,
+) {
+  const ordinary = preparation.bridge.candidate;
+  if (
+    !ordinary ||
+    ordinary.identity.manufacturer !== identity.manufacturer ||
+    ordinary.identity.model !== identity.model ||
+    ordinary.identity.manufacturer_part_number !== identity.manufacturer_part_number
+  )
+    throw new AuthoredAdmissionError(
+      409,
+      'The selected battery publication has a different identity',
+    );
+  for (const field of [...requested].sort()) {
+    const path = field.split('.');
+    const value = path.reduce<JsonValue | undefined>(
+      (root, key) =>
+        root && typeof root === 'object' && !Array.isArray(root) ? root[key] : undefined,
+      ordinary.component_data,
+    );
+    const support = ordinary.field_evidence?.[field]?.map((id) =>
+      preparation.bridge.facts.find((fact) => fact.id === id && fact.field === field),
+    );
+    if (
+      value === undefined ||
+      (field === 'conditional_engineering' &&
+        (!value ||
+          typeof value !== 'object' ||
+          Array.isArray(value) ||
+          value.kind !== 'battery_bank')) ||
+      !support?.length ||
+      !support.every((fact): fact is ProductFact => fact !== undefined)
+    )
+      throw new AuthoredAdmissionError(409, 'The current publication does not support ' + field);
+    let target = data;
+    for (const key of path.slice(0, -1)) {
+      target[key] ??= {};
+      const child = target[key];
+      if (!child || typeof child !== 'object' || Array.isArray(child))
+        throw Error('Authored battery projection conflicts with publication field ' + field);
+      target = child as Record<string, JsonValue>;
+    }
+    const key = path.at(-1)!;
+    if (Object.hasOwn(target, key))
+      throw Error('Authored battery projection already owns publication field ' + field);
+    target[key] = structuredClone(value);
+    for (const fact of support) {
+      const source = preparation.bridge.sources.find((item) => item.id === fact.source_id);
+      if (!source || source.applicability !== 'direct_identity')
+        throw new AuthoredAdmissionError(409, 'Missing exact publication source for ' + field);
+      const prior = sources.find(({ id }) => id === source.id);
+      if (
+        (prior && artifactDigest(prior) !== artifactDigest(source)) ||
+        facts.some(({ id }) => id === fact.id)
+      )
+        throw new AuthoredAdmissionError(409, 'Conflicting source identity for ' + field);
+      if (!prior) sources.push(source);
+      facts.push(fact);
+    }
+    fieldEvidence[field] = support.map(({ id }) => id);
+  }
 }
 
 export interface AuthoredAdmissionInput {
@@ -164,10 +323,17 @@ export function buildAuthoredAdmission({
   if (new Set(roles.map(artifactDigest)).size !== 1)
     throw Error('Conflicting engineering role interpretations');
   const resolvedRole = roles[0]!;
+  if (request.battery_publication_fields && resolvedRole.product_role !== 'battery')
+    throw new AuthoredAdmissionError(
+      400,
+      'Battery publication fields require the reviewed battery role',
+    );
   const protection = resolvedRole.protection;
   if (
     protection &&
     (request.physical_layout ||
+      request.functional_preparation ||
+      request.auxiliary_function_fact_ids ||
       artifactDigest([...request.engineering_fact_ids].sort()) !==
         artifactDigest([...protection.property_fact_ids].sort()))
   )
@@ -202,6 +368,12 @@ export function buildAuthoredAdmission({
   // resolve the source scope before either can be promoted in that selection.
   const predicates = new Map<string, string>();
   for (const f of engineering) {
+    const terminalRole = f.quantity === 'functional_terminal_role';
+    const group = terminalRole
+      ? draft.ports?.filter(({ source_fact_ids }) => source_fact_ids.includes(f.id))
+      : undefined;
+    if (terminalRole && group?.length !== 1)
+      throw Error('A functional terminal role must name one exact source group: ' + f.id);
     const key = artifactDigest({
       property: qualifyEngineeringProperty(f, 'functional-v1').contract!.id,
       basis: f.basis,
@@ -209,6 +381,14 @@ export function buildAuthoredAdmission({
       direction: f.direction,
       domain: f.electrical_domain,
       conditions: [...f.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+      // Two directions can share the same electrical class. The declaration
+      // is owned by its physical group, not by the product-wide rating basis.
+      ...(terminalRole
+        ? {
+            terminal_group: group![0]!.id,
+            terminal_function: String(f.normalized.value).split('.')[0],
+          }
+        : {}),
     });
     const prior = predicates.get(key);
     const value = artifactDigest(f.normalized);
@@ -242,6 +422,43 @@ export function buildAuthoredAdmission({
       artifactDigest(row.fact) === artifactDigest(row.effective_fact)
     );
   };
+  const auxiliaryIds = request.auxiliary_function_fact_ids ?? [];
+  for (const id of auxiliaryIds) {
+    const fact = byId.get(id)?.effective_fact;
+    if (
+      !reviewedSource(id) ||
+      fact?.quantity !== 'supported_function' ||
+      fact.mode !== 'all' ||
+      fact.conditions.length ||
+      fact.disposition !== 'retained_source_fact'
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'Auxiliary function requires exact reviewed evidence: ' + id,
+      );
+    sourceFacts.push(fact);
+    available.add(id);
+  }
+  const proposedFunction = request.functional_preparation;
+  for (const id of proposedFunction?.supporting_fact_ids ?? []) {
+    const row = byId.get(id);
+    if (
+      !row ||
+      !exactAccepted(row) ||
+      row.review?.kind !== 'source_assertion' ||
+      (row.review.decision.applicability === 'conditional' &&
+        !row.effective_fact.conditions.length &&
+        !row.effective_fact.unresolved_conditions.length)
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'Functional preparation needs a reviewed source assertion: ' + id,
+      );
+    if (!available.has(id)) {
+      sourceFacts.push(row.effective_fact);
+      available.add(id);
+    }
+  }
   // Use the existing author-owned physical group only if its premises survived
   // review independently. A logical interface never proves a pinout.
   // A reviewed publication can establish a physical group while installed
@@ -272,8 +489,6 @@ export function buildAuthoredAdmission({
       reviewedSource(f.id, true),
   );
   for (const f of configurations) if (!sourceFacts.some((v) => v.id === f.id)) sourceFacts.push(f);
-  const hasConfiguration = (quantity: string) =>
-    configurations.some((f) => f.quantity === quantity);
   const layout = request.physical_layout?.model;
   const layoutIds = layout
     ? [...new Set([...layout.terminals, ...layout.groups].flatMap((item) => item.source_fact_ids))]
@@ -295,19 +510,62 @@ export function buildAuthoredAdmission({
     ...(paths ? { power_paths: paths } : {}),
   };
   const authored = projectAuthoredComponent(sourceDraft);
-  const functional = protection ? authored : prepareFunctionalProduct(authored);
+  const functional = protection
+    ? authored
+    : prepareFunctionalProduct(authored, proposedFunction?.contracts);
   const model = functional.engineering_profile?.functional_model;
   if (!protection && !model?.functions.length)
     throw Error('No supported engineering function on the selected role');
   const functions = model?.functions ?? [];
+  if (proposedFunction) {
+    const { contracts } = proposedFunction;
+    const present = (contract: unknown, projections: unknown[]) =>
+      projections.some((item) => item && artifactDigest(contract) === artifactDigest(item));
+    if (
+      contracts.peak_duties.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => f.peak_duty),
+          ),
+      ) ||
+      contracts.altitude_duties?.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => ('altitude_thermal' in f ? f.altitude_thermal : undefined)),
+          ),
+      ) ||
+      contracts.thermal_curves?.some(
+        (entry) =>
+          !present(
+            entry,
+            functions.map((f) => ('thermal_curve' in f ? f.thermal_curve : undefined)),
+          ),
+      ) ||
+      contracts.operating_modes?.some(
+        ({ function_kind, modes }) =>
+          !present(
+            modes,
+            functions
+              .filter((f) => f.kind === function_kind)
+              .map((f) => ('operating_modes' in f ? f.operating_modes : undefined)),
+          ),
+      )
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'The selected engineering function does not own the nominated publication contract',
+      );
+  }
   const interfaces = functions.flatMap((f) => f.interfaces);
   const connectionPoints = (ports ?? []).flatMap((port) => {
     const bindings = interfaces.filter(
       (i) =>
         i.physical_terminal_group_id === port.id && i.physical_terminal_status === 'source_grouped',
     );
-    if (bindings.length !== 1) return [];
-    const logical = bindings[0]!;
+    const logical = bindings[0];
+    if (!logical || bindings.some((binding) => binding.port_id !== logical.port_id)) return [];
     return publishedTerminalAssignments(sourceDraft, port).map((assignment) => ({
       id: logical.port_id + '.terminal.' + assignment.designation,
       ...(isPowerTerminal(assignment) ? { port_id: logical.port_id } : {}),
@@ -350,6 +608,35 @@ export function buildAuthoredAdmission({
     }
   }
   const approvedModes = new Set<string>();
+  const primaryFunctions = functions.filter((f) =>
+    f.source_fact_ids.some((id) => role.source_fact_ids.includes(id)),
+  );
+  if (!protection && !primaryFunctions.length)
+    throw Error('The reviewed catalog role must own a supported primary function');
+  if (functions.length > 1 || auxiliaryIds.length) {
+    // The primary catalog role identifies the product. Auxiliary functions are
+    // separately reviewed source assertions and each selected property needs
+    // a publication-owned scope before a fitted evaluator may use it.
+    const auxiliaryOwners = functions
+      .filter((f) => !primaryFunctions.includes(f))
+      .flatMap((f) => f.source_fact_ids)
+      .sort();
+    if (artifactDigest(auxiliaryOwners) !== artifactDigest([...auxiliaryIds].sort()))
+      throw Error('Auxiliary functions differ from the exact reviewed selection');
+    for (const f of sourceFacts)
+      if (
+        f.quantity !== 'functional_terminal_role' &&
+        f.quantity !== 'supported_function' &&
+        qualifyEngineeringProperty(f, 'functional-v1').typed &&
+        !f.conditions.some(
+          (condition) =>
+            condition.key === 'function_scope' &&
+            condition.unit === 'text' &&
+            functions.some((fn) => fn.kind === condition.value),
+        )
+      )
+        throw Error('A multi-function property needs an exact published function scope: ' + f.id);
+  }
   for (const f of functions) {
     if (approvedModes.has(f.kind)) throw Error('Competing supported-function interpretations');
     approvedModes.add(f.kind);
@@ -363,7 +650,7 @@ export function buildAuthoredAdmission({
       monitor: ['monitor'],
       distribution: ['distribution_panel'],
     };
-    if (!roles[f.kind].includes(resolvedRole.product_role))
+    if (primaryFunctions.includes(f) && !roles[f.kind].includes(resolvedRole.product_role))
       throw Error('Engineering function and reviewed catalog role disagree: ' + f.kind);
   }
   const validation = validateComponentLibraryRecord(projected);
@@ -436,7 +723,12 @@ export function buildAuthoredAdmission({
   const addScalar = (field: string, quantity: string, value: unknown) => {
     if (typeof value !== 'number') return;
     const matches = engineering.filter(
-      (f) => f.quantity === quantity && f.normalized.value === value && !f.conditions.length,
+      (f) =>
+        f.quantity === quantity &&
+        f.normalized.value === value &&
+        f.conditions.every(
+          (c) => c.key === 'function_scope' && c.unit === 'text' && c.value === 'battery',
+        ),
     );
     if (matches.length !== 1) throw Error('Ambiguous source ownership for ' + field);
     const source = facts.find((f) => f.id === matches[0]!.id)!;
@@ -456,6 +748,11 @@ export function buildAuthoredAdmission({
   );
   addScalar('battery.nominal_capacity_ah', 'capacity', projected.battery?.nominal_capacity_ah);
   addScalar('battery.nominal_energy_wh', 'energy', projected.battery?.nominal_energy_wh);
+  const capabilityOwners = (id: string) =>
+    auxiliaryIds.length
+      ? (functions.find((f) => id === f.id || id.startsWith(f.id + '.'))?.source_fact_ids ??
+        role.source_fact_ids)
+      : role.source_fact_ids;
   const topologyEvidence = Object.fromEntries([
     ...(layout?.terminals.map(
       (t) => [`connection_point:${t.point_id}`, t.source_fact_ids] as const,
@@ -464,7 +761,7 @@ export function buildAuthoredAdmission({
       (p) => [`connection_point:${p.id}`, [p.terminal_assignment.source_fact_id]] as const,
     ),
     ...(projected.capabilities ?? []).map(
-      (item) => [`capability:${item.id}`, role.source_fact_ids] as const,
+      (item) => [`capability:${item.id}`, capabilityOwners(item.id)] as const,
     ),
     ...(projected.ports ?? []).map(
       (item) =>
@@ -481,7 +778,10 @@ export function buildAuthoredAdmission({
     ),
     ...(projected.power_paths ?? []).map(
       (item) =>
-        [`power_path:${item.id}`, [...new Set([...role.source_fact_ids, ...groupIds])]] as const,
+        [
+          `power_path:${item.id}`,
+          [...new Set([...capabilityOwners(item.capability_id), ...groupIds])],
+        ] as const,
     ),
   ]);
   if (protection) {
@@ -495,6 +795,34 @@ export function buildAuthoredAdmission({
       for (const element of elements ?? []) topologyEvidence[kind + ':' + element.id] = owners;
     }
   }
+  const componentData = JSON.parse(
+    JSON.stringify({
+      engineering_profile: projected.engineering_profile,
+      electrical: projected.electrical,
+      battery: projected.battery,
+      capabilities: projected.capabilities,
+      ports: projected.ports,
+      power_paths: projected.power_paths,
+      connection_points: projected.connection_points,
+      ...(protection
+        ? {
+            conductive_relationships: projected.conductive_relationships,
+            protection: projected.protection,
+          }
+        : {}),
+      ...(layout ? { physical_connection_model: projected.physical_connection_model } : {}),
+    }),
+  ) as JsonObject;
+  if (request.battery_publication_fields)
+    selectBatteryPublicationFields(
+      preparation,
+      request.battery_publication_fields,
+      identity,
+      componentData,
+      sources,
+      facts,
+      fieldEvidence,
+    );
   const bindings = {
     job_id: jobId,
     proposal_digest: request.proposal_digest,
@@ -502,6 +830,11 @@ export function buildAuthoredAdmission({
     review_snapshot: request.review_snapshot,
     fact_decisions: sourceFacts.map((f) => [f.id, byId.get(f.id)?.review?.decision_digest ?? null]),
     ...(request.physical_layout ? { physical_layout: request.physical_layout } : {}),
+    ...(proposedFunction ? { functional_preparation: proposedFunction } : {}),
+    ...(auxiliaryIds.length ? { auxiliary_function_fact_ids: [...auxiliaryIds].sort() } : {}),
+    ...(request.battery_publication_fields
+      ? { battery_publication_fields: [...request.battery_publication_fields].sort() }
+      : {}),
   };
   const candidate: ProductCandidate = {
     schema_version: '1.0',
@@ -513,24 +846,7 @@ export function buildAuthoredAdmission({
     source_ids: sources.map((s) => s.id),
     identity_source_ids: sources.map((s) => s.id),
     fact_ids: facts.map((f) => f.id),
-    component_data: JSON.parse(
-      JSON.stringify({
-        engineering_profile: projected.engineering_profile,
-        electrical: projected.electrical,
-        battery: projected.battery,
-        capabilities: projected.capabilities,
-        ports: projected.ports,
-        power_paths: projected.power_paths,
-        connection_points: projected.connection_points,
-        ...(protection
-          ? {
-              conductive_relationships: projected.conductive_relationships,
-              protection: projected.protection,
-            }
-          : {}),
-        ...(layout ? { physical_connection_model: projected.physical_connection_model } : {}),
-      }),
-    ) as JsonObject,
+    component_data: componentData,
     field_evidence: fieldEvidence,
     topology_evidence: topologyEvidence,
   };
@@ -571,14 +887,21 @@ export function buildAuthoredAdmission({
       .filter((i) => i.physical_terminal_status !== 'source_grouped')
       .map((i) => `${f.id}/${i.role}: exact physical terminal grouping not established`),
   );
-  const has = (quantity: string, domain?: string, basis?: string) =>
-    engineering.some(
-      (f) =>
-        f.quantity === quantity &&
-        (!domain || f.electrical_domain === domain) &&
-        (!basis || f.basis === basis),
-    );
   const engineeringHolds = functions.flatMap((f) => {
+    const belongs = (fact: SourceGroundedFact) => {
+      const scope = fact.conditions.find((condition) => condition.key === 'function_scope');
+      return scope === undefined || (scope.unit === 'text' && scope.value === f.kind);
+    };
+    const has = (quantity: string, domain?: string, basis?: string) =>
+      engineering.some(
+        (fact) =>
+          belongs(fact) &&
+          fact.quantity === quantity &&
+          (!domain || fact.electrical_domain === domain) &&
+          (!basis || fact.basis === basis),
+      );
+    const hasConfiguration = (quantity: string) =>
+      configurations.some((fact) => belongs(fact) && fact.quantity === quantity);
     const missing = (quantities: string[]) => quantities.filter((q) => !has(q));
     switch (f.kind) {
       case 'pv_source':

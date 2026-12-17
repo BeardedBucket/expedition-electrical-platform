@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join, basename, relative, isAbsolute } from 'node:path';
+import { prepareReviewArchiveDirectory } from './project-review-archive.mjs';
 import {
   evaluateInstalledPv,
   evaluateInstalledOperating,
@@ -25,6 +26,7 @@ if (
   root.split(/[\\/]/).some((p) => ['components', '.git', '.local-corpus-draft-archive'].includes(p))
 )
   throw new Error('Invalid private demo root');
+await prepareReviewArchiveDirectory(resolve(import.meta.dirname, '..'), root);
 const run = JSON.parse(await readFile(join(root, 'RUN_METADATA.json'), 'utf8'));
 if (run.version !== 'wave2-durable-review-run.v1') throw new Error('Unsupported genuine run');
 const service = new IngestionJobService({

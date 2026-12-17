@@ -102,6 +102,8 @@ export type CanonicalQualifiedValue =
         | 'dimensions_mm.z'
         | 'electrical.output_current_a'
         | 'electrical.input_current_a'
+        | 'switch.contact_current_a'
+        | 'electrical.transfer_current_a'
         | 'electrical.charge_current_a'
         | 'electrical.discharge_current_a'
         | 'electrical.output_voltage_v'
@@ -280,8 +282,8 @@ export interface ComponentCapability {
 export interface ComponentLogicalPort {
   readonly pv_input_limits?: {
     readonly source_ref_id: string;
-    readonly maximum_open_circuit_v: number;
-    readonly maximum_short_circuit_a: number;
+    readonly maximum_open_circuit_v?: number;
+    readonly maximum_short_circuit_a?: number;
   };
   /** Verified port remains non-sinking under bounded externally applied DC voltage. */
   readonly reverse_input_blocking?: {

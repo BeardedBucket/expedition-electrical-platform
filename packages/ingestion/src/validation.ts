@@ -1,5 +1,10 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import { atomicProductFields } from './atomic-product-fields.js';
+import {
+  REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+  reviewedStructureView,
+} from './reviewed-structure-source.js';
+import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
 import { checkAuthoredCandidateProof } from './authored-admission.js';
 import addFormats from 'ajv-formats';
 import candidateSchema from '../../../data/schemas/product-candidate.schema.json' with { type: 'json' };
@@ -12,8 +17,24 @@ import {
   sourceSupportsQualifiedValue,
   qualifiedValueCollectionValid,
 } from './qualified-values.js';
-import { deterministicSerialize } from './production-contracts.js';
+import {
+  deterministicSerialize,
+  validateQualifiedFact,
+  type QualifiedFactArtifact,
+} from './production-contracts.js';
 import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js';
+import {
+  composeAutomaticEngineeringProfile,
+  isNativeProfileFact,
+} from './production-native-profile.js';
+import {
+  composeComponentStructure,
+  INSTALLATION_PART_IDENTITY_REVISION,
+  PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+  GENERATION_COMPOSITION_REVISION,
+  STORAGE_COMPOSITION_REVISION,
+  isComponentStructureTarget,
+} from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
 import type {
   JsonObject,
@@ -596,19 +617,24 @@ export const validateProductCandidate = (
         throw new Error('Atomic profile needs complete source support');
       if (!checkAuthoredCandidateProof(candidate, sources, facts, authoredPreview)) {
         const proof = support[0]!.human_source?.human_source;
-        if (!proof) throw new Error('Atomic profile requires source-adjudication proof');
+        const automatic = support.every(isNativeProfileFact);
+        if (!automatic && !proof)
+          throw new Error('Atomic profile requires source-adjudication proof');
         if (
-          proof.intake.manufacturer !== candidate.identity.manufacturer ||
-          proof.intake.product_model !== candidate.identity.model ||
-          proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number
+          proof &&
+          (proof.intake.manufacturer !== candidate.identity.manufacturer ||
+            proof.intake.product_model !== candidate.identity.model ||
+            proof.intake.manufacturer_part_number !== candidate.identity.manufacturer_part_number)
         )
           throw new Error('Atomic profile intake/identity mismatch');
-        const rebuilt = composeAdjudicatedProfile(
-          proof.intake,
-          canonicalIdFor(candidate),
-          support,
-          sources,
-        );
+        const rebuilt = automatic
+          ? composeAutomaticEngineeringProfile(
+              candidate.identity,
+              canonicalIdFor(candidate),
+              support,
+              sources,
+            )
+          : composeAdjudicatedProfile(proof!.intake, canonicalIdFor(candidate), support, sources);
         if (
           deterministicSerialize(rebuilt) !==
           deterministicSerialize(candidate.component_data.engineering_profile)
@@ -633,6 +659,68 @@ export const validateProductCandidate = (
     }
   }
   for (const [field, factIds] of Object.entries(fieldEvidence)) {
+    const support = factIds.map((id) => factById.get(id));
+    if (support.some((fact) => fact?.component_structure_source)) {
+      const matched = support.every((fact) => {
+        const qf = fact?.component_structure_source;
+        const source = sources.find((item) => item.id === fact?.source_id);
+        const expected =
+          qf?.metadata.applicability.kind === 'exact_product'
+            ? candidate.identity.model
+            : candidate.identity.manufacturer_part_number;
+        if (
+          !qf ||
+          expected !== qf.metadata.applicability.value ||
+          source?.applicability !== 'direct_identity' ||
+          source.id !== `production-source.${qf.source_capture.digest.slice(7, 31)}`
+        )
+          return false;
+        if (qf.human_source?.statement.mapping?.kind === 'component_structure') {
+          if (fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION)
+            return false;
+          try {
+            return reviewedStructureView(qf) !== qf;
+          } catch {
+            return false;
+          }
+        }
+        return validateQualifiedFact(qf).length === 0;
+      });
+      const rebuilt =
+        matched && isComponentStructureTarget(field)
+          ? composeComponentStructure(
+              field,
+              support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
+              [
+                INSTALLATION_PART_IDENTITY_REVISION,
+                PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+                REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+                AC_CONNECTION_COMPOSITION_REVISION,
+                GENERATION_COMPOSITION_REVISION,
+                STORAGE_COMPOSITION_REVISION,
+              ].some((revision) =>
+                support.every((fact) => fact?.normalization?.method_version === revision),
+              ),
+            )
+          : undefined;
+      if (
+        rebuilt === undefined ||
+        deterministicSerialize(rebuilt) !==
+          deterministicSerialize(getPath(candidate.component_data, field)) ||
+        support.some(
+          (fact) =>
+            deterministicSerialize(fact?.normalized_value) !== deterministicSerialize(rebuilt),
+        )
+      )
+        issues.push(
+          issue(
+            'component_structure_source_invalid',
+            'invalid',
+            field,
+            'The canonical structure does not reproduce its exact source members.',
+          ),
+        );
+    }
     if (!fieldPath.test(field))
       issues.push(
         issue(
@@ -802,7 +890,18 @@ export const validateProductCandidate = (
       ].includes(base)
     )
       return;
-    if (!fieldPath.test(field))
+    // A structured field (for example a voltage range) is one atomic source
+    // assertion. Its parent evidence covers both members; it must not require
+    // fictitious independent min/max source facts.
+    // Historical direct-ingestion artifacts retain their existing replay
+    // report shape. Atomic structures also own literal keys such as branch.1.
+    // Their schema validates those keys without treating them as review paths.
+    const supportedByParent =
+      candidate.id.startsWith('production-candidate.') &&
+      Object.keys(fieldEvidence).some(
+        (path) => atomicProductFields.has(path) && field.startsWith(`${path}.`),
+      );
+    if (!supportedByParent && !fieldPath.test(field))
       issues.push(
         issue(
           'malformed_field_path',
@@ -810,16 +909,6 @@ export const validateProductCandidate = (
           `component_data.${field}`,
           'must be a dot-separated canonical field path.',
         ),
-      );
-    // A structured field (for example a voltage range) is one atomic source
-    // assertion. Its parent evidence covers both members; it must not require
-    // fictitious independent min/max source facts.
-    // Historical direct-ingestion artifacts retain their existing replay
-    // report shape; this atomic field contract is production-bridge owned.
-    const supportedByParent =
-      candidate.id.startsWith('production-candidate.') &&
-      Object.keys(fieldEvidence).some(
-        (path) => atomicProductFields.has(path) && field.startsWith(`${path}.`),
       );
     if (!fieldEvidence[field] && !supportedByParent) {
       issues.push(

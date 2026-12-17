@@ -20,10 +20,50 @@ import {
 } from './reconciliation.js';
 import { reviewedSemanticContext } from './semantic-context.js';
 import { deriveProductSemanticProposals } from './product-derivations.js';
-import { buildSemanticAssertionProposals } from './semantic-assertion-bridge.js';
+import {
+  buildSemanticAssertionProposals,
+  PRESENTATION_BRIDGE_REVISION,
+  PUBLICATION_RATING_BRIDGE_REVISION,
+} from './semantic-assertion-bridge.js';
 import { classifyRetainedEvidenceProposal } from './retained-evidence-rules.js';
 import { SEMANTIC_RULE_INTERPRETER, type SemanticInterpreter } from './semantic-rules.js';
 import { isQualificationProvenance } from './qualified-context.js';
+import {
+  productionPvProposals,
+  isProductionPvComposition,
+  PV_BASIS_COMPOSITION_REVISION,
+  PV_CONTROLLER_COMPOSITION_REVISION,
+} from './production-pv-composition.js';
+import {
+  PV_LIMITS_COMPOSITION_REVISION,
+  PV_MEASUREMENT_CONTEXT_REVISION,
+  PV_PHYSICAL_COMPOSITION_REVISION,
+} from './production-pv-member-meaning.js';
+import {
+  productionComponentProposals,
+  isProductionComponentStructure,
+  COMPONENT_CONSTRAINTS_REVISION,
+  BATTERY_BANK_COMPOSITION_REVISION,
+  DC_OPERATING_COMPOSITION_REVISION,
+  INSTALLATION_PART_IDENTITY_REVISION,
+  PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+  GENERATION_COMPOSITION_REVISION,
+  STORAGE_COMPOSITION_REVISION,
+  CONNECTOR_COMPOSITION_REVISION,
+} from './production-component-structure.js';
+import { INSTALLATION_LAYOUT_REVISION } from './production-installation-layout.js';
+import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import { REVIEWED_STRUCTURE_COMPOSITION_REVISION } from './reviewed-structure-source.js';
+import { TESTED_PROTECTION_COMPOSITION_REVISION } from './production-tested-protection.js';
+import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
+import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import { FUSE_HOLDER_COMPOSITION_REVISION } from './production-fuse-holder.js';
+import { EXCLUSION_CONTROL_COMPOSITION_REVISION } from './production-exclusion-control.js';
+import {
+  isNativeProfileComposition,
+  PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
+  productionNativeProfileProposals,
+} from './production-native-profile.js';
 import type { CanonicalQualifiedValue, JsonValue } from './contracts.js';
 import {
   parseContextualMeasurement,
@@ -33,16 +73,123 @@ import {
 
 const METHOD_VERSION = 'production-semantic-bridge.v6';
 
+export const hasSourceContractV4 = (proposals: readonly SemanticProposal[]) =>
+  proposals.some(
+    (proposal) =>
+      proposal.provenance.rule_version === PUBLICATION_RATING_BRIDGE_REVISION ||
+      proposal.provenance.rule_version === INSTALLATION_PART_IDENTITY_REVISION ||
+      proposal.provenance.rule_version === PHYSICAL_TERMINAL_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === REVIEWED_STRUCTURE_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === TESTED_PROTECTION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === AC_CONNECTION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === BREAKER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === FUSE_HOLDER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === GENERATION_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === STORAGE_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === CONNECTOR_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === EXCLUSION_CONTROL_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === PV_CONTROLLER_COMPOSITION_REVISION ||
+      proposal.provenance.rule_version === PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
+  );
+
+export function hasProductionEngineeringComposition(
+  proposals: readonly SemanticProposal[],
+): boolean {
+  return proposals.some(
+    (proposal) =>
+      isProductionPvComposition(proposal.provenance.rule_version) ||
+      isProductionComponentStructure(proposal.provenance.rule_version),
+  );
+}
+
+export const hasProductionPresentationReconciliation = (proposals: readonly SemanticProposal[]) =>
+  proposals.some(
+    (proposal) =>
+      isNativeProfileComposition(proposal.provenance.rule_version) ||
+      [
+        PRESENTATION_BRIDGE_REVISION,
+        PUBLICATION_RATING_BRIDGE_REVISION,
+        INSTALLATION_PART_IDENTITY_REVISION,
+        PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+        REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+        TESTED_PROTECTION_COMPOSITION_REVISION,
+        AC_CONNECTION_COMPOSITION_REVISION,
+        BREAKER_COMPOSITION_REVISION,
+        FUSE_HOLDER_COMPOSITION_REVISION,
+        GENERATION_COMPOSITION_REVISION,
+        STORAGE_COMPOSITION_REVISION,
+        CONNECTOR_COMPOSITION_REVISION,
+        EXCLUSION_CONTROL_COMPOSITION_REVISION,
+        PV_CONTROLLER_COMPOSITION_REVISION,
+        PV_LIMITS_COMPOSITION_REVISION,
+        PV_BASIS_COMPOSITION_REVISION,
+        PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_PHYSICAL_COMPOSITION_REVISION,
+        COMPONENT_CONSTRAINTS_REVISION,
+        BATTERY_BANK_COMPOSITION_REVISION,
+        INSTALLATION_LAYOUT_REVISION,
+        AC_OPERATION_COMPOSITION_REVISION,
+        DC_OPERATING_COMPOSITION_REVISION,
+      ].includes(proposal.provenance.rule_version ?? ''),
+  );
+
+export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[]) =>
+  proposals.some(
+    (proposal) =>
+      isNativeProfileComposition(proposal.provenance.rule_version) ||
+      [
+        PUBLICATION_RATING_BRIDGE_REVISION,
+        INSTALLATION_PART_IDENTITY_REVISION,
+        PHYSICAL_TERMINAL_COMPOSITION_REVISION,
+        REVIEWED_STRUCTURE_COMPOSITION_REVISION,
+        TESTED_PROTECTION_COMPOSITION_REVISION,
+        AC_CONNECTION_COMPOSITION_REVISION,
+        BREAKER_COMPOSITION_REVISION,
+        FUSE_HOLDER_COMPOSITION_REVISION,
+        GENERATION_COMPOSITION_REVISION,
+        STORAGE_COMPOSITION_REVISION,
+        CONNECTOR_COMPOSITION_REVISION,
+        EXCLUSION_CONTROL_COMPOSITION_REVISION,
+        PV_CONTROLLER_COMPOSITION_REVISION,
+        PV_BASIS_COMPOSITION_REVISION,
+        PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_PHYSICAL_COMPOSITION_REVISION,
+        BATTERY_BANK_COMPOSITION_REVISION,
+        INSTALLATION_LAYOUT_REVISION,
+        AC_OPERATION_COMPOSITION_REVISION,
+        DC_OPERATING_COMPOSITION_REVISION,
+      ].includes(proposal.provenance.rule_version ?? ''),
+  );
+
 export const buildProductionSemanticProposals = (
   input: ProductionSemanticBridgeInput,
   interpreter: SemanticInterpreter = SEMANTIC_RULE_INTERPRETER,
+  composeEngineering = false,
+  reconcilePresentation = false,
+  sourceBasis = false,
+  sourceContractV4 = false,
+  sourceContractV5 = false,
 ): readonly SemanticProposal[] => {
+  const reviewedStructureIds = new Set(
+    input.facts
+      .filter((fact) => fact.human_source?.statement.mapping?.kind === 'component_structure')
+      .map((fact) => fact.id),
+  );
   const proposals = buildSemanticAssertionProposals(
     input,
-    buildLegacyProductionSemanticProposals(input),
+    buildLegacyProductionSemanticProposals(input).filter(
+      (proposal) =>
+        proposal.disposition !== 'mapped' ||
+        !proposal.fact_refs?.some(
+          (ref) => ref.reference && reviewedStructureIds.has(ref.reference),
+        ),
+    ),
     interpreter,
+    reconcilePresentation,
+    sourceContractV4,
+    sourceContractV5,
   );
-  return (
+  const interpreted =
     interpreter === 'semantic-assertions.v2'
       ? [...proposals]
       : proposals.map((p) => {
@@ -89,8 +236,35 @@ export const buildProductionSemanticProposals = (
             };
           }
           return classifyRetainedEvidenceProposal(current, input.facts);
-        })
-  ).sort((a, b) => a.id.localeCompare(b.id));
+        });
+  const structured = composeEngineering
+    ? [
+        ...productionPvProposals(input, reconcilePresentation, sourceBasis, sourceContractV4),
+        ...productionComponentProposals(
+          input,
+          reconcilePresentation,
+          sourceBasis,
+          sourceContractV4,
+          sourceContractV5,
+        ),
+        ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
+      ]
+    : [];
+  const interpretedFacts = new Set(
+    structured.flatMap((item) => item.fact_refs?.map((fact) => fact.digest) ?? []),
+  );
+  return [
+    ...interpreted.filter(
+      (item) =>
+        !(
+          item.target.startsWith('source_label:') &&
+          ['unsupported', 'unresolved'].includes(item.disposition) &&
+          item.fact_refs?.length &&
+          item.fact_refs.every((fact) => interpretedFacts.has(fact.digest))
+        ),
+    ),
+    ...structured,
+  ].sort((a, b) => a.id.localeCompare(b.id));
 };
 
 export interface ProductionSemanticBridgeInput {

@@ -30,6 +30,7 @@ export function validStoredReview(preparation: ReviewReadyProductionIngest): boo
   if (Object.hasOwn(bridge, 'reviewed_semantic_decisions') && !Array.isArray(decisions))
     return false;
   const inputs = {
+    preparation_revision: preparation.preparation_revision,
     intake: preparation.intake,
     reconciliation: preparation.reconciliation,
     source_acquisitions: preparation.source_acquisitions,

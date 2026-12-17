@@ -894,14 +894,8 @@
           "required": ["value", "evidence_ids"]
         }
       },
-      "required": [
-        "maximum_total_input_w",
-        "maximum_total_operating_a",
-        "maximum_total_isc_a",
-        "maximum_battery_backfeed_a",
-        "tracker_inputs_isolated",
-        "output_clipping"
-      ]
+      "required": [],
+      "minProperties": 1
     },
     "trackers": {
       "type": "array",
@@ -985,6 +979,9 @@
           },
           "operating_max_basis": {
             "enum": ["voc_envelope", "vmp_envelope", "source_defined_unmodeled"]
+          },
+          "operating_max_basis_evidence": {
+            "const": "pv-operating-voltage-basis.v1"
           },
           "operating_min_v": {
             "type": "object",
@@ -1631,6 +1628,9 @@
             "measurement_point": {
               "enum": ["battery_cell", "ambient", "unknown"]
             },
+            "source_basis_evidence": {
+              "enum": ["battery-operating-publication.v1", "battery-operating-publication.v2"]
+            },
             "prerequisite": {
               "enum": ["after_heating", "none", "unknown"]
             },
@@ -1668,6 +1668,9 @@
             },
             "measurement_point": {
               "enum": ["battery_cell", "ambient", "unknown"]
+            },
+            "source_basis_evidence": {
+              "const": "battery-operating-publication.v1"
             },
             "prerequisite": {
               "enum": ["after_heating", "none", "unknown"]
