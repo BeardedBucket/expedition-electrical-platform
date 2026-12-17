@@ -1807,6 +1807,15 @@ describe('independent PDF layout production mechanisms', () => {
       'bond_relationship_id',
     );
   });
+  it('parses a retained PDF Buffer without transferring ownership of its captured bytes', async () => {
+    const source = layoutPdfSource({ method: 'aligned' });
+    const bytes = Buffer.from(source.body.bytes);
+    const original = Buffer.from(bytes);
+    const result = await extractPdfDocument({ ...source, body: { bytes } });
+    expect(result.blocks.some((block) => block.locator.page === 1)).toBe(true);
+    expect(bytes.equals(original)).toBe(true);
+  });
+
   it('retains complete page structure within shared budgets and holds cross-page applicability', async () => {
     const r = await prepare({ method: 'aligned', secondPage: true });
     if (r.status !== 'review_ready') throw Error('not ready');

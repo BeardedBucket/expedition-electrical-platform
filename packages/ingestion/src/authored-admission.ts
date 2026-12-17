@@ -509,7 +509,12 @@ export function buildAuthoredAdmission({
     ...(ports ? { ports } : {}),
     ...(paths ? { power_paths: paths } : {}),
   };
-  const authored = projectAuthoredComponent(sourceDraft);
+  const currentProjection =
+    preparation.preparation_revision === 'engineering-ingestion-contract.v6';
+  const authored = projectAuthoredComponent(
+    sourceDraft,
+    currentProjection ? 'independent-battery-members' : 'historical',
+  );
   const functional = protection
     ? authored
     : prepareFunctionalProduct(authored, proposedFunction?.contracts);
@@ -718,14 +723,14 @@ export function buildAuthoredAdmission({
     facts.push(...projections);
     fieldEvidence.physical_connection_model = projections.map((f) => f.id);
   }
-  // The backend owns materialized nominal battery scalars. Give each existing
-  // leaf its exact rating owner. Profile members keep the original fact IDs.
-  const addScalar = (field: string, quantity: string, value: unknown) => {
-    if (typeof value !== 'number') return;
+  // Materialized fields need their own evidence path for ordinary promotion.
+  // Preserve the original, condition-bearing profile facts separately.
+  const addProjection = (field: string, quantity: string, value: unknown) => {
+    if (value === undefined || value === null) return;
     const matches = engineering.filter(
       (f) =>
         f.quantity === quantity &&
-        f.normalized.value === value &&
+        artifactDigest(f.normalized.value) === artifactDigest(value) &&
         f.conditions.every(
           (c) => c.key === 'function_scope' && c.unit === 'text' && c.value === 'battery',
         ),
@@ -741,13 +746,23 @@ export function buildAuthoredAdmission({
     facts.push(projection);
     fieldEvidence[field] = [projection.id];
   };
-  addScalar(
-    'electrical.nominal_voltage_v',
-    'nominal_voltage',
-    projected.electrical?.nominal_voltage_v,
-  );
-  addScalar('battery.nominal_capacity_ah', 'capacity', projected.battery?.nominal_capacity_ah);
-  addScalar('battery.nominal_energy_wh', 'energy', projected.battery?.nominal_energy_wh);
+  const nominalVoltage = projected.electrical?.nominal_voltage_v;
+  if (typeof nominalVoltage === 'number')
+    addProjection('electrical.nominal_voltage_v', 'nominal_voltage', nominalVoltage);
+  addProjection('battery.nominal_capacity_ah', 'capacity', projected.battery?.nominal_capacity_ah);
+  addProjection('battery.nominal_energy_wh', 'energy', projected.battery?.nominal_energy_wh);
+  if (currentProjection) {
+    addProjection('weight_kg', 'mass', projected.weight_kg);
+    if (resolvedRole.product_role === 'battery') {
+      addProjection('dimensions_mm', 'body_size', projected.dimensions_mm);
+      addProjection('battery.chemistry', 'chemistry', projected.battery?.chemistry);
+      addProjection(
+        'battery.charge_current.recommended_a',
+        'recommended_charge_current',
+        projected.battery?.charge_current?.recommended_a,
+      );
+    }
+  }
   const capabilityOwners = (id: string) =>
     auxiliaryIds.length
       ? (functions.find((f) => id === f.id || id.startsWith(f.id + '.'))?.source_fact_ids ??
@@ -800,6 +815,14 @@ export function buildAuthoredAdmission({
       engineering_profile: projected.engineering_profile,
       electrical: projected.electrical,
       battery: projected.battery,
+      ...(currentProjection
+        ? {
+            weight_kg: projected.weight_kg,
+            ...(resolvedRole.product_role === 'battery'
+              ? { dimensions_mm: projected.dimensions_mm }
+              : {}),
+          }
+        : {}),
       capabilities: projected.capabilities,
       ports: projected.ports,
       power_paths: projected.power_paths,

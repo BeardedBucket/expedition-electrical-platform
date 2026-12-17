@@ -232,6 +232,9 @@
     "pv_reference_source": {
       "$ref": "#/$defs/qualifiedFact"
     },
+    "native_profile_source": {
+      "$ref": "https://expedition-electrical-platform.dev/schemas/production-ingestion.schema.json#/$defs/qualifiedFact"
+    },
     "component_structure_source": {
       "$ref": "#/$defs/qualifiedFact"
     },
@@ -860,6 +863,7 @@
           "type": "object",
           "required": ["policy_version", "kind", "producer", "producer_revision"],
           "properties": {
+            "physical_scope": { "const": "product_body" },
             "policy_version": {
               "const": "qualified-context.v1"
             },
@@ -877,7 +881,18 @@
               "const": 2
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": { "required": ["physical_scope"] },
+              "then": {
+                "properties": {
+                  "kind": { "const": "source_semantic" },
+                  "producer": { "const": "document-qualification" }
+                }
+              }
+            }
+          ]
         }
       },
       "additionalProperties": false,

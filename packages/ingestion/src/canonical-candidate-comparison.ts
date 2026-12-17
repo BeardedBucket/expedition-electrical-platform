@@ -53,9 +53,35 @@ function uncoveredMembers(
         return;
       }
     }
-    // Nested product fields can be partially present. Arrays and scalar values
-    // are compared as a unit because positions and IDs alone imply no equivalence.
-    if (typeof value !== 'object' || Array.isArray(value)) return;
+    if (Array.isArray(value)) {
+      if (!Array.isArray(proposed)) return;
+      // Array positions identify entries in the canonical snapshot only. Pair an
+      // owned member by unique ID or consume one exact match for an anonymous
+      // member. A partial or reordered proposal cannot hide retained members.
+      const unmatched = new Set(proposed.keys());
+      const id = (member: unknown): string | undefined => {
+        const key = at(member, 'id');
+        return typeof key === 'string' && key.length > 0 ? key : undefined;
+      };
+      for (const [index, child] of value.entries()) {
+        const key = id(child);
+        const unique =
+          key !== undefined &&
+          value.filter((entry) => id(entry) === key).length === 1 &&
+          proposed.filter((entry) => id(entry) === key).length === 1;
+        const match = [...unmatched].find((i) =>
+          unique ? id(proposed[i]) === key : deterministicNormalizedValuesEqual(child, proposed[i]),
+        );
+        const childPath = `${path}.${index}`;
+        if (match === undefined) uncovered.push({ path: childPath, value: child });
+        else {
+          unmatched.delete(match);
+          if (unique) visit(childPath, child, proposed[match]);
+        }
+      }
+      return;
+    }
+    if (typeof value !== 'object') return;
     for (const [member, child] of Object.entries(value))
       visit(`${path}.${member}`, child, at(proposed, member));
   }
@@ -277,7 +303,7 @@ export function compareProductionCandidateToCanonical(
         (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
   const rows: ComparisonRow[] = [];
   const result = {
-    version: 'canonical-candidate-comparison.v3' as const,
+    version: 'canonical-candidate-comparison.v4' as const,
     candidate_id: candidate.id,
     canonical_id: canonical.id,
     canonical_snapshot: artifactDigest(canonical),

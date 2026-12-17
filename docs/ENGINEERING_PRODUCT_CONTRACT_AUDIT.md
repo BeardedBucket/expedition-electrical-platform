@@ -326,6 +326,58 @@ It also names relevant regression tests for independent project-owned behavior.
 | M08 | Sleep scheduling and automatic device transitions | 5 | installed-energy-evaluation.ts load_states supports active, idle, standby, off and quiescent | qualified_values may retain qualified published device state. Load_state enum does not include sleep | automatic transition, dwell or independent scheduled sleep requires a distinct state with deliberate energy semantics | Preserve the source observation and never relabel it standby or off | P for an installed schedule | synthetic_installed_meter_schedule proves idle and off compare independently. Absent mode is unresolved |
 | R05 | Source wording and exact-edition layout outside automatic rules | 2 | Existing battery, protection, connection and functional property consumers use bounded typed members | Same fields as B01, B09, A01, F01 and C01 | alternate exact chemistry terminology, paired units, AC labels and manufacturer diagram/table layouts | S human interpretation from a complete retained assertion or A typed draft with separate proof spans and exact product ownership | V | ordinary-fitted-charger-battery uses generic CLI import. Ordinary-fitted-ac-fuse-holder and synthetic_fitted_termination exercise typed composition. Retained cohort reports unresolved interpretation or qualification |
 
+### Battery preparation and comparison
+
+`engineering-ingestion-contract.v6` preserves the exact same-publication battery
+type observation in the semantic replay context. This supplies product ownership
+for battery-only quantities. A source-attested display model is a model claim
+even when it happens to resemble the intake's order code. Order-code and variant
+claims still require their respective source evidence. Embedded body-scope and
+native-profile proof use the same validation constraints as their producers.
+
+`authored-functional-projection.v3` can carry a series or parallel count without
+a charging temperature range. Published configuration restrictions remain on
+the permission; applying the count still requires admitted source authority and
+the independently declared fitted bank. Authored body mass, battery chemistry
+and scalar charge guidance project only from single, unconditioned facts with
+the applicable basis. The
+functional port IDs are allocated from the authored interface group and must be
+resolved from the resulting interface. They do not alias the IDs in an existing
+canonical product or establish physical terminal assignments.
+
+The canonical comparison matches members of a partial list by an unambiguous ID
+or by exact content when a unique ID is unavailable. Its paths use the canonical
+snapshot's indices. An existing terminal, group or evidence member omitted from
+the candidate stays visible even if the candidate proposes the same parent field.
+
+On the pinned Epoch B24100A-C publication, the same 22 engineering observations
+went from 15 to 21 representable bindings and from 12 to 14 fully qualified
+source shapes. Two timed currents and the series and parallel counts retain
+applicability holds. The whole-battery, discharge and storage temperature ranges
+retain their unresolved measurement locations. The bank-specific absorption
+duration remains evidence for stage-specific review. The same automatic
+preparation projects 11 proposals with the previously duplicated schema errors
+and battery-ownership replay errors resolved. The shared comparison remains a
+no-write review view for that existing canonical record.
+
+The standard RELiON RB100 and Victron Lithium NG `BAT512110620` exercise guarded
+authoring where the acquired table and drawing layouts yield no automatic
+exact-model facts. RB100 peak duration tolerance, internal BMS trip timing and
+the drawing-versus-table height difference have their own dispositions. The
+Victron nominal Ah and Wh retain their reference temperature and discharge-rate
+basis. `LYN034160310` is one independently selected compatible BMS for a scoped
+dependency check. Its exact model, count, protocol, installed link and control
+state are separate predicates. Neither cohort establishes the complete
+voltage, SOC, sensed cell temperature, BMS permission and recurring duty
+conditions required by the fitted mission consumer.
+
+The existing B05 and B11 consumers still own repeat and assembly comparisons.
+Follow-up work should model B14 stage timers and monthly balance dwell, B15 BMS
+alarm and recovery sequencing, and R03 temperature-dependent current and duty
+with explicit boundaries. F06 needs a separate fitted upstream protective
+device association. An internal BMS response time supplies no evidence of
+external fault interruption, withstand or clearing coordination.
+
 ### Historical requirement crosswalk
 
 | Historical requirement | Current members |

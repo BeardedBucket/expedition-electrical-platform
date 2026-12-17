@@ -174,8 +174,10 @@ export const extractPdfDocument = async (
   }
   try {
     const loadingTask = pdfjs.getDocument({
-      // PDF.js transfers ownership. Preserve captured bytes and their digest binding.
-      data: source.body.bytes.slice(),
+      // PDF.js rejects Node Buffers and can transfer the supplied ArrayBuffer.
+      // Buffer.slice() is a shared view, so both capture and file replay require
+      // an owned plain Uint8Array to preserve the retained bytes and digest.
+      data: new Uint8Array(source.body.bytes),
       isEvalSupported: false,
       useWorkerFetch: false,
       verbosity: 0,
