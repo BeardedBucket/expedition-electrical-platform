@@ -410,6 +410,8 @@ export interface DcDesignInput {
       readonly cell_temperature_c: number;
       readonly charge_enabled: boolean;
       readonly discharge_enabled: boolean;
+      /** Independent report for all active members during the declared operation. */
+      readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
     };
   };
   readonly source?: DcDesignSource;

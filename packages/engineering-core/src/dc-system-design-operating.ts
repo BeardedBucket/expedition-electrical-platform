@@ -788,6 +788,9 @@ export function proposeDcDispatch(
                     : accessibleWh * input.storage.minimum_soc,
                 discharge_efficiency: input.storage.discharge_efficiency,
                 cell_temperature_c: input.storage.operation.cell_temperature_c,
+                ...(input.storage.operation.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
               },
             }
           : {}),

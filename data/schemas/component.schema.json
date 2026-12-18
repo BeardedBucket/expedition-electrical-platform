@@ -6620,7 +6620,7 @@
           }
         },
         "bms": {
-          "enum": ["permits_discharge", "interrupts"]
+          "enum": ["permits_discharge", "interrupts", "requires_observed_permission"]
         },
         "continuous_a": {
           "type": "number",

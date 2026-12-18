@@ -510,7 +510,8 @@ export function buildAuthoredAdmission({
     ...(paths ? { power_paths: paths } : {}),
   };
   const currentProjection =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v6';
+    preparation.preparation_revision === 'engineering-ingestion-contract.v6' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v7';
   const authored = projectAuthoredComponent(
     sourceDraft,
     currentProjection ? 'independent-battery-members' : 'historical',

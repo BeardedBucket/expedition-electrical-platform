@@ -1566,6 +1566,9 @@ export const evaluateInstalledPowerTopology = (
                 ...(basis.cell_temperature_c === undefined
                   ? {}
                   : { cell_temperature_c: basis.cell_temperature_c }),
+                ...(basis.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: basis.bms_discharge_permission }),
                 soc: { min: basis.minimum_soc, max: basis.maximum_soc },
                 nominal_bank_voltage_v: bankVolts,
                 maximum_feeder_drop_v:

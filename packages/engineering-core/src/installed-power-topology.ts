@@ -99,6 +99,7 @@ export interface InstalledPowerTopology {
       readonly minimum_soc: number;
       readonly maximum_soc: number;
       readonly cell_temperature_c?: number;
+      readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
       readonly maximum_feeder_drop_v: number;
       readonly unestablished_source_ids: readonly string[];
     };

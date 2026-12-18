@@ -33,6 +33,7 @@ import {
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
   STORAGE_COMPOSITION_REVISION,
+  RECURRING_DISCHARGE_COMPOSITION_REVISION,
   isComponentStructureTarget,
 } from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
@@ -676,7 +677,11 @@ export const validateProductCandidate = (
         )
           return false;
         if (qf.human_source?.statement.mapping?.kind === 'component_structure') {
-          if (fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION)
+          if (
+            fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION &&
+            (field !== 'battery_discharge_service' ||
+              fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION)
+          )
             return false;
           try {
             return reviewedStructureView(qf) !== qf;
@@ -700,6 +705,10 @@ export const validateProductCandidate = (
                 STORAGE_COMPOSITION_REVISION,
               ].some((revision) =>
                 support.every((fact) => fact?.normalization?.method_version === revision),
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === RECURRING_DISCHARGE_COMPOSITION_REVISION,
               ),
             )
           : undefined;

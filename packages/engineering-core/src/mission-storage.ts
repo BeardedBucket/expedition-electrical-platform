@@ -6,6 +6,8 @@ export interface MissionBatteryPoint {
   readonly port_id: string;
   readonly enforce_port_current_limit?: boolean;
   readonly cell_temperature_c?: number;
+  /** Project observation for all active members in this service interval. */
+  readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
   readonly soc: ComponentLibraryRange;
   readonly nominal_bank_voltage_v: number;
   readonly maximum_feeder_drop_v: number;
@@ -17,6 +19,16 @@ export interface MissionBatteryPoint {
 
 const covers = (published: ComponentLibraryRange, actual: ComponentLibraryRange) =>
   published.min <= actual.min && published.max >= actual.max;
+
+/** Keep historical service assertions replayable. New conditional service
+ * can qualify only when its independently reported prerequisite is met. */
+export function dischargeBmsPermission(
+  published: NonNullable<ComponentLibraryRecord['battery_discharge_service']>['bms'],
+  observed: MissionBatteryPoint['bms_discharge_permission'],
+): boolean | undefined {
+  if (published !== 'requires_observed_permission') return published === 'permits_discharge';
+  return observed === undefined ? undefined : observed === 'confirmed';
+}
 
 /** The declared operating SOC range and member temperature must be covered by
  * the exact published member rating. Series members carry string current.
@@ -41,6 +53,8 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
     point.cell_temperature_c === undefined
   )
     return noCredit('unresolved', 'applicable_member_discharge_evidence_missing');
+  const bms = dischargeBmsPermission(service.bms, point.bms_discharge_permission);
+  if (bms === undefined) return noCredit('unresolved', 'member_bms_permission_missing');
   const fraction = point.active_strings === 1 ? 1 : point.maximum_string_fraction;
   if (fraction === undefined) return noCredit('unresolved', 'member_current_sharing_missing');
   const nominalMemberV = point.nominal_bank_voltage_v / point.series_count;
@@ -53,7 +67,7 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
       min: point.cell_temperature_c,
       max: point.cell_temperature_c,
     }) ||
-    service.bms !== 'permits_discharge' ||
+    !bms ||
     fraction <= 0 ||
     fraction > 1 ||
     !(receivingV > 0) ||

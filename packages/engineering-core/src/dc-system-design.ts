@@ -1501,6 +1501,9 @@ function evaluateCombination(
       ...(input.storage.operation
         ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
         : {}),
+      ...(input.storage.operation?.bms_discharge_permission === undefined
+        ? {}
+        : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
       soc: { min: input.storage.minimum_soc, max: input.storage.maximum_soc },
       nominal_bank_voltage_v: volts,
       maximum_feeder_drop_v: usesFittedOperation(input) ? 0 : input.installation.maximum_drop_v,
@@ -2273,6 +2276,12 @@ function evaluateCombination(
                               ...(input.storage.operation
                                 ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
                                 : {}),
+                              ...(input.storage.operation?.bms_discharge_permission === undefined
+                                ? {}
+                                : {
+                                    bms_discharge_permission:
+                                      input.storage.operation.bms_discharge_permission,
+                                  }),
                               maximum_feeder_drop_v: input.installation.maximum_drop_v,
                               unestablished_source_ids: unestablishedSources(input, item.point),
                             },

@@ -498,6 +498,9 @@
             "cell_temperature_c": {
               "type": "number"
             },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
+            },
             "maximum_feeder_drop_v": {
               "type": "number",
               "exclusiveMinimum": 0
@@ -4282,6 +4285,9 @@
             },
             "cell_temperature_c": {
               "type": "number"
+            },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
             }
           }
         },

@@ -509,7 +509,7 @@ export interface BatteryDischargeService {
   readonly terminal_voltage_v: ComponentLibraryRange;
   readonly cell_temperature_c: ComponentLibraryRange;
   readonly soc: ComponentLibraryRange;
-  readonly bms: 'permits_discharge' | 'interrupts';
+  readonly bms: 'permits_discharge' | 'interrupts' | 'requires_observed_permission';
   readonly continuous_a: number;
   readonly timed?: ServiceTransientLimit;
   readonly additional_conditions?: readonly string[];
@@ -522,6 +522,8 @@ export interface AcStartupStoragePoint {
   readonly reserve_wh: number;
   readonly discharge_efficiency: number;
   readonly cell_temperature_c: number;
+  /** Project observation for every active member in the exact startup assembly. */
+  readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
 }
 
 export interface AcSplitPhaseFlow {

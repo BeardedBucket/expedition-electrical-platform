@@ -12,6 +12,7 @@ import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
+import { dischargeBmsPermission } from './mission-storage.js';
 import {
   storagePhysicalBinding,
   type evaluateInstalledStorageAssembly,
@@ -335,7 +336,8 @@ export function evaluateInstalledAcStartup(
           statusOf([
             acPredicate(
               usable
-                ? usable.port_id === member.port_id && usable.bms === 'permits_discharge'
+                ? usable.port_id === member.port_id &&
+                    dischargeBmsPermission(usable.bms, inventory?.bms_discharge_permission)
                 : undefined,
             ),
             acPredicate(conditions),

@@ -42,7 +42,9 @@ export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
   readonly preparation_revision?:
-    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
+    | 'engineering-ingestion-contract.v5'
+    | 'engineering-ingestion-contract.v6'
+    | 'engineering-ingestion-contract.v7';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -662,8 +664,18 @@ export const buildReviewedSemanticInterpretation = (
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
   input.preparation_revision === 'engineering-ingestion-contract.v5' ||
-  input.preparation_revision === 'engineering-ingestion-contract.v6'
-    ? buildProductionSemanticProposals(input, undefined, true, true, true, true, true)
+  input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v7'
+    ? buildProductionSemanticProposals(
+        input,
+        undefined,
+        true,
+        true,
+        true,
+        true,
+        true,
+        input.preparation_revision === 'engineering-ingestion-contract.v7',
+      )
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(
           input,

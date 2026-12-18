@@ -55,7 +55,9 @@ import { isProductionComponentStructure } from './production-component-structure
 
 export interface ProductionCandidateBridgeInput {
   readonly preparation_revision?:
-    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
+    | 'engineering-ingestion-contract.v5'
+    | 'engineering-ingestion-contract.v6'
+    | 'engineering-ingestion-contract.v7';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -186,7 +188,8 @@ const projectSource = (
   const claim = applicableIdentity(
     fact,
     input.intake,
-    input.preparation_revision === 'engineering-ingestion-contract.v6',
+    input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v7',
   );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
   const publisher = capture.source_provenance?.publisher;
@@ -427,7 +430,8 @@ export const buildProductionProductCandidate = (
                   'product role',
                   'dimension scope',
                   'physical scope',
-                  ...(input.preparation_revision === 'engineering-ingestion-contract.v6'
+                  ...(input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v7'
                     ? ['battery type']
                     : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),

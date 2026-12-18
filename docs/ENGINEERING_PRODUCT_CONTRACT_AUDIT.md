@@ -526,6 +526,58 @@ provisional authority. Project premises and derived values stay outside product
 approval. This table indexes predicates and prior fixtures. Ordinary lifecycle
 proof and final closure are tracked by decision in the IC1 dispositions.
 
+### IC1 implementation dispositions
+
+| Decisions | Baseline disposition | IC1 execution and residual |
+| --- | --- | --- |
+| D01 | Canonical chemistry and class gates; admitted chemistry can use guarded authoring. | Reuse the conditional class and chemistry consumers. The Acacia design uses 24 V nominal. Chemistry-dependent selection was not independently rerun for the retained products. |
+| D02, D20 | Public design and installed consumers already use scalar nominal inputs. Generic source interpretation could strand an explicitly nominal member value with only ownership qualifiers in `qualified_values`. | Correct the production source projection for exact unconditioned nominal Ah and Wh. The verified fictional Acacia enters ordinary storage binding, and its rated Wh enter the fitted bank and mission. A conditioned nameplate continues to need a matching reference. |
+| D03 | Exact-reference nominal evaluation exists in the functional diagnostic. | Preserve the reference-specific authored representation and consumer. The new scalar projection has narrower authority. There is no new criterion for applying a test-basis capacity to an arbitrary mission. |
+| D04 | Mission projection uses existing initial energy, project reserve and accessible-energy premises. | Reuse that execution through `designDcSystems`, including an exhausted reserve on the separately verified fixture. Storage retention and availability remain bounded by the modeled premises. |
+| D05 | Exact service scope and current verification were enforced. The source BMS enum had no explicit conditional form that bound a separate operating observation. | Add an explicit source requirement for reported permission through preparation, canonical admission and both public mission paths. A verified source can require, but cannot supply, the independent observation. The design remains unresolved without that observation. |
+| D06 | Exact repeated duty was executable when the combined current row supplied current, duration and interval. | Compose independently located duty members in one exact publication. Test automatic and reviewed-source routes, missing and conflicting recurrence, incompatible port and basis, and the existing mission consumer. Fitted AC startup shares the new BMS predicate. A separate new source-to-fitted AC startup example remains open. |
+| D07 | Existing functional discharge-current, thermal and absolute-bound predicates. | Reuse those separate predicates. An outer bound alone still cannot qualify service. Joining independent temperature-dependent and duty-dependent ratings remains a separate decision. |
+| D08–D10 | Existing charge settings, scalar guidance, hard acceptance and fitted dispatch exercise ordinary source-backed charger and battery inputs. | Reuse those paths. The B07 range quantity is retained for review. Current consumers read a scalar recommendation or hard limit, and have no two-sided recommendation-range predicate. Reported B13 stages and delivery conditions remain project premises. |
+| D11–D12 | Temperature-location comparison and static heater/BMS predicates execute through the installed operating and functional models. | Reuse those predicates and keep the dynamic recovery, heater transitions and hysteresis out of the static permission proof. Additional source evidence may describe dynamic behavior without granting operating credit. |
+| D13–D14 | Existing authored series and parallel claims and matching restrictions can reach installed-operating comparisons. Fitted physical assembly applies separate membership, isolation and sharing evidence. | Reuse service sharing checks and preserve pure topology source and project scopes. Phase 5 already skips unrelated count-one axes. Some fitted assembly and nominal-bank consumers still require both ranges even for a pure multi-unit axis. The single-unit mission proof does not close that binding gap. |
+| D15–D16 | Exact paired routes, terminal limits, fault source, and protection execute independently. | Acacia ports, physical points, terminations and integral protection enter ordinary admission and the public design. The discharge proof does not establish external interruption or confer independent clearance, conductor or protection proof. |
+| D17–D19 | Existing physical placement, metering and exact peer use their individual reviewed sources and fitted premises. | Retain the existing paths and proof references. The retained battery cases have unresolved mounting, monitoring and peer fit where applicability or fitted observations are missing. The exact Lynx example is not an any-of requirement. |
+| D21 | Selection and recommendations reuse verification, selection and installed gates. | Exercise the public fitted mission recommendation using the source-backed battery. Other battery-dependent recommendation and alternative paths retain their existing disposition. |
+
+#### Versioned discharge and nameplate interpretation
+
+`engineering-ingestion-contract.v7` uses the existing production composer
+and review rebuild for `production-battery-discharge.v2`. A recurring duty
+groups the supplying port, explicit continuous-envelope applicability,
+current in A, duration in s and minimum start interval in s under one
+source-named duty. Evidence belongs to one exact captured edition and the
+same exact model or order-code scope. A shared edition fixes the publication
+and revision without treating unrelated members of the same model as jointly
+applicable. A reviewed label cannot move a claim to a different duty, and the
+guarded review still replays the retained source statement and locator.
+Incomplete or competing recurring service leaves a separately complete
+continuous service available. The backend carries the existing service
+structure into the existing mission and fitted startup computations.
+
+The explicit canonical `requires_observed_permission` predicate selects the
+new BMS behavior. A project observation covers each active member of the
+exact declared operation. Configured dispatch enablement is a separate
+premise. A missing report withholds credit; an inhibited report supplies no
+positive service. The historical canonical enums retain their interpretation.
+Terminal V are loaded member values for the applicable discharge service.
+The prevailing project SOC fractions, sensed cell temperature, receiving
+drop allowance and bounded active-string share remain independent.
+
+`battery-nameplate.v1` and its bridge revision are selected by preparation
+v7 only. They map a positive, explicit nominal battery Ah or Wh to the
+existing matching scalar when exact battery ownership and nominal basis
+exhaust the source qualifiers. The retained assertion still contains those
+qualifiers, the independent role evidence and the locator. A material
+temperature, test-rate, revision or other condition follows the qualified
+path. Nominal energy remains distinct from accessible and mission-usable Wh.
+The v5 and v6 preparation selectors, authored projection v3, current fitted
+model, design result schema and Passport replay selectors remain available.
+
 ### Historical requirement crosswalk
 
 | Historical requirement | Current members |

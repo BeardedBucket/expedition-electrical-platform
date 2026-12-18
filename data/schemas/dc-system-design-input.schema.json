@@ -421,6 +421,9 @@
             },
             "discharge_enabled": {
               "type": "boolean"
+            },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
             }
           }
         },

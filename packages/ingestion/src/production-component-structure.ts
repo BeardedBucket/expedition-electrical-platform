@@ -106,6 +106,7 @@ import {
 export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
+export const RECURRING_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v2';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
 export const GENERATION_COMPOSITION_REVISION = 'production-generation.v1';
 export const STORAGE_COMPOSITION_REVISION = 'production-energy-storage.v1';
@@ -116,6 +117,7 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === COMPONENT_STRUCTURE_REVISION ||
   revision === COMPONENT_CONSTRAINTS_REVISION ||
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
+  revision === RECURRING_DISCHARGE_COMPOSITION_REVISION ||
   revision === CONTACT_CARRY_COMPOSITION_REVISION ||
   revision === INSTALLATION_LAYOUT_REVISION ||
   revision === INSTALLATION_PART_IDENTITY_REVISION ||
@@ -379,6 +381,10 @@ function readRange(raw: string, unit: string): Range | undefined {
 }
 
 const dischargePrefix = /^battery discharge service\s*[:–-]\s*(.+)$/i;
+const recurringDischargeLabel = new RegExp(
+  `^battery recurring discharge duty (${identifier})\\s*[:–-]\\s*(.+)$`,
+  'i',
+);
 const requiredDischarge = [
   'port_id',
   'terminal_voltage_v',
@@ -388,7 +394,10 @@ const requiredDischarge = [
   'continuous_a',
 ];
 
-function readDischarge(fact: QualifiedFactArtifact): DischargePart | undefined {
+function readDischarge(
+  fact: QualifiedFactArtifact,
+  currentContract = false,
+): DischargePart | undefined {
   const label = dischargePrefix.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
   if (
     !label ||
@@ -420,6 +429,12 @@ function readDischarge(fact: QualifiedFactArtifact): DischargePart | undefined {
   }
   if (label === 'bms state' && /^permits discharge$/i.test(raw))
     return { name: 'bms', value: 'permits_discharge' };
+  if (
+    currentContract &&
+    label === 'bms state' &&
+    /^requires reported discharge permission$/i.test(raw)
+  )
+    return { name: 'bms', value: 'requires_observed_permission' };
   if (label === 'timed current') {
     const duty =
       /^(\d+(?:\.\d+)?)\s*A for (\d+(?:\.\d+)?)\s*s(?:; minimum repeat interval (\d+(?:\.\d+)?)\s*s)?$/i.exec(
@@ -442,6 +457,66 @@ function readDischarge(fact: QualifiedFactArtifact): DischargePart | undefined {
       };
   }
   return undefined;
+}
+
+function readRecurringDischarge(fact: QualifiedFactArtifact): DischargePart | undefined {
+  const member = recurringDischargeLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[2];
+  if (!member || !allowOwnedRow(fact, /^(?:battery )?recurring discharge duty$/i)) return undefined;
+  const raw = String(fact.metadata.raw_value).trim();
+  const unit = fact.metadata.source_unit;
+  switch (member.toLowerCase()) {
+    case 'port':
+      return !unit && new RegExp(`^${identifier}$`, 'i').test(raw)
+        ? { name: 'port_id', value: raw.toLowerCase() }
+        : undefined;
+    case 'operating envelope':
+      // A timed duty may reuse the continuous service window only when the
+      // publication explicitly applies that complete window to this duty.
+      return !unit && /^same as continuous discharge service$/i.test(raw)
+        ? { name: 'shared_envelope', value: true }
+        : undefined;
+    case 'maximum current':
+    case 'maximum duration':
+    case 'minimum repeat interval': {
+      const quantity = parseExactUnitValue(raw, unit);
+      if (!quantity || quantity.value <= 0) return undefined;
+      const value = quantity.unit.toCanonical(quantity.value);
+      if (member.toLowerCase() === 'maximum current')
+        return quantity.unit.dimension === 'current' ? { name: 'maximum_a', value } : undefined;
+      if (quantity.unit.dimension !== 'time') return undefined;
+      return {
+        name:
+          member.toLowerCase() === 'maximum duration' ? 'maximum_s' : 'minimum_repeat_interval_s',
+        value,
+      };
+    }
+  }
+}
+
+function recurringDischargeValue(facts: readonly QualifiedFactArtifact[], port: JsonValue) {
+  // A named recurring-duty group is local to a capture.
+  const duties = new Set(
+    facts.map((fact) =>
+      recurringDischargeLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase(),
+    ),
+  );
+  if (duties.size !== 1) return undefined;
+  const parts = facts.map(readRecurringDischarge);
+  if (parts.some((part) => !part)) return undefined;
+  const members = uniqueFacts(parts as DischargePart[], (part) => part.name);
+  if (!members) return undefined;
+  const byName = Object.fromEntries(members.map(({ name, value }) => [name, value]));
+  return byName.port_id === port &&
+    byName.shared_envelope === true &&
+    typeof byName.maximum_a === 'number' &&
+    typeof byName.maximum_s === 'number' &&
+    typeof byName.minimum_repeat_interval_s === 'number'
+    ? {
+        maximum_a: byName.maximum_a,
+        maximum_s: byName.maximum_s,
+        minimum_repeat_interval_s: byName.minimum_repeat_interval_s,
+      }
+    : undefined;
 }
 
 function uniqueFacts<T>(items: readonly T[], key: (item: T) => string): T[] | undefined {
@@ -1599,6 +1674,7 @@ export function composeComponentStructure(
   target: Root,
   sourceFacts: readonly QualifiedFactArtifact[],
   sourceContractV4 = false,
+  sourceContractV7 = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
@@ -1686,7 +1762,14 @@ export function composeComponentStructure(
     ) as unknown as JsonValue;
   }
   if (target === 'battery_discharge_service') {
-    const observations = facts.map(readDischarge);
+    const duty = sourceContractV7
+      ? facts.filter((fact) =>
+          recurringDischargeLabel.test(fact.metadata.source_label?.trim() ?? ''),
+        )
+      : [];
+    const observations = facts
+      .filter((fact) => !duty.includes(fact))
+      .map((fact) => readDischarge(fact, sourceContractV7));
     if (observations.some((part) => !part)) return undefined;
     const members = uniqueFacts(observations as DischargePart[], (part) => part.name);
     if (!members || requiredDischarge.some((name) => !members.some((part) => part.name === name)))
@@ -1694,8 +1777,30 @@ export function composeComponentStructure(
     const timed = members.find((part) => part.name === 'timed');
     const continuous = members.find((part) => part.name === 'continuous_a')!.value as number;
     if (timed && (timed.value as { maximum_a: number }).maximum_a < continuous) return undefined;
+    const recurring =
+      duty.length &&
+      // Order-code evidence cannot silently expand to a model-wide claim.
+      new Set(
+        facts.map(({ metadata }) =>
+          deterministicSerialize([metadata.applicability.kind, metadata.applicability.value]),
+        ),
+      ).size === 1 &&
+      sourceFacts.every((fact) => {
+        const mapping = fact.human_source?.statement.mapping;
+        if (mapping?.kind !== 'component_structure') return true;
+        const scoped = recurringDischargeLabel.exec(mapping.composition_label);
+        return (
+          !scoped ||
+          scoped[1].toLowerCase() ===
+            recurringDischargeLabel.exec(fact.human_source!.statement.label)?.[1].toLowerCase()
+        );
+      })
+        ? recurringDischargeValue(duty, members.find(({ name }) => name === 'port_id')!.value)
+        : undefined;
+    if (duty.length && (timed || !recurring || recurring.maximum_a < continuous)) return undefined;
     return {
       ...Object.fromEntries(members.map((part) => [part.name, part.value])),
+      ...(recurring ? { timed: recurring } : {}),
       source_ref_ids: [`production-source.${facts[0].source_capture.digest.slice(7, 31)}`],
     };
   }
@@ -1762,6 +1867,7 @@ export function productionComponentProposals(
   sourceBasis = false,
   sourceContractV4 = false,
   sourceContractV5 = false,
+  sourceContractV7 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -1907,10 +2013,36 @@ export function productionComponentProposals(
     })
     .flat();
   const discharge = all.filter((fact) => dischargePrefix.test(labels(fact)));
+  const recurringRows = sourceContractV7
+    ? all.filter((fact) => recurringDischargeLabel.test(labels(fact)))
+    : [];
   const partialTimed = discharge.filter(
     (fact) => /timed current$/i.test(labels(fact)) && !readDischarge(fact),
   );
   const dischargeMembers = discharge.filter((fact) => !partialTimed.includes(fact));
+  if (recurringRows.length) {
+    const legacyDuty = discharge.filter((fact) => /timed current$/i.test(labels(fact)));
+    // Competing alternatives and incomplete duty evidence withhold timed
+    // credit while preserving the independently complete continuous claim.
+    if (
+      !legacyDuty.length &&
+      composeComponentStructure(
+        'battery_discharge_service',
+        [...dischargeMembers, ...recurringRows].map((fact) => originalFacts.get(fact.id)!),
+        sourceContractV4,
+        true,
+      )
+    )
+      dischargeMembers.push(...recurringRows);
+    else {
+      dischargeMembers.splice(
+        0,
+        dischargeMembers.length,
+        ...dischargeMembers.filter((fact) => !legacyDuty.includes(fact)),
+      );
+      partialTimed.splice(0, partialTimed.length, ...legacyDuty, ...recurringRows);
+    }
+  }
   const auxiliaryLabels: Record<AuxiliaryRoot, readonly RegExp[]> = {
     efficiency_fraction: sourceContractV5 ? [fixedDcEfficiencyLabel] : [],
     unsupported_capabilities: [],
@@ -2534,8 +2666,15 @@ export function productionComponentProposals(
   return sources
     .filter(([, facts]) => facts.length)
     .map(([target, facts]) => {
+      const sources = facts.map((fact) => originalFacts.get(fact.id)!);
+      const dischargeContract = sourceContractV7 && target === 'battery_discharge_service';
       let proposed = isComponentStructureTarget(target)
-        ? composeComponentStructure(target, facts, sourceContractV4)
+        ? composeComponentStructure(
+            target,
+            dischargeContract ? sources : facts,
+            sourceContractV4,
+            dischargeContract,
+          )
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
         const accepts = (port: string, direction: 'input' | 'output', domain: 'ac' | 'dc') =>
@@ -2763,7 +2902,6 @@ export function productionComponentProposals(
           ports.some((fact) => fact.source_capture.digest !== facts[0].source_capture.digest))
       )
         proposed = undefined;
-      const sources = facts.map((fact) => originalFacts.get(fact.id)!);
       const reviewed = sources.some(
         (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
       );
@@ -2883,6 +3021,15 @@ export function productionComponentProposals(
                                               )
                                             ? COMPONENT_CONSTRAINTS_REVISION
                                             : COMPONENT_STRUCTURE_REVISION,
+          ...(sourceContractV7 &&
+          target.startsWith('battery_discharge_service') &&
+          facts.some(
+            (fact) =>
+              recurringDischargeLabel.test(labels(fact)) ||
+              readDischarge(fact, true)?.value === 'requires_observed_permission',
+          )
+            ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
+            : {}),
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'
