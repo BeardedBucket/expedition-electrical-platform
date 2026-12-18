@@ -54,13 +54,15 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v2'
     | 'engineering-ingestion-contract.v3'
     | 'engineering-ingestion-contract.v4'
-    | 'engineering-ingestion-contract.v5';
+    | 'engineering-ingestion-contract.v5'
+    | 'engineering-ingestion-contract.v6';
 }
 
 export type ProductionIngestWorkflowResult =
   | {
       readonly status: 'review_ready';
-      readonly preparation_revision?: 'engineering-ingestion-contract.v5';
+      readonly preparation_revision?:
+        'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -99,9 +101,16 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV5 =
+  const sourceContractV6 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v5';
+    request.preparation_revision === 'engineering-ingestion-contract.v6';
+  const sourceContractV5 =
+    sourceContractV6 || request.preparation_revision === 'engineering-ingestion-contract.v5';
+  const revision = sourceContractV6
+    ? 'engineering-ingestion-contract.v6'
+    : sourceContractV5
+      ? 'engineering-ingestion-contract.v5'
+      : undefined;
   const sourceContractV4 =
     sourceContractV5 || request.preparation_revision === 'engineering-ingestion-contract.v4';
   const sourceBasis =
@@ -280,7 +289,7 @@ export const prepareProductionIngestReview = async (
     sourceContractV5,
   );
   const bridge = buildProductionProductCandidate({
-    preparation_revision: sourceContractV5 ? 'engineering-ingestion-contract.v5' : undefined,
+    preparation_revision: revision,
     intake: request.intake,
     captures,
     source_acquisitions,
@@ -298,7 +307,7 @@ export const prepareProductionIngestReview = async (
   // Earlier preparations keep their original shape and interpretation.
   return {
     status: 'review_ready',
-    ...(sourceContractV5 ? { preparation_revision: 'engineering-ingestion-contract.v5' } : {}),
+    ...(revision ? { preparation_revision: revision } : {}),
     ...common,
     reconciliation,
     proposals,

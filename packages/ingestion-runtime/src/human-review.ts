@@ -176,7 +176,9 @@ export function rebuildHumanPreparation(
   const structuralReview = facts.some(
     (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
   );
-  const sourceContractV5 = original.preparation_revision === 'engineering-ingestion-contract.v5';
+  const sourceContractV5 =
+    original.preparation_revision === 'engineering-ingestion-contract.v5' ||
+    original.preparation_revision === 'engineering-ingestion-contract.v6';
   const reconcilePresentation =
     sourceContractV5 ||
     structuralReview ||

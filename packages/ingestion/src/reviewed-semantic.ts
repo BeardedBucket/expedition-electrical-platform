@@ -41,7 +41,8 @@ import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
 export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
-  readonly preparation_revision?: 'engineering-ingestion-contract.v5';
+  readonly preparation_revision?:
+    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -660,7 +661,8 @@ export const buildReviewedSemanticInterpretation = (
 };
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
-  input.preparation_revision === 'engineering-ingestion-contract.v5'
+  input.preparation_revision === 'engineering-ingestion-contract.v5' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v6'
     ? buildProductionSemanticProposals(input, undefined, true, true, true, true, true)
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(

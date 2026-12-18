@@ -92,6 +92,51 @@ const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publ
 };
 
 describe('canonical candidate comparison', () => {
+  it('reports missing groups and fields by snapshot index through a reordered partial array', () => {
+    const retained = [
+      {
+        id: 'main',
+        function: 'battery' as const,
+        designation: 'Main',
+        notes: 'Existing installation note',
+      },
+      { id: 'aux', function: 'battery' as const, designation: 'Aux' },
+      { function: 'chassis_ground' as const, designation: 'Bond' },
+      { function: 'chassis_ground' as const, designation: 'Bond' },
+    ];
+    const candidate: ProductCandidate = {
+      id: 'candidate.a',
+      schema_version: '1.0',
+      identity_status: 'verified',
+      review_status: 'pending',
+      promotion_status: 'review_required',
+      identity: {
+        manufacturer: canonical.manufacturer,
+        model: canonical.model,
+        manufacturer_part_number: canonical.part_number,
+      },
+      source_ids: [],
+      identity_source_ids: [],
+      fact_ids: [],
+      field_evidence: { terminals: ['fact.a'] },
+      component_data: {
+        terminals: [retained[2]!, { id: 'main', function: 'battery', designation: 'Main' }],
+      },
+    };
+    const compared = compareProductionCandidateToCanonical(
+      candidate,
+      { ...canonical, terminals: retained },
+      [],
+      [],
+    );
+    expect(compared.rows[0]?.status).toBe('different');
+    expect(compared.canonical_only.filter(({ path }) => path.startsWith('terminals'))).toEqual([
+      { path: 'terminals.0.notes', value: retained[0]!.notes },
+      { path: 'terminals.1', value: retained[1] },
+      { path: 'terminals.3', value: retained[3] },
+    ]);
+  });
+
   it('recognizes conditional battery ratings from the exact supporting edition', () => {
     const continuous = assertion('candidate.continuous', 120, [
       'Current ratings',
@@ -136,6 +181,35 @@ describe('canonical candidate comparison', () => {
       compare(assertion('candidate.other', 200, ['Peak discharge', '10 seconds']), record).rows[0]
         ?.status,
     ).toBe('no_comparable_claim');
+    expect(compare(proposed, record).canonical_only.map((member) => member.path)).not.toContain(
+      'qualified_values.canonical.peak',
+    );
+    expect(
+      compare(assertion('candidate.other', 200, ['Peak discharge', '10 seconds']), record)
+        .canonical_only,
+    ).toContainEqual({ path: 'qualified_values.canonical.peak', value: existing });
+  });
+
+  it('exposes retained product members omitted by a partial same-product candidate', () => {
+    const result = compare(assertion('candidate.continuous', 120, ['Continuous discharge']), {
+      ...canonical,
+      battery: { nominal_capacity_ah: 100, charge_current: { recommended_a: 50 } },
+      weight_kg: null,
+    });
+    expect(result.canonical_only).toContainEqual({
+      path: 'battery',
+      value: { nominal_capacity_ah: 100, charge_current: { recommended_a: 50 } },
+    });
+    expect(result.canonical_only).toContainEqual({
+      path: 'conditional_engineering.observations',
+      value: ['Branches must be matched.'],
+    });
+    expect(result.canonical_only.map(({ path }) => path)).not.toContain(
+      'conditional_engineering.continuous_discharge_a',
+    );
+    expect(
+      compare(assertion('different', 120, []), { ...canonical, part_number: 'other' }),
+    ).toMatchObject({ rows: [], canonical_only: [], identity_matches: false });
   });
 
   it('compares body dimensions and mass without treating packaging as the product body', () => {

@@ -4,13 +4,14 @@ import {
   prepareFunctionalProduct,
   projectProtectionTopology,
   authoredProtectionPropertyId,
+  qualifyEngineeringProperty,
 } from '@expedition/engineering-core';
 import type {
   EngineeringProfile,
   EngineeringValue,
 } from '@expedition/engineering-core/engineering-profile';
 
-export const AUTHORED_FUNCTIONAL_PROJECTION_VERSION = 'authored-functional-projection.v2';
+export const AUTHORED_FUNCTIONAL_PROJECTION_VERSION = 'authored-functional-projection.v3';
 /** Explicit new projection entry, not a replacement for historical imports.
  * Backend-owned functions/properties enter the ordinary canonical-shaped record;
  * source/proposal/product authority stays UNREVIEWED and no store is written. */
@@ -18,7 +19,7 @@ export function projectAuthoredFunctionalComponent(
   raw: unknown,
   preparation?: import('@expedition/engineering-core').FunctionalProductPreparation,
 ): ComponentLibraryRecord {
-  const projected = projectAuthoredComponent(raw);
+  const projected = projectAuthoredComponent(raw, 'independent-battery-members');
   if (projected.engineering_profile?.source_specification?.product.role_proposal?.protection) {
     if (preparation) throw Error('Power conversion preparation is outside the protection role');
     return projected;
@@ -30,7 +31,10 @@ export function projectAuthoredFunctionalComponent(
  * Logical keys map explicit manufacturer labels and source facts; physical wire
  * edges and current/power capacities are never inferred. An explicit protection
  * interpretation uses the core's bounded contact topology and remains unapproved. */
-export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
+export function projectAuthoredComponent(
+  raw: unknown,
+  revision: 'historical' | 'independent-battery-members' = 'historical',
+): ComponentLibraryRecord {
   const d = parseSourceGroundedDraft(raw);
   // The profile owns bare SHA-256 hex; capture/authoring references own a tagged
   // sha256: digest. Remove only the already-validated protocol tag, never rehash
@@ -142,6 +146,7 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
     // coefficient validity domain is inferred from the plotted I-V curves.
     profile.pv.coefficients = coefficients;
   }
+  const expanded = revision === 'independent-battery-members';
   const charge = one('battery_cell_charge_range', 'degC');
   if (charge && typeof charge.normalized.value === 'object' && 'min' in charge.normalized.value) {
     const point = charge.conditions.find((c) => c.key === 'measurement_point')?.value;
@@ -158,22 +163,49 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
         evidence_ids: [charge.id],
       },
     };
-    for (const [quantity, key] of [
-      ['series_count_max', 'series_permission'],
-      ['parallel_count_max', 'parallel_permission'],
-    ] as const) {
-      const f = one(quantity, 'count');
-      if (f && typeof f.normalized.value === 'number')
-        profile.battery_operating![key] = {
-          max_count: f.normalized.value,
-          requires_matched_bank:
-            f.conditions.find((c) => c.key === 'matched_bank')?.value === true ? true : null,
-          evidence_ids: [f.id],
-          ...(f.unresolved_conditions.length
-            ? { unmodeled_conditions: f.unresolved_conditions }
-            : {}),
-        };
-    }
+  }
+  // Assembly permission is independent of the battery's charging temperature.
+  // A count can disqualify an oversized bank while unresolved scope still
+  // prevents granting permission to a bank within that count.
+  for (const [quantity, key] of [
+    ['series_count_max', 'series_permission'],
+    ['parallel_count_max', 'parallel_permission'],
+  ] as const) {
+    const f = one(quantity, 'count');
+    if (
+      !f ||
+      typeof f.normalized.value !== 'number' ||
+      (expanded
+        ? qualifyEngineeringProperty(f).representation_errors.length
+        : !profile.battery_operating)
+    )
+      continue;
+    const matching = f.conditions.find((c) => c.key === 'matched_bank');
+    const matchedBank =
+      ['text', 'boolean'].includes(matching?.unit ?? '') && typeof matching?.value === 'boolean'
+        ? matching.value
+        : null;
+    const holds = expanded
+      ? [
+          ...f.unresolved_conditions,
+          ...(f.disposition === 'evidence_ambiguity' ? ['Source disposition is ambiguous'] : []),
+          ...(!['all', key === 'series_permission' ? 'series_bank' : 'parallel_bank'].includes(
+            f.mode,
+          )
+            ? [`Source mode ${f.mode}`]
+            : []),
+          ...f.conditions
+            .filter((c) => !(c === matching && matchedBank !== null))
+            .map((c) => `${c.key}: ${JSON.stringify(c.value)} ${c.unit}`),
+        ]
+      : f.unresolved_conditions;
+    profile.battery_operating ??= { version: 'battery-operating.v1' };
+    profile.battery_operating[key] = {
+      max_count: f.normalized.value,
+      requires_matched_bank: expanded ? matchedBank : matching?.value === true ? true : null,
+      evidence_ids: [f.id],
+      ...(holds.length ? { unmodeled_conditions: holds } : {}),
+    };
   }
   const shunt = scalar('reference_shunt_current', 'A');
   const drop = scalar('reference_shunt_drop', 'mV');
@@ -229,6 +261,50 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
       typeof f.normalized.value === 'object' &&
       'x' in f.normalized.value,
   )?.normalized.value;
+  const mass = expanded ? one('mass', 'kg') : undefined;
+  const bodyMass =
+    mass?.basis === 'body' &&
+    mass.mode === 'all' &&
+    mass.disposition !== 'evidence_ambiguity' &&
+    mass.conditions.length === 0 &&
+    mass.unresolved_conditions.length === 0 &&
+    typeof mass.normalized.value === 'number' &&
+    mass.normalized.value > 0
+      ? mass.normalized.value
+      : undefined;
+  const chemistry =
+    expanded && d.product.role_proposal?.product_role === 'battery'
+      ? one('chemistry', 'text')
+      : undefined;
+  const chemistryValue = chemistry?.normalized.value;
+  const batteryChemistry =
+    chemistry?.mode === 'all' &&
+    chemistry.conditions.length === 0 &&
+    qualifyEngineeringProperty(chemistry).typed &&
+    (chemistryValue === 'lifepo4' ||
+      chemistryValue === 'agm' ||
+      chemistryValue === 'gel' ||
+      chemistryValue === 'flooded_lead_acid' ||
+      chemistryValue === 'other')
+      ? chemistryValue
+      : undefined;
+  // Charge guidance can populate the canonical recommendation when its scope
+  // is unambiguous. A range, a conditional current, or a hard/BMS limit cannot
+  // be represented by this scalar, so those stay on the source contract.
+  const recommendation =
+    expanded && d.product.role_proposal?.product_role === 'battery'
+      ? one('recommended_charge_current', 'A')
+      : undefined;
+  const recommendedCharge =
+    recommendation?.direction === 'input' &&
+    recommendation.electrical_domain === 'dc' &&
+    ['all', 'charge'].includes(recommendation.mode) &&
+    recommendation.conditions.length === 0 &&
+    qualifyEngineeringProperty(recommendation).typed &&
+    typeof recommendation.normalized.value === 'number' &&
+    recommendation.normalized.value > 0
+      ? recommendation.normalized.value
+      : undefined;
   return {
     id: d.product.id,
     manufacturer: d.product.manufacturer,
@@ -251,6 +327,17 @@ export function projectAuthoredComponent(raw: unknown): ComponentLibraryRecord {
       authoring_authority: d.authority,
     })),
     ...(body && typeof body === 'object' && 'x' in body ? { dimensions_mm: body } : {}),
+    ...(bodyMass !== undefined ? { weight_kg: bodyMass } : {}),
+    ...(batteryChemistry !== undefined || recommendedCharge !== undefined
+      ? {
+          battery: {
+            ...(batteryChemistry !== undefined ? { chemistry: batteryChemistry } : {}),
+            ...(recommendedCharge !== undefined
+              ? { charge_current: { recommended_a: recommendedCharge } }
+              : {}),
+          },
+        }
+      : {}),
     ...(converter
       ? {
           product_role: 'dc_dc_converter' as const,

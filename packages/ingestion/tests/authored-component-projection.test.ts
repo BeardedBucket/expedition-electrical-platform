@@ -139,4 +139,74 @@ describe('actual authored component exports', () => {
         .prerequisite,
     ).toBe('after_heating');
   });
+
+  it('projects independent bank counts and body mass with source holds intact', () => {
+    const d = draft('p24');
+    d.facts = d.facts.filter(
+      (fact) =>
+        !['battery_cell_charge_range', 'mass', 'recommended_charge_current'].includes(
+          fact.quantity,
+        ),
+    );
+    const series = d.facts.find((fact) => fact.quantity === 'series_count_max')!;
+    const parallel = d.facts.find((fact) => fact.quantity === 'parallel_count_max')!;
+    parallel.basis = 'absolute';
+    d.facts.push(
+      {
+        ...series,
+        id: 'fixture.mass',
+        quantity: 'mass',
+        basis: 'body',
+        mode: 'all',
+        original: { value: '12', unit: 'kg', presentation: 'source_literal' },
+        normalized: { value: 12, unit: 'kg' },
+        conditions: [],
+        unresolved_conditions: [],
+      },
+      {
+        ...series,
+        id: 'fixture.guidance',
+        quantity: 'recommended_charge_current',
+        basis: 'recommended',
+        mode: 'charge',
+        direction: 'input',
+        electrical_domain: 'dc',
+        original: { value: '25', unit: 'A', presentation: 'source_literal' },
+        normalized: { value: 25, unit: 'A' },
+        conditions: [],
+        unresolved_conditions: [],
+      },
+    );
+
+    const historical = projectAuthoredComponent(d);
+    const updated = projectAuthoredComponent(d, 'independent-battery-members');
+    expect(historical.engineering_profile?.battery_operating).toBeUndefined();
+    expect(updated.engineering_profile?.battery_operating).toEqual({
+      version: 'battery-operating.v1',
+      series_permission: {
+        max_count: 2,
+        requires_matched_bank: true,
+        evidence_ids: [series.id],
+        unmodeled_conditions: series.unresolved_conditions,
+      },
+    });
+    expect(updated.weight_kg).toBe(12);
+    const battery = projectAuthoredComponent(
+      {
+        ...d,
+        version: 'source-grounded-draft.v2',
+        product: {
+          ...d.product,
+          role_proposal: {
+            product_role: 'battery',
+            category: 'battery',
+            source_fact_ids: [series.id],
+          },
+        },
+      },
+      'independent-battery-members',
+    ).battery;
+    expect(battery?.charge_current).toEqual({ recommended_a: 25 });
+    expect(updated.verification_status).toBe('unverified');
+  });
 });

@@ -54,7 +54,8 @@ import {
 import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
-  readonly preparation_revision?: 'engineering-ingestion-contract.v5';
+  readonly preparation_revision?:
+    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -105,6 +106,7 @@ const matches = (left: string, right: string | undefined): boolean =>
 const applicableIdentity = (
   fact: QualifiedFactArtifact,
   intake: ProductIntake,
+  distinguishOrderCode: boolean,
 ): ProductSource['product_identity_claim'] | undefined => {
   const binding = fact.metadata.applicability;
   if (!binding.value) return undefined;
@@ -127,7 +129,11 @@ const applicableIdentity = (
         )))
   )
     return binding.value === intake.product_model ? { model: binding.value } : undefined;
-  if (binding.kind === 'exact_product' && matches(binding.value, intake.manufacturer_part_number))
+  if (
+    !distinguishOrderCode &&
+    binding.kind === 'exact_product' &&
+    matches(binding.value, intake.manufacturer_part_number)
+  )
     return { manufacturer_part_number: binding.value };
   if (binding.kind === 'exact_product' && matches(binding.value, intake.product_model))
     return { model: binding.value };
@@ -177,7 +183,11 @@ const projectSource = (
     (isSeed && acquisition.officiality !== 'official')
   )
     return { reason: 'capture is not an authoritative official acquisition source' };
-  const claim = applicableIdentity(fact, input.intake);
+  const claim = applicableIdentity(
+    fact,
+    input.intake,
+    input.preparation_revision === 'engineering-ingestion-contract.v6',
+  );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
   const publisher = capture.source_provenance?.publisher;
   if (typeof publisher !== 'string' || !publisher.trim())
@@ -401,6 +411,9 @@ export const buildProductionProductCandidate = (
           reason = sourceResult.reason;
           break;
         }
+        // The replay must retain the exact owner's independently qualified
+        // battery-type row used by the interpreter. The source label alone
+        // cannot prove the product role, and neighboring models stay excluded.
         const contextFacts = isPublicationRatingInterpreter(a.rule.interpreter)
           ? publicationRatingContext(fact, input.facts)
           : input.facts.filter(
@@ -414,6 +427,9 @@ export const buildProductionProductCandidate = (
                   'product role',
                   'dimension scope',
                   'physical scope',
+                  ...(input.preparation_revision === 'engineering-ingestion-contract.v6'
+                    ? ['battery type']
+                    : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
             );
         const projectedFact: ProductFact = {

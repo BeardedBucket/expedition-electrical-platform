@@ -18,6 +18,83 @@ interface ComparisonRow {
   readonly status: 'equivalent' | 'covered_by_richer_rating' | 'different' | 'no_comparable_claim';
 }
 
+interface CanonicalMember {
+  readonly path: string;
+  readonly value: unknown;
+}
+
+const comparisonMetadata = new Set([
+  'id',
+  'manufacturer',
+  'model',
+  'part_number',
+  'source_type',
+  'source_refs',
+  'verification_status',
+  'engineering_verification_history',
+  'amendment_history',
+  'current_source_bindings',
+  'qualified_values',
+]);
+
+function uncoveredMembers(
+  candidate: ProductCandidate,
+  canonical: ComponentLibraryRecord,
+  rows: readonly ComparisonRow[],
+): CanonicalMember[] {
+  const compared = new Set(rows.flatMap((row) => row.existing.map((entry) => entry.path)));
+  const uncovered: CanonicalMember[] = [];
+  function visit(path: string, value: unknown, proposed: unknown) {
+    if (value === undefined || value === null) return;
+    if (proposed === undefined || proposed === null) {
+      if (compared.has(path)) return;
+      if (![...compared].some((member) => member.startsWith(path + '.'))) {
+        uncovered.push({ path, value });
+        return;
+      }
+    }
+    if (Array.isArray(value)) {
+      if (!Array.isArray(proposed)) return;
+      // Array positions identify entries in the canonical snapshot only. Pair an
+      // owned member by unique ID or consume one exact match for an anonymous
+      // member. A partial or reordered proposal cannot hide retained members.
+      const unmatched = new Set(proposed.keys());
+      const id = (member: unknown): string | undefined => {
+        const key = at(member, 'id');
+        return typeof key === 'string' && key.length > 0 ? key : undefined;
+      };
+      for (const [index, child] of value.entries()) {
+        const key = id(child);
+        const unique =
+          key !== undefined &&
+          value.filter((entry) => id(entry) === key).length === 1 &&
+          proposed.filter((entry) => id(entry) === key).length === 1;
+        const match = [...unmatched].find((i) =>
+          unique ? id(proposed[i]) === key : deterministicNormalizedValuesEqual(child, proposed[i]),
+        );
+        const childPath = `${path}.${index}`;
+        if (match === undefined) uncovered.push({ path: childPath, value: child });
+        else {
+          unmatched.delete(match);
+          if (unique) visit(childPath, child, proposed[match]);
+        }
+      }
+      return;
+    }
+    if (typeof value !== 'object') return;
+    for (const [member, child] of Object.entries(value))
+      visit(`${path}.${member}`, child, at(proposed, member));
+  }
+  for (const [path, value] of Object.entries(canonical)) {
+    if (!comparisonMetadata.has(path)) visit(path, value, at(candidate.component_data, path));
+  }
+  for (const value of canonical.qualified_values ?? []) {
+    const path = `qualified_values.${value.id}`;
+    if (!compared.has(path)) uncovered.push({ path, value });
+  }
+  return uncovered.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 const at = (value: unknown, path: string): unknown =>
   path.split('.').reduce<unknown>((parent, member) => {
     if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, member)) return undefined;
@@ -226,12 +303,13 @@ export function compareProductionCandidateToCanonical(
         (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
   const rows: ComparisonRow[] = [];
   const result = {
-    version: 'canonical-candidate-comparison.v2' as const,
+    version: 'canonical-candidate-comparison.v4' as const,
     candidate_id: candidate.id,
     canonical_id: canonical.id,
     canonical_snapshot: artifactDigest(canonical),
     identity_matches: identityMatches,
     rows,
+    canonical_only: [] as CanonicalMember[],
   };
   if (!identityMatches) return result;
 
@@ -333,5 +411,7 @@ export function compareProductionCandidateToCanonical(
       status,
     });
   }
-  return result;
+  // Reviewers need to see gaps even when a candidate lacks a comparable
+  // assertion. Keep this structural view out of the candidate and review IDs.
+  return { ...result, canonical_only: uncoveredMembers(candidate, canonical, rows) };
 }

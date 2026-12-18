@@ -76,6 +76,38 @@ export function qualifyEngineeringProperty(
   )
     missing.push('Permission count must be a positive safe integer');
   if (!contract.bases.includes(fact.basis)) missing.push('Source rating basis differs from target');
+  if (contract.specialized_consumer === 'batteryFunctionalCeiling') {
+    const modes: Record<string, string> = {
+      continuous_charge_current_ceiling: 'charge',
+      continuous_discharge_current_ceiling: 'discharge',
+      series_count_ceiling: 'series_bank',
+      parallel_count_ceiling: 'parallel_bank',
+    };
+    if (
+      fact.mode !== modes[fact.quantity] ||
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      fact.conditions.some(
+        (c) => c.key !== 'function_scope' || c.unit !== 'text' || c.value !== 'battery',
+      )
+    )
+      missing.push(
+        'Battery outer ceiling requires a positive unconditional value within its exact mode',
+      );
+  }
+  if (
+    fact.quantity === 'dc_terminal_tightening_torque_range' &&
+    (fact.mode !== 'all' ||
+      typeof value !== 'object' ||
+      !('min' in value) ||
+      value.min <= 0 ||
+      fact.conditions.length !== 1 ||
+      fact.conditions[0]?.key !== 'connection_point_id' ||
+      fact.conditions[0]?.unit !== 'text' ||
+      typeof fact.conditions[0]?.value !== 'string')
+  )
+    missing.push('Tightening torque requires its exact connection point');
   if (contract.domains && !contract.domains.includes(fact.electrical_domain))
     missing.push('Electrical domain unproven or incompatible');
   if (contract.directions && !contract.directions.includes(fact.direction))
@@ -163,6 +195,25 @@ export function proposedEngineeringPropertyBindings(draft: SourceGroundedDraft) 
       ? [{ property_id: assessment.contract.id, fact_id: f.id }]
       : [];
   });
+}
+
+/** A ceiling must qualify independently of the operating rating. A competing
+ * claim for the same ceiling keeps the assertion held. */
+export function readAuthoredBatteryCeiling(claims: readonly SourceGroundedFact[]) {
+  const ceiling = claims[0]?.normalized.value;
+  if (
+    typeof ceiling !== 'number' ||
+    !claims.every((f) => {
+      const property = qualifyEngineeringProperty(f, 'functional-v1');
+      return (
+        property.contract?.specialized_consumer === 'batteryFunctionalCeiling' &&
+        property.typed &&
+        f.normalized.value === ceiling
+      );
+    })
+  )
+    return undefined;
+  return { ceiling, ids: claims.map((f) => f.id) };
 }
 
 /** Inspect actual typed profile projections, not a second property catalog.
@@ -261,6 +312,41 @@ export function compareEngineeringProperty(
   });
   if (!matched.length)
     return output('UNRESOLVED', 'Exact rating meaning or all source conditions unproven');
+  if (contract.specialized_consumer === 'batteryFunctionalCeiling') {
+    const scope =
+      contract.dimension === 'current'
+        ? { key: 'duty', value: 'continuous', unit: 'text' }
+        : {
+            key: requirement.mode === 'series_bank' ? 'parallel_count' : 'series_count',
+            value: 1,
+            unit: 'count',
+          };
+    const ceiling =
+      matched.length === facts.length ? readAuthoredBatteryCeiling(matched) : undefined;
+    if (
+      draft.product.role_proposal?.product_role !== 'battery' ||
+      !requirement.conditions.some(
+        (condition) =>
+          condition.key === scope.key &&
+          condition.unit === scope.unit &&
+          condition.value === scope.value,
+      ) ||
+      !ceiling ||
+      typeof requirement.value !== 'number' ||
+      (contract.dimension === 'count' &&
+        (!Number.isSafeInteger(requirement.value) || requirement.value < 1))
+    )
+      return output(
+        'UNRESOLVED',
+        'A unique source ceiling and an explicit battery duty or arrangement are required',
+      );
+    return requirement.value > ceiling.ceiling
+      ? output('BLOCKED', 'Demand exceeds the established battery outer ceiling')
+      : output(
+          'UNRESOLVED',
+          'Within the outer ceiling; an applicable operating rating is still required',
+        );
+  }
   if (new Set(matched.map((f) => JSON.stringify(f.normalized))).size !== 1)
     return output('UNRESOLVED', 'Competing applicable ratings require human reconciliation');
   const value = matched[0]!.normalized.value;

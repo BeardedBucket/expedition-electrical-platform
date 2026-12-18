@@ -326,6 +326,108 @@ It also names relevant regression tests for independent project-owned behavior.
 | M08 | Sleep scheduling and automatic device transitions | 5 | installed-energy-evaluation.ts load_states supports active, idle, standby, off and quiescent | qualified_values may retain qualified published device state. Load_state enum does not include sleep | automatic transition, dwell or independent scheduled sleep requires a distinct state with deliberate energy semantics | Preserve the source observation and never relabel it standby or off | P for an installed schedule | synthetic_installed_meter_schedule proves idle and off compare independently. Absent mode is unresolved |
 | R05 | Source wording and exact-edition layout outside automatic rules | 2 | Existing battery, protection, connection and functional property consumers use bounded typed members | Same fields as B01, B09, A01, F01 and C01 | alternate exact chemistry terminology, paired units, AC labels and manufacturer diagram/table layouts | S human interpretation from a complete retained assertion or A typed draft with separate proof spans and exact product ownership | V | ordinary-fitted-charger-battery uses generic CLI import. Ordinary-fitted-ac-fuse-holder and synthetic_fitted_termination exercise typed composition. Retained cohort reports unresolved interpretation or qualification |
 
+### Battery preparation and comparison
+
+`engineering-ingestion-contract.v6` preserves the exact same-publication battery
+type observation in the semantic replay context. This supplies product ownership
+for battery-only quantities. A source-attested display model is a model claim
+even when it happens to resemble the intake's order code. Order-code and variant
+claims still require their respective source evidence. Embedded body-scope and
+native-profile proof use the same validation constraints as their producers.
+
+`authored-functional-projection.v3` can carry a series or parallel count without
+a charging temperature range. Published configuration restrictions remain on
+the permission; applying the count still requires admitted source authority and
+the independently declared fitted bank. Authored body mass, battery chemistry
+and scalar charge guidance project only from single, unconditioned facts with
+the applicable basis. The
+functional port IDs are allocated from the authored interface group and must be
+resolved from the resulting interface. They do not alias the IDs in an existing
+canonical product or establish physical terminal assignments.
+
+The canonical comparison matches members of a partial list by an unambiguous ID
+or by exact content when a unique ID is unavailable. Its paths use the canonical
+snapshot's indices. An existing terminal, group or evidence member omitted from
+the candidate stays visible even if the candidate proposes the same parent field.
+
+On the pinned Epoch B24100A-C publication, the same 22 engineering observations
+went from 15 to 21 representable bindings and from 12 to 14 fully qualified
+source shapes. Two timed currents and the series and parallel counts retain
+applicability holds. The whole-battery, discharge and storage temperature ranges
+retain their unresolved measurement locations. The bank-specific absorption
+duration remains evidence for stage-specific review. The same automatic
+preparation projects 11 proposals with the previously duplicated schema errors
+and battery-ownership replay errors resolved. The shared comparison remains a
+no-write review view for that existing canonical record.
+
+The standard RELiON RB100 and Victron Lithium NG `BAT512110620` exercise guarded
+authoring where the acquired table and drawing layouts yield no automatic
+exact-model facts. RB100 peak duration tolerance, internal BMS trip timing and
+the drawing-versus-table height difference have their own dispositions. The
+Victron nominal Ah and Wh retain their reference temperature and discharge-rate
+basis. `LYN034160310` is one independently selected compatible BMS for a scoped
+dependency check. Its exact model, count, protocol, installed link and control
+state are separate predicates. Neither cohort establishes the complete
+voltage, SOC, sensed cell temperature, BMS permission and recurring duty
+conditions required by the fitted mission consumer.
+
+The existing B05 and B11 consumers still own repeat and assembly comparisons.
+Follow-up work should model B14 stage timers and monthly balance dwell, B15 BMS
+alarm and recovery sequencing, and R03 temperature-dependent current and duty
+with explicit boundaries. F06 needs a separate fitted upstream protective
+device association. An internal BMS response time supplies no evidence of
+external fault interruption, withstand or clearing coordination.
+
+### Independent ceilings and guarded battery representations
+
+An authored maximum applicable to an exact scope can reject exceedance while a
+separate operating rating remains qualified by conditions. The source vocabulary
+has explicit absolute ceilings for continuous charge, continuous discharge, pure
+series, and pure parallel operation. The existing functional consumer compares
+positive values in A or positive integer counts. It requires explicit current
+direction, operating mode and continuous duty, or an explicit count of one on
+the complementary assembly axis. Every claim for that ceiling must independently
+qualify and agree. A competing applicable rating above the ceiling holds the
+comparison. The consumer never drops free-text holds from a source rating to
+obtain a ceiling. The configured charger current uses the same bound for its
+continuous settings check. Provisional negatives remain diagnostics under the
+existing authority policy. A point at or below a ceiling needs its own fully
+qualified rating before it can pass the operating comparison. Historical drafts
+and scenarios without the explicit ceiling vocabulary retain their replay.
+
+The guarded authored profile carries a DC charging recommendation interval in
+A as one fact. A scalar recommendation, hard current rating and temperature
+restriction have different meanings. A condition-qualified native nameplate can
+use the existing native battery calculation at an explicitly requested reference
+temperature and discharge rate. Capacity and energy must come from the same
+publication with identical stated reference predicates. Neither value populates
+an unrestricted product scalar. A reviewed, exact DC field terminal can take its
+source-stated fastening torque interval in N·m through the existing authored
+physical-layout admission. The selected rating owns the exact point and the
+layout independently owns the geometry and port association. Torque and hardware
+markings establish no conductor fit, installed torque or connector compatibility.
+
+The existing accessory and assembly consumers can compare an exact source-owned
+required module for a named mode. A project-selected Lynx option still needs an
+installed identity, revision, protocol and evidence of actual control. The NG
+publication's mandatory compatible-BMS relationship allows alternatives. An
+unconditional exact required accessory would discard that meaning. The optional
+scope extension is a reviewed requirement for one compatible alternative, with
+explicit configuration and link predicates.
+
+Mission discharge continues to require current canonical content verification,
+an exact source-backed service on the supplying port, and independent fitted
+conditions. Published currents, trip or end-of-discharge voltages and nameplate
+test conditions do not form a complete service envelope on their own. A future
+mission contract should distinguish source-owned rating applicability from
+observed BMS permission, measured battery temperature, project SOC trajectory,
+branch current sharing and derived feeder drop. Keep unresolved when the source
+does not establish the operating limit over the requested domain. Define any
+new derived or fitted premise explicitly and preserve a replayable evidence
+chain. Recurring service still requires source-backed repeated duty or recovery
+evidence in the applicable scope. Exact-model qualification of difficult PDF
+layouts remains an ingestion assignment.
+
 ### Historical requirement crosswalk
 
 | Historical requirement | Current members |

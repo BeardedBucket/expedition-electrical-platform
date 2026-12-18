@@ -13,6 +13,8 @@ import {
   type SourceCaptureAdapter,
   recognizeSemanticAssertion,
   replaySemanticAssertion,
+  validateProductFacts,
+  validateProductCandidate,
   semanticRulesFor,
   captureSourceForProduction,
 } from '../src/index.js';
@@ -321,6 +323,9 @@ describe('greenfield production source-to-candidate path', () => {
     expect(result.qualified_facts).toHaveLength(2);
     expect(result.bridge.projected_proposal_ids).toHaveLength(2);
     expect(
+      validateProductFacts(result.bridge.facts, result.bridge.sources).issues,
+    ).not.toContainEqual(expect.objectContaining({ category: 'invalid' }));
+    expect(
       result.qualified_facts.every((f) =>
         f.evidence?.some((e) => e.context?.physical_scope === 'product_body'),
       ),
@@ -344,6 +349,16 @@ describe('greenfield production source-to-candidate path', () => {
       result.proposals.find((p) => p.target === 'battery.nominal_capacity_ah')?.disposition,
     ).toBe('mapped');
     expect(result.bridge.projected_proposal_ids).toHaveLength(1);
+    const { candidate, facts, sources } = result.bridge;
+    expect(candidate?.review_status).toBe('pending');
+    expect(facts[0]?.semantic_source?.context_facts).toContainEqual(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ source_label: 'Battery type' }),
+      }),
+    );
+    expect(validateProductCandidate(candidate!, sources, facts).issues).not.toContainEqual(
+      expect.objectContaining({ code: 'qualified_value_evidence_mismatch' }),
+    );
     for (const [label, value] of [
       ['Compatible battery types', 'LiFePO4 battery'],
       ['Battery type', 'LiFePO4'],

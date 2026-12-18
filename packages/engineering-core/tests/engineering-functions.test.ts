@@ -198,6 +198,157 @@ function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse>
 }
 const check = (r: ReturnType<typeof run>, suffix: string) =>
   r.checks.find((c) => c.id === 'use.' + suffix);
+
+describe('independent battery ceilings and reference ratings', () => {
+  it.each(['discharge', 'charge'] as const)(
+    'qualifies %s in the requested duty and rejects an independent exceedance',
+    (mode) => {
+      const direction = mode === 'charge' ? 'input' : 'output';
+      const rating = fact(mode + '_current', 92, 'A', {
+        basis: 'continuous',
+        mode,
+        direction,
+        conditions: [{ key: 'measurement_point', unit: 'text', value: 'battery_cell' }],
+      });
+      const ceiling = fact('continuous_' + mode + '_current_ceiling', 100, 'A', {
+        basis: 'absolute',
+        mode,
+        direction,
+      });
+      const battery = record('battery', [rating, ceiling]);
+      const requested = {
+        mode,
+        direction: mode === 'charge' ? 'reverse' : 'forward',
+        rating_basis: 'continuous',
+      } as const;
+      expect(check(run(battery, { ...requested, current_a: 101 }), 'current')).toMatchObject({
+        truth: 'NO',
+        inputs: { actual: 101, outer_ceiling: 100, applicable_rating: null },
+      });
+      expect(check(run(battery, { ...requested, current_a: 100 }), 'current')?.truth).toBe(
+        'UNKNOWN',
+      );
+      const qualified = run(battery, {
+        ...requested,
+        current_a: 92,
+        temperature_point: 'battery_cell',
+      });
+      const predicate = check(qualified, 'current')!;
+      expect(predicate.truth).toBe('YES');
+      expect(functionalCheckStatus(predicate, qualified.version)).toBe('unresolved');
+      expect(
+        check(
+          run(battery, { ...requested, current_a: 93, temperature_point: 'battery_cell' }),
+          'current',
+        )?.truth,
+      ).toBe('NO');
+      expect(
+        check(run(battery, { ...requested, rating_basis: 'peak', current_a: 101 }), 'current')
+          ?.truth,
+      ).toBe('UNKNOWN');
+      expect(
+        check(run(battery, { ...requested, mode: undefined, current_a: 101 }), 'current')?.truth,
+      ).toBe('UNKNOWN');
+
+      const held = {
+        ...rating,
+        unresolved_conditions: [
+          'The available current at the requested temperature is unresolved.',
+        ],
+      };
+      for (const claims of [
+        [{ ...ceiling, disposition: 'evidence_ambiguity' as const }],
+        [
+          {
+            ...ceiling,
+            unresolved_conditions: ['The published ceiling may belong to a different model.'],
+          },
+        ],
+        [ceiling, fact(ceiling.quantity, 120, 'A', { basis: 'absolute', mode, direction })],
+        [fact(ceiling.quantity, 100, 'A', { basis: 'absolute', mode: 'storage', direction })],
+      ]) {
+        const unestablished = record('battery', [held, ...claims]);
+        expect(
+          check(run(unestablished, { ...requested, current_a: 101 }), 'current'),
+        ).toMatchObject({ truth: 'UNKNOWN', inputs: { source: null } });
+      }
+      const foreign = structuredClone(battery);
+      foreign.engineering_profile!.source_specification!.sources[0]!.model = 'Other model';
+      expect(() => prepareFunctionalProduct(foreign)).toThrow(/Foreign source identity/);
+    },
+  );
+
+  it('compares independent series and parallel counts in their own arrangement', () => {
+    const battery = record('battery', [
+      fact('series_count_ceiling', 2, 'count', {
+        basis: 'absolute',
+        mode: 'series_bank',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+      fact('parallel_count_ceiling', 4, 'count', {
+        basis: 'absolute',
+        mode: 'parallel_bank',
+        direction: 'none',
+        electrical_domain: 'none',
+      }),
+    ]);
+    expect(check(run(battery, { series_count: 3, parallel_count: 1 }), 'series')).toMatchObject({
+      truth: 'NO',
+      inputs: { outer_ceiling: 2 },
+    });
+    expect(check(run(battery, { series_count: 1, parallel_count: 5 }), 'parallel')).toMatchObject({
+      truth: 'NO',
+      inputs: { outer_ceiling: 4 },
+    });
+    expect(check(run(battery, { series_count: 2, parallel_count: 1 }), 'series')?.truth).toBe(
+      'UNKNOWN',
+    );
+    expect(check(run(battery, { series_count: 3, parallel_count: 2 }), 'series')?.truth).toBe(
+      'UNKNOWN',
+    );
+    expect(check(run(battery, { series_count: 3 }), 'series')?.truth).toBe('UNKNOWN');
+  });
+
+  it('uses admitted-shape reference capacity and energy through the native calculation without setting scalar ratings', () => {
+    const conditions = [
+      { key: 'reference_temperature_c', value: 25, unit: 'degC' },
+      { key: 'reference_discharge_rate_max', value: 1, unit: 'C-rate' },
+    ];
+    const battery = record('battery', [
+      fact('nominal_voltage', 10, 'V', { basis: 'nominal', direction: 'none' }),
+      fact('capacity', 20, 'Ah', { basis: 'nominal', direction: 'none', conditions }),
+      fact('energy', 200, 'Wh', {
+        basis: 'nominal',
+        direction: 'none',
+        conditions: [...conditions].reverse(),
+      }),
+    ]);
+    expect(battery.battery).toEqual({});
+    const useConditions = [
+      { key: 'nameplate_reference_temperature_c', value: 25, unit: 'degC' },
+      { key: 'nameplate_reference_discharge_rate', value: 0.5, unit: 'C-rate' },
+    ];
+    const supported = run(battery, { conditions: useConditions });
+    expect(check(supported, 'nameplate_reference')).toMatchObject({
+      truth: 'YES',
+      authority: { kind: 'provisional_source' },
+    });
+    expect(supported.calculations).toContainEqual(
+      expect.objectContaining({ id: 'use.reference_nameplate_energy', value: 200 }),
+    );
+    for (const requested of [
+      useConditions.slice(1),
+      [useConditions[0]!, { ...useConditions[1]!, value: 1.01 }],
+    ]) {
+      const unresolved = run(battery, { conditions: requested });
+      expect(check(unresolved, 'nameplate_reference')?.truth).toBe('UNKNOWN');
+      expect(unresolved.calculations.some((c) => c.id === 'use.reference_nameplate_energy')).toBe(
+        false,
+      );
+    }
+  });
+});
 function pvFixture(series: number, parallel: number, limit = 20) {
   const reference = [
     { key: 'module_temperature_c', value: 25, unit: 'degC' },

@@ -283,6 +283,11 @@ export function ProductReview({
                     }[row.status]
                   }
                 </span>
+                {row.proposed !== undefined && (
+                  <div>
+                    Proposed <ReviewValue value={row.proposed} />
+                  </div>
+                )}
                 {row.existing.map((entry) => (
                   <div key={entry.path}>
                     {entry.path} <ReviewValue value={entry.value} />
@@ -290,6 +295,18 @@ export function ProductReview({
                 ))}
               </div>
             ))}
+            {comparison.canonical_only.length > 0 && (
+              <details>
+                <summary>
+                  Existing members without candidate coverage ({comparison.canonical_only.length})
+                </summary>
+                {comparison.canonical_only.map((entry) => (
+                  <div key={entry.path}>
+                    {entry.path} <ReviewValue value={entry.value} />
+                  </div>
+                ))}
+              </details>
+            )}
           </details>
         ))}
         {unrepresentedQualifiedValues.map((assertion) => (

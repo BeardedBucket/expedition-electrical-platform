@@ -1578,6 +1578,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Continuous discharge current', '90 A'],
         ['Peak discharge current', '110 A for 10 seconds'],
         ['Recommended charging current', '6 A'],
+        ['Recommended charging current interval', '2 to 6 A'],
         ['Maximum batteries in series', '1'],
         ['Maximum units in parallel', '1'],
         ['DC bidirectional power port terminal', '20 to 29 VDC'],
@@ -1598,6 +1599,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       ['storage.ceiling', '28.8 VDC'],
       ['storage.float', '25.2 to 25.6 VDC'],
       ['storage.chemistry', 'Lithium iron phosphate (LiFePO4)'],
+      ['storage.guidance', '2 to 6 A'],
     ]);
     const batteryBytes = Buffer.from(batteryCapture.source!.body.bytes);
     const batteryFacts = [
@@ -1614,6 +1616,14 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         'bidirectional',
       ),
       fact('storage.charge', 'charge_current', 8, 'A', 'continuous', 'input'),
+      fact(
+        'storage.guidance',
+        'charge_current_recommendation_range',
+        { min: 2, max: 6 },
+        'A',
+        'recommended',
+        'input',
+      ),
       fact(
         'storage.absorption',
         'bulk_absorption_range',
@@ -1752,6 +1762,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         'conditional_engineering',
       ],
     );
+    expect(battery.verified.engineering_profile?.property_bindings).toContainEqual({
+      fact_id: 'storage.guidance',
+      property_id: 'battery.recommended_charge_current_range_a',
+    });
+    expect(battery.verified.battery?.charge_current?.recommended_a).toBeUndefined();
     const fixture = completeSyntheticEnergyFixture(
       2,
       80,
@@ -2253,6 +2268,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         '<h2>EX-1 application sheet</h2>',
         '<p>One-way DC converter. Incoming DC between 20 and 28 V. Regulated DC between 11 and 13 V at the output pair.</p>',
         '<p>Incoming connections: IN 1=FG;2=-DC;3=+DC. Power moves from the input pair to the output pair.</p>',
+        '<p>Output terminal out.a is tightened to 3 to 4 N·m.</p>',
         '<p>In conversion, deliver 120 W and 10 A continuously at 0 to 50 °C ambient, at elevation 0 to 1000 m. A 15 A reading elsewhere in this edition is not rated for this variant.</p>',
         '<p>Rated conversion overload delivers 150 W and 13 A for up to 5 seconds. This is 125% of continuous output. Recovery requires 30 seconds at half continuous load or less.</p>',
         '<p>From 1000 m up to 4000 m, lower the ambient upper limit by 3 °C for each 1000 m of additional elevation.</p>',
@@ -2323,6 +2339,19 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'output',
         ),
         fact('fixture.current', 'output_current', 10, 'A', 'continuous', 'output'),
+        {
+          ...fact(
+            'fixture.torque',
+            'dc_terminal_tightening_torque_range',
+            { min: 3, max: 4 },
+            'N·m',
+            'installation',
+            'none',
+            'none',
+          ),
+          mode: 'all',
+          conditions: [{ key: 'connection_point_id', value: 'out.a', unit: 'text' }],
+        },
         fact(
           'fixture.input.terminals',
           'input_terminal_assignments',
@@ -2564,6 +2593,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         'fixture.input.terminals',
         'fixture.mode',
         'fixture.firmware',
+        'fixture.torque',
         ...measures.map(({ id }) => id),
       ]);
       await vote(['fixture.held'], true);
@@ -2609,6 +2639,34 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         physical_layout.model,
       );
       expect(layoutPreview.content_digest).not.toBe(candidate.content_digest);
+      const withTorque = {
+        ...pending,
+        engineering_fact_ids: [...pending.engineering_fact_ids, 'fixture.torque'],
+        physical_layout,
+      };
+      const terminalPreview = await runtime.previewAuthoredProductAdmission(job.id, withTorque);
+      expect(terminalPreview.preview.proposal?.connection_points).toContainEqual(
+        expect.objectContaining({
+          id: 'out.a',
+          port_id: 'source.out',
+          termination_rating: { torque_nm: { min: 3, max: 4 }, source_ref_ids: ['fixture.source'] },
+        }),
+      );
+      expect(
+        terminalPreview.candidate.topology_evidence?.[
+          'connection_point:out.a#termination_rating.torque_nm'
+        ],
+      ).toEqual(['fixture.torque']);
+      expect(
+        terminalPreview.preview.proposal?.connection_points?.find(({ id }) => id === 'out.b')
+          ?.termination_rating,
+      ).toBeUndefined();
+      await expect(
+        runtime.previewAuthoredProductAdmission(job.id, {
+          ...withTorque,
+          physical_layout: undefined,
+        }),
+      ).rejects.toThrow('Torque requires');
       expect((await store.loadVersioned(job.id)).version).toBe(pending.expected_job_version);
       const heldLayout = structuredClone(physical_layout);
       heldLayout.model.terminals[0]!.source_fact_ids = ['fixture.held'];

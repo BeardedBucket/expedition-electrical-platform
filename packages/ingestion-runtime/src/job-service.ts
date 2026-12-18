@@ -503,6 +503,17 @@ export class IngestionJobService {
       supporting.push(loaded.job.preparation);
     }
     const validated = validateAuthoredDraftProposal(proposal, job.preparation, supporting);
+    // A new import must not borrow a named sibling order code through a
+    // matching family/model name. Older imports replay with their original
+    // byte and decision checks, independently of this admission guard.
+    if (
+      supporting.some(
+        ({ intake }) =>
+          intake.manufacturer_part_number !== undefined &&
+          intake.manufacturer_part_number !== validated.draft.product.manufacturer_part_number,
+      )
+    )
+      throw Error('Foreign supporting source job order code');
     const protectionBase = validateProtectionSourceRevision(
       id,
       validated,
