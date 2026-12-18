@@ -19,6 +19,14 @@ structured data, and reviewed profile recovery already enter that path.
 
 ## Whole-product reconciliation
 
+Whole-product reconciliation retains and assesses manufacturer evidence for
+the selected category. Engineering contract development starts independently
+from actual production consumers and their requirements. The
+[engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
+records the current consumer and input inventory. Close an existing contract
+using the ordinary lifecycle and appropriately scoped evidence, including
+fictional publications where sufficient real evidence is unavailable.
+
 Use a focused product category and start with the actual proposed use, the
 existing canonical records and all reasonably discoverable relevant official
 publications. Inspect the text, tables, drawings, footnotes and linked
@@ -32,12 +40,13 @@ relationships for every claim. Reuse exact-scope mapping and composition.
 When the contract already fits and automation leaves a gap, use the guarded
 authored preview and import. Preserve descriptive and advisory observations,
 different editions, contradictory statements and unknowns as source evidence.
-Review the affected category across manufacturers before adding a generic
-representation. A missing connection to an existing consumer calls for a
-contract or lifecycle correction. A genuinely unimplemented engineering
-behavior stays visible with its dependent use unresolved when required.
+Use consumer semantics and applicability to define generic representations.
+A missing connection to an existing consumer calls for a contract or lifecycle
+correction. A genuinely unimplemented engineering behavior stays visible with
+its dependent use unresolved when required.
 
-Replay the whole affected product after related changes and compare the actual
+During an authorized whole-product reconciliation, replay the affected product
+after related changes and compare the actual
 proposal with the bound canonical snapshot. The operator comparison shows
 canonical members without a corresponding candidate member or comparison so
 the reviewer can preserve richer evidence and decide each amendment

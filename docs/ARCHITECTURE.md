@@ -52,6 +52,32 @@ and [the operator runbook](ENGINEERING_CORPUS_WAVE1_RUNBOOK.md), including the
 durable atomic source-adjudication adapter and explicit installed PV gate. See
 [the continuation call paths and authority limits](ENGINEERING_CORPUS_WAVE1_CONTINUATION.md).
 
+## Engineering input contracts
+
+Start from each production engineering decision and determine which source
+assertions and independent premises it needs. The
+[engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
+indexes this work by consumer, decision and distinct input. A contract must
+reach actual execution through generic interpretation or guarded composition,
+admission, and any required approval, guarded write and current-content
+verification. Prove that connection independently of a manufacturer's current
+publication coverage, using isolated fictional publications and independent
+project premises where needed.
+
+Preserve the scope and originating authority of each claim during composition.
+A publication can establish a product's capability under stated conditions.
+The project establishes its proposed assembly, configured settings and
+observations. Engineering derives the fitted quantities and applies the
+applicable policy. An unknown or contradictory material condition remains in
+the evidence and affects the outcome of the dependent decision. Preserve the
+interpretation selected by historical replay when introducing a new version.
+
+Retain relevant manufacturer information even where no consumer uses it.
+Whole-product reconciliation has its own scope and coverage assessment.
+Missing source evidence, unavailable automatic interpretation, an open
+architecture connection and a new engineering decision each need their own
+disposition.
+
 ## Human source adjudication and integration validation
 
 Source correction is a provisional, append-only review event over immutable

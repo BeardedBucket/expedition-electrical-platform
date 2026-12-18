@@ -428,6 +428,104 @@ chain. Recurring service still requires source-backed repeated duty or recovery
 evidence in the applicable scope. Exact-model qualification of difficult PDF
 layouts remains an ingestion assignment.
 
+### IC1 frozen consumer inventory
+
+This baseline refers to accepted commit `693563ddb7c930c00b50431ba482774904a9aacb`.
+It records 21 production decisions and 48 distinct required or conditional input
+groups. An input group is one assertion or independently established premise at
+the consumer boundary. Its members and units are listed together when the
+consumer compares them as one quantity or proof. Shared groups appear once.
+Additional findings belong in an append-only IC1 disposition after the baseline.
+
+In the input table, M is manufacturer, P is project or fitted observation, D is
+derived by engineering and R is engineering policy. Verified product facts use
+the exact current canonical snapshot and admitted source references. An
+unavailable required or applicable conditional group withholds the affected
+conclusion. An applicable contradictory or exceeded bound can block it.
+Conditions outside a selected use carry no independent operating credit.
+Historical replay uses the originally selected preparation and proof versions.
+
+| ID | Production decision and consumer | Inputs | Existing test entry point |
+| --- | --- | --- | --- |
+| IC1-D01 | Selection and mandatory binding evaluate battery chemistry and voltage class against required service and peers in `product-binding-evaluation.ts`. | I01–I03 | `product-selection-integration.test.ts` |
+| IC1-D02 | Selection computes minimum homogeneous bank size from required nominal energy in `product-selection.ts`. | I02, I04, I05, I07, I08, I10 | `product-selection.test.ts`, `battery-bank-feasibility.test.ts` |
+| IC1-D03 | The functional diagnostic compares a scoped reference nameplate through `referenceBatteryNameplate` and `deriveNativeBatteryUnit`. | I02, I04–I06 | `engineering-functions.test.ts`, source readiness comparison |
+| IC1-D04 | Design creates nominal, accessible and reserved energy and dispatches mission windows through `storageUnit`, `proposeDcDispatch` and the SOC trajectory. | I02, I04, I05, I08, I11–I14, I28, I29 | `dc-design-mission.test.ts`, `dc-design-projections.test.ts` |
+| IC1-D05 | Design dispatch and installed mission compare continuous battery service through `missionBatteryLimit`. | I15–I21, I23, I27–I29 | `dc-design-mission.test.ts`, `e10-independent-validation.test.ts` |
+| IC1-D06 | Design dispatch, installed mission and fitted AC startup compare event current, duration and recurrence in `missionBatteryLimit` and `installed-ac-startup.ts`. | I15–I21, I23–I29 | `e5-ac-continuation.test.ts`, `e10-independent-validation.test.ts` |
+| IC1-D07 | The functional discharge consumer compares scoped continuous, timed and independently declared absolute current constraints in `engineering-functions.ts`. | I15, I17, I18, I20, I23–I26, I37 | `engineering-functions.test.ts` |
+| IC1-D08 | `evaluateCanonicalBatteryChargeAcceptance` compares applicable charge limits and recommendations to routed battery current. | I02, I04, I08–I10, I18, I20, I21, I27, I29–I32 | `battery-charge-acceptance.test.ts`, installed operational adequacy cases |
+| IC1-D09 | Fitted charger and battery functions compare configured current and voltage, enforce hard charge acceptance and report guidance. | I15, I18, I20, I22, I30–I34, I37 | ordinary fitted charger/battery in `job-service.test.ts` |
+| IC1-D10 | `evaluateChargingBus` compares dispatch feasibility against the declared stages, regulation, feedback and BMS response. | I29, I31–I34, I37 | `charging-control.test.ts`, `e6c1-fitted-operations.test.ts` |
+| IC1-D11 | `bindInstalledOperating` compares charge/discharge temperature with a location-matched range and applicable prerequisites. | I18, I20–I22 | `installed-operating-bridge.test.ts` |
+| IC1-D12 | Functional battery cases compare static BMS cutoff, prerequisites and strict reconnect thresholds. | I18, I20–I22, I37 | `engineering-functions.test.ts`, ordinary fitted charger/battery |
+| IC1-D13 | Selection, functional comparison and installed storage evaluate permissible series and parallel arrangements. | I08–I10, I20, I27, I35 | `battery-bank-feasibility.test.ts`, `installed-operating-bridge.test.ts` |
+| IC1-D14 | `evaluateInstalledStorageAssembly` and fitted design carry exact active strings, availability, isolation and current-sharing bounds into storage duties. | I08, I14, I15, I27–I29, I38 | `e6b-fitted-topology.test.ts`, `e10-independent-validation.test.ts` |
+| IC1-D15 | Installed circuit evaluation checks directed battery terminal fit, both conductor paths, corrected ampacity and drop. | I15, I16, I28, I35, I36, I38–I41 | `installed-circuit.test.ts`, `e10-independent-validation.test.ts` |
+| IC1-D16 | The installed Passport reconstructs applicable source protection, fault contribution and protected directions. | I15, I27, I35, I38–I42 | `source-protection-coverage.test.ts`, `e6c2-dc-faults.test.ts` |
+| IC1-D17 | Installation placement and purchasing evaluate body fit, mounting and installed mass. | I35, I43–I45 | `e9-practical-installation.test.ts` |
+| IC1-D18 | `bindInstalledOperating` and functional consumers qualify applicable measurement, monitor and shunt service. | I18, I21, I35, I37, I46 | `installed-operating-bridge.test.ts`, `wave2-source-review.test.ts` |
+| IC1-D19 | The Passport compares reviewed peer identities and exact control/communication requirements with fitted evidence. | I03, I20, I35, I37, I47 | `installed-communication-requirements.test.ts` |
+| IC1-D20 | `evaluateInstalledBatteryBanks` reconstructs nominal energy and reserve/usable adequacy for the installed bank. | I02, I04, I05, I08, I10–I13, I48 | `e1-fitted-reference.test.ts`, `e10-independent-validation.test.ts` |
+| IC1-D21 | Requirements-driven recommendations reuse mandatory product binding and Passport results to evaluate alternatives and surface holds. | I01–I05, I07–I10, I35, I37, I47, I48 | `recommendation-integration.test.ts`, `dc-design-mission.test.ts` |
+
+| ID | Owner | Required or conditional input and existing representation |
+| --- | --- | --- |
+| I01 | M | Chemistry identity, `battery.chemistry`, with exact source product. |
+| I02 | M | Nominal member voltage in VDC, `electrical.nominal_voltage_v`, with the published reference basis. |
+| I03 | P | Requested chemistry/class, allowed voltage and named receiving peer or use. |
+| I04 | M | Nominal member capacity in Ah at its source reference basis. |
+| I05 | M | Published reference energy in Wh where claimed. The existing A·h × V fallback is a derived nominal result. |
+| I06 | M/P | Source test temperature and discharge rate and the independently requested comparison basis for the native nameplate. Unmatched bases withhold comparison. |
+| I07 | P | Required nominal energy in Wh and selection constraints for the chosen role. |
+| I08 | P | Proposed or fitted series and parallel counts and member inventory. |
+| I09 | M | Independently scoped series permission and matched/revision conditions when published. |
+| I10 | M | Independently scoped parallel permission and matched/revision conditions when published. |
+| I11 | P | Accessible capacity and initial available energy in Wh or the declared initial SOC basis. |
+| I12 | P | Requested operating SOC bounds and reserve policy selection. The design service boundary uses SOC fractions. |
+| I13 | R | Applicable usable-energy and reserve accounting policy. |
+| I14 | P | Mission demand, schedule, source participation and bank availability/isolation over time. |
+| I15 | M | Exact DC supplying/receiving port, direction and applicable mode. A logical port is separate from its physical terminations. |
+| I16 | M | Independently applicable DC port voltage/current limits, V and A. |
+| I17 | M | Continuous discharge current in A and its scope, independent of peak and absolute limits. |
+| I18 | M | Source thermal interval in °C, sensing location, mode and material prerequisites. |
+| I19 | M | Discharge SOC interval on the publication's basis and the loaded terminal voltage range per member at the stated service. Nominal and BMS trip voltage cannot establish the loaded floor. |
+| I20 | M | Manufacturer's BMS permission, cutoff, reconnect or external-control predicates where the decision applies. |
+| I21 | P | Independently reported cell/sensor temperature, SOC and observed BMS state when required. Each needs its own fitted location and state. |
+| I22 | M/P | Source heater prerequisite and independent observed satisfaction, or the charge-specific cell/terminal operating window and fitted point. |
+| I23 | M | Timed discharge ceiling in A at the exact mode, port and source scope. |
+| I24 | M | Maximum event duration in s at the sourced timed current. |
+| I25 | M | Minimum repeat interval or applicable recovery requirement in s at the same duty. |
+| I26 | P | Requested load event duration and independently established repeat interval in s. |
+| I27 | P | Fitted bound on maximum share for active strings, with current direction and assembly identity. |
+| I28 | P | Allowed receiving-side drop and actual fitted route with service, length and connection premises. |
+| I29 | D | Receiving-side W, calculated losses, routed A, Wh and SOC trajectory from concurrent loads/sources. |
+| I30 | M | Charge-current guidance and applicable hard/outer limits in A, with their independent authority. |
+| I31 | M | Charge voltage/absorption bounds and charger setting range, with mode and scope. |
+| I32 | P | Actual/configured charge current and voltage in A and V on the selected branch or bank. |
+| I33 | P | Reported charge stage, charging enabled state and independently declared source dispatch. |
+| I34 | P | Fitted coordination, feedback, load-step response, regulation and reversal basis. |
+| I35 | M | Exact point identity and physical interface, conductor/terminal type, permitted assembly, torque and polarity where applicable. |
+| I36 | M | Source-supported conductor/terminal ampacity/temperature and resistance or drop premise, or a fitted measurement owned by the project. |
+| I37 | P | Exact fitted function, selected mode/direction, hardware/firmware and evidence of relevant operation or control. |
+| I38 | P | Proposed or observed physical connection, source/return routing, conductors and installed locations. |
+| I39 | R | Applicable conductor correction and sizing rules, voltage-drop and protection comparisons. |
+| I40 | D | Routed current, corrected conductor ampacity and drop for the exact fitted pair. |
+| I41 | M | Protection/terminal operating limits and condition-dependent ratings matched to fitted conductor and source duty. |
+| I42 | M/P | Applicable source/fault and protective device evidence and the independently fitted fault path, association and duration. |
+| I43 | M | Body dimensions in mm, mass in kg and the stated assembly/kit/exclusions scope. |
+| I44 | M | Applicable mounting, orientation, ventilation and access constraints. |
+| I45 | P | Fitted envelope, surroundings, mounting configuration and quantity. |
+| I46 | M/P | Source measurement range, accuracy basis, shunt/interface and calibration requirements, plus independent fitted measurement or calibration evidence. |
+| I47 | M/P | Source peer/protocol/interface requirements plus independent installed model, revision, link and control status. |
+| I48 | P | Admitted design/installed catalog and verification snapshots, requirements and fitted assumption receipts used by the public evaluation. |
+
+Authority is enforced at existing canonical admission and current-content
+verification for verified product use. Functional diagnostics may carry
+provisional authority. Project premises and derived values stay outside product
+approval. This table indexes predicates and prior fixtures. Ordinary lifecycle
+proof and final closure are tracked by decision in the IC1 dispositions.
+
 ### Historical requirement crosswalk
 
 | Historical requirement | Current members |
