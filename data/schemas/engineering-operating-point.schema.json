@@ -6,7 +6,7 @@
   "required": ["version", "coincident_load_ids", "external_supplies"],
   "properties": {
     "version": {
-      "const": "engineering-operating-point.v1"
+      "enum": ["engineering-operating-point.v1", "engineering-operating-point.v2"]
     },
     "coincident_load_ids": {
       "type": "array",

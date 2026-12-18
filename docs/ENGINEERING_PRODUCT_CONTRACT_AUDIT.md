@@ -740,6 +740,15 @@ remains `not_evaluated`.
 
 ### Historical requirement crosswalk
 
+The consolidated contract evaluation adds an explicit shared DC converter
+decision to D01 and D02. The ordinary Loon converter proof exercises a 9 A
+output boundary with 108 W delivered at 12 V. Two 60 W routes remain within
+the separate 120 W ceiling and exceed 9 A when coincident. A second publication
+independently bounds loss-inclusive input current. The affected recommendation
+retains its adverse installed status and the partial-point control remains
+unresolved. The original recommendation still reproduces under its stored
+revision.
+
 | Historical requirement | Current members |
 | --- | --- |
 | Battery chemistry, nominal voltage, capacity and energy | B01, B02, B03 |

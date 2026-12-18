@@ -72,6 +72,16 @@ applicable policy. An unknown or contradictory material condition remains in
 the evidence and affects the outcome of the dependent decision. Preserve the
 interpretation selected by historical replay when introducing a new version.
 
+At an explicit simultaneous DC operating point, count each routed demand once
+at each converter it crosses. The version 2 point compares the shared output
+against the exact port's W and A limits. It compares loss-inclusive input W and
+A against the independent input limits, using the same converted demands as the
+route checks. A known subtotal can establish an excess. Positive shared
+capacity requires a complete coincident total and a common input voltage.
+Recommendation 1.4 and installed proof 1.36 retain this interpretation for
+replay. The version 1 interpretation remains available for historical results.
+Physical conductor and source-side fault coverage keep their own witnesses.
+
 For fitted batteries, native service, source-side port and circuit bounds,
 physical terminations, conductor behavior and protection each retain their
 independent scope. Only a declared hard operating maximum bounds every duty

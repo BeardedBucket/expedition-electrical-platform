@@ -49,6 +49,7 @@ import {
   logicalElectricalConnections,
   evaluateInstalledConnection,
 } from './physical-connections.js';
+import { coincidentDcOperatingPoint } from './operating-point-contract.js';
 
 /** Nominal compatibility and caller-selected directed routes, never architecture generation. */
 export const evaluateInstalledPowerTopology = (
@@ -951,6 +952,16 @@ export const evaluateInstalledPowerTopology = (
   const routedSources: RoutePower[] = [];
   const routedEdges = new Map<string, RoutePower[]>();
   const pathPowers = new Map<string, (number | undefined)[]>();
+  const currentCoincidence =
+    request.requirements.operating_point?.version === coincidentDcOperatingPoint;
+  const converterInputs = new Map<
+    string,
+    {
+      voltage_v: number;
+      power_w: number;
+      current_a: number;
+    }[]
+  >();
   for (const supply of request.requirements.supplies) {
     endpointDomain(supply.from);
     endpointDomain(supply.to);
@@ -1302,6 +1313,15 @@ export const evaluateInstalledPowerTopology = (
       };
       if (!Number.isFinite(converted.currentA) || !Number.isFinite(converted.inputPowerW))
         throw new TypeError('Nonfinite conversion budget');
+      if (currentCoincidence && inputDomain.kind === 'dc' && outputDomain.kind === 'dc') {
+        const rows = converterInputs.get(id) ?? [];
+        rows.push({
+          voltage_v: operatingVoltage,
+          power_w: converted.inputPowerW,
+          current_a: converted.currentA,
+        });
+        converterInputs.set(id, rows);
+      }
       derive(
         `conversion:${supply.id}:${id}`,
         acInputPoint
@@ -1917,6 +1937,103 @@ export const evaluateInstalledPowerTopology = (
       const scalar = maximum(
         consume(component, 'ports.' + output.port_id + '.power_w', port?.power_w, facts, 'W'),
       );
+      if (
+        currentCoincidence &&
+        endpointDomain(edge.from).kind === 'dc' &&
+        endpointDomain(edge.to).kind === 'dc'
+      ) {
+        const input = bindings.get(edge.from)!;
+        const inPort = getPort(input);
+        const outputVoltage = endpointDomain(edge.to).nominal_voltage_v;
+        const inputRows = converterInputs.get(id) ?? [];
+        const inputVoltage = inputRows[0]?.voltage_v;
+        const consistentInput =
+          inputVoltage !== undefined &&
+          inputRows.every(({ voltage_v }) => voltage_v === inputVoltage);
+        const outputCurrent = outputVoltage === undefined ? null : lower / outputVoltage;
+        const inputPower = consistentInput
+          ? inputRows.reduce((sum, row) => sum + row.power_w, 0)
+          : null;
+        const inputCurrent = consistentInput
+          ? inputRows.reduce((sum, row) => sum + row.current_a, 0)
+          : null;
+        const direction = context.conversionPoints.get(id);
+        const path = component.power_paths?.find(
+          (entry) =>
+            entry.id === edge.power_path_id &&
+            entry.from_port === input.port_id &&
+            entry.to_port === output.port_id,
+        );
+        const directed =
+          direction &&
+          directionalDcRating(component, path) &&
+          consume(component, 'power_paths.' + edge.power_path_id, path, facts)?.dc_conversion;
+        const portLimit = (side: 'input' | 'output', kind: 'power' | 'current') => {
+          const binding = side === 'input' ? input : output;
+          const logical = side === 'input' ? inPort : port;
+          const field = kind === 'power' ? 'power_w' : 'current_a';
+          return maximum(
+            consume(
+              component,
+              `ports.${binding.port_id}.${field}`,
+              logical?.[field],
+              facts,
+              kind === 'power' ? 'W' : 'A',
+            ),
+          );
+        };
+        const caps = [
+          ['output_w', lower, scalar, directed?.maximum_output_w],
+          ['output_a', outputCurrent, portLimit('output', 'current'), directed?.maximum_output_a],
+          ['input_w', inputPower, portLimit('input', 'power'), directed?.maximum_input_w],
+          ['input_a', inputCurrent, portLimit('input', 'current'), directed?.maximum_input_a],
+        ] as const;
+        if (caps.some(([, value]) => value !== null && !Number.isFinite(value)))
+          throw new TypeError('Nonfinite coincident converter budget');
+        const limits = caps.map(([quantity, known_minimum, port_limit, path_limit]) => ({
+          quantity,
+          known_minimum,
+          port_limit: port_limit ?? null,
+          path_limit: path_limit ?? null,
+        }));
+        const overLimit = caps.some(
+          ([, value, portLimit, pathLimit]) =>
+            value !== null &&
+            ((portLimit !== undefined && value > portLimit) ||
+              (pathLimit !== undefined && value > pathLimit)),
+        );
+        const status =
+          overLimit || proof?.status === 'blocked'
+            ? 'blocked'
+            : total === undefined ||
+                !consistentInput ||
+                inputRows.length !== count ||
+                outputCurrent === null
+              ? 'unresolved'
+              : scalar !== undefined || directed || proof?.status === 'satisfied'
+                ? 'satisfied'
+                : 'unresolved';
+        decide(
+          'shared:' + id,
+          status,
+          'simultaneous_shared_capacity',
+          'Apply both exact converter ports and any directed path limits to the coincident route total and its loss-inclusive input demand. A partial total can only establish an over-limit result.',
+          {
+            edge_id: id,
+            route_count: count,
+            member_power_w: demands.map((p) => p ?? null),
+            total_output_w: total ?? null,
+            output_voltage_v: outputVoltage ?? null,
+            input_voltage_v: consistentInput ? inputVoltage : null,
+            converted_route_count: inputRows.length,
+            limits,
+            functional_proof: proof ?? null,
+          },
+          facts,
+          direction ? [direction.assumption_id] : [],
+        );
+        continue;
+      }
       const status =
         total === undefined
           ? (scalar !== undefined && lower > scalar) || proof?.status === 'blocked'

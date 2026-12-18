@@ -9,6 +9,7 @@ import {
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { generateArchitectures } from '../src/architecture-generation.js';
 import { evaluateChargingBus, type ChargingControlPlan } from '../src/charging-control.js';
+import { exactOperatingSnapshot } from '../src/fitted-operating-model.js';
 import {
   evaluateInstalledSystem,
   parseEngineeringPassport,
@@ -683,12 +684,14 @@ function shoreSource(loadA: number, batteryA: number, dispatchedA?: number): Sel
 }
 
 describe('E1 fitted reference subproofs', () => {
+  // This exercises two complete admissions and several strict recommendation
+  // and Passport replays. The budget is for the fixture, not an engineering bound.
   it('binds an ordinary fixed conversion efficiency to the installed forward power balance', async () => {
     const rows = [
       ['DC input port in', '23 to 25 VDC'],
       ['DC output port out', '11 to 13 VDC'],
       ['DC input port in: maximum operating current', '10 A'],
-      ['DC output port out: maximum operating current', '10 A'],
+      ['DC output port out: maximum operating current', '9 A'],
       ['DC output port out: maximum operating power', '120 W'],
       ['DC conversion path convert', 'From in to out; isolated'],
       ['Fixed efficiency on DC conversion path convert', '80 % across the stated operating range'],
@@ -747,6 +750,132 @@ describe('E1 fitted reference subproofs', () => {
         proof.calculations.find(({ id }) => id.startsWith('conversion:supply.'));
       expect(conversion(passport)?.output).toMatchObject({ inputPowerW: 75, currentA: 3.125 });
       expect(conversion(pending)).toBeUndefined();
+      const inputLimited = await admitTestProduct(
+        await prepare(
+          'Loon Input-limited Converter',
+          'LC-28',
+          rows.map(([label, value]) => [
+            label,
+            label === 'DC input port in: maximum operating current' ? '5 A' : value,
+          ]),
+        ),
+        root,
+        {
+          approved_fields: [
+            'ports',
+            'power_paths',
+            'connection_points',
+            'capabilities',
+            'efficiency_fraction',
+          ],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      const sharedConverter = (
+        powers: readonly number[],
+        record = direct.verified,
+        historical?: typeof exactOperatingSnapshot,
+      ) => {
+        const original = directionalSource().selection.input;
+        const generation = generateArchitectures({
+          ...original.generation.input,
+          requirements: {
+            ...original.generation.input.requirements,
+            loads: powers.map((power, index) => ({
+              id: `branch-${index + 1}`,
+              domain: { kind: 'dc', nominal_voltage_v: 12 },
+              required_power_w: power,
+            })),
+            operating_point: {
+              version: 'engineering-operating-point.v1',
+              coincident_load_ids: powers.map((_, index) => `branch-${index + 1}`),
+              external_supplies: [],
+            },
+          },
+        });
+        const selection = evaluateProductSelection({
+          ...original,
+          generation,
+          candidate_id: generation.candidates[0]!.id,
+          corpus: original.corpus.map((candidate) =>
+            candidate.id === 'fixture.converter' ? record : candidate,
+          ),
+        });
+        return evaluateRecommendation(
+          recommendationRequest([{ selection, handoff: {} }]),
+          undefined,
+          historical,
+        );
+      };
+      const shared = (proof: typeof passport) =>
+        proof.decisions.find(({ id }) => id.startsWith('shared:'));
+      const positive = sharedConverter([60, 48]);
+      const outputBlocked = sharedConverter([60, 60]);
+      const inputBlocked = sharedConverter([60, 48], inputLimited.verified);
+      const historical = sharedConverter([60, 60], direct.verified, exactOperatingSnapshot);
+      expect(positive.engine_revision).toBe('recommendation/1.4.0');
+      expect(shared(positive.options[0]!.passport)).toMatchObject({
+        status: 'satisfied',
+        inputs: {
+          total_output_w: 108,
+          limits: expect.arrayContaining([
+            { quantity: 'output_a', known_minimum: 9, port_limit: 9, path_limit: null },
+            { quantity: 'input_w', known_minimum: 135, port_limit: null, path_limit: null },
+          ]),
+        },
+      });
+      expect(outputBlocked.options[0]!.engineering_status).toBe('blocked');
+      expect(shared(outputBlocked.options[0]!.passport)).toMatchObject({
+        status: 'blocked',
+        inputs: {
+          total_output_w: 120,
+          limits: expect.arrayContaining([
+            { quantity: 'output_a', known_minimum: 10, port_limit: 9, path_limit: null },
+          ]),
+        },
+      });
+      expect(shared(inputBlocked.options[0]!.passport)).toMatchObject({
+        status: 'blocked',
+        inputs: {
+          total_output_w: 108,
+          limits: expect.arrayContaining([
+            { quantity: 'input_a', known_minimum: 5.625, port_limit: 5, path_limit: null },
+          ]),
+        },
+      });
+      const positivePassport = positive.options[0]!.passport;
+      const missingRequest = JSON.parse(
+        JSON.stringify(positivePassport.input),
+      ) as typeof positivePassport.input;
+      const lastDemand = missingRequest.requirements.project_demands!.at(-1)!;
+      const withoutPower = <T extends { readonly required_power_w?: number }>({
+        required_power_w: _power,
+        ...rest
+      }: T) => rest;
+      const missing = evaluateInstalledSystem(
+        {
+          ...missingRequest,
+          requirements: {
+            ...missingRequest.requirements,
+            project_demands: missingRequest.requirements.project_demands!.map((demand) =>
+              demand.id === lastDemand.id ? withoutPower(demand) : demand,
+            ),
+            supplies: missingRequest.requirements.supplies.map((supply) =>
+              supply.to === lastDemand.id ? withoutPower(supply) : supply,
+            ),
+          },
+        },
+        positivePassport.component_bindings.map(({ record }) => record),
+      );
+      expect(shared(missing)?.status).toBe('unresolved');
+      expect(shared(historical.options[0]!.passport)?.status).toBe('satisfied');
+      expect(historical.engine_revision).toBe('recommendation/1.3.1');
+      expect(parseRecommendation(serializeRecommendation(historical))).toEqual(historical);
+      expect(parseRecommendation(serializeRecommendation(outputBlocked))).toEqual(outputBlocked);
+      expect(parseEngineeringPassport(serializeEngineeringPassport(positivePassport))).toEqual(
+        positivePassport,
+      );
       captureEngineeringProof('ordinary-fitted-fixed-dc-efficiency', {
         review: direct.review,
         typical_efficiency: typical.proposals.filter(
@@ -756,10 +885,19 @@ describe('E1 fitted reference subproofs', () => {
         conversion: conversion(passport),
         pre_verification_conversion: conversion(pending) ?? null,
       });
+      captureEngineeringProof('ordinary-coincident-dc-conversion', {
+        review: direct.review,
+        input_limited_review: inputLimited.review,
+        positive,
+        output_blocked: outputBlocked,
+        input_blocked: inputBlocked,
+        missing,
+        historical,
+      });
     } finally {
       await rm(root, { recursive: true });
     }
-  });
+  }, 30_000);
 
   it('carries separate 24 V and 12 V protection scopes and a 60 W forward point through recommendation', () => {
     const source = directionalSource();

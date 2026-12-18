@@ -13,6 +13,7 @@ import { evaluateSystem } from './system-evaluation.js';
 import { passportDigest, serializePassportValue } from './passport-integrity.js';
 import { assertPortableValue, digestPortableText } from './portable-json.js';
 import { currentFittedHandoff } from './fitted-operating-model.js';
+import { currentCoincidentDcInput } from './operating-point-contract.js';
 import {
   createInstalledSystemContext,
   statusOf,
@@ -45,9 +46,11 @@ export const evaluateInstalledSystem = (
   const topology = input.architecture.power_topology;
   const current = currentFittedHandoff(topology);
   return evaluateInstalledSnapshot(
-    current === topology
-      ? input
-      : { ...input, architecture: { ...input.architecture, power_topology: current } },
+    currentCoincidentDcInput(
+      current === topology
+        ? input
+        : { ...input, architecture: { ...input.architecture, power_topology: current } },
+    ),
     catalog,
     evaluationContext,
     projectPolicyAuthority,

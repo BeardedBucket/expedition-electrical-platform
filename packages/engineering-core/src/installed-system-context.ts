@@ -14,6 +14,7 @@ import type { ComponentLibraryRecord, ComponentLogicalPort } from './component-l
 import { validateComponentLibraryRecord } from './component-library.js';
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
+import { coincidentDcOperatingPoint } from './operating-point-contract.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import {
   currentFittedOperatingModel,
@@ -442,6 +443,8 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.requirements.operating_point?.version === coincidentDcOperatingPoint)
+    return 'installed-system-proof/1.36.0';
   if (input.requirements.battery_banks.some(({ port_voltage_basis }) => port_voltage_basis))
     return 'installed-system-proof/1.35.0';
   if (usesPublishedPvBasis(input, snapshot)) return 'installed-system-proof/1.34.0';
@@ -477,7 +480,9 @@ export function installedProofRuleData(
         ],
       }
     : established;
-  return input.requirements.battery_banks.some(({ port_voltage_basis }) => port_voltage_basis)
+  const batteryRules = input.requirements.battery_banks.some(
+    ({ port_voltage_basis }) => port_voltage_basis,
+  )
     ? {
         ...productRules,
         version: '1.35.0',
@@ -487,6 +492,16 @@ export function installedProofRuleData(
         ],
       }
     : productRules;
+  return input.requirements.operating_point?.version === coincidentDcOperatingPoint
+    ? {
+        ...batteryRules,
+        version: '1.36.0',
+        assumptions: [
+          ...('assumptions' in batteryRules ? batteryRules.assumptions : []),
+          'At one explicit coincident DC point, shared converter demand applies to both exact ports with the same loss accounting as the individual routes.',
+        ],
+      }
+    : batteryRules;
 }
 
 function fittedInstalledProofRuleData(

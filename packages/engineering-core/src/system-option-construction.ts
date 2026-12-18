@@ -1,6 +1,7 @@
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
 import { evaluateInstalledSnapshot } from './whole-system-evaluator.js';
+import { currentCoincidentDcInput } from './operating-point-contract.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import type {
   DeferredCandidate,
@@ -151,6 +152,7 @@ export const constructSystemChoices = (
 export const materializeSystemOption = (
   source: SelectionOptionSource,
   choice: SystemOptionChoice,
+  currentCoincidentDc: boolean,
 ) => {
   const bound = bindProductSelection(source.selection, choice.bindings, source.handoff);
   const { handoff } = source;
@@ -184,7 +186,8 @@ export const materializeSystemOption = (
     if (controller?.component_id !== handoff.installed_pv.pv.controller_id)
       throw new TypeError('PV handoff controller conflicts with the exact selected record.');
   }
-  const passport = evaluateInstalledSnapshot(bound.input, bound.catalog);
+  const input = currentCoincidentDc ? currentCoincidentDcInput(bound.input) : bound.input;
+  const passport = evaluateInstalledSnapshot(input, bound.catalog);
   const identity = { choice, passport_digest: passport.passport_digest };
   return {
     id: `system-option.${passportDigest(identity).slice(7)}`,
