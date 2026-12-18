@@ -95,7 +95,11 @@ import {
   type EnergyStore,
   type OperationalSlice,
 } from './operational-plan.js';
-import { statusOf } from './nominal-domain-semantics.js';
+import {
+  pureSeriesPortVoltageBasis,
+  statusOf,
+  usesPureSeriesPortVoltage,
+} from './nominal-domain-semantics.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   bindProductSelection,
@@ -649,21 +653,27 @@ function fixedRoles(
 
 function select(input: DcDesignInput, generation: ArchitectureGenerationResult, fixed: FixedRoles) {
   const candidate = generation.candidates[0]!;
-  return evaluateProductSelection({
-    schema_version: '1.0.0',
-    generation,
-    candidate_id: candidate.id,
-    corpus: input.catalog,
-    fixed_existing: fixed,
-    assemblies:
-      input.schema_version !== 'dc-system-design.v1' &&
-      (!usesProjectedMission(input) || !fixed.some((entry) => entry.role_id === 'storage'))
-        ? storageAlternatives(
-            input,
-            candidate.topology.domains.find((domain) => domain.id === 'house')!.nominal_voltage_v!,
-          )
-        : [],
-  });
+  return evaluateProductSelection(
+    {
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: candidate.id,
+      corpus: input.catalog,
+      fixed_existing: fixed,
+      assemblies:
+        input.schema_version !== 'dc-system-design.v1' &&
+        (!usesProjectedMission(input) || !fixed.some((entry) => entry.role_id === 'storage'))
+          ? storageAlternatives(
+              input,
+              candidate.topology.domains.find((domain) => domain.id === 'house')!
+                .nominal_voltage_v!,
+            )
+          : [],
+    },
+    undefined,
+    undefined,
+    input.storage.port_voltage_basis === pureSeriesPortVoltageBasis,
+  );
 }
 
 function exactChoices(
@@ -3112,7 +3122,7 @@ export function designDcSystems(
 function buildDcDesign(request: DcDesignInput, current = false) {
   assertRecommendationSchema(request, 'dcDesign');
   const snapshot = JSON.parse(serializePassportValue(request)) as DcDesignInput;
-  const input =
+  const operatingInput =
     current && snapshot.fitted_operation
       ? {
           ...snapshot,
@@ -3122,6 +3132,28 @@ function buildDcDesign(request: DcDesignInput, current = false) {
           },
         }
       : snapshot;
+  // Keep the interpretation in the portable request. Historical reconstruction
+  // uses the recorded selector even if the same product is offered today.
+  const seriesVoltage =
+    current &&
+    snapshot.catalog.some((record) => {
+      if (!usesPureSeriesPortVoltage(record)) return false;
+      const fixed = snapshot.fixed_equipment.find(({ role }) => role === 'storage');
+      if (fixed && fixed.component_id !== record.id) return false;
+      if (fixed?.assembly) return fixed.assembly.series_count > 1;
+      const volts = record.electrical?.nominal_voltage_v;
+      return (
+        typeof volts === 'number' &&
+        volts > 0 &&
+        snapshot.house_voltages_v.some((bank) => bank > volts && Number.isSafeInteger(bank / volts))
+      );
+    });
+  const input: DcDesignInput = seriesVoltage
+    ? {
+        ...operatingInput,
+        storage: { ...operatingInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
+      }
+    : operatingInput;
   validate(input);
   if (
     input.fitted_operation?.operating_model === currentFittedOperatingModel &&

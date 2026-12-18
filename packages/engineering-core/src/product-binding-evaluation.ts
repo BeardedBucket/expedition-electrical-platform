@@ -16,6 +16,7 @@ import type { ExaminedProductEvidence } from './engineering-passport-contracts.j
 import { includesValue, maximum } from './installed-system-context.js';
 import { passportDigest } from './portable-json.js';
 import { batteryPureAxisPermission } from './conditional-engineering.js';
+import { seriesPortVoltage, usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
 import type {
   CandidateBindingEvaluation,
   GateTruth,
@@ -132,6 +133,7 @@ export const evaluateProductWitness = (
   evaluationContext?: EngineeringEvaluationContext,
   functionalInput?: ProductSelectionInput['functional_engineering'],
   catalog: readonly ComponentLibraryRecord[] = [record],
+  currentSeriesVoltage = true,
 ): CandidateBindingEvaluation => {
   const calculations: SelectionCalculation[] = [];
   const accepted = !evaluationContext ? canUseEngineeringPath(record, '', evaluationContext) : true;
@@ -361,6 +363,77 @@ export const evaluateProductWitness = (
           fact('conditional_engineering', conditional),
           conditional.nominal_power.some((row) => row.battery_class_v === c.voltage_v),
           'engineering_mismatch',
+        );
+      }
+      const permission = record.battery?.pure_axis_permissions;
+      if (
+        currentSeriesVoltage &&
+        role.function === 'storage' &&
+        series > 1 &&
+        usesPureSeriesPortVoltage(record)
+      ) {
+        const nominal = record.electrical?.nominal_voltage_v;
+        const memberVoltage = port?.voltage_v;
+        const portEvidence = fact(`ports.${port?.id ?? 'missing'}.voltage_v`, memberVoltage, 'V');
+        const nominalEvidence = fact('electrical.nominal_voltage_v', nominal, 'V');
+        const evidence = [
+          ...portEvidence,
+          ...nominalEvidence,
+          ...fact('battery.pure_axis_permissions', permission),
+        ];
+        if (
+          !accepted ||
+          evidence.some((row) => row.engineering_use.state !== 'accepted_input') ||
+          !permission ||
+          batteryPureAxisPermission(permission, series, parallel).status !== 'satisfied' ||
+          port?.domain !== 'dc' ||
+          port.constraints?.length ||
+          typeof nominal !== 'number' ||
+          memberVoltage == null
+        )
+          return result(
+            c,
+            evidence,
+            undefined,
+            port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+          );
+        const bankVoltage = seriesPortVoltage(memberVoltage, series)!;
+        calculate(
+          'bankNominalVoltageV = unitNominalVoltageV * seriesCount',
+          { unitNominalVoltageV: nominal, seriesCount: series },
+          nominal * series,
+          'V',
+          nominalEvidence,
+        );
+        if (typeof bankVoltage === 'number' && typeof memberVoltage === 'number') {
+          calculate(
+            'bankPortVoltageV = unitPortVoltageV * seriesCount',
+            { unitPortVoltageV: memberVoltage, seriesCount: series },
+            bankVoltage,
+            'V',
+            evidence,
+          );
+        } else if (typeof bankVoltage !== 'number' && typeof memberVoltage !== 'number') {
+          calculate(
+            'bankPortMinV = unitPortMinV * seriesCount',
+            { unitPortMinV: memberVoltage.min, seriesCount: series },
+            bankVoltage.min,
+            'V',
+            evidence,
+          );
+          calculate(
+            'bankPortMaxV = unitPortMaxV * seriesCount',
+            { unitPortMaxV: memberVoltage.max, seriesCount: series },
+            bankVoltage.max,
+            'V',
+            evidence,
+          );
+        }
+        return result(
+          c,
+          evidence,
+          includesValue(memberVoltage, nominal) === true &&
+            includesValue(bankVoltage, c.voltage_v) === true,
         );
       }
       if (port?.voltage_v === undefined) {

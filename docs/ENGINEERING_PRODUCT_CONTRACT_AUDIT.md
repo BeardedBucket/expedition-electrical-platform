@@ -684,6 +684,16 @@ chemistry into a mandatory Phase 5 comparison against current canonical
 `battery.chemistry`. Direct charge compatibility continues to use the
 additional settings, independent hard ratings and fitted operating inputs.
 
+The corrected Juniper replay separates the satisfied logical bank binding,
+its two directed connection edges and its charge and supply routes from
+independent fitted findings. Member interruption remains blocked where the
+135 A project fault exposure exceeds the published 45 A limit. String
+conductor, branch protection and source-path evidence keep their own holds.
+The prior blocked storage binding remains reproducible with selector 1.0.
+Selector 1.1 and the recorded pure-series port basis select the corrected
+logical comparison. Installed proof 1.35 records the series arithmetic and the
+verified native port, nominal rating and permission it consumes.
+
 ### IC1 current decision dispositions
 
 An ordinary publication goes through exact source preparation, review, canonical
@@ -695,8 +705,8 @@ retain their original authority.
 
 | Decision | Predicate and proof locator | Disposition |
 | --- | --- | --- |
-| D01 | `ic1-pure-series-and-chemistry` `cases.series`, `mismatch` and `unknownChemistry` exercise `battery_chemistry` and inherited binding conditions with the independent LiFePO4 or AGM project requirement. The exact scalar and the guarded charger setting each retain their evidence. | Connected. Missing or generic chemistry withholds an applicable comparison. |
-| D02 | Juniper `cases.series` binds the exact 12 V member to a 24 V 2S1P requirement. Phase 5 calculates unit voltage and Wh with selected counts before handoff. The automatic minimum uses the same gate evaluated for the proposed exact topology. | Connected within homogeneous permitted arrangements. |
+| D01 | In the corrected `ic1-pure-series-and-chemistry` receipt, `cases.series` satisfies all storage gates including the independently requested LiFePO4. `mismatch` uses the same verified member and receives its only negative gate from the AGM requirement. `unknownChemistry` has the same applicable voltage and assembly gates and withholds the chemistry predicate. | Connected. Missing or generic chemistry withholds an applicable comparison. |
+| D02 | In the corrected Juniper proof, `cases.series` binds the exact 12 V member to a 24 V 2S1P requirement. Both endpoints of the verified 10.5–14.5 V port range produce a derived bank range of 21–29 V. The complete storage binding is eligible and the fitted `binding:storage.dc` uses the same arithmetic with an independently satisfied layout. The bank still derives 200 Ah and 4800 Wh from exact member values. | Connected within the represented homogeneous pure-series arrangement. The earlier package's blocked voltage predicate and inherited mismatch are preserved in historical replay. |
 | D03 | Prior provisional Victron exact-reference comparison retains the source 25 °C and named rate basis. `referenceBatteryNameplate` requires independently provided like-for-like reference conditions; the ordinary Acacia scalar case withholds a conditioned nominal capacity. | Connected reference comparison. A retained basis is provisional and supplies no arbitrary mission value. |
 | D04 | `ic1-admitted-battery-designed-mission` `run` vs `exhausted` keeps the same nominal 4800 Wh, load, and 0.20 reserve while reducing initial SOC. | Connected. Nominal energy, accessible energy, reserve and delivered energy stay distinct. |
 | D05 | Acacia mission `demandCases` checks 614, 615 and 616 W against a 30 A hard port and 30 A circuit, independently of the admitted 95 A native member value. `withoutBms` proves an observation is required. | Connected. The installed and dispatch receipts have independent scopes. |

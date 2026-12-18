@@ -348,6 +348,7 @@
             }
           }
         },
+        "port_voltage_basis": { "const": "pure-series-port-voltage.v1" },
         "minimum_nominal_energy_wh": {
           "type": "number",
           "exclusiveMinimum": 0

@@ -23,8 +23,10 @@ import type {
 } from './product-selection-contracts.js';
 import { assertSelectionSchema } from './product-selection-validation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
+import { usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
 
 export const PRODUCT_SELECTOR_REVISION = 'product-selection/1.0.0';
+export const SERIES_VOLTAGE_SELECTOR_REVISION = 'product-selection/1.1.0';
 const freeze = (v: unknown): void => {
   if (v && typeof v === 'object') {
     Object.values(v).forEach(freeze);
@@ -96,6 +98,7 @@ export const evaluateProductSelection = (
   input: ProductSelectionInput,
   policy: ProductSelectionPolicy = productSelectionPolicy,
   evaluationContext?: EngineeringEvaluationContext,
+  currentSeriesVoltage = true,
 ): ProductSelectionResult => {
   assertEvaluationContext(evaluationContext, input.corpus, input.evaluation_provenance);
   assertSelectionSchema(input, 'input');
@@ -282,6 +285,7 @@ export const evaluateProductSelection = (
         evaluationContext,
         snapshot.functional_engineering,
         corpus,
+        currentSeriesVoltage,
       );
       return diagnostic
         ? {
@@ -402,10 +406,26 @@ export const evaluateProductSelection = (
       deferred_scopes: role.output_capacity.filter((c) => c.scope !== 'required_output_sizing'),
     };
   });
+  const usesSeriesVoltage =
+    currentSeriesVoltage &&
+    roles.some(
+      ({ role, candidates }) =>
+        role.function === 'storage' &&
+        candidates.some(
+          ({ assembly, component_id }) =>
+            assembly !== undefined &&
+            assembly.series_count > 1 &&
+            corpus.some(
+              (record) => record.id === component_id && usesPureSeriesPortVoltage(record),
+            ),
+        ),
+    );
   const body = {
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '1.0.0' as const,
-    selector_revision: PRODUCT_SELECTOR_REVISION,
+    selector_revision: usesSeriesVoltage
+      ? SERIES_VOLTAGE_SELECTOR_REVISION
+      : PRODUCT_SELECTOR_REVISION,
     input: snapshot,
     input_digest: passportDigest(snapshot),
     corpus_digest: passportDigest(corpus),
@@ -464,11 +484,19 @@ const reconstruct = (
   assertSelectionSchema(value, 'result');
   const result = value as ProductSelectionResult;
   assertEvaluationContext(evaluationContext, result.input.corpus, result.evaluation_provenance);
-  if (result.selector_revision !== PRODUCT_SELECTOR_REVISION)
+  if (
+    result.selector_revision !== PRODUCT_SELECTOR_REVISION &&
+    result.selector_revision !== SERIES_VOLTAGE_SELECTOR_REVISION
+  )
     throw new TypeError('Unsupported selector revision.');
   const { result_digest: digest, ...body } = result;
   if (passportDigest(body) !== digest) throw new TypeError('Selection integrity mismatch.');
-  const reproduced = evaluateProductSelection(result.input, result.policy, evaluationContext);
+  const reproduced = evaluateProductSelection(
+    result.input,
+    result.policy,
+    evaluationContext,
+    result.selector_revision === SERIES_VOLTAGE_SELECTOR_REVISION,
+  );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Selection does not reproduce from exact authoritative inputs.');
   return reproduced;

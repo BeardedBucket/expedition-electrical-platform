@@ -11,6 +11,7 @@ import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { ConductorLeg } from './installed-circuit.js';
 import type { ChargingControlPlan } from './charging-control.js';
 import type { SupportedBatteryChemistry } from './architecture-generation-contracts.js';
+import type { pureSeriesPortVoltageBasis } from './nominal-domain-semantics.js';
 import type { PreferenceProfile, RecommendationContext } from './recommendation-contracts.js';
 
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
@@ -385,6 +386,7 @@ export interface DcDesignInput {
   readonly house_voltages_v: readonly number[];
   readonly operating_cases: readonly DcDesignOperatingCase[];
   readonly storage: {
+    readonly port_voltage_basis?: typeof pureSeriesPortVoltageBasis;
     /** Independently established storage-terminal energy for the declared
      * mission, additional to its existing mandatory absolute reserve. */
     readonly reserve_margin?: {

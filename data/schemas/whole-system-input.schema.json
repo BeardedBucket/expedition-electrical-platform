@@ -991,6 +991,7 @@
         "instance_id": { "$ref": "#/$defs/id" },
         "domain_id": { "$ref": "#/$defs/id" },
         "series_count": { "type": "integer", "minimum": 1 },
+        "port_voltage_basis": { "const": "pure-series-port-voltage.v1" },
         "fitted_basis": {
           "type": "object",
           "additionalProperties": false,

@@ -18,7 +18,14 @@ import type {
   ProductSelectionResult,
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
-import { validateSelectionForHandoff } from './product-selection.js';
+import {
+  SERIES_VOLTAGE_SELECTOR_REVISION,
+  validateSelectionForHandoff,
+} from './product-selection.js';
+import {
+  pureSeriesPortVoltageBasis,
+  usesPureSeriesPortVoltage,
+} from './nominal-domain-semantics.js';
 import { serializePassportValue } from './portable-json.js';
 import { assertPassportSchema } from './passport-integrity.js';
 import {
@@ -428,6 +435,13 @@ export const bindProductSelection = (
               .domain_id,
             series_count: s.product.assembly?.series_count ?? 1,
             parallel_count: s.product.assembly?.parallel_count ?? 1,
+            ...(result.selector_revision === SERIES_VOLTAGE_SELECTOR_REVISION &&
+            (s.product.assembly?.series_count ?? 1) > 1 &&
+            result.input.corpus.some(
+              (record) => record.id === s.product.component_id && usesPureSeriesPortVoltage(record),
+            )
+              ? { port_voltage_basis: pureSeriesPortVoltageBasis }
+              : {}),
             ...(energy?.kind === 'minimum_nominal_storage_energy'
               ? { required_nominal_energy_wh: energy.energy_wh }
               : {}),

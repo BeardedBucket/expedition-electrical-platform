@@ -1,6 +1,7 @@
 import {
   applicableContactCarry,
   batteryAssemblyBasis,
+  batteryPureAxisPermission,
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
@@ -33,7 +34,12 @@ import {
 } from './standards-policy.js';
 import { functionalUsesForPath } from './functional-path-use.js';
 import { evaluateFunctionalPortRequirement } from './functional-port-evaluation.js';
-import { passiveDomainStates, powerPathDomainStates } from './nominal-domain-semantics.js';
+import {
+  passiveDomainStates,
+  powerPathDomainStates,
+  pureSeriesPortVoltageBasis,
+  seriesPortVoltage,
+} from './nominal-domain-semantics.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { conversionPowerToCurrent, directPowerToCurrent } from './calculations.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
@@ -336,7 +342,56 @@ export const evaluateInstalledPowerTopology = (
     const bank = banksByInstance.get(binding.instance_id);
     if (bank && bank.domain_id !== binding.domain_id)
       throw new TypeError('Battery-bank ports must bind the declared bank domain.');
-    if (bank && bank.series_count > 1) {
+    let memberVoltageMatchesNominal: boolean | undefined;
+    const currentSeriesBinding = bank?.port_voltage_basis === pureSeriesPortVoltageBasis;
+    if (currentSeriesBinding) {
+      const layout =
+        topology.storage_assembly?.bank_binding_id === binding.id
+          ? context.decisions.find((d) => d.id === 'storage-layout:' + binding.id)
+          : undefined;
+      const nominal = consume(
+        component,
+        'electrical.nominal_voltage_v',
+        component.electrical?.nominal_voltage_v,
+        factIds,
+        'V',
+      );
+      const pure = consume(
+        component,
+        'battery.pure_axis_permissions',
+        component.battery?.pure_axis_permissions,
+        factIds,
+      );
+      const native = portVoltage;
+      portVoltage = undefined;
+      if (
+        layout?.status === 'satisfied' &&
+        pure &&
+        bank.series_count > 1 &&
+        batteryPureAxisPermission(pure, bank.series_count, bank.parallel_count).status ===
+          'satisfied' &&
+        observed?.domain === 'dc' &&
+        !observed.constraints?.length &&
+        typeof nominal === 'number' &&
+        native != null
+      ) {
+        memberVoltageMatchesNominal = includesValue(native, nominal);
+        portVoltage = seriesPortVoltage(native, bank.series_count);
+        derive(
+          `bank-port:${binding.id}`,
+          'bankPortVoltageV = unitPortVoltageV * explicitlyPermittedSeriesCount',
+          {
+            unit_voltage_v: native,
+            unit_nominal_voltage_v: nominal,
+            series_count: bank.series_count,
+          },
+          portVoltage,
+          'V',
+          factIds,
+          layout.assumption_ids,
+        );
+      }
+    } else if (bank && bank.series_count > 1) {
       const series = consume(
         component,
         'battery.allowed_series_count',
@@ -410,7 +465,12 @@ export const evaluateInstalledPowerTopology = (
         : voltageMatches && observed.domain === dcKind(domain)
           ? 'satisfied'
           : 'blocked';
-    if (observed && observed.voltage_v === undefined && domain.nominal_voltage_v !== undefined) {
+    if (
+      !currentSeriesBinding &&
+      observed &&
+      observed.voltage_v === undefined &&
+      domain.nominal_voltage_v !== undefined
+    ) {
       const proof = functionalPort(
         binding.instance_id,
         binding.port_id,
@@ -426,6 +486,7 @@ export const evaluateInstalledPowerTopology = (
         }
       }
     }
+    if (memberVoltageMatchesNominal === false) state = 'blocked';
     if (binding.binding_scope === 'pv_series_member') {
       const member = request.requirements.pv_circuits?.some((s) =>
         Object.values(s.module_instances).some((m) =>

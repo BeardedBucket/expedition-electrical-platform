@@ -442,6 +442,8 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.requirements.battery_banks.some(({ port_voltage_basis }) => port_voltage_basis))
+    return 'installed-system-proof/1.35.0';
   if (usesPublishedPvBasis(input, snapshot)) return 'installed-system-proof/1.34.0';
   const model = installedFittedOperatingModel(input.architecture.power_topology);
   if (model === currentFittedOperatingModel) return 'installed-system-proof/1.33.0';
@@ -465,7 +467,7 @@ export function installedProofRuleData(
 ) {
   const snapshot = Array.from(records);
   const established = fittedInstalledProofRuleData(input, snapshot);
-  return usesPublishedPvBasis(input, snapshot)
+  const productRules = usesPublishedPvBasis(input, snapshot)
     ? {
         ...established,
         version: '1.34.0',
@@ -475,6 +477,16 @@ export function installedProofRuleData(
         ],
       }
     : established;
+  return input.requirements.battery_banks.some(({ port_voltage_basis }) => port_voltage_basis)
+    ? {
+        ...productRules,
+        version: '1.35.0',
+        assumptions: [
+          ...('assumptions' in productRules ? productRules.assumptions : []),
+          'The logical pure-series bank port projects the applicable verified member voltage through the fitted series count. Physical terminals and discharge service keep their original scope.',
+        ],
+      }
+    : productRules;
 }
 
 function fittedInstalledProofRuleData(

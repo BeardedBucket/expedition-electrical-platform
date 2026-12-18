@@ -486,18 +486,64 @@ describe('Recurring discharge input contract', () => {
       );
       const prohibited = await admit('prohibited', [...rows, [axis, 'Prohibited']]);
       const ceiling = await admit('ceiling', [...rows, [axis, 'Maximum 2 units in series']]);
+      const seriesClaim = [axis, 'Permitted with 1 to 2 identical units'] as const;
+      const parallel = await admit('parallel', [
+        ...rows,
+        ['Battery pure parallel assembly permission', seriesClaim[1]],
+      ]);
+      const withoutChemistry = await admit('unknown-chemistry', [
+        ...rows.map(
+          ([label, value]) =>
+            [label, label === 'Battery type' ? 'Deep-cycle storage battery' : value] as const,
+        ),
+        seriesClaim,
+      ]);
+      const withPortRating = (voltage: string) => [
+        ...rows.map(
+          ([label, value]) =>
+            [label, label === 'DC bidirectional power port battery' ? voltage : value] as const,
+        ),
+        seriesClaim,
+      ];
+      const withoutVoltage = await admit('unknown-voltage', withPortRating('Power connection'));
+      const contradictory = await admit('contradictory-voltage', withPortRating('13 to 14 VDC'));
+      // The normal publication exercises range ingestion. A verified synthetic
+      // control checks the independent scalar form of the same selection gate.
+      const scalar = verifySyntheticRecord({
+        id: 'fixture.ic1-series-scalar-port',
+        manufacturer: 'Fictional scalar interface control',
+        model: 'Independent scalar interface control',
+        product_role: 'battery',
+        source_type: 'synthetic',
+        verification_status: 'verified',
+        source_refs: [{ id: 'control', title: 'Independent synthetic interface rating' }],
+        electrical: { nominal_voltage_v: 12 },
+        battery: {
+          chemistry: 'lifepo4',
+          nominal_capacity_ah: 200,
+          pure_axis_permissions: {
+            version: 'battery-pure-axis-permissions.v1',
+            source_ref_id: 'control',
+            series: { min: 1, max: 2 },
+          },
+        },
+        ports: [{ id: 'battery', domain: 'dc', direction: 'bidirectional', voltage_v: 12 }],
+        capabilities: [{ id: 'storage.battery', type: 'energy_storage', port_ids: ['battery'] }],
+      } as const);
       const select = (
         record: typeof series.verified,
         series_count: number,
         parallel_count: number,
         required_chemistry?: 'lifepo4' | 'agm',
+        required_voltage_v = series_count * 12,
+        currentSeriesVoltage = true,
       ) => {
         const generation = generateArchitectures({
           schema_version: '2.0.0',
           assumptions: [],
           requirements: {
             id: 'fictional-juniper-selection',
-            fixed_house_voltage_v: series_count * 12,
+            fixed_house_voltage_v: required_voltage_v,
             loads: [],
             charging_sources: [],
             storage: {
@@ -514,14 +560,19 @@ describe('Recurring discharge input contract', () => {
           series_count,
           parallel_count,
         };
-        const selection = evaluateProductSelection({
-          schema_version: '1.0.0',
-          generation,
-          candidate_id: generation.candidates[0]!.id,
-          corpus: [record],
-          fixed_existing: [{ role_id, component_id: record.id, assembly }],
-          assemblies: [],
-        });
+        const selection = evaluateProductSelection(
+          {
+            schema_version: '1.0.0',
+            generation,
+            candidate_id: generation.candidates[0]!.id,
+            corpus: [record],
+            fixed_existing: [{ role_id, component_id: record.id, assembly }],
+            assemblies: [],
+          },
+          undefined,
+          undefined,
+          currentSeriesVoltage,
+        );
         const product = selection.roles
           .find(({ role }) => role.id === role_id)!
           .candidates.find(
@@ -534,7 +585,13 @@ describe('Recurring discharge input contract', () => {
         const handoff = bindProductSelection(selection, [
           { role_id, component_id: record.id, binding_id: binding.id, assembly },
         ]);
-        return { binding, handoff: handoff.input.requirements.mandatory_conditions };
+        return {
+          binding,
+          handoff: handoff.input.requirements.mandatory_conditions,
+          bank: handoff.input.requirements.battery_banks[0],
+          selector_revision: selection.selector_revision,
+          selection_digest: selection.result_digest,
+        };
       };
       expect(series.verified.battery?.pure_axis_permissions?.parallel).toBeUndefined();
       expect(native.verified.battery?.pure_axis_permissions).toBeUndefined();
@@ -542,8 +599,19 @@ describe('Recurring discharge input contract', () => {
       const cases = {
         native: select(native.verified, 1, 1),
         series: select(series.verified, 2, 1, 'lifepo4'),
+        historicalSeries: select(series.verified, 2, 1, 'lifepo4', 24, false),
+        pureParallel: select(parallel.verified, 1, 2),
+        parallelAtSeriesVoltage: select(parallel.verified, 1, 2, undefined, 24),
+        scalar: select(scalar, 2, 1, 'lifepo4'),
+        belowRange: select(series.verified, 2, 1, 'lifepo4', 20.99),
+        lowerEndpoint: select(series.verified, 2, 1, 'lifepo4', 21),
+        upperEndpoint: select(series.verified, 2, 1, 'lifepo4', 29),
+        aboveRange: select(series.verified, 2, 1, 'lifepo4', 29.01),
+        missingVoltage: select(withoutVoltage.verified, 2, 1, 'lifepo4'),
+        contradictoryVoltage: select(contradictory.verified, 2, 1, 'lifepo4'),
+        unverifiedVoltage: select(series.unverified, 2, 1, 'lifepo4'),
         mismatch: select(series.verified, 2, 1, 'agm'),
-        unknownChemistry: select(native.verified, 1, 1, 'lifepo4'),
+        unknownChemistry: select(withoutChemistry.verified, 2, 1, 'lifepo4'),
         aboveCeiling: select(series.verified, 3, 1),
         ceilingOnly: select(ceiling.verified, 2, 1),
         prohibited: select(prohibited.verified, 2, 1),
@@ -554,6 +622,70 @@ describe('Recurring discharge input contract', () => {
       expect(cases.series.binding.assembly_gates).toMatchObject([
         { axis: 'series', count: 2, truth: 'YES' },
       ]);
+      expect(cases.series.binding.status).toBe('ELIGIBLE');
+      expect(cases.series.handoff?.find(({ id }) => id === 'storage')).toBeUndefined();
+      expect(cases.series.bank?.port_voltage_basis).toBe('pure-series-port-voltage.v1');
+      expect(cases.historicalSeries).toMatchObject({
+        selector_revision: 'product-selection/1.0.0',
+        binding: { status: 'BLOCKED' },
+      });
+      expect(cases.series.selector_revision).toBe('product-selection/1.1.0');
+      expect(cases.ceilingOnly.binding.status).toBe('UNRESOLVED');
+      const staleVerdict = (() => {
+        try {
+          select(
+            {
+              ...series.verified,
+              ports: series.verified.ports!.map((port) =>
+                port.id === 'battery' ? { ...port, voltage_v: { min: 11, max: 14.5 } } : port,
+              ),
+            },
+            2,
+            1,
+            'lifepo4',
+          );
+        } catch (error) {
+          return String(error);
+        }
+      })();
+      expect(staleVerdict).toContain('Canonical engineering verification is stale or invalid');
+      const voltage = (name: keyof typeof cases) =>
+        cases[name].binding.gates.find(({ constraint }) => constraint.kind === 'nominal_voltage')!;
+      for (const name of [
+        'native',
+        'series',
+        'pureParallel',
+        'scalar',
+        'lowerEndpoint',
+        'upperEndpoint',
+        'mismatch',
+        'unknownChemistry',
+      ] as const)
+        expect(voltage(name).truth, name).toBe('YES');
+      for (const name of [
+        'historicalSeries',
+        'parallelAtSeriesVoltage',
+        'belowRange',
+        'aboveRange',
+        'contradictoryVoltage',
+      ] as const)
+        expect(voltage(name).truth, name).toBe('NO');
+      for (const name of ['missingVoltage', 'unverifiedVoltage', 'ceilingOnly', 'mixed'] as const)
+        expect(voltage(name).truth, name).toBe('UNKNOWN');
+      expect(cases.pureParallel.binding.status).toBe('ELIGIBLE');
+      expect(cases.native.binding.status).toBe('ELIGIBLE');
+      expect(
+        cases.mismatch.binding.gates
+          .filter(({ truth }) => truth !== 'YES')
+          .map(({ constraint }) => constraint.kind),
+      ).toEqual(['battery_chemistry']);
+      expect(
+        cases.unknownChemistry.binding.gates
+          .filter(({ truth }) => truth !== 'YES')
+          .map(({ constraint }) => constraint.kind),
+      ).toEqual(['battery_chemistry']);
+      expect(cases.mismatch.binding.status).toBe('BLOCKED');
+      expect(cases.unknownChemistry.binding.status).toBe('UNRESOLVED');
       const chemistry = (caseName: keyof typeof cases) =>
         cases[caseName].binding.gates.find(
           ({ constraint }) => constraint.kind === 'battery_chemistry',
@@ -595,7 +727,15 @@ describe('Recurring discharge input contract', () => {
         ],
         catalog: base.catalog.map((record) => (record.battery ? series.verified : record)),
       });
-      const fitted = design.candidates[0]?.scenarios?.[0]?.recommendation.options[0]?.passport;
+      const recommendation = design.candidates[0]?.scenarios?.[0]?.recommendation;
+      const option = recommendation?.options[0];
+      const fitted = option?.passport;
+      const selectedStorage = option?.choice.bindings.find(({ role_id }) => role_id === 'storage');
+      const fittedBinding = recommendation?.input.sources[0]?.selection.roles
+        .find(({ role }) => role.id === 'storage')
+        ?.candidates.find(({ component_id }) => component_id === selectedStorage?.component_id)
+        ?.bindings.find(({ id }) => id === selectedStorage?.binding_id);
+      expect(fittedBinding).toMatchObject({ status: 'ELIGIBLE' });
       const nominal = fitted?.calculations.find(({ id }) => id === 'bank:storage');
       expect(
         nominal?.output,
@@ -603,6 +743,30 @@ describe('Recurring discharge input contract', () => {
       ).toMatchObject({ nominal_voltage_v: 24, nominal_energy_wh: 4800 });
       const assembly = fitted?.input.architecture.power_topology.storage_assembly;
       expect(assembly?.strings.map((string) => string.members.length)).toEqual([2]);
+      expect(fitted?.decisions.find(({ id }) => id === 'inherited:storage')).toBeUndefined();
+      expect(fitted?.decisions.find(({ id }) => id === 'binding:storage.dc')?.status).toBe(
+        'satisfied',
+      );
+      expect(fitted?.calculations.find(({ id }) => id === 'bank-port:storage.dc')?.output).toEqual({
+        min: 21,
+        max: 29,
+      });
+      for (const id of ['edge:e1', 'edge:e2', 'supply:storage.supply', 'supply:storage.charge'])
+        expect(fitted?.decisions.find((row) => row.id === id)?.status, id).toBe('satisfied');
+      expect(
+        fitted?.decisions.find(({ id }) => id === 'source-protection:storage.dc'),
+      ).toMatchObject({ status: 'unresolved', code: 'source_derived_protection' });
+      expect(
+        fitted?.decisions.find(({ id }) => id === 'storage-member:storage.string-1.unit-1'),
+      ).toMatchObject({
+        status: 'blocked',
+        inputs: {
+          member_fault: { prospective_a: { max: 135 } },
+          member_discharge_service: { status: 'satisfied' },
+        },
+      });
+      expect(fitted?.result.status).toBe('blocked');
+      expect(parseDcDesign(JSON.stringify(design)).result_digest).toBe(design.result_digest);
       expect(
         fitted?.decisions.find(({ id }) => id === 'storage-layout:' + assembly!.bank_binding_id)
           ?.status,
@@ -699,8 +863,13 @@ describe('Recurring discharge input contract', () => {
           native: native.review,
           ceiling: ceiling.review,
           prohibited: prohibited.review,
+          parallel: parallel.review,
+          withoutVoltage: withoutVoltage.review,
+          contradictory: contradictory.review,
+          withoutChemistry: withoutChemistry.review,
         },
         cases,
+        staleVerdict,
         design,
         charge,
       });

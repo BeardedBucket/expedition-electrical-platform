@@ -81,6 +81,15 @@ remains unresolved. The fitted AC evaluator binds project BMS observations to
 the exact load event and conducting member. Product selection can separately
 compare a verified chemistry identity with an explicit project requirement.
 
+For an expressly permitted homogeneous pure-series bank, selection and fitted
+evaluation project the native member port rating onto the logical bank
+interface. The series count multiplies a scalar voltage or both endpoints of
+the operating range. The native nominal value and the derived bank nominal
+remain separate from that range. Fitted evaluation requires the matching
+physical layout, and the member ratings still own the terminal, charge,
+loaded-discharge and fault checks. The stored voltage basis keeps prior
+selection and Passport replay on their recorded interpretation.
+
 Retain relevant manufacturer information even where no consumer uses it.
 Whole-product reconciliation has its own scope and coverage assessment.
 Missing source evidence, unavailable automatic interpretation, an open
