@@ -131,6 +131,23 @@ describe('Recurring discharge input contract', () => {
       expect(missionBatteryLimit(unverified, timed).status).toBe('unresolved');
       const stale = { ...verified, battery_discharge_service: { ...service, continuous_a: 96 } };
       expect(missionBatteryLimit(stale, timed).status).toBe('unresolved');
+      const slowerEdition = await prepare([
+        ...reportedBmsRatings,
+        ...recurring.slice(0, -1),
+        [recurring[4][0], '90 s'],
+      ]);
+      const alternateRoot = await mkdtemp(join(root, 'edition-'));
+      const alternate = await admitTestProduct(slowerEdition, alternateRoot, {
+        approved_fields: ['ports', 'battery_discharge_service'],
+        product_role: 'battery',
+        category: 'battery',
+      });
+      const changedEvidence = missionBatteryLimit(alternate.verified, timed);
+      expect(changedEvidence).toMatchObject({
+        status: 'blocked',
+        reason: 'member_discharge_event_outside_recovery_or_duration',
+        maximum_bus_w: 0,
+      });
       captureEngineeringProof('ic1-split-recurring-discharge', {
         consumer: 'missionBatteryLimit',
         preparation: prepared.preparation_revision,
@@ -141,6 +158,12 @@ describe('Recurring discharge input contract', () => {
         source_review: admitted.review,
         project_points: points,
         outcomes,
+        changed_source_edition: {
+          review: alternate.review,
+          record: alternate.verified,
+          point: timed,
+          outcome: changedEvidence,
+        },
       });
     } finally {
       await rm(root, { recursive: true });
