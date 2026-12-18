@@ -7,7 +7,7 @@ import {
   type Termination,
 } from './installed-circuit.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import { serializePassportValue } from './passport-integrity.js';
 import { byKey, type RecordPracticalFinding } from './installation-placement.js';
 import type {

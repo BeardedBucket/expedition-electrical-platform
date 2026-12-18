@@ -1,8 +1,6 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
-import {
-  storagePhysicalBinding,
-  type evaluateInstalledStorageAssembly,
-} from './installed-storage-assembly.js';
+import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { circuitTerminationChecks, type evaluateInstalledCircuits } from './installed-circuit.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';

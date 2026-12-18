@@ -13,10 +13,8 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { batteryDischargePortLimits, dischargeBmsPermission } from './mission-storage.js';
-import {
-  storagePhysicalBinding,
-  type evaluateInstalledStorageAssembly,
-} from './installed-storage-assembly.js';
+import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import { circuitLegResistance, type ConductorLeg, type Termination } from './installed-circuit.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import type { RoutePower } from './routed-current.js';

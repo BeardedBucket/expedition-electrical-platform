@@ -3,11 +3,10 @@ import { qualifyCircuitServiceEvent } from './circuit-sizing.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { circuitTerminationChecks, type FittedConductorRun } from './installed-circuit.js';
-import type { InstalledPowerBinding } from './installed-power-topology.js';
+import { storagePhysicalBinding, type InstalledPowerBinding } from './installed-power-topology.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { appliesToParallelStock, parallelPoleBounds } from './parallel-conductor-bounds.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
 
 const poles = ['positive', 'negative'] as const;
 

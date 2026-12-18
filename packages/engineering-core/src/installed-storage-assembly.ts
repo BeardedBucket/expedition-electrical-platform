@@ -71,16 +71,6 @@ export interface InstalledStorageAssembly {
   };
 }
 
-/** Only the logical bank port owns the domain role. Physical fitting, return
- * terminations and conductor evidence are resolved on its actual bank rail. */
-export function storagePhysicalBinding(context: InstalledSystemContext, endpoint: string) {
-  const id =
-    context.topology.storage_assembly?.bank_binding_id === endpoint
-      ? context.topology.storage_assembly.rail_binding_id
-      : endpoint;
-  return context.bindings.get(id);
-}
-
 const compare = (value: boolean | undefined): PassportStatus =>
   value === undefined ? 'unresolved' : value ? 'satisfied' : 'blocked';
 const spans = (

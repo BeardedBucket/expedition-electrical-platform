@@ -9,6 +9,7 @@ import type { InstalledDcConversionPoint } from './directional-dc-conversion.js'
 import type { InstalledPvArray } from './installed-pv-array.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { FittedRouteRealization } from './fitted-route-refinement.js';
+import type { InstalledSystemContext } from './installed-system-context.js';
 
 /** Installation owns domain assignments, wiring and enabled paths, never product capabilities. */
 export interface InstalledElectricalDomain {
@@ -131,4 +132,17 @@ export interface InstalledPowerTopology {
 export interface InstalledSystemArchitecture {
   readonly installation: ReferenceSystem;
   readonly power_topology: InstalledPowerTopology;
+}
+
+/** Resolve physical fittings on the bank rail while retaining the logical
+ * domain role. Keep this topology lookup independent of the Node-only storage
+ * evaluator so shared circuit code can also use it in the configurator. */
+export function storagePhysicalBinding(
+  context: Pick<InstalledSystemContext, 'topology' | 'bindings'>,
+  endpoint: string,
+) {
+  const assembly = context.topology.storage_assembly;
+  return context.bindings.get(
+    assembly?.bank_binding_id === endpoint ? assembly.rail_binding_id : endpoint,
+  );
 }
