@@ -424,6 +424,9 @@
             },
             "bms_discharge_permission": {
               "enum": ["confirmed", "inhibited"]
+            },
+            "member_discharge_observations": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/member_discharge_observations"
             }
           }
         },
@@ -539,6 +542,9 @@
         },
         "equalization": {
           "type": "boolean"
+        },
+        "configured_chemistry": {
+          "enum": ["flooded_lead_acid", "agm", "gel", "lifepo4"]
         },
         "temperature_compensation": {
           "type": "boolean"

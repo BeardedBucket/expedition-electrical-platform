@@ -10,7 +10,13 @@ import {
 } from './installed-circuit.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { statusOf } from './nominal-domain-semantics.js';
-import { batteryAssemblyPermission } from './conditional-engineering.js';
+import { batteryAssemblyPermission, batteryPureAxisPermission } from './conditional-engineering.js';
+import { missionBatteryLimit, type MissionBatteryPoint } from './mission-storage.js';
+
+export type StorageMemberDischargePoint = Pick<
+  MissionBatteryPoint,
+  'soc' | 'bms_discharge_permission'
+> & { readonly assumption_id: string; readonly cell_temperature_c: number };
 
 export interface StorageFaultEnvelope {
   readonly assumption_id: string;
@@ -61,6 +67,7 @@ export interface InstalledStorageAssembly {
     /** Positive is discharge. Nominal bank duty is checked against this exact operating point. */
     readonly current_a: number;
     readonly maximum_string_fraction?: number;
+    readonly member_discharge?: StorageMemberDischargePoint;
   };
 }
 
@@ -139,17 +146,24 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
     unit.battery?.allowed_parallel_count,
     factIds,
   );
+  const pure = unit.battery?.pure_axis_permissions
+    ? consume(unit, 'battery.pure_axis_permissions', unit.battery.pure_axis_permissions, factIds)
+    : undefined;
   const permitted =
     rule?.kind === 'battery_bank'
       ? batteryAssemblyPermission(rule, bank.series_count, bank.parallel_count)
-      : (publishedSeries && !within(publishedSeries, bank.series_count)) ||
-          (publishedParallel && !within(publishedParallel, bank.parallel_count))
-        ? 'blocked'
-        : publishedSeries &&
-            publishedParallel &&
-            (bank.series_count === 1 || bank.parallel_count === 1)
-          ? 'satisfied'
-          : 'unresolved';
+      : unit.battery?.pure_axis_permissions
+        ? pure
+          ? batteryPureAxisPermission(pure, bank.series_count, bank.parallel_count).status
+          : 'unresolved'
+        : (publishedSeries && !within(publishedSeries, bank.series_count)) ||
+            (publishedParallel && !within(publishedParallel, bank.parallel_count))
+          ? 'blocked'
+          : publishedSeries &&
+              publishedParallel &&
+              (bank.series_count === 1 || bank.parallel_count === 1)
+            ? 'satisfied'
+            : 'unresolved';
   const assumption = projectWitness(context, proof.assumption_id);
   const baseVolts = context.endpointDomain(logical.id).nominal_voltage_v;
   const unitVolts = consume(
@@ -402,26 +416,57 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
           (use) => use.instance_id === member.instance_id,
         ) ?? [];
       const use = uses.length === 1 ? uses[0] : undefined;
+      const declared = proof.point.member_discharge;
+      const currentService =
+        record.battery_discharge_service?.fitted_limit_version &&
+        proof.point.current_a > 0 &&
+        active.has(string.id);
+      // The ordinary canonical source contract can establish a duty for the
+      // proposed actual string current without a second authored function
+      // draft. The terminal, wire and fault checks below still own physical fit.
+      const memberLimit =
+        currentService &&
+        declared &&
+        typeof unitVolts === 'number' &&
+        declared.soc.min <= declared.soc.max &&
+        projectWitness(context, declared.assumption_id)
+          ? missionBatteryLimit(record, {
+              ...declared,
+              port_id: member.port_id,
+              nominal_bank_voltage_v: unitVolts,
+              series_count: 1,
+              active_strings: 1,
+              maximum_feeder_drop_v: 0,
+            })
+          : undefined;
+      if (currentService)
+        consume(record, 'battery_discharge_service', record.battery_discharge_service, ids);
       const duty =
-        appliedA === 0
-          ? 'satisfied'
-          : appliedA === undefined || !use
-            ? 'unresolved'
-            : compare(
-                use.series_count === 1 &&
-                  use.parallel_count === 1 &&
-                  use.direction === (proof.point.current_a < 0 ? 'reverse' : 'forward') &&
-                  use.input_voltage_v === unitVolts &&
-                  use.output_voltage_v === unitVolts &&
-                  use.current_a !== undefined &&
-                  use.current_a >= appliedA,
-              );
+        currentService && !use
+          ? !memberLimit || memberLimit.status !== 'satisfied' || appliedA === undefined
+            ? memberLimit?.status === 'blocked'
+              ? 'blocked'
+              : 'unresolved'
+            : compare(memberLimit.member_a !== null && appliedA <= memberLimit.member_a)
+          : appliedA === 0
+            ? 'satisfied'
+            : appliedA === undefined || !use
+              ? 'unresolved'
+              : compare(
+                  use.series_count === 1 &&
+                    use.parallel_count === 1 &&
+                    use.direction === (proof.point.current_a < 0 ? 'reverse' : 'forward') &&
+                    use.input_voltage_v === unitVolts &&
+                    use.output_voltage_v === unitVolts &&
+                    use.current_a !== undefined &&
+                    use.current_a >= appliedA,
+                );
       const state = statusOf([
         powerPort,
         memberProtection,
         duty,
         compare(
-          appliedA === 0
+          appliedA === 0 || (currentService && !use)
             ? true
             : portA === undefined || appliedA === undefined
               ? undefined
@@ -438,9 +483,12 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
           string_id: string.id,
           member_fault: memberFault ?? null,
           current_a: appliedA ?? null,
+          ...(currentService && !use ? { member_discharge_service: memberLimit ?? null } : {}),
         },
         ids,
-        [proof.assumption_id],
+        currentService && !use && declared
+          ? [proof.assumption_id, declared.assumption_id]
+          : [proof.assumption_id],
       );
       return { status: state, integral };
     });

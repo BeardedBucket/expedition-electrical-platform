@@ -1,5 +1,9 @@
 import { batteryRouteCurrent, type RoutePower } from './routed-current.js';
-import { batteryAssemblyBasis, batteryDischargeBasis } from './conditional-engineering.js';
+import {
+  batteryAssemblyBasis,
+  batteryDischargeBasis,
+  batteryPureAxisPermission,
+} from './conditional-engineering.js';
 import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
 import { deriveNativeBatteryUnit, deriveBatteryBank } from './battery-power.js';
 import { directPowerToCurrent } from './calculations.js';
@@ -408,16 +412,44 @@ export const evaluateInstalledBatteryBanks = (
         );
       }
     }
+    const purePermission = component.battery?.pure_axis_permissions
+      ? consume(
+          component,
+          'battery.pure_axis_permissions',
+          component.battery.pure_axis_permissions,
+          factIds,
+        )
+      : undefined;
+    const pure = purePermission
+      ? batteryPureAxisPermission(purePermission, bank.series_count, bank.parallel_count)
+      : undefined;
+    if (pure && !governed && pure.status !== 'satisfied') {
+      decide(
+        'bank:' + bank.id,
+        pure.status,
+        'bank_topology',
+        'The independently published pure arrangement must support the exact selected counts.',
+        bank,
+        factIds,
+      );
+      continue;
+    }
+    // Nominal bank arithmetic uses the proven pure permission. Installed
+    // routing, member identity, matching and sharing keep their own gates.
     const series = governed
       ? assembly === 'satisfied'
         ? { min: 1, max: governed.max_series }
         : undefined
-      : legacySeries;
+      : pure?.status === 'satisfied'
+        ? pure.series
+        : legacySeries;
     const parallel = governed
       ? assembly === 'satisfied'
         ? { min: 1, max: governed.max_parallel }
         : undefined
-      : legacyParallel;
+      : pure?.status === 'satisfied'
+        ? pure.parallel
+        : legacyParallel;
     const energyWh = consume(
       component,
       'battery.nominal_energy_wh',
@@ -434,7 +466,7 @@ export const evaluateInstalledBatteryBanks = (
       factIds,
     );
     const native =
-      (!!request.requirements.operating_point || !!governed) &&
+      (!!request.requirements.operating_point || !!governed || pure?.status === 'satisfied') &&
       bank.series_count === 1 &&
       bank.parallel_count === 1;
     if (

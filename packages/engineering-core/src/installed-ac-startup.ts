@@ -12,7 +12,7 @@ import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
-import { dischargeBmsPermission } from './mission-storage.js';
+import { batteryDischargePortLimits, dischargeBmsPermission } from './mission-storage.js';
 import {
   storagePhysicalBinding,
   type evaluateInstalledStorageAssembly,
@@ -311,6 +311,14 @@ export function evaluateInstalledAcStartup(
         const memberTemps = request.requirements.functional_engineering?.uses.find(
           (use) => use.instance_id === member.instance_id,
         )?.temperature_c;
+        const declared = assembly.point.member_discharge;
+        const statedMemberTemp =
+          usable?.fitted_limit_version &&
+          declared &&
+          projectWitness(context, declared.assumption_id)
+            ? declared.cell_temperature_c
+            : undefined;
+        const fittedTemp = memberTemps ?? statedMemberTemp;
         const conditions =
           usable && validState
             ? contains(usable.cell_temperature_c, inventory.cell_temperature_c) &&
@@ -331,20 +339,66 @@ export function evaluateInstalledAcStartup(
             ...(usable?.timed ? { service_transient: usable.timed } : {}),
           },
         ]);
+        const fittedLimits =
+          usable?.fitted_limit_version === 'battery-discharge-fitted-limits.v1'
+            ? batteryDischargePortLimits(record, usable, {
+                duration_s: startup.duration_s,
+                ...(interval === undefined ? {} : { minimum_repeat_interval_s: interval }),
+              })
+            : undefined;
+        if (usable?.fitted_limit_version) consume(record, 'ports', record.ports, ids);
+        const fittedPortStatus: PassportStatus = !usable?.fitted_limit_version
+          ? 'satisfied'
+          : !fittedLimits
+            ? 'unresolved'
+            : fittedLimits.absolute_a !== undefined && currentA > fittedLimits.absolute_a
+              ? 'blocked'
+              : fittedLimits.circuit_duty_unestablished ||
+                  (fittedLimits.circuit_a !== undefined && currentA > fittedLimits.circuit_a)
+                ? 'unresolved'
+                : 'satisfied';
+        const occurrence = ac.fitted_operating?.scheduled_event;
+        const observations = usable?.fitted_limit_version
+          ? inventory.member_discharge_observations?.filter(
+              (item) =>
+                (occurrence
+                  ? occurrence.status === 'satisfied' &&
+                    occurrence.load_id === load.id &&
+                    item.start_h === occurrence.start_h
+                  : item.start_h === undefined) &&
+                item.load_id === load.id &&
+                item.duration_s === startup.duration_s &&
+                item.minimum_repeat_interval_s === interval &&
+                item.source === ac.point.source &&
+                item.bank_binding_id === assembly.bank_binding_id &&
+                item.instance_id === member.instance_id &&
+                item.port_id === member.port_id &&
+                projectWitness(context, item.assumption_id),
+            )
+          : undefined;
+        const observedPermission = usable?.fitted_limit_version
+          ? observations?.length === 1
+            ? observations[0]!.permission
+            : undefined
+          : inventory.bms_discharge_permission;
         scope(
           'member.' + member.instance_id,
           statusOf([
             acPredicate(
               usable
                 ? usable.port_id === member.port_id &&
-                    dischargeBmsPermission(usable.bms, inventory?.bms_discharge_permission)
+                    dischargeBmsPermission(usable.bms, observedPermission)
                 : undefined,
             ),
             acPredicate(conditions),
             acPredicate(
-              memberTemps === undefined ? undefined : memberTemps === inventory.cell_temperature_c,
+              fittedTemp === undefined
+                ? undefined
+                : fittedTemp === inventory.cell_temperature_c &&
+                    (statedMemberTemp === undefined || statedMemberTemp === fittedTemp),
             ),
             usable?.additional_conditions?.length ? 'unresolved' : 'satisfied',
+            fittedPortStatus,
             proof.status,
           ]),
           'Every conducting member and its BMS must independently support its bounded string current, loading voltage, SOC, temperature, duration and recovery.',
@@ -352,6 +406,12 @@ export function evaluateInstalledAcStartup(
             proof,
             published: usable ?? null,
             modeled_soc_wh: [inventory.starting_wh, inventory.ending_wh],
+            ...(usable?.fitted_limit_version
+              ? {
+                  fitted_port: fittedLimits ?? null,
+                  discharge_permission_observations: observations ?? [],
+                }
+              : {}),
           },
           ids,
         );

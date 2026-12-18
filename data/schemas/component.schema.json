@@ -1410,6 +1410,18 @@
           },
           "additionalProperties": false
         },
+        "pure_axis_permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "source_ref_id"],
+          "anyOf": [{ "required": ["series"] }, { "required": ["parallel"] }],
+          "properties": {
+            "version": { "const": "battery-pure-axis-permissions.v1" },
+            "source_ref_id": { "type": "string", "minLength": 1 },
+            "series": { "$ref": "#/$defs/pureBatteryAxis" },
+            "parallel": { "$ref": "#/$defs/pureBatteryAxis" }
+          }
+        },
         "allowed_series_count": {
           "description": "Permitted count of identical battery units in series per string, directly published or derived from a clean voltage-class relationship with root derived_fields provenance. This is not a recommendation, total battery count, arbitrary bank size, or parallel-string count.",
           "type": ["object", "null"],
@@ -6559,6 +6571,9 @@
         "continuous_a"
       ],
       "properties": {
+        "fitted_limit_version": {
+          "const": "battery-discharge-fitted-limits.v1"
+        },
         "port_id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -10083,6 +10098,20 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "pureBatteryAxis": {
+      "oneOf": [
+        { "const": false },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 1 },
+            "max": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
     "installationPartV1": {
       "type": "object",
       "additionalProperties": false,

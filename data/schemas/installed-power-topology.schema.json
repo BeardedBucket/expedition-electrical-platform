@@ -374,6 +374,25 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "maximum": 1
+            },
+            "member_discharge": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["assumption_id", "cell_temperature_c", "soc"],
+              "properties": {
+                "assumption_id": { "$ref": "#/$defs/id" },
+                "cell_temperature_c": { "type": "number" },
+                "soc": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "max": { "type": "number", "minimum": 0, "maximum": 1 }
+                  }
+                },
+                "bms_discharge_permission": { "enum": ["confirmed", "inhibited"] }
+              }
             }
           }
         },
@@ -1054,6 +1073,37 @@
     }
   },
   "$defs": {
+    "member_discharge_observations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assumption_id",
+          "bank_binding_id",
+          "instance_id",
+          "port_id",
+          "load_id",
+          "duration_s",
+          "minimum_repeat_interval_s",
+          "source",
+          "permission"
+        ],
+        "properties": {
+          "assumption_id": { "$ref": "#/$defs/id" },
+          "bank_binding_id": { "$ref": "#/$defs/id" },
+          "instance_id": { "$ref": "#/$defs/id" },
+          "port_id": { "$ref": "#/$defs/id" },
+          "load_id": { "$ref": "#/$defs/id" },
+          "start_h": { "type": "number", "minimum": 0 },
+          "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+          "minimum_repeat_interval_s": { "type": "number", "exclusiveMinimum": 0 },
+          "source": { "enum": ["shore", "generator", "inverter", "off"] },
+          "permission": { "enum": ["confirmed", "inhibited"] }
+        }
+      }
+    },
     "tested_dc_arrangement_association": {
       "type": "object",
       "additionalProperties": false,
@@ -4288,6 +4338,9 @@
             },
             "bms_discharge_permission": {
               "enum": ["confirmed", "inhibited"]
+            },
+            "member_discharge_observations": {
+              "$ref": "#/$defs/member_discharge_observations"
             }
           }
         },

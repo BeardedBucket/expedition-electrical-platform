@@ -17,6 +17,20 @@ export interface MissionBatteryPoint {
   readonly timed?: { readonly duration_s: number; readonly minimum_repeat_interval_s?: number };
 }
 
+export interface MissionBatteryLimit {
+  readonly status: PassportStatus;
+  readonly reason: string;
+  readonly maximum_bus_w: number;
+  readonly maximum_bank_a: number | null;
+  readonly member_a: number | null;
+  readonly logical_port_ceiling_a?: number;
+  readonly native_member_service_a?: number;
+  readonly circuit_service_a?: number;
+  readonly circuit_service_envelope_ids?: readonly string[];
+  readonly timed_circuit_evidence_holds_below_w?: number;
+  readonly receiving_floor_v?: number;
+}
+
 const covers = (published: ComponentLibraryRange, actual: ComponentLibraryRange) =>
   published.min <= actual.min && published.max >= actual.max;
 
@@ -30,10 +44,99 @@ export function dischargeBmsPermission(
   return observed === undefined ? undefined : observed === 'confirmed';
 }
 
+type BatteryDischargeService = NonNullable<ComponentLibraryRecord['battery_discharge_service']>;
+
+/** Current on the logical port describes its published operating maximum.
+ * Circuit envelopes independently establish supported service. Their
+ * continuous capability can support an event below that bound, but an
+ * unsupported higher timed draw is an evidence hold, not a hard prohibition. */
+export function batteryDischargePortLimits(
+  record: ComponentLibraryRecord,
+  service: BatteryDischargeService,
+  event?: MissionBatteryPoint['timed'],
+) {
+  const port = record.ports?.find(
+    ({ id, domain, direction }) =>
+      id === service.port_id && domain === 'dc' && direction !== 'input',
+  );
+  if (!port) return undefined;
+  const maximum = (value: number | ComponentLibraryRange | null | undefined) =>
+    typeof value === 'number' ? value : value?.max;
+  const absolute = [
+    maximum(port.current_a),
+    ...(port.constraints ?? [])
+      .filter(
+        (c) =>
+          c.kind === 'absolute_maximum' &&
+          c.quantity === 'current' &&
+          c.unit === 'A' &&
+          (c.domain === undefined || c.domain === 'dc') &&
+          (c.basis === undefined || c.basis === 'operating') &&
+          !c.conditions?.length &&
+          !c.reference,
+      )
+      .map((c) => c.value ?? c.range?.max),
+  ].filter((a): a is number => a !== undefined);
+  const absolute_a = absolute.length ? Math.min(...absolute) : undefined;
+  const sourceEnvelopes = (port.circuit_operating_envelopes ?? []).filter(
+    (row) =>
+      row.use === 'source' &&
+      (row.mode === undefined || row.mode === 'discharge') &&
+      !row.power_path_id &&
+      !row.additional_conditions?.length &&
+      !row.enforced_setting &&
+      !row.conversion &&
+      (row.continuous_a !== undefined ||
+        row.continuous_w !== undefined ||
+        row.timed_a !== undefined) &&
+      row.source_ref_ids.length > 0 &&
+      row.source_ref_ids.every((id) => record.source_refs?.some((ref) => ref.id === id)),
+  );
+  const envelopes = sourceEnvelopes.filter((row) =>
+    covers(row.voltage_v, service.terminal_voltage_v),
+  );
+  const bounds = envelopes.map((row) => {
+    const continuous = [
+      row.continuous_a,
+      row.continuous_w === undefined
+        ? undefined
+        : row.continuous_w / service.terminal_voltage_v.max,
+    ].filter((a): a is number => a !== undefined);
+    const safe = continuous.length ? Math.min(...continuous) : undefined;
+    if (!event) return safe;
+    const timed =
+      row.timed_kind !== 'single_event' &&
+      row.timed_a !== undefined &&
+      row.timed_duration_s !== undefined &&
+      row.timed_duration_s >= event.duration_s &&
+      row.timed_minimum_interval_s !== undefined &&
+      event.minimum_repeat_interval_s !== undefined &&
+      event.minimum_repeat_interval_s >= row.timed_minimum_interval_s
+        ? row.timed_a
+        : undefined;
+    return timed === undefined ? safe : Math.max(safe ?? 0, timed);
+  });
+  // A declared source circuit duty cannot be dropped if its voltage or timing
+  // does not qualify the operation. Native service can stand alone only where
+  // no independently asserted circuit duty applies at this boundary.
+  const applicableBounds = bounds.filter((value): value is number => value !== undefined);
+  return {
+    absolute_a,
+    circuit_a: applicableBounds.length ? Math.min(...applicableBounds) : undefined,
+    circuit_duty_unestablished:
+      sourceEnvelopes.length > 0 &&
+      (envelopes.length === 0 || applicableBounds.length !== bounds.length),
+    envelope_ids: envelopes.map(({ id }) => id),
+  };
+}
+
 /** The declared operating SOC range and member temperature must be covered by
  * the exact published member rating. Series members carry string current.
  * A parallel bank credits only the independently bounded largest string share. */
-export function missionBatteryLimit(record: ComponentLibraryRecord, point: MissionBatteryPoint) {
+export function missionBatteryLimit(
+  record: ComponentLibraryRecord,
+  point: MissionBatteryPoint,
+): MissionBatteryLimit {
   const noCredit = (status: PassportStatus, reason: string) => ({
     status,
     reason,
@@ -90,15 +193,25 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
   )
     return noCredit('blocked', 'member_discharge_event_outside_recovery_or_duration');
   const dischargeA = timed ? service.timed!.maximum_a : service.continuous_a;
-  const logicalPortCurrent = point.enforce_port_current_limit
-    ? record.ports?.find(({ id }) => id === point.port_id)?.current_a
-    : undefined;
-  const portCeiling =
-    typeof logicalPortCurrent === 'number' ? logicalPortCurrent : logicalPortCurrent?.max;
+  const fitted = service.fitted_limit_version === 'battery-discharge-fitted-limits.v1';
+  const limits = fitted ? batteryDischargePortLimits(record, service, timed) : undefined;
+  if (fitted && !limits) return noCredit('unresolved', 'supplying_port_evidence_missing');
+  const logicalPortCurrent =
+    !fitted && point.enforce_port_current_limit
+      ? record.ports?.find(({ id }) => id === point.port_id)?.current_a
+      : undefined;
+  const portCeiling = fitted
+    ? limits?.absolute_a
+    : typeof logicalPortCurrent === 'number'
+      ? logicalPortCurrent
+      : logicalPortCurrent?.max;
   // The discharge publication establishes service at the stated conditions.
   // An independently applicable absolute port limit still bounds each member
   // before its current is projected through the supported string share.
-  const member = portCeiling === undefined ? dischargeA : Math.min(dischargeA, portCeiling);
+  const hardMemberA = Math.min(dischargeA, portCeiling ?? dischargeA);
+  if (limits?.circuit_duty_unestablished)
+    return noCredit('unresolved', 'applicable_supplying_circuit_duty_missing');
+  const member = Math.min(hardMemberA, limits?.circuit_a ?? hardMemberA);
   const maximum_bank_a = member / fraction;
   // Energy dispatch credits the receiving side at the published minimum loaded
   // member voltage, less the project's fitted feeder drop allowance. Terminal
@@ -110,6 +223,22 @@ export function missionBatteryLimit(record: ComponentLibraryRecord, point: Missi
     maximum_bank_a,
     member_a: member,
     ...(portCeiling === undefined ? {} : { logical_port_ceiling_a: portCeiling }),
+    ...(fitted
+      ? {
+          native_member_service_a: dischargeA,
+          ...(limits?.circuit_a === undefined
+            ? {}
+            : {
+                circuit_service_a: limits.circuit_a,
+                circuit_service_envelope_ids: limits.envelope_ids,
+              }),
+          ...(timed && member < hardMemberA
+            ? {
+                timed_circuit_evidence_holds_below_w: (hardMemberA / fraction) * receivingV,
+              }
+            : {}),
+        }
+      : {}),
     receiving_floor_v: receivingV,
   };
 }

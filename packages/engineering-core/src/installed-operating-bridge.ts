@@ -11,6 +11,7 @@ import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
+import { batteryPureAxisPermission } from './conditional-engineering.js';
 
 export interface InstalledOperatingScenario {
   version: 'installed-operating-scenario.v1';
@@ -287,10 +288,30 @@ function bindOperatingVersion(
             range.evidence_ids,
           );
       }
-      for (const [kind, count, permission] of [
-        ['series', b.series_count, p?.battery_operating?.series_permission],
-        ['parallel', b.parallel_count, p?.battery_operating?.parallel_permission],
-      ] as const) {
+      const pure = r.battery?.pure_axis_permissions;
+      if (pure && (b.series_count !== undefined || b.parallel_count !== undefined)) {
+        const compared = batteryPureAxisPermission(pure, b.series_count, b.parallel_count);
+        const matching = b.matched_bank;
+        const needsMatching = (b.series_count ?? 0) > 1 || (b.parallel_count ?? 0) > 1;
+        add(
+          'battery_pure_axis_permission',
+          !hasCurrentCanonicalVerification(r)
+            ? 'UNRESOLVED'
+            : compared.status === 'blocked' || (needsMatching && matching === false)
+              ? 'BLOCKED'
+              : compared.status === 'unresolved' || (needsMatching && matching !== true)
+                ? 'UNRESOLVED'
+                : 'ELIGIBLE',
+          'Exact counts scope the published pure arrangement. Fitted identity and matching remain independently required.',
+          [pure.source_ref_id],
+        );
+      }
+      for (const [kind, count, permission] of pure
+        ? []
+        : ([
+            ['series', b.series_count, p?.battery_operating?.series_permission],
+            ['parallel', b.parallel_count, p?.battery_operating?.parallel_permission],
+          ] as const)) {
         if (count === undefined) continue;
         if (
           !p ||

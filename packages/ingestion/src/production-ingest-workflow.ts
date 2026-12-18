@@ -56,7 +56,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v4'
     | 'engineering-ingestion-contract.v5'
     | 'engineering-ingestion-contract.v6'
-    | 'engineering-ingestion-contract.v7';
+    | 'engineering-ingestion-contract.v7'
+    | 'engineering-ingestion-contract.v8';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -65,7 +66,8 @@ export type ProductionIngestWorkflowResult =
       readonly preparation_revision?:
         | 'engineering-ingestion-contract.v5'
         | 'engineering-ingestion-contract.v6'
-        | 'engineering-ingestion-contract.v7';
+        | 'engineering-ingestion-contract.v7'
+        | 'engineering-ingestion-contract.v8';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -104,20 +106,24 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV7 =
+  const sourceContractV8 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v7';
+    request.preparation_revision === 'engineering-ingestion-contract.v8';
+  const sourceContractV7 =
+    sourceContractV8 || request.preparation_revision === 'engineering-ingestion-contract.v7';
   const sourceContractV6 =
     sourceContractV7 || request.preparation_revision === 'engineering-ingestion-contract.v6';
   const sourceContractV5 =
     sourceContractV6 || request.preparation_revision === 'engineering-ingestion-contract.v5';
-  const revision = sourceContractV7
-    ? 'engineering-ingestion-contract.v7'
-    : sourceContractV6
-      ? 'engineering-ingestion-contract.v6'
-      : sourceContractV5
-        ? 'engineering-ingestion-contract.v5'
-        : undefined;
+  const revision = sourceContractV8
+    ? 'engineering-ingestion-contract.v8'
+    : sourceContractV7
+      ? 'engineering-ingestion-contract.v7'
+      : sourceContractV6
+        ? 'engineering-ingestion-contract.v6'
+        : sourceContractV5
+          ? 'engineering-ingestion-contract.v5'
+          : undefined;
   const sourceContractV4 =
     sourceContractV5 || request.preparation_revision === 'engineering-ingestion-contract.v4';
   const sourceBasis =
@@ -295,6 +301,7 @@ export const prepareProductionIngestReview = async (
     sourceContractV4,
     sourceContractV5,
     sourceContractV7,
+    sourceContractV8,
   );
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,

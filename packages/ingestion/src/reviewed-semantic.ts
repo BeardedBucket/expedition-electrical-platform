@@ -44,7 +44,8 @@ export interface ReviewedSemanticInput {
   readonly preparation_revision?:
     | 'engineering-ingestion-contract.v5'
     | 'engineering-ingestion-contract.v6'
-    | 'engineering-ingestion-contract.v7';
+    | 'engineering-ingestion-contract.v7'
+    | 'engineering-ingestion-contract.v8';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -665,7 +666,8 @@ export const buildReviewedSemanticInterpretation = (
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
   input.preparation_revision === 'engineering-ingestion-contract.v5' ||
   input.preparation_revision === 'engineering-ingestion-contract.v6' ||
-  input.preparation_revision === 'engineering-ingestion-contract.v7'
+  input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v8'
     ? buildProductionSemanticProposals(
         input,
         undefined,
@@ -674,7 +676,9 @@ const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal
         true,
         true,
         true,
-        input.preparation_revision === 'engineering-ingestion-contract.v7',
+        input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v8',
+        input.preparation_revision === 'engineering-ingestion-contract.v8',
       )
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(

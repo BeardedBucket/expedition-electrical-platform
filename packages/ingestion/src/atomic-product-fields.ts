@@ -17,6 +17,7 @@ export const atomicProductFields = new Set([
   'operating_exclusion_controls',
   'protection',
   'battery.allowed_series_count',
+  'battery.pure_axis_permissions',
   'battery.charging_voltage_range_v',
   'battery.float_voltage_range_v',
 ]);

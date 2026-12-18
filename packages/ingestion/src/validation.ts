@@ -34,6 +34,9 @@ import {
   GENERATION_COMPOSITION_REVISION,
   STORAGE_COMPOSITION_REVISION,
   RECURRING_DISCHARGE_COMPOSITION_REVISION,
+  FITTED_DISCHARGE_COMPOSITION_REVISION,
+  PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION,
+  BATTERY_CHEMISTRY_COMPOSITION_REVISION,
   isComponentStructureTarget,
 } from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
@@ -679,8 +682,13 @@ export const validateProductCandidate = (
         if (qf.human_source?.statement.mapping?.kind === 'component_structure') {
           if (
             fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION &&
+            (field !== 'battery.pure_axis_permissions' ||
+              fact.normalization?.method_version !== PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION) &&
+            (field !== 'battery.chemistry' ||
+              fact.normalization?.method_version !== BATTERY_CHEMISTRY_COMPOSITION_REVISION) &&
             (field !== 'battery_discharge_service' ||
-              fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION)
+              (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
+                fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION))
           )
             return false;
           try {
@@ -708,7 +716,16 @@ export const validateProductCandidate = (
               ),
               support.every(
                 (fact) =>
-                  fact?.normalization?.method_version === RECURRING_DISCHARGE_COMPOSITION_REVISION,
+                  fact?.normalization?.method_version ===
+                    RECURRING_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version ===
+                    PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === BATTERY_CHEMISTRY_COMPOSITION_REVISION,
               ),
             )
           : undefined;

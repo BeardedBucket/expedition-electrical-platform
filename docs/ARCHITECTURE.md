@@ -72,6 +72,15 @@ applicable policy. An unknown or contradictory material condition remains in
 the evidence and affects the outcome of the dependent decision. Preserve the
 interpretation selected by historical replay when introducing a new version.
 
+For fitted batteries, native service, source-side port and circuit bounds,
+physical terminations, conductor behavior and protection each retain their
+independent scope. Only a declared hard operating maximum bounds every duty
+within its scope. A continuous rating can establish service within that rating
+during an event. A higher repeating duty needs applicable timed evidence or
+remains unresolved. The fitted AC evaluator binds project BMS observations to
+the exact load event and conducting member. Product selection can separately
+compare a verified chemistry identity with an explicit project requirement.
+
 Retain relevant manufacturer information even where no consumer uses it.
 Whole-product reconciliation has its own scope and coverage assessment.
 Missing source evidence, unavailable automatic interpretation, an open

@@ -504,6 +504,8 @@ export interface AcEquipmentProfile {
 
 /** Publication for the exact physical battery member and its BMS under load. */
 export interface BatteryDischargeService {
+  /** The admission contract selects fitted port constraints independently of native service. */
+  readonly fitted_limit_version?: 'battery-discharge-fitted-limits.v1';
   readonly port_id: string;
   readonly source_ref_ids: readonly string[];
   readonly terminal_voltage_v: ComponentLibraryRange;
@@ -524,6 +526,20 @@ export interface AcStartupStoragePoint {
   readonly cell_temperature_c: number;
   /** Project observation for every active member in the exact startup assembly. */
   readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
+  /** Exact fitted observations for the declared occurrence. The aggregate
+   * historical battery indication cannot identify an active member or event. */
+  readonly member_discharge_observations?: readonly {
+    readonly assumption_id: string;
+    readonly bank_binding_id: string;
+    readonly instance_id: string;
+    readonly port_id: string;
+    readonly load_id: string;
+    readonly start_h?: number;
+    readonly duration_s: number;
+    readonly minimum_repeat_interval_s: number;
+    readonly source: AcOperatingState['source'];
+    readonly permission: 'confirmed' | 'inhibited';
+  }[];
 }
 
 export interface AcSplitPhaseFlow {

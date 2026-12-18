@@ -170,6 +170,7 @@ export const buildProductionSemanticProposals = (
   sourceContractV4 = false,
   sourceContractV5 = false,
   sourceContractV7 = false,
+  sourceContractV8 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -249,6 +250,7 @@ export const buildProductionSemanticProposals = (
           sourceContractV4,
           sourceContractV5,
           sourceContractV7,
+          sourceContractV8,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

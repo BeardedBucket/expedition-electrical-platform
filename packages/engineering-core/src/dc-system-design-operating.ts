@@ -771,6 +771,25 @@ export function proposeDcDispatch(
       });
       return {
         point: { ...window.state, id: 'operating-point-' + (index + 1), hours },
+        ...(input.storage.operation &&
+        initialWh !== undefined &&
+        accessibleWh !== undefined &&
+        accessibleWh > 0
+          ? {
+              memberDischarge: {
+                assumption_id:
+                  input.storage.assembly?.assumption_id ?? input.installation.assumption_id,
+                cell_temperature_c: input.storage.operation.cell_temperature_c,
+                soc: {
+                  min: Math.min(initialWh, step.ending_wh) / accessibleWh,
+                  max: Math.max(initialWh, step.ending_wh) / accessibleWh,
+                },
+                ...(input.storage.operation.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
+              },
+            }
+          : {}),
         ...(usesCurrentAc(input) &&
         (window.state.ac?.source === 'inverter' || assistTimed) &&
         window.state.ac?.startup_load_id &&
@@ -791,6 +810,12 @@ export function proposeDcDispatch(
                 ...(input.storage.operation.bms_discharge_permission === undefined
                   ? {}
                   : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
+                ...(input.storage.operation.member_discharge_observations === undefined
+                  ? {}
+                  : {
+                      member_discharge_observations:
+                        input.storage.operation.member_discharge_observations,
+                    }),
               },
             }
           : {}),
@@ -826,12 +851,17 @@ export function proposeDcDispatch(
           (window.batteryLimit?.status === 'blocked' && load > output) ||
           (window.batteryLimit?.status === 'satisfied' &&
             load - window.available > window.batteryLimit.maximum_bus_w &&
+            (window.batteryLimit.timed_circuit_evidence_holds_below_w === undefined ||
+              load - window.available > window.batteryLimit.timed_circuit_evidence_holds_below_w) &&
             step.unserved_wh > 0)
             ? ('blocked' as const)
             : window.timed_source_status === 'unresolved' ||
                 window.state.scheduled_event?.status === 'unresolved' ||
                 lossOperation?.proof.status === 'unresolved' ||
                 (window.batteryLimit?.status === 'unresolved' && load > output) ||
+                (window.batteryLimit?.timed_circuit_evidence_holds_below_w !== undefined &&
+                  load - window.available > window.batteryLimit.maximum_bus_w &&
+                  step.unserved_wh > 0) ||
                 sources.some((source) => source.operating_status === 'unresolved') ||
                 (control &&
                   control.coordination !== 'battery_current_feedback' &&

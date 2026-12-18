@@ -18,6 +18,8 @@ Keep signing enabled on authorized development commits. Before publication, free
 
 Stop publication if configuration, agent access, the signing key or local verification fails. Stop further publication if GitHub verification is missing or unsuccessful. Report the specific failing prerequisite or commit and keep credentials in the owner's existing secure workflow. A signing failure grants no authority for an unsigned fallback, branch-protection bypass or history rewrite.
 
+An assignment can explicitly authorize ordinary fast-forward feature publication using the account's existing role-based permission. GitHub may report its automatic use of that permission. Keep signature verification, linear history, exact-head validation and owner integration approval in force. Stop on an actual rejection or unmet requirement. Changes to repository settings, alternative branch workarounds and integration require their own authorization.
+
 ## Consolidated project storage
 
 Use the sole checkout in the `repository` child of the consolidated project root.

@@ -249,6 +249,12 @@ export interface ComponentLibraryElectrical {
 }
 
 export interface ComponentLibraryBattery {
+  readonly pure_axis_permissions?: {
+    readonly version: 'battery-pure-axis-permissions.v1';
+    readonly source_ref_id: string;
+    readonly series?: ComponentLibraryRange | false;
+    readonly parallel?: ComponentLibraryRange | false;
+  };
   readonly nominal_capacity_ah?: number | null;
   /**
    * Legacy product-supplied usable Ah. It is not a calculated design-usable
@@ -1294,6 +1300,31 @@ const validateEngineeringConstraints = (input: unknown): readonly string[] => {
     };
     validateCountRange('battery.allowed_series_count', batteryRecord.allowed_series_count);
     validateCountRange('battery.allowed_parallel_count', batteryRecord.allowed_parallel_count);
+    const pure = (battery as ComponentLibraryBattery).pure_axis_permissions;
+    if (pure && typeof pure === 'object') {
+      if (pure.series !== false)
+        validateCountRange('battery.pure_axis_permissions.series', pure.series);
+      if (pure.parallel !== false)
+        validateCountRange('battery.pure_axis_permissions.parallel', pure.parallel);
+      const existingAssembly = (
+        record.engineering_profile as ComponentLibraryRecord['engineering_profile']
+      )?.battery_operating;
+      if (
+        record.product_role !== 'battery' ||
+        !Array.isArray(record.source_refs) ||
+        !record.source_refs.some((ref) => ref.id === pure.source_ref_id) ||
+        (record.conditional_engineering as ComponentLibraryRecord['conditional_engineering'])
+          ?.kind === 'battery_bank' ||
+        existingAssembly?.series_permission !== undefined ||
+        existingAssembly?.parallel_permission !== undefined ||
+        batteryRecord.allowed_series_count != null ||
+        batteryRecord.allowed_parallel_count != null
+      )
+        addMessage(
+          'battery.pure_axis_permissions',
+          'requires exact battery source evidence and unambiguous assembly permission',
+        );
+    }
     if (
       batteryRecord.chemistry !== undefined &&
       batteryRecord.chemistry !== null &&

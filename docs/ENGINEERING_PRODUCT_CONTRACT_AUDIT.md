@@ -526,7 +526,7 @@ provisional authority. Project premises and derived values stay outside product
 approval. This table indexes predicates and prior fixtures. Ordinary lifecycle
 proof and final closure are tracked by decision in the IC1 dispositions.
 
-### IC1 implementation dispositions
+### IC1 intermediate implementation dispositions
 
 | Decisions | Baseline disposition | IC1 execution and residual |
 | --- | --- | --- |
@@ -577,6 +577,156 @@ temperature, test-rate, revision or other condition follows the qualified
 path. Nominal energy remains distinct from accessible and mission-usable Wh.
 The v5 and v6 preparation selectors, authored projection v3, current fitted
 model, design result schema and Passport replay selectors remain available.
+
+### IC1 member accounting
+
+These are members of the frozen groups. The group and decision denominators
+above remain fixed. In this table, M identifies source-owned evidence, P a
+project or installed premise, R an engineering policy and D an evaluated
+quantity. Proof names refer to the named receipt from the ordinary lifecycle
+fixture or the expressly provisional cohort replay. A historical or provisional
+receipt retains its original authority.
+
+| Frozen group | Members by owner | Representation and execution boundary |
+| --- | --- | --- |
+| I01 | M chemistry identity | The v8 exact self-description projects to `battery.chemistry`. The charging connection consumes typed chemistry from the bound battery against the independently configured charger. The ordinary fitted charger/battery case exercises LiFePO4 and AGM. |
+| I02 | M nominal V; M stated system class where different | Exact nominal V feeds `storageUnit` and `evaluateInstalledBatteryBanks`. The source-grounded system class follows its own verified property, as tested in the fitted charger/battery case. |
+| I03 | P charger chemistry; P requested class; P allowed V; P receiving role and port | A project chemistry setting enters `charger_settings`. Selection compares the required nominal voltage and directed product interface. No compatibility follows from nameplate chemistry alone. |
+| I04 | M nominal Ah | The Acacia publication admits 200 Ah through the versioned scalar bridge. Conditional reference-basis Ah stays separate. |
+| I05 | M published nominal Wh; D nominal Wh fallback | Acacia admits 4800 Wh and the installed bank retains explicit energy. Where only exact nominal Ah and V are present, the existing calculation supplies the nominal fallback. |
+| I06 | M reference temperature; M reference discharge rate; P requested temperature; P requested rate | The Victron provisional nameplate diagnostic compares the declared reference basis. Equal source and request scopes can establish the reference value. Missing requested rate withholds comparison, and no installed authority follows. |
+| I07 | P minimum nominal Wh; P selection scope | Acacia binds into the required 4800 Wh storage role. Phase 5 assesses the selected product before recommending a fitted design. |
+| I08 | P series count; P parallel count; P exact member instances | The pure-axis routine accepts explicit counts only. Proposed members retain product and port identity. The installed storage layout independently checks actual instance and string membership. |
+| I09 | M pure series permission or prohibition; M series count interval; M material matching/revision conditions | Juniper's `battery.pure_axis_permissions.series` admits up to two identical units. 2S1P uses one string with two 12 V, 2400 Wh members and adds their voltages and Wh. The same selection boundary blocks 3S1P and an admitted prohibition, and holds a bare ceiling. Richer matching/revision restrictions continue through `conditional_engineering`. |
+| I10 | M pure parallel permission or prohibition; M parallel count interval; M separate combined permission | Acacia admits 1–3 identical units in pure parallel. 1S2P yields 24 V and 9600 Wh in the design proposal and 1S4P blocks. The fitted Alder 1S2P case separately carries the two active strings into the AC duty. The pure rule withholds mixed layouts. Historical combined declarations retain their separate scope. |
+| I11 | P accessible capacity; P initial available Wh or SOC; D accessible energy | Acacia declares the initial project SOC separately. `proposeDcDispatch` computes usable and delivered Wh under the fixed reserve. |
+| I12 | P SOC minimum and maximum; P reserve selection | Acacia uses explicit fractional SOC. The 0.21 initial case depletes to the 0.20 reserve and blocks the requested mission. |
+| I13 | R usable fraction and reserve accounting policy | The mission trajectory separates retained reserve from the usable portion. The E8 reserve-margin fixture proves additional preference does not replace mandatory reserve. |
+| I14 | P demand and schedule; P source participation; P active or isolated string state | The design mission consumes the Acacia project load. The fitted topology fixture independently checks active/open strings and explicit isolation under a scheduled demand. |
+| I15 | M exact port ID; M DC domain; M supplying direction and use | Automatic and guarded recurring-discharge proofs trace the source port to the admitted record. Wrong ID and wrong supplying direction withhold the service. |
+| I16 | M logical port operating V; M hard port A; M circuit service A or W | The fitted discharge contract uses an independently scoped logical ceiling and the source circuit envelope. Acacia retains 30 A port, 30 A circuit and 95 A native figures. |
+| I17 | M native continuous A and its operating scope | Acacia retains 95 A as the native member rating. The design dispatch uses the applicable receiving-side bound after independent port limits. |
+| I18 | M thermal lower and upper °C; M measurement location; M mode and restrictions | Guarded Willow and Acacia publications name cell temperature. The reported value is compared with both bounds; 56 °C blocks the Acacia fixture. The fitted charger/battery example separately checks charge prerequisites. |
+| I19 | M lower and upper SOC fractions; M loaded member V interval | The recurring discharge contract binds SOC and loaded terminal V on one duty. Acacia independently demonstrates a 20.5 V receiving floor from 21 V loaded minimum and 0.5 V allowed drop. |
+| I20 | M required discharge permission; M static cutoff; M reconnect; M external control prerequisites | `requires_observed_permission` needs independent fitted state. The existing fitted charger/battery case compares 22 V and 22.1 V against its strict reconnect predicate. The Victron external BMS remains a separately scoped provisional comparison. |
+| I21 | P observed cell °C; P SOC or state basis; P reported BMS state | Acacia holds without temperature or BMS observation. On AC startup, the observation also binds bank, member, port, load, source and event duration/interval. |
+| I22 | M heater prerequisite; P heater observation; M charge-specific V or temperature window; P actual fitted V/°C | The guarded fitted charger/battery proof compares the independent settings and operating witness to constrained charge evidence. Dynamic heaters remain outside this static predicate. |
+| I23 | M timed discharge A; M named temporal service | The verified recurring Acacia service retains 126 A. A timed circuit or port obligation remains independent. |
+| I24 | M maximum duration in seconds | Acacia's 10 s case qualifies through the admitted service and 11 s blocks. |
+| I25 | M minimum repeating interval in seconds | The source edition with 90 s minimum blocks the exact 60 s request accepted by the 60 s edition. Wrong edition or distinct named scope cannot be merged by review labels. |
+| I26 | P requested seconds; P actual or declared repeat interval | The mission compares these with both published bounds. Fitted AC uses the reconstructed occurrence interval when a schedule supplies one. |
+| I27 | P upper branch share; P active string count; P applicable direction | The verified mission with two strings holds without a share bound, blocks at 0.49 and accepts 0.75. The fitted assembly and startup separately derive branch demand from their actual active set. |
+| I28 | P proposed receiving drop; P actual route, length and terminations | Acacia's declared 0.5 V allowance supports its preliminary receiving bound. The installed startup route computes conductor drop and tests voltage independently. |
+| I29 | D receiving W; D routed A; D loss W; D available and delivered Wh; D SOC trajectory | Acacia's mission evaluates native and port limits, bus W, reserve and transient support independently. Existing exact fitted operating replays establish separately derived route losses. |
+| I30 | M recommended A; M hard continuous A; M independent BMS/protection A | The ordinary fitted charger/battery receipt warns above the 6 A guidance, applies the 8 A hard limit and separately tests a 14 A protection limit. A recommended interval has no two-sided current recommendation consumer. |
+| I31 | M absorption V; M hard charge V; M charger configuration range | The same fitted charge receipt compares actual 27 V, rejects a 25.4 V absorption setting and separately blocks the 29 V absolute exceedance. |
+| I32 | P configured V and A; D routed V and net A | The fitted charger proof uses settings and routed current as separate evidence. Actual discharge capability cannot establish charge acceptance. |
+| I33 | P reported charging stage; P enabled/disabled state; P source dispatch | The current charging-control contract applies the declared state per interval. It retains independent bulk, absorption and float context. Automatic stage transitions remain separate. |
+| I34 | P coordination; P feedback and load-step response; P reverse-current premise; M source regulation capability | The ordinary fitted shore-budget and charging-control cases compare exact source participation and load response. A number below a nominal charger rating alone cannot establish response. |
+| I35 | M exact point ID; M terminal type and conductor role; M applicable material/restriction; M torque | Acacia's published points, torque and conductor roles are admitted with the source. The fitted connector-inventory proof independently compares the required interface. |
+| I36 | M terminal/conductor ampacity and temperature; M resistance basis or P exact measurement | Fitted startup compares terminal and circuit duty separately. Its conductor resistance and installed thermal assumptions have their own evidence owners. |
+| I37 | P selected function and mode; P source direction; P firmware/hardware; P peer/control state | The ordinary functional firmware proof verifies the exact declared firmware and separate admissibility. Unknown firmware cannot select a favorable source branch. |
+| I38 | P installed positive path; P installed return; P exact conductors and endpoints | The fitted source-supply and startup circuits prove paths separately. Changing the physical destination does not change the source rating. |
+| I39 | R conductor correction; R drop and protection comparison | The retained fitted-circuit and source-protection traces apply catalog and policy rules through each exact fitted path. The production policy remains inactive. |
+| I40 | D actual conductor A; D corrected thermal ampacity; D positive/return drop | Existing fitted operating and AC startup receipts retain actual A, route-declared limits and receiving voltage. |
+| I41 | M current/voltage/withstand limits; M time, environment and installation applicability | The fitted source-protection receipt consumes exact device and conductor applications. An admitted battery service limit supplies no fault interruption evidence. |
+| I42 | M source interruption and protective ratings; P prospective exposure, path, duty, device association | Existing sealed protection replay verifies exact fault trace and outcome. The AC fitted path separately consumes transient nonoperation evidence. New upstream association remains scoped separately. |
+| I43 | M body envelope dimensions, exclusions and mass | The placement and procurement fixtures use independent body and kit evidence. Real cohort dimensions remain provisional where the retained drawing and table disagree. |
+| I44 | M allowed mounting/orientation; M ventilation and access restrictions | Existing placement and thermal contracts preserve each independently applicable restriction. A fresh source-backed full battery installation remains distinct from the retained example designs. |
+| I45 | P measured installed envelope; P clearances/airflow; P mount and quantity | Existing placed-component tests use explicit project measurements and show missing/mismatched placement. No physical fit is inferred from a bare dimension. |
+| I46 | M measurement range; M accuracy denominator; M shunt and transfer data; M calibration requirements; P installed shunt, sensed mode and calibration | Ordinary direct and shunt meter receipts compare exact independent measurement evidence. A supplied shunt and its required instrument transfer remain distinguishable. |
+| I47 | M exact peer/port/protocol requirement; P exact selected peer; P revision and actual link/control | The exact Victron Lynx option stays provisional. The installed requirement consumer needs independent fitted peer and link declarations. Any-of alternative dependencies remain separate. |
+| I48 | P exact immutable request and fitted assumptions; M admitted and content-verified catalog; D bound proof and portable digest | Acacia is selected from the ordinary verified catalog. Pre-verification and stale records withhold evidence. Replay of the exact design verifies its digest. |
+
+### IC1 current fitted discharge and pure-axis rules
+
+The earlier Acacia public design entered the pre-fitted-model selector.
+Its 1,947.5 W receipt was a native 95 A member discharge rating projected
+onto a receiving floor, even though that projection was used by mission
+dispatch. Independent downstream fitted rules checked actual routes and
+protection. They did not make that intermediate dispatch limit accurate.
+
+Preparation v8 keeps v7 source applicability and adds a versioned fitted
+limit to each newly admitted service. Native battery service and the exact
+DC supplying port constrain the proposed power together. A 30 A hard
+current limit at 20.5 V bounds Acacia to 615 W. Exact continuous and timed
+circuit capabilities supply separate conservative bounds. A continuous
+rating can support an event within that current. Rejecting a higher
+timed draw requires a hard limit or applicable timed restriction. A gap
+above established capability remains unresolved. Installed termination,
+conductor, insulation, drop and protection checks retain their own
+consumers and evidence.
+
+Pure-axis admission accepts explicit permitted intervals of identical
+members or an exact prohibition. A numerical ceiling without a permission
+stays on its original path. The existing selected counts establish the
+inactive singleton axis for arithmetic. Numeric comparison leaves
+matching, port ownership, member availability, isolation, sharing and
+physical safety to their fitted gates. The new record fields select these
+interpretations. Preserved v7 and historical source/artifact inputs retain
+their original semantics.
+
+Current fitted AC startup BMS observations are project input. Each declares
+the exact member, supplying port, selected bank, AC source and event
+identity. A scheduled case additionally binds the reconstructed start.
+Missing, inhibited and competing observations withhold positive authority
+according to their own disposition. The source still owns the requirement
+for discharge permission and the independent electrical and temporal
+limits.
+
+The design handoff carries the reported startup observations and separately
+derives the steady member's fractional SOC interval from energy accounting.
+The exact fitted assembly applies ordinary admitted steady discharge evidence
+to that point when there is no separately authored functional use. Its wire,
+terminal, interruption, availability and sharing requirements still apply.
+The `required_chemistry` architecture input carries the project's configured
+chemistry into a mandatory Phase 5 comparison against current canonical
+`battery.chemistry`. Direct charge compatibility continues to use the
+additional settings, independent hard ratings and fitted operating inputs.
+
+### IC1 current decision dispositions
+
+An ordinary publication goes through exact source preparation, review, canonical
+admission and separate current-content verification before its product facts
+can support an installed verdict. An authored decision follows the same gates
+using its guarded source draft. The named proof cases include the associated
+source or project members from I01–I48 above. Historical and provisional cases
+retain their original authority.
+
+| Decision | Predicate and proof locator | Disposition |
+| --- | --- | --- |
+| D01 | `ic1-pure-series-and-chemistry` `cases.series`, `mismatch` and `unknownChemistry` exercise `battery_chemistry` and inherited binding conditions with the independent LiFePO4 or AGM project requirement. The exact scalar and the guarded charger setting each retain their evidence. | Connected. Missing or generic chemistry withholds an applicable comparison. |
+| D02 | Juniper `cases.series` binds the exact 12 V member to a 24 V 2S1P requirement. Phase 5 calculates unit voltage and Wh with selected counts before handoff. The automatic minimum uses the same gate evaluated for the proposed exact topology. | Connected within homogeneous permitted arrangements. |
+| D03 | Prior provisional Victron exact-reference comparison retains the source 25 °C and named rate basis. `referenceBatteryNameplate` requires independently provided like-for-like reference conditions; the ordinary Acacia scalar case withholds a conditioned nominal capacity. | Connected reference comparison. A retained basis is provisional and supplies no arbitrary mission value. |
+| D04 | `ic1-admitted-battery-designed-mission` `run` vs `exhausted` keeps the same nominal 4800 Wh, load, and 0.20 reserve while reducing initial SOC. | Connected. Nominal energy, accessible energy, reserve and delivered energy stay distinct. |
+| D05 | Acacia mission `demandCases` checks 614, 615 and 616 W against a 30 A hard port and 30 A circuit, independently of the admitted 95 A native member value. `withoutBms` proves an observation is required. | Connected. The installed and dispatch receipts have independent scopes. |
+| D06 | `ic1-split-recurring-discharge` preserves the 1,947.5 W and 2,583 W native controlled comparison; `ic1-fitted-ac-startup` exercises the project event against source duty, capped or unqualified port, fitted member BMS and independent AC/DC route conditions. | Connected for the represented repeating envelope and the selected operating state. Source recurrence or fitted observations can hold the result. |
+| D07 | The existing functional continuous/timed/absolute charge and discharge comparisons and the retained cohort replays keep separately sourced ceiling, duty and conditions distinct. | Connected for modeled scopes. A combined thermal-duty decision for unbound independent rows remains separate. |
+| D08 | `ic1-pure-series-and-chemistry` `charge` compares actual 8 A and 9 A against the ordinary admitted 8 A limit. At the same 24 V bus, missing member terminal voltage holds and 10 V/14 V blocks against the member window of 11–14 V. `conditional-battery-charge-phase453` tests parallel sharing. `ordinary-fitted-charger-battery` distinguishes recommendation from acceptance and protection. | Connected for established current and voltage predicates. A two-sided recommended current interval remains advisory data for current consumers. |
+| D09 | `ordinary-fitted-charger-battery` `fitted_charge_settings` compares 27 V against absorption and a separate absolute bound, holds stale authority and rejects AGM for the source lithium battery. Its 6 A recommendation, 8 A acceptance and 14 A trip bounds remain separate. | Connected. No configured setting follows from a product label. |
+| D10 | `charging-taper-phase453` and `charging-disabled-phase453` retain the reported mode, dispatch, stage limits and fit. `ordinary-fitted-functional-shore-budget` consumes independent source and fitted conversion demands. | Connected for reported stages and fitted controls. Automatic transitions remain separate. |
+| D11 | `ordinary-fitted-charger-battery` `operating_boundaries.cold` and the installed operating bridge compare the named battery sensing location; a different sensor location withholds the result. | Connected. Unknown heater context or mismatched sensor remains a hold. |
+| D12 | The same receipt compares `atReconnect` (22 V) and `aboveReconnect` (22.1 V) through the static BMS predicate. | Connected for published static conditions. Dynamic heater and BMS transitions remain separate. |
+| D13 | Juniper selection `native`, `series`, `aboveCeiling`, `ceilingOnly`, `prohibited`, `mixed` and `wrongAxis`; Acacia exclusive parallel cases; explicit missing complementary count. | Connected. Positive pure permission requires the exact axis, both requested counts and applicable product authority. |
+| D14 | Alder fitted startup `positive`, `unknownMatching`, `unavailable` and `noShare` bind the exact real strings in the fixture. The E6B topology tests compare separately protected open strings and reject invalid membership or isolation. | Connected for homogeneous modeled assemblies. A forward duty with inadequate member or isolation evidence holds or blocks. |
+| D15 | Alder `installed-ac:startup-dc.string.*`, `feeder.*` and `receiving-voltage` consume the exact routed conductors and terminals. `ordinary-fitted-connector-inventory` compares independent published physical mating. | Connected. A product current rating supplies neither conductor fit nor route voltage. |
+| D16 | `ordinary-fitted-tested-dc` and the sealed protection comparisons exercise the independently fitted protective device, DC duty, source/fault envelope and scoped interruption. Alder's startup separately checks normal nonoperation. | Connected within the retained source association. Expanded fitted upstream association is separate. Policy remains inactive. |
+| D17 | `ordinary-product-fit-inventory` and `e9-complete-a-c-dc-pv-kit-installation` bind installed quantity, kit scope and body data. `e9-complete-d-adverse-installed` preserves missing or adverse installation findings. | Connected. Incomplete source dimensions or project clearance leave the applicable fit open. |
+| D18 | `ordinary-fitted-monitor-direct-current` and `ordinary-fitted-monitor-shunt` compare the declared range, accuracy and shunt transfer with the selected sensing path; a changed or missing witness withholds applicable accuracy credit. | Connected for represented sensing and calibration contexts. |
+| D19 | `installed-communication-requirements.test.ts` `composes electrical facts, installed evaluation, G8 interpretation, and G9 requirements` traces `observe-soc` to an exact fitted peer, interface and fact. The retained Lynx case remains provisional. | Connected exact peer binding. Broader alternative dependencies remain separate. |
+| D20 | Juniper `design`, Alder `positive` and Acacia `run` contribute nominal member V, Ah and published Wh to `bank:storage`. Installed energy is independently derived from exact 2S1P, 1S2P or native membership and keeps reserve separate. | Connected. Nominal aggregate remains distinguishable from fitted availability. |
+| D21 | Acacia `run`, `exhausted` and `demandCases` show matching selection, Passport verdicts and finite-duration recommendation. E9 equipment alternatives separately rebind the selected hardware. | Connected. Mandatory holds and physical/protection evidence remain visible. |
+
+The retained Epoch, RELiON and Victron loaded-service gaps require the voltage
+floor at the claimed operating current, the applicable SOC and sensed thermal
+range, and any BMS permission or recurrence condition for the intended duty.
+Joint applicability can come from separate compatible statements with exact
+ownership and explicit scope. Nameplate voltage, cutoff voltage and published
+outer limits alone leave that joint basis unresolved. Source review can retain
+uninterpreted observations for later guarded work. The original percentage replay
+and the independent normalized-fraction diagnostic carry distinct inputs and
+the same hold. The Battle Born conflict remains frozen. Installation safety
+remains `not_evaluated`.
 
 ### Historical requirement crosswalk
 

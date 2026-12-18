@@ -1547,7 +1547,8 @@ export const evaluateInstalledPowerTopology = (
         const enforcePortCurrent = usesCorrectedFittedOperatingModel(
           fittedDispatch?.basis?.operating_model,
         );
-        if (enforcePortCurrent && port) consume(record, 'ports', record.ports, facts);
+        if ((enforcePortCurrent || record.battery_discharge_service?.fitted_limit_version) && port)
+          consume(record, 'ports', record.ports, facts);
         const event = context.topology.ac_system?.fitted_operating?.scheduled_event;
         const service =
           event &&
@@ -1602,15 +1603,19 @@ export const evaluateInstalledPowerTopology = (
             ? 'satisfied'
             : needed === undefined || !limit
               ? 'unresolved'
-              : delivered > limit.maximum_bus_w + unit
-                ? 'blocked'
-                : limit.status === 'unresolved'
-                  ? 'unresolved'
-                  : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
+              : limit.timed_circuit_evidence_holds_below_w !== undefined &&
+                  Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
+                  Math.max(delivered, needed) <= limit.timed_circuit_evidence_holds_below_w + unit
+                ? 'unresolved'
+                : delivered > limit.maximum_bus_w + unit
+                  ? 'blocked'
+                  : limit.status === 'unresolved'
                     ? 'unresolved'
-                    : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
-                      ? 'blocked'
-                      : 'satisfied';
+                    : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
+                      ? 'unresolved'
+                      : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
+                        ? 'blocked'
+                        : 'satisfied';
         missionDischargeStatus = status;
         decide(
           'mission-battery-discharge:' + bank.id,

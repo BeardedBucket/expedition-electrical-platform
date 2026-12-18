@@ -4,11 +4,13 @@ import type {
   AcDesignRequirements,
   AcOperatingFlow,
   AcOperatingState,
+  AcStartupStoragePoint,
 } from './ac-design-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { ConductorLeg } from './installed-circuit.js';
 import type { ChargingControlPlan } from './charging-control.js';
+import type { SupportedBatteryChemistry } from './architecture-generation-contracts.js';
 import type { PreferenceProfile, RecommendationContext } from './recommendation-contracts.js';
 
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
@@ -412,6 +414,7 @@ export interface DcDesignInput {
       readonly discharge_enabled: boolean;
       /** Independent report for all active members during the declared operation. */
       readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
+      readonly member_discharge_observations?: AcStartupStoragePoint['member_discharge_observations'];
     };
   };
   readonly source?: DcDesignSource;
@@ -424,6 +427,7 @@ export interface DcDesignInput {
   readonly parallel_feeders?: readonly DcDesignParallelFeeder[];
   readonly protected_feeders?: readonly DcDesignProtectedFeeder[];
   readonly charging_control?: Omit<ChargingControlPlan, 'bank_id' | 'intervals' | 'sources'> & {
+    readonly configured_chemistry?: SupportedBatteryChemistry;
     readonly reverse_current_blocking: 'confirmed' | 'unresolved';
     readonly equalization: boolean;
     readonly temperature_compensation: boolean;

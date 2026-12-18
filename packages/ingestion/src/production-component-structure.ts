@@ -107,6 +107,9 @@ export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const RECURRING_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v2';
+export const FITTED_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v3';
+export const PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION = 'production-battery-pure-axis.v1';
+export const BATTERY_CHEMISTRY_COMPOSITION_REVISION = 'production-battery-chemistry.v1';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
 export const GENERATION_COMPOSITION_REVISION = 'production-generation.v1';
 export const STORAGE_COMPOSITION_REVISION = 'production-energy-storage.v1';
@@ -118,6 +121,9 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === COMPONENT_CONSTRAINTS_REVISION ||
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
   revision === RECURRING_DISCHARGE_COMPOSITION_REVISION ||
+  revision === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+  revision === PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
+  revision === BATTERY_CHEMISTRY_COMPOSITION_REVISION ||
   revision === CONTACT_CARRY_COMPOSITION_REVISION ||
   revision === INSTALLATION_LAYOUT_REVISION ||
   revision === INSTALLATION_PART_IDENTITY_REVISION ||
@@ -236,13 +242,22 @@ const auxiliaryTargets = [
 type AuxiliaryRoot = (typeof auxiliaryTargets)[number];
 const isAuxiliaryRoot = (target: string): target is AuxiliaryRoot =>
   auxiliaryTargets.some((item) => item === target);
-type Root = 'ports' | 'power_paths' | 'capabilities' | 'battery_discharge_service' | AuxiliaryRoot;
+type Root =
+  | 'ports'
+  | 'power_paths'
+  | 'capabilities'
+  | 'battery_discharge_service'
+  | 'battery.pure_axis_permissions'
+  | 'battery.chemistry'
+  | AuxiliaryRoot;
 export const isComponentStructureTarget = (target: string): target is Root =>
   [
     'ports',
     'power_paths',
     'capabilities',
     'battery_discharge_service',
+    'battery.pure_axis_permissions',
+    'battery.chemistry',
     ...auxiliaryTargets,
   ].includes(target);
 type Port = NonNullable<ComponentLibraryRecord['ports']>[number];
@@ -381,6 +396,56 @@ function readRange(raw: string, unit: string): Range | undefined {
 }
 
 const dischargePrefix = /^battery discharge service\s*[:–-]\s*(.+)$/i;
+const pureAxisLabel = /^battery pure (series|parallel) assembly permission$/i;
+const batteryTypeLabel = /^battery (?:type|chemistry)$/i;
+
+function readBatteryChemistry(fact: QualifiedFactArtifact) {
+  if (
+    !batteryTypeLabel.test(fact.metadata.source_label?.trim() ?? '') ||
+    fact.metadata.source_unit ||
+    !allowOwnedRow(fact, /^(?:battery (?:specifications|chemistry)|general)$/i)
+  )
+    return undefined;
+  // Match a self-description of the exact battery. A supported chemistry or
+  // a mention embedded in a feature description does not establish identity.
+  const value = String(fact.metadata.raw_value).trim().toLowerCase();
+  const named =
+    /^(?:deep[- ]cycle )?(lifepo4|lithium iron phosphate|agm|gel|flooded lead[- ]acid) battery$/.exec(
+      value,
+    )?.[1];
+  switch (named) {
+    case 'lifepo4':
+    case 'lithium iron phosphate':
+      return 'lifepo4';
+    case 'agm':
+    case 'gel':
+      return named;
+    case 'flooded lead-acid':
+    case 'flooded lead acid':
+      return 'flooded_lead_acid';
+  }
+}
+
+function pureAxisPermission(fact: QualifiedFactArtifact) {
+  const axis = pureAxisLabel.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
+  if (
+    !axis ||
+    fact.metadata.source_unit ||
+    !allowOwnedRow(fact, /^(?:battery )?assembly permissions$/i)
+  )
+    return undefined;
+  const value = String(fact.metadata.raw_value).trim();
+  if (/^prohibited$/i.test(value)) return { axis, value: false as const };
+  // A maximum by itself establishes a ceiling. Positive assembly permission
+  // requires an explicit range for identical members in the named pure layout.
+  const permitted = /^permitted with (\d+) to (\d+) identical units$/i.exec(value);
+  if (!permitted) return undefined;
+  const min = Number(permitted[1]);
+  const max = Number(permitted[2]);
+  return Number.isSafeInteger(min) && Number.isSafeInteger(max) && min >= 1 && max >= min
+    ? { axis, value: { min, max } }
+    : undefined;
+}
 const recurringDischargeLabel = new RegExp(
   `^battery recurring discharge duty (${identifier})\\s*[:–-]\\s*(.+)$`,
   'i',
@@ -1675,6 +1740,7 @@ export function composeComponentStructure(
   sourceFacts: readonly QualifiedFactArtifact[],
   sourceContractV4 = false,
   sourceContractV7 = false,
+  sourceContractV8 = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
@@ -1801,8 +1867,27 @@ export function composeComponentStructure(
     return {
       ...Object.fromEntries(members.map((part) => [part.name, part.value])),
       ...(recurring ? { timed: recurring } : {}),
+      ...(sourceContractV8 ? { fitted_limit_version: 'battery-discharge-fitted-limits.v1' } : {}),
       source_ref_ids: [`production-source.${facts[0].source_capture.digest.slice(7, 31)}`],
     };
+  }
+  if (target === 'battery.pure_axis_permissions') {
+    if (!sourceContractV8) return undefined;
+    const rows = facts.map(pureAxisPermission);
+    if (!rows.every((row) => row !== undefined)) return undefined;
+    const distinct = uniqueFacts(rows, ({ axis }) => axis);
+    return (
+      distinct && {
+        version: 'battery-pure-axis-permissions.v1',
+        source_ref_id: sourceRefId(facts[0]),
+        ...Object.fromEntries(distinct.map(({ axis, value }) => [axis, value])),
+      }
+    );
+  }
+  if (target === 'battery.chemistry') {
+    if (!sourceContractV8) return undefined;
+    const values = new Set(facts.map(readBatteryChemistry));
+    return values.size === 1 ? [...values][0] : undefined;
   }
   if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts, sourceContractV4);
   const isGeneration = (fact: QualifiedFactArtifact) =>
@@ -1868,6 +1953,7 @@ export function productionComponentProposals(
   sourceContractV4 = false,
   sourceContractV5 = false,
   sourceContractV7 = false,
+  sourceContractV8 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -2031,6 +2117,7 @@ export function productionComponentProposals(
         [...dischargeMembers, ...recurringRows].map((fact) => originalFacts.get(fact.id)!),
         sourceContractV4,
         true,
+        sourceContractV8,
       )
     )
       dischargeMembers.push(...recurringRows);
@@ -2544,6 +2631,16 @@ export function productionComponentProposals(
     ['power_paths', [...pathRows, ...dcRows.filter((fact) => !incompleteDc.includes(fact))]],
     ['power_paths.dc_conversion', incompleteDc],
     ['battery_discharge_service', dischargeMembers],
+    [
+      'battery.chemistry',
+      sourceContractV8 && all.some((fact) => readBatteryChemistry(fact) !== undefined)
+        ? all.filter((fact) => batteryTypeLabel.test(labels(fact)))
+        : [],
+    ],
+    [
+      'battery.pure_axis_permissions',
+      sourceContractV8 ? all.filter((fact) => pureAxisLabel.test(labels(fact))) : [],
+    ],
     ['battery_discharge_service.timed', partialTimed],
     ['connection_points.constraints', constraints.held],
     [
@@ -2668,12 +2765,17 @@ export function productionComponentProposals(
     .map(([target, facts]) => {
       const sources = facts.map((fact) => originalFacts.get(fact.id)!);
       const dischargeContract = sourceContractV7 && target === 'battery_discharge_service';
+      const pureAssemblyContract = sourceContractV8 && target === 'battery.pure_axis_permissions';
+      const chemistryContract = sourceContractV8 && target === 'battery.chemistry';
       let proposed = isComponentStructureTarget(target)
         ? composeComponentStructure(
             target,
-            dischargeContract ? sources : facts,
+            dischargeContract || pureAssemblyContract || chemistryContract ? sources : facts,
             sourceContractV4,
             dischargeContract,
+            (sourceContractV8 && target === 'battery_discharge_service') ||
+              pureAssemblyContract ||
+              chemistryContract,
           )
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
@@ -3021,15 +3123,21 @@ export function productionComponentProposals(
                                               )
                                             ? COMPONENT_CONSTRAINTS_REVISION
                                             : COMPONENT_STRUCTURE_REVISION,
-          ...(sourceContractV7 &&
-          target.startsWith('battery_discharge_service') &&
-          facts.some(
-            (fact) =>
-              recurringDischargeLabel.test(labels(fact)) ||
-              readDischarge(fact, true)?.value === 'requires_observed_permission',
-          )
-            ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
-            : {}),
+          ...(chemistryContract
+            ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
+            : pureAssemblyContract
+              ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
+              : sourceContractV8 && target === 'battery_discharge_service'
+                ? { rule_version: FITTED_DISCHARGE_COMPOSITION_REVISION }
+                : sourceContractV7 &&
+                    target.startsWith('battery_discharge_service') &&
+                    facts.some(
+                      (fact) =>
+                        recurringDischargeLabel.test(labels(fact)) ||
+                        readDischarge(fact, true)?.value === 'requires_observed_permission',
+                    )
+                  ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
+                  : {}),
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

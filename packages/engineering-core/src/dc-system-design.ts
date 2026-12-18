@@ -537,6 +537,9 @@ function generate(
         storage: {
           required: true,
           minimum_nominal_energy_wh: input.storage.minimum_nominal_energy_wh,
+          ...(input.charging_control?.configured_chemistry
+            ? { required_chemistry: input.charging_control.configured_chemistry }
+            : {}),
         },
         charging_sources: designSources(input).map((source) => ({
           id: source.id,
@@ -1649,6 +1652,7 @@ function evaluateCombination(
     dispatch_status?: 'satisfied' | 'unresolved' | 'blocked';
     point?: NonNullable<typeof operating>['windows'][number]['point'];
     startupStorage?: NonNullable<typeof operating>['windows'][number]['startupStorage'];
+    memberDischarge?: NonNullable<typeof operating>['windows'][number]['memberDischarge'];
     normal_ac_dispatch?: ReturnType<typeof normalAcDispatch>;
     fitted_ac?: NonNullable<ReturnType<typeof planWithFittedAcLoss>>['fitted_ac'];
     fitted_operation?: NonNullable<typeof operating>['windows'][number]['fitted_operation'];
@@ -1709,6 +1713,7 @@ function evaluateCombination(
       choices: exact,
       point: window.point,
       ...(window.startupStorage ? { startupStorage: window.startupStorage } : {}),
+      ...(window.memberDischarge ? { memberDischarge: window.memberDischarge } : {}),
       ...(normal ? { normal_ac_dispatch: normal } : {}),
       ...(window.fitted_operation ? { fitted_operation: window.fitted_operation } : {}),
       ...(window.unfitted_load_w === undefined ? {} : { unfitted_load_w: window.unfitted_load_w }),
@@ -2003,6 +2008,11 @@ function evaluateCombination(
     const batteryFn = bank.engineering_profile?.functional_model?.functions.find(
       (f) => f.kind === 'battery',
     );
+    // Current source-backed admission needs an independent project setting.
+    // Historical design inputs retain the originally generated settings.
+    const configuredChemistry =
+      controlInput?.configured_chemistry ??
+      (bank.battery_discharge_service?.fitted_limit_version ? undefined : bank.battery?.chemistry);
     const chargerUses: FunctionalEngineeringContext['uses'] = designSources(input).flatMap(
       (source) => {
         const chargeRole = 'charging.' + source.id;
@@ -2033,10 +2043,10 @@ function evaluateCombination(
                 output_power_w: outputW,
                 current_a: outputW / volts,
                 rating_basis: 'continuous' as const,
-                ...(controlInput && bank.battery?.chemistry
+                ...(controlInput && configuredChemistry
                   ? {
                       charger_settings: {
-                        chemistry: bank.battery.chemistry,
+                        chemistry: configuredChemistry,
                         max_voltage_v: volts,
                         max_current_a: Math.max(
                           ...demand.map(({ row }) => sourceOutput(row) / volts),
@@ -2127,6 +2137,9 @@ function evaluateCombination(
         ...(memberDuty?.maximum_branch_fraction == null
           ? {}
           : { maximum_string_fraction: memberDuty.maximum_branch_fraction }),
+        ...(bank.battery_discharge_service?.fitted_limit_version && item.memberDischarge
+          ? { member_discharge: item.memberDischarge }
+          : {}),
       },
     };
     const memberInstances = fittedAssembly
@@ -2398,7 +2411,15 @@ function evaluateCombination(
             (installedDispatch &&
               (memberDuty?.status === 'unresolved' ||
                 storageProposal?.quantity_status === 'unresolved' ||
-                (storageProposal && (!batteryFn || storageProposal.matching !== 'required')))) ||
+                (storageProposal &&
+                  (storageProposal.matching !== 'required' ||
+                    (!batteryFn &&
+                      !(
+                        fittedAssembly &&
+                        bank.battery_discharge_service?.fitted_limit_version &&
+                        (item.row.battery_current_a === 0 ||
+                          (item.row.battery_current_a > 0 && item.memberDischarge))
+                      )))))) ||
             (fitting.fault_findings?.some((finding) => finding.status === 'unresolved') ?? false) ||
             timedEnvelope === 'unresolved' ||
             unknownWire ||

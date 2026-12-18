@@ -76,7 +76,13 @@ const minimumAssembly = (
   // an interconnected bank, so it does not inherit that stacking requirement.
   const parallel =
     requiredParallel > 1
-      ? Math.max(requiredParallel, record.battery?.allowed_parallel_count?.min ?? requiredParallel)
+      ? Math.max(
+          requiredParallel,
+          record.battery?.allowed_parallel_count?.min ??
+            (series === 1 && record.battery?.pure_axis_permissions?.parallel
+              ? record.battery.pure_axis_permissions.parallel.min
+              : requiredParallel),
+        )
       : requiredParallel;
   return {
     kind: 'homogeneous',

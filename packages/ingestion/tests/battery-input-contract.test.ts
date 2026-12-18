@@ -2,7 +2,16 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { generateArchitectures } from '../../engineering-core/src/architecture-generation.js';
+import { evaluateCanonicalBatteryChargeAcceptance } from '../../engineering-core/src/canonical-battery-charge.js';
+import { evaluateChargingSourceScenario } from '../../engineering-core/src/charging-sources.js';
+import {
+  bindProductSelection,
+  evaluateProductSelection,
+} from '../../engineering-core/src/product-selection.js';
 import { designDcSystems, parseDcDesign } from '../../engineering-core/src/dc-system-design.js';
+import { batteryPureAxisPermission } from '../../engineering-core/src/conditional-engineering.js';
+import { planDcStorageAssembly } from '../../engineering-core/src/dc-system-design-storage.js';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { missionReference } from '../../engineering-core/tests/fixtures/mission-design-products.js';
@@ -31,7 +40,7 @@ const recurring = [
 ] as const;
 const prepare = (
   rows: readonly (readonly [string, string])[],
-  revision?: 'engineering-ingestion-contract.v6' | 'engineering-ingestion-contract.v7',
+  revision?: Parameters<typeof prepareHtmlProduct>[5],
 ) =>
   prepareHtmlProduct('Acacia 24', 'AC-24', rows, 'Fictional Acacia Storage', 'metadata', revision);
 
@@ -56,7 +65,10 @@ const reportedBmsRatings = ratings.map(
 
 describe('Recurring discharge input contract', () => {
   it('admits independently bound duty claims and executes the existing mission consumer', async () => {
-    const prepared = await prepare([...reportedBmsRatings, ...recurring]);
+    const prepared = await prepare(
+      [...reportedBmsRatings, ...recurring],
+      'engineering-ingestion-contract.v7',
+    );
     expect(prepared.preparation_revision).toBe('engineering-ingestion-contract.v7');
     const root = await mkdtemp(join(tmpdir(), 'expedition-ic1-battery-'));
     try {
@@ -131,11 +143,10 @@ describe('Recurring discharge input contract', () => {
       expect(missionBatteryLimit(unverified, timed).status).toBe('unresolved');
       const stale = { ...verified, battery_discharge_service: { ...service, continuous_a: 96 } };
       expect(missionBatteryLimit(stale, timed).status).toBe('unresolved');
-      const slowerEdition = await prepare([
-        ...reportedBmsRatings,
-        ...recurring.slice(0, -1),
-        [recurring[4][0], '90 s'],
-      ]);
+      const slowerEdition = await prepare(
+        [...reportedBmsRatings, ...recurring.slice(0, -1), [recurring[4][0], '90 s']],
+        'engineering-ingestion-contract.v7',
+      );
       const alternateRoot = await mkdtemp(join(root, 'edition-'));
       const alternate = await admitTestProduct(slowerEdition, alternateRoot, {
         approved_fields: ['ports', 'battery_discharge_service'],
@@ -178,6 +189,7 @@ describe('Recurring discharge input contract', () => {
       ['Nominal voltage', '24 V'],
       ['Nominal capacity', '200 Ah'],
       ['Nominal energy', '4800 Wh'],
+      ['Battery pure parallel assembly permission', 'Permitted with 1 to 3 identical units'],
       ['Energy storage at DC port battery', 'Stores and delivers DC energy'],
       ['DC bidirectional port battery: maximum operating current', '30 A'],
       ['DC operating service supply at port battery: Service type', 'Supplies the circuit'],
@@ -208,7 +220,11 @@ describe('Recurring discharge input contract', () => {
       JSON.stringify(prepared.bridge.candidate?.component_data),
     ).toMatchObject({
       electrical: { nominal_voltage_v: 24 },
-      battery: { nominal_capacity_ah: 200 },
+      battery: {
+        nominal_capacity_ah: 200,
+        chemistry: 'lifepo4',
+        pure_axis_permissions: { parallel: { min: 1, max: 3 } },
+      },
       battery_discharge_service: { continuous_a: 95, bms: 'requires_observed_permission' },
     });
     const root = await mkdtemp(join(tmpdir(), 'expedition-ic1-design-'));
@@ -217,6 +233,17 @@ describe('Recurring discharge input contract', () => {
         approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),
         product_role: 'battery',
         category: 'battery',
+      });
+      expect(missionBatteryLimit(admitted.verified, fitted)).toMatchObject({
+        native_member_service_a: 95,
+        member_a: 30,
+        maximum_bus_w: 615,
+      });
+      expect(missionBatteryLimit(admitted.verified, timed)).toMatchObject({
+        native_member_service_a: 126,
+        logical_port_ceiling_a: 30,
+        member_a: 30,
+        maximum_bus_w: 615,
       });
       const base = missionReference({
         id: 'fictional-acacia-battery-design',
@@ -248,7 +275,17 @@ describe('Recurring discharge input contract', () => {
         }),
       ).toBe('satisfied');
       expect(decisions).toContainEqual(
-        expect.objectContaining({ id: 'mission-battery-discharge:storage', status: 'satisfied' }),
+        expect.objectContaining({
+          id: 'mission-battery-discharge:storage',
+          status: 'satisfied',
+          inputs: expect.objectContaining({
+            limit: expect.objectContaining({
+              native_member_service_a: 95,
+              member_a: 30,
+              maximum_bus_w: 615,
+            }),
+          }),
+        }),
       );
       expect(run.mission_recommendation?.[0]).toMatchObject({ finite_duration: 'satisfied' });
       expect(parseDcDesign(JSON.stringify(run)).result_digest).toBe(run.result_digest);
@@ -262,9 +299,45 @@ describe('Recurring discharge input contract', () => {
         storage: { ...fittedInput.storage, initial_soc: 0.21 },
       });
       expect(exhausted.candidates[0]?.mission?.finite_duration?.status).toBe('blocked');
+      const pure = admitted.verified.battery!.pure_axis_permissions!;
+      expect(pure.series).toBeUndefined();
+      expect(batteryPureAxisPermission(pure, undefined, 2).status).toBe('unresolved');
+      expect(batteryPureAxisPermission(pure, 2, 2).status).toBe('unresolved');
+      const assemblyFor = (series_count: number, parallel_count: number) =>
+        planDcStorageAssembly(fittedInput, admitted.verified, 'battery', {
+          kind: 'homogeneous',
+          component_id: admitted.verified.id,
+          series_count,
+          parallel_count,
+        });
+      const parallel = assemblyFor(1, 2);
+      expect(parallel).toMatchObject({
+        permission: 'satisfied',
+        nominal_voltage_v: 24,
+        nominal_energy_wh: 9600,
+      });
+      expect(parallel?.strings).toHaveLength(2);
+      expect(assemblyFor(2, 1)?.permission).toBe('unresolved');
+      expect(assemblyFor(1, 4)?.permission).toBe('blocked');
+      const demandCases = [614, 615, 616].map((running_power_w) => {
+        const fit = designDcSystems({
+          ...fittedInput,
+          storage: { ...fittedInput.storage, initial_soc: 0.7 },
+          loads: fittedInput.loads.map((load) => ({ ...load, running_power_w })),
+        });
+        const scope = fit.candidates[0]?.scenarios?.[0];
+        const checked = scope?.recommendation.options[0]?.passport.decisions.find(
+          ({ id }) => id === 'mission-battery-discharge:storage',
+        );
+        expect(checked?.inputs).toMatchObject({
+          limit: { maximum_bus_w: 615, native_member_service_a: 95, member_a: 30 },
+        });
+        expect(scope?.dispatch_status).toBe(running_power_w > 615 ? 'blocked' : 'satisfied');
+        return { running_power_w, scope };
+      });
       captureEngineeringProof('ic1-admitted-battery-designed-mission', {
         review: admitted.review,
-        outcomes: { run, withoutBms, exhausted },
+        outcomes: { run, withoutBms, exhausted, parallel, demandCases },
       });
     } finally {
       await rm(root, { recursive: true });
@@ -272,7 +345,7 @@ describe('Recurring discharge input contract', () => {
     // The public producer evaluates fitted scenarios, then the portable parser
     // reconstructs them independently. Allow the same budget as the short
     // reserve-margin design replay test, including the two adverse variants.
-  }, 90_000);
+  }, 120_000);
 
   it('retains continuous service when the exact recurrence evidence is incomplete or incompatible', async () => {
     const variations = [
@@ -346,6 +419,295 @@ describe('Recurring discharge input contract', () => {
       ),
     ).toBeUndefined();
   });
+
+  it('carries exact source chemistry and independent pure-series permission into Phase 5 and installed design', async () => {
+    const rows = [
+      ['Product role', 'Battery'],
+      ['Battery type', 'Deep-cycle LiFePO4 battery'],
+      ['Nominal voltage', '12 V'],
+      ['Nominal capacity', '200 Ah'],
+      ['Nominal energy', '2400 Wh'],
+      ['Battery charging voltage range', '11 to 14 VDC'],
+      ['Maximum continuous charge current', '8 A'],
+      ['Energy storage at DC port battery', 'Stores and delivers DC energy'],
+      ...ratings.map(([label, value]) => [
+        label,
+        value === '21 to 29 VDC' ? '10.5 to 14.5 VDC' : value,
+      ]),
+      ['DC operating service supply at port battery: Service type', 'Supplies the circuit'],
+      ['DC operating service supply at port battery: Operating voltage', '10.5 to 14.5 VDC'],
+      ['DC operating service supply at port battery: Continuous current', '30 A'],
+      ['Integral source protection battery: Working voltage', '60 VDC'],
+      ['Integral source protection battery: Maximum fault current', '45 A'],
+      ['Integral source protection battery: Maximum clearing time', '0.01 s'],
+      ['Integral source protection battery: Minimum protected conductor ampacity', '10 A'],
+      ['Integral source protection battery: Maximum DC time constant', '2 ms'],
+      ...(['positive', 'negative'] as const).flatMap((polarity) => {
+        const point = `battery.${polarity}`;
+        return [
+          [`Connection point ${point} on port battery`, 'Field conductor terminal'],
+          [`Terminal ${point}: conductor role`, polarity],
+          [`Terminal ${point}: conductor area`, '1 to 10 mm²'],
+          [`Terminal ${point}: conductor material`, 'Copper'],
+          [`Terminal ${point}: insulation type`, 'fictional jacket'],
+          [`Terminal ${point}: working DC voltage`, '60 VDC'],
+          [`Terminal ${point}: continuous DC current`, '40 A'],
+          [`Terminal ${point}: DC fault energy withstand`, '100 A²s'],
+          [`Connection point ${point} tightening torque`, '1 to 2 N·m'],
+        ];
+      }),
+    ].map(([label, value]) => [label!, value!] as const);
+    const axis = 'Battery pure series assembly permission';
+    const root = await mkdtemp(join(tmpdir(), 'expedition-ic1-series-'));
+    try {
+      const admit = async (label: string, source: typeof rows) => {
+        const prepared = await prepareHtmlProduct(
+          'Juniper ' + label,
+          'JU-12-' + label,
+          source,
+          'Fictional Juniper Storage',
+        );
+        return admitTestProduct(prepared, await mkdtemp(join(root, 'edition-')), {
+          approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),
+          product_role: 'battery',
+          category: 'battery',
+        });
+      };
+      const series = await admit('series', [
+        ...rows,
+        [axis, 'Permitted with 1 to 2 identical units'],
+      ]);
+      const native = await admit(
+        'native',
+        rows.map(([label, value]) => [
+          label,
+          label === 'Battery type' ? 'Deep-cycle storage battery' : value,
+        ]),
+      );
+      const prohibited = await admit('prohibited', [...rows, [axis, 'Prohibited']]);
+      const ceiling = await admit('ceiling', [...rows, [axis, 'Maximum 2 units in series']]);
+      const select = (
+        record: typeof series.verified,
+        series_count: number,
+        parallel_count: number,
+        required_chemistry?: 'lifepo4' | 'agm',
+      ) => {
+        const generation = generateArchitectures({
+          schema_version: '2.0.0',
+          assumptions: [],
+          requirements: {
+            id: 'fictional-juniper-selection',
+            fixed_house_voltage_v: series_count * 12,
+            loads: [],
+            charging_sources: [],
+            storage: {
+              required: true,
+              minimum_nominal_energy_wh: 2000,
+              ...(required_chemistry ? { required_chemistry } : {}),
+            },
+          },
+        });
+        const role_id = 'storage';
+        const assembly = {
+          kind: 'homogeneous' as const,
+          component_id: record.id,
+          series_count,
+          parallel_count,
+        };
+        const selection = evaluateProductSelection({
+          schema_version: '1.0.0',
+          generation,
+          candidate_id: generation.candidates[0]!.id,
+          corpus: [record],
+          fixed_existing: [{ role_id, component_id: record.id, assembly }],
+          assemblies: [],
+        });
+        const product = selection.roles
+          .find(({ role }) => role.id === role_id)!
+          .candidates.find(
+            ({ assembly: entry }) =>
+              entry?.series_count === series_count && entry?.parallel_count === parallel_count,
+          )!;
+        const binding = product.bindings.find(
+          ({ witness }) => witness.interfaces.dc === 'battery',
+        )!;
+        const handoff = bindProductSelection(selection, [
+          { role_id, component_id: record.id, binding_id: binding.id, assembly },
+        ]);
+        return { binding, handoff: handoff.input.requirements.mandatory_conditions };
+      };
+      expect(series.verified.battery?.pure_axis_permissions?.parallel).toBeUndefined();
+      expect(native.verified.battery?.pure_axis_permissions).toBeUndefined();
+      expect(ceiling.verified.battery?.pure_axis_permissions).toBeUndefined();
+      const cases = {
+        native: select(native.verified, 1, 1),
+        series: select(series.verified, 2, 1, 'lifepo4'),
+        mismatch: select(series.verified, 2, 1, 'agm'),
+        unknownChemistry: select(native.verified, 1, 1, 'lifepo4'),
+        aboveCeiling: select(series.verified, 3, 1),
+        ceilingOnly: select(ceiling.verified, 2, 1),
+        prohibited: select(prohibited.verified, 2, 1),
+        mixed: select(series.verified, 2, 2),
+        wrongAxis: select(series.verified, 1, 2),
+      };
+      expect(cases.native.binding.assembly_gates).toEqual([]);
+      expect(cases.series.binding.assembly_gates).toMatchObject([
+        { axis: 'series', count: 2, truth: 'YES' },
+      ]);
+      const chemistry = (caseName: keyof typeof cases) =>
+        cases[caseName].binding.gates.find(
+          ({ constraint }) => constraint.kind === 'battery_chemistry',
+        );
+      expect(chemistry('series')).toMatchObject({ truth: 'YES' });
+      expect(chemistry('mismatch')).toMatchObject({ truth: 'NO' });
+      expect(chemistry('unknownChemistry')).toMatchObject({ truth: 'UNKNOWN' });
+      expect(cases.mismatch.handoff).toContainEqual(
+        expect.objectContaining({ id: 'storage', status: 'blocked' }),
+      );
+      expect(cases.unknownChemistry.handoff).toContainEqual(
+        expect.objectContaining({ id: 'storage', status: 'unresolved' }),
+      );
+      for (const name of ['aboveCeiling', 'prohibited'] as const)
+        expect(cases[name].binding.assembly_gates[0]?.truth).toBe('NO');
+      for (const name of ['ceilingOnly', 'mixed', 'wrongAxis'] as const)
+        expect(cases[name].binding.assembly_gates[0]?.truth).toBe('UNKNOWN');
+
+      const base = missionReference({
+        id: 'fictional-juniper-series-design',
+        horizon_h: 2,
+        initialAboveReserveWh: 200,
+      });
+      const design = designDcSystems({
+        ...base,
+        storage: {
+          ...base.storage,
+          minimum_soc: 0.2,
+          maximum_soc: 0.8,
+          initial_soc: 0.2 + 200 / 4800,
+          assembly: { ...base.storage.assembly!, maximum_units: 2 },
+        },
+        fixed_equipment: [
+          {
+            role: 'storage',
+            component_id: series.verified.id,
+            assembly: { series_count: 2, parallel_count: 1 },
+          },
+        ],
+        catalog: base.catalog.map((record) => (record.battery ? series.verified : record)),
+      });
+      const fitted = design.candidates[0]?.scenarios?.[0]?.recommendation.options[0]?.passport;
+      const nominal = fitted?.calculations.find(({ id }) => id === 'bank:storage');
+      expect(
+        nominal?.output,
+        JSON.stringify(design.candidates.map(({ issue, status }) => ({ issue, status }))),
+      ).toMatchObject({ nominal_voltage_v: 24, nominal_energy_wh: 4800 });
+      const assembly = fitted?.input.architecture.power_topology.storage_assembly;
+      expect(assembly?.strings.map((string) => string.members.length)).toEqual([2]);
+      expect(
+        fitted?.decisions.find(({ id }) => id === 'storage-layout:' + assembly!.bank_binding_id)
+          ?.status,
+      ).toBe('satisfied');
+      expect(
+        fitted?.decisions.find(({ id }) => id === 'mission-battery-discharge:storage')?.inputs,
+      ).toMatchObject({
+        limit: { member_a: 30, maximum_bank_a: 30, receiving_floor_v: 20.5, maximum_bus_w: 615 },
+      });
+      const charging = (current: number, terminalVoltages: readonly number[]) =>
+        evaluateCanonicalBatteryChargeAcceptance({
+          component: series.verified,
+          instanceId: 'storage',
+          selectedTopology: { seriesCount: 2, parallelCount: 1 },
+          chargingScenario: evaluateChargingSourceScenario({
+            scenarioId: 'fictional-juniper-charge-source',
+            batteryVoltageV: 24,
+            sources: [
+              {
+                id: 'source',
+                sourceType: 'shore_charger',
+                active: true,
+                availability: 'available',
+                installedCurrentA: 15,
+              },
+            ],
+          }),
+          fittedBasis: {
+            assumption_id: 'fictional-exact-juniper-charge-point',
+            instance_id: 'storage',
+            matched_installation: 'confirmed',
+            members: assembly!.strings[0]!.members.map((member, index) => ({
+              unit_id: member.instance_id,
+              component_id: series.verified.id,
+              publication_applicability: 'confirmed',
+              ...(terminalVoltages[index] === undefined
+                ? {}
+                : { observed_terminal_voltage_v: terminalVoltages[index] }),
+            })),
+            charge: { version: 'conditional-battery-charge.v1', operating_envelope: 'established' },
+          },
+          operatingPoint: {
+            bus_voltage_v: 24,
+            source_dispatched_w: (current + 2) * 24,
+            load_bus_w: 48,
+            battery_current_limit_a: 8,
+            charge_enabled: true,
+            active_source_ids: ['source'],
+            control: {
+              version: 'shared-charging-control.v1',
+              assumption_id: 'fictional-exact-juniper-charge-point',
+              bank_id: 'storage',
+              coordination: 'battery_current_feedback',
+              load_step_response: 'confirmed',
+              bms_response: 'confirmed',
+              intervals: [],
+              sources: [
+                {
+                  source_id: 'source',
+                  voltage_target_v: 24,
+                  stage: 'bulk',
+                  reverse_current_blocking: 'confirmed',
+                },
+              ],
+            },
+          },
+        });
+      const charge = {
+        accepted: charging(8, [12, 12]),
+        exceeded: charging(9, [12, 12]),
+        memberVoltageUnresolved: charging(8, [12]),
+        incompatibleMemberVoltage: charging(8, [10, 14]),
+      };
+      expect(series.verified.battery).toMatchObject({
+        charge_current: { maximum_continuous_a: 8 },
+        charging_voltage_range_v: { min: 11, max: 14 },
+      });
+      expect(charge.accepted, JSON.stringify(charge.accepted.unresolvedFacts)).toMatchObject({
+        hardAcceptanceResolved: true,
+        currentBalance: { battery_charge_a: 8 },
+      });
+      expect(charge.exceeded).toMatchObject({
+        severity: 'FAIL',
+        currentBalance: { battery_charge_a: 9 },
+      });
+      expect(charge.memberVoltageUnresolved.hardAcceptanceResolved).toBe(false);
+      expect(charge.incompatibleMemberVoltage).toMatchObject({
+        severity: 'FAIL',
+        hardAcceptanceResolved: false,
+      });
+      captureEngineeringProof('ic1-pure-series-and-chemistry', {
+        source: {
+          series: series.review,
+          native: native.review,
+          ceiling: ceiling.review,
+          prohibited: prohibited.review,
+        },
+        cases,
+        design,
+        charge,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 120_000);
 
   it('admits the nominal nameplate only when the exact battery claim has no additional qualification', async () => {
     const ownership = ['Battery type', 'Deep-cycle LiFePO4 battery'] as const;

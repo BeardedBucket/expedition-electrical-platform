@@ -15,6 +15,7 @@ import { passiveDisconnectWitness } from './physical-connections.js';
 import type { ExaminedProductEvidence } from './engineering-passport-contracts.js';
 import { includesValue, maximum } from './installed-system-context.js';
 import { passportDigest } from './portable-json.js';
+import { batteryPureAxisPermission } from './conditional-engineering.js';
 import type {
   CandidateBindingEvaluation,
   GateTruth,
@@ -414,6 +415,14 @@ export const evaluateProductWitness = (
         port?.constraints?.length || assembly ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
+    battery_chemistry: (c) => {
+      const actual = record.battery?.chemistry;
+      return result(
+        c,
+        fact('battery.chemistry', actual),
+        actual == null || actual === 'other' ? undefined : actual === c.chemistry,
+      );
+    },
     minimum_nominal_storage_energy: (c) => {
       const e = energy();
       return result(c, e.evidence, e.value === undefined ? undefined : e.value >= c.energy_wh);
@@ -490,6 +499,32 @@ export const evaluateProductWitness = (
           truth,
           reason: truth === 'NO' ? 'engineering_mismatch' : 'assembly_permission_unknown',
           evidence,
+        });
+        continue;
+      }
+      const pure = record.battery?.pure_axis_permissions;
+      if (pure) {
+        const evidence = fact('battery.pure_axis_permissions', pure);
+        const assessment = batteryPureAxisPermission(pure, series, parallel);
+        const truth: GateTruth =
+          !accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input')
+            ? 'UNKNOWN'
+            : assessment.status === 'satisfied'
+              ? 'YES'
+              : assessment.status === 'blocked'
+                ? 'NO'
+                : 'UNKNOWN';
+        assemblyGates.push({
+          axis,
+          count,
+          truth,
+          evidence,
+          reason:
+            truth === 'YES'
+              ? 'requirement_supported'
+              : truth === 'NO'
+                ? 'engineering_mismatch'
+                : 'assembly_permission_unknown',
         });
         continue;
       }

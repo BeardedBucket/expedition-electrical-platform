@@ -1,7 +1,11 @@
 import type { OperationalPlan } from './operational-plan.js';
 import type { ProjectDefaultPolicy, StandardsPlan } from './standards-policy-contract.js';
 import type { OperatingPointIntent } from './operating-point-contract.js';
-import type { CapabilityType, PortDirection } from './component-library.js';
+import type {
+  CapabilityType,
+  ComponentLibraryBattery,
+  PortDirection,
+} from './component-library.js';
 import type { PassportAssumption } from './engineering-passport-contracts.js';
 import type { InstalledElectricalDomain } from './installed-power-topology.js';
 
@@ -88,6 +92,7 @@ export interface ArchitectureRequirements {
     readonly required: boolean;
     readonly minimum_nominal_energy_wh?: number;
     readonly desired_autonomy_hours?: number;
+    readonly required_chemistry?: SupportedBatteryChemistry;
   };
   readonly unsupported_requirements?: readonly {
     readonly id: string;
@@ -136,6 +141,11 @@ export type ArchitectureProvenance =
   | { readonly kind: 'requirement'; readonly pointer: string }
   | { readonly kind: 'generation_decision'; readonly decision_id: string };
 
+export type SupportedBatteryChemistry = Exclude<
+  ComponentLibraryBattery['chemistry'],
+  'other' | null | undefined
+>;
+
 /** Every gate is an independent required predicate. Phase 5 must retain all gate outcomes. */
 export type RoleConstraintPredicate =
   | {
@@ -158,6 +168,7 @@ export type RoleConstraintPredicate =
       readonly power_w: number;
     }
   | { readonly kind: 'minimum_nominal_storage_energy'; readonly energy_wh: number }
+  | { readonly kind: 'battery_chemistry'; readonly chemistry: SupportedBatteryChemistry }
   | {
       readonly kind: 'directed_power_path';
       readonly path_id: string;
