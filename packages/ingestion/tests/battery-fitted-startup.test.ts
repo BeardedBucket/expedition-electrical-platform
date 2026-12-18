@@ -305,6 +305,36 @@ it('binds admitted recurring battery service to the independently fitted AC star
     for (const fit of [inhibited, changed, tooLong, portCeilingExceeded]) {
       expect(members(fit).map(({ status }) => status)).toEqual(['blocked', 'blocked']);
     }
+    const receipt = (fit: ReturnType<typeof run>) => {
+      const scoped = fit.input.architecture.power_topology;
+      return {
+        passport_digest: fit.passport_digest,
+        input_digest: fit.input_digest,
+        result: fit.result.status,
+        battery_snapshot:
+          fit.component_bindings.find(({ component_id }) => component_id === ordinary.verified.id)
+            ?.record_digest ?? null,
+        project: {
+          observations: scoped.ac_system?.startup_storage?.member_discharge_observations,
+          loads: scoped.ac_system?.requirements.loads,
+          storage_point: scoped.storage_assembly?.point,
+          matching: scoped.storage_assembly?.matching,
+        },
+        decisions: fit.decisions.filter(
+          ({ id }) =>
+            id.startsWith('installed-ac:startup-dc.') ||
+            id.startsWith('installed-ac:service-event.') ||
+            id.startsWith('storage-') ||
+            id === 'bank:storage',
+        ),
+        calculations: fit.calculations.filter(
+          ({ id }) => id === 'bank:storage' || id === 'installed-ac:startup-inverter-power',
+        ),
+      };
+    };
+    // Repeated fitted Passports include their complete requests, fitted
+    // catalogs and earlier decisions. Store the common request and catalog
+    // once, then retain the changed premises, evidence and exact output digests.
     captureEngineeringProof('ic1-fitted-ac-startup', {
       source: ordinary.review,
       alternate: alternate.review,
@@ -312,29 +342,43 @@ it('binds admitted recurring battery service to the independently fitted AC star
       durationLimit: durationLimit.review,
       hardCeiling: hardCeiling.review,
       noRecurrence: noRecurrence.review,
-      project: input,
-      production_design: produced,
-      outcomes: {
-        positive,
-        missing,
-        inhibited,
-        wrongPort,
-        wrongBank,
-        wrongMember,
-        wrongSource,
-        wrongEvent,
-        wrongLoad,
-        conflicting,
-        unknownMatching,
-        unavailable,
-        noShare,
-        stale,
-        changed,
-        tooLong,
-        intervalUnknown,
-        circuitTimedUnknown,
-        portCeilingExceeded,
+      project: { input: positive.input, catalog: positive.component_bindings },
+      alternate_records: {
+        stale: ordinary.unverified,
+        changed: alternate.verified,
+        tooLong: durationLimit.verified,
+        intervalUnknown: noRecurrence.verified,
+        circuitTimedUnknown: continuousCircuit.verified,
+        portCeilingExceeded: hardCeiling.verified,
       },
+      production_design: {
+        input: produced.input,
+        result_digest: produced.result_digest,
+        startup: receipt(reproduced!),
+      },
+      outcomes: Object.fromEntries(
+        Object.entries({
+          positive,
+          missing,
+          inhibited,
+          wrongPort,
+          wrongBank,
+          wrongMember,
+          wrongSource,
+          wrongEvent,
+          wrongLoad,
+          conflicting,
+          unknownMatching,
+          unavailable,
+          noShare,
+          stale,
+          changed,
+          tooLong,
+          intervalUnknown,
+          circuitTimedUnknown,
+          portCeilingExceeded,
+        }).map(([name, fit]) => [name, receipt(fit)]),
+      ),
     });
   } finally {
     await rm(root, { recursive: true });
