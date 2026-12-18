@@ -1,4 +1,5 @@
 import { functionalUsesForPath } from './functional-path-use.js';
+import { deriveNativeBatteryUnit } from './battery-power.js';
 import {
   conditionalModeErrors,
   evaluateConditionalMode,
@@ -38,6 +39,7 @@ import {
 import {
   proposedEngineeringPropertyBindings,
   qualifyEngineeringProperty,
+  readAuthoredBatteryCeiling,
   sourcePropertyContract,
 } from './qualified-engineering-properties.js';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -1307,6 +1309,129 @@ function functionalRating(
     : undefined;
 }
 
+function batteryFunctionalCeiling(
+  draft: SourceGroundedDraft,
+  use: FunctionalEngineeringUse,
+  comparison: string,
+) {
+  let quantity: string;
+  if (comparison === 'current') {
+    const mode = normalizedMode(use.mode ?? '');
+    if (
+      use.rating_basis !== 'continuous' ||
+      !(
+        (mode === 'charge' && use.direction === 'reverse') ||
+        (mode === 'discharge' && use.direction === 'forward')
+      )
+    )
+      return undefined;
+    quantity = `continuous_${mode}_current_ceiling`;
+  } else if (comparison === 'series' && use.parallel_count === 1) {
+    quantity = 'series_count_ceiling';
+  } else if (comparison === 'parallel' && use.series_count === 1) {
+    quantity = 'parallel_count_ceiling';
+  } else return undefined;
+
+  // The authored claim already owns the exact operating category. All claims
+  // for this ceiling must agree and qualify. This path never removes holds
+  // from an ordinary rating, or infers sharing or combined-bank permission.
+  return readAuthoredBatteryCeiling(draft.facts.filter((f) => f.quantity === quantity));
+}
+
+function compareBatteryCeiling(
+  outer: NonNullable<ReturnType<typeof batteryFunctionalCeiling>>,
+  actual: number | undefined,
+  applicableRating: number | undefined,
+  applicableRatings: readonly number[],
+) {
+  const conflict = applicableRatings.some((rating) => rating > outer.ceiling);
+  const exceeded = actual !== undefined && actual > outer.ceiling;
+  const test =
+    conflict || actual === undefined
+      ? undefined
+      : exceeded
+        ? false
+        : applicableRating === undefined
+          ? undefined
+          : actual <= applicableRating;
+  return {
+    test,
+    reason: conflict
+      ? 'The applicable rating conflicts with the separately established source ceiling'
+      : test === undefined
+        ? 'The source ceiling is established; an applicable operating rating and explicit demand are required for qualification'
+        : exceeded
+          ? 'Demand exceeds the separately established source ceiling for this mode'
+          : 'Compared the demand with the fully qualified rating inside the source ceiling',
+    inputs: {
+      actual: actual ?? null,
+      source: applicableRating ?? outer.ceiling,
+      outer_ceiling: outer.ceiling,
+      applicable_rating: applicableRating ?? null,
+      limit_scope: 'battery_outer_ceiling',
+    },
+  };
+}
+
+function referenceBatteryNameplate(draft: SourceGroundedDraft, use: FunctionalEngineeringUse) {
+  const temperature = use.conditions.find((c) => c.key === 'nameplate_reference_temperature_c');
+  const rate = use.conditions.find((c) => c.key === 'nameplate_reference_discharge_rate');
+  if (!temperature && !rate) return undefined;
+  const facts = draft.facts.filter((f) => ['capacity', 'energy'].includes(f.quantity));
+  const capacity = facts.find((f) => f.quantity === 'capacity');
+  const energy = facts.find((f) => f.quantity === 'energy');
+  const nominal = functionalRating(draft, use, ['nominal_voltage']);
+  const referenceTemperature = capacity?.conditions.find(
+    (c) => c.key === 'reference_temperature_c',
+  );
+  const maximumRate = capacity?.conditions.find((c) => c.key === 'reference_discharge_rate_max');
+  const input = {
+    temperature_c: temperature?.value ?? null,
+    discharge_rate_c: rate?.value ?? null,
+    source_temperature_c: referenceTemperature?.value ?? null,
+    source_maximum_discharge_rate_c: maximumRate?.value ?? null,
+  };
+  const ids = [...(nominal?.ids ?? []), ...facts.map((f) => f.id)];
+  if (
+    facts.length !== 2 ||
+    !capacity ||
+    !energy ||
+    capacity.source_id !== energy.source_id ||
+    capacity.conditions.length !== 2 ||
+    !equivalentJson(
+      [...energy.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+      [...capacity.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+    ) ||
+    !facts.every(
+      (f) =>
+        f.mode === 'all' &&
+        f.basis === 'nominal' &&
+        f.electrical_domain === 'dc' &&
+        qualifyEngineeringProperty(f).typed,
+    ) ||
+    referenceTemperature?.unit !== 'degC' ||
+    temperature?.unit !== 'degC' ||
+    !numeric(temperature.value) ||
+    temperature.value !== referenceTemperature.value ||
+    maximumRate?.unit !== 'C-rate' ||
+    !numeric(maximumRate.value) ||
+    rate?.unit !== 'C-rate' ||
+    !numeric(rate.value) ||
+    rate.value <= 0 ||
+    rate.value > maximumRate.value ||
+    !numeric(nominal?.value) ||
+    !numeric(capacity.normalized.value) ||
+    !numeric(energy.normalized.value)
+  )
+    return { input, ids };
+  const result = deriveNativeBatteryUnit({
+    nominalVoltageV: nominal.value,
+    nominalCapacityAh: capacity.normalized.value,
+    nominalEnergyWh: energy.normalized.value,
+  });
+  return { input, ids, nameplate: result.ok ? result.value : undefined };
+}
+
 /** The same conditional evaluator is called by Phase 5 and Phase 3. Its YES is
  * a provisional numeric/functional diagnostic, never a selection authority gate.
  * Each source condition is conjunctive. A project context cannot erase a source
@@ -1768,6 +1893,28 @@ export function evaluateFunctionalDiagnostic(
       bases?: SourceGroundedFact['basis'][],
     ) => {
       let q = value(quantities, domain, bases);
+      const outer = fn.kind === 'battery' && batteryFunctionalCeiling(draft, use, name);
+      if (outer) {
+        const applicable = select(quantities, domain, bases);
+        const comparison = compareBatteryCeiling(
+          outer,
+          actual,
+          numeric(q?.value) ? q.value : undefined,
+          applicable.map((f) => f.normalized.value).filter(numeric),
+        );
+        add(
+          use.id + '.' + name,
+          use.id,
+          comparison.test,
+          comparison.reason,
+          [...new Set([...outer.ids, ...applicable.map((f) => f.id)])],
+          comparison.inputs,
+          comparison.test === undefined && actual !== undefined
+            ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+            : undefined,
+        );
+        return q;
+      }
       let limitScope = 'published_property';
       // A qualified delivered-power guarantee also establishes its narrower
       // environmental validity region. This does not release a held broad
@@ -2618,6 +2765,36 @@ export function evaluateFunctionalDiagnostic(
           draft.facts.filter((f) => f.quantity === 'energy').map((f) => f.id),
           ['Nominal energy is not usable energy, dispatch or series/parallel permission'],
         );
+      // This opt-in diagnostic reads the ordinary authored source profile. Its
+      // explicit test point owns neither the installed operating temperature
+      // nor a usable SOC interval. Published Ah/Wh stay off the scalar fields.
+      const reference = referenceBatteryNameplate(draft, use);
+      if (reference) {
+        add(
+          use.id + '.nameplate_reference',
+          use.id,
+          reference.nameplate ? true : undefined,
+          'Nameplate arithmetic requires a common published temperature and discharge-rate reference and an explicit matching test point',
+          reference.ids,
+          reference.input,
+        );
+        if (reference.nameplate)
+          calculation(
+            use.id + '.reference_nameplate_energy',
+            'Whunit = published Wh at the nameplate reference',
+            {
+              Vunit: reference.nameplate.nominalVoltageV,
+              Ahunit: reference.nameplate.nominalCapacityAh,
+              Whunit: reference.nameplate.nominalEnergyWh,
+            },
+            reference.nameplate.nominalEnergyWh,
+            'Wh',
+            reference.ids,
+            [
+              'Reference nameplate only. Usable energy and installed duty require separate evidence.',
+            ],
+          );
+      }
     }
     if (fn.kind === 'inverter_charger') {
       inputV();
@@ -3417,14 +3594,27 @@ export function evaluateFunctionalDiagnostic(
             functionalFactApplies(f, to.use, false),
         );
         const limits = currentLimit.map((f) => f.normalized.value).filter(numeric);
+        const applicableLimit = limits.length && new Set(limits).size === 1 ? limits[0] : undefined;
+        // A programmed charge ceiling is a continuous setting. Its own source
+        // comparison can reject the setting even if actual routed demand is absent.
+        const outer =
+          to.fn.kind === 'battery' &&
+          batteryFunctionalCeiling(to.draft, { ...to.use, rating_basis: 'continuous' }, 'current');
+        const configured = outer
+          ? compareBatteryCeiling(outer, settings?.max_current_a, applicableLimit, limits)
+          : undefined;
         add(
           c.id + '.charge_current',
           c.id,
-          !settings || !limits.length || new Set(limits).size !== 1
-            ? undefined
-            : settings.max_current_a <= limits[0]!,
-          'Continuous battery charge acceptance is distinct from recommended current or BMS trip/peak rating',
-          currentLimit.map((f) => f.id),
+          configured
+            ? configured.test
+            : !settings || applicableLimit === undefined
+              ? undefined
+              : settings.max_current_a <= applicableLimit,
+          configured?.reason ??
+            'Continuous battery charge acceptance is distinct from recommended current or BMS trip/peak rating',
+          [...(outer ? outer.ids : []), ...currentLimit.map((f) => f.id)],
+          configured?.inputs,
         );
         const batteryChecks = checks.filter(
           (check) => check.subject === to.use.id && !check.id.endsWith('.authority'),

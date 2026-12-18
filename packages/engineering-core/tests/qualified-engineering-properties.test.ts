@@ -82,6 +82,54 @@ function fixture(quantity = 'contact_current', value = 200) {
   return { fact, draft, requirement };
 }
 describe('authoritative condition-qualified engineering properties', () => {
+  it('uses an explicit battery ceiling in the installed v2 path without granting permission', () => {
+    const { fact, draft, requirement } = fixture('continuous_discharge_current_ceiling', 100);
+    const { input, catalog } = completeInstalledSystemFixture();
+    const battery = catalog.find(({ id }) => id === 'fixture.battery')!;
+    Object.assign(draft.product, {
+      id: battery.id,
+      manufacturer: battery.manufacturer,
+      model: battery.model,
+      role_proposal: { product_role: 'battery', category: 'battery', source_fact_ids: [fact.id] },
+    });
+    Object.assign(draft.sources[0]!, { publisher: battery.manufacturer, model: battery.model });
+    Object.assign(fact, {
+      basis: 'absolute',
+      mode: 'discharge',
+      direction: 'output',
+      conditions: [],
+    });
+    Object.assign(requirement, {
+      property_id: 'battery.continuous_discharge_current_ceiling_a',
+      basis: 'absolute',
+      mode: 'discharge',
+      direction: 'output',
+      value: 101,
+      conditions: [{ key: 'duty', unit: 'text', value: 'continuous' }],
+    });
+    battery.engineering_profile = {
+      schema_version: 'engineering-profile.v1',
+      component_id: battery.id,
+      model: battery.model,
+      manufacturer_revision: null,
+      evidence: [],
+      source_specification: draft,
+    };
+    const scenario = {
+      version: 'installed-source-draft-scenario.v2' as const,
+      uses: [],
+      property_uses: [{ instance_id: 'battery', requirements: [requirement] }],
+    };
+    const result = evaluateInstalledSourceDrafts(input, catalog, scenario);
+    expect(result.binding.status).toBe('BLOCKED');
+    expect(replayInstalledSourceDrafts(result)).toEqual(result);
+    requirement.value = 100;
+    expect(bindInstalledSourceDrafts(input, catalog, scenario).status).toBe('UNRESOLVED');
+    requirement.value = 101;
+    requirement.conditions = [];
+    expect(bindInstalledSourceDrafts(input, catalog, scenario).status).toBe('UNRESOLVED');
+  });
+
   it('integrates the new contracts with installed evaluation and replay only through explicit v2 opt-in', () => {
     const { draft, requirement } = fixture();
     const f = completeInstalledSystemFixture();

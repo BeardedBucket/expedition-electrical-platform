@@ -378,6 +378,56 @@ with explicit boundaries. F06 needs a separate fitted upstream protective
 device association. An internal BMS response time supplies no evidence of
 external fault interruption, withstand or clearing coordination.
 
+### Independent ceilings and guarded battery representations
+
+An authored maximum applicable to an exact scope can reject exceedance while a
+separate operating rating remains qualified by conditions. The source vocabulary
+has explicit absolute ceilings for continuous charge, continuous discharge, pure
+series, and pure parallel operation. The existing functional consumer compares
+positive values in A or positive integer counts. It requires explicit current
+direction, operating mode and continuous duty, or an explicit count of one on
+the complementary assembly axis. Every claim for that ceiling must independently
+qualify and agree. A competing applicable rating above the ceiling holds the
+comparison. The consumer never drops free-text holds from a source rating to
+obtain a ceiling. The configured charger current uses the same bound for its
+continuous settings check. Provisional negatives remain diagnostics under the
+existing authority policy. A point at or below a ceiling needs its own fully
+qualified rating before it can pass the operating comparison. Historical drafts
+and scenarios without the explicit ceiling vocabulary retain their replay.
+
+The guarded authored profile carries a DC charging recommendation interval in
+A as one fact. A scalar recommendation, hard current rating and temperature
+restriction have different meanings. A condition-qualified native nameplate can
+use the existing native battery calculation at an explicitly requested reference
+temperature and discharge rate. Capacity and energy must come from the same
+publication with identical stated reference predicates. Neither value populates
+an unrestricted product scalar. A reviewed, exact DC field terminal can take its
+source-stated fastening torque interval in N·m through the existing authored
+physical-layout admission. The selected rating owns the exact point and the
+layout independently owns the geometry and port association. Torque and hardware
+markings establish no conductor fit, installed torque or connector compatibility.
+
+The existing accessory and assembly consumers can compare an exact source-owned
+required module for a named mode. A project-selected Lynx option still needs an
+installed identity, revision, protocol and evidence of actual control. The NG
+publication's mandatory compatible-BMS relationship allows alternatives. An
+unconditional exact required accessory would discard that meaning. The optional
+scope extension is a reviewed requirement for one compatible alternative, with
+explicit configuration and link predicates.
+
+Mission discharge continues to require current canonical content verification,
+an exact source-backed service on the supplying port, and independent fitted
+conditions. Published currents, trip or end-of-discharge voltages and nameplate
+test conditions do not form a complete service envelope on their own. A future
+mission contract should distinguish source-owned rating applicability from
+observed BMS permission, measured battery temperature, project SOC trajectory,
+branch current sharing and derived feeder drop. Keep unresolved when the source
+does not establish the operating limit over the requested domain. Define any
+new derived or fitted premise explicitly and preserve a replayable evidence
+chain. Recurring service still requires source-backed repeated duty or recovery
+evidence in the applicable scope. Exact-model qualification of difficult PDF
+layouts remains an ingestion assignment.
+
 ### Historical requirement crosswalk
 
 | Historical requirement | Current members |

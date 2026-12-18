@@ -577,6 +577,57 @@ export function buildAuthoredAdmission({
       terminal_assignment: assignment,
     }));
   });
+  const torqueRatings = new Map<
+    string,
+    { factId: string; sourceId: string; portId: string; torque: { min: number; max: number } }
+  >();
+  for (const fact of engineering.filter(
+    (f) => f.quantity === 'dc_terminal_tightening_torque_range',
+  )) {
+    const scope = fact.conditions.find((c) => c.key === 'connection_point_id' && c.unit === 'text');
+    const pointId = typeof scope?.value === 'string' ? scope.value : undefined;
+    const point = layout?.terminals.find((t) => t.point_id === pointId);
+    const groups = layout?.groups.filter((g) => pointId && g.terminal_ids.includes(pointId));
+    const portId =
+      groups?.length === 1 && groups[0]!.domain === 'dc' ? groups[0]!.port_id : undefined;
+    const torque = fact.normalized.value;
+    if (
+      !pointId ||
+      !point ||
+      !['positive', 'negative', 'unknown'].includes(point.conductor) ||
+      !point.source_fact_ids.some((id) => id !== fact.id) ||
+      !portId ||
+      !functional.ports?.some((port) => port.id === portId && port.domain === 'dc') ||
+      fact.conditions.length !== 1 ||
+      typeof torque !== 'object' ||
+      !('min' in torque) ||
+      torque.min <= 0 ||
+      torqueRatings.has(pointId)
+    )
+      throw new AuthoredAdmissionError(
+        400,
+        'Torque requires a unique reviewed DC terminal and its exact source scope: ' + fact.id,
+      );
+    torqueRatings.set(pointId, { factId: fact.id, sourceId: fact.source_id, portId, torque });
+  }
+  // The request owns geometry and explicit source selection. The captured
+  // fact owns the rating. Bind at the exact point so one terminal's torque
+  // cannot satisfy the installation checks for another terminal or port.
+  const layoutPoints = layout?.terminals.map((t) => {
+    const previous = connectionPoints.find((p) => p.id === t.point_id);
+    const rating = torqueRatings.get(t.point_id);
+    return {
+      id: t.point_id,
+      ...previous,
+      ...(rating
+        ? {
+            port_id: rating.portId,
+            connection_kind: 'field_conductor_terminal' as const,
+            termination_rating: { torque_nm: rating.torque, source_ref_ids: [rating.sourceId] },
+          }
+        : {}),
+    };
+  });
   const projected = {
     ...functional,
     ...(connectionPoints.length ? { connection_points: connectionPoints } : {}),
@@ -584,10 +635,8 @@ export function buildAuthoredAdmission({
       ? {
           physical_connection_model: structuredClone(layout),
           connection_points: [
-            ...connectionPoints,
-            ...layout.terminals
-              .filter((t) => !connectionPoints.some((p) => p.id === t.point_id))
-              .map((t) => ({ id: t.point_id })),
+            ...connectionPoints.map((p) => layoutPoints?.find(({ id }) => id === p.id) ?? p),
+            ...(layoutPoints ?? []).filter((t) => !connectionPoints.some((p) => p.id === t.id)),
           ],
         }
       : {}),
@@ -799,6 +848,11 @@ export function buildAuthoredAdmission({
         ] as const,
     ),
   ]);
+  for (const [id, rating] of torqueRatings) {
+    const point = 'connection_point:' + id;
+    topologyEvidence[point] = [...new Set([...(topologyEvidence[point] ?? []), rating.factId])];
+    topologyEvidence[point + '#termination_rating.torque_nm'] = [rating.factId];
+  }
   if (protection) {
     const owners = [...role.source_fact_ids, ...protection.evidence_fact_ids];
     for (const [kind, elements] of [

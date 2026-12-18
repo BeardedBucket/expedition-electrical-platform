@@ -320,7 +320,7 @@ export interface EngineeringPropertyContract {
   domains?: readonly SourceGroundedFact['electrical_domain'][];
   directions?: readonly SourceGroundedFact['direction'][];
   legacy_installed?: boolean;
-  specialized_consumer?: 'sourceDraftPvChecks';
+  specialized_consumer?: 'sourceDraftPvChecks' | 'batteryFunctionalCeiling';
   temperature_point?: 'ambient' | 'battery_cell' | 'battery_internal' | 'module';
   functional_scope_guard?: 'nominal_reference' | 'nominal_clipping_power';
   functional_reference_conditions?: readonly { key: string; value: string; unit: string }[];
@@ -846,6 +846,38 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       'number',
       null,
       ['recommended'],
+    ),
+    property(
+      'battery.recommended_charge_current_range_a',
+      'charge_current_recommendation_range',
+      'A',
+      'current',
+      'range',
+      null,
+      ['recommended'],
+      { domains: dc, directions: ['input'] },
+    ),
+    // These absolute constraints are separate source assertions. A check below
+    // an outer ceiling cannot grant the operating permission that a rating can.
+    property(
+      'battery.continuous_charge_current_ceiling_a',
+      'continuous_charge_current_ceiling',
+      'A',
+      'current',
+      'number',
+      'at_most',
+      ['absolute'],
+      { domains: dc, directions: ['input'], specialized_consumer: 'batteryFunctionalCeiling' },
+    ),
+    property(
+      'battery.continuous_discharge_current_ceiling_a',
+      'continuous_discharge_current_ceiling',
+      'A',
+      'current',
+      'number',
+      'at_most',
+      ['absolute'],
+      { domains: dc, directions: ['output'], specialized_consumer: 'batteryFunctionalCeiling' },
     ),
     property(
       'battery.nominal_domain_class_v',
@@ -1380,6 +1412,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       domains: none,
     }),
     property('weight_kg', 'mass', 'kg', 'mass', 'number', null, ['body']),
+    property(
+      'connection_points.termination_rating.torque_nm',
+      'dc_terminal_tightening_torque_range',
+      'N·m',
+      'torque',
+      'range',
+      null,
+      ['installation'],
+      { domains: none, directions: ['none'] },
+    ),
     ...[
       ['pv_voc', 'voc_v', 'V', 'voltage'],
       ['pv_vmp', 'vmp_v', 'V', 'voltage'],
@@ -1510,6 +1552,34 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       'number',
       null,
       ['operating'],
+    ),
+    property(
+      'battery.series_count_ceiling',
+      'series_count_ceiling',
+      'count',
+      'count',
+      'number',
+      'at_most',
+      ['absolute'],
+      {
+        domains: none,
+        directions: ['none'],
+        specialized_consumer: 'batteryFunctionalCeiling',
+      },
+    ),
+    property(
+      'battery.parallel_count_ceiling',
+      'parallel_count_ceiling',
+      'count',
+      'count',
+      'number',
+      'at_most',
+      ['absolute'],
+      {
+        domains: none,
+        directions: ['none'],
+        specialized_consumer: 'batteryFunctionalCeiling',
+      },
     ),
     property(
       'engineering_profile.battery_operating.bms_cutoffs.charge',
