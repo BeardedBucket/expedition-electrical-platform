@@ -72,6 +72,15 @@ applicable policy. An unknown or contradictory material condition remains in
 the evidence and affects the outcome of the dependent decision. Preserve the
 interpretation selected by historical replay when introducing a new version.
 
+An exact PV coefficient can be retained in the proposed engineering profile
+when its publication identifies the quantity and unit and leaves the
+cell-temperature validity domain unasserted. The coefficient must have the
+matching reference member in the same product and edition. A material source
+condition or conflicting assertion still requires review. The calculation
+requires an applicable domain, uncertainty and independent fitted premises
+before using the coefficient. Production preparation v9 and its composition
+revision preserve the distinction through candidate and admission replay.
+
 At an explicit simultaneous DC operating point, count each routed demand once
 at each converter it crosses. The version 2 point compares the shared output
 against the exact port's W and A limits. It compares loss-inclusive input W and

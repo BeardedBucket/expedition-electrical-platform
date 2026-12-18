@@ -914,6 +914,14 @@ describe('independent PDF layout production mechanisms', () => {
     const prepared = await prepare({ pvReference: 'matched' });
     if (prepared.status !== 'review_ready') throw Error('not ready');
     const archived = await prepare({ pvReference: 'matched' }, 'review-readiness.v1');
+    const priorContract = await prepare(
+      { pvReference: 'matched' },
+      'engineering-ingestion-contract.v8',
+    );
+    const currentReplay = await prepare(
+      { pvReference: 'matched' },
+      'engineering-ingestion-contract.v9',
+    );
     const outside = await prepare({ pvReference: 'separate-block' });
     expect(
       archived.status === 'review_ready' &&
@@ -932,9 +940,23 @@ describe('independent PDF layout production mechanisms', () => {
         spectrum: { value: 'AM1.5G' },
       },
     });
-    expect(prepared.bridge.candidate?.component_data.engineering_profile).not.toHaveProperty(
-      'pv.coefficients',
-    );
+    expect(prepared.preparation_revision).toBe('engineering-ingestion-contract.v9');
+    expect(currentReplay).toEqual(prepared);
+    expect(
+      priorContract.status === 'review_ready' &&
+        priorContract.bridge.candidate?.component_data.engineering_profile,
+    ).not.toHaveProperty('pv.coefficients');
+    const profile = prepared.bridge.candidate?.component_data.engineering_profile;
+    expect(profile).toHaveProperty('pv.coefficients.voc', {
+      value: -0.36,
+      unit: 'percent/K',
+      evidence_ids: expect.arrayContaining([
+        prepared.qualified_facts.find(
+          ({ metadata }) => metadata.source_label === 'Temperature Coefficient Of Voc',
+        )?.id,
+      ]),
+    });
+    expect(profile).not.toHaveProperty('pv.coefficients.voc.cell_domain_c');
     const approval: ProductionApproval = {
       schema_version: '1.0',
       artifact_kind: 'approval',
@@ -1032,6 +1054,10 @@ describe('independent PDF layout production mechanisms', () => {
           pv: {
             controller_id: controllerProfile.component_id,
             strings: twoStrings ? [string, { ...string, id: 'second-string' }] : [string],
+            cell_min_c: 0,
+            cell_temperature_rationale: 'Independent modeled cell temperature.',
+            irradiance_w_m2: 1000,
+            spectrum: 'AM1.5G',
             current_upper_factors: {
               isc: 1.1,
               imp: 1.1,
@@ -1040,6 +1066,10 @@ describe('independent PDF layout production mechanisms', () => {
           },
         });
         expect(replayEngineeringEnvelope(receipt)).toEqual(receipt);
+        expect(receipt.result.checks).toContainEqual(
+          expect.objectContaining({ code: 'cold_voc_prerequisites', status: 'UNRESOLVED' }),
+        );
+        expect(receipt.result.calculations.some(({ id }) => id.endsWith('.cold_voc'))).toBe(false);
         return receipt.result.checks.find((check) => check.code === 'pv_short_circuit_current');
       };
       expect(evaluate(false)).toMatchObject({

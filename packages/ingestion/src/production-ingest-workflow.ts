@@ -34,6 +34,7 @@ import { prepareProfileQualifiedEvidence } from './profile-qualified-evidence.js
 import { qualifyHtmlProduct } from './html-product-qualification.js';
 import { prepareNativeModelReview } from './native-model-review.js';
 import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
+import { PV_COEFFICIENT_OBSERVATION_REVISION } from './production-pv-member-meaning.js';
 
 export interface ProductionIngestWorkflowRequest {
   readonly intake: ProductIntake;
@@ -57,7 +58,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v5'
     | 'engineering-ingestion-contract.v6'
     | 'engineering-ingestion-contract.v7'
-    | 'engineering-ingestion-contract.v8';
+    | 'engineering-ingestion-contract.v8'
+    | 'engineering-ingestion-contract.v9';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -67,7 +69,8 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v5'
         | 'engineering-ingestion-contract.v6'
         | 'engineering-ingestion-contract.v7'
-        | 'engineering-ingestion-contract.v8';
+        | 'engineering-ingestion-contract.v8'
+        | 'engineering-ingestion-contract.v9';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -106,16 +109,18 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV8 =
+  const sourceContractV9 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v8';
+    request.preparation_revision === 'engineering-ingestion-contract.v9';
+  const sourceContractV8 =
+    sourceContractV9 || request.preparation_revision === 'engineering-ingestion-contract.v8';
   const sourceContractV7 =
     sourceContractV8 || request.preparation_revision === 'engineering-ingestion-contract.v7';
   const sourceContractV6 =
     sourceContractV7 || request.preparation_revision === 'engineering-ingestion-contract.v6';
   const sourceContractV5 =
     sourceContractV6 || request.preparation_revision === 'engineering-ingestion-contract.v5';
-  const revision = sourceContractV8
+  const inheritedRevision = sourceContractV8
     ? 'engineering-ingestion-contract.v8'
     : sourceContractV7
       ? 'engineering-ingestion-contract.v7'
@@ -302,7 +307,18 @@ export const prepareProductionIngestReview = async (
     sourceContractV5,
     sourceContractV7,
     sourceContractV8,
+    sourceContractV9,
   );
+  // Only write the new preparation version when its rules affected the review
+  // or the caller explicitly requests exact v9 replay. Unaffected jobs retain
+  // their existing package identities.
+  const revision =
+    request.preparation_revision === 'engineering-ingestion-contract.v9' ||
+    proposals.some(
+      ({ provenance }) => provenance.rule_version === PV_COEFFICIENT_OBSERVATION_REVISION,
+    )
+      ? 'engineering-ingestion-contract.v9'
+      : inheritedRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,

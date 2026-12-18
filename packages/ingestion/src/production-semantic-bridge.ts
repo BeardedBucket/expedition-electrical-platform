@@ -35,6 +35,7 @@ import {
   PV_CONTROLLER_COMPOSITION_REVISION,
 } from './production-pv-composition.js';
 import {
+  PV_COEFFICIENT_OBSERVATION_REVISION,
   PV_LIMITS_COMPOSITION_REVISION,
   PV_MEASUREMENT_CONTEXT_REVISION,
   PV_PHYSICAL_COMPOSITION_REVISION,
@@ -124,6 +125,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         PV_LIMITS_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         COMPONENT_CONSTRAINTS_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
@@ -153,6 +155,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
@@ -171,6 +174,7 @@ export const buildProductionSemanticProposals = (
   sourceContractV5 = false,
   sourceContractV7 = false,
   sourceContractV8 = false,
+  retainCoefficientObservations = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -242,7 +246,13 @@ export const buildProductionSemanticProposals = (
         });
   const structured = composeEngineering
     ? [
-        ...productionPvProposals(input, reconcilePresentation, sourceBasis, sourceContractV4),
+        ...productionPvProposals(
+          input,
+          reconcilePresentation,
+          sourceBasis,
+          sourceContractV4,
+          retainCoefficientObservations,
+        ),
         ...productionComponentProposals(
           input,
           reconcilePresentation,

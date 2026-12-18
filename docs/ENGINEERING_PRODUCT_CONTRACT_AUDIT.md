@@ -738,7 +738,7 @@ and the independent normalized-fraction diagnostic carry distinct inputs and
 the same hold. The Battle Born conflict remains frozen. Installation safety
 remains `not_evaluated`.
 
-### Historical requirement crosswalk
+### Consolidated integration dispositions
 
 The consolidated contract evaluation adds an explicit shared DC converter
 decision to D01 and D02. The ordinary Loon converter proof exercises a 9 A
@@ -748,6 +748,18 @@ independently bounds loss-inclusive input current. The affected recommendation
 retains its adverse installed status and the partial-point control remains
 unresolved. The original recommendation still reproduces under its stored
 revision.
+
+For P04 and P05 the exact publication can supply a source-owned coefficient
+without publishing its validity domain. Preparation v9 retains such
+coefficients for provisional review and admission through the existing profile
+path. The fitted envelope still needs a supported application domain and the
+required reference, uncertainty and installation evidence. The current
+Newpowa comparison adds two domainless coefficients to the provisional profile
+while its cold-array operating decision retains the evidence hold. Applying
+current or power coefficients to an executable off-reference model remains a
+different engineering boundary.
+
+### Historical requirement crosswalk
 
 | Historical requirement | Current members |
 | --- | --- |
