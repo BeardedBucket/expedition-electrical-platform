@@ -1,4 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { fitAcSystem } from '../src/ac-design-fitting.js';
 import { acOperatingFlow, acPointInventory, planAcPoint } from '../src/ac-design-operating.js';
 import type { AcArrangement, InstalledAcSystem } from '../src/ac-design-contracts.js';
@@ -315,6 +323,170 @@ describe('installed AC source configuration and protection', () => {
       }).get(residual),
     ).toBe('unresolved');
   });
+
+  // Three publications pass through independent capture, review, write and
+  // content verification before the same fitted residual path is evaluated.
+  it('applies ordinary residual-contact carry independently of the published trip test', async () => {
+    const initial = fittedFixture('combined', 0, true);
+    const owner = initial.fixture.catalog.find(
+      ({ ac_equipment }) => ac_equipment?.role === 'protection',
+    )!;
+    const residualId = 'installed-ac:residual.ac.branch-protection.ac-fan';
+    const source = (ambient: number, trip: string): [string, string][] => [
+      ['AC bidirectional port input', '112 to 126 VAC'],
+      ['AC bidirectional port output', '112 to 126 VAC'],
+      ['Circuit breaker protect: protected relationship', 'through.ac_line'],
+      ...[
+        ['operating ambient', '0 to 40 °C'],
+        ['standard', 'Fictional Ibis evaluated AC application'],
+        ['application use', 'Primary'],
+        ['working voltage', '150 VAC'],
+        ['continuous current', '20 A'],
+        ['feed direction', 'Line to load'],
+        ['line port', 'input'],
+        ['series poles', '1'],
+        ['phases', '1'],
+        ['frequency', '59 to 61 Hz'],
+        ['interruption prospective current', '50 to 800 A'],
+        ['interruption voltage', '118 to 122 VAC'],
+        ['interruption power factor', '0.4 to 0.95 PF'],
+        ['interruption test basis', 'Published RMS power-factor test'],
+        ['total clearing prospective current', '50 to 750 A'],
+        ['total clearing voltage', '118 to 122 VAC'],
+        ['total clearing power factor', '0.45 to 0.9 PF'],
+        ['total clearing test basis', 'Published RMS power-factor test'],
+        ['total clearing maximum time', '0.03 s'],
+        ['total clearing maximum integral', '90 A²s'],
+      ].map(
+        ([name, value]) => ['AC breaker application branch: ' + name, value] as [string, string],
+      ),
+      ...[
+        ['equipment role', 'protection'],
+        ['input port', 'input'],
+        ['output port', 'output'],
+        ['voltage range', '112 to 126 VAC'],
+        ['frequency range', '59 to 61 Hz'],
+        ['ambient temperature', '0 to 40 °C'],
+        ['waveform', 'Sinusoidal'],
+        ['continuous real power', '2400 W'],
+        ['continuous apparent power', '2400 VA'],
+        ['continuous RMS current', '20 A'],
+      ].map(([name, value]) => ['Single-phase AC service: ' + name, value] as [string, string]),
+      ...(
+        [
+          ['ac_line', 'Line'],
+          ['ac_neutral', 'Neutral'],
+          ['protective_earth', 'Protective earth'],
+        ] as const
+      ).flatMap(([conductor, label]): [string, string][] => [
+        [
+          `Conductive contact through.${conductor}`,
+          `Connection point input.${conductor} to connection point output.${conductor}`,
+        ],
+        [
+          `AC contact through.${conductor}: operating limits`,
+          '112 to 126 VAC; 59 to 61 Hz; 20 A RMS',
+        ],
+        ...['input', 'output'].flatMap((port): [string, string][] => [
+          [`Connection point ${port}.${conductor} on port ${port}`, 'Field conductor terminal'],
+          [`Terminal ${port}.${conductor}: conductor role`, label],
+          [`Connection point ${port}.${conductor} tightening torque`, '1 to 2 N·m'],
+          [
+            `Terminal ${port}.${conductor}: continuous AC current at ambient`,
+            '20 A RMS at 0 to 40 °C',
+          ],
+        ]),
+      ]),
+      ...[
+        ['opened line contact', 'through.ac_line'],
+        ['opened neutral contact', 'through.ac_neutral'],
+        ['sensed line terminal', 'input.ac_line'],
+        ['sensed neutral terminal', 'input.ac_neutral'],
+        ['operating voltage', '112 to 126 VAC'],
+        ['operating frequency', '59 to 61 Hz'],
+        ['continuous current', '20 A RMS; ambient 0 to ' + ambient + ' °C'],
+        ['maximum trip current', '12 mA'],
+        ['test current window', '12 to 40 mA'],
+        ['maximum trip time', trip],
+        ['sensor wiring', 'Differential line and neutral'],
+        ['test waveform', 'Sinusoidal AC'],
+      ].map(
+        ([name, value]) =>
+          ['AC differential protection line 1: ' + name, value] as [string, string],
+      ),
+    ];
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-ac-residual-'));
+    const admit = async (name: string, maximum: number, trip: string) => {
+      const destination = join(root, name);
+      await mkdir(destination);
+      return admitTestProduct(
+        await prepareHtmlProduct(
+          'Ibis Residual Contact',
+          'IRC-20',
+          source(maximum, trip),
+          'Fictional Ibis Switchgear',
+        ),
+        destination,
+        {
+          approved_fields: [
+            'ports',
+            'connection_points',
+            'physical_connection_model',
+            'conductive_relationships',
+            'ac_equipment',
+            'protection',
+            'circuit_protection',
+          ],
+          category: 'breaker',
+          product_role: 'breaker',
+        },
+      );
+    };
+    try {
+      const ordinary = await admit('in-scope', 40, '0.05 s');
+      const restricted = await admit('outside', 10, '0.05 s');
+      const slow = await admit('adverse', 10, '0.07 s');
+      expect(ordinary.verified.ac_equipment?.residual?.application?.continuous_conditions).toEqual({
+        ambient_c: { min: 0, max: 40 },
+      });
+      const evaluate = (record: ComponentLibraryRecord) =>
+        Object.fromEntries(
+          proof({
+            ...initial,
+            fixture: {
+              ...initial.fixture,
+              catalog: initial.fixture.catalog.map((item) =>
+                item.id === owner.id ? record : item,
+              ),
+            },
+            system: {
+              ...initial.system,
+              equipment: initial.system.equipment.map((item) =>
+                item.component_id === owner.id ? { ...item, component_id: record.id } : item,
+              ),
+            },
+          }),
+        );
+      const covered = evaluate(ordinary.verified);
+      const outside = evaluate(restricted.verified);
+      const adverse = evaluate(slow.verified);
+      const pending = evaluate(ordinary.unverified);
+      expect(covered[residualId]).toBe('satisfied');
+      expect(outside[residualId]).toBe('unresolved');
+      expect(adverse[residualId]).toBe('blocked');
+      expect(pending['installed-ac:equipment.ac.branch-protection.ac-fan']).toBe('unresolved');
+      expect(pending[residualId]).toBeUndefined();
+      captureEngineeringProof('ordinary-fitted-ac-residual-scope', {
+        reviews: [ordinary.review, restricted.review, slow.review],
+        covered,
+        outside,
+        adverse,
+        pending,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 30_000);
 
   it('holds nominally compatible contacts and protectors outside the entire applicable source interval', () => {
     const initial = fittedFixture('combined', 0, true);

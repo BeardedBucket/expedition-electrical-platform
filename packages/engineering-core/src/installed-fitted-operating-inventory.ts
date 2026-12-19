@@ -1,7 +1,12 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import { qualifiedAcProfile } from './ac-design-fitting.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalInstalledAmbient,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { solveFittedDcRadial, type FittedDcRadialInput } from './fitted-operating-losses.js';
 import { fittedDemandBinding } from './fitted-route-refinement.js';
@@ -48,11 +53,18 @@ function routeDuty(context: InstalledSystemContext) {
       const path = record.power_paths?.find((item) => item.id === edge.power_path_id);
       const directional =
         path && context.canUse(record, 'power_paths.' + path.id)
-          ? directionalDcRating(record, path)?.efficiency_fraction
+          ? directionalDcRating(record, path)
           : undefined;
       const eta =
-        directional ??
-        (context.canUse(record, 'efficiency_fraction') ? record.efficiency_fraction : undefined);
+        path?.dc_conversion && hasDirectionalScope(path.dc_conversion)
+          ? applicableDirectionalDuty(
+              directional,
+              directionalInstalledAmbient(context, context.conversionPoints.get(id)),
+            )?.applicable.efficiency_fraction
+          : (directional?.efficiency_fraction ??
+            (context.canUse(record, 'efficiency_fraction')
+              ? record.efficiency_fraction
+              : undefined));
       if (!eta || eta > 1) return;
       add(outputs, id, watts);
       efficiency.set(id, eta);
@@ -199,7 +211,18 @@ function stringNetwork(
         const instance = binding?.instance_id ?? term.endpoint_id;
         const record = context.instances.has(instance) && context.componentFor(instance);
         const point = record && record.connection_points?.find(({ id }) => id === term.point_id);
-        return point && point.termination_rating?.continuous_a;
+        if (!record || !point) return;
+        if (!context.currentTerminalRatings) return point.termination_rating?.continuous_a;
+        const ambient =
+          leg.thermal && projectWitness(context, leg.thermal.assumption_id)
+            ? leg.thermal.ambient_c
+            : undefined;
+        return context.qualifyTerminal(
+          record,
+          `connection_points.${point.id}.termination_rating`,
+          point.termination_rating,
+          ambient,
+        )?.rating.continuous_a;
       });
       if (
         conductor === undefined ||

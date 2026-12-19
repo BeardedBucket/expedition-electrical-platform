@@ -3,7 +3,7 @@ import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { faultBand, faultEnclosureStatus } from './dc-fault-network.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { FittedParallelSharing, SimultaneousDcFault } from './parallel-conductor-bounds.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import {
   fittedDemandBinding,
   fittedDistributionBinding,
@@ -35,6 +35,16 @@ import type {
 import type { InstalledConductorTableWitness, TableConductor } from './conductor-ampacity.js';
 import { protectionPublicationObservations } from './authored-protection.js';
 import {
+  protectionEnvironmentBasis,
+  publishedProtectionEnvironment,
+} from './published-rating-applicability.js';
+import {
+  evaluateUpstreamProtection,
+  exactFeederProtectorNameplate,
+  feederPublicationFacts,
+  upstreamProtectionBasis,
+} from './distribution-upstream-protection.js';
+import {
   validTimeCurrentSections,
   type TimeCurrentBounds,
   type TimeCurrentSection,
@@ -46,7 +56,7 @@ interface Range {
 }
 interface PublishedBasis {
   readonly source_ref_ids: readonly string[];
-  readonly ambient_c: Range;
+  readonly ambient_c?: Range;
   /** Unsupported additional manufacturer conditions keep this row out of evaluation. */
   readonly additional_conditions?: readonly string[];
 }
@@ -57,6 +67,10 @@ export interface TerminalRating {
   readonly source_ref_ids: readonly string[];
   readonly attribute_source_ref_ids?: Readonly<
     Partial<Record<TerminalAttribute, readonly string[]>>
+  >;
+  /** Conditions explicitly attached to one assertion by the publication. */
+  readonly attribute_conditions?: Readonly<
+    Partial<Record<Exclude<TerminalAttribute, 'ambient_c' | 'domain'>, TerminalConditions>>
   >;
   readonly ambient_c?: Range;
   readonly additional_conditions?: readonly string[];
@@ -73,7 +87,7 @@ export interface TerminalRating {
   readonly withstand_a2s?: number;
   readonly service_transient?: ServiceTransientLimit;
 }
-type TerminalAttribute =
+export type TerminalAttribute =
   | 'ambient_c'
   | 'materials'
   | 'area_mm2'
@@ -87,6 +101,11 @@ type TerminalAttribute =
   | 'continuous_a'
   | 'service_transient'
   | 'withstand_a2s';
+
+interface TerminalConditions {
+  readonly ambient_c?: Range;
+  readonly additional_conditions?: readonly string[];
+}
 
 interface Application extends PublishedBasis {
   readonly domain: 'dc' | 'ac';
@@ -116,6 +135,7 @@ export interface PublishedTimeCurrent extends TimeCurrentBounds {
 }
 
 export interface InterruptingApplication extends Application {
+  readonly rating_environment_basis?: typeof protectionEnvironmentBasis;
   readonly time_current?: PublishedTimeCurrent;
   readonly use: 'primary' | 'supplemental';
   /** Published nameplate A; continuous_a is the qualified sustained envelope. */
@@ -172,6 +192,7 @@ export type CircuitProtectionSpecification =
       readonly kind: 'fuse_holder';
       readonly form_factor: string;
       readonly assemblies: readonly (Application & {
+        readonly ambient_c: Range;
         readonly fuse_component_id: string;
         readonly assembly_sccr_a: number;
         readonly short_circuit?: FaultQualification;
@@ -328,6 +349,7 @@ function usable(record: ComponentLibraryRecord, row: PublishedBasis) {
   return (
     owns(record, row.source_ref_ids) &&
     !row.additional_conditions?.length &&
+    !!row.ambient_c &&
     row.ambient_c.min <= row.ambient_c.max
   );
 }
@@ -420,6 +442,11 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     for (const [attribute, ids] of Object.entries(value.attribute_source_ref_ids ?? {}))
       if (!(attribute in value) || !owns(record, ids))
         errors.push(path + '.' + attribute + ': assertion or exact source reference missing');
+    for (const [attribute, conditions] of Object.entries(value.attribute_conditions ?? {})) {
+      if (!Object.hasOwn(value, attribute))
+        errors.push(path + '.' + attribute + ': scoped condition requires its exact assertion');
+      range(conditions.ambient_c, path + '.attribute_conditions.' + attribute + '.ambient_c');
+    }
     range(value.ambient_c, path + '.ambient_c');
     range(value.area_mm2, path + '.area_mm2');
     range(value.torque_nm, path + '.torque_nm');
@@ -430,9 +457,40 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     )
       errors.push(path + ': termination rating basis exceeds maximum temperature');
   };
-  for (const point of record.connection_points ?? [])
+  for (const point of record.connection_points ?? []) {
     if (point.termination_rating)
       terminal(point.termination_rating, 'connection_points.' + point.id + '.termination_rating');
+    const mating = point.dc_mating;
+    for (const [attribute, condition] of Object.entries(mating?.attribute_conditions ?? {})) {
+      const path = `connection_points.${point.id}.dc_mating.attribute_conditions.${attribute}`;
+      if (!Object.hasOwn(mating!, attribute))
+        errors.push(path + ': scoped condition requires its exact assertion');
+      range(condition.ambient_c, path + '.ambient_c');
+    }
+  }
+  for (const [contact, rating] of Object.entries(
+    record.ac_equipment?.contact_operating_ranges ?? {},
+  )) {
+    for (const [attribute, condition] of Object.entries(rating.attribute_conditions ?? {})) {
+      const path = `ac_equipment.contact_operating_ranges.${contact}.attribute_conditions.${attribute}`;
+      if (!Object.hasOwn(rating, attribute))
+        errors.push(path + ': scoped condition requires its exact assertion');
+      range(condition.ambient_c, path + '.ambient_c');
+    }
+  }
+  const ac = record.ac_equipment;
+  range(
+    ac?.residual?.application?.continuous_conditions?.ambient_c,
+    'ac_equipment.residual.application.continuous_conditions.ambient_c',
+  );
+  range(
+    ac?.split_phase?.line_2_residual?.application?.continuous_conditions?.ambient_c,
+    'ac_equipment.split_phase.line_2_residual.application.continuous_conditions.ambient_c',
+  );
+  range(
+    ac?.split_phase?.residual?.continuous_conditions?.ambient_c,
+    'ac_equipment.split_phase.residual.continuous_conditions.ambient_c',
+  );
   for (const port of record.ports ?? []) {
     const rows = port.circuit_operating_envelopes ?? [];
     if (new Set(rows.map((r) => r.id)).size !== rows.length)
@@ -513,6 +571,8 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     spec.applications.forEach((row, i) => {
       const p = 'circuit_protection.applications.' + i;
       basis(row, p);
+      if (!row.ambient_c && row.rating_environment_basis !== protectionEnvironmentBasis)
+        errors.push(p + ': ambient range or explicit publication basis required');
       if (row.nominal_a !== undefined && row.continuous_a > row.nominal_a)
         errors.push(
           p + ': qualified continuous current cannot exceed the nominal overcurrent rating',
@@ -578,6 +638,7 @@ export function circuitTerminationChecks(
   currentAmbient: number | undefined,
   totalClearingA2s?: number,
   continuousA?: number,
+  applicabilityResolved = false,
 ) {
   return {
     conductor_function: compare(
@@ -613,11 +674,17 @@ export function circuitTerminationChecks(
         ? leg.conductor_temperature_c <= rating.maximum_temperature_c
         : undefined,
     ),
-    ambient: compare(
-      rating?.ambient_c && currentAmbient !== undefined
-        ? within(currentAmbient, rating.ambient_c)
-        : undefined,
-    ),
+    // Current callers already intersect the published conditions with the
+    // fitted point. A missing ambient clause cannot become a second gate.
+    ...(!applicabilityResolved
+      ? {
+          ambient: compare(
+            rating?.ambient_c && currentAmbient !== undefined
+              ? within(currentAmbient, rating.ambient_c)
+              : undefined,
+          ),
+        }
+      : {}),
     continuous: compare(
       rating?.continuous_a !== undefined && continuousA !== undefined
         ? continuousA <= rating.continuous_a
@@ -845,13 +912,111 @@ export function evaluateInstalledCircuits(
           : 'unresolved',
       'The exact fitted fuse or breaker must own external overcurrent interruption on the selected relationship.',
     );
+    const currentEnvironments = context.currentTerminalRatings;
     const profiles =
-      spec && spec.kind !== 'fuse_holder' ? spec.applications.filter((a) => usable(owned, a)) : [];
+      spec && spec.kind !== 'fuse_holder'
+        ? spec.applications.filter((a) =>
+            currentEnvironments || a.rating_environment_basis
+              ? owns(owned, a.source_ref_ids)
+              : usable(owned, a),
+          )
+        : [];
     const rows = profiles.filter((a) => a.domain === domain);
     const ambient = circuit.ambient_c;
-    const applicable =
-      ambient === undefined ? [] : rows.filter((row) => within(ambient, row.ambient_c));
+    const establishedAmbient = projectWitness(context, circuit.assumption_id) ? ambient : undefined;
+    const environments = rows.map((row) =>
+      currentEnvironments || row.rating_environment_basis
+        ? publishedProtectionEnvironment(row, establishedAmbient)
+        : null,
+    );
+    const currentApplication = currentEnvironments || environments.some(Boolean);
+    const applicable = rows.filter((row, index) => {
+      const environment = environments[index];
+      return environment
+        ? environment.status === 'applicable'
+        : ambient !== undefined && !!row.ambient_c && within(ambient, row.ambient_c);
+    });
     const a = applicable.length === 1 ? applicable[0] : undefined;
+    if (topology.upstream_protection_basis === upstreamProtectionBasis && feederDestination) {
+      const endpoint = bindings.get(feederDestination);
+      const panel = endpoint && componentFor(endpoint.instance_id);
+      const feederFacts = feederPublicationFacts(panel);
+      if (endpoint && panel && feederFacts.length) {
+        const sourcePath = 'engineering_profile.source_specification.facts.';
+        const assertions = feederFacts.flatMap((fact) => {
+          const admitted = consume(panel, sourcePath + fact.id, fact, ids);
+          return admitted ? [admitted] : [];
+        });
+        const model = consume(
+          panel,
+          'engineering_profile.functional_model',
+          panel.engineering_profile?.functional_model,
+          ids,
+        );
+        // The exact circuit must reach the named input before another OCPD or
+        // conversion boundary. A protection witness elsewhere on the system
+        // cannot satisfy this product's incoming-device restriction.
+        const reachesPanel =
+          downstream.at(-1)?.to === endpoint.id &&
+          downstream.every(
+            (edge, index) =>
+              edge?.from === (index === 0 ? protective.to : downstream[index - 1]?.to),
+          ) &&
+          model?.functions.some(
+            (fn) =>
+              fn.kind === 'distribution' &&
+              fn.interfaces.some(
+                ({ port_id, role }) => role === 'input' && port_id === endpoint.port_id,
+              ),
+          );
+        const sourceApplications =
+          spec && spec.kind !== 'fuse_holder'
+            ? spec.applications.filter(
+                (row) => row.domain === domain && owns(owned, row.source_ref_ids),
+              )
+            : [];
+        const nameplate =
+          reachesPanel &&
+          external &&
+          (role === 'fuse' || role === 'breaker') &&
+          (spec?.kind === role || authored?.use === 'primary')
+            ? exactFeederProtectorNameplate(owned, sourceApplications, domain)
+            : undefined;
+        for (const fact of nameplate?.facts ?? []) consume(owned, sourcePath + fact.id, fact, ids);
+        const qualifiedNameplate = nameplate?.facts.every((fact) =>
+          context.canUse(owned, sourcePath + fact.id),
+        )
+          ? nameplate.nominal
+          : undefined;
+        const evaluated = evaluateUpstreamProtection(
+          assertions,
+          circuit,
+          domain,
+          qualifiedNameplate,
+        );
+        if (feederFacts.some(({ quantity }) => quantity === 'upstream_protection_max'))
+          check(
+            'upstream-protector-ceiling',
+            compare(evaluated.result),
+            'Compare the exact upstream protector nameplate with the published mandatory ceiling for the fitted distribution input.',
+            {
+              distribution_binding_id: endpoint.id,
+              protector_instance_id: protective.instance_id,
+              association: reachesPanel ? 'established' : 'unresolved',
+              protector_nameplate_a: qualifiedNameplate ?? null,
+              maximum_upstream_protection_a: evaluated.maximum ?? null,
+              source_applicability: evaluated.rows,
+            },
+          );
+        if (reachesPanel)
+          for (const { value_a } of evaluated.recommendations)
+            context.warnings.push({
+              code: 'published_upstream_protector_recommendation',
+              instance_id: endpoint.instance_id,
+              message: `The distribution input has a published ${value_a} A upstream protection recommendation. The applicable mandatory ceiling is evaluated separately.`,
+            });
+      }
+    }
     // Legacy applications carried one combined rating. Protection-first policy
     // additionally requires a separately identified nameplate rating.
     const ratedOcpd = a?.nominal_a ?? a?.continuous_a;
@@ -920,8 +1085,17 @@ export function evaluateInstalledCircuits(
     );
     check(
       'application',
-      compare(ambient === undefined || !rows.length || applicable.length > 1 ? undefined : !!a),
+      compare(
+        currentApplication
+          ? a
+            ? true
+            : undefined
+          : ambient === undefined || !rows.length || applicable.length > 1
+            ? undefined
+            : !!a,
+      ),
       'Manufacturer ambient and additional conditions must be established for this exact rating.',
+      currentApplication ? { environments } : null,
     );
     if (domain === 'ac')
       check(
@@ -1207,7 +1381,17 @@ export function evaluateInstalledCircuits(
         );
         // A fuse has contacts, while the holder owns the line/load wire terminations.
         // The holder rating applies only on the selected fuse edge's two bindings.
-        if (assembly && usableTerminal(model, assembly.termination))
+        if (assembly && context.currentTerminalRatings && evidence?.kind === 'fuse_holder') {
+          const path = `circuit_protection.assemblies.${evidence.assemblies.indexOf(assembly)}.termination`;
+          const rating = context.qualifyTerminal(
+            model,
+            path,
+            assembly.termination,
+            projectWitness(context, circuit.assumption_id) ? circuit.ambient_c : undefined,
+            ids,
+          );
+          evaluateRuns(rating?.rating);
+        } else if (assembly && usableTerminal(model, assembly.termination))
           evaluateRuns(assembly.termination);
         else evaluateRuns();
       }
@@ -1565,14 +1749,32 @@ export function evaluateInstalledCircuits(
               const holderSide =
                 !returning && t.endpoint_id === edge.to && !!holderTerminal && !!observedPoint;
               const rating = holderSide ? holderTerminal : observedPoint?.termination_rating;
-              const applicableRating =
-                holderSide ||
-                (model &&
-                  rating &&
-                  usableTerminal(model, rating) &&
-                  (mapped || (assigned && assigned !== 'unknown')))
-                  ? rating
+              const qualified =
+                context.currentTerminalRatings &&
+                !holderSide &&
+                model &&
+                observedPoint &&
+                (mapped || (assigned && assigned !== 'unknown'))
+                  ? context.qualifyTerminal(
+                      model,
+                      `connection_points.${observedPoint.id}.termination_rating`,
+                      rating,
+                      projectWitness(context, circuit.assumption_id)
+                        ? circuit.ambient_c
+                        : undefined,
+                      ids,
+                    )
                   : undefined;
+              const applicableRating =
+                context.currentTerminalRatings && !holderSide
+                  ? qualified?.rating
+                  : holderSide ||
+                      (model &&
+                        rating &&
+                        usableTerminal(model, rating) &&
+                        (mapped || (assigned && assigned !== 'unknown')))
+                    ? rating
+                    : undefined;
               limits.push({
                 owner,
                 current_a:
@@ -1609,6 +1811,7 @@ export function evaluateInstalledCircuits(
                   ? Math.max(clearing.maximum_a2s, overloadClearing.maximum_a2s)
                   : undefined,
                 circuit.continuous_load_a,
+                context.currentTerminalRatings,
               );
               const state = statusOf(Object.values(detail));
               decide(
@@ -1616,7 +1819,18 @@ export function evaluateInstalledCircuits(
                 state,
                 'installed_terminal_attributes',
                 'Electrical, fitted mechanical, thermal and fault predicates are evaluated independently.',
-                { endpoint: t.endpoint_id, point_id: t.point_id ?? null, checks: detail },
+                {
+                  endpoint: t.endpoint_id,
+                  point_id: t.point_id ?? null,
+                  checks: detail,
+                  ...(qualified
+                    ? {
+                        rating_applicability: qualified.scope.filter(
+                          ({ conditions, status }) => conditions.length || status !== 'applicable',
+                        ),
+                      }
+                    : {}),
+                },
                 ids,
                 [circuit.assumption_id],
               );

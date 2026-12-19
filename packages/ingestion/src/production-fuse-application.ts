@@ -1,5 +1,6 @@
 import {
   checkTimeCurrentConsistency,
+  protectionEnvironmentBasis,
   validTimeCurrentSections,
   type PublishedTimeCurrent,
   type TimeCurrentPoint,
@@ -206,10 +207,13 @@ function projectFuseCurve(
   };
 }
 
+export const PROTECTION_ENVIRONMENT_COMPOSITION_REVISION = 'production-protection-environment.v1';
+
 export function projectFuseApplication(
   facts: readonly QualifiedFactArtifact[],
   source: string,
   owned: (fact: QualifiedFactArtifact) => boolean,
+  allowUnstatedAmbient = false,
 ): JsonValue | undefined {
   const topology = projectFuseTopology(facts.filter(hasFuseTopologyLabel), owned);
   if (topology?.instances.length !== 1) return undefined;
@@ -252,7 +256,7 @@ export function projectFuseApplication(
     !form_factor ||
     !standard ||
     !use ||
-    !ambient_c ||
+    (!ambient_c && !allowUnstatedAmbient) ||
     !working_voltage_v ||
     !continuous_a ||
     !prospective_a ||
@@ -271,7 +275,7 @@ export function projectFuseApplication(
       {
         source_ref_ids: [source],
         domain: 'dc',
-        ambient_c,
+        ...(ambient_c ? { ambient_c } : { rating_environment_basis: protectionEnvironmentBasis }),
         working_voltage_v,
         continuous_a,
         standard,

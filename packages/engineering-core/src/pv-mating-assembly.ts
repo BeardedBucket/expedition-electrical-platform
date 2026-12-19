@@ -2,6 +2,10 @@ import type { ComponentConnectionPoint, ComponentLibraryRecord } from './compone
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { ConductorLeg, Termination } from './installed-circuit.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import {
+  publishedAmbientApplicability,
+  type PublishedAmbientConditions,
+} from './published-rating-applicability.js';
 
 type Range = { readonly min: number; readonly max: number };
 type Conductor = 'positive' | 'negative';
@@ -19,7 +23,11 @@ export interface DcMatingInterface {
   readonly ambient_c?: Range;
   readonly maximum_conductor_temperature_c?: number;
   readonly additional_conditions?: readonly string[];
+  readonly attribute_conditions?: Readonly<Partial<Record<MatingDuty, PublishedAmbientConditions>>>;
 }
+
+type MatingDuty =
+  'working_voltage_v' | 'continuous_a' | 'withstand_a2s' | 'maximum_conductor_temperature_c';
 
 export interface PreterminatedDcCable {
   readonly source_ref_id: string;
@@ -162,4 +170,46 @@ export function pvMatingDuty(
         ]
       : []),
   ]);
+}
+
+/** Keyed mating and compatibility are independent of this operating duty.
+ * An ambient-limited current must not erase a separately published voltage
+ * restriction or supply an unproved fault-withstand value. */
+export function applicablePvMatingDuty(
+  subject: DcMatingInterface | undefined,
+  voltage: number | undefined,
+  current: number | undefined,
+  ambient: number | undefined,
+  leg: ConductorLeg,
+  fault: { energy_a2s: number | undefined } | undefined,
+) {
+  const compare = (attribute: MatingDuty, actual: number | undefined) => {
+    const rating = subject?.[attribute];
+    const scope =
+      rating === undefined
+        ? undefined
+        : publishedAmbientApplicability(
+            [subject, subject?.attribute_conditions?.[attribute]],
+            ambient,
+            attribute === 'continuous_a' || attribute === 'withstand_a2s',
+          );
+    return {
+      attribute,
+      actual: actual ?? null,
+      limit: rating ?? null,
+      scope: scope ?? null,
+      status: verdict(
+        scope?.status === 'applicable' && actual !== undefined && rating !== undefined
+          ? actual <= rating
+          : undefined,
+      ),
+    };
+  };
+  const checks = [
+    compare('working_voltage_v', voltage),
+    compare('continuous_a', current),
+    compare('maximum_conductor_temperature_c', leg.conductor_temperature_c),
+    ...(fault ? [compare('withstand_a2s', fault.energy_a2s)] : []),
+  ];
+  return { checks, status: statusOf(checks.map(({ status }) => status)) };
 }

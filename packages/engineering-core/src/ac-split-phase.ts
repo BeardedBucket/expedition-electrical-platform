@@ -17,6 +17,7 @@ import { acDemand, coversAcRange, type planAcPoint } from './ac-design-operating
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { measuredAcNetwork } from './ac-measured-network.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import {
@@ -90,9 +91,20 @@ export function fittedSplitPhasePoint(
   event?: OperatingEvent,
   bankVoltage?: number,
   dispatchedChargerW?: number,
+  terminalRating?: TerminalRatingResolver,
 ) {
   const evaluate = (watts: number) =>
-    splitPhaseDuty(system, point, catalog, measurements, plan, event, bankVoltage, watts);
+    splitPhaseDuty(
+      system,
+      point,
+      catalog,
+      measurements,
+      plan,
+      event,
+      bankVoltage,
+      watts,
+      terminalRating,
+    );
   if (
     (system.version !== 'installed-ac-system.v8' && system.version !== 'installed-ac-system.v9') ||
     !plan.available_charger_input_w
@@ -159,6 +171,7 @@ function splitPhaseDuty(
   event: OperatingEvent | undefined,
   bankVoltage: number | undefined,
   chargerW: number,
+  terminalRating?: TerminalRatingResolver,
 ) {
   const { requirements: design, phase_assignments: assignments } = system;
   const split = design.split_phase!;
@@ -463,6 +476,7 @@ function splitPhaseDuty(
         recovery >= rating.minimum_repeat_interval_s,
       ),
     true,
+    terminalRating,
   );
   const rooted = (relation: AcLoadConnection, signal: Signal) =>
     endpoint(

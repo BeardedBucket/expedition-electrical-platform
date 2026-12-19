@@ -3,11 +3,10 @@ import { qualifyCircuitServiceEvent } from './circuit-sizing.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { circuitTerminationChecks, type FittedConductorRun } from './installed-circuit.js';
-import type { InstalledPowerBinding } from './installed-power-topology.js';
+import { storagePhysicalBinding, type InstalledPowerBinding } from './installed-power-topology.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import { appliesToParallelStock, parallelPoleBounds } from './parallel-conductor-bounds.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
 
 const poles = ['positive', 'negative'] as const;
 
@@ -75,13 +74,19 @@ export function parallelPoles(
         return { binding, selected, ratings: [], status: 'unresolved' as const };
       }
       const group = model.groups.find(({ port_id }) => port_id === binding.port_id);
-      const ratings = selected.map((term) => {
+      const ratings = selected.map((term, index) => {
         const point = record.connection_points?.find(({ id }) => id === term?.point_id);
-        return (
-          point &&
-          context.consume(record, 'connection_points.' + point.id, point, evidence)
-            ?.termination_rating
-        );
+        if (!point) return;
+        const owned = context.consume(record, 'connection_points.' + point.id, point, evidence);
+        if (!context.currentTerminalRatings) return owned?.termination_rating;
+        const thermal = legs[index]?.thermal;
+        return context.qualifyTerminal(
+          record,
+          `connection_points.${point.id}.termination_rating`,
+          owned?.termination_rating,
+          thermal && projectWitness(context, thermal.assumption_id) ? thermal.ambient_c : undefined,
+          evidence,
+        )?.rating;
       });
       if (
         new Set(ids).size !== ids.length ||
@@ -242,6 +247,7 @@ export function qualifiedSharedCurrent(
               sharing.ambient_c,
               undefined,
               currents?.[index],
+              context.currentTerminalRatings,
             );
             return statusOf([
               ...Object.entries(checks).flatMap(([kind, status]) =>

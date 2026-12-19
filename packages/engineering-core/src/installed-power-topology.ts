@@ -9,6 +9,7 @@ import type { InstalledDcConversionPoint } from './directional-dc-conversion.js'
 import type { InstalledPvArray } from './installed-pv-array.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { FittedRouteRealization } from './fitted-route-refinement.js';
+import type { InstalledSystemContext } from './installed-system-context.js';
 
 /** Installation owns domain assignments, wiring and enabled paths, never product capabilities. */
 export interface InstalledElectricalDomain {
@@ -60,6 +61,11 @@ export type InstalledPowerEdge =
     };
 
 export interface InstalledPowerTopology {
+  readonly port_constraint_interpretation?: 'logical-port-recommendations.v1';
+  readonly upstream_protection_basis?: 'distribution-upstream-protection.v1';
+  readonly directional_rating_basis?: 'directional-rating-applicability.v1';
+  readonly consumption_rating_basis?: 'published-consumption-applicability.v1';
+  readonly terminal_rating_basis?: 'terminal-rating-applicability.v1';
   readonly proposed_installation?: import('./practical-installation-contracts.js').ProposedInstallation;
   readonly automatic_dc_faults?: import('./dc-fault-contracts.js').InstalledAutomaticDcFaults;
   readonly fitted_route_realization?: FittedRouteRealization;
@@ -99,6 +105,7 @@ export interface InstalledPowerTopology {
       readonly minimum_soc: number;
       readonly maximum_soc: number;
       readonly cell_temperature_c?: number;
+      readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
       readonly maximum_feeder_drop_v: number;
       readonly unestablished_source_ids: readonly string[];
     };
@@ -130,4 +137,17 @@ export interface InstalledPowerTopology {
 export interface InstalledSystemArchitecture {
   readonly installation: ReferenceSystem;
   readonly power_topology: InstalledPowerTopology;
+}
+
+/** Resolve physical fittings on the bank rail while retaining the logical
+ * domain role. Keep this topology lookup independent of the Node-only storage
+ * evaluator so shared circuit code can also use it in the configurator. */
+export function storagePhysicalBinding(
+  context: Pick<InstalledSystemContext, 'topology' | 'bindings'>,
+  endpoint: string,
+) {
+  const assembly = context.topology.storage_assembly;
+  return context.bindings.get(
+    assembly?.bank_binding_id === endpoint ? assembly.rail_binding_id : endpoint,
+  );
 }

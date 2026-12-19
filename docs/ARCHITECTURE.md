@@ -52,6 +52,71 @@ and [the operator runbook](ENGINEERING_CORPUS_WAVE1_RUNBOOK.md), including the
 durable atomic source-adjudication adapter and explicit installed PV gate. See
 [the continuation call paths and authority limits](ENGINEERING_CORPUS_WAVE1_CONTINUATION.md).
 
+## Engineering input contracts
+
+Start with the intended decision and accepted engineering requirements, then
+reconcile the actual production consumer with those requirements. The
+[engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs contract discovery, rating applicability and acceptance. The
+[engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
+indexes this work by consumer, decision and distinct input. A contract must
+reach actual execution through generic interpretation or guarded composition,
+admission, and any required approval, guarded write and current-content
+verification. Prove that connection independently of a manufacturer's current
+publication coverage, using isolated fictional publications and independent
+project premises where needed.
+
+Preserve the scope and originating authority of each claim during composition.
+A publication can establish a product's capability under stated conditions.
+The project establishes its proposed assembly, configured settings and
+observations. Engineering derives the fitted quantities and applies the
+applicable policy. An unknown or contradictory material condition remains in
+the evidence and affects the outcome of the dependent decision. Preserve the
+interpretation selected by historical replay when introducing a new version.
+
+An exact PV coefficient can be retained in the proposed engineering profile
+when its publication identifies the quantity and unit and leaves the
+cell-temperature validity domain unasserted. The coefficient must have the
+matching reference member in the same product and edition. A material source
+condition or conflicting assertion still requires review. The calculation
+requires an applicable domain, uncertainty and independent fitted premises
+before using the coefficient. Production preparation v9 and its composition
+revision preserve the distinction through candidate and admission replay.
+
+At an explicit simultaneous DC operating point, count each routed demand once
+at each converter it crosses. The version 2 point compares the shared output
+against the exact port's W and A limits. It compares loss-inclusive input W and
+A against the independent input limits, using the same converted demands as the
+route checks. A known subtotal can establish an excess. Positive shared
+capacity requires a complete coincident total and a common input voltage.
+Recommendation 1.4 and installed proof 1.36 retain this interpretation for
+replay. The version 1 interpretation remains available for historical results.
+Physical conductor and source-side fault coverage keep their own witnesses.
+
+For fitted batteries, native service, source-side port and circuit bounds,
+physical terminations, conductor behavior and protection each retain their
+independent scope. Only a declared hard operating maximum bounds every duty
+within its scope. A continuous rating can establish service within that rating
+during an event. A higher repeating duty needs applicable timed evidence or
+remains unresolved. The fitted AC evaluator binds project BMS observations to
+the exact load event and conducting member. Product selection can separately
+compare a verified chemistry identity with an explicit project requirement.
+
+For an expressly permitted homogeneous pure-series bank, selection and fitted
+evaluation project the native member port rating onto the logical bank
+interface. The series count multiplies a scalar voltage or both endpoints of
+the operating range. The native nominal value and the derived bank nominal
+remain separate from that range. Fitted evaluation requires the matching
+physical layout, and the member ratings still own the terminal, charge,
+loaded-discharge and fault checks. The stored voltage basis keeps prior
+selection and Passport replay on their recorded interpretation.
+
+Retain relevant manufacturer information even where no consumer uses it.
+Whole-product reconciliation has its own scope and coverage assessment.
+Missing source evidence, unavailable automatic interpretation, an open
+architecture connection and a new engineering decision each need their own
+disposition.
+
 ## Human source adjudication and integration validation
 
 Source correction is a provisional, append-only review event over immutable

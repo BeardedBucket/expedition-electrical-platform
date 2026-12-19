@@ -105,6 +105,7 @@ export interface AcSplitPhaseEquipment {
     readonly voltage_v: ComponentLibraryRange;
     readonly frequency_hz: ComponentLibraryRange;
     readonly continuous_a: number;
+    readonly continuous_conditions?: import('./published-rating-applicability.js').PublishedAmbientConditions;
   };
 }
 
@@ -450,7 +451,10 @@ export interface AcEquipmentProfile {
   readonly voltage_v: ComponentLibraryRange;
   readonly frequency_hz: ComponentLibraryRange;
   readonly waveform: 'sinusoidal';
-  readonly ambient_c: ComponentLibraryRange;
+  /** Omission is available only on the current exact-source service contract.
+   * Installed conductor and protection ambient premises remain independent. */
+  readonly ambient_c?: ComponentLibraryRange;
+  readonly rating_environment_basis?: 'published-ac-service-environment.v1';
   readonly split_phase?: AcSplitPhaseEquipment;
   readonly power_assist?: AcPowerAssistPublication;
   readonly ports: Readonly<Record<string, string>>;
@@ -478,6 +482,14 @@ export interface AcEquipmentProfile {
         readonly continuous_a: number;
         readonly service_transient?: ServiceTransientLimit;
         readonly additional_conditions?: readonly string[];
+        readonly attribute_conditions?: Readonly<
+          Partial<
+            Record<
+              'continuous_a' | 'service_transient',
+              import('./published-rating-applicability.js').PublishedAmbientConditions
+            >
+          >
+        >;
       }
     >
   >;
@@ -494,6 +506,7 @@ export interface AcEquipmentProfile {
       readonly voltage_v: ComponentLibraryRange;
       readonly frequency_hz: ComponentLibraryRange;
       readonly continuous_a: number;
+      readonly continuous_conditions?: import('./published-rating-applicability.js').PublishedAmbientConditions;
       readonly test_waveform: 'sinusoidal_ac';
       readonly test_current_ma: ComponentLibraryRange;
       readonly maximum_trip_s: number;
@@ -503,17 +516,34 @@ export interface AcEquipmentProfile {
 }
 
 /** Publication for the exact physical battery member and its BMS under load. */
-export interface BatteryDischargeService {
+interface BatteryDischargeRating {
+  /** The admission contract selects fitted port constraints independently of native service. */
+  readonly fitted_limit_version?: 'battery-discharge-fitted-limits.v1';
   readonly port_id: string;
   readonly source_ref_ids: readonly string[];
   readonly terminal_voltage_v: ComponentLibraryRange;
-  readonly cell_temperature_c: ComponentLibraryRange;
-  readonly soc: ComponentLibraryRange;
-  readonly bms: 'permits_discharge' | 'interrupts';
+  readonly bms: 'permits_discharge' | 'interrupts' | 'requires_observed_permission';
   readonly continuous_a: number;
   readonly timed?: ServiceTransientLimit;
   readonly additional_conditions?: readonly string[];
 }
+
+/** Earlier admitted service always carried both conditions. Keep that source
+ * contract distinct from ratings whose publications may leave them unstated. */
+export type BatteryDischargeService = BatteryDischargeRating &
+  (
+    | {
+        readonly condition_basis?: never;
+        readonly cell_temperature_c: ComponentLibraryRange;
+        readonly soc: ComponentLibraryRange;
+      }
+    | {
+        readonly condition_basis: 'published-operating-conditions.v1';
+        readonly fitted_limit_version: 'battery-discharge-fitted-limits.v1';
+        readonly cell_temperature_c?: ComponentLibraryRange;
+        readonly soc?: ComponentLibraryRange;
+      }
+  );
 
 export interface AcStartupStoragePoint {
   readonly starting_wh: number;
@@ -521,7 +551,23 @@ export interface AcStartupStoragePoint {
   readonly accessible_capacity_wh: number;
   readonly reserve_wh: number;
   readonly discharge_efficiency: number;
-  readonly cell_temperature_c: number;
+  readonly cell_temperature_c?: number;
+  /** Project observation for every active member in the exact startup assembly. */
+  readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
+  /** Exact fitted observations for the declared occurrence. The aggregate
+   * historical battery indication cannot identify an active member or event. */
+  readonly member_discharge_observations?: readonly {
+    readonly assumption_id: string;
+    readonly bank_binding_id: string;
+    readonly instance_id: string;
+    readonly port_id: string;
+    readonly load_id: string;
+    readonly start_h?: number;
+    readonly duration_s: number;
+    readonly minimum_repeat_interval_s: number;
+    readonly source: AcOperatingState['source'];
+    readonly permission: 'confirmed' | 'inhibited';
+  }[];
 }
 
 export interface AcSplitPhaseFlow {

@@ -415,6 +415,12 @@ export const buildArchitectureCandidate = (
       edge_ids: [wire(house.id, port)],
       provenance: refs,
     });
+    if (req.storage.required_chemistry)
+      constrain(
+        role,
+        { kind: 'battery_chemistry', chemistry: req.storage.required_chemistry },
+        provenance('/requirements/storage/required_chemistry', 'storage'),
+      );
     if (req.storage.minimum_nominal_energy_wh !== undefined && !req.operational_plan)
       constrain(
         role,
@@ -436,7 +442,8 @@ export const buildArchitectureCandidate = (
   } else {
     if (
       req.storage.minimum_nominal_energy_wh !== undefined ||
-      req.storage.desired_autonomy_hours !== undefined
+      req.storage.desired_autonomy_hours !== undefined ||
+      req.storage.required_chemistry !== undefined
     )
       decide(
         'storage-contradiction',
@@ -444,7 +451,9 @@ export const buildArchitectureCandidate = (
         'blocked',
         ['/requirements/storage'],
         ['house'],
-        'Storage explicitly absent contradicts a supplied storage capacity/autonomy requirement.',
+        req.storage.required_chemistry === undefined
+          ? 'Storage explicitly absent contradicts a supplied storage capacity/autonomy requirement.'
+          : 'Storage explicitly absent contradicts the requested battery chemistry.',
       );
     // Direct source-only operating modes require source availability and balancing;
     // source existence alone does not prove continuous supply to house loads.

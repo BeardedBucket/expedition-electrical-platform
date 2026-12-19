@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   artifactDigest,
+  artifactReference,
   humanStatementFact,
   previewHumanMapping,
   previewReviewedSemanticMapping,
@@ -35,7 +36,14 @@ import {
 import { createOperatorApi } from '../server/api.js';
 import { jobDetail } from '../server/operator-views.js';
 import { evaluateInstalledPv } from '../../../packages/engineering-core/src/installed-pv-bridge.js';
+import {
+  evaluateInstalledSystem,
+  parseEngineeringPassport,
+  serializeEngineeringPassport,
+} from '../../../packages/engineering-core/src/engineering-passport.js';
 import { completeInstalledSystemFixture } from '../../../packages/engineering-core/tests/fixtures/whole-system.js';
+import { singleDeviceSystem } from '../../../packages/engineering-core/tests/fixtures/single-device-system.js';
+import { captureEngineeringProof } from '../../../packages/engineering-core/tests/fixtures/engineering-proof.js';
 import type { ComponentLibraryRecord } from '../../../packages/engineering-core/src/component-library.js';
 import { input, maintenanceFixture, profile } from './fixtures.js';
 import {
@@ -825,6 +833,129 @@ describe('source-backed human adjudication', () => {
     };
     expect(() => previewHumanMapping(proof(f.p, s), s.mapping!)).toThrow(/conditions/);
   });
+  it('admits explicit sleep consumption and applies a separately declared schedule', async () => {
+    const sleep = 'Example Model power consumption in device mode sleep 2 W DC';
+    const publication = `<h1>Example Model</h1><p>${sleep}</p>
+      <h2>Specifications</h2><table><tr><th>Model</th><th>DC input port supply</th></tr>
+      <tr><td>EX-1</td><td>10 to 15 VDC</td></tr></table>
+      <script type="application/ld+json">
+      {"@type":"Product","name":"Example Model","sku":"EX-1","mpn":"EX-1","additionalProperty":[
+        {"@type":"PropertyValue","name":"DC input port supply","value":"10 to 15 VDC"}
+      ]}</script>`;
+    const f = await fixture(undefined, publication);
+    const observed: HumanSourceStatement = {
+      ...statement(f.p, sleep, '2 W DC', 'W'),
+      label: 'Power consumption in device mode sleep',
+      mapping: { kind: 'source_observation', target: 'electrical.power_consumption_w' },
+    };
+    const review = await f.service.recordHumanAdjudication(f.id, request(f.p, intent(observed)));
+    if (review.preparation?.status !== 'review_ready') throw Error('Missing ready preparation');
+    const pack = review.preparation.review_package;
+    const prepared = review.preparation.bridge.candidate?.component_data;
+    const value = (prepared?.qualified_values as CanonicalQualifiedValue[]).find(
+      (row) => row.target === 'electrical.power_consumption_w',
+    )!;
+    expect(value).toMatchObject({
+      value: 2,
+      qualifiers: { operating_state: 'sleep', electrical_domain: 'dc' },
+    });
+    expect(value.qualifiers).not.toHaveProperty('supply_voltage_v');
+    expect(prepared?.ports).toMatchObject([{ id: 'supply', domain: 'dc', direction: 'input' }]);
+    const approval = {
+      schema_version: '1.0' as const,
+      artifact_kind: 'approval' as const,
+      id: 'approval.synthetic-sleep',
+      review_package: artifactReference('review_package', pack),
+      review_package_snapshot: reviewPackageSnapshot(pack),
+      semantic_snapshot: pack.semantic_snapshot,
+      reviewer_id: 'fictional-load-reviewer',
+      decision: 'approved' as const,
+      reviewed_at: new Date().toISOString(),
+      promotion_decisions: {
+        approved_fields: ['ports'],
+        approved_qualified_value_ids: [value.id],
+        evidence_acknowledged: true,
+        product_role: 'monitor' as const,
+        category: 'monitor',
+      },
+    };
+    await f.service.submitApproval(f.id, approval);
+    const destinationRoot = await mkdtemp(join(f.root, 'canonical-'));
+    const finalized = await f.service.finalizeJob(f.id, { destinationRoot, write: true });
+    expect(
+      finalized.final_result?.write_result.status,
+      JSON.stringify({
+        write: finalized.final_result?.write_result,
+        issues: finalized.final_result?.promotion.issues,
+      }),
+    ).toBe('written');
+    const pending = await f.service.engineeringVerificationPreview(f.id, destinationRoot);
+    expect(pending.current).toBe(false);
+    const audited = await f.service.verifyEngineering(
+      f.id,
+      destinationRoot,
+      pending.snapshot,
+      'Fictional load verifier',
+    );
+    const evaluate = (record: ComponentLibraryRecord, state: 'sleep' | 'standby') =>
+      evaluateInstalledSystem(
+        singleDeviceSystem(
+          record,
+          {
+            domains: [{ id: 'house', kind: 'dc', nominal_voltage_v: 12 }],
+            bindings: [
+              { id: 'monitor.in', instance_id: 'device', port_id: 'supply', domain_id: 'house' },
+            ],
+            edges: [],
+          },
+          {
+            id: 'explicit-meter-schedule',
+            house_domain_id: 'house',
+            supplies: [],
+            evaluation_hours: 3,
+            load_states: [
+              {
+                id: 'meter-sleep',
+                binding_id: 'monitor.in',
+                state,
+                duration_hours: 3,
+                power: { kind: 'component', qualified_value_id: value.id },
+              },
+            ],
+            battery_banks: [],
+          },
+        ),
+        [record],
+      );
+    const exact = evaluate(audited.record as ComponentLibraryRecord, 'sleep');
+    const incompatible = evaluate(audited.record as ComponentLibraryRecord, 'standby');
+    const unverified = evaluate(pending.record as ComponentLibraryRecord, 'sleep');
+    expect(exact.decisions.find(({ id }) => id === 'binding:monitor.in')?.status).toBe('satisfied');
+    expect(exact.decisions.find(({ id }) => id === 'load-state:meter-sleep')).toMatchObject({
+      status: 'satisfied',
+      output: { energyWh: 6, powerW: 2 },
+    });
+    expect(exact.result.warnings).toContainEqual(
+      expect.objectContaining({ code: 'published_rating_conditions_unstated' }),
+    );
+    expect(incompatible.decisions.find(({ id }) => id === 'load-state:meter-sleep')?.status).toBe(
+      'unresolved',
+    );
+    expect(unverified.decisions.find(({ id }) => id === 'load-state:meter-sleep')?.status).toBe(
+      'unresolved',
+    );
+    expect(parseEngineeringPassport(serializeEngineeringPassport(exact))).toEqual(exact);
+    captureEngineeringProof('ordinary-scheduled-rating-applicability', {
+      publication,
+      reviewed_evidence: observed,
+      approval,
+      write_status: finalized.final_result?.write_result.status,
+      verification: audited.record.engineering_verification_history,
+      exact,
+      incompatible,
+      unverified,
+    });
+  }, 20_000);
   it('retains explicitly ordered qualified body dimensions and connector exclusions', async () => {
     const f = await fixture();
     const s: HumanSourceStatement = {

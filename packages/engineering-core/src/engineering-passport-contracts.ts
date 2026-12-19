@@ -94,7 +94,7 @@ export interface InstalledSystemRequirements {
   readonly load_states: readonly {
     readonly id: string;
     readonly binding_id: string;
-    readonly state: 'active' | 'idle' | 'standby' | 'quiescent' | 'off';
+    readonly state: 'active' | 'idle' | 'standby' | 'sleep' | 'quiescent' | 'off';
     readonly duration_hours?: number;
     readonly power:
       | { readonly kind: 'requirement'; readonly watts: number; readonly assumption_id: string }
@@ -111,6 +111,7 @@ export interface InstalledSystemRequirements {
     readonly series_count: number;
     readonly parallel_count: number;
     readonly required_nominal_energy_wh?: number;
+    readonly port_voltage_basis?: typeof import('./nominal-domain-semantics.js').pureSeriesPortVoltageBasis;
     readonly fitted_basis?: import('./conditional-engineering.js').InstalledBatteryBasis;
   }[];
 }

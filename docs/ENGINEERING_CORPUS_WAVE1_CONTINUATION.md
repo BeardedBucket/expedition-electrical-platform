@@ -1,5 +1,9 @@
 # Wave 1 durable source profiles and installed PV gate
 
+This historical continuation records the Wave 1 corpus campaign. The
+[engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs new engineering input requirements and acceptance.
+
 The continuation connects a bounded PV/controller slice to ordinary durable
 source correction, pending product candidates and actual Phase 3/5 mandatory
 gates. It grants no product admission or installation certification. The real

@@ -236,7 +236,11 @@ export interface PairwiseComparison {
 }
 export interface RecommendationResult {
   readonly schema_version: '1.0.0';
-  readonly engine_revision: 'recommendation/1.3.1';
+  readonly engine_revision:
+    | 'recommendation/1.3.1'
+    | 'recommendation/1.4.0'
+    | 'recommendation/1.5.0'
+    | 'recommendation/1.6.0';
   readonly input: RecommendationInput;
   readonly input_digest: string;
   readonly policy: RecommendationPolicy;

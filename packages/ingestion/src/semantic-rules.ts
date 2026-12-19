@@ -18,6 +18,7 @@ import {
 
 export const SEMANTIC_RULE_INTERPRETER = 'semantic-assertions.v8';
 export const PRESENTATION_SEMANTIC_INTERPRETER = 'semantic-assertions.v9';
+export const BATTERY_NAMEPLATE_INTERPRETER = 'battery-nameplate.v1';
 export type SemanticInterpreter =
   | 'semantic-assertions.v2'
   | 'semantic-assertions.v3'
@@ -1110,6 +1111,47 @@ export const semanticAssertionComparisonKey = (
       : {}),
   });
 
+/** The two canonical targets already mean nominal member values. An exact,
+ * positive nominal claim with only battery ownership and nominal basis
+ * carries that same meaning. Test conditions still require a qualified value
+ * and a consumer that accepts that reference basis. */
+export function recognizeBatteryNameplate(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): SemanticAssertion | undefined {
+  // The nameplate targets require a nominal source basis. Avoid another
+  // interpretation pass on unrelated publication facts.
+  if (!/\bnominal\b/i.test(fact.metadata.source_label ?? '')) return undefined;
+  const base = recognizeSemanticAssertion(
+    fact,
+    peers,
+    semanticRulesFor(SEMANTIC_RULE_INTERPRETER),
+    PRESENTATION_SEMANTIC_INTERPRETER,
+  );
+  if (
+    !base ||
+    !['battery.nominal_capacity_ah', 'battery.nominal_energy_wh'].includes(base.target) ||
+    base.review_required_reasons.length ||
+    typeof base.normalized_value !== 'number' ||
+    !(base.normalized_value > 0) ||
+    base.qualifiers.product_role !== 'battery' ||
+    base.qualifiers.rating_basis !== 'nominal' ||
+    Object.keys(base.qualifiers).length !== 2
+  )
+    return undefined;
+  const definition = { ...base.rule.definition, projection: 'scalar' as const };
+  return {
+    ...base,
+    projection: 'scalar',
+    rule: {
+      ...base.rule,
+      definition,
+      interpreter: BATTERY_NAMEPLATE_INTERPRETER,
+      digest: artifactDigest({ rule: definition, interpreter: BATTERY_NAMEPLATE_INTERPRETER }),
+    },
+  };
+}
+
 /** Only explicit supported archived/current versions can replay. A historic
  * assertion never acquires new grammar or context interpretation implicitly. */
 export const replaySemanticAssertion = (
@@ -1118,6 +1160,7 @@ export const replaySemanticAssertion = (
   stored: SemanticAssertion,
 ): SemanticAssertion | undefined => {
   const interpreter = stored.rule.interpreter;
+  if (interpreter === BATTERY_NAMEPLATE_INTERPRETER) return recognizeBatteryNameplate(fact, peers);
   if (interpreter === PUBLICATION_RATING_INTERPRETER)
     return recognizePublicationRating(fact, peers);
   if (interpreter === BATTERY_PROTECTION_RATING_INTERPRETER)

@@ -22,9 +22,25 @@ import type {
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
 import { assertSelectionSchema } from './product-selection-validation.js';
-import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
+import {
+  currentFunctionalRatingContext,
+  evaluateFunctionalEngineering,
+} from './functional-engineering-evaluation.js';
+import { usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
+import { hasPortRecommendations } from './logical-port-recommendations.js';
 
 export const PRODUCT_SELECTOR_REVISION = 'product-selection/1.0.0';
+export const SERIES_VOLTAGE_SELECTOR_REVISION = 'product-selection/1.1.0';
+export const PORT_RECOMMENDATION_SELECTOR_REVISION = 'product-selection/1.2.0';
+const SERIES_AND_PORT_RECOMMENDATION_REVISION = 'product-selection/1.3.0';
+
+export const selectorUsesSeriesVoltage = (revision: string) =>
+  revision === SERIES_VOLTAGE_SELECTOR_REVISION ||
+  revision === SERIES_AND_PORT_RECOMMENDATION_REVISION;
+
+export const selectorUsesPortRecommendations = (revision: string) =>
+  revision === PORT_RECOMMENDATION_SELECTOR_REVISION ||
+  revision === SERIES_AND_PORT_RECOMMENDATION_REVISION;
 const freeze = (v: unknown): void => {
   if (v && typeof v === 'object') {
     Object.values(v).forEach(freeze);
@@ -76,7 +92,13 @@ const minimumAssembly = (
   // an interconnected bank, so it does not inherit that stacking requirement.
   const parallel =
     requiredParallel > 1
-      ? Math.max(requiredParallel, record.battery?.allowed_parallel_count?.min ?? requiredParallel)
+      ? Math.max(
+          requiredParallel,
+          record.battery?.allowed_parallel_count?.min ??
+            (series === 1 && record.battery?.pure_axis_permissions?.parallel
+              ? record.battery.pure_axis_permissions.parallel.min
+              : requiredParallel),
+        )
       : requiredParallel;
   return {
     kind: 'homogeneous',
@@ -90,6 +112,9 @@ export const evaluateProductSelection = (
   input: ProductSelectionInput,
   policy: ProductSelectionPolicy = productSelectionPolicy,
   evaluationContext?: EngineeringEvaluationContext,
+  currentSeriesVoltage = true,
+  currentPortRecommendations = true,
+  currentRatingApplicability = true,
 ): ProductSelectionResult => {
   assertEvaluationContext(evaluationContext, input.corpus, input.evaluation_provenance);
   assertSelectionSchema(input, 'input');
@@ -98,11 +123,19 @@ export const evaluateProductSelection = (
   // Complete Phase 4 reconstruction prevents a detached forged predicate becoming authority.
   const generation = parseArchitectureGeneration(serializePassportValue(input.generation));
   const cloned = JSON.parse(serializePassportValue(input)) as ProductSelectionInput;
+  const usesPortRecommendations =
+    currentPortRecommendations &&
+    cloned.corpus.some((record) => record.ports?.some(hasPortRecommendations));
   const snapshot = {
     ...cloned,
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     corpus: cloned.corpus.map(immutableEngineeringSnapshot).sort(compareId),
   };
+  if (currentRatingApplicability && snapshot.functional_engineering)
+    snapshot.functional_engineering = {
+      ...snapshot.functional_engineering,
+      context: currentFunctionalRatingContext(snapshot.functional_engineering.context),
+    };
   if (snapshot.generation.input.requirements.operating_point && snapshot.functional_engineering)
     snapshot.functional_engineering.context.operating_point = 'electrical-operating-point.v1';
   const policySnapshot = JSON.parse(serializePassportValue(policy)) as ProductSelectionPolicy;
@@ -276,6 +309,8 @@ export const evaluateProductSelection = (
         evaluationContext,
         snapshot.functional_engineering,
         corpus,
+        currentSeriesVoltage,
+        usesPortRecommendations,
       );
       return diagnostic
         ? {
@@ -396,10 +431,30 @@ export const evaluateProductSelection = (
       deferred_scopes: role.output_capacity.filter((c) => c.scope !== 'required_output_sizing'),
     };
   });
+  const usesSeriesVoltage =
+    currentSeriesVoltage &&
+    roles.some(
+      ({ role, candidates }) =>
+        role.function === 'storage' &&
+        candidates.some(
+          ({ assembly, component_id }) =>
+            assembly !== undefined &&
+            assembly.series_count > 1 &&
+            corpus.some(
+              (record) => record.id === component_id && usesPureSeriesPortVoltage(record),
+            ),
+        ),
+    );
   const body = {
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '1.0.0' as const,
-    selector_revision: PRODUCT_SELECTOR_REVISION,
+    selector_revision: usesPortRecommendations
+      ? usesSeriesVoltage
+        ? SERIES_AND_PORT_RECOMMENDATION_REVISION
+        : PORT_RECOMMENDATION_SELECTOR_REVISION
+      : usesSeriesVoltage
+        ? SERIES_VOLTAGE_SELECTOR_REVISION
+        : PRODUCT_SELECTOR_REVISION,
     input: snapshot,
     input_digest: passportDigest(snapshot),
     corpus_digest: passportDigest(corpus),
@@ -458,11 +513,22 @@ const reconstruct = (
   assertSelectionSchema(value, 'result');
   const result = value as ProductSelectionResult;
   assertEvaluationContext(evaluationContext, result.input.corpus, result.evaluation_provenance);
-  if (result.selector_revision !== PRODUCT_SELECTOR_REVISION)
+  if (
+    result.selector_revision !== PRODUCT_SELECTOR_REVISION &&
+    !selectorUsesSeriesVoltage(result.selector_revision) &&
+    !selectorUsesPortRecommendations(result.selector_revision)
+  )
     throw new TypeError('Unsupported selector revision.');
   const { result_digest: digest, ...body } = result;
   if (passportDigest(body) !== digest) throw new TypeError('Selection integrity mismatch.');
-  const reproduced = evaluateProductSelection(result.input, result.policy, evaluationContext);
+  const reproduced = evaluateProductSelection(
+    result.input,
+    result.policy,
+    evaluationContext,
+    selectorUsesSeriesVoltage(result.selector_revision),
+    selectorUsesPortRecommendations(result.selector_revision),
+    false,
+  );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Selection does not reproduce from exact authoritative inputs.');
   return reproduced;

@@ -13,6 +13,11 @@ import { evaluateSystem } from './system-evaluation.js';
 import { passportDigest, serializePassportValue } from './passport-integrity.js';
 import { assertPortableValue, digestPortableText } from './portable-json.js';
 import { currentFittedHandoff } from './fitted-operating-model.js';
+import { currentCoincidentDcInput } from './operating-point-contract.js';
+import { currentPortRecommendationInput } from './logical-port-recommendations.js';
+import { currentUpstreamProtectionInput } from './distribution-upstream-protection.js';
+import { currentDirectionalRatingInput } from './directional-dc-conversion.js';
+import { currentTerminalRatingInput } from './terminal-rating-applicability.js';
 import {
   createInstalledSystemContext,
   statusOf,
@@ -25,8 +30,12 @@ import { evaluateInstalledAcSystem } from './installed-ac-system.js';
 import { evaluateInstalledAcStartup } from './installed-ac-startup.js';
 import { evaluatePracticalInstallation } from './practical-installation.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
-import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import {
+  currentFunctionalRatingContext,
+  evaluateFunctionalEngineering,
+} from './functional-engineering-evaluation.js';
+import {
+  currentConsumptionRatingInput,
   evaluateInstalledScheduledDemand,
   evaluateInstalledBatteryBanks,
 } from './installed-energy-evaluation.js';
@@ -35,19 +44,51 @@ export {
   WHOLE_SYSTEM_EVALUATOR_REVISION,
 } from './installed-system-context.js';
 
+export function currentPublishedRatingInput(
+  input: WholeSystemEvaluationInput,
+  catalog: readonly ComponentLibraryRecord[],
+) {
+  const functional = input.requirements.functional_engineering;
+  const current = functional ? currentFunctionalRatingContext(functional) : undefined;
+  const rated =
+    functional && current !== functional
+      ? {
+          ...input,
+          requirements: {
+            ...input.requirements,
+            functional_engineering: current,
+          },
+        }
+      : input;
+  return currentUpstreamProtectionInput(
+    currentConsumptionRatingInput(currentDirectionalRatingInput(rated)),
+    catalog,
+  );
+}
+
 export const evaluateInstalledSystem = (
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   evaluationContext?: EngineeringEvaluationContext,
   projectPolicyAuthority?: ProjectPolicyAuthority,
+  currentTerminalRatings = true,
 ): EngineeringPassport => {
   assertPortableValue(input);
   const topology = input.architecture.power_topology;
   const current = currentFittedHandoff(topology);
+  const rated = currentPublishedRatingInput(
+    currentPortRecommendationInput(
+      currentCoincidentDcInput(
+        current === topology
+          ? input
+          : { ...input, architecture: { ...input.architecture, power_topology: current } },
+      ),
+      catalog,
+    ),
+    catalog,
+  );
   return evaluateInstalledSnapshot(
-    current === topology
-      ? input
-      : { ...input, architecture: { ...input.architecture, power_topology: current } },
+    currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated,
     catalog,
     evaluationContext,
     projectPolicyAuthority,
@@ -287,6 +328,16 @@ export const evaluateInstalledSnapshot = (
     // existing source/product/installation authority predicates. Only an admitted
     // source or explicitly independent rule NO dominates unrelated UNKNOWNs.
     for (const check of functional.checks) {
+      if (check.rating_applicability?.advisory && check.authority?.kind === 'admitted_source') {
+        const use = request.requirements.functional_engineering?.uses.find(
+          ({ id }) => id === check.subject,
+        );
+        context.warnings.push({
+          code: check.rating_applicability.advisory,
+          ...(use ? { instance_id: use.instance_id } : {}),
+          message: `The applicable source rating for ${check.id} has no additional published operating conditions. Actual capability can depend on operating or installation conditions.`,
+        });
+      }
       const use = request.requirements.functional_engineering?.uses.find(
         (u) =>
           check.id === u.id + '.bms_installation' &&
@@ -410,6 +461,9 @@ export const evaluateInstalledSnapshot = (
           authority: check.authority ?? functional.authority,
           ...(functional.version === 'functional-engineering.v2'
             ? { diagnostic_truth: check.truth }
+            : {}),
+          ...(check.rating_applicability
+            ? { rating_applicability: check.rating_applicability }
             : {}),
         },
         check.fact_ids.flatMap((id) => sourceTrace.get(id) ?? []),

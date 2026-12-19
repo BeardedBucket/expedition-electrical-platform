@@ -8,6 +8,7 @@ import type { QualifiedFactArtifact } from './production-contracts.js';
 export const PV_LIMITS_COMPOSITION_REVISION = 'production-pv-profile.v2';
 export const PV_PHYSICAL_COMPOSITION_REVISION = 'production-pv-physical-limits.v1';
 export const PV_MEASUREMENT_CONTEXT_REVISION = 'production-pv-measurement-context.v1';
+export const PV_COEFFICIENT_OBSERVATION_REVISION = 'production-pv-coefficient-observation.v1';
 const number = '[+-]?\\d+(?:\\.\\d+)?';
 const degreeC = '(?:°\\s*c|degc)';
 const temperatureDomain = new RegExp(
@@ -102,7 +103,7 @@ export type PvSupplement = { key: string; quantity: PvQuantity; value: number } 
   | {
       supplement: 'coefficient';
       unit: EngineeringCoefficient['unit'];
-      cell_domain_c: { min: number; max: number };
+      cell_domain_c?: { min: number; max: number };
     }
   | { supplement: 'uncertainty' }
 );
@@ -190,6 +191,7 @@ export function readPvSupplement(
   conditions: readonly string[],
   exactScope: boolean,
   extendedUncertainty = false,
+  retainWithoutDomain = false,
 ): { key: string; observation?: PvSupplement; reason?: string } | undefined {
   const coefficient = coefficientLabel.exec(label);
   const tolerance = extendedUncertainty ? toleranceLabel.exec(label) : null;
@@ -256,6 +258,8 @@ export function readPvSupplement(
   const domains = [...sourceConditions, ...qualifiers].map((text) =>
     temperatureDomain.exec(text.trim().replaceAll('−', '-').replace(/\)$/, '')),
   );
+  if (retainWithoutDomain && !domains.length)
+    return { key, observation: { key, supplement: 'coefficient', quantity, value, unit } };
   const min = Number(domains[0]?.[1]);
   const max = Number(domains[0]?.[2]);
   if (

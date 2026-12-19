@@ -1,3 +1,4 @@
+import { designTerminalRating, hasTerminalRating } from './terminal-rating-applicability.js';
 import {
   architectureGenerationPolicy,
   generateArchitectures,
@@ -17,7 +18,10 @@ import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { conversionPowerToCurrent } from './calculations.js';
 import {
+  applicableDirectionalDuty,
+  directionalDesignAmbient,
   directionalDcRating,
+  hasDirectionalScope,
   type InstalledDcConversionPoint,
 } from './directional-dc-conversion.js';
 import { evaluateChargingBus } from './charging-control.js';
@@ -95,7 +99,15 @@ import {
   type EnergyStore,
   type OperationalSlice,
 } from './operational-plan.js';
-import { statusOf } from './nominal-domain-semantics.js';
+import {
+  pureSeriesPortVoltageBasis,
+  statusOf,
+  usesPureSeriesPortVoltage,
+} from './nominal-domain-semantics.js';
+import {
+  hasPortRecommendations,
+  portRecommendationInterpretation,
+} from './logical-port-recommendations.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   bindProductSelection,
@@ -537,6 +549,9 @@ function generate(
         storage: {
           required: true,
           minimum_nominal_energy_wh: input.storage.minimum_nominal_energy_wh,
+          ...(input.charging_control?.configured_chemistry
+            ? { required_chemistry: input.charging_control.configured_chemistry }
+            : {}),
         },
         charging_sources: designSources(input).map((source) => ({
           id: source.id,
@@ -646,21 +661,28 @@ function fixedRoles(
 
 function select(input: DcDesignInput, generation: ArchitectureGenerationResult, fixed: FixedRoles) {
   const candidate = generation.candidates[0]!;
-  return evaluateProductSelection({
-    schema_version: '1.0.0',
-    generation,
-    candidate_id: candidate.id,
-    corpus: input.catalog,
-    fixed_existing: fixed,
-    assemblies:
-      input.schema_version !== 'dc-system-design.v1' &&
-      (!usesProjectedMission(input) || !fixed.some((entry) => entry.role_id === 'storage'))
-        ? storageAlternatives(
-            input,
-            candidate.topology.domains.find((domain) => domain.id === 'house')!.nominal_voltage_v!,
-          )
-        : [],
-  });
+  return evaluateProductSelection(
+    {
+      schema_version: '1.0.0',
+      generation,
+      candidate_id: candidate.id,
+      corpus: input.catalog,
+      fixed_existing: fixed,
+      assemblies:
+        input.schema_version !== 'dc-system-design.v1' &&
+        (!usesProjectedMission(input) || !fixed.some((entry) => entry.role_id === 'storage'))
+          ? storageAlternatives(
+              input,
+              candidate.topology.domains.find((domain) => domain.id === 'house')!
+                .nominal_voltage_v!,
+            )
+          : [],
+    },
+    undefined,
+    undefined,
+    input.storage.port_voltage_basis === pureSeriesPortVoltageBasis,
+    input.port_constraint_interpretation === portRecommendationInterpretation,
+  );
 }
 
 function exactChoices(
@@ -826,13 +848,17 @@ function loadBusPower(
       if (edge.kind !== 'required_power_path') continue;
       const selected = record(input, choices, edge.role_id);
       const path = selectedPathId(selection, choices, edge.role_id, edge.path_id);
-      const eff =
-        (selected && hasCurrentCanonicalVerification(selected)
+      const directed =
+        selected && hasCurrentCanonicalVerification(selected)
           ? directionalDcRating(
               selected,
-              selected?.power_paths?.find((row) => row.id === path),
-            )?.efficiency_fraction
-          : undefined) ?? efficiency(selected);
+              selected.power_paths?.find((row) => row.id === path),
+            )
+          : undefined;
+      const eff = directed
+        ? applicableDirectionalDuty(directed, directionalDesignAmbient(input))?.applicable
+            .efficiency_fraction
+        : efficiency(selected);
       if (eff === undefined) return;
       const upstream = topology.bindings.find((binding) => binding.id === edge.from);
       const voltageV = topology.domains.find(
@@ -1397,6 +1423,9 @@ function evaluateCombination(
         usesCompleteFittedProof(input),
         volts,
         normal === 'charging_disabled',
+        input.published_rating_basis === 'published-rating-applicability.v2'
+          ? designTerminalRating
+          : undefined,
       );
       if (key) acOperatingPlans.set(key, fitted);
       return fitted;
@@ -1453,6 +1482,7 @@ function evaluateCombination(
           pv
             ? { maximum_w: pv.usable_input_w, trackers: pv.tracker_limits, status: pv.status }
             : undefined,
+          directionalDesignAmbient(input),
         );
       })
     : [];
@@ -1498,9 +1528,12 @@ function evaluateCombination(
       enforce_port_current_limit: usesCorrectedFittedOperatingModel(
         input.fitted_operation?.operating_model,
       ),
-      ...(input.storage.operation
+      ...(input.storage.operation?.cell_temperature_c !== undefined
         ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
         : {}),
+      ...(input.storage.operation?.bms_discharge_permission === undefined
+        ? {}
+        : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
       soc: { min: input.storage.minimum_soc, max: input.storage.maximum_soc },
       nominal_bank_voltage_v: volts,
       maximum_feeder_drop_v: usesFittedOperation(input) ? 0 : input.installation.maximum_drop_v,
@@ -1646,6 +1679,7 @@ function evaluateCombination(
     dispatch_status?: 'satisfied' | 'unresolved' | 'blocked';
     point?: NonNullable<typeof operating>['windows'][number]['point'];
     startupStorage?: NonNullable<typeof operating>['windows'][number]['startupStorage'];
+    memberDischarge?: NonNullable<typeof operating>['windows'][number]['memberDischarge'];
     normal_ac_dispatch?: ReturnType<typeof normalAcDispatch>;
     fitted_ac?: NonNullable<ReturnType<typeof planWithFittedAcLoss>>['fitted_ac'];
     fitted_operation?: NonNullable<typeof operating>['windows'][number]['fitted_operation'];
@@ -1706,6 +1740,7 @@ function evaluateCombination(
       choices: exact,
       point: window.point,
       ...(window.startupStorage ? { startupStorage: window.startupStorage } : {}),
+      ...(window.memberDischarge ? { memberDischarge: window.memberDischarge } : {}),
       ...(normal ? { normal_ac_dispatch: normal } : {}),
       ...(window.fitted_operation ? { fitted_operation: window.fitted_operation } : {}),
       ...(window.unfitted_load_w === undefined ? {} : { unfitted_load_w: window.unfitted_load_w }),
@@ -2000,6 +2035,11 @@ function evaluateCombination(
     const batteryFn = bank.engineering_profile?.functional_model?.functions.find(
       (f) => f.kind === 'battery',
     );
+    // Current source-backed admission needs an independent project setting.
+    // Historical design inputs retain the originally generated settings.
+    const configuredChemistry =
+      controlInput?.configured_chemistry ??
+      (bank.battery_discharge_service?.fitted_limit_version ? undefined : bank.battery?.chemistry);
     const chargerUses: FunctionalEngineeringContext['uses'] = designSources(input).flatMap(
       (source) => {
         const chargeRole = 'charging.' + source.id;
@@ -2030,10 +2070,10 @@ function evaluateCombination(
                 output_power_w: outputW,
                 current_a: outputW / volts,
                 rating_basis: 'continuous' as const,
-                ...(controlInput && bank.battery?.chemistry
+                ...(controlInput && configuredChemistry
                   ? {
                       charger_settings: {
-                        chemistry: bank.battery.chemistry,
+                        chemistry: configuredChemistry,
                         max_voltage_v: volts,
                         max_current_a: Math.max(
                           ...demand.map(({ row }) => sourceOutput(row) / volts),
@@ -2081,6 +2121,9 @@ function evaluateCombination(
           const path = selected?.power_paths?.find((row) => row.id === edge.power_path_id);
           if (!plan && !path?.dc_conversion) return [];
           const charging = edge.from === 'charging.' + source.id + '.input';
+          const duty = path?.dc_conversion;
+          const ambient =
+            duty && hasDirectionalScope(duty) ? directionalDesignAmbient(input) : undefined;
           return [
             {
               edge_id: edge.id,
@@ -2092,6 +2135,9 @@ function evaluateCombination(
                 source.regulation?.reverse_current_blocking ??
                 'unresolved',
               ...(plan ? { external_source_domain_id: 'domain.source.' + source.id } : {}),
+              ...(ambient === undefined
+                ? {}
+                : { ambient_c: ambient, ambient_assumption_id: input.installation.assumption_id }),
             },
           ];
         });
@@ -2124,6 +2170,9 @@ function evaluateCombination(
         ...(memberDuty?.maximum_branch_fraction == null
           ? {}
           : { maximum_string_fraction: memberDuty.maximum_branch_fraction }),
+        ...(bank.battery_discharge_service?.fitted_limit_version && item.memberDischarge
+          ? { member_discharge: item.memberDischarge }
+          : {}),
       },
     };
     const memberInstances = fittedAssembly
@@ -2154,8 +2203,12 @@ function evaluateCombination(
                     battery_source_protection_binding_id: 'storage.dc',
                     ...(input.storage.operation
                       ? {
-                          temperature_c: input.storage.operation.cell_temperature_c,
-                          temperature_point: 'battery_cell' as const,
+                          ...(input.storage.operation.cell_temperature_c === undefined
+                            ? {}
+                            : {
+                                temperature_c: input.storage.operation.cell_temperature_c,
+                                temperature_point: 'battery_cell' as const,
+                              }),
                           bms_state: {
                             charge_enabled:
                               item.point?.charge_enabled ?? input.storage.operation.charge_enabled,
@@ -2270,9 +2323,15 @@ function evaluateCombination(
                             mission_basis: {
                               minimum_soc: input.storage.minimum_soc,
                               maximum_soc: input.storage.maximum_soc,
-                              ...(input.storage.operation
+                              ...(input.storage.operation?.cell_temperature_c !== undefined
                                 ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
                                 : {}),
+                              ...(input.storage.operation?.bms_discharge_permission === undefined
+                                ? {}
+                                : {
+                                    bms_discharge_permission:
+                                      input.storage.operation.bms_discharge_permission,
+                                  }),
                               maximum_feeder_drop_v: input.installation.maximum_drop_v,
                               unestablished_source_ids: unestablishedSources(input, item.point),
                             },
@@ -2351,7 +2410,14 @@ function evaluateCombination(
     const proofId = input.mission ? passportDigest(recommendationInput) : undefined;
     const recommendation =
       (proofId && repeatedProofs.get(proofId)) ||
-      evaluateRecommendation(recommendationInput, undefined, exactOperatingSnapshot);
+      evaluateRecommendation(
+        recommendationInput,
+        undefined,
+        exactOperatingSnapshot,
+        input.published_rating_basis !== undefined,
+        input.published_rating_basis !== undefined,
+        input.published_rating_basis === 'published-rating-applicability.v2',
+      );
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
     const normative = passport.decisions.filter((d) => d.code === 'project_default_missing');
@@ -2389,7 +2455,15 @@ function evaluateCombination(
             (installedDispatch &&
               (memberDuty?.status === 'unresolved' ||
                 storageProposal?.quantity_status === 'unresolved' ||
-                (storageProposal && (!batteryFn || storageProposal.matching !== 'required')))) ||
+                (storageProposal &&
+                  (storageProposal.matching !== 'required' ||
+                    (!batteryFn &&
+                      !(
+                        fittedAssembly &&
+                        bank.battery_discharge_service?.fitted_limit_version &&
+                        (item.row.battery_current_a === 0 ||
+                          (item.row.battery_current_a > 0 && item.memberDischarge))
+                      )))))) ||
             (fitting.fault_findings?.some((finding) => finding.status === 'unresolved') ?? false) ||
             timedEnvelope === 'unresolved' ||
             unknownWire ||
@@ -3082,7 +3156,7 @@ export function designDcSystems(
 function buildDcDesign(request: DcDesignInput, current = false) {
   assertRecommendationSchema(request, 'dcDesign');
   const snapshot = JSON.parse(serializePassportValue(request)) as DcDesignInput;
-  const input =
+  const fittedInput =
     current && snapshot.fitted_operation
       ? {
           ...snapshot,
@@ -3092,6 +3166,44 @@ function buildDcDesign(request: DcDesignInput, current = false) {
           },
         }
       : snapshot;
+  const operatingInput: DcDesignInput =
+    current && snapshot.catalog.some((record) => record.ports?.some(hasPortRecommendations))
+      ? { ...fittedInput, port_constraint_interpretation: portRecommendationInterpretation }
+      : fittedInput;
+  // Keep the interpretation in the portable request. Historical reconstruction
+  // uses the recorded selector even if the same product is offered today.
+  const seriesVoltage =
+    current &&
+    snapshot.catalog.some((record) => {
+      if (!usesPureSeriesPortVoltage(record)) return false;
+      const fixed = snapshot.fixed_equipment.find(({ role }) => role === 'storage');
+      if (fixed && fixed.component_id !== record.id) return false;
+      if (fixed?.assembly) return fixed.assembly.series_count > 1;
+      const volts = record.electrical?.nominal_voltage_v;
+      return (
+        typeof volts === 'number' &&
+        volts > 0 &&
+        snapshot.house_voltages_v.some((bank) => bank > volts && Number.isSafeInteger(bank / volts))
+      );
+    });
+  const ratedInput: DcDesignInput =
+    current && snapshot.catalog.some(hasTerminalRating)
+      ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v2' }
+      : current &&
+          (snapshot.source?.reversible ||
+            snapshot.catalog.some(
+              (record) =>
+                record.engineering_profile?.functional_model?.version ===
+                'functional-engineering.v2',
+            ))
+        ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v1' }
+        : operatingInput;
+  const input: DcDesignInput = seriesVoltage
+    ? {
+        ...ratedInput,
+        storage: { ...ratedInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
+      }
+    : ratedInput;
   validate(input);
   if (
     input.fitted_operation?.operating_model === currentFittedOperatingModel &&

@@ -341,6 +341,38 @@ export function batteryAssemblyPermission(
   return 'satisfied';
 }
 
+type PureAxisPermissions = NonNullable<
+  NonNullable<ComponentLibraryRecord['battery']>['pure_axis_permissions']
+>;
+
+/** Compare the selected topology, not a possible future arrangement. A
+ * count of one is explicit project input and provides a singleton arithmetic
+ * bound only for that inactive axis. The pure product permissions cannot
+ * establish simultaneous multi-axis operation. */
+export function batteryPureAxisPermission(
+  permission: PureAxisPermissions,
+  series: number | undefined,
+  parallel: number | undefined,
+) {
+  if ((series !== undefined && !count(series)) || (parallel !== undefined && !count(parallel)))
+    return { status: 'blocked' as const };
+  if (series === undefined || parallel === undefined) return { status: 'unresolved' as const };
+  if (series > 1 && parallel > 1) return { status: 'unresolved' as const };
+  const range = (n: number, published: PureAxisPermissions['series']) =>
+    n === 1 ? { min: 1, max: 1 } : published;
+  const seriesRange = range(series, permission.series);
+  const parallelRange = range(parallel, permission.parallel);
+  if (
+    seriesRange === false ||
+    parallelRange === false ||
+    (seriesRange && (series < seriesRange.min || series > seriesRange.max)) ||
+    (parallelRange && (parallel < parallelRange.min || parallel > parallelRange.max))
+  )
+    return { status: 'blocked' as const };
+  if (!seriesRange || !parallelRange) return { status: 'unresolved' as const };
+  return { status: 'satisfied' as const, series: seriesRange, parallel: parallelRange };
+}
+
 export function batteryAssemblyBasis(
   rule: Extract<ConditionalEngineering, { kind: 'battery_bank' }>,
   componentId: string,

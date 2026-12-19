@@ -20,6 +20,7 @@ import {
   acConnectionIsBound,
 } from './production-ac-connection.js';
 import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import { PROTECTION_ENVIRONMENT_COMPOSITION_REVISION } from './production-fuse-application.js';
 import {
   BATTERY_OPERATING_COMPOSITION_REVISION,
   PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -1015,6 +1016,7 @@ const evaluateCandidatePromotion = (
     if (
       breaker?.kind === 'breaker' &&
       (approvedBy(BREAKER_COMPOSITION_REVISION) ||
+        approvedBy(PROTECTION_ENVIRONMENT_COMPOSITION_REVISION) ||
         approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
     ) {
       const protection = validated.value.protection?.instances.find(

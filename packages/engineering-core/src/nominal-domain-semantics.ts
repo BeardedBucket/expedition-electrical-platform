@@ -1,6 +1,36 @@
-import type { CapabilityType } from './component-library.js';
+import type {
+  CapabilityType,
+  ComponentLibraryRecord,
+  ComponentLogicalPort,
+} from './component-library.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { InstalledElectricalDomain } from './installed-power-topology.js';
+
+export const pureSeriesPortVoltageBasis = 'pure-series-port-voltage.v1';
+
+/** Current ordinary batteries without stacking evidence still need a hold
+ * on their proposed bank voltage. Older explicit assembly models retain
+ * their own applicability and historical interpretation. */
+export function usesPureSeriesPortVoltage(record: ComponentLibraryRecord) {
+  return (
+    !!record.battery?.pure_axis_permissions ||
+    (!!record.battery &&
+      !!record.battery_discharge_service?.fitted_limit_version &&
+      record.conditional_engineering?.kind !== 'battery_bank' &&
+      record.battery.allowed_series_count == null &&
+      record.battery.allowed_parallel_count == null)
+  );
+}
+
+/** Use only after qualifying the exact homogeneous series arrangement. This
+ * projects a logical interface rating. Member terminals, loaded values and
+ * charge-specific limits keep their independent ratings and proof. */
+export function seriesPortVoltage(member: ComponentLogicalPort['voltage_v'], count: number) {
+  if (member == null) return undefined;
+  return typeof member === 'number'
+    ? member * count
+    : { min: member.min * count, max: member.max * count };
+}
 
 /** Shared Phase 3/4 nominal interpretation; no product evidence or generation policy enters here. */
 export const statusOf = (states: readonly PassportStatus[]): PassportStatus =>

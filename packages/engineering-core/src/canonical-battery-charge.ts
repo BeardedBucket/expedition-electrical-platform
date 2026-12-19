@@ -7,7 +7,11 @@ import {
 import { deriveNativeBatteryUnit } from './battery-power.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentLibraryRecord } from './component-library.js';
-import { batteryAssemblyBasis, type InstalledBatteryBasis } from './conditional-engineering.js';
+import {
+  batteryAssemblyBasis,
+  batteryPureAxisPermission,
+  type InstalledBatteryBasis,
+} from './conditional-engineering.js';
 
 export interface CanonicalBatteryChargeInput extends Omit<BatteryChargeAcceptanceInput, 'battery'> {
   readonly component: ComponentLibraryRecord;
@@ -50,7 +54,15 @@ export function evaluateCanonicalBatteryChargeAcceptance(
     basis?.charge?.version === 'conditional-battery-charge.v1' ? basis.charge : undefined;
   const trusted = hasCurrentCanonicalVerification(component);
   const canonicalAuthority = trusted ? ('current_content' as const) : ('withheld' as const);
-  const rule = component.conditional_engineering;
+  const rule =
+    component.conditional_engineering?.kind === 'battery_bank'
+      ? component.conditional_engineering
+      : undefined;
+  const pure = component.battery?.pure_axis_permissions;
+  const nativeOnly =
+    component.battery_discharge_service?.fitted_limit_version &&
+    seriesCount === 1 &&
+    parallelCount === 1;
   const nominalVoltage = component.electrical?.nominal_voltage_v;
   const limits = component.battery?.charge_current;
   const direct = {
@@ -72,27 +84,30 @@ export function evaluateCanonicalBatteryChargeAcceptance(
     chargeCurrent: trusted ? direct : undefined,
   };
   const evaluationInput = { ...input, battery };
-  if (rule?.kind !== 'battery_bank')
+  if (!rule && !pure && !nativeOnly)
     return { ...evaluateBatteryChargeAcceptance(evaluationInput), canonicalAuthority };
 
   const holds: string[] = [];
-  const assembly = batteryAssemblyBasis(
-    rule,
-    component.id,
-    instanceId,
-    seriesCount,
-    parallelCount,
-    basis,
-  );
+  const pureStatus = pure
+    ? batteryPureAxisPermission(pure, seriesCount, parallelCount).status
+    : undefined;
+  const assembly = rule
+    ? batteryAssemblyBasis(rule, component.id, instanceId, seriesCount, parallelCount, basis)
+    : pureStatus === 'blocked' || basis?.matched_installation === 'incompatible'
+      ? 'blocked'
+      : nativeOnly || (pureStatus === 'satisfied' && basis?.matched_installation === 'confirmed')
+        ? 'satisfied'
+        : 'unresolved';
+  const hardwareRevision = rule?.hardware_revision;
   const applicableMembers =
     basis?.members.length === seriesCount * parallelCount &&
+    (rule || new Set(basis.members.map(({ unit_id }) => unit_id)).size === basis.members.length) &&
     basis.members.every(
       (member) =>
         member.component_id === component.id &&
         !!member.unit_id.trim() &&
         member.publication_applicability === 'confirmed' &&
-        (rule.hardware_revision === undefined ||
-          rule.hardware_revision === member.hardware_revision),
+        (hardwareRevision === undefined || hardwareRevision === member.hardware_revision),
     );
   const incompatibleMembers = basis?.members.some(
     (member) =>
@@ -194,9 +209,8 @@ export function evaluateCanonicalBatteryChargeAcceptance(
     );
   if (!native.ok) holds.push('Battery native voltage and capacity are unresolved.');
   const qualified = holds.length === 0 && !voltageOutside && !voltageConflict;
-  const availableSemantics = qualified
-    ? { ...direct, recommendedA: rule.recommended_charge_a }
-    : undefined;
+  const recommendation = rule?.recommended_charge_a ?? direct.recommendedA;
+  const availableSemantics = qualified ? { ...direct, recommendedA: recommendation } : undefined;
   const calculated = evaluateBatteryChargePoint(
     evaluationInput,
     voltage ?? NaN,
@@ -221,35 +235,37 @@ export function evaluateCanonicalBatteryChargeAcceptance(
         incompatibleMembers ||
         charge?.operating_envelope === 'incompatible'));
   const publishedBank =
-    assembly === 'satisfied' && shareBound !== undefined
-      ? rule.recommended_charge_a / shareBound
+    assembly === 'satisfied' && shareBound !== undefined && recommendation !== undefined
+      ? recommendation / shareBound
       : undefined;
   const compared = input.operatingPoint ? actual : calculated.sourceAvailableA;
-  const publicationComparison: NonNullable<CanonicalBatteryChargeResult['publicationComparison']> =
-    {
-      unitRecommendationA: rule.recommended_charge_a,
-      ...(publishedBank === undefined ? {} : { bankRecommendationA: publishedBank }),
-      ...(compared === undefined ? {} : { comparedCurrentA: compared }),
-      basis: input.operatingPoint
-        ? 'routed_battery_charge'
-        : 'source_available_if_all_reaches_bank',
-      use:
-        qualified && !blocked
-          ? 'applicable_guidance'
-          : hypothetical
-            ? 'hypothetical'
-            : 'publication_observation',
-      status:
-        compared === undefined ||
-        publishedBank === undefined ||
-        witnessConflict ||
-        voltageConflict ||
-        voltageOutside
-          ? 'unresolved'
-          : compared <= publishedBank
-            ? 'within_recommendation'
-            : 'above_recommendation',
-    };
+  const publicationComparison: CanonicalBatteryChargeResult['publicationComparison'] =
+    recommendation === undefined
+      ? undefined
+      : {
+          unitRecommendationA: recommendation,
+          ...(publishedBank === undefined ? {} : { bankRecommendationA: publishedBank }),
+          ...(compared === undefined ? {} : { comparedCurrentA: compared }),
+          basis: input.operatingPoint
+            ? 'routed_battery_charge'
+            : 'source_available_if_all_reaches_bank',
+          use:
+            qualified && !blocked
+              ? 'applicable_guidance'
+              : hypothetical
+                ? 'hypothetical'
+                : 'publication_observation',
+          status:
+            compared === undefined ||
+            publishedBank === undefined ||
+            witnessConflict ||
+            voltageConflict ||
+            voltageOutside
+              ? 'unresolved'
+              : compared <= publishedBank
+                ? 'within_recommendation'
+                : 'above_recommendation',
+        };
   const message = voltageConflict
     ? 'The battery terminal-voltage witness conflicts with the routed operating voltage.'
     : voltageOutside
@@ -261,7 +277,7 @@ export function evaluateCanonicalBatteryChargeAcceptance(
     ...calculated,
     hardAcceptanceResolved: calculated.hardAcceptanceResolved && actual !== undefined,
     canonicalAuthority,
-    publicationComparison,
+    ...(publicationComparison === undefined ? {} : { publicationComparison }),
     ...(nominal !== undefined && Number.isFinite(nominal) ? { selectedBankVoltageV: nominal } : {}),
     ...(blocked
       ? {

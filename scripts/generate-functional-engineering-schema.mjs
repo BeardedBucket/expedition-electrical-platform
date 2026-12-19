@@ -519,6 +519,9 @@ const dcReturns = obj(
 const context = obj(
   {
     version: { enum: ['functional-engineering.v1', 'functional-engineering.v2'] },
+    rating_applicability: {
+      enum: ['functional-rating-applicability.v1', 'functional-rating-applicability.v2'],
+    },
     operating_point: { const: 'electrical-operating-point.v1' },
     dc_returns: dcReturns,
     headroom_preferences: array(

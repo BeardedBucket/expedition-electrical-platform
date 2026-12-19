@@ -3,6 +3,7 @@ import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
   batteryAssemblyPermission,
+  batteryPureAxisPermission,
   type InstalledBatteryBasis,
 } from './conditional-engineering.js';
 import type { DcDesignInput } from './dc-system-design-contracts.js';
@@ -42,7 +43,10 @@ export function storageAlternatives(input: DcDesignInput, volts: number) {
     const manufacturerMax =
       conditional?.kind === 'battery_bank'
         ? conditional.max_parallel
-        : record.battery.allowed_parallel_count?.max;
+        : (record.battery.allowed_parallel_count?.max ??
+          (series_count === 1 && record.battery.pure_axis_permissions?.parallel
+            ? record.battery.pure_axis_permissions.parallel.max
+            : undefined));
     const maximum = Math.min(Math.floor(cap / series_count), manufacturerMax ?? 1);
     const minimum = Math.max(
       2,
@@ -133,24 +137,26 @@ export function planDcStorageAssembly(
   const permission =
     conditional?.kind === 'battery_bank' && unit
       ? batteryAssemblyPermission(conditional, series, parallel)
-      : unit
-        ? [
-            [series, record.battery?.allowed_series_count],
-            [parallel, record.battery?.allowed_parallel_count],
-          ].some(
-            ([count, range]) =>
-              typeof count === 'number' &&
-              typeof range === 'object' &&
-              range !== null &&
-              (count < range.min || count > range.max),
-          )
-          ? ('blocked' as const)
-          : (series > 1 && parallel > 1) ||
-              !record.battery?.allowed_series_count ||
-              !record.battery.allowed_parallel_count
-            ? ('unresolved' as const)
-            : ('satisfied' as const)
-        : ('unresolved' as const);
+      : unit && record.battery?.pure_axis_permissions
+        ? batteryPureAxisPermission(record.battery.pure_axis_permissions, series, parallel).status
+        : unit
+          ? [
+              [series, record.battery?.allowed_series_count],
+              [parallel, record.battery?.allowed_parallel_count],
+            ].some(
+              ([count, range]) =>
+                typeof count === 'number' &&
+                typeof range === 'object' &&
+                range !== null &&
+                (count < range.min || count > range.max),
+            )
+            ? ('blocked' as const)
+            : (series > 1 && parallel > 1) ||
+                !record.battery?.allowed_series_count ||
+                !record.battery.allowed_parallel_count
+              ? ('unresolved' as const)
+              : ('satisfied' as const)
+          : ('unresolved' as const);
   return {
     schema_version: 'dc-storage-proposal.v1' as const,
     component_id: record.id,

@@ -11,6 +11,7 @@ import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { measuredAcNetwork } from './ac-measured-network.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 import { fittedSplitPhasePoint } from './ac-split-phase.js';
 import { fittedPowerAssistPoint } from './ac-power-assist.js';
 import { statusOf } from './nominal-domain-semantics.js';
@@ -77,6 +78,7 @@ export function planWithFittedAcLoss(
   complete = false,
   bankVoltage?: number,
   chargeDisabled = false,
+  terminalRating?: TerminalRatingResolver,
 ) {
   if (system.requirements.coordinated_inverters?.arrangement === 'same_phase_parallel')
     return fittedParallelInverterPoint(
@@ -87,6 +89,7 @@ export function planWithFittedAcLoss(
       plan,
       bankVoltage,
       Boolean(event),
+      terminalRating,
     );
   if (system.requirements.split_phase)
     return fittedSplitPhasePoint(
@@ -98,6 +101,7 @@ export function planWithFittedAcLoss(
       event,
       bankVoltage,
       dispatchedChargerW,
+      terminalRating,
     );
   if (
     system.requirements.power_assist &&
@@ -114,9 +118,20 @@ export function planWithFittedAcLoss(
       dispatchedChargerW,
       bankVoltage,
       chargeDisabled,
+      terminalRating,
     );
   const evaluate = (chargerW: number) =>
-    fittedAcOperatingPoint(system, point, catalog, measurements, plan, event, chargerW, complete);
+    fittedAcOperatingPoint(
+      system,
+      point,
+      catalog,
+      measurements,
+      plan,
+      event,
+      chargerW,
+      complete,
+      terminalRating,
+    );
   const maximum = fittedAcOperatingPoint(
     system,
     point,
@@ -126,6 +141,7 @@ export function planWithFittedAcLoss(
     event,
     plan.available_charger_input_w,
     complete,
+    terminalRating,
   );
   const maximumCharger = plan.available_charger_input_w;
   let capacity =
@@ -330,6 +346,7 @@ export function fittedAcOperatingPoint(
   scheduled?: Event,
   chargerInputW = 0,
   complete = false,
+  terminalRating?: TerminalRatingResolver,
 ) {
   const { requirements: design } = system;
   const inverterId = system.arrangement === 'combined' ? 'ac.combined' : 'ac.inverter';
@@ -434,6 +451,7 @@ export function fittedAcOperatingPoint(
     scheduled !== undefined,
     (rating) => !!timely(rating),
     complete,
+    terminalRating,
   );
   type Section = ReturnType<typeof measuredAcNetwork>['sections'][number];
   const routes = loads.map((load) => ({

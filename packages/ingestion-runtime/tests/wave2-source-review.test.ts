@@ -8,6 +8,7 @@ import { join, dirname, resolve, basename } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateComponentLibraryRecord } from '@expedition/engineering-core';
 import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
+import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { IngestionJobService } from '../src/job-service.js';
 import { FileIngestionJobStore } from '../src/job-store.js';
@@ -106,16 +107,22 @@ function intent(p: ReviewReadyProductionIngest): HumanAdjudicationIntent {
   };
 }
 describe('Wave 2 native source to durable human correction', () => {
-  it.each(['external shunt', 'direct current'] as const)(
+  it.each(['external shunt', 'direct current', 'direct current without ambient'] as const)(
     'admits an independently reviewed shunt measurement scope or direct path through the installed monitor consumer (%s)',
     async (path) => {
-      const direct = path === 'direct current';
-      const [model, part] = direct ? ['Juniper Panel Meter', 'JM-10'] : ['Birch Gauge', 'BG-18'];
+      const direct = path !== 'external shunt';
+      const conditioned = path !== 'direct current without ambient';
+      const [model, part] = !conditioned
+        ? ['Juniper Lantern Meter', 'JM-11']
+        : direct
+          ? ['Juniper Panel Meter', 'JM-10']
+          : ['Birch Gauge', 'BG-18'];
       const rows = direct
         ? [
             [
               'Accuracy of current measurement',
-              '±0.08 % of reading; range -10 to 10 A; ambient 10 to 40 °C',
+              '±0.08 % of reading; range -10 to 10 A' +
+                (conditioned ? '; ambient 10 to 40 °C' : ''),
             ],
             ['Measurement circuit domain', 'DC'],
           ]
@@ -172,7 +179,7 @@ describe('Wave 2 native source to durable human correction', () => {
             : 'add',
           disposition: 'ready',
           rationale: direct
-            ? 'The direct measurement specification gives the DC quantity, denominator, range and ambient.'
+            ? 'The direct measurement specification names the DC quantity and denominator and retains every condition stated in the source.'
             : 'The manual gives exact accuracy, separate shunt transfer, circuit domain and measurement ceiling.',
           statements: suggestions.map(({ statement }) => statement),
         },
@@ -218,7 +225,7 @@ describe('Wave 2 native source to durable human correction', () => {
       type Monitoring = NonNullable<
         Parameters<typeof bindInstalledOperating>[2]['uses'][number]['monitoring']
       >;
-      const compare = (monitoring: Monitoring) =>
+      const compare = (monitoring: Monitoring, sourceRecord = record) =>
         bindInstalledOperating(
           {
             architecture: {
@@ -252,7 +259,7 @@ describe('Wave 2 native source to durable human correction', () => {
             },
             assumptions: [],
           },
-          [record],
+          [sourceRecord],
           {
             version: 'installed-operating-scenario.v1',
             uses: [
@@ -276,17 +283,41 @@ describe('Wave 2 native source to durable human correction', () => {
         const scoped = compare(current);
         const strict = compare({ ...current, max_error_percent: 0.05 });
         const outside = compare({ ...current, measured_value: 11 });
+        const missingAmbient = compare({ ...current, temperature_c: undefined });
+        const pendingAuthority = compare(current, pending.record as typeof record);
         expect(status(scoped, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
         expect(status(strict, 'measurement_accuracy_bound')).toBe('BLOCKED');
         expect(status(outside, 'measurement_accuracy_conditions_applicability_unknown')).toBe(
           'UNRESOLVED',
         );
-        captureEngineeringProof('ordinary-fitted-monitor-direct-current', {
-          publication: source,
-          approval,
-          record,
-          outcomes: { scoped, strict, outside },
-        });
+        expect(status(pendingAuthority, 'measurement_accuracy_authority_unresolved')).toBe(
+          'UNRESOLVED',
+        );
+        expect(status(pendingAuthority, 'measurement_accuracy_bound')).toBeUndefined();
+        if (conditioned)
+          expect(
+            status(missingAmbient, 'measurement_accuracy_conditions_applicability_unknown'),
+          ).toBe('UNRESOLVED');
+        else {
+          expect(status(missingAmbient, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+          expect(missingAmbient.warnings).toContainEqual(
+            expect.objectContaining({
+              code: 'published_rating_conditions_unstated',
+              instance_id: 'monitor',
+            }),
+          );
+        }
+        captureEngineeringProof(
+          conditioned
+            ? 'ordinary-fitted-monitor-direct-current'
+            : 'ordinary-fitted-monitor-unstated-ambient',
+          {
+            publication: source,
+            approval,
+            record,
+            outcomes: { scoped, strict, outside, missingAmbient, pendingAuthority },
+          },
+        );
         return;
       }
       const current: Monitoring = {
@@ -460,6 +491,150 @@ describe('Wave 2 native source to durable human correction', () => {
     expect(verified.record.ports).toEqual(preview.candidate?.ports);
     expect(verified.record.power_paths).toEqual(preview.candidate?.power_paths);
   });
+
+  it('admits reviewed wording only in the source-named recurring battery duty', async () => {
+    const nominalRows = [
+      ['DC bidirectional power port bank', '21 to 29 VDC'],
+      ['Battery discharge service: Port', 'bank'],
+      ['Battery discharge service: Terminal voltage', '21 to 29 VDC'],
+      ['Battery discharge service: Cell temperature', '0 to 40 °C'],
+      ['Battery discharge service: State of charge', '20 to 80 %'],
+      ['Battery discharge service: BMS state', 'Requires reported discharge permission'],
+      ['Battery discharge service: Continuous current', '30 A'],
+      ['Battery recurring discharge duty pulse: Port', 'bank'],
+      [
+        'Battery recurring discharge duty pulse: Operating envelope',
+        'Same as continuous discharge service',
+      ],
+      ['Battery recurring discharge duty pulse: Maximum current', '50 A'],
+      ['Battery recurring discharge duty pulse: Maximum duration', '5 s'],
+    ];
+    const label = 'Battery recurring discharge duty pulse: Permitted spacing between starts';
+    const wording = `${label}: 45 s.`;
+    const paragraphs = nominalRows.map(([name, value]) => `<p>${name}: ${value}.</p>`).join('');
+    const source = `<html><head><script type="application/ld+json">${JSON.stringify({
+      '@graph': [
+        { '@type': 'Organization', name: 'Invented Labs', url: 'https://example.test' },
+        { '@type': 'Product', name: 'Frost Bank', sku: 'FB-45' },
+      ],
+    })}</script></head><body><main><h1>Frost Bank</h1>${paragraphs}<p>${wording}</p></main></body></html>`;
+    const f = await fixture(source, 'Frost Bank', 'FB-45');
+    expect(f.p.bridge.candidate?.component_data.battery_discharge_service).toBeUndefined();
+    const document = f.p.document_extractions.find((entry) =>
+      entry.blocks.some((block) => block.content === wording),
+    )!;
+    const cite = (quote: string) => ({
+      document_id: document.id,
+      block_id: document.blocks.find(({ content }) => content === quote)!.id,
+      quote,
+    });
+    const statement = (label: string, value: string, composition_label: string) => {
+      const wording = `${label}: ${value}.`;
+      return {
+        label,
+        value,
+        wording,
+        citations: [cite(wording)],
+        applicability: { relationship: 'text_heading' as const, citation: cite('Frost Bank') },
+        mapping: {
+          kind: 'component_structure' as const,
+          target: 'component_structure' as const,
+          composition_label,
+        },
+      };
+    };
+    const request = (duty: string) => ({
+      expected_review_snapshot: reviewPackageSnapshot(f.p.review_package),
+      actor_label: 'Fictional recurring duty source reviewer',
+      intent: {
+        version: 'human-adjudication.v1' as const,
+        group_id: 'fictional.recurring-spacing',
+        replaces_fact_ids: [],
+        action: 'add' as const,
+        disposition: 'ready' as const,
+        rationale: 'Compare spacing from the retained exact duty to the recurrence input.',
+        statements: [
+          ...nominalRows.map(([name, value]) => statement(name, value, name)),
+          statement(
+            label,
+            '45 s',
+            `Battery recurring discharge duty ${duty}: Minimum repeat interval`,
+          ),
+        ],
+      },
+    });
+    const wrong = await f.service.previewHumanAdjudication(f.job.id, request('other'));
+    expect(wrong.candidate?.battery_discharge_service).toMatchObject({ continuous_a: 30 });
+    expect(wrong.candidate?.battery_discharge_service).not.toHaveProperty('timed');
+    const reviewed = await f.service.recordHumanAdjudication(f.job.id, request('pulse'));
+    const replay = await f.make().getJob(f.job.id);
+    expect(artifactDigest(replay)).toBe(artifactDigest(reviewed));
+    expect(replay.approval).toBeUndefined();
+    const prepared = replay.preparation;
+    if (prepared?.status !== 'review_ready') throw Error('Expected the reviewed candidate');
+    expect(prepared.bridge.candidate?.component_data.battery_discharge_service).toHaveProperty(
+      'timed.minimum_repeat_interval_s',
+      45,
+    );
+    const approval = {
+      schema_version: '1.0' as const,
+      artifact_kind: 'approval' as const,
+      id: 'approval.fictional.frost-bank',
+      review_package: artifactReference('review_package', prepared.review_package),
+      review_package_snapshot: reviewPackageSnapshot(prepared.review_package),
+      semantic_snapshot: prepared.review_package.semantic_snapshot,
+      reviewer_id: 'fixture.admission-reviewer',
+      reviewed_at: '2026-10-14T00:00:00Z',
+      decision: 'approved' as const,
+      promotion_decisions: {
+        approved_fields: ['ports', 'battery_discharge_service'],
+        evidence_acknowledged: true,
+        product_role: 'battery' as const,
+        category: 'battery' as const,
+      },
+    };
+    await f.service.submitApproval(f.job.id, approval);
+    const destinationRoot = join(f.root, 'canonical');
+    await mkdir(destinationRoot);
+    const finalization = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
+    expect(finalization.final_result?.write_result.status).toBe('written');
+    const before = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(before.current).toBe(false);
+    await f.service.verifyEngineering(
+      f.job.id,
+      destinationRoot,
+      before.snapshot,
+      'Fictional battery engineering verifier',
+    );
+    const after = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
+    expect(after.current).toBe(true);
+    const point = {
+      port_id: 'bank',
+      cell_temperature_c: 20,
+      soc: { min: 0.3, max: 0.7 },
+      bms_discharge_permission: 'confirmed' as const,
+      nominal_bank_voltage_v: 24,
+      maximum_feeder_drop_v: 0.5,
+      series_count: 1,
+      active_strings: 1,
+      timed: { duration_s: 5, minimum_repeat_interval_s: 45 },
+    };
+    const duty = missionBatteryLimit(after.record, point);
+    expect(missionBatteryLimit(before.record, point).status).toBe('unresolved');
+    expect(duty).toMatchObject({ status: 'satisfied', maximum_bus_w: 1025 });
+    captureEngineeringProof('ic1-reviewed-recurring-discharge', {
+      publication: source,
+      prepared: prepared.preparation_revision,
+      approval,
+      write_status: finalization.final_result?.write_result.status,
+      verification: after.record.engineering_verification_history,
+      point,
+      duty,
+    });
+    // The fixture runs multiple durable reconstructions over the exact source
+    // and separately writes and verifies the candidate. Full-suite worker
+    // contention can exceed the default timeout for an individual test.
+  }, 30_000);
 
   it('fails the separately invoked retained-byte replay on tampered or missing private snapshots', async () => {
     const f = await fixture();

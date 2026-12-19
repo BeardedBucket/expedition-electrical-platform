@@ -781,7 +781,7 @@ export function previewHumanMapping(
       fail(
         'This observation has material operating context that its selected contract cannot retain.',
       );
-    const values = parseSourceObservations(target, s.label, s.value, s.unit);
+    const values = parseSourceObservations(target, s.label, s.value, s.unit, true);
     if (
       !values ||
       values.length !== 1 ||

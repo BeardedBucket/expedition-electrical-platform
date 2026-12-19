@@ -2,11 +2,13 @@ import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import type { JsonValue } from './contracts.js';
 import type { QualifiedFactArtifact } from './production-contracts.js';
 import { composeSplitDuty, splitDutyGroup } from './production-ac-split-duty.js';
+import { readAcCarryScope } from './production-ac-residual.js';
 
 type Equipment = NonNullable<ComponentLibraryRecord['ac_equipment']>;
 type ContactRange = NonNullable<Equipment['contact_operating_ranges']>[string];
 type Service = NonNullable<NonNullable<Equipment['inversion']>['timed']>;
 type Input = NonNullable<NonNullable<Equipment['inversion']>['timed_dc']>;
+export const AC_CONTACT_SCOPE_REVISION = 'production-ac-contact-scope.v1';
 
 const number = '(\\d+(?:\\.\\d+)?)';
 const kind =
@@ -35,9 +37,16 @@ export function composeAcDuty(
   facts: readonly QualifiedFactArtifact[],
   operating: Record<string, JsonValue>,
   owned: (fact: QualifiedFactArtifact) => boolean,
+  scopedContacts = false,
 ): { contact_operating_ranges?: Record<string, ContactRange> } | undefined {
   const contacts: Record<string, ContactRange> = {};
-  const contactTimed = new Map<string, NonNullable<ContactRange['service_transient']>>();
+  const contactTimed = new Map<
+    string,
+    {
+      service: NonNullable<ContactRange['service_transient']>;
+      ambient?: ContactRange['voltage_v'];
+    }
+  >();
   const seen = new Set<string>();
   for (const fact of facts.filter((item) => !splitDutyGroup(item))) {
     const label = kind.exec(sourceLabel(fact));
@@ -45,9 +54,13 @@ export function composeAcDuty(
     if (!label || !group || seen.has(group) || !owned(fact) || fact.metadata.source_unit)
       return undefined;
     seen.add(group);
-    const raw = String(fact.metadata.raw_value).trim();
+    let raw = String(fact.metadata.raw_value).trim();
     const contact = label[3]?.toLowerCase();
     if (contact) {
+      const scope = readAcCarryScope(raw, scopedContacts);
+      if (!scope) return undefined;
+      const { ambient } = scope;
+      raw = scope.text;
       if (label[4].toLowerCase() === 'timed service') {
         const profile = new RegExp(
           `^${number}\\s*A RMS for ${number}\\s*s; minimum repeat interval ${number}\\s*s$`,
@@ -56,7 +69,10 @@ export function composeAcDuty(
         if (!profile) return undefined;
         const [maximum_a, maximum_s, minimum_repeat_interval_s] = profile.slice(1).map(Number);
         if (![maximum_a, maximum_s, minimum_repeat_interval_s].every(positive)) return undefined;
-        contactTimed.set(contact, { maximum_a, maximum_s, minimum_repeat_interval_s });
+        contactTimed.set(contact, {
+          service: { maximum_a, maximum_s, minimum_repeat_interval_s },
+          ambient,
+        });
       } else {
         const members = /^([^;]+);\s*([^;]+);\s*(.+)$/i.exec(raw);
         const voltage_v = members && range(members[1].trim(), 'VAC');
@@ -65,7 +81,12 @@ export function composeAcDuty(
           members && new RegExp(`^${number}\\s*A RMS$`, 'i').exec(members[3].trim());
         const continuous_a = Number(continuous?.[1]);
         if (!voltage_v || !frequency_hz || !positive(continuous_a)) return undefined;
-        contacts[contact] = { voltage_v, frequency_hz, continuous_a };
+        contacts[contact] = {
+          voltage_v,
+          frequency_hz,
+          continuous_a,
+          ...(ambient ? { attribute_conditions: { continuous_a: { ambient_c: ambient } } } : {}),
+        };
       }
       continue;
     }
@@ -89,10 +110,21 @@ export function composeAcDuty(
       target[voltage ? 'output_voltage_v' : 'output_frequency_hz'] = bounds;
     }
   }
-  for (const [contact, timed] of contactTimed) {
+  for (const [contact, { service, ambient }] of contactTimed) {
     const previous = contacts[contact];
     if (!previous) return undefined;
-    contacts[contact] = { ...previous, service_transient: timed };
+    contacts[contact] = {
+      ...previous,
+      service_transient: service,
+      ...(ambient
+        ? {
+            attribute_conditions: {
+              ...previous.attribute_conditions,
+              service_transient: { ambient_c: ambient },
+            },
+          }
+        : {}),
+    };
   }
   if (!composeSplitDuty(facts.filter(splitDutyGroup), operating, owned)) return undefined;
   return Object.keys(contacts).length ? { contact_operating_ranges: contacts } : {};

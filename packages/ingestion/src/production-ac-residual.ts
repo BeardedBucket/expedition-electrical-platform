@@ -11,6 +11,18 @@ export const lineResidualParts = (fact: QualifiedFactArtifact) => {
     return { line: match[1] === 'line 1' ? ('l1' as const) : ('l2' as const), member: match[2] };
 };
 
+/** The ambient suffix conditions the exact AC carry assertion on its row. */
+export function readAcCarryScope(raw: string, supported: boolean) {
+  const suffix =
+    supported && /;\s*ambient\s+(-?\d+(?:\.\d+)?)\s+to\s+(-?\d+(?:\.\d+)?)\s*°c$/i.exec(raw);
+  if (!suffix) return { text: raw };
+  const min = Number(suffix[1]);
+  const max = Number(suffix[2]);
+  return Number.isFinite(min) && Number.isFinite(max) && min <= max
+    ? { text: raw.slice(0, suffix.index), ambient: { min, max } }
+    : undefined;
+}
+
 /** A two-wire differential application owns its sensed line, neutral and two
  * opened paths. The PE route and absence of a downstream bond remain fitted
  * premises. It cannot qualify a line-to-line load. */
@@ -18,6 +30,7 @@ export function composeLineNeutralResidual(
   rows: readonly QualifiedFactArtifact[],
   sourceRef: string,
   owned: (fact: QualifiedFactArtifact) => boolean,
+  scopedCarry = false,
 ): Residual | undefined {
   const members = new Map<string, string>();
   for (const row of rows) {
@@ -43,7 +56,8 @@ export function composeLineNeutralResidual(
   const neutral_point_id = id('sensed neutral terminal');
   const voltage_v = range(members.get('operating voltage'), 'vac');
   const frequency_hz = range(members.get('operating frequency'), 'hz');
-  const continuous_a = amount(members.get('continuous current'), 'a rms');
+  const carrying = readAcCarryScope(members.get('continuous current') ?? '', scopedCarry);
+  const continuous_a = amount(carrying?.text, 'a rms');
   const maximum_trip_current_ma = amount(members.get('maximum trip current'), 'ma');
   const test_current_ma = range(members.get('test current window'), 'ma');
   const maximum_trip_s = amount(members.get('maximum trip time'), 's');
@@ -78,6 +92,7 @@ export function composeLineNeutralResidual(
       voltage_v,
       frequency_hz,
       continuous_a,
+      ...(carrying?.ambient ? { continuous_conditions: { ambient_c: carrying.ambient } } : {}),
       test_waveform: 'sinusoidal_ac',
       test_current_ma,
       maximum_trip_s,

@@ -2,7 +2,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import type { InstalledPowerEdge, InstalledPowerTopology } from './installed-power-topology.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 
 type PassiveEdge = Exclude<InstalledPowerEdge, { kind: 'power_path' }>;
 

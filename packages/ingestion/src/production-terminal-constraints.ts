@@ -5,6 +5,21 @@ import { parseExactUnitValue, resolveUnit } from './units.js';
 
 const terminal =
   /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working (?:dc|ac) voltage|continuous dc current|timed dc service|(?:dc|ac) fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
+const scopedContinuous =
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*continuous (dc|ac) current at ambient$/i;
+const matingDuty =
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*dc mating (working voltage|continuous current(?: at ambient)?|fault energy withstand|maximum conductor temperature)$/i;
+
+export const TERMINAL_ATTRIBUTE_SCOPE_REVISION = 'terminal-attribute-scope.v1';
+export const hasScopedTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
+  scopedContinuous.test(fact.metadata.source_label?.trim() ?? '') ||
+  matingDuty.test(fact.metadata.source_label?.trim() ?? '');
+export const scopedTerminalPointId = (fact: QualifiedFactArtifact) => {
+  const parsed = scopedContinuous.exec(fact.metadata.source_label?.trim() ?? '');
+  return parsed?.[2].toLowerCase() === 'ac' && readConstraint(fact, true, true)
+    ? parsed[1].toLowerCase()
+    : undefined;
+};
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
@@ -22,6 +37,7 @@ type Member = {
   property: string;
   value: JsonValue;
   domain?: 'dc' | 'ac';
+  ambient_c?: { min: number; max: number };
 };
 
 function tokenList(raw: string, pattern = /^[a-z0-9][a-z0-9._-]*$/) {
@@ -90,7 +106,66 @@ export function composeCableConstraints(
 
 // Scope is per physical point. A connector's family/shape is not a mate
 // identity, and a size interval is not permission to insert multiple wires.
-function readConstraint(fact: QualifiedFactArtifact, owned: boolean): Member | undefined {
+function readConstraint(
+  fact: QualifiedFactArtifact,
+  owned: boolean,
+  allowScoped = false,
+): Member | undefined {
+  if (owned && allowScoped) {
+    const sourceLabel = fact.metadata.source_label?.trim() ?? '';
+    const scoped = scopedContinuous.exec(sourceLabel);
+    const mating = matingDuty.exec(sourceLabel);
+    const matingMember = mating?.[2].toLowerCase();
+    if (mating && matingMember !== 'continuous current at ambient') {
+      const units = {
+        'working voltage': ['working_voltage_v', 'VDC'],
+        'continuous current': ['continuous_a', 'A'],
+        'fault energy withstand': ['withstand_a2s', 'A²s'],
+        'maximum conductor temperature': ['maximum_conductor_temperature_c', '°C'],
+      } as const;
+      const [property, unit] = units[matingMember as keyof typeof units];
+      const quantity = /^([+-]?\d+(?:\.\d+)?)\s*(\S+)$/i.exec(
+        String(fact.metadata.raw_value).trim(),
+      );
+      const value = Number(quantity?.[1]);
+      if (
+        !quantity ||
+        fact.metadata.source_unit ||
+        quantity[2].toLowerCase() !== unit.toLowerCase() ||
+        !Number.isFinite(value) ||
+        (unit !== '°C' && value <= 0)
+      )
+        return;
+      return { point: mating[1].toLowerCase(), kind: 'dc_mating', property, value, domain: 'dc' };
+    }
+    const owner = scoped ?? mating;
+    if (owner) {
+      // This statement qualifies current for the named terminal only. It does
+      // not set a permissible ambient range for the complete terminal row.
+      const raw = String(fact.metadata.raw_value).trim();
+      const match =
+        /^(\d+(?:\.\d+)?)\s*(A RMS|A)\s+at\s+([+-]?\d+(?:\.\d+)?)\s*(?:to|–)\s*([+-]?\d+(?:\.\d+)?)\s*°C$/i.exec(
+          raw,
+        );
+      const domain = scoped?.[2].toLowerCase() === 'ac' ? 'ac' : 'dc';
+      if (
+        !match ||
+        fact.metadata.source_unit ||
+        (domain === 'ac') !== (match[2].toLowerCase() === 'a rms')
+      )
+        return;
+      const [value, min, max] = [match[1], match[3], match[4]].map(Number);
+      if (![value, min, max].every(Number.isFinite) || value <= 0 || min > max) return;
+      return {
+        point: owner[1].toLowerCase(),
+        kind: mating ? 'dc_mating' : 'termination_rating',
+        property: 'continuous_a',
+        value,
+        domain,
+        ambient_c: { min, max },
+      };
+    }
+  }
   const match = terminal.exec(fact.metadata.source_label?.trim() ?? '');
   if (!match || !owned) return undefined;
   const point = match[1].toLowerCase();
@@ -232,16 +307,21 @@ type Point = { id: string; port_id?: string; connection_kind: string };
  * values. Exact mates cannot be projected until their point, connector identity,
  * polarity, and DC port are owned by the same retained publication.
  */
+const compatible = (a: Member, b: Member) =>
+  deterministicSerialize(a.value) === deterministicSerialize(b.value) &&
+  deterministicSerialize(a.ambient_c ?? null) === deterministicSerialize(b.ambient_c ?? null);
+
 export function qualifyTerminalConstraints(
   facts: readonly QualifiedFactArtifact[],
   points: readonly Point[],
   owned: (fact: QualifiedFactArtifact) => boolean,
   ownsPort: (point: Point, fact: QualifiedFactArtifact, domain: 'dc' | 'ac') => boolean,
+  allowScoped = false,
 ) {
   const accepted: { fact: QualifiedFactArtifact; member: Member }[] = [];
   const held: QualifiedFactArtifact[] = [];
   for (const fact of facts) {
-    const member = readConstraint(fact, owned(fact));
+    const member = readConstraint(fact, owned(fact), allowScoped);
     const point = points.find((point) => point.id === member?.point);
     if (
       !member ||
@@ -261,7 +341,7 @@ export function qualifyTerminalConstraints(
         member.point === entry.member.point &&
         member.kind === entry.member.kind &&
         member.property === entry.member.property &&
-        deterministicSerialize(member.value) !== deterministicSerialize(entry.member.value),
+        !compatible(member, entry.member),
     );
     if (conflicting) held.push(entry.fact);
     return !conflicting;
@@ -287,18 +367,14 @@ export function composeTerminalConstraints(
   sourceRef: string,
   facts: readonly QualifiedFactArtifact[],
   owned: (fact: QualifiedFactArtifact) => boolean,
+  allowScoped = false,
 ) {
-  const values = facts.map((fact) => readConstraint(fact, owned(fact)));
+  const values = facts.map((fact) => readConstraint(fact, owned(fact), allowScoped));
   if (values.some((value) => !value)) return undefined;
   const members = values.filter((value): value is Member => value?.point === point.id);
   if (
     members.some((a) =>
-      members.some(
-        (b) =>
-          a.kind === b.kind &&
-          a.property === b.property &&
-          deterministicSerialize(a.value) !== deterministicSerialize(b.value),
-      ),
+      members.some((b) => a.kind === b.kind && a.property === b.property && !compatible(a, b)),
     )
   )
     return undefined;
@@ -312,6 +388,16 @@ export function composeTerminalConstraints(
   const domains = new Set(members.flatMap(({ domain }) => (domain ? [domain] : [])));
   if (domains.size > 1) return undefined;
   const [domain] = domains;
+  const attributeConditions = (kind: Member['kind']): Record<string, JsonValue> => {
+    const conditions = Object.fromEntries(
+      members.flatMap((member) =>
+        member.kind === kind && member.ambient_c
+          ? [[member.property, { ambient_c: member.ambient_c }]]
+          : [],
+      ),
+    );
+    return Object.keys(conditions).length ? { attribute_conditions: conditions } : {};
+  };
   if (
     Object.keys(mating).length &&
     (point.connection_kind !== 'mating_connector' || !mating.interface_id || !mating.conductor)
@@ -320,8 +406,11 @@ export function composeTerminalConstraints(
   return {
     rating: {
       ...fields('termination_rating'),
+      ...attributeConditions('termination_rating'),
       ...(domain ? { domain } : {}),
     },
-    ...(Object.keys(mating).length ? { mating: { ...mating, source_ref_id: sourceRef } } : {}),
+    ...(Object.keys(mating).length
+      ? { mating: { ...mating, ...attributeConditions('dc_mating'), source_ref_id: sourceRef } }
+      : {}),
   };
 }

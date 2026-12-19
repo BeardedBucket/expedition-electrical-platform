@@ -1,6 +1,7 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { acDemand, coversAcRange } from './ac-design-operating.js';
-import { acTerminalRating, qualifiedAcProfile } from './ac-design-fitting.js';
+import { qualifiedAcProfile } from './ac-design-fitting.js';
+import { installedTerminalRating } from './terminal-rating-applicability.js';
 import { acPredicate } from './ac-rating-applicability.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
@@ -13,10 +14,14 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import {
-  storagePhysicalBinding,
-  type evaluateInstalledStorageAssembly,
-} from './installed-storage-assembly.js';
+  batteryDischargePortLimits,
+  dischargeBmsPermission,
+  dischargeRatingApplicability,
+} from './mission-storage.js';
+import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import { circuitLegResistance, type ConductorLeg, type Termination } from './installed-circuit.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import type { RoutePower } from './routed-current.js';
 
@@ -220,7 +225,7 @@ export function evaluateInstalledAcStartup(
       topology.source_protection?.physical_endpoints?.find((row) => row.endpoint_id === endpoint)
         ?.binding_id ?? '',
     );
-  const termRating = (term: Termination) => {
+  const termRating = (term: Termination, ambient: number | undefined) => {
     const binding = physical(term.endpoint_id);
     const record = binding
       ? componentFor(binding.instance_id)
@@ -232,12 +237,12 @@ export function evaluateInstalledAcStartup(
       record &&
       context.canUse(record, 'connection_points.' + term.point_id) &&
       term.mating_verified === true
-        ? acTerminalRating(record, point)
+        ? installedTerminalRating(context, record, point, ambient)
         : undefined;
     return rating;
   };
-  const termLimit = (term: Termination): CircuitLimit => {
-    const rating = termRating(term);
+  const termLimit = (term: Termination, ambient: number | undefined): CircuitLimit => {
+    const rating = termRating(term, ambient);
     return {
       owner: term.endpoint_id + '/' + (term.point_id ?? '?'),
       evidence_id: rating?.source_ref_ids.join(',') ?? 'unestablished',
@@ -264,6 +269,7 @@ export function evaluateInstalledAcStartup(
     port: string,
     ambient: number,
     voltage: number,
+    ambientAssumption: string,
   ) => {
     const spec = context.canUse(device, 'circuit_protection')
       ? device.circuit_protection
@@ -275,8 +281,14 @@ export function evaluateInstalledAcStartup(
               row.domain === 'dc' &&
               row.use === 'primary' &&
               row.working_voltage_v >= voltage &&
-              contains(row.ambient_c, ambient) &&
-              !row.additional_conditions?.length &&
+              (context.currentTerminalRatings || row.rating_environment_basis
+                ? publishedProtectionEnvironment(
+                    row,
+                    projectWitness(context, ambientAssumption) ? ambient : undefined,
+                  ).status === 'applicable'
+                : row.ambient_c &&
+                  contains(row.ambient_c, ambient) &&
+                  !row.additional_conditions?.length) &&
               row.breaker?.line_port_id === port &&
               row.source_ref_ids.length > 0 &&
               row.source_ref_ids.every((id) => device.source_refs?.some((ref) => ref.id === id)),
@@ -310,18 +322,48 @@ export function evaluateInstalledAcStartup(
         const memberTemps = request.requirements.functional_engineering?.uses.find(
           (use) => use.instance_id === member.instance_id,
         )?.temperature_c;
-        const conditions =
-          usable && validState
-            ? contains(usable.cell_temperature_c, inventory.cell_temperature_c) &&
-              coversAcRange(usable.soc, {
-                min:
-                  Math.min(inventory.starting_wh, inventory.ending_wh) /
-                  inventory.accessible_capacity_wh,
-                max:
-                  Math.max(inventory.starting_wh, inventory.ending_wh) /
-                  inventory.accessible_capacity_wh,
+        const declared = assembly.point.member_discharge;
+        const statedMemberTemp =
+          usable?.fitted_limit_version &&
+          declared &&
+          projectWitness(context, declared.assumption_id)
+            ? declared.cell_temperature_c
+            : undefined;
+        const fittedTemp = memberTemps ?? statedMemberTemp;
+        const modeledSoc = {
+          min:
+            Math.min(inventory.starting_wh, inventory.ending_wh) / inventory.accessible_capacity_wh,
+          max:
+            Math.max(inventory.starting_wh, inventory.ending_wh) / inventory.accessible_capacity_wh,
+        };
+        const applicability =
+          usable?.condition_basis && validState
+            ? dischargeRatingApplicability(usable, {
+                soc: modeledSoc,
+                cell_temperature_c: fittedTemp,
               })
             : undefined;
+        const conditions =
+          usable &&
+          !usable.condition_basis &&
+          validState &&
+          inventory.cell_temperature_c !== undefined
+            ? contains(usable.cell_temperature_c, inventory.cell_temperature_c) &&
+              coversAcRange(usable.soc, modeledSoc)
+            : undefined;
+        for (const warning of applicability?.warnings ?? [])
+          context.warnings.push({ ...warning, instance_id: member.instance_id });
+        const temperatureWitness = usable?.condition_basis
+          ? usable.cell_temperature_c
+            ? fittedTemp === undefined || inventory.cell_temperature_c === undefined
+              ? undefined
+              : fittedTemp === inventory.cell_temperature_c &&
+                (statedMemberTemp === undefined || statedMemberTemp === fittedTemp)
+            : true
+          : fittedTemp === undefined
+            ? undefined
+            : fittedTemp === inventory.cell_temperature_c &&
+              (statedMemberTemp === undefined || statedMemberTemp === fittedTemp);
         const proof = qualifyCircuitServiceEvent(event(currentA), [
           {
             owner: member.instance_id,
@@ -330,19 +372,66 @@ export function evaluateInstalledAcStartup(
             ...(usable?.timed ? { service_transient: usable.timed } : {}),
           },
         ]);
+        const fittedLimits =
+          usable?.fitted_limit_version === 'battery-discharge-fitted-limits.v1'
+            ? batteryDischargePortLimits(record, usable, {
+                duration_s: startup.duration_s,
+                ...(interval === undefined ? {} : { minimum_repeat_interval_s: interval }),
+              })
+            : undefined;
+        if (usable?.fitted_limit_version) consume(record, 'ports', record.ports, ids);
+        const fittedPortStatus: PassportStatus = !usable?.fitted_limit_version
+          ? 'satisfied'
+          : !fittedLimits
+            ? 'unresolved'
+            : fittedLimits.absolute_a !== undefined && currentA > fittedLimits.absolute_a
+              ? 'blocked'
+              : fittedLimits.circuit_duty_unestablished ||
+                  (fittedLimits.circuit_a !== undefined && currentA > fittedLimits.circuit_a)
+                ? 'unresolved'
+                : 'satisfied';
+        const occurrence = ac.fitted_operating?.scheduled_event;
+        const observations = usable?.fitted_limit_version
+          ? inventory.member_discharge_observations?.filter(
+              (item) =>
+                (occurrence
+                  ? occurrence.status === 'satisfied' &&
+                    occurrence.load_id === load.id &&
+                    item.start_h === occurrence.start_h
+                  : item.start_h === undefined) &&
+                item.load_id === load.id &&
+                item.duration_s === startup.duration_s &&
+                item.minimum_repeat_interval_s === interval &&
+                item.source === ac.point.source &&
+                item.bank_binding_id === assembly.bank_binding_id &&
+                item.instance_id === member.instance_id &&
+                item.port_id === member.port_id &&
+                projectWitness(context, item.assumption_id),
+            )
+          : undefined;
+        const observedPermission = usable?.fitted_limit_version
+          ? observations?.length === 1
+            ? observations[0]!.permission
+            : undefined
+          : inventory.bms_discharge_permission;
         scope(
           'member.' + member.instance_id,
           statusOf([
             acPredicate(
               usable
-                ? usable.port_id === member.port_id && usable.bms === 'permits_discharge'
+                ? usable.port_id === member.port_id &&
+                    !(usable.condition_basis && observedPermission === 'inhibited') &&
+                    dischargeBmsPermission(usable.bms, observedPermission)
                 : undefined,
             ),
-            acPredicate(conditions),
-            acPredicate(
-              memberTemps === undefined ? undefined : memberTemps === inventory.cell_temperature_c,
-            ),
+            usable?.condition_basis
+              ? applicability?.status === 'applicable'
+                ? 'satisfied'
+                : 'unresolved'
+              : acPredicate(conditions),
+            acPredicate(temperatureWitness),
             usable?.additional_conditions?.length ? 'unresolved' : 'satisfied',
+            fittedPortStatus,
             proof.status,
           ]),
           'Every conducting member and its BMS must independently support its bounded string current, loading voltage, SOC, temperature, duration and recovery.',
@@ -350,6 +439,13 @@ export function evaluateInstalledAcStartup(
             proof,
             published: usable ?? null,
             modeled_soc_wh: [inventory.starting_wh, inventory.ending_wh],
+            ...(applicability ? { rating_applicability: applicability } : {}),
+            ...(usable?.fitted_limit_version
+              ? {
+                  fitted_port: fittedLimits ?? null,
+                  discharge_permission_observations: observations ?? [],
+                }
+              : {}),
           },
           ids,
         );
@@ -362,8 +458,8 @@ export function evaluateInstalledAcStartup(
       const cableProofs = string.wires.map((wire) =>
         qualifyCircuitServiceEvent(event(currentA), [
           legLimit(wire.id, wire.leg),
-          termLimit(wire.from),
-          termLimit(wire.to),
+          termLimit(wire.from, assembly.ambient_c),
+          termLimit(wire.to, assembly.ambient_c),
         ]),
       );
       const dropOhms = string.wires.map((wire) => resistance(wire.leg));
@@ -380,6 +476,7 @@ export function evaluateInstalledAcStartup(
             protective.line_port_id,
             assembly.ambient_c,
             max,
+            assembly.assumption_id,
           ),
         });
       scope(
@@ -471,6 +568,7 @@ export function evaluateInstalledAcStartup(
         context.bindings.get(edge.from)?.port_id ?? '',
         assembly.ambient_c,
         batteryMax ?? timed.voltage_v.max,
+        assembly.assumption_id,
       );
       const proof = qualifyCircuitServiceEvent(event(current), [], { application: app });
       scope(
@@ -499,9 +597,15 @@ export function evaluateInstalledAcStartup(
         ? [run.outgoing]
         : undefined;
     const terms = [...(run?.terminations ?? []), ...(run?.return_terminations ?? [])];
+    const ambientAt = (term: Termination) => {
+      const thermal = (term.conductor === 'negative' ? run?.return_leg : run?.outgoing)?.thermal;
+      return thermal && projectWitness(context, thermal.assumption_id)
+        ? thermal.ambient_c
+        : undefined;
+    };
     const proof = qualifyCircuitServiceEvent(event(current), [
       ...(pair ? pair.map((leg, index) => legLimit(id + '.' + index, leg)) : []),
-      ...terms.map(termLimit),
+      ...terms.map((term) => termLimit(term, ambientAt(term))),
     ]);
     const ohms = pair && pair.map(resistance);
     if (ohms && ohms.every((value) => value !== undefined))
@@ -517,7 +621,7 @@ export function evaluateInstalledAcStartup(
         ),
         proof.status,
         ...terms.map((term) => {
-          const rating = termRating(term);
+          const rating = termRating(term, ambientAt(term));
           return acPredicate(
             rating?.working_voltage_v === undefined || batteryMax === undefined
               ? undefined

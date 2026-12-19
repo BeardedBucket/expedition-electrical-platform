@@ -55,7 +55,14 @@ import { isProductionComponentStructure } from './production-component-structure
 
 export interface ProductionCandidateBridgeInput {
   readonly preparation_revision?:
-    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
+    | 'engineering-ingestion-contract.v5'
+    | 'engineering-ingestion-contract.v6'
+    | 'engineering-ingestion-contract.v7'
+    | 'engineering-ingestion-contract.v8'
+    | 'engineering-ingestion-contract.v9'
+    | 'engineering-ingestion-contract.v10'
+    | 'engineering-ingestion-contract.v11'
+    | 'engineering-ingestion-contract.v12';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -186,7 +193,13 @@ const projectSource = (
   const claim = applicableIdentity(
     fact,
     input.intake,
-    input.preparation_revision === 'engineering-ingestion-contract.v6',
+    input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v8' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v12',
   );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
   const publisher = capture.source_provenance?.publisher;
@@ -427,7 +440,13 @@ export const buildProductionProductCandidate = (
                   'product role',
                   'dimension scope',
                   'physical scope',
-                  ...(input.preparation_revision === 'engineering-ingestion-contract.v6'
+                  ...(input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v8' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v12'
                     ? ['battery type']
                     : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),

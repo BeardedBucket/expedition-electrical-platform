@@ -42,7 +42,14 @@ export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
   readonly preparation_revision?:
-    'engineering-ingestion-contract.v5' | 'engineering-ingestion-contract.v6';
+    | 'engineering-ingestion-contract.v5'
+    | 'engineering-ingestion-contract.v6'
+    | 'engineering-ingestion-contract.v7'
+    | 'engineering-ingestion-contract.v8'
+    | 'engineering-ingestion-contract.v9'
+    | 'engineering-ingestion-contract.v10'
+    | 'engineering-ingestion-contract.v11'
+    | 'engineering-ingestion-contract.v12';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -662,8 +669,43 @@ export const buildReviewedSemanticInterpretation = (
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
   input.preparation_revision === 'engineering-ingestion-contract.v5' ||
-  input.preparation_revision === 'engineering-ingestion-contract.v6'
-    ? buildProductionSemanticProposals(input, undefined, true, true, true, true, true)
+  input.preparation_revision === 'engineering-ingestion-contract.v6' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v8' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+  input.preparation_revision === 'engineering-ingestion-contract.v12'
+    ? buildProductionSemanticProposals(
+        input,
+        undefined,
+        true,
+        true,
+        true,
+        true,
+        true,
+        input.preparation_revision === 'engineering-ingestion-contract.v7' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v8' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v12',
+        input.preparation_revision === 'engineering-ingestion-contract.v8' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v12',
+        input.preparation_revision === 'engineering-ingestion-contract.v9' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v12',
+        input.preparation_revision === 'engineering-ingestion-contract.v10' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v12',
+        input.preparation_revision === 'engineering-ingestion-contract.v11' ||
+          input.preparation_revision === 'engineering-ingestion-contract.v12',
+        input.preparation_revision === 'engineering-ingestion-contract.v12',
+      )
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(
           input,

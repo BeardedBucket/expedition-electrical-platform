@@ -1,5 +1,9 @@
 import { batteryRouteCurrent, type RoutePower } from './routed-current.js';
-import { batteryAssemblyBasis, batteryDischargeBasis } from './conditional-engineering.js';
+import {
+  batteryAssemblyBasis,
+  batteryDischargeBasis,
+  batteryPureAxisPermission,
+} from './conditional-engineering.js';
 import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
 import { deriveNativeBatteryUnit, deriveBatteryBank } from './battery-power.js';
 import { directPowerToCurrent } from './calculations.js';
@@ -13,6 +17,27 @@ import type { InstalledSystemContext } from './installed-system-context.js';
 import { statusOf, dcKind } from './installed-system-context.js';
 import { serializePassportValue } from './passport-integrity.js';
 import { evaluateProjectOwnedDemand } from './project-demand-evaluation.js';
+import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
+
+const publishedConsumptionBasis = 'published-consumption-applicability.v1';
+
+export function currentConsumptionRatingInput(
+  input: WholeSystemEvaluationInput,
+): WholeSystemEvaluationInput {
+  const topology = input.architecture.power_topology;
+  return !topology.consumption_rating_basis &&
+    input.requirements.load_states.some(
+      ({ power }) => power.kind === 'component' && power.qualified_value_id !== undefined,
+    )
+    ? {
+        ...input,
+        architecture: {
+          ...input.architecture,
+          power_topology: { ...topology, consumption_rating_basis: publishedConsumptionBasis },
+        },
+      }
+    : input;
+}
 
 /** Exclusive device-state schedules. Device-side demand is distinct from battery-side energy/losses. */
 export const evaluateInstalledScheduledDemand = (
@@ -39,6 +64,8 @@ export const evaluateInstalledScheduledDemand = (
     const factIds: string[] = [];
     const assumptionIds: string[] = [];
     let powerW: number | undefined;
+    const currentRating = context.topology.consumption_rating_basis === publishedConsumptionBasis;
+    let ratingApplicability: unknown;
     if (state.power.kind === 'requirement') {
       if (!assumptions.has(state.power.assumption_id))
         throw new TypeError('Load power references a missing assumption.');
@@ -70,14 +97,71 @@ export const evaluateInstalledScheduledDemand = (
           bank && domain.nominal_voltage_v !== undefined
             ? domain.nominal_voltage_v / bank.series_count
             : domain.nominal_voltage_v;
+        const actual = state.power.context;
+        const voltage = actual?.supply_voltage_v ?? unitSupplyVoltage;
+        const display = qualifiers.display;
+        const statedVoltage = qualifiers.supply_voltage_v;
+        const installedDisplay = actual?.display;
+        // The schedule already owns the device state. The publication owns its
+        // measurement basis. Only independently asserted installation conditions
+        // need to be matched, without copying the publication to project input.
+        const coveredDisplay =
+          !display ||
+          (display.state === installedDisplay?.state &&
+            (display.state === 'off' ||
+              display.brightness_percent === undefined ||
+              (installedDisplay.state === 'on' &&
+                installedDisplay.brightness_percent === display.brightness_percent)));
+        const coveredVoltage =
+          statedVoltage === undefined || (voltage !== undefined && statedVoltage === voltage);
+        const actualConsistent =
+          (actual?.operating_state === undefined || actual.operating_state === state.state) &&
+          (actual?.electrical_domain === undefined ||
+            actual.electrical_domain === dcKind(domain)) &&
+          (actual?.supply_voltage_v === undefined ||
+            unitSupplyVoltage === undefined ||
+            actual.supply_voltage_v === unitSupplyVoltage);
+        if (currentRating)
+          ratingApplicability = {
+            qualified_value_id: observed.id,
+            published: qualifiers,
+            state_matches: stateMatches,
+            domain_matches: qualifiers.electrical_domain === dcKind(domain),
+            unit_voltage_v: voltage ?? null,
+            voltage_scope:
+              statedVoltage === undefined
+                ? 'unstated'
+                : voltage === undefined
+                  ? 'unconfirmed'
+                  : coveredVoltage
+                    ? 'covered'
+                    : 'outside_scope',
+            display_scope: !display
+              ? 'unstated'
+              : !installedDisplay
+                ? 'unconfirmed'
+                : coveredDisplay
+                  ? 'covered'
+                  : 'outside_scope',
+            project_context_consistent: actualConsistent,
+          };
         if (
           stateMatches &&
-          contextMatches &&
-          qualifiers.supply_voltage_v === unitSupplyVoltage &&
+          (currentRating
+            ? actualConsistent && coveredVoltage && coveredDisplay
+            : contextMatches && qualifiers.supply_voltage_v === unitSupplyVoltage) &&
           qualifiers.electrical_domain === dcKind(domain) &&
           (!bank || bindingStates.get(binding.id) === 'satisfied')
-        )
+        ) {
           powerW = observed.value;
+          if (currentRating && statedVoltage === undefined)
+            context.warnings.push({
+              code: 'published_rating_conditions_unstated',
+              instance_id: binding.instance_id,
+              message:
+                'The published device-state consumption has no stated supply voltage. Actual consumption can depend on the operating supply.',
+            });
+        }
       }
     } else if (state.state === 'active') {
       powerW = consume(
@@ -136,7 +220,7 @@ export const evaluateInstalledScheduledDemand = (
       powerW === undefined
         ? 'State power lacks applicable reviewed evidence; missing consumption is not zero.'
         : 'State energy uses explicit duration and power.',
-      state,
+      ratingApplicability ? { ...state, rating_applicability: ratingApplicability } : state,
       factIds,
       assumptionIds,
       {
@@ -408,16 +492,44 @@ export const evaluateInstalledBatteryBanks = (
         );
       }
     }
+    const purePermission = component.battery?.pure_axis_permissions
+      ? consume(
+          component,
+          'battery.pure_axis_permissions',
+          component.battery.pure_axis_permissions,
+          factIds,
+        )
+      : undefined;
+    const pure = purePermission
+      ? batteryPureAxisPermission(purePermission, bank.series_count, bank.parallel_count)
+      : undefined;
+    if (pure && !governed && pure.status !== 'satisfied') {
+      decide(
+        'bank:' + bank.id,
+        pure.status,
+        'bank_topology',
+        'The independently published pure arrangement must support the exact selected counts.',
+        bank,
+        factIds,
+      );
+      continue;
+    }
+    // Nominal bank arithmetic uses the proven pure permission. Installed
+    // routing, member identity, matching and sharing keep their own gates.
     const series = governed
       ? assembly === 'satisfied'
         ? { min: 1, max: governed.max_series }
         : undefined
-      : legacySeries;
+      : pure?.status === 'satisfied'
+        ? pure.series
+        : legacySeries;
     const parallel = governed
       ? assembly === 'satisfied'
         ? { min: 1, max: governed.max_parallel }
         : undefined
-      : legacyParallel;
+      : pure?.status === 'satisfied'
+        ? pure.parallel
+        : legacyParallel;
     const energyWh = consume(
       component,
       'battery.nominal_energy_wh',
@@ -434,7 +546,7 @@ export const evaluateInstalledBatteryBanks = (
       factIds,
     );
     const native =
-      (!!request.requirements.operating_point || !!governed) &&
+      (!!request.requirements.operating_point || !!governed || pure?.status === 'satisfied') &&
       bank.series_count === 1 &&
       bank.parallel_count === 1;
     if (

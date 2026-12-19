@@ -349,12 +349,19 @@ export function evaluateInstalledSourceDrafts(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledSourceDraftScenario,
+  currentTerminalRatings = true,
 ) {
   const binding = bindInstalledSourceDrafts(input, catalog, scenario);
   const content = {
     version: 'installed-source-draft-evaluation.v1' as const,
     binding,
-    passport: evaluateInstalledSystem(binding.input, catalog),
+    passport: evaluateInstalledSystem(
+      binding.input,
+      catalog,
+      undefined,
+      undefined,
+      currentTerminalRatings,
+    ),
   };
   return { ...content, digest: passportDigest(content) };
 }
@@ -366,6 +373,7 @@ export function replayInstalledSourceDrafts(raw: unknown) {
     r.binding.original_input,
     r.binding.catalog,
     r.binding.scenario,
+    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
   );
   if (serializePassportValue(rebuilt) !== serializePassportValue(raw))
     throw Error('Source draft replay mismatch');

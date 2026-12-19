@@ -424,6 +424,54 @@
                       },
                       {
                         "type": "object",
+                        "required": ["id", "kind", "chemistry", "provenance"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                            "maxLength": 512
+                          },
+                          "kind": { "const": "battery_chemistry" },
+                          "chemistry": { "enum": ["flooded_lead_acid", "agm", "gel", "lifepo4"] },
+                          "provenance": {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["kind", "pointer"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": { "const": "requirement" },
+                                    "pointer": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 4096
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "required": ["kind", "decision_id"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": { "const": "generation_decision" },
+                                    "decision_id": {
+                                      "type": "string",
+                                      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                                      "maxLength": 512
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "minItems": 1
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
                         "required": [
                           "id",
                           "kind",

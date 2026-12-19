@@ -19,10 +19,13 @@ import {
   type FunctionalEngineeringResult,
 } from '../../engineering-core/src/engineering-functions.js';
 import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
+import { evaluateFunctionalPortRequirement } from '../../engineering-core/src/functional-port-evaluation.js';
 import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
+import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
+import type { ComponentLibraryRecord } from '../../engineering-core/src/component-library.js';
 import { prepareHtmlProduct } from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
@@ -578,7 +581,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Incoming service', '12 A RMS maximum. 57 to 63 Hz.'],
         ['Charging service', '22 to 29 VDC, maximum 9 A continuously.'],
         ['Battery feed for inverter', '20 to 30 VDC.'],
-        ['Emergency line service', '120 volts RMS, 60 Hz, 720 W and 900 VA. One phase.'],
+        ['Emergency line service', '120 volts RMS, 60 Hz and 900 VA. One phase.'],
+        ['Inverter continuous real output', '720 W at an ambient temperature from 0 to 35 °C.'],
+        ['Inverter absolute real output', 'Never exceed 760 W in inverter operation.'],
         ['Transfer contacts', 'Line-through capacity 10 A RMS.'],
         [
           'Ground relay sequence',
@@ -642,7 +647,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           undefined,
           'ac',
         ],
-        ['inversion-watts', 'output_power', 720, 'W', 'continuous', 'output', undefined, 'ac'],
+        [
+          'inversion-watts',
+          'output_power',
+          720,
+          'W',
+          'continuous',
+          'output',
+          [{ key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 35 } }],
+          'ac',
+        ],
+        ['inversion-hard-limit', 'output_power', 760, 'W', 'absolute', 'output', undefined, 'ac'],
         [
           'inversion-va',
           'output_apparent_power',
@@ -746,6 +761,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       fittedBond = 'open' as const as 'open' | 'closed',
       verified = true,
       mode = 'charging' as const as 'charging' | 'inversion',
+      ambient = 25 as number | null,
+      outputPower = 600,
     } = {}) => {
       const input = structuredClone(project.input);
       delete input.requirements.operational_plan;
@@ -792,9 +809,12 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
               direction: 'forward',
               input_voltage_v: 24,
               output_voltage_v: 120,
-              output_power_w: 600,
-              apparent_power_va: 750,
-              power_factor: 0.8,
+              output_power_w: outputPower,
+              apparent_power_va: outputPower,
+              power_factor: 1,
+              ...(ambient === null
+                ? {}
+                : { temperature_point: 'ambient' as const, temperature_c: ambient }),
               frequency_hz: 60,
               ac_relationship: 'single_phase',
               neutral_bond_state: fittedBond,
@@ -805,7 +825,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ...project.catalog,
         verified ? equipment.verified : equipment.unverified,
       ]);
-      return { input, result: passport.functional_engineering! };
+      return {
+        input: passport.input,
+        result: passport.functional_engineering!,
+        warnings: passport.result.warnings,
+      };
     };
     const selected = run();
     const status = ({ result }: typeof selected, id: string) => {
@@ -841,6 +865,33 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(status(inverting, 'neutral_bond')).toBe('satisfied');
     expect(status(inverting, 'apparent_power')).toBe('satisfied');
     expect(status(unverified, 'ac_acceptance_configuration')).toBe('unresolved');
+    const unknownAmbient = run({ mode: 'inversion', ambient: null });
+    const outsideAmbient = run({ mode: 'inversion', ambient: 40 });
+    const hardExceeded = run({ mode: 'inversion', ambient: null, outputPower: 761 });
+    expect(status(inverting, 'real_power')).toBe('satisfied');
+    expect(status(unknownAmbient, 'real_power')).toBe('unresolved');
+    expect(status(outsideAmbient, 'real_power')).toBe('unresolved');
+    expect(status(hardExceeded, 'real_power')).toBe('blocked');
+    const realPower = ({ result }: typeof inverting) =>
+      result.checks.find(({ id }) => id === 'shoremate-use.real_power')!.rating_applicability;
+    const continuous = (point: typeof inverting) =>
+      realPower(point)?.ratings.find(({ fact_id }) => fact_id === 'spx-41.inversion-watts');
+    expect(continuous(inverting)).toMatchObject({
+      state: 'applied',
+      conditions: [{ status: 'covered', operating: 25, value: { min: 0, max: 35 } }],
+    });
+    expect(continuous(unknownAmbient)?.conditions[0]?.status).toBe('unconfirmed');
+    expect(continuous(outsideAmbient)?.conditions[0]?.status).toBe('outside_scope');
+    expect(realPower(hardExceeded)?.hard_restriction_fact_ids).toEqual([
+      'spx-41.inversion-hard-limit',
+    ]);
+    expect(inverting.warnings).toContainEqual(
+      expect.objectContaining({
+        instance_id: 'shoremate',
+        code: 'published_rating_conditions_unstated',
+        message: expect.stringContaining('apparent_power'),
+      }),
+    );
     captureEngineeringProof('ordinary-fitted-functional-shore-budget', {
       manufacturer_review: equipment.review,
       admitted_product: equipment.verified,
@@ -853,6 +904,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         unintendedBond,
         inverting,
         unverified,
+        unknownAmbient,
+        outsideAmbient,
+        hardExceeded,
       },
     });
   });
@@ -875,7 +929,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Outgoing landing', 'WAYS is the two-circuit output group.'],
         [
           'Mandatory feeder protection',
-          'The upstream protective device must be rated at or below 30 A.',
+          'At ambient temperatures from 0 to 50 °C the upstream protective device must be rated at or below 30 A.',
         ],
         ['Suggested feeder fuse', 'For the standard light-duty build, a 20 A fuse is recommended.'],
         ['Main distribution conditions', 'Distribution strip ambient rating 0 to 50 °C.'],
@@ -895,7 +949,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'A',
           'installation',
           'input',
-          forDistribution,
+          [
+            ...forDistribution,
+            { key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 50 } },
+          ],
         ],
         [
           'strip-ambient',
@@ -1102,6 +1159,14 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'input',
         ],
         [
+          'recommended-incoming-fuse',
+          'upstream_protection_recommended',
+          25,
+          'A',
+          'recommended',
+          'input',
+        ],
+        [
           'feed-layout',
           'functional_terminal_role',
           'distribution.input',
@@ -1160,6 +1225,174 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     });
     expect(maximumOnly.atMaximum.comparison).toBe('SATISFIED');
     expect(maximumOnly.aboveMaximum).toMatchObject({ comparison: 'BLOCKED', status: 'BLOCKED' });
+
+    const control = project.catalog.find(({ id }) => id === 'fixture.operational.ocpd')!;
+    const { engineering_verification_history: _history, ...protector } = control;
+    const feederFuse = {
+      ...protector,
+      id: 'fixture.feeder.ocpd',
+      product_role: 'fuse',
+      source_refs: [{ id: 'fixture.feeder-nameplate', content_hash: 'sha256:' + 'a'.repeat(64) }],
+      circuit_protection: {
+        kind: 'fuse',
+        form_factor: 'fixture-cartridge',
+        protection_id: 'ocpd',
+        applications: [
+          {
+            domain: 'dc',
+            source_ref_ids: ['fixture.feeder-nameplate'],
+            ambient_c: { min: 0, max: 50 },
+            working_voltage_v: 60,
+            continuous_a: 32,
+            nominal_a: 40,
+            standard: 'Independent synthetic comparison',
+            use: 'primary',
+            interruption: {
+              prospective_a: { min: 100, max: 500 },
+              voltage_v: { min: 12, max: 60 },
+            },
+          },
+        ],
+      },
+    } satisfies ComponentLibraryRecord;
+    const compareFitted = (
+      admitted: typeof panel.verified,
+      {
+        boundPort = 'source.feed',
+        verified = true,
+        ambient = 25 as number | null,
+        nameplate = true,
+      } = {},
+    ) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      delete input.requirements.functional_engineering;
+      const topology = input.architecture.power_topology;
+      const nominalControl = nameplate
+        ? feederFuse
+        : {
+            ...feederFuse,
+            circuit_protection: {
+              ...feederFuse.circuit_protection,
+              applications: feederFuse.circuit_protection.applications.map(
+                ({ nominal_a: _nameplate, ...application }) => application,
+              ),
+            },
+          };
+      const breaker = verified
+        ? verifySyntheticRecord(nominalControl)
+        : { ...nominalControl, verification_status: 'unverified' as const };
+      const relation = breaker.conductive_relationships![0]!;
+      input.architecture.installation.component_instances!.push(
+        { id: 'panel', component_id: admitted.id, status: 'selected' },
+        { id: 'panel-protector', component_id: breaker.id, status: 'selected' },
+      );
+      topology.bindings.push(
+        { id: 'panel.in', instance_id: 'panel', port_id: boundPort, domain_id: 'house' },
+        {
+          id: 'ocpd.in',
+          instance_id: 'panel-protector',
+          port_id: relation.participants[0]!.id,
+          domain_id: 'house',
+        },
+        {
+          id: 'ocpd.out',
+          instance_id: 'panel-protector',
+          port_id: relation.participants[1]!.id,
+          domain_id: 'house',
+        },
+      );
+      topology.edges.push(
+        { kind: 'wire', id: 'panel-feed', from: 'house', to: 'ocpd.in' },
+        {
+          kind: 'conductive',
+          id: 'incoming-protector',
+          from: 'ocpd.in',
+          to: 'ocpd.out',
+          instance_id: 'panel-protector',
+          relationship_id: relation.id,
+        },
+        { kind: 'wire', id: 'panel-incoming', from: 'ocpd.out', to: 'panel.in' },
+      );
+      input.requirements.supplies.push({
+        id: 'panel-supply',
+        from: 'house',
+        to: 'panel.in',
+        edge_ids: ['panel-feed', 'incoming-protector', 'panel-incoming'],
+        required_power_w: 48,
+      });
+      topology.installed_circuits = [
+        {
+          supply_id: 'panel-supply',
+          protective_edge_id: 'incoming-protector',
+          assumption_id: 'hypothetical',
+          working_voltage_v: { min: 24, max: 24 },
+          continuous_load_a: 2,
+          ...(ambient === null ? {} : { ambient_c: ambient }),
+          maximum_drop_v: 1,
+          runs: [],
+          sizing: {
+            coverage_assumption_id: 'hypothetical',
+            backfeed: 'unknown',
+            cases: [
+              {
+                id: 'panel-service',
+                direction: 'forward',
+                sources: [{ binding_id: 'ocpd.out', envelope_id: 'undeclared-source-envelope' }],
+                loads: [{ binding_id: 'panel.in', envelope_id: 'undeclared-load-envelope' }],
+              },
+            ],
+            project_scope: 'feeder',
+            feeder: {
+              distribution_endpoint_id: 'panel.in',
+              demands: [{ demand_id: 'panel.in', maximum_power_w: 48 }],
+            },
+          },
+        },
+      ];
+      return evaluateInstalledSystem(input, [...project.catalog, admitted, breaker]);
+    };
+    const atCeiling = compareFitted(standalone.verified);
+    const aboveCeiling = compareFitted(panel.verified);
+    const wrongEndpoint = compareFitted(standalone.verified, { boundPort: 'source.ways' });
+    const missingAuthority = compareFitted(standalone.verified, { verified: false });
+    const missingNameplate = compareFitted(standalone.verified, { nameplate: false });
+    const missingAmbient = compareFitted(panel.verified, { ambient: null });
+    const outsideAmbient = compareFitted(panel.verified, { ambient: 51 });
+    const comparison = (proof: typeof atCeiling) =>
+      proof.decisions.find(
+        ({ id }) => id === 'circuit:incoming-protector:upstream-protector-ceiling',
+      );
+    expect(comparison(atCeiling)).toMatchObject({
+      status: 'satisfied',
+      inputs: { protector_nameplate_a: 40, maximum_upstream_protection_a: 40 },
+    });
+    expect(atCeiling.result.warnings).toContainEqual(
+      expect.objectContaining({ code: 'published_upstream_protector_recommendation' }),
+    );
+    expect(comparison(aboveCeiling)).toMatchObject({
+      status: 'blocked',
+      inputs: {
+        protector_nameplate_a: 40,
+        maximum_upstream_protection_a: 30,
+        source_applicability: [
+          expect.objectContaining({
+            conditions: expect.arrayContaining([
+              expect.objectContaining({
+                key: 'ambient_temperature_c',
+                status: 'covered',
+              }),
+            ]),
+          }),
+        ],
+      },
+    });
+    expect(comparison(wrongEndpoint)?.status).toBe('unresolved');
+    expect(comparison(missingAuthority)?.status).toBe('unresolved');
+    expect(comparison(missingNameplate)?.status).toBe('unresolved');
+    expect(comparison(missingAmbient)?.status).toBe('unresolved');
+    expect(comparison(outsideAmbient)?.status).toBe('unresolved');
+    expect(atCeiling.result.status).not.toBe('satisfied');
     captureEngineeringProof('ordinary-fitted-distribution-ways', {
       manufacturer_review: panel.review,
       admitted_product: panel.verified,
@@ -1178,6 +1411,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         unverified,
         highAmbient,
       },
+    });
+    captureEngineeringProof('ordinary-distribution-upstream-protection', {
+      panel_publications: [panel.review, standalone.review],
+      protector_fixture: verifySyntheticRecord(feederFuse),
+      atCeiling,
+      aboveCeiling,
+      wrongEndpoint,
+      missingAuthority,
+      missingNameplate,
+      missingAmbient,
+      outsideAmbient,
     });
   });
 
@@ -1208,6 +1452,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Function', 'Measures battery current through the remote shunt.'],
         ['PWR terminals', 'Supply the meter electronics between 18 and 30 VDC.'],
         ['SIG terminals', 'Read the shunt voltage. The nominal 200 A element develops 50 mV.'],
+        ['Measurement operating range', '−80 to +80 A at an ambient temperature of 0 to 35 °C.'],
         ['Measurement magnitude limit', '100 A'],
       ],
       [
@@ -1224,6 +1469,15 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['supply-voltage', 'input_voltage_range', { min: 18, max: 30 }, 'V', 'operating', 'input'],
         ['current', 'reference_shunt_current', 200, 'A', 'nominal', 'none'],
         ['drop', 'reference_shunt_drop', 50, 'mV', 'nominal', 'none'],
+        [
+          'measurement-range',
+          'measurement_current_range',
+          { min: -80, max: 80 },
+          'A',
+          'operating',
+          'input',
+          [{ key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 35 } }],
+        ],
         ['measurement', 'shunt_measurement_max', 100, 'A', 'absolute', 'input'],
       ],
       [
@@ -1341,7 +1595,13 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     ]);
 
     const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
-    const run = (dwell: number, closed: boolean, calibrated: boolean, verified: boolean) => {
+    const run = (
+      dwell: number,
+      closed: boolean,
+      calibrated: boolean,
+      verified: boolean,
+      { supplyV = 24, measuredA = 2.5, ambient = 25 as number | null, contactA = 2.5 } = {},
+    ) => {
       const input = structuredClone(project.input);
       delete input.requirements.operational_plan;
       input.architecture.installation.component_instances!.push(
@@ -1357,9 +1617,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           function_id: 'function.monitor',
           mode: 'measurement',
           direction: 'forward',
-          input_voltage_v: 24,
-          measured_current_a: 2.5,
-          measured_drop_mv: 0.625,
+          input_voltage_v: supplyV,
+          measured_current_a: measuredA,
+          measured_drop_mv: (measuredA * 50) / 200,
+          temperature_point: 'ambient',
+          ...(ambient !== null ? { temperature_c: ambient } : {}),
           installed_shunt: {
             current_a: 200,
             drop_mv: 50,
@@ -1375,7 +1637,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           mode: 'switching',
           direction: 'forward',
           input_voltage_v: 24,
-          current_a: 2.5,
+          current_a: contactA,
           automatic_switch: {
             control_voltage_v: 24,
             sensed_voltage_v: 19,
@@ -1415,6 +1677,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     const premature = run(4, false, false, true);
     const wrongState = run(5, true, true, true);
     const unverified = run(5, false, true, false);
+    const missingAmbient = run(5, false, true, true, { ambient: null });
+    const outsideAmbient = run(5, false, true, true, { ambient: 40 });
+    const aboveLimit = run(5, false, true, true, { ambient: null, measuredA: -101 });
+    const wrongSupply = run(5, false, true, true, { supplyV: 17 });
+    const excessContactDuty = run(4, false, true, true, { contactA: 41 });
     const check = (passport: typeof selected, id: string) => {
       const result = passport.functional_engineering!;
       const value = result.checks.find((check) => check.id === id);
@@ -1422,8 +1689,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       return functionalCheckStatus(value!, result.version);
     };
     for (const id of [
+      'monitor-use.input_voltage',
       'monitor-use.shunt_configuration',
       'monitor-use.measurement_limit',
+      'monitor-use.measurement_range',
       'monitor-use.calibration',
       'battery-sense.relationship',
     ])
@@ -1434,6 +1703,32 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(check(wrongState, 'switch-use.automatic_state')).toBe('blocked');
     expect(check(unverified, 'switch-use.automatic_state')).toBe('unresolved');
     expect(check(unverified, 'monitor-use.measurement_limit')).toBe('unresolved');
+    for (const held of [missingAmbient, outsideAmbient]) {
+      expect(check(held, 'monitor-use.measurement_range')).toBe('unresolved');
+      expect(check(held, 'monitor-use.measurement_limit')).toBe('satisfied');
+      expect(check(held, 'monitor-use.input_voltage')).toBe('satisfied');
+    }
+    expect(check(aboveLimit, 'monitor-use.measurement_range')).toBe('unresolved');
+    expect(check(aboveLimit, 'monitor-use.measurement_limit')).toBe('blocked');
+    expect(check(wrongSupply, 'monitor-use.input_voltage')).toBe('blocked');
+    expect(check(excessContactDuty, 'switch-use.contact_current')).toBe('blocked');
+    expect(check(excessContactDuty, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(selected.result.warnings).toContainEqual(
+      expect.objectContaining({
+        code: 'published_rating_conditions_unstated',
+        message: expect.stringContaining('switch-use.contact_current'),
+      }),
+    );
+    const measurementRating = selected.functional_engineering!.checks.find(
+      ({ id }) => id === 'monitor-use.measurement_range',
+    )!.rating_applicability;
+    expect(measurementRating?.ratings).toMatchObject([
+      {
+        fact_id: 'nm-44.measurement-range',
+        state: 'applied',
+        conditions: [{ status: 'covered', operating: 25, value: { min: 0, max: 35 } }],
+      },
+    ]);
     captureEngineeringProof('ordinary-fitted-functional-terminal-roles', {
       meter: meter.review,
       relay: relay.review,
@@ -1441,6 +1736,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       held_calibration: premature.functional_engineering,
       incorrect_switch_state: wrongState.functional_engineering,
       before_engineering_verification: unverified.functional_engineering,
+      unconfirmed_measurement_ambient: missingAmbient.functional_engineering,
+      outside_measurement_ambient: outsideAmbient.functional_engineering,
+      independent_measurement_excess: aboveLimit.functional_engineering,
+      incompatible_supply: wrongSupply.functional_engineering,
+      independent_contact_excess: excessContactDuty.functional_engineering,
     });
   });
 
@@ -2273,7 +2573,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         '<p>Rated conversion overload delivers 150 W and 13 A for up to 5 seconds. This is 125% of continuous output. Recovery requires 30 seconds at half continuous load or less.</p>',
         '<p>From 1000 m up to 4000 m, lower the ambient upper limit by 3 °C for each 1000 m of additional elevation.</p>',
         '<p>Continuous output at 50 °C effective ambient is 100% of the 120 W rating. At 70 °C effective ambient use 50%. With the elevation correction applied, interpolate in a straight line between those two points.</p>',
-        '<p>Service mode is forward only and requires firmware 1.15 or later.</p>',
+        '<p>Service mode is forward only and requires firmware 1.15 or later. In that mode the output is rated for up to 96 W continuous at 0 to 40 °C ambient. Accepts 20 to 28 V DC up to 8 A, with 11 to 13 V DC output up to 10 A continuous.</p>',
       ].join('');
       const prepared = await prepare('10 A', '', await root(), publication);
       const { runtime } = service(storage, prepared);
@@ -2391,7 +2691,55 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       const ratedLoad = { key: 'load', value: 'rated', unit: 'text' };
       const peakTime = { key: 'duration_s', value: 5, unit: 's' };
       const sourceScope = (f: ReturnType<typeof fact>) => ({ ...f, mode: 'all' });
+      const serviceLimits = directional
+        ? [
+            fact(
+              'fixture.service.input-voltage',
+              'mode_source_voltage_range',
+              { min: 20, max: 28 },
+              'V',
+              'operating',
+              'input',
+            ),
+            fact(
+              'fixture.service.output-voltage',
+              'mode_receiving_voltage_range',
+              { min: 11, max: 13 },
+              'V',
+              'operating',
+              'output',
+            ),
+            fact(
+              'fixture.service.input-current',
+              'mode_source_current_limit',
+              8,
+              'A',
+              'continuous',
+              'input',
+            ),
+            fact(
+              'fixture.service.output-current',
+              'mode_current_limit',
+              10,
+              'A',
+              'continuous',
+              'output',
+            ),
+          ].map((row) => ({ ...row, mode: 'service' }))
+        : [];
       const measures = [
+        ...serviceLimits,
+        ...(directional
+          ? [
+              {
+                ...fact('fixture.service.power', 'output_power', 96, 'W', 'continuous', 'output'),
+                mode: 'service',
+                conditions: [
+                  { key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 40 } },
+                ],
+              },
+            ]
+          : []),
         {
           ...fact('fixture.continuous', 'output_power', 120, 'W', 'continuous', 'output'),
           conditions: referenceConditions,
@@ -2756,7 +3104,12 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         rationale:
           'The converter application sheet gives distinct rated conversion, timed recovery, elevation applicability and forward service requirements.',
         supporting_fact_ids: directional
-          ? ['fixture.mode', 'fixture.firmware']
+          ? [
+              'fixture.mode',
+              'fixture.firmware',
+              'fixture.service.power',
+              ...serviceLimits.map(({ id }) => id),
+            ]
           : measures.map(({ id }) => id),
         contracts: {
           version: 'functional-product-preparation.v2' as const,
@@ -2834,6 +3187,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
                         to_port_id: 'source.out',
                         source_fact_ids: ['fixture.mode'],
                         firmware_min_fact_id: 'fixture.firmware',
+                        source_voltage_range_fact_id: 'fixture.service.input-voltage',
+                        receiver_voltage_range_fact_id: 'fixture.service.output-voltage',
+                        maximum_input_current_fact_id: 'fixture.service.input-current',
+                        maximum_current_fact_id: 'fixture.service.output-current',
                         interlocks: [],
                         requires_return_path: false,
                       },
@@ -2926,11 +3283,68 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         expect(outcomes.current?.truth).toBe('YES');
         expect(outcomes.earlier?.truth).toBe('NO');
         expect(outcomes.unknown?.truth).toBe('UNKNOWN');
+        const fitted = (
+          output_power_w: number,
+          temperature_c?: number,
+          firmware_version?: string,
+        ) =>
+          evaluateFunctionalPortRequirement(
+            {
+              version: 'functional-engineering.v2',
+              rating_applicability: 'functional-rating-applicability.v1',
+              uses: [
+                {
+                  id: 'service',
+                  instance_id: 'converter',
+                  function_id: 'function.dc_converter',
+                  power_path_id: 'mode.service',
+                  mode: 'service',
+                  direction: 'forward',
+                  input_voltage_v: 24,
+                  output_voltage_v: 12,
+                  output_power_w,
+                  current_a: output_power_w / 12,
+                  efficiency_assumption: {
+                    fraction: 0.8,
+                    rationale: 'Fictional fitted project loss premise',
+                  },
+                  temperature_point: 'ambient',
+                  ...(temperature_c === undefined ? {} : { temperature_c }),
+                  mode_state: {
+                    enabled: true,
+                    input_current_limit_a: 8,
+                    output_current_limit_a: 10,
+                    ...(firmware_version ? { firmware_version } : {}),
+                  },
+                  conditions: [],
+                },
+              ],
+            },
+            [{ id: 'converter', component_id: product.id }],
+            [product],
+            'converter',
+            'source.out',
+            'power',
+            output_power_w,
+            undefined,
+            'mode.service',
+          );
+        const published_service = {
+          covered: fitted(96, 24, '1.15'),
+          firmware_unconfirmed: fitted(96, 24),
+          outside_scope: fitted(96, 41, '1.15'),
+          operating_point_over_limit: fitted(97, 24),
+        };
+        expect(published_service.covered?.status).toBe('satisfied');
+        expect(published_service.firmware_unconfirmed?.status).toBe('unresolved');
+        expect(published_service.outside_scope?.status).toBe('unresolved');
+        expect(published_service.operating_point_over_limit?.status).toBe('blocked');
         captureEngineeringProof('ordinary-functional-firmware', {
           publication: capture.source?.body.text,
           approval: authorized,
           record: product,
           outcomes,
+          published_service,
         });
         return;
       }
