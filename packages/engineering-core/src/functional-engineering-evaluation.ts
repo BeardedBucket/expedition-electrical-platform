@@ -8,11 +8,22 @@ import { evaluateOperatingHeadroom } from './operating-headroom.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import {
   evaluateFunctionalDiagnostic,
+  functionalRatingApplicabilityBasis,
   functionalCheckStatus,
   type FunctionalEngineeringCheck,
   type FunctionalEngineeringContext,
   type FunctionalEngineeringResult,
 } from './engineering-functions.js';
+
+/** Keep the interpretation in the request for exact selector and Passport
+ * reconstruction. Older stored functional inputs retain their existing shape. */
+export function currentFunctionalRatingContext(
+  context: FunctionalEngineeringContext,
+): FunctionalEngineeringContext {
+  return context.version === 'functional-engineering.v2' && !context.rating_applicability
+    ? { ...context, rating_applicability: functionalRatingApplicabilityBasis }
+    : context;
+}
 
 /** Backend authority boundary shared by selection and installation. Structural
  * profile validation remains browser-portable and cannot import the Node snapshot

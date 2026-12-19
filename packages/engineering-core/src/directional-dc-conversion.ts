@@ -1,4 +1,22 @@
 import type { ComponentLibraryRecord, ComponentPowerPath } from './component-library.js';
+import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
+
+export const directionalRatingBasis = 'directional-rating-applicability.v1';
+
+export function currentDirectionalRatingInput(
+  input: WholeSystemEvaluationInput,
+): WholeSystemEvaluationInput {
+  const topology = input.architecture.power_topology;
+  return topology.directional_dc_conversion?.length && !topology.directional_rating_basis
+    ? {
+        ...input,
+        architecture: {
+          ...input.architecture,
+          power_topology: { ...topology, directional_rating_basis: directionalRatingBasis },
+        },
+      }
+    : input;
+}
 
 export interface InstalledDcConversionPoint {
   readonly edge_id: string;

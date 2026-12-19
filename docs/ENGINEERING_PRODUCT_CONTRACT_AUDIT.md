@@ -7,6 +7,36 @@ starting point for reconciling intended decisions against live behavior.
 
 ## Current reconciliation
 
+### Published functional ratings and fitted feeder limits
+
+The current functional rating interpretation records each selected source fact,
+its stated conditions and the project values used for comparison. A rated-load
+reference describes the publication's test basis. An unstated operating
+condition can produce an advisory without adding a project observation gate.
+The functional trace distinguishes a missing observation, a point outside the
+published scope and an unqualified source assertion. An independent, applicable
+absolute restriction remains enforceable when a sustained rating is held.
+Historical selection and Passport inputs keep their original interpretation.
+
+F06 is an existing distribution decision. The fitted feeder already names its
+distribution endpoint and protector edge. At that edge the evaluator follows
+the declared route to the publication's exact distribution input, stopping at
+the next conversion or protective boundary. It compares the admitted upstream
+protector's nominal amperes with the applicable published ceiling. Sustained
+current, conductor ampacity and interrupting, clearing and withstand ratings
+belong to their independent checks. A feeder recommendation produces an
+advisory and grants no protection credit. A missing nameplate, wrong endpoint
+or missing observation holds the comparison. The ordinary Twinway and Sixway
+controls exercise the stated ambient interval, the 40 A boundary, the 30 A
+ceiling and an independently named protector.
+
+The directed DC proof compares scope, voltage and power on both ports. Known
+excess remains adverse when the independent source-separation premise is
+missing. Exact AC service composition in engineering ingestion v11 permits a
+publication without an extra ambient condition to supply its stated service
+ratings. A separately published equipment ambient range and the fitted
+ambient premises of conductor and protection decisions retain their scope.
+
 ### Battery discharge applicability
 
 This correction applies to B04 and B05 and the `system.mission` and

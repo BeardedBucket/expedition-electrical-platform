@@ -4594,11 +4594,12 @@
         "voltage_v",
         "frequency_hz",
         "waveform",
-        "ambient_c",
         "ports",
         "continuous"
       ],
+      "anyOf": [{ "required": ["ambient_c"] }, { "required": ["rating_environment_basis"] }],
       "properties": {
+        "rating_environment_basis": { "const": "published-ac-service-environment.v1" },
         "role": {
           "enum": [
             "shore",

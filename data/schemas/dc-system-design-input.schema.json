@@ -20,6 +20,7 @@
   ],
   "properties": {
     "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
+    "published_rating_basis": { "const": "published-rating-applicability.v1" },
     "installation_alternatives": {
       "$comment": "The existing design-attempt ceiling is 16 per nominal voltage. This list cannot independently admit an unbounded set of full installation scenarios.",
       "type": "array",

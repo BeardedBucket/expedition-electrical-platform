@@ -2392,7 +2392,13 @@ function evaluateCombination(
     const proofId = input.mission ? passportDigest(recommendationInput) : undefined;
     const recommendation =
       (proofId && repeatedProofs.get(proofId)) ||
-      evaluateRecommendation(recommendationInput, undefined, exactOperatingSnapshot);
+      evaluateRecommendation(
+        recommendationInput,
+        undefined,
+        exactOperatingSnapshot,
+        input.published_rating_basis === 'published-rating-applicability.v1',
+        input.published_rating_basis === 'published-rating-applicability.v1',
+      );
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
     const normative = passport.decisions.filter((d) => d.code === 'project_default_missing');
@@ -3161,12 +3167,21 @@ function buildDcDesign(request: DcDesignInput, current = false) {
         snapshot.house_voltages_v.some((bank) => bank > volts && Number.isSafeInteger(bank / volts))
       );
     });
+  const ratedInput: DcDesignInput =
+    current &&
+    (snapshot.source?.reversible ||
+      snapshot.catalog.some(
+        (record) =>
+          record.engineering_profile?.functional_model?.version === 'functional-engineering.v2',
+      ))
+      ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v1' }
+      : operatingInput;
   const input: DcDesignInput = seriesVoltage
     ? {
-        ...operatingInput,
-        storage: { ...operatingInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
+        ...ratedInput,
+        storage: { ...ratedInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
       }
-    : operatingInput;
+    : ratedInput;
   validate(input);
   if (
     input.fitted_operation?.operating_model === currentFittedOperatingModel &&

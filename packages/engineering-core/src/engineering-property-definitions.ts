@@ -1313,6 +1313,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       ['absolute', 'installation'],
     ),
     property(
+      'distribution.recommended_upstream_protection_a',
+      'upstream_protection_recommended',
+      'A',
+      'current',
+      'number',
+      null,
+      ['recommended'],
+      { directions: ['input'] },
+    ),
+    property(
       'electrical.transfer_current_a',
       'transfer_current,transfer_capacity',
       'A',

@@ -35,6 +35,12 @@ import type {
 import type { InstalledConductorTableWitness, TableConductor } from './conductor-ampacity.js';
 import { protectionPublicationObservations } from './authored-protection.js';
 import {
+  evaluateUpstreamProtection,
+  exactFeederProtectorNameplate,
+  feederPublicationFacts,
+  upstreamProtectionBasis,
+} from './distribution-upstream-protection.js';
+import {
   validTimeCurrentSections,
   type TimeCurrentBounds,
   type TimeCurrentSection,
@@ -852,6 +858,86 @@ export function evaluateInstalledCircuits(
     const applicable =
       ambient === undefined ? [] : rows.filter((row) => within(ambient, row.ambient_c));
     const a = applicable.length === 1 ? applicable[0] : undefined;
+    if (topology.upstream_protection_basis === upstreamProtectionBasis && feederDestination) {
+      const endpoint = bindings.get(feederDestination);
+      const panel = endpoint && componentFor(endpoint.instance_id);
+      const feederFacts = feederPublicationFacts(panel);
+      if (endpoint && panel && feederFacts.length) {
+        const sourcePath = 'engineering_profile.source_specification.facts.';
+        const assertions = feederFacts.flatMap((fact) => {
+          const admitted = consume(panel, sourcePath + fact.id, fact, ids);
+          return admitted ? [admitted] : [];
+        });
+        const model = consume(
+          panel,
+          'engineering_profile.functional_model',
+          panel.engineering_profile?.functional_model,
+          ids,
+        );
+        // The exact circuit must reach the named input before another OCPD or
+        // conversion boundary. A protection witness elsewhere on the system
+        // cannot satisfy this product's incoming-device restriction.
+        const reachesPanel =
+          downstream.at(-1)?.to === endpoint.id &&
+          downstream.every(
+            (edge, index) =>
+              edge?.from === (index === 0 ? protective.to : downstream[index - 1]?.to),
+          ) &&
+          model?.functions.some(
+            (fn) =>
+              fn.kind === 'distribution' &&
+              fn.interfaces.some(
+                ({ port_id, role }) => role === 'input' && port_id === endpoint.port_id,
+              ),
+          );
+        const sourceApplications =
+          spec && spec.kind !== 'fuse_holder'
+            ? spec.applications.filter(
+                (row) => row.domain === domain && owns(owned, row.source_ref_ids),
+              )
+            : [];
+        const nameplate =
+          reachesPanel &&
+          external &&
+          (role === 'fuse' || role === 'breaker') &&
+          (spec?.kind === role || authored?.use === 'primary')
+            ? exactFeederProtectorNameplate(owned, sourceApplications, domain)
+            : undefined;
+        for (const fact of nameplate?.facts ?? []) consume(owned, sourcePath + fact.id, fact, ids);
+        const qualifiedNameplate = nameplate?.facts.every((fact) =>
+          context.canUse(owned, sourcePath + fact.id),
+        )
+          ? nameplate.nominal
+          : undefined;
+        const evaluated = evaluateUpstreamProtection(
+          assertions,
+          circuit,
+          domain,
+          qualifiedNameplate,
+        );
+        if (feederFacts.some(({ quantity }) => quantity === 'upstream_protection_max'))
+          check(
+            'upstream-protector-ceiling',
+            compare(evaluated.result),
+            'Compare the exact upstream protector nameplate with the published mandatory ceiling for the fitted distribution input.',
+            {
+              distribution_binding_id: endpoint.id,
+              protector_instance_id: protective.instance_id,
+              association: reachesPanel ? 'established' : 'unresolved',
+              protector_nameplate_a: qualifiedNameplate ?? null,
+              maximum_upstream_protection_a: evaluated.maximum ?? null,
+              source_applicability: evaluated.rows,
+            },
+          );
+        if (reachesPanel)
+          for (const { value_a } of evaluated.recommendations)
+            context.warnings.push({
+              code: 'published_upstream_protector_recommendation',
+              instance_id: endpoint.instance_id,
+              message: `The distribution input has a published ${value_a} A upstream protection recommendation. The applicable mandatory ceiling is evaluated separately.`,
+            });
+      }
+    }
     // Legacy applications carried one combined rating. Protection-first policy
     // additionally requires a separately identified nameplate rating.
     const ratedOcpd = a?.nominal_a ?? a?.continuous_a;

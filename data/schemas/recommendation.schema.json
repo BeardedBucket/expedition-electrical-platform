@@ -24,7 +24,7 @@
       "const": "1.0.0"
     },
     "engine_revision": {
-      "enum": ["recommendation/1.3.1", "recommendation/1.4.0"]
+      "enum": ["recommendation/1.3.1", "recommendation/1.4.0", "recommendation/1.5.0"]
     },
     "input": {
       "$ref": "urn:expedition-electrical-platform:schema:recommendation-input"

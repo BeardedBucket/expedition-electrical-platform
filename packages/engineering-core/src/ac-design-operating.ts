@@ -79,7 +79,9 @@ export function acEnvironmentalStatus(
       profile.waveform === design.waveform &&
       contains(profile.voltage_v, design.voltage_v) &&
       contains(profile.frequency_hz, design.frequency_hz) &&
-      contains(profile.ambient_c, design.installation.ambient_c) &&
+      (profile.ambient_c
+        ? contains(profile.ambient_c, design.installation.ambient_c)
+        : profile.rating_environment_basis === 'published-ac-service-environment.v1') &&
       (!source ||
         (source.waveform === design.waveform &&
           contains(source.voltage_v, design.voltage_v) &&

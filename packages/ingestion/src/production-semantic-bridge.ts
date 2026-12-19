@@ -42,6 +42,7 @@ import {
 } from './production-pv-member-meaning.js';
 import {
   productionComponentProposals,
+  AC_RATING_ENVIRONMENT_REVISION,
   isProductionComponentStructure,
   COMPONENT_CONSTRAINTS_REVISION,
   BATTERY_BANK_COMPOSITION_REVISION,
@@ -131,6 +132,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
+        AC_RATING_ENVIRONMENT_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -160,6 +162,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
+        AC_RATING_ENVIRONMENT_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -176,6 +179,7 @@ export const buildProductionSemanticProposals = (
   sourceContractV8 = false,
   retainCoefficientObservations = false,
   sourceContractV10 = false,
+  sourceContractV11 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -263,6 +267,7 @@ export const buildProductionSemanticProposals = (
           sourceContractV7,
           sourceContractV8,
           sourceContractV10,
+          sourceContractV11,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

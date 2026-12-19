@@ -899,6 +899,129 @@ describe('E1 fitted reference subproofs', () => {
     }
   }, 30_000);
 
+  it('keeps a published directed limit adverse while source separation remains unresolved', async () => {
+    const model = 'Fictional Brant Directed Converter';
+    const rows = [
+      ['DC input port in', '23 to 25 VDC'],
+      ['DC output port out', '11 to 13 VDC'],
+      ['DC input port in: maximum operating current', '5 A'],
+      ['DC output port out: maximum operating power', '120 W'],
+      ['DC conversion path convert', 'From in to out; isolated'],
+      ['DC conversion path convert: Mode', 'Supply'],
+      ['DC conversion path convert: Input voltage range', '23 to 25 VDC'],
+      ['DC conversion path convert: Output voltage range', '11 to 13 VDC'],
+      ['DC conversion path convert: Maximum input current', '5 A'],
+      ['DC conversion path convert: Maximum input power', '80 W'],
+      ['DC conversion path convert: Maximum output current', '10 A'],
+      ['DC conversion path convert: Maximum output power', '120 W'],
+      ['DC conversion path convert: Fixed efficiency', '80 %'],
+    ] as const;
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-dc-rating-applicability-'));
+    try {
+      const published = await admitTestProduct(
+        await prepareHtmlProduct(model, 'BR-24', rows, 'Fictional Brant Controls'),
+        root,
+        {
+          approved_fields: ['ports', 'power_paths', 'capabilities'],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      expect(published.verified.power_paths?.[0]?.dc_conversion?.maximum_input_w).toBe(80);
+      const base = directionalSource().selection.input;
+      const run = (
+        watts: number,
+        source_separation: 'confirmed' | 'unresolved',
+        record = published.verified,
+        historical?: typeof exactOperatingSnapshot,
+      ) => {
+        const generation = generateArchitectures({
+          ...base.generation.input,
+          requirements: {
+            ...base.generation.input.requirements,
+            loads: base.generation.input.requirements.loads.map((row) => ({
+              ...row,
+              required_power_w: watts,
+            })),
+            operating_point: {
+              version: 'engineering-operating-point.v1',
+              coincident_load_ids: ['load'],
+              external_supplies: [],
+            },
+          },
+        });
+        const candidate = generation.candidates[0]!;
+        const edge = candidate.topology.edges.find(({ kind }) => kind === 'required_power_path')!;
+        const selection = evaluateProductSelection({
+          ...base,
+          generation,
+          candidate_id: candidate.id,
+          corpus: base.corpus.map((value) => (value.id === 'fixture.converter' ? record : value)),
+        });
+        const recommendation = evaluateRecommendation(
+          recommendationRequest([
+            {
+              selection,
+              handoff: {
+                fitted_wiring: {
+                  directional_dc_conversion: [
+                    {
+                      edge_id: edge.id,
+                      mode: 'supply',
+                      enabled: true,
+                      assumption_id: fittedProtectionAssumption.id,
+                      source_separation,
+                    },
+                  ],
+                },
+              },
+            },
+          ]),
+          undefined,
+          historical,
+        );
+        return { selection, recommendation };
+      };
+      const exact = (proof: ReturnType<typeof run>) => proof.recommendation.options[0]!.passport;
+      const check = (proof: ReturnType<typeof run>) =>
+        exact(proof).decisions.find(({ code }) => code === 'independent_directional_dc_conversion');
+      const positive = run(60, 'confirmed');
+      const held = run(60, 'unresolved');
+      const adverse = run(65, 'unresolved');
+      const withheld = run(60, 'confirmed', published.unverified);
+      const historical = run(65, 'unresolved', published.verified, exactOperatingSnapshot);
+      expect(
+        positive.selection.roles.every(({ candidates }) =>
+          candidates.some(({ status }) => status === 'ELIGIBLE'),
+        ),
+      ).toBe(true);
+      expect(check(positive)).toMatchObject({ status: 'satisfied', inputs: { input_power_w: 75 } });
+      expect(check(held)?.status).toBe('unresolved');
+      expect(check(adverse)).toMatchObject({ status: 'blocked', inputs: { input_power_w: 81.25 } });
+      expect(check(withheld)?.status).toBe('unresolved');
+      expect(check(historical)?.status).toBe('unresolved');
+      expect(exact(positive).result.warnings).toContainEqual(
+        expect.objectContaining({ code: 'published_directional_rating_conditions_unstated' }),
+      );
+      expect(parseRecommendation(serializeRecommendation(adverse.recommendation))).toEqual(
+        adverse.recommendation,
+      );
+      expect(parseRecommendation(serializeRecommendation(historical.recommendation))).toEqual(
+        historical.recommendation,
+      );
+      captureEngineeringProof('ordinary-directional-rating-applicability', {
+        review: published.review,
+        positive,
+        held,
+        adverse,
+        withheld,
+        historical,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 30_000);
+
   it('carries separate 24 V and 12 V protection scopes and a 60 W forward point through recommendation', () => {
     const source = directionalSource();
     const request = recommendationRequest([source]);

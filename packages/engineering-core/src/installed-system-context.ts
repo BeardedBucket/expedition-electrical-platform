@@ -1,4 +1,5 @@
 import type { InstalledPowerTopology } from './installed-power-topology.js';
+import { upstreamProtectionBasis } from './distribution-upstream-protection.js';
 import { hasCurrentTimeCurrentPublications } from './protective-device-time-current.js';
 import {
   assertEvaluationContext,
@@ -443,6 +444,14 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (
+    input.requirements.functional_engineering?.rating_applicability ||
+    input.architecture.power_topology.directional_rating_basis ||
+    usesSourceAcRatingEnvironment(input, snapshot)
+  )
+    return 'installed-system-proof/1.38.0';
+  if (input.architecture.power_topology.upstream_protection_basis === upstreamProtectionBasis)
+    return 'installed-system-proof/1.37.0';
   if (input.requirements.operating_point?.version === coincidentDcOperatingPoint)
     return 'installed-system-proof/1.36.0';
   if (input.requirements.battery_banks.some(({ port_voltage_basis }) => port_voltage_basis))
@@ -492,16 +501,54 @@ export function installedProofRuleData(
         ],
       }
     : productRules;
-  return input.requirements.operating_point?.version === coincidentDcOperatingPoint
+  const pointRules =
+    input.requirements.operating_point?.version === coincidentDcOperatingPoint
+      ? {
+          ...batteryRules,
+          version: '1.36.0',
+          assumptions: [
+            ...('assumptions' in batteryRules ? batteryRules.assumptions : []),
+            'At one explicit coincident DC point, shared converter demand applies to both exact ports with the same loss accounting as the individual routes.',
+          ],
+        }
+      : batteryRules;
+  const protectionRules =
+    input.architecture.power_topology.upstream_protection_basis === upstreamProtectionBasis
+      ? {
+          ...pointRules,
+          version: '1.37.0',
+          assumptions: [
+            ...('assumptions' in pointRules ? pointRules.assumptions : []),
+            'Distribution feeder protection compares the exact upstream protector nameplate with the fitted panel input’s applicable published ceiling. Independent fault and normal-duty checks remain required.',
+          ],
+        }
+      : pointRules;
+  return input.requirements.functional_engineering?.rating_applicability ||
+    input.architecture.power_topology.directional_rating_basis ||
+    usesSourceAcRatingEnvironment(input, snapshot)
     ? {
-        ...batteryRules,
-        version: '1.36.0',
+        ...protectionRules,
+        version: '1.38.0',
         assumptions: [
-          ...('assumptions' in batteryRules ? batteryRules.assumptions : []),
-          'At one explicit coincident DC point, shared converter demand applies to both exact ports with the same loss accounting as the individual routes.',
+          ...('assumptions' in protectionRules ? protectionRules.assumptions : []),
+          'Source-qualified functional and directed DC decisions retain rating applicability and independent hard restrictions on the exact fitted operating point.',
         ],
       }
-    : batteryRules;
+    : protectionRules;
+}
+
+function usesSourceAcRatingEnvironment(
+  input: WholeSystemEvaluationInput,
+  records: readonly ComponentLibraryRecord[],
+) {
+  const equipment = input.architecture.power_topology.ac_system?.equipment;
+  return equipment?.some(({ component_id }) =>
+    records.some(
+      (record) =>
+        record.id === component_id &&
+        record.ac_equipment?.rating_environment_basis === 'published-ac-service-environment.v1',
+    ),
+  );
 }
 
 function fittedInstalledProofRuleData(

@@ -4,7 +4,7 @@ import {
   batteryPureAxisPermission,
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import { directionalDcRating, directionalRatingBasis } from './directional-dc-conversion.js';
 import { missionBatteryLimit } from './mission-storage.js';
 import { usesCorrectedFittedOperatingModel } from './fitted-operating-model.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
@@ -1212,22 +1212,47 @@ export const evaluateInstalledPowerTopology = (
           direction.source_separation === 'confirmed' &&
           isolationKnown;
         const actualW = pathRating ? requiredPower / pathRating.efficiency_fraction : undefined;
-        const state = !known
-          ? 'unresolved'
-          : pathRating.mode !== direction.mode ||
-              (sourceDomain !== undefined &&
-                (!blocking || remoteV! > blocking.maximum_voltage_v)) ||
-              (requiredPower > 0 && !direction.enabled) ||
-              inputV! < pathRating.input_voltage_v.min ||
-              inputV! > pathRating.input_voltage_v.max ||
-              outputV! < pathRating.output_voltage_v.min ||
-              outputV! > pathRating.output_voltage_v.max ||
-              actualW! > pathRating.maximum_input_w ||
-              actualW! / inputV! > pathRating.maximum_input_a ||
-              requiredPower > pathRating.maximum_output_w ||
-              requiredPower / outputV! > pathRating.maximum_output_a
-            ? 'blocked'
-            : 'satisfied';
+        const currentRating = topology.directional_rating_basis === directionalRatingBasis;
+        const reverseExcess =
+          sourceDomain !== undefined &&
+          blocking &&
+          isolationKnown &&
+          remoteV !== undefined &&
+          remoteV > blocking.maximum_voltage_v;
+        // A nameplate on this exact directed path can establish a known
+        // excess even while source separation or a different port is held.
+        const exceedsRating =
+          pathRating &&
+          (pathRating.mode !== direction.mode ||
+            (inputV !== undefined &&
+              (inputV < pathRating.input_voltage_v.min ||
+                inputV > pathRating.input_voltage_v.max ||
+                actualW! / inputV > pathRating.maximum_input_a)) ||
+            (outputV !== undefined &&
+              (outputV < pathRating.output_voltage_v.min ||
+                outputV > pathRating.output_voltage_v.max ||
+                requiredPower / outputV > pathRating.maximum_output_a)) ||
+            actualW! > pathRating.maximum_input_w ||
+            requiredPower > pathRating.maximum_output_w);
+        const adverse = reverseExcess || exceedsRating || (requiredPower > 0 && !direction.enabled);
+        const state =
+          adverse && (known || currentRating) ? 'blocked' : known ? 'satisfied' : 'unresolved';
+        if (
+          currentRating &&
+          pathRating &&
+          state === 'satisfied' &&
+          !context.warnings.some(
+            (warning) =>
+              warning.code === 'published_directional_rating_conditions_unstated' &&
+              warning.instance_id === edge.instance_id,
+          )
+        )
+          context.warnings.push({
+            code: 'published_directional_rating_conditions_unstated',
+            instance_id: edge.instance_id,
+            message:
+              'The applicable directed rating states a mode and voltage windows. Additional operating conditions are unstated and may affect actual capability.',
+          });
         states.push(
           decide(
             'directional-dc:' + supply.id + ':' + edge.id,

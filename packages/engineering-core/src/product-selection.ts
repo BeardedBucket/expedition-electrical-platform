@@ -22,7 +22,10 @@ import type {
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
 import { assertSelectionSchema } from './product-selection-validation.js';
-import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
+import {
+  currentFunctionalRatingContext,
+  evaluateFunctionalEngineering,
+} from './functional-engineering-evaluation.js';
 import { usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
 import { hasPortRecommendations } from './logical-port-recommendations.js';
 
@@ -111,6 +114,7 @@ export const evaluateProductSelection = (
   evaluationContext?: EngineeringEvaluationContext,
   currentSeriesVoltage = true,
   currentPortRecommendations = true,
+  currentRatingApplicability = true,
 ): ProductSelectionResult => {
   assertEvaluationContext(evaluationContext, input.corpus, input.evaluation_provenance);
   assertSelectionSchema(input, 'input');
@@ -127,6 +131,11 @@ export const evaluateProductSelection = (
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     corpus: cloned.corpus.map(immutableEngineeringSnapshot).sort(compareId),
   };
+  if (currentRatingApplicability && snapshot.functional_engineering)
+    snapshot.functional_engineering = {
+      ...snapshot.functional_engineering,
+      context: currentFunctionalRatingContext(snapshot.functional_engineering.context),
+    };
   if (snapshot.generation.input.requirements.operating_point && snapshot.functional_engineering)
     snapshot.functional_engineering.context.operating_point = 'electrical-operating-point.v1';
   const policySnapshot = JSON.parse(serializePassportValue(policy)) as ProductSelectionPolicy;
@@ -518,6 +527,7 @@ const reconstruct = (
     evaluationContext,
     selectorUsesSeriesVoltage(result.selector_revision),
     selectorUsesPortRecommendations(result.selector_revision),
+    false,
   );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Selection does not reproduce from exact authoritative inputs.');

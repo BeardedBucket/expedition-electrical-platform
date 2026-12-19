@@ -328,10 +328,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         { extent, dimensions: dimensions ?? null },
         facts,
       );
+    const environment = acEnvironmentalStatus(design, profile, source);
     check(
       'equipment.' + role.id,
       statusOf([
-        acEnvironmentalStatus(design, profile, source),
+        environment,
         compare(
           profile ? profile.role === role.kind && (!fixed || fixed === record.id) : undefined,
         ),
@@ -342,6 +343,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       { component_id: record.id, profile: profile ?? null },
       facts,
     );
+    if (
+      profile?.rating_environment_basis === 'published-ac-service-environment.v1' &&
+      !profile.ambient_c &&
+      environment === 'satisfied'
+    )
+      context.warnings.push({
+        code: 'published_rating_conditions_unstated',
+        instance_id: role.id,
+        message:
+          'The applicable AC service publication does not state an ambient temperature range. Actual capability can depend on operating or installation conditions.',
+      });
   }
   let qualifiedParallel = false;
   if (design.coordinated_inverters) {

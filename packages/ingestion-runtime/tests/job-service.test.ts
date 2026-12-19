@@ -23,6 +23,8 @@ import { compareEngineeringProperty } from '../../engineering-core/src/qualified
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
+import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
+import type { ComponentLibraryRecord } from '../../engineering-core/src/component-library.js';
 import { prepareHtmlProduct } from '../../ingestion/tests/fixtures/ordinary-product.js';
 import { loadComponentLibraryFile } from '@expedition/engineering-core/component-library-loader';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
@@ -578,7 +580,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Incoming service', '12 A RMS maximum. 57 to 63 Hz.'],
         ['Charging service', '22 to 29 VDC, maximum 9 A continuously.'],
         ['Battery feed for inverter', '20 to 30 VDC.'],
-        ['Emergency line service', '120 volts RMS, 60 Hz, 720 W and 900 VA. One phase.'],
+        ['Emergency line service', '120 volts RMS, 60 Hz and 900 VA. One phase.'],
+        ['Inverter continuous real output', '720 W at an ambient temperature from 0 to 35 °C.'],
+        ['Inverter absolute real output', 'Never exceed 760 W in inverter operation.'],
         ['Transfer contacts', 'Line-through capacity 10 A RMS.'],
         [
           'Ground relay sequence',
@@ -642,7 +646,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           undefined,
           'ac',
         ],
-        ['inversion-watts', 'output_power', 720, 'W', 'continuous', 'output', undefined, 'ac'],
+        [
+          'inversion-watts',
+          'output_power',
+          720,
+          'W',
+          'continuous',
+          'output',
+          [{ key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 35 } }],
+          'ac',
+        ],
+        ['inversion-hard-limit', 'output_power', 760, 'W', 'absolute', 'output', undefined, 'ac'],
         [
           'inversion-va',
           'output_apparent_power',
@@ -746,6 +760,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       fittedBond = 'open' as const as 'open' | 'closed',
       verified = true,
       mode = 'charging' as const as 'charging' | 'inversion',
+      ambient = 25 as number | null,
+      outputPower = 600,
     } = {}) => {
       const input = structuredClone(project.input);
       delete input.requirements.operational_plan;
@@ -792,9 +808,12 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
               direction: 'forward',
               input_voltage_v: 24,
               output_voltage_v: 120,
-              output_power_w: 600,
-              apparent_power_va: 750,
-              power_factor: 0.8,
+              output_power_w: outputPower,
+              apparent_power_va: outputPower,
+              power_factor: 1,
+              ...(ambient === null
+                ? {}
+                : { temperature_point: 'ambient' as const, temperature_c: ambient }),
               frequency_hz: 60,
               ac_relationship: 'single_phase',
               neutral_bond_state: fittedBond,
@@ -805,7 +824,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ...project.catalog,
         verified ? equipment.verified : equipment.unverified,
       ]);
-      return { input, result: passport.functional_engineering! };
+      return {
+        input: passport.input,
+        result: passport.functional_engineering!,
+        warnings: passport.result.warnings,
+      };
     };
     const selected = run();
     const status = ({ result }: typeof selected, id: string) => {
@@ -841,6 +864,33 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(status(inverting, 'neutral_bond')).toBe('satisfied');
     expect(status(inverting, 'apparent_power')).toBe('satisfied');
     expect(status(unverified, 'ac_acceptance_configuration')).toBe('unresolved');
+    const unknownAmbient = run({ mode: 'inversion', ambient: null });
+    const outsideAmbient = run({ mode: 'inversion', ambient: 40 });
+    const hardExceeded = run({ mode: 'inversion', ambient: null, outputPower: 761 });
+    expect(status(inverting, 'real_power')).toBe('satisfied');
+    expect(status(unknownAmbient, 'real_power')).toBe('unresolved');
+    expect(status(outsideAmbient, 'real_power')).toBe('unresolved');
+    expect(status(hardExceeded, 'real_power')).toBe('blocked');
+    const realPower = ({ result }: typeof inverting) =>
+      result.checks.find(({ id }) => id === 'shoremate-use.real_power')!.rating_applicability;
+    const continuous = (point: typeof inverting) =>
+      realPower(point)?.ratings.find(({ fact_id }) => fact_id === 'spx-41.inversion-watts');
+    expect(continuous(inverting)).toMatchObject({
+      state: 'applied',
+      conditions: [{ status: 'covered', operating: 25, value: { min: 0, max: 35 } }],
+    });
+    expect(continuous(unknownAmbient)?.conditions[0]?.status).toBe('unconfirmed');
+    expect(continuous(outsideAmbient)?.conditions[0]?.status).toBe('outside_scope');
+    expect(realPower(hardExceeded)?.hard_restriction_fact_ids).toEqual([
+      'spx-41.inversion-hard-limit',
+    ]);
+    expect(inverting.warnings).toContainEqual(
+      expect.objectContaining({
+        instance_id: 'shoremate',
+        code: 'published_rating_conditions_unstated',
+        message: expect.stringContaining('apparent_power'),
+      }),
+    );
     captureEngineeringProof('ordinary-fitted-functional-shore-budget', {
       manufacturer_review: equipment.review,
       admitted_product: equipment.verified,
@@ -853,6 +903,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         unintendedBond,
         inverting,
         unverified,
+        unknownAmbient,
+        outsideAmbient,
+        hardExceeded,
       },
     });
   });
@@ -875,7 +928,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Outgoing landing', 'WAYS is the two-circuit output group.'],
         [
           'Mandatory feeder protection',
-          'The upstream protective device must be rated at or below 30 A.',
+          'At ambient temperatures from 0 to 50 °C the upstream protective device must be rated at or below 30 A.',
         ],
         ['Suggested feeder fuse', 'For the standard light-duty build, a 20 A fuse is recommended.'],
         ['Main distribution conditions', 'Distribution strip ambient rating 0 to 50 °C.'],
@@ -895,7 +948,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'A',
           'installation',
           'input',
-          forDistribution,
+          [
+            ...forDistribution,
+            { key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 50 } },
+          ],
         ],
         [
           'strip-ambient',
@@ -1102,6 +1158,14 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'input',
         ],
         [
+          'recommended-incoming-fuse',
+          'upstream_protection_recommended',
+          25,
+          'A',
+          'recommended',
+          'input',
+        ],
+        [
           'feed-layout',
           'functional_terminal_role',
           'distribution.input',
@@ -1160,6 +1224,174 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     });
     expect(maximumOnly.atMaximum.comparison).toBe('SATISFIED');
     expect(maximumOnly.aboveMaximum).toMatchObject({ comparison: 'BLOCKED', status: 'BLOCKED' });
+
+    const control = project.catalog.find(({ id }) => id === 'fixture.operational.ocpd')!;
+    const { engineering_verification_history: _history, ...protector } = control;
+    const feederFuse = {
+      ...protector,
+      id: 'fixture.feeder.ocpd',
+      product_role: 'fuse',
+      source_refs: [{ id: 'fixture.feeder-nameplate', content_hash: 'sha256:' + 'a'.repeat(64) }],
+      circuit_protection: {
+        kind: 'fuse',
+        form_factor: 'fixture-cartridge',
+        protection_id: 'ocpd',
+        applications: [
+          {
+            domain: 'dc',
+            source_ref_ids: ['fixture.feeder-nameplate'],
+            ambient_c: { min: 0, max: 50 },
+            working_voltage_v: 60,
+            continuous_a: 32,
+            nominal_a: 40,
+            standard: 'Independent synthetic comparison',
+            use: 'primary',
+            interruption: {
+              prospective_a: { min: 100, max: 500 },
+              voltage_v: { min: 12, max: 60 },
+            },
+          },
+        ],
+      },
+    } satisfies ComponentLibraryRecord;
+    const compareFitted = (
+      admitted: typeof panel.verified,
+      {
+        boundPort = 'source.feed',
+        verified = true,
+        ambient = 25 as number | null,
+        nameplate = true,
+      } = {},
+    ) => {
+      const input = structuredClone(project.input);
+      delete input.requirements.operational_plan;
+      delete input.requirements.functional_engineering;
+      const topology = input.architecture.power_topology;
+      const nominalControl = nameplate
+        ? feederFuse
+        : {
+            ...feederFuse,
+            circuit_protection: {
+              ...feederFuse.circuit_protection,
+              applications: feederFuse.circuit_protection.applications.map(
+                ({ nominal_a: _nameplate, ...application }) => application,
+              ),
+            },
+          };
+      const breaker = verified
+        ? verifySyntheticRecord(nominalControl)
+        : { ...nominalControl, verification_status: 'unverified' as const };
+      const relation = breaker.conductive_relationships![0]!;
+      input.architecture.installation.component_instances!.push(
+        { id: 'panel', component_id: admitted.id, status: 'selected' },
+        { id: 'panel-protector', component_id: breaker.id, status: 'selected' },
+      );
+      topology.bindings.push(
+        { id: 'panel.in', instance_id: 'panel', port_id: boundPort, domain_id: 'house' },
+        {
+          id: 'ocpd.in',
+          instance_id: 'panel-protector',
+          port_id: relation.participants[0]!.id,
+          domain_id: 'house',
+        },
+        {
+          id: 'ocpd.out',
+          instance_id: 'panel-protector',
+          port_id: relation.participants[1]!.id,
+          domain_id: 'house',
+        },
+      );
+      topology.edges.push(
+        { kind: 'wire', id: 'panel-feed', from: 'house', to: 'ocpd.in' },
+        {
+          kind: 'conductive',
+          id: 'incoming-protector',
+          from: 'ocpd.in',
+          to: 'ocpd.out',
+          instance_id: 'panel-protector',
+          relationship_id: relation.id,
+        },
+        { kind: 'wire', id: 'panel-incoming', from: 'ocpd.out', to: 'panel.in' },
+      );
+      input.requirements.supplies.push({
+        id: 'panel-supply',
+        from: 'house',
+        to: 'panel.in',
+        edge_ids: ['panel-feed', 'incoming-protector', 'panel-incoming'],
+        required_power_w: 48,
+      });
+      topology.installed_circuits = [
+        {
+          supply_id: 'panel-supply',
+          protective_edge_id: 'incoming-protector',
+          assumption_id: 'hypothetical',
+          working_voltage_v: { min: 24, max: 24 },
+          continuous_load_a: 2,
+          ...(ambient === null ? {} : { ambient_c: ambient }),
+          maximum_drop_v: 1,
+          runs: [],
+          sizing: {
+            coverage_assumption_id: 'hypothetical',
+            backfeed: 'unknown',
+            cases: [
+              {
+                id: 'panel-service',
+                direction: 'forward',
+                sources: [{ binding_id: 'ocpd.out', envelope_id: 'undeclared-source-envelope' }],
+                loads: [{ binding_id: 'panel.in', envelope_id: 'undeclared-load-envelope' }],
+              },
+            ],
+            project_scope: 'feeder',
+            feeder: {
+              distribution_endpoint_id: 'panel.in',
+              demands: [{ demand_id: 'panel.in', maximum_power_w: 48 }],
+            },
+          },
+        },
+      ];
+      return evaluateInstalledSystem(input, [...project.catalog, admitted, breaker]);
+    };
+    const atCeiling = compareFitted(standalone.verified);
+    const aboveCeiling = compareFitted(panel.verified);
+    const wrongEndpoint = compareFitted(standalone.verified, { boundPort: 'source.ways' });
+    const missingAuthority = compareFitted(standalone.verified, { verified: false });
+    const missingNameplate = compareFitted(standalone.verified, { nameplate: false });
+    const missingAmbient = compareFitted(panel.verified, { ambient: null });
+    const outsideAmbient = compareFitted(panel.verified, { ambient: 51 });
+    const comparison = (proof: typeof atCeiling) =>
+      proof.decisions.find(
+        ({ id }) => id === 'circuit:incoming-protector:upstream-protector-ceiling',
+      );
+    expect(comparison(atCeiling)).toMatchObject({
+      status: 'satisfied',
+      inputs: { protector_nameplate_a: 40, maximum_upstream_protection_a: 40 },
+    });
+    expect(atCeiling.result.warnings).toContainEqual(
+      expect.objectContaining({ code: 'published_upstream_protector_recommendation' }),
+    );
+    expect(comparison(aboveCeiling)).toMatchObject({
+      status: 'blocked',
+      inputs: {
+        protector_nameplate_a: 40,
+        maximum_upstream_protection_a: 30,
+        source_applicability: [
+          expect.objectContaining({
+            conditions: expect.arrayContaining([
+              expect.objectContaining({
+                key: 'ambient_temperature_c',
+                status: 'covered',
+              }),
+            ]),
+          }),
+        ],
+      },
+    });
+    expect(comparison(wrongEndpoint)?.status).toBe('unresolved');
+    expect(comparison(missingAuthority)?.status).toBe('unresolved');
+    expect(comparison(missingNameplate)?.status).toBe('unresolved');
+    expect(comparison(missingAmbient)?.status).toBe('unresolved');
+    expect(comparison(outsideAmbient)?.status).toBe('unresolved');
+    expect(atCeiling.result.status).not.toBe('satisfied');
     captureEngineeringProof('ordinary-fitted-distribution-ways', {
       manufacturer_review: panel.review,
       admitted_product: panel.verified,
@@ -1178,6 +1410,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         unverified,
         highAmbient,
       },
+    });
+    captureEngineeringProof('ordinary-distribution-upstream-protection', {
+      panel_publications: [panel.review, standalone.review],
+      protector_fixture: verifySyntheticRecord(feederFuse),
+      atCeiling,
+      aboveCeiling,
+      wrongEndpoint,
+      missingAuthority,
+      missingNameplate,
+      missingAmbient,
+      outsideAmbient,
     });
   });
 

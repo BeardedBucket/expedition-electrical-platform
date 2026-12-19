@@ -29,6 +29,7 @@ import {
 } from './production-native-profile.js';
 import {
   composeComponentStructure,
+  AC_RATING_ENVIRONMENT_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
@@ -714,6 +715,7 @@ export const validateProductCandidate = (
                 PHYSICAL_TERMINAL_COMPOSITION_REVISION,
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
+                AC_RATING_ENVIRONMENT_REVISION,
                 GENERATION_COMPOSITION_REVISION,
                 STORAGE_COMPOSITION_REVISION,
               ].some((revision) =>
@@ -738,6 +740,9 @@ export const validateProductCandidate = (
                 (fact) =>
                   fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
                   fact?.normalization?.method_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) => fact?.normalization?.method_version === AC_RATING_ENVIRONMENT_REVISION,
               ),
             )
           : undefined;

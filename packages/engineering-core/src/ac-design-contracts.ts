@@ -450,7 +450,10 @@ export interface AcEquipmentProfile {
   readonly voltage_v: ComponentLibraryRange;
   readonly frequency_hz: ComponentLibraryRange;
   readonly waveform: 'sinusoidal';
-  readonly ambient_c: ComponentLibraryRange;
+  /** Omission is available only on the current exact-source service contract.
+   * Installed conductor and protection ambient premises remain independent. */
+  readonly ambient_c?: ComponentLibraryRange;
+  readonly rating_environment_basis?: 'published-ac-service-environment.v1';
   readonly split_phase?: AcSplitPhaseEquipment;
   readonly power_assist?: AcPowerAssistPublication;
   readonly ports: Readonly<Record<string, string>>;

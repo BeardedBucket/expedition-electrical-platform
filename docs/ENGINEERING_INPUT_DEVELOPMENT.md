@@ -45,6 +45,28 @@ voltage. Timed duty needs its duration and applicable recovery evidence.
 Warnings do not qualify protection, operating permission, conductor capability
 or installation safety.
 
+## Owner review delivery
+
+For a substantive review, retain one standalone `OWNER_REVIEW.md` and one
+`OWNER_REVIEW.zip` in a distinct private run under the consolidated project's
+`review-archive/runs`. The ZIP is the single ChatGPT upload. It contains the
+same Markdown, `REVIEW_DATA.json`, `MANIFEST.json`, `evidence/` and
+`continuation/`. Lead with decided engineering scope, measured outcomes,
+remaining boundaries and owner decisions. Keep architecture, manufacturer
+evidence, ingestion and engineering execution distinct.
+
+Index exact receipt sections by relative path and JSON Pointer. Include
+current evidence needed to review the work independently. Reference unchanged
+reviewed evidence by location, byte length and SHA-256. Retain original
+receipt bytes, preserve earlier immutable runs in place, and keep intermediate
+files out of the ZIP unless required for review. Include the current
+continuation state and scope in the package.
+
+Validate the checkout and archive relationship before writing. Independently
+reopen the completed ZIP, verify each member and evidence reference, and report
+the package path, byte length, SHA-256 and included file count. Bind validation
+and the final review to the exact feature head and tree.
+
 ## Superseded instructions
 
 - Historical corpus campaigns and manufacturer-reconciliation plans began with

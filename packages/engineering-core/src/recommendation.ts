@@ -39,6 +39,7 @@ import {
 
 export const RECOMMENDATION_ENGINE_REVISION = 'recommendation/1.3.1' as const;
 const COINCIDENT_DC_RECOMMENDATION_REVISION = 'recommendation/1.4.0' as const;
+const PUBLISHED_RATING_RECOMMENDATION_REVISION = 'recommendation/1.5.0' as const;
 const freeze = (value: unknown): void => {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -79,6 +80,7 @@ export const evaluateRecommendation = (
   policy: RecommendationPolicy = recommendationPolicy,
   reconstruction?: typeof exactOperatingSnapshot,
   currentCoincidentDc = reconstruction !== exactOperatingSnapshot,
+  currentRatingApplicability = reconstruction !== exactOperatingSnapshot,
 ): RecommendationResult => {
   assertRecommendationSchema(input, 'input');
   assertRecommendationSchema(policy, 'policy');
@@ -256,7 +258,12 @@ export const evaluateRecommendation = (
     .map((choice) => {
       const source = sources.find((s) => s.selection.result_digest === choice.selection_digest);
       if (!source) throw new TypeError('Choice references a missing exact selection source.');
-      const exact = materializeSystemOption(source, choice, currentCoincidentDc);
+      const exact = materializeSystemOption(
+        source,
+        choice,
+        currentCoincidentDc,
+        currentRatingApplicability,
+      );
       const facts = deriveTradeoffFacts(exact.id, source, choice, normalized.context, criteria);
       const missing = criteria
         .map((c) => preferenceFact({ facts }, criterionFactKind(c)))
@@ -366,10 +373,17 @@ export const evaluateRecommendation = (
     schema_version: '1.0.0' as const,
     engine_revision: options.some(
       ({ passport }) =>
-        passport.input.requirements.operating_point?.version === coincidentDcOperatingPoint,
+        passport.input.requirements.functional_engineering?.rating_applicability ||
+        passport.input.architecture.power_topology.directional_rating_basis ||
+        passport.input.architecture.power_topology.upstream_protection_basis,
     )
-      ? COINCIDENT_DC_RECOMMENDATION_REVISION
-      : RECOMMENDATION_ENGINE_REVISION,
+      ? PUBLISHED_RATING_RECOMMENDATION_REVISION
+      : options.some(
+            ({ passport }) =>
+              passport.input.requirements.operating_point?.version === coincidentDcOperatingPoint,
+          )
+        ? COINCIDENT_DC_RECOMMENDATION_REVISION
+        : RECOMMENDATION_ENGINE_REVISION,
     input: normalized,
     input_digest: passportDigest(normalized),
     policy: policySnapshot,
@@ -413,7 +427,8 @@ const reconstruct = (value: unknown): RecommendationResult => {
   if (
     typeof revision === 'string' &&
     revision !== RECOMMENDATION_ENGINE_REVISION &&
-    revision !== COINCIDENT_DC_RECOMMENDATION_REVISION
+    revision !== COINCIDENT_DC_RECOMMENDATION_REVISION &&
+    revision !== PUBLISHED_RATING_RECOMMENDATION_REVISION
   )
     throw new TypeError('Unsupported recommendation engine revision: ' + revision);
   assertRecommendationSchema(value, 'result');
@@ -424,7 +439,9 @@ const reconstruct = (value: unknown): RecommendationResult => {
     result.input,
     result.policy,
     exactOperatingSnapshot,
-    revision === COINCIDENT_DC_RECOMMENDATION_REVISION,
+    revision === COINCIDENT_DC_RECOMMENDATION_REVISION ||
+      revision === PUBLISHED_RATING_RECOMMENDATION_REVISION,
+    revision === PUBLISHED_RATING_RECOMMENDATION_REVISION,
   );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Recommendation does not reproduce from exact authoritative inputs.');
@@ -450,7 +467,9 @@ export const replayRecommendation = (
     input,
     policy,
     current ? undefined : exactOperatingSnapshot,
-    result.engine_revision === COINCIDENT_DC_RECOMMENDATION_REVISION,
+    result.engine_revision === COINCIDENT_DC_RECOMMENDATION_REVISION ||
+      result.engine_revision === PUBLISHED_RATING_RECOMMENDATION_REVISION,
+    result.engine_revision === PUBLISHED_RATING_RECOMMENDATION_REVISION,
   );
   if (live.input_digest !== result.input_digest || live.policy_digest !== result.policy_digest)
     throw new TypeError('Recommendation replay selection/choice/profile/context/policy changed.');
