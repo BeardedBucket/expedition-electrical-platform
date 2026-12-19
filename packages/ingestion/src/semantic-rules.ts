@@ -12,7 +12,9 @@ import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
 import {
   PUBLICATION_RATING_INTERPRETER,
   BATTERY_PROTECTION_RATING_INTERPRETER,
+  BATTERY_SYSTEM_NOMINAL_INTERPRETER,
   recognizeBatteryProtectionRating,
+  recognizeBatterySystemNominal,
   recognizePublicationRating,
 } from './publication-ratings.js';
 
@@ -1165,6 +1167,8 @@ export const replaySemanticAssertion = (
     return recognizePublicationRating(fact, peers);
   if (interpreter === BATTERY_PROTECTION_RATING_INTERPRETER)
     return recognizeBatteryProtectionRating(fact, peers);
+  if (interpreter === BATTERY_SYSTEM_NOMINAL_INTERPRETER)
+    return recognizeBatterySystemNominal(fact, peers);
   if (
     interpreter !== 'semantic-assertions.v2' &&
     interpreter !== 'semantic-assertions.v3' &&

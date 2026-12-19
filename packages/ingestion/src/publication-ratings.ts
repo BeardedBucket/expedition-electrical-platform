@@ -6,8 +6,11 @@ import { parseExactUnitValue } from './units.js';
 
 export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
 export const BATTERY_PROTECTION_RATING_INTERPRETER = 'battery-protection-rating.v1';
+export const BATTERY_SYSTEM_NOMINAL_INTERPRETER = 'battery-system-nominal-voltage.v1';
 export const isPublicationRatingInterpreter = (value: string) =>
-  value === PUBLICATION_RATING_INTERPRETER || value === BATTERY_PROTECTION_RATING_INTERPRETER;
+  value === PUBLICATION_RATING_INTERPRETER ||
+  value === BATTERY_PROTECTION_RATING_INTERPRETER ||
+  value === BATTERY_SYSTEM_NOMINAL_INTERPRETER;
 
 const partialNote =
   'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
@@ -162,6 +165,7 @@ export const recognizeBatteryProtectionRating = (
 function readDescriptiveBatteryRating(
   fact: QualifiedFactArtifact,
   peers: readonly QualifiedFactArtifact[],
+  projectMemberNominal = false,
 ): SemanticAssertion | undefined {
   const label = cleanLabel(fact);
   if (
@@ -211,6 +215,22 @@ function readDescriptiveBatteryRating(
     : 'electrical.nominal_voltage_v';
   const value = Number(ruleValue);
   if (!Number.isFinite(value) || value <= 0) return;
+  // A closed, same-product battery nameplate can state the system class and
+  // the member's nominal voltage together. Neither number states a loaded
+  // terminal range, a charge setpoint or an environmental condition.
+  if (projectMemberNominal && target === 'electrical.nominal_voltage_v' && voltage) {
+    const systemClass = Number(voltage[1]);
+    if (!Number.isFinite(systemClass) || systemClass <= 0) return;
+    return assertion(
+      fact,
+      label,
+      target,
+      value,
+      { product_role: 'battery', rating_basis: 'nominal' },
+      'scalar',
+      BATTERY_SYSTEM_NOMINAL_INTERPRETER,
+    );
+  }
   return assertion(
     fact,
     label,
@@ -223,6 +243,15 @@ function readDescriptiveBatteryRating(
     },
     'qualified',
   );
+}
+
+export function recognizeBatterySystemNominal(
+  fact: QualifiedFactArtifact,
+  peers: readonly QualifiedFactArtifact[],
+): SemanticAssertion | undefined {
+  if (!/^nominal voltage$/i.test(cleanLabel(fact))) return;
+  const result = readDescriptiveBatteryRating(fact, peers, true);
+  return result?.rule.interpreter === BATTERY_SYSTEM_NOMINAL_INTERPRETER ? result : undefined;
 }
 
 /** A literal local rating can survive unresolved document context. The
@@ -267,7 +296,7 @@ export function recognizePublicationRating(
     );
   const partial =
     /^(?:pdf-source-layout|pdf-vector-grid)\.v1$/.test(fact.qualifier ?? '') &&
-    /^(?:1|2)\.0\.0\+pdf-partial-context\.v1$/.test(fact.qualifier_version ?? '') &&
+    /^(?:1\.0\.0|1\.1\.0|2\.0\.0)\+pdf-partial-context\.v1$/.test(fact.qualifier_version ?? '') &&
     alternatives.every((reason) => reason === unassignedPage) &&
     ownDocumentContext &&
     context.some(
@@ -303,7 +332,10 @@ export function recognizePublicationRating(
   } else if (partial) {
     sourceConditions.push(valueText, partialNote, ...alternatives);
     if (alternatives.length) sourceConditions.push('Adjacent page text has unassigned scope.');
-    const row = partialRating(label, valueText, metadata.source_unit);
+    const row =
+      fact.qualifier_version?.startsWith('1.1.0+') && /^output frequency$/i.test(label)
+        ? publishedDefaultOutputFrequency(valueText)
+        : partialRating(label, valueText, metadata.source_unit);
     if (!row) return;
     ({ target, value, scope } = row);
   } else if (
@@ -360,6 +392,30 @@ export function recognizePublicationRating(
     },
     'qualified',
   );
+}
+
+function publishedDefaultOutputFrequency(raw: string) {
+  const source =
+    /^(\d+(?:\.\d+)?)\s*Hz\s*\/\s*(\d+(?:\.\d+)?)\s*Hz\s*±\s*(\d+(?:\.\d+)?)\s*Hz\s*\(Default\s*(\d+(?:\.\d+)?)\s*Hz\s*±\s*(\d+(?:\.\d+)?)\s*Hz\)$/i.exec(
+      raw,
+    );
+  if (!source) return;
+  const [first, second, tolerance, nominal, defaultTolerance] = source.slice(1).map(Number);
+  if (
+    ![first, second, tolerance, nominal, defaultTolerance].every(Number.isFinite) ||
+    first === second ||
+    ![first, second].includes(nominal) ||
+    defaultTolerance !== tolerance ||
+    Math.min(first, second) <= tolerance
+  )
+    return;
+  // Keep the actual printed default's band. Two selectable frequencies do not
+  // establish continuous service through the interval between them.
+  return {
+    target: 'electrical.frequency_hz',
+    value: { min: nominal - tolerance, max: nominal + tolerance },
+    scope: { direction: 'output', electrical_domain: 'ac' } satisfies SourceRatingQualifiers,
+  };
 }
 
 function assertion(

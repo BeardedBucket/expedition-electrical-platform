@@ -5,6 +5,7 @@ import type { CapturedSource } from '../../src/capture-types.js';
 export function layoutPdfSource(
   options: {
     method?: 'aligned' | 'painted' | 'ruled';
+    paintedShared?: boolean;
     sibling?: boolean;
     familyRules?: boolean;
     duplicate?: boolean;
@@ -29,7 +30,17 @@ export function layoutPdfSource(
       .replaceAll('°', '\\260')}) Tj ET\n`;
   let stream = '0.5 w\n';
   const method = options.method ?? 'aligned';
-  if (method === 'painted') {
+  if (method === 'painted' && options.paintedShared) {
+    stream += '40 700 190 25 re f\n240 700 150 25 re f\n400 700 140 25 re f\n';
+    stream +=
+      text(250, 710, options.missingIdentity ? 'EX-42 ORDER-43' : 'EX-42 ORDER-42 ORDER-43') +
+      text(410, 710, 'EX-99 ORDER-99');
+    for (const y of [670, 640, 610]) stream += `40 ${y} 190 25 re f\n240 ${y} 300 25 re f\n`;
+    // A different table starts after the spanning heading.
+    stream += '40 580 500 25 re f\n40 550 190 25 re f\n240 550 300 25 re f\n';
+    stream +=
+      text(50, 590, 'Accessories') + text(50, 560, 'Accessory voltage') + text(250, 560, '12 VDC');
+  } else if (method === 'painted') {
     for (const y of [700, 670, 640, 610])
       for (const [x, w] of [
         [40, 190],

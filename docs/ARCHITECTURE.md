@@ -81,6 +81,18 @@ store and authority context. Actual canonical mutation, engineering
 verification, protection-policy activation and installation safety each retain
 their own controls.
 
+Current preparation v13 recovers an exact shared PDF value when connected
+painted borders enclose the whole printed cell and the source's literal
+headers establish ownership. Painted model lists must contain the requested
+order code explicitly. A gap in the borders, ambiguous ownership or a later
+table can withhold the row. A recovered observation still carries applicable
+notes and partial-publication holds. A stated default AC frequency keeps its
+own printed tolerance and the source's other selectable frequency as context.
+It supplies no continuous band between two selectable frequencies. The same
+preparation revision can project the explicitly distinguished battery member
+nominal voltage without mistaking a separately named system class for a member
+rating. Exact earlier preparation selectors retain their recorded meanings.
+
 Preserve the scope and originating authority of each claim during composition.
 A publication can establish a product's capability under stated conditions.
 The project establishes its proposed assembly, configured settings and

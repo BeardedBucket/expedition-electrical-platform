@@ -36,10 +36,12 @@ interface Relationship {
   sections: Item[];
   proof: string;
   model?: string;
+  orderCode?: string;
   unresolved?: string;
   useSourceOrder?: boolean;
 }
 export const PDF_DC_OUTPUT_SCOPE = 'pdf-dc-output-scope.v1';
+export const PDF_PAINTED_SHARED_ROW_REVISION = '2.1.0';
 export const hasScopedPdfDcOutput = (fact: QualifiedFactArtifact) =>
   fact.qualifier === PDF_SOURCE_LAYOUT &&
   !!fact.evidence?.some(
@@ -234,10 +236,9 @@ const literalIdentity = (items: readonly Item[], target: DocumentQualificationTa
   );
 
 function paintedRelationships(
-  layout: PdfSourceLayout,
+  cells: Region[],
   target: DocumentQualificationTarget,
 ): Relationship[] {
-  const cells = rectangles(layout);
   const headers = cells.filter((c) => literalIdentity(c.items, target));
   const unique = [
     ...new Map(headers.map((c) => [c.items.map((i) => i.location.ordinal).join(','), c])).values(),
@@ -314,6 +315,82 @@ function paintedRelationships(
     });
   }
   return relationships;
+}
+
+/** Some painted matrices list the exact model and its order codes in one
+ * header. A single source-painted value can serve adjacent model columns. The
+ * first common bank of rows stops at the first spanning heading, so a later
+ * accessory table cannot inherit the target product's header. */
+function paintedSharedRelationships(
+  cells: Region[],
+  target: DocumentQualificationTarget,
+): Relationship[] {
+  const model = target.product_model?.trim();
+  const orderCode = target.manufacturer_part_number?.trim();
+  if (!model || !orderCode) return [];
+  // Accept a separately printed structured code. Requiring two adjacent
+  // digits excludes ordinary generation suffixes such as Mk2 from the code
+  // list. The requested order code still has to match a complete literal.
+  const code = /^[A-Z][A-Z0-9.-]*\d{2,}[A-Z0-9.-]*$/i;
+  const headers = cells.filter((cell) => {
+    const text = words(cell.items);
+    if (!text.startsWith(model + ' ')) return false;
+    const codes = text.slice(model.length + 1).split(/\s+/);
+    return codes.every((entry) => code.test(entry)) && codes.includes(orderCode);
+  });
+  if (headers.length !== 1) return [];
+  const header = headers[0];
+  const siblings = cells.filter(
+    (cell) =>
+      cell !== header &&
+      cell.top === header.top &&
+      cell.bottom === header.bottom &&
+      (cell.right <= header.left || cell.left >= header.right) &&
+      words(cell.items)
+        .split(/\s+/)
+        .some((entry) => code.test(entry)),
+  );
+  if (!siblings.length) return [];
+  const owned = [header, ...siblings];
+  const start = Math.min(...owned.map((cell) => cell.left));
+  const end = Math.max(...owned.map((cell) => cell.right));
+  const nextHeading = cells
+    .filter(
+      (cell) =>
+        cell.top <= header.bottom &&
+        cell.left < start &&
+        cell.right >= end &&
+        cell.items.length === 1,
+    )
+    .sort((a, b) => b.top - a.top)[0];
+  return cells.flatMap((value) => {
+    if (
+      value.top > header.bottom ||
+      value.bottom < (nextHeading?.top ?? -Infinity) ||
+      value.left > start ||
+      value.right < end
+    )
+      return [];
+    const labels = cells.filter(
+      (cell) =>
+        cell.right <= value.left &&
+        cell.top === value.top &&
+        cell.bottom === value.bottom &&
+        /[A-Za-z]/.test(words(cell.items)),
+    );
+    if (labels.length !== 1) return [];
+    return [
+      {
+        label: labels[0].items,
+        value: value.items,
+        identity: header.items,
+        sections: [],
+        model,
+        orderCode,
+        proof: 'single-operation painted shared value under explicit model and order-code columns',
+      },
+    ];
+  });
 }
 
 /** Open tables require two independently painted row rules plus a repeated
@@ -856,6 +933,7 @@ export function qualifyPdfLayout(
   version: '1.0.0' | '2.0.0' = '2.0.0',
   retainConditionalContext = false,
   qualifyDcOutput = false,
+  qualifySharedRows = false,
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -864,7 +942,9 @@ export function qualifyPdfLayout(
   // upright table quantity, nor invalidate an independently bounded page column.
   // A rotated anchor inside a proposed row rejects that row conservatively.
   const active = { ...layout, items: layout.items.filter((i) => i.upright) };
-  const painted = paintedRelationships(active, target);
+  const cells = rectangles(active);
+  const painted = paintedRelationships(cells, target);
+  const shared = qualifySharedRows ? paintedSharedRelationships(cells, target) : [];
   const aligned = alignedRelationships(active, target);
   // A name printed in a model axis cannot also own the entire page as a
   // standalone title. Otherwise the open-table seam joins all sibling cells
@@ -890,6 +970,7 @@ export function qualifyPdfLayout(
       : [];
   const relationships = [
     ...painted,
+    ...shared.filter((row) => !painted.some((prior) => words(prior.label) === words(row.label))),
     ...ruled,
     ...summary,
     ...aligned.filter((r) => !painted.some((p) => words(p.label) === words(r.label))),
@@ -1123,12 +1204,18 @@ export function qualifyPdfLayout(
         source_wording: label,
         source_label: label,
         raw_value: value,
-        raw_identifier: words(r.identity),
-        applicability: {
-          kind: 'exact_product',
-          value: r.model ?? words(r.identity),
-          reason: `${PDF_SOURCE_LAYOUT}: ${r.proof}; no SKU attestation`,
-        },
+        raw_identifier: r.orderCode ?? words(r.identity),
+        applicability: r.orderCode
+          ? {
+              kind: 'exact_mpn_or_sku',
+              value: r.orderCode,
+              reason: `${PDF_SOURCE_LAYOUT}: ${r.proof}`,
+            }
+          : {
+              kind: 'exact_product',
+              value: r.model ?? words(r.identity),
+              reason: `${PDF_SOURCE_LAYOUT}: ${r.proof}; no SKU attestation`,
+            },
         ...(value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)
           ? { duration: value.match(/\((\d+(?:\.\d+)?\s*(?:seconds?|minutes?|ms))\)$/i)![1] }
           : {}),
@@ -1185,11 +1272,13 @@ export function qualifyPdfLayout(
         },
       ],
       qualifier: PDF_SOURCE_LAYOUT,
-      qualifier_version: deratingAxis.length
-        ? `${version}+pdf-input-derating-axis.v1`
-        : referenceStc
-          ? `${version}+pdf-pv-reference-context.v1`
-          : version,
+      qualifier_version: r.orderCode
+        ? PDF_PAINTED_SHARED_ROW_REVISION
+        : deratingAxis.length
+          ? `${version}+pdf-input-derating-axis.v1`
+          : referenceStc
+            ? `${version}+pdf-pv-reference-context.v1`
+            : version,
       qualification_state: 'structurally_supported',
     });
     // Literal tuple fan-out is source selection, not a calculated dimension or

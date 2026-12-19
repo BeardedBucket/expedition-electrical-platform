@@ -99,6 +99,30 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('keeps a painted shared specification with its exact model and order code', async () => {
+    const layout = { method: 'painted', paintedShared: true } as const;
+    const current = await prepare(layout);
+    const otherOrder = await prepare({ ...layout, missingIdentity: true });
+    const historical = await prepare(layout, 'engineering-ingestion-contract.v12');
+    const voltage = (result: typeof current) =>
+      result.qualified_facts.find((fact) => fact.metadata.source_label === 'DC output voltage');
+    expect(voltage(current)).toMatchObject({
+      qualifier_version: '2.1.0',
+      metadata: {
+        raw_value: '24 VDC',
+        applicability: { kind: 'exact_mpn_or_sku', value: 'ORDER-42' },
+      },
+    });
+    expect(current.status === 'review_ready' && current.preparation_revision).toBe(
+      'engineering-ingestion-contract.v13',
+    );
+    expect(
+      current.qualified_facts.some((fact) => fact.metadata.source_label === 'Accessory voltage'),
+    ).toBe(false);
+    expect(voltage(otherOrder)).toBeUndefined();
+    expect(voltage(historical)).toBeUndefined();
+  });
+
   it('applies ordinary auxiliary placement and thermal ratings at the same proposed location', async () => {
     const rows = [
       ['Outer dimensions (h x w x d)', '40 x 30 x 20 mm'],
@@ -603,6 +627,43 @@ describe('independent PDF layout production mechanisms', () => {
     });
     for (const held of [archived, timed, charger])
       expect(held.bridge.candidate?.field_evidence[field]).toBeUndefined();
+  });
+
+  it('projects a battery member nominal voltage separately from its published system class', async () => {
+    const prepareNameplate = (role: string, value: string, revision?: Revision) =>
+      prepareHtmlProduct(
+        'Alder Storage Member',
+        'ASM-19',
+        [
+          ['Battery type', role],
+          ['Nominal voltage', value],
+        ],
+        'Fictional Alder Equipment',
+        'metadata',
+        revision,
+      );
+    const wording = '24V system class / 25.6V nominal';
+    const current = await prepareNameplate('Heated LiFePO4 battery', wording);
+    const historical = await prepareNameplate(
+      'Heated LiFePO4 battery',
+      wording,
+      'engineering-ingestion-contract.v12',
+    );
+    const charger = await prepareNameplate('Lithium battery charger', wording);
+    const conditional = await prepareNameplate('Heated LiFePO4 battery', wording + ' at 25 °C');
+    const target = 'electrical.nominal_voltage_v';
+    expect(current.preparation_revision).toBe('engineering-ingestion-contract.v13');
+    expect(current.bridge.candidate?.component_data.electrical).toEqual({
+      nominal_voltage_v: 25.6,
+    });
+    const proposal = current.proposals.find((entry) => entry.target === target);
+    expect(proposal?.evidence_refs?.length).toBeGreaterThan(0);
+    expect(proposal?.provenance.rule_version).toBe('production-semantic-bridge.v17');
+    expect(historical.bridge.candidate?.component_data.qualified_values).toEqual(
+      expect.arrayContaining([expect.objectContaining({ target, value: 25.6 })]),
+    );
+    for (const held of [historical, charger, conditional])
+      expect(held.bridge.candidate?.field_evidence[target]).toBeUndefined();
   });
 
   it('keeps paired heated cell limits bound to agreeing Celsius and Fahrenheit endpoints', async () => {

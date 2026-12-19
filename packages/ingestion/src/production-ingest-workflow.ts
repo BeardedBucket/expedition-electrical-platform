@@ -25,6 +25,11 @@ import {
   type QualifiedFactWholeIntakeReconciliationResult,
 } from './reconciliation.js';
 import { buildProductionSemanticProposals } from './production-semantic-bridge.js';
+import { BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION } from './semantic-assertion-bridge.js';
+import { PDF_CONNECTED_SHARED_ROW_REVISION } from './pdf-grid-qualification.js';
+import { PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
+import { PDF_PAINTED_SHARED_ROW_REVISION } from './pdf-layout-qualification.js';
+import { PDF_SOURCE_LAYOUT } from './pdf-layout-structure.js';
 import {
   buildProductionProductCandidate,
   type ProductionCandidateBridgeResult,
@@ -74,7 +79,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v9'
     | 'engineering-ingestion-contract.v10'
     | 'engineering-ingestion-contract.v11'
-    | 'engineering-ingestion-contract.v12';
+    | 'engineering-ingestion-contract.v12'
+    | 'engineering-ingestion-contract.v13';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -88,7 +94,8 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v9'
         | 'engineering-ingestion-contract.v10'
         | 'engineering-ingestion-contract.v11'
-        | 'engineering-ingestion-contract.v12';
+        | 'engineering-ingestion-contract.v12'
+        | 'engineering-ingestion-contract.v13';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -127,9 +134,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV12 =
+  const sourceContractV13 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v12';
+    request.preparation_revision === 'engineering-ingestion-contract.v13';
+  const sourceContractV12 =
+    sourceContractV13 || request.preparation_revision === 'engineering-ingestion-contract.v12';
   const sourceContractV11 =
     sourceContractV12 || request.preparation_revision === 'engineering-ingestion-contract.v11';
   const sourceContractV10 =
@@ -248,6 +257,7 @@ export const prepareProductionIngestReview = async (
         pdf_layout_version: archived ? '1.0.0' : '2.0.0',
         retain_pdf_conditional_context: retainPartialStructure,
         qualify_pdf_dc_output: sourceBasis,
+        qualify_shared_pdf_rows: sourceContractV13,
       },
     );
     const qualification = scopeSupply?.(original) ?? original;
@@ -335,40 +345,54 @@ export const prepareProductionIngestReview = async (
     sourceContractV10,
     sourceContractV11,
     sourceContractV12,
+    sourceContractV13,
   );
   // Record a newer rule only when it affects this package or was explicitly
   // selected for replay. Older packages retain their preparation identity.
   const revision =
-    request.preparation_revision === 'engineering-ingestion-contract.v12' ||
+    request.preparation_revision === 'engineering-ingestion-contract.v13' ||
+    qualified_facts.some(
+      ({ qualifier, qualifier_version }) =>
+        (qualifier === PDF_VECTOR_STRUCTURE &&
+          qualifier_version?.split('+')[0] === PDF_CONNECTED_SHARED_ROW_REVISION) ||
+        (qualifier === PDF_SOURCE_LAYOUT &&
+          qualifier_version?.split('+')[0] === PDF_PAINTED_SHARED_ROW_REVISION),
+    ) ||
     proposals.some(
-      ({ provenance }) =>
-        provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
-        provenance.rule_version === AC_CONTACT_SCOPE_REVISION ||
-        provenance.rule_version === DC_OPERATING_SCOPE_REVISION ||
-        provenance.rule_version === DC_CHARGING_PATH_REVISION ||
-        provenance.rule_version === CONDUCTIVE_GROUP_COMPOSITION_REVISION ||
-        provenance.rule_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
-        provenance.rule_version === PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
+      ({ provenance }) => provenance.rule_version === BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION,
     )
-      ? 'engineering-ingestion-contract.v12'
-      : request.preparation_revision === 'engineering-ingestion-contract.v11' ||
+      ? 'engineering-ingestion-contract.v13'
+      : request.preparation_revision === 'engineering-ingestion-contract.v12' ||
           proposals.some(
-            ({ provenance }) => provenance.rule_version === AC_RATING_ENVIRONMENT_REVISION,
+            ({ provenance }) =>
+              provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
+              provenance.rule_version === AC_CONTACT_SCOPE_REVISION ||
+              provenance.rule_version === DC_OPERATING_SCOPE_REVISION ||
+              provenance.rule_version === DC_CHARGING_PATH_REVISION ||
+              provenance.rule_version === CONDUCTIVE_GROUP_COMPOSITION_REVISION ||
+              provenance.rule_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
+              provenance.rule_version === PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
           )
-        ? 'engineering-ingestion-contract.v11'
-        : request.preparation_revision === 'engineering-ingestion-contract.v10' ||
+        ? 'engineering-ingestion-contract.v12'
+        : request.preparation_revision === 'engineering-ingestion-contract.v11' ||
             proposals.some(
-              ({ provenance }) =>
-                provenance.rule_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
-                provenance.rule_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
+              ({ provenance }) => provenance.rule_version === AC_RATING_ENVIRONMENT_REVISION,
             )
-          ? 'engineering-ingestion-contract.v10'
-          : request.preparation_revision === 'engineering-ingestion-contract.v9' ||
+          ? 'engineering-ingestion-contract.v11'
+          : request.preparation_revision === 'engineering-ingestion-contract.v10' ||
               proposals.some(
-                ({ provenance }) => provenance.rule_version === PV_COEFFICIENT_OBSERVATION_REVISION,
+                ({ provenance }) =>
+                  provenance.rule_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+                  provenance.rule_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
               )
-            ? 'engineering-ingestion-contract.v9'
-            : inheritedRevision;
+            ? 'engineering-ingestion-contract.v10'
+            : request.preparation_revision === 'engineering-ingestion-contract.v9' ||
+                proposals.some(
+                  ({ provenance }) =>
+                    provenance.rule_version === PV_COEFFICIENT_OBSERVATION_REVISION,
+                )
+              ? 'engineering-ingestion-contract.v9'
+              : inheritedRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,
