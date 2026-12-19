@@ -20,12 +20,13 @@ structured data, and reviewed profile recovery already enter that path.
 ## Whole-product reconciliation
 
 Whole-product reconciliation retains and assesses manufacturer evidence for
-the selected category. Engineering contract development starts independently
-from actual production consumers and their requirements. The
+the selected category. The [engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs sequencing and supersedes earlier manufacturer-driven acceptance
+criteria. Reconcile the intended engineering decisions against their production
+consumers and prove the generic contracts through the ordinary lifecycle
+before using real publications to measure coverage. Use the
 [engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
-records the current consumer and input inventory. Close an existing contract
-using the ordinary lifecycle and appropriately scoped evidence, including
-fictional publications where sufficient real evidence is unavailable.
+as the starting inventory.
 
 Use a focused product category and start with the actual proposed use, the
 existing canonical records and all reasonably discoverable relevant official

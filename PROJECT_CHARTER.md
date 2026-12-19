@@ -16,6 +16,7 @@ Create an open engineering platform that helps DIY builders, professional outfit
 8. **Manufacturer neutrality.** No manufacturer is hard-coded as the standard.
 9. **Builder overlays are optional.** Direct/DIY users receive recommendations from the broad global library. Builder-origin traffic can be constrained to that builder's supported inventory and preferences.
 10. **Open interfaces.** The configurator should be embeddable on third-party builder websites while remaining centrally maintained.
+11. **Engineering defines the input contract.** Derive the generic product inputs from intended engineering decisions and demonstrate their use with fictional products before real-product validation. The [engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md) governs implementation and acceptance.
 
 ## Initial reference implementation
 

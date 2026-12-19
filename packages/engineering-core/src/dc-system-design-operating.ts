@@ -779,7 +779,9 @@ export function proposeDcDispatch(
               memberDischarge: {
                 assumption_id:
                   input.storage.assembly?.assumption_id ?? input.installation.assumption_id,
-                cell_temperature_c: input.storage.operation.cell_temperature_c,
+                ...(input.storage.operation.cell_temperature_c === undefined
+                  ? {}
+                  : { cell_temperature_c: input.storage.operation.cell_temperature_c }),
                 soc: {
                   min: Math.min(initialWh, step.ending_wh) / accessibleWh,
                   max: Math.max(initialWh, step.ending_wh) / accessibleWh,
@@ -806,7 +808,9 @@ export function proposeDcDispatch(
                     ? trajectory.reserve_wh
                     : accessibleWh * input.storage.minimum_soc,
                 discharge_efficiency: input.storage.discharge_efficiency,
-                cell_temperature_c: input.storage.operation.cell_temperature_c,
+                ...(input.storage.operation.cell_temperature_c === undefined
+                  ? {}
+                  : { cell_temperature_c: input.storage.operation.cell_temperature_c }),
                 ...(input.storage.operation.bms_discharge_permission === undefined
                   ? {}
                   : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),

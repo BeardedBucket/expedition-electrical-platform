@@ -18,6 +18,7 @@ function batteryPublication(
     duration?: number;
     continuousCircuitOnly?: boolean;
     hardCeiling?: number;
+    omitOperatingConditions?: boolean;
   } = {},
 ) {
   const port = control.battery_discharge_service!.port_id;
@@ -37,8 +38,6 @@ function batteryPublication(
     [`${supply}: Continuous current`, '30 A'],
     ['Battery discharge service: Port', port],
     ['Battery discharge service: Terminal voltage', '24 to 24.5 VDC'],
-    ['Battery discharge service: Cell temperature', '10 to 35 °C'],
-    ['Battery discharge service: State of charge', '10 to 80 %'],
     ['Battery discharge service: BMS state', 'Requires reported discharge permission'],
     ['Battery discharge service: Continuous current', '30 A'],
     [`${duty}: Port`, port],
@@ -46,6 +45,13 @@ function batteryPublication(
     [`${duty}: Maximum current`, '45 A'],
     [`${duty}: Maximum duration`, `${options.duration ?? 2} s`],
   ];
+  if (!options.omitOperatingConditions)
+    rows.splice(
+      rows.findIndex(([label]) => label === 'Battery discharge service: BMS state'),
+      0,
+      ['Battery discharge service: Cell temperature', '10 to 35 °C'],
+      ['Battery discharge service: State of charge', '10 to 80 %'],
+    );
   if (!options.continuousCircuitOnly)
     rows.push([
       `${supply}: Timed service`,
@@ -116,6 +122,8 @@ it('binds admitted recurring battery service to the independently fitted AC star
         'AL-24',
         batteryPublication(control, options),
         'Fictional Alder Storage',
+        'metadata',
+        options?.omitOperatingConditions ? undefined : 'engineering-ingestion-contract.v8',
       );
       return admitTestProduct(prepared, await mkdtemp(join(root, 'edition-')), {
         approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),
@@ -170,7 +178,7 @@ it('binds admitted recurring battery service to the independently fitted AC star
               ac_system: {
                 ...fittedTopology.ac_system!,
                 startup_storage: {
-                  ...ac.startup_storage!,
+                  ...fittedTopology.ac_system!.startup_storage!,
                   member_discharge_observations: reported,
                 },
               },
@@ -276,6 +284,25 @@ it('binds admitted recurring battery service to the independently fitted AC star
     const intervalUnknown = run(observations, noRecurrence.verified);
     const circuitTimedUnknown = run(observations, continuousCircuit.verified);
     const portCeilingExceeded = run(observations, hardCeiling.verified);
+    const unconditioned = await admit({ repeat: 60, omitOperatingConditions: true });
+    const { cell_temperature_c: omittedTemperature, ...inventory } = ac.startup_storage!;
+    expect(omittedTemperature).toBeDefined();
+    const noTemperature = { ...topology, ac_system: { ...ac, startup_storage: inventory } };
+    const noPublishedConditions = run(observations, unconditioned.verified, noTemperature);
+    const noPermissionWithoutConditions = run([], unconditioned.verified, noTemperature);
+    expect(members(noPublishedConditions).map(({ status }) => status)).toEqual([
+      'satisfied',
+      'satisfied',
+    ]);
+    expect(members(noPermissionWithoutConditions).map(({ status }) => status)).toEqual([
+      'unresolved',
+      'unresolved',
+    ]);
+    expect(noPublishedConditions.result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'published_rating_conditions_unstated' }),
+      ]),
+    );
     for (const fit of [
       missing,
       wrongPort,
@@ -379,6 +406,14 @@ it('binds admitted recurring battery service to the independently fitted AC star
           portCeilingExceeded,
         }).map(([name, fit]) => [name, receipt(fit)]),
       ),
+    });
+    captureEngineeringProof('engineering-first-unconditioned-startup', {
+      review: unconditioned.review,
+      project: {
+        input: noPublishedConditions.input,
+        catalog: noPublishedConditions.component_bindings,
+      },
+      outcomes: [receipt(noPublishedConditions), receipt(noPermissionWithoutConditions)],
     });
   } finally {
     await rm(root, { recursive: true });

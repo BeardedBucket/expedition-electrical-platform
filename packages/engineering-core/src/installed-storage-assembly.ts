@@ -15,8 +15,8 @@ import { missionBatteryLimit, type MissionBatteryPoint } from './mission-storage
 
 export type StorageMemberDischargePoint = Pick<
   MissionBatteryPoint,
-  'soc' | 'bms_discharge_permission'
-> & { readonly assumption_id: string; readonly cell_temperature_c: number };
+  'soc' | 'bms_discharge_permission' | 'cell_temperature_c'
+> & { readonly assumption_id: string };
 
 export interface StorageFaultEnvelope {
   readonly assumption_id: string;
@@ -431,6 +431,9 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
           : undefined;
       if (currentService)
         consume(record, 'battery_discharge_service', record.battery_discharge_service, ids);
+      if (!use)
+        for (const warning of memberLimit?.rating_applicability?.warnings ?? [])
+          context.warnings.push({ ...warning, instance_id: member.instance_id });
       const duty =
         currentService && !use
           ? !memberLimit || memberLimit.status !== 'satisfied' || appliedA === undefined
@@ -451,10 +454,15 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
                     use.current_a !== undefined &&
                     use.current_a >= appliedA,
                 );
+      const exceedsAbsolutePort =
+        !!memberLimit?.rating_applicability &&
+        memberLimit.logical_port_ceiling_a !== undefined &&
+        appliedA !== undefined &&
+        appliedA > memberLimit.logical_port_ceiling_a;
       const state = statusOf([
         powerPort,
         memberProtection,
-        duty,
+        exceedsAbsolutePort ? 'blocked' : duty,
         compare(
           appliedA === 0 || (currentService && !use)
             ? true

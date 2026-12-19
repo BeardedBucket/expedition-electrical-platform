@@ -50,7 +50,7 @@ Engineering compatibility and safety constraints precede builder inventory, vend
 
 ## Implementation documentation
 
-Start engineering contract work from actual production decisions. Identify their required and conditional product inputs, engineering meaning, applicability and authority before comparing manufacturer coverage. Keep a fixed decision and input inventory and demonstrate existing production decisions with evidence-backed execution. Record gaps in source evidence, automatic interpretation, architecture and genuinely new behavior separately. Correct existing contract gaps within scope.
+Follow [the engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md). Start with the intended engineering decisions and accepted capabilities. Reconcile them with the actual production consumers, then establish generic inputs and their ordinary production connection. Existing decision counts and schemas are audit baselines. Record any omissions in the established scope, and keep manufacturer coverage, ingestion effectiveness and engineering execution measurements separate.
 
 For whole-product or category reconciliation, retain applicable official publications and establish exact model, order-code, edition and revision. Give material descriptive, advisory, historical, conflicting and unresolved claims a disposition, including information without a current consumer. Whole-product discovery and interpretation proceed as separately scoped reconciliation work. Review proposals alongside richer canonical content and identify any proposed amendment explicitly. Canonical approval, guarded write confirmation and content-bound engineering verification each require their own authorized human decision.
 

@@ -63,6 +63,293 @@ const reportedBmsRatings = ratings.map(
     ] as const,
 );
 
+const installationRatings = [
+  ['Battery type', 'Deep-cycle LiFePO4 battery'],
+  ['Nominal voltage', '24 V'],
+  ['Nominal capacity', '200 Ah'],
+  ['Nominal energy', '4800 Wh'],
+  ['Battery pure parallel assembly permission', 'Permitted with 1 to 3 identical units'],
+  ['Energy storage at DC port battery', 'Stores and delivers DC energy'],
+  ['DC bidirectional port battery: maximum operating current', '30 A'],
+  ['DC operating service supply at port battery: Service type', 'Supplies the circuit'],
+  ['DC operating service supply at port battery: Operating voltage', '21 to 29 VDC'],
+  ['DC operating service supply at port battery: Continuous current', '30 A'],
+  ['Integral source protection battery: Working voltage', '60 VDC'],
+  ['Integral source protection battery: Maximum fault current', '45 A'],
+  ['Integral source protection battery: Maximum clearing time', '0.01 s'],
+  ['Integral source protection battery: Minimum protected conductor ampacity', '10 A'],
+  ['Integral source protection battery: Maximum DC time constant', '2 ms'],
+  ...(['positive', 'negative'] as const).flatMap((polarity) => {
+    const point = `battery.${polarity}`;
+    return [
+      [`Connection point ${point} on port battery`, 'Field conductor terminal'],
+      [`Terminal ${point}: conductor role`, polarity],
+      [`Terminal ${point}: conductor area`, '1 to 10 mm²'],
+      [`Terminal ${point}: conductor material`, 'Copper'],
+      [`Terminal ${point}: insulation type`, 'fictional jacket'],
+      [`Terminal ${point}: working DC voltage`, '60 VDC'],
+      [`Terminal ${point}: continuous DC current`, '40 A'],
+      [`Terminal ${point}: DC fault energy withstand`, '100 A²s'],
+      [`Connection point ${point} tightening torque`, '1 to 2 N·m'],
+    ] as const;
+  }),
+] as const;
+
+describe('Published battery discharge rating conditions', () => {
+  it('admits an unconditioned rating and binds it to fitted discharge without an invented cell temperature', async () => {
+    const rows = reportedBmsRatings.filter(
+      ([label]) => !/temperature|state of charge/i.test(label),
+    );
+    const prepared = await prepareHtmlProduct(
+      'Tamarack 24',
+      'TM-24',
+      [
+        ...rows,
+        ...installationRatings,
+        ['DC bidirectional port battery: recommended operating current', '10 to 15 A'],
+      ],
+      'Fictional Tamarack Power',
+    );
+    expect(prepared.preparation_revision).toBe('engineering-ingestion-contract.v10');
+    const root = await mkdtemp(join(tmpdir(), 'expedition-unconditioned-discharge-'));
+    try {
+      const admitted = await admitTestProduct(prepared, root, {
+        approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),
+        product_role: 'battery',
+        category: 'battery',
+      });
+      expect(admitted.verified.battery_discharge_service).toMatchObject({
+        condition_basis: 'published-operating-conditions.v1',
+        continuous_a: 95,
+        terminal_voltage_v: { min: 21, max: 29 },
+      });
+      expect(admitted.verified.battery_discharge_service).not.toHaveProperty('cell_temperature_c');
+      expect(admitted.verified.battery_discharge_service).not.toHaveProperty('soc');
+      expect(admitted.verified.ports).toContainEqual(
+        expect.objectContaining({
+          id: 'battery',
+          constraints: [
+            expect.objectContaining({
+              kind: 'recommended_range',
+              quantity: 'current',
+              range: { min: 10, max: 15 },
+            }),
+          ],
+        }),
+      );
+      const base = missionReference({
+        id: 'fictional-tamarack-unconditioned-discharge',
+        horizon_h: 2,
+        initialAboveReserveWh: 200,
+      });
+      const input = {
+        ...base,
+        storage: {
+          ...base.storage,
+          minimum_soc: 0.2,
+          initial_soc: 0.2 + 200 / 4800,
+          operation: {
+            charge_enabled: true,
+            discharge_enabled: true,
+            bms_discharge_permission: 'confirmed' as const,
+          },
+        },
+        fixed_equipment: [{ role: 'storage' as const, component_id: admitted.verified.id }],
+        catalog: base.catalog.map((record) => (record.battery ? admitted.verified : record)),
+      };
+      const result = designDcSystems(input);
+      const candidate = result.candidates[0]!;
+      const recommendation = candidate.scenarios?.[0]?.recommendation;
+      const passport = recommendation?.options[0]?.passport;
+      const selection = recommendation?.input.sources[0]?.selection;
+      expect(selection?.selector_revision).toBe('product-selection/1.2.0');
+      expect(
+        candidate.mission?.finite_duration?.status,
+        JSON.stringify({
+          issue: candidate.issue,
+          roles: candidate.selection?.roles.map(({ role }) => role.id),
+          holds: passport?.decisions.filter(({ status }) => status !== 'satisfied'),
+        }),
+      ).toBe('satisfied');
+      const boundRoles = recommendation?.options[0]?.choice.bindings;
+      expect(boundRoles).toHaveLength(selection?.roles.length ?? -1);
+      for (const selected of boundRoles ?? []) {
+        expect(
+          selection?.roles.find(({ role }) => role.id === selected.role_id)?.candidates,
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ component_id: selected.component_id, status: 'ELIGIBLE' }),
+          ]),
+        );
+      }
+      expect(passport?.decisions).toContainEqual(
+        expect.objectContaining({
+          id: 'mission-battery-discharge:storage',
+          status: 'satisfied',
+          inputs: expect.objectContaining({
+            limit: expect.objectContaining({
+              native_member_service_a: 95,
+              member_a: 30,
+              rating_applicability: expect.objectContaining({
+                status: 'applicable',
+                evidence: expect.arrayContaining([
+                  expect.objectContaining({ result: 'unstated', published: null, operating: null }),
+                ]),
+              }),
+            }),
+          }),
+        }),
+      );
+      expect(passport?.result.warnings).toContainEqual(
+        expect.objectContaining({
+          code: 'published_rating_conditions_unstated',
+          instance_id: 'storage',
+        }),
+      );
+      expect(passport?.decisions).toContainEqual(
+        expect.objectContaining({ id: 'binding:storage.dc', status: 'satisfied' }),
+      );
+      expect(passport?.result.warnings).toContainEqual(
+        expect.objectContaining({
+          code: 'published_port_operating_recommendation',
+          instance_id: 'storage',
+        }),
+      );
+      expect(passport?.result.installation_safety).toBe('not_evaluated');
+      const earlierSelection = evaluateProductSelection(
+        selection!.input,
+        selection!.policy,
+        undefined,
+        true,
+        false,
+      );
+      expect(
+        earlierSelection.roles.find(({ role }) => role.id === 'storage')?.candidates[0]?.status,
+      ).toBe('UNRESOLVED');
+      expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
+      const excessiveDuty = designDcSystems({
+        ...input,
+        storage: { ...input.storage, initial_soc: 0.7 },
+        loads: input.loads.map((load) => ({ ...load, running_power_w: 616 })),
+      });
+      expect(excessiveDuty.candidates[0]?.scenarios?.[0]?.dispatch_status).toBe('blocked');
+
+      const withoutTemperature = { ...fitted, cell_temperature_c: undefined };
+      expect(missionBatteryLimit(admitted.unverified, withoutTemperature).status).toBe(
+        'unresolved',
+      );
+      expect(
+        missionBatteryLimit(admitted.verified, {
+          ...withoutTemperature,
+          bms_discharge_permission: undefined,
+        }),
+      ).toMatchObject({ status: 'unresolved', reason: 'member_bms_permission_missing' });
+      expect(
+        missionBatteryLimit(admitted.verified, {
+          ...withoutTemperature,
+          bms_discharge_permission: 'inhibited',
+        }),
+      ).toMatchObject({ status: 'blocked', reason: 'member_bms_discharge_inhibited' });
+      captureEngineeringProof('engineering-first-unconditioned-discharge', {
+        review: admitted.review,
+        earlierSelection,
+        result,
+        excessiveDuty,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+    // The same fitted scenario search runs twice through public design and portable replay.
+  }, 120_000);
+
+  it('withholds credit outside a published interval and retains independent rejection and ambiguous evidence', async () => {
+    const rows = reportedBmsRatings.filter(([label]) => !/state of charge/i.test(label));
+    const prepared = await prepare(rows);
+    const root = await mkdtemp(join(tmpdir(), 'expedition-conditioned-discharge-'));
+    try {
+      const admitted = await admitTestProduct(prepared, root, {
+        approved_fields: ['ports', 'battery_discharge_service'],
+        product_role: 'battery',
+        category: 'battery',
+      });
+      const covered = missionBatteryLimit(admitted.verified, fitted);
+      const outside = missionBatteryLimit(admitted.verified, { ...fitted, cell_temperature_c: 56 });
+      const unknown = missionBatteryLimit(admitted.verified, {
+        ...fitted,
+        cell_temperature_c: undefined,
+      });
+      const inhibited = missionBatteryLimit(admitted.verified, {
+        ...fitted,
+        cell_temperature_c: 56,
+        bms_discharge_permission: 'inhibited',
+      });
+      expect(covered).toMatchObject({ status: 'satisfied', maximum_bus_w: 1947.5 });
+      expect(outside).toMatchObject({
+        status: 'unresolved',
+        reason: 'member_discharge_rating_outside_scope',
+        rating_applicability: {
+          evidence: [
+            {
+              published: { min: -10, max: 55 },
+              operating: { min: 56, max: 56 },
+              result: 'outside_scope',
+            },
+            { published: null, result: 'unstated' },
+          ].map((condition) => expect.objectContaining(condition)),
+        },
+      });
+      expect(unknown).toMatchObject({
+        status: 'unresolved',
+        reason: 'member_discharge_rating_unconfirmed',
+      });
+      expect(inhibited).toMatchObject({
+        status: 'blocked',
+        reason: 'member_bms_discharge_inhibited',
+      });
+      const ambiguous = await prepare(
+        rows.map(([label, value]) => [
+          label.replace('Continuous current', 'Maximum current'),
+          value,
+        ]),
+      );
+      const conflicting = await prepare([
+        ...rows,
+        ['Battery discharge service: Cell temperature', '0 to 36 °C'],
+      ]);
+      for (const rejected of [ambiguous, conflicting]) {
+        expect(rejected.bridge.candidate?.component_data.battery_discharge_service).toBeUndefined();
+        expect(rejected.bridge.candidate?.component_data.ports).toBeDefined();
+      }
+      const detachedRecommendation = await prepare([
+        ...rows,
+        ['DC input port battery: recommended operating current', '10 to 15 A'],
+      ]);
+      expect(detachedRecommendation.proposals).toContainEqual(
+        expect.objectContaining({
+          target: 'ports.recommended_operating_current',
+          disposition: 'unresolved',
+        }),
+      );
+      expect(detachedRecommendation.bridge.candidate?.component_data.ports).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'battery', direction: 'bidirectional' }),
+        ]),
+      );
+      const historical = await prepare(rows, 'engineering-ingestion-contract.v8');
+      expect(historical.bridge.candidate?.component_data.battery_discharge_service).toBeUndefined();
+      captureEngineeringProof('engineering-first-conditioned-discharge', {
+        review: admitted.review,
+        outcomes: { covered, outside, unknown, inhibited },
+        ambiguous: ambiguous.proposals,
+        conflicting: conflicting.proposals,
+        detached_recommendation: detachedRecommendation.proposals,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+});
+
 describe('Recurring discharge input contract', () => {
   it('admits independently bound duty claims and executes the existing mission consumer', async () => {
     const prepared = await prepare(
@@ -182,39 +469,10 @@ describe('Recurring discharge input contract', () => {
   });
 
   it('binds an admitted battery to requirements-driven design, installed evaluation and recommendation', async () => {
-    const prepared = await prepare([
-      ...reportedBmsRatings,
-      ...recurring,
-      ['Battery type', 'Deep-cycle LiFePO4 battery'],
-      ['Nominal voltage', '24 V'],
-      ['Nominal capacity', '200 Ah'],
-      ['Nominal energy', '4800 Wh'],
-      ['Battery pure parallel assembly permission', 'Permitted with 1 to 3 identical units'],
-      ['Energy storage at DC port battery', 'Stores and delivers DC energy'],
-      ['DC bidirectional port battery: maximum operating current', '30 A'],
-      ['DC operating service supply at port battery: Service type', 'Supplies the circuit'],
-      ['DC operating service supply at port battery: Operating voltage', '21 to 29 VDC'],
-      ['DC operating service supply at port battery: Continuous current', '30 A'],
-      ['Integral source protection battery: Working voltage', '60 VDC'],
-      ['Integral source protection battery: Maximum fault current', '45 A'],
-      ['Integral source protection battery: Maximum clearing time', '0.01 s'],
-      ['Integral source protection battery: Minimum protected conductor ampacity', '10 A'],
-      ['Integral source protection battery: Maximum DC time constant', '2 ms'],
-      ...(['positive', 'negative'] as const).flatMap((polarity) => {
-        const point = `battery.${polarity}`;
-        return [
-          [`Connection point ${point} on port battery`, 'Field conductor terminal'],
-          [`Terminal ${point}: conductor role`, polarity],
-          [`Terminal ${point}: conductor area`, '1 to 10 mm²'],
-          [`Terminal ${point}: conductor material`, 'Copper'],
-          [`Terminal ${point}: insulation type`, 'fictional jacket'],
-          [`Terminal ${point}: working DC voltage`, '60 VDC'],
-          [`Terminal ${point}: continuous DC current`, '40 A'],
-          [`Terminal ${point}: DC fault energy withstand`, '100 A²s'],
-          [`Connection point ${point} tightening torque`, '1 to 2 N·m'],
-        ] as const;
-      }),
-    ]);
+    const prepared = await prepare(
+      [...reportedBmsRatings, ...recurring, ...installationRatings],
+      'engineering-ingestion-contract.v8',
+    );
     expect(
       prepared.bridge.candidate?.component_data,
       JSON.stringify(prepared.bridge.candidate?.component_data),
@@ -466,6 +724,8 @@ describe('Recurring discharge input contract', () => {
           'JU-12-' + label,
           source,
           'Fictional Juniper Storage',
+          'metadata',
+          'engineering-ingestion-contract.v8',
         );
         return admitTestProduct(prepared, await mkdtemp(join(root, 'edition-')), {
           approved_fields: Object.keys(prepared.bridge.candidate!.field_evidence),

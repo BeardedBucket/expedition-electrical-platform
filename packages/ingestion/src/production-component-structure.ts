@@ -108,6 +108,8 @@ export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const RECURRING_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v2';
 export const FITTED_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v3';
+export const PUBLISHED_DISCHARGE_CONDITIONS_REVISION = 'production-battery-discharge.v4';
+export const PORT_RECOMMENDATION_COMPOSITION_REVISION = 'production-port-recommendation.v1';
 export const PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION = 'production-battery-pure-axis.v1';
 export const BATTERY_CHEMISTRY_COMPOSITION_REVISION = 'production-battery-chemistry.v1';
 export const DC_OPERATING_COMPOSITION_REVISION = 'production-dc-operating.v1';
@@ -122,6 +124,8 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
   revision === RECURRING_DISCHARGE_COMPOSITION_REVISION ||
   revision === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+  revision === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+  revision === PORT_RECOMMENDATION_COMPOSITION_REVISION ||
   revision === PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
   revision === BATTERY_CHEMISTRY_COMPOSITION_REVISION ||
   revision === CONTACT_CARRY_COMPOSITION_REVISION ||
@@ -155,6 +159,10 @@ const pvPhysicalPortLabel = new RegExp(
 );
 const dcPortDutyLabel = new RegExp(
   `^dc (input|output|bidirectional) (?:power )?port (${identifier}): maximum operating (current|power)$`,
+  'i',
+);
+const portRecommendationLabel = new RegExp(
+  `^(AC|DC) (input|output|bidirectional) port (${identifier})\\s*:\\s*recommended operating current$`,
   'i',
 );
 const pathLabel = new RegExp(
@@ -331,6 +339,37 @@ function readReverseBlocking(fact: QualifiedFactArtifact) {
   };
 }
 
+function readPortRecommendation(fact: QualifiedFactArtifact) {
+  const match = portRecommendationLabel.exec(fact.metadata.source_label?.trim() ?? '');
+  if (
+    !match ||
+    !allowOwnedRow(fact, /^(?:(?:ac|dc) port specifications|operating recommendations)$/i)
+  )
+    return undefined;
+  const domain = match[1]!.toLowerCase() as Port['domain'];
+  const direction = match[2]!.toLowerCase();
+  const id = match[3]!.toLowerCase();
+  const unit = domain === 'ac' ? 'A RMS' : 'A';
+  const raw = String(fact.metadata.raw_value).trim();
+  const sourceUnit = fact.metadata.source_unit;
+  if (sourceUnit && sourceUnit.toLowerCase() !== unit.toLowerCase()) return undefined;
+  const stated =
+    sourceUnit && !raw.toLowerCase().endsWith(unit.toLowerCase()) ? `${raw} ${unit}` : raw;
+  if (!stated.toLowerCase().endsWith(unit.toLowerCase())) return undefined;
+  const range = readRange(domain === 'ac' ? stated.replace(/\s+rms$/i, '') : stated, 'a');
+  if (!range || range.min < 0 || range.max <= 0) return undefined;
+  const constraint = {
+    id: 'recommended-operating-current',
+    kind: 'recommended_range',
+    basis: 'operating',
+    quantity: 'current',
+    unit: 'A',
+    domain,
+    range,
+  } as const;
+  return { id, domain, direction, constraint };
+}
+
 function readPvPortLimit(fact: QualifiedFactArtifact) {
   const parsed = pvPhysicalPortLabel.exec(fact.metadata.source_label?.trim() ?? '');
   if (!parsed || !allowOwnedRow(fact, /^(?:pv input|pv terminal) specifications$/i))
@@ -450,14 +489,8 @@ const recurringDischargeLabel = new RegExp(
   `^battery recurring discharge duty (${identifier})\\s*[:–-]\\s*(.+)$`,
   'i',
 );
-const requiredDischarge = [
-  'port_id',
-  'terminal_voltage_v',
-  'cell_temperature_c',
-  'soc',
-  'bms',
-  'continuous_a',
-];
+const requiredDischarge = ['port_id', 'terminal_voltage_v', 'bms', 'continuous_a'];
+const historicalRequiredDischarge = [...requiredDischarge, 'cell_temperature_c', 'soc'];
 
 function readDischarge(
   fact: QualifiedFactArtifact,
@@ -1741,6 +1774,7 @@ export function composeComponentStructure(
   sourceContractV4 = false,
   sourceContractV7 = false,
   sourceContractV8 = false,
+  sourceContractV10 = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
@@ -1750,12 +1784,15 @@ export function composeComponentStructure(
       pvPhysicalPortLabel.test(fact.metadata.source_label ?? '');
     const isDcPortDuty = (fact: QualifiedFactArtifact) =>
       dcPortDutyLabel.test(fact.metadata.source_label ?? '');
+    const isRecommendation = (fact: QualifiedFactArtifact) =>
+      sourceContractV10 && portRecommendationLabel.test(fact.metadata.source_label?.trim() ?? '');
     const ports = facts
       .filter(
         (fact) =>
           !reversePortLabel.test(fact.metadata.source_label ?? '') &&
           !isPvPortLimit(fact) &&
           !isDcPortDuty(fact) &&
+          !isRecommendation(fact) &&
           !circuitEnvelopeMember(fact),
       )
       .map(readPort);
@@ -1786,6 +1823,17 @@ export function composeComponentStructure(
     const dutyAtoms = facts.filter(isDcPortDuty).map(readDcPortDuty);
     if (!dutyAtoms.every((item) => item !== undefined)) return undefined;
     const duties = uniqueFacts(dutyAtoms, ({ id, field }) => id + '.' + field);
+    const recommendations = facts.filter(isRecommendation).map(readPortRecommendation);
+    if (!recommendations.every((item) => item !== undefined)) return undefined;
+    const recommended = uniqueFacts(recommendations, ({ id }) => id);
+    if (
+      !recommended?.every(({ id, domain, direction }) =>
+        ports.some(
+          (port) => port.id === id && port.domain === domain && port.direction === direction,
+        ),
+      )
+    )
+      return undefined;
     if (
       !duties?.every(({ id, direction }) =>
         ports.some(
@@ -1805,12 +1853,14 @@ export function composeComponentStructure(
       ports.map((port) => {
         const member = distinct.find(({ id }) => id === port.id);
         const limits = pvLimits.filter(({ id }) => id === port.id);
+        const recommendation = recommended.find(({ id }) => id === port.id);
         return {
           ...port,
           ...Object.fromEntries(
             duties.filter(({ id }) => id === port.id).map(({ field, value }) => [field, value]),
           ),
           ...(member ? { reverse_input_blocking: member.reverse_input_blocking } : {}),
+          ...(recommendation ? { constraints: [recommendation.constraint] } : {}),
           ...(envelopes.has(port.id)
             ? { circuit_operating_envelopes: envelopes.get(port.id) }
             : {}),
@@ -1838,7 +1888,8 @@ export function composeComponentStructure(
       .map((fact) => readDischarge(fact, sourceContractV7));
     if (observations.some((part) => !part)) return undefined;
     const members = uniqueFacts(observations as DischargePart[], (part) => part.name);
-    if (!members || requiredDischarge.some((name) => !members.some((part) => part.name === name)))
+    const required = sourceContractV10 ? requiredDischarge : historicalRequiredDischarge;
+    if (!members || required.some((name) => !members.some((part) => part.name === name)))
       return undefined;
     const timed = members.find((part) => part.name === 'timed');
     const continuous = members.find((part) => part.name === 'continuous_a')!.value as number;
@@ -1868,6 +1919,7 @@ export function composeComponentStructure(
       ...Object.fromEntries(members.map((part) => [part.name, part.value])),
       ...(recurring ? { timed: recurring } : {}),
       ...(sourceContractV8 ? { fitted_limit_version: 'battery-discharge-fitted-limits.v1' } : {}),
+      ...(sourceContractV10 ? { condition_basis: 'published-operating-conditions.v1' } : {}),
       source_ref_ids: [`production-source.${facts[0].source_capture.digest.slice(7, 31)}`],
     };
   }
@@ -1954,6 +2006,7 @@ export function productionComponentProposals(
   sourceContractV5 = false,
   sourceContractV7 = false,
   sourceContractV8 = false,
+  sourceContractV10 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -2118,6 +2171,7 @@ export function productionComponentProposals(
         sourceContractV4,
         true,
         sourceContractV8,
+        sourceContractV10,
       )
     )
       dischargeMembers.push(...recurringRows);
@@ -2585,6 +2639,27 @@ export function productionComponentProposals(
   if (new Set(completeTests.map((fact) => fact.source_capture.digest)).size === 1)
     testedRows.push(...completeTests);
   else testedHeld.push(...completeTests);
+  const recommendationGroups = new Map<string, QualifiedFactArtifact[]>();
+  if (sourceContractV10)
+    for (const fact of all) {
+      const owner = portRecommendationLabel.exec(labels(fact))?.[3]?.toLowerCase();
+      if (owner)
+        recommendationGroups.set(owner, [...(recommendationGroups.get(owner) ?? []), fact]);
+    }
+  const recommendations: QualifiedFactArtifact[] = [];
+  const recommendationsHeld: QualifiedFactArtifact[] = [];
+  for (const group of recommendationGroups.values()) {
+    const sourceRows = [...ports, ...group].map((fact) => originalFacts.get(fact.id)!);
+    const fits = composeComponentStructure(
+      'ports',
+      sourceRows,
+      sourceContractV4,
+      false,
+      false,
+      true,
+    );
+    (fits ? recommendations : recommendationsHeld).push(...group);
+  }
   const sources: [
     (
       | Root
@@ -2595,6 +2670,7 @@ export function productionComponentProposals(
       | 'ports.reverse_input_blocking'
       | 'ports.pv_input_limits'
       | 'ports.circuit_operating_envelopes'
+      | 'ports.recommended_operating_current'
       | 'installation_requirements.thermal'
       | 'installation_requirements.thermal_output'
       | 'installation_requirements.mounting'
@@ -2616,7 +2692,7 @@ export function productionComponentProposals(
     ),
     QualifiedFactArtifact[],
   ][] = [
-    ['ports', ports],
+    ['ports', [...ports, ...recommendations]],
     [
       'capabilities',
       [
@@ -2654,6 +2730,7 @@ export function productionComponentProposals(
     ['ports.reverse_input_blocking', reverseHeld.map(({ fact }) => fact)],
     ['ports.pv_input_limits', pvPhysicalPortHeld],
     ['ports.circuit_operating_envelopes', envelopeHeld],
+    ['ports.recommended_operating_current', recommendationsHeld],
     ['installation_requirements.thermal', thermalComplete ? [] : thermalRows],
     ['installation_requirements.thermal_output', outputLimitsComplete ? [] : ambientOutputRows],
     ['installation_requirements.mounting', mountingComplete ? [] : mountingRows],
@@ -2767,15 +2844,19 @@ export function productionComponentProposals(
       const dischargeContract = sourceContractV7 && target === 'battery_discharge_service';
       const pureAssemblyContract = sourceContractV8 && target === 'battery.pure_axis_permissions';
       const chemistryContract = sourceContractV8 && target === 'battery.chemistry';
+      const recommendationContract = target === 'ports' && recommendations.length > 0;
       let proposed = isComponentStructureTarget(target)
         ? composeComponentStructure(
             target,
-            dischargeContract || pureAssemblyContract || chemistryContract ? sources : facts,
+            dischargeContract || pureAssemblyContract || chemistryContract || recommendationContract
+              ? sources
+              : facts,
             sourceContractV4,
             dischargeContract,
             (sourceContractV8 && target === 'battery_discharge_service') ||
               pureAssemblyContract ||
               chemistryContract,
+            (sourceContractV10 && dischargeContract) || recommendationContract,
           )
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
@@ -3123,21 +3204,27 @@ export function productionComponentProposals(
                                               )
                                             ? COMPONENT_CONSTRAINTS_REVISION
                                             : COMPONENT_STRUCTURE_REVISION,
-          ...(chemistryContract
-            ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
-            : pureAssemblyContract
-              ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
-              : sourceContractV8 && target === 'battery_discharge_service'
-                ? { rule_version: FITTED_DISCHARGE_COMPOSITION_REVISION }
-                : sourceContractV7 &&
-                    target.startsWith('battery_discharge_service') &&
-                    facts.some(
-                      (fact) =>
-                        recurringDischargeLabel.test(labels(fact)) ||
-                        readDischarge(fact, true)?.value === 'requires_observed_permission',
-                    )
-                  ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
-                  : {}),
+          ...(recommendationContract || target === 'ports.recommended_operating_current'
+            ? { rule_version: PORT_RECOMMENDATION_COMPOSITION_REVISION }
+            : chemistryContract
+              ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
+              : pureAssemblyContract
+                ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
+                : sourceContractV8 && target === 'battery_discharge_service'
+                  ? {
+                      rule_version: sourceContractV10
+                        ? PUBLISHED_DISCHARGE_CONDITIONS_REVISION
+                        : FITTED_DISCHARGE_COMPOSITION_REVISION,
+                    }
+                  : sourceContractV7 &&
+                      target.startsWith('battery_discharge_service') &&
+                      facts.some(
+                        (fact) =>
+                          recurringDischargeLabel.test(labels(fact)) ||
+                          readDischarge(fact, true)?.value === 'requires_observed_permission',
+                      )
+                    ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
+                    : {}),
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

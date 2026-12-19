@@ -6561,16 +6561,14 @@
     "battery_discharge_service": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "port_id",
-        "source_ref_ids",
-        "terminal_voltage_v",
-        "cell_temperature_c",
-        "soc",
-        "bms",
-        "continuous_a"
-      ],
+      "required": ["port_id", "source_ref_ids", "terminal_voltage_v", "bms", "continuous_a"],
+      "if": { "required": ["condition_basis"] },
+      "then": { "required": ["fitted_limit_version"] },
+      "else": { "required": ["cell_temperature_c", "soc"] },
       "properties": {
+        "condition_basis": {
+          "const": "published-operating-conditions.v1"
+        },
         "fitted_limit_version": {
           "const": "battery-discharge-fitted-limits.v1"
         },

@@ -24,9 +24,20 @@ import type {
 import { assertSelectionSchema } from './product-selection-validation.js';
 import { evaluateFunctionalEngineering } from './functional-engineering-evaluation.js';
 import { usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
+import { hasPortRecommendations } from './logical-port-recommendations.js';
 
 export const PRODUCT_SELECTOR_REVISION = 'product-selection/1.0.0';
 export const SERIES_VOLTAGE_SELECTOR_REVISION = 'product-selection/1.1.0';
+export const PORT_RECOMMENDATION_SELECTOR_REVISION = 'product-selection/1.2.0';
+const SERIES_AND_PORT_RECOMMENDATION_REVISION = 'product-selection/1.3.0';
+
+export const selectorUsesSeriesVoltage = (revision: string) =>
+  revision === SERIES_VOLTAGE_SELECTOR_REVISION ||
+  revision === SERIES_AND_PORT_RECOMMENDATION_REVISION;
+
+export const selectorUsesPortRecommendations = (revision: string) =>
+  revision === PORT_RECOMMENDATION_SELECTOR_REVISION ||
+  revision === SERIES_AND_PORT_RECOMMENDATION_REVISION;
 const freeze = (v: unknown): void => {
   if (v && typeof v === 'object') {
     Object.values(v).forEach(freeze);
@@ -99,6 +110,7 @@ export const evaluateProductSelection = (
   policy: ProductSelectionPolicy = productSelectionPolicy,
   evaluationContext?: EngineeringEvaluationContext,
   currentSeriesVoltage = true,
+  currentPortRecommendations = true,
 ): ProductSelectionResult => {
   assertEvaluationContext(evaluationContext, input.corpus, input.evaluation_provenance);
   assertSelectionSchema(input, 'input');
@@ -107,6 +119,9 @@ export const evaluateProductSelection = (
   // Complete Phase 4 reconstruction prevents a detached forged predicate becoming authority.
   const generation = parseArchitectureGeneration(serializePassportValue(input.generation));
   const cloned = JSON.parse(serializePassportValue(input)) as ProductSelectionInput;
+  const usesPortRecommendations =
+    currentPortRecommendations &&
+    cloned.corpus.some((record) => record.ports?.some(hasPortRecommendations));
   const snapshot = {
     ...cloned,
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
@@ -286,6 +301,7 @@ export const evaluateProductSelection = (
         snapshot.functional_engineering,
         corpus,
         currentSeriesVoltage,
+        usesPortRecommendations,
       );
       return diagnostic
         ? {
@@ -423,9 +439,13 @@ export const evaluateProductSelection = (
   const body = {
     ...(evaluationContext ? { evaluation_provenance: evaluationContext.provenance } : {}),
     schema_version: '1.0.0' as const,
-    selector_revision: usesSeriesVoltage
-      ? SERIES_VOLTAGE_SELECTOR_REVISION
-      : PRODUCT_SELECTOR_REVISION,
+    selector_revision: usesPortRecommendations
+      ? usesSeriesVoltage
+        ? SERIES_AND_PORT_RECOMMENDATION_REVISION
+        : PORT_RECOMMENDATION_SELECTOR_REVISION
+      : usesSeriesVoltage
+        ? SERIES_VOLTAGE_SELECTOR_REVISION
+        : PRODUCT_SELECTOR_REVISION,
     input: snapshot,
     input_digest: passportDigest(snapshot),
     corpus_digest: passportDigest(corpus),
@@ -486,7 +506,8 @@ const reconstruct = (
   assertEvaluationContext(evaluationContext, result.input.corpus, result.evaluation_provenance);
   if (
     result.selector_revision !== PRODUCT_SELECTOR_REVISION &&
-    result.selector_revision !== SERIES_VOLTAGE_SELECTOR_REVISION
+    !selectorUsesSeriesVoltage(result.selector_revision) &&
+    !selectorUsesPortRecommendations(result.selector_revision)
   )
     throw new TypeError('Unsupported selector revision.');
   const { result_digest: digest, ...body } = result;
@@ -495,7 +516,8 @@ const reconstruct = (
     result.input,
     result.policy,
     evaluationContext,
-    result.selector_revision === SERIES_VOLTAGE_SELECTOR_REVISION,
+    selectorUsesSeriesVoltage(result.selector_revision),
+    selectorUsesPortRecommendations(result.selector_revision),
   );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Selection does not reproduce from exact authoritative inputs.');

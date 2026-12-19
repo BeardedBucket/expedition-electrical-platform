@@ -5,6 +5,7 @@
   "required": ["domains", "bindings", "edges"],
   "additionalProperties": false,
   "properties": {
+    "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
     "proposed_installation": {
       "$ref": "#/$defs/proposed_installation"
     },
@@ -378,7 +379,7 @@
             "member_discharge": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["assumption_id", "cell_temperature_c", "soc"],
+              "required": ["assumption_id", "soc"],
               "properties": {
                 "assumption_id": { "$ref": "#/$defs/id" },
                 "cell_temperature_c": { "type": "number" },
@@ -4308,8 +4309,7 @@
             "ending_wh",
             "accessible_capacity_wh",
             "reserve_wh",
-            "discharge_efficiency",
-            "cell_temperature_c"
+            "discharge_efficiency"
           ],
           "properties": {
             "starting_wh": {

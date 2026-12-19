@@ -19,6 +19,7 @@
     "recommendation_context"
   ],
   "properties": {
+    "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
     "installation_alternatives": {
       "$comment": "The existing design-attempt ceiling is 16 per nominal voltage. This list cannot independently admit an unbounded set of full installation scenarios.",
       "type": "array",
@@ -412,7 +413,7 @@
         "operation": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cell_temperature_c", "charge_enabled", "discharge_enabled"],
+          "required": ["charge_enabled", "discharge_enabled"],
           "properties": {
             "cell_temperature_c": {
               "type": "number"

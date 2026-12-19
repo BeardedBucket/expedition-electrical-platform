@@ -12,7 +12,11 @@ import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
-import { batteryDischargePortLimits, dischargeBmsPermission } from './mission-storage.js';
+import {
+  batteryDischargePortLimits,
+  dischargeBmsPermission,
+  dischargeRatingApplicability,
+} from './mission-storage.js';
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { storagePhysicalBinding } from './installed-power-topology.js';
 import { circuitLegResistance, type ConductorLeg, type Termination } from './installed-circuit.js';
@@ -317,18 +321,40 @@ export function evaluateInstalledAcStartup(
             ? declared.cell_temperature_c
             : undefined;
         const fittedTemp = memberTemps ?? statedMemberTemp;
-        const conditions =
-          usable && validState
-            ? contains(usable.cell_temperature_c, inventory.cell_temperature_c) &&
-              coversAcRange(usable.soc, {
-                min:
-                  Math.min(inventory.starting_wh, inventory.ending_wh) /
-                  inventory.accessible_capacity_wh,
-                max:
-                  Math.max(inventory.starting_wh, inventory.ending_wh) /
-                  inventory.accessible_capacity_wh,
+        const modeledSoc = {
+          min:
+            Math.min(inventory.starting_wh, inventory.ending_wh) / inventory.accessible_capacity_wh,
+          max:
+            Math.max(inventory.starting_wh, inventory.ending_wh) / inventory.accessible_capacity_wh,
+        };
+        const applicability =
+          usable?.condition_basis && validState
+            ? dischargeRatingApplicability(usable, {
+                soc: modeledSoc,
+                cell_temperature_c: fittedTemp,
               })
             : undefined;
+        const conditions =
+          usable &&
+          !usable.condition_basis &&
+          validState &&
+          inventory.cell_temperature_c !== undefined
+            ? contains(usable.cell_temperature_c, inventory.cell_temperature_c) &&
+              coversAcRange(usable.soc, modeledSoc)
+            : undefined;
+        for (const warning of applicability?.warnings ?? [])
+          context.warnings.push({ ...warning, instance_id: member.instance_id });
+        const temperatureWitness = usable?.condition_basis
+          ? usable.cell_temperature_c
+            ? fittedTemp === undefined || inventory.cell_temperature_c === undefined
+              ? undefined
+              : fittedTemp === inventory.cell_temperature_c &&
+                (statedMemberTemp === undefined || statedMemberTemp === fittedTemp)
+            : true
+          : fittedTemp === undefined
+            ? undefined
+            : fittedTemp === inventory.cell_temperature_c &&
+              (statedMemberTemp === undefined || statedMemberTemp === fittedTemp);
         const proof = qualifyCircuitServiceEvent(event(currentA), [
           {
             owner: member.instance_id,
@@ -385,16 +411,16 @@ export function evaluateInstalledAcStartup(
             acPredicate(
               usable
                 ? usable.port_id === member.port_id &&
+                    !(usable.condition_basis && observedPermission === 'inhibited') &&
                     dischargeBmsPermission(usable.bms, observedPermission)
                 : undefined,
             ),
-            acPredicate(conditions),
-            acPredicate(
-              fittedTemp === undefined
-                ? undefined
-                : fittedTemp === inventory.cell_temperature_c &&
-                    (statedMemberTemp === undefined || statedMemberTemp === fittedTemp),
-            ),
+            usable?.condition_basis
+              ? applicability?.status === 'applicable'
+                ? 'satisfied'
+                : 'unresolved'
+              : acPredicate(conditions),
+            acPredicate(temperatureWitness),
             usable?.additional_conditions?.length ? 'unresolved' : 'satisfied',
             fittedPortStatus,
             proof.status,
@@ -404,6 +430,7 @@ export function evaluateInstalledAcStartup(
             proof,
             published: usable ?? null,
             modeled_soc_wh: [inventory.starting_wh, inventory.ending_wh],
+            ...(applicability ? { rating_applicability: applicability } : {}),
             ...(usable?.fitted_limit_version
               ? {
                   fitted_port: fittedLimits ?? null,

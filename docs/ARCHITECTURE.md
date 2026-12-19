@@ -54,8 +54,10 @@ durable atomic source-adjudication adapter and explicit installed PV gate. See
 
 ## Engineering input contracts
 
-Start from each production engineering decision and determine which source
-assertions and independent premises it needs. The
+Start with the intended decision and accepted engineering requirements, then
+reconcile the actual production consumer with those requirements. The
+[engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs contract discovery, rating applicability and acceptance. The
 [engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
 indexes this work by consumer, decision and distinct input. A contract must
 reach actual execution through generic interpretation or guarded composition,

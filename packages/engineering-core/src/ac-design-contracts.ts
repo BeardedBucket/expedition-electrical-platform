@@ -503,19 +503,34 @@ export interface AcEquipmentProfile {
 }
 
 /** Publication for the exact physical battery member and its BMS under load. */
-export interface BatteryDischargeService {
+interface BatteryDischargeRating {
   /** The admission contract selects fitted port constraints independently of native service. */
   readonly fitted_limit_version?: 'battery-discharge-fitted-limits.v1';
   readonly port_id: string;
   readonly source_ref_ids: readonly string[];
   readonly terminal_voltage_v: ComponentLibraryRange;
-  readonly cell_temperature_c: ComponentLibraryRange;
-  readonly soc: ComponentLibraryRange;
   readonly bms: 'permits_discharge' | 'interrupts' | 'requires_observed_permission';
   readonly continuous_a: number;
   readonly timed?: ServiceTransientLimit;
   readonly additional_conditions?: readonly string[];
 }
+
+/** Earlier admitted service always carried both conditions. Keep that source
+ * contract distinct from ratings whose publications may leave them unstated. */
+export type BatteryDischargeService = BatteryDischargeRating &
+  (
+    | {
+        readonly condition_basis?: never;
+        readonly cell_temperature_c: ComponentLibraryRange;
+        readonly soc: ComponentLibraryRange;
+      }
+    | {
+        readonly condition_basis: 'published-operating-conditions.v1';
+        readonly fitted_limit_version: 'battery-discharge-fitted-limits.v1';
+        readonly cell_temperature_c?: ComponentLibraryRange;
+        readonly soc?: ComponentLibraryRange;
+      }
+  );
 
 export interface AcStartupStoragePoint {
   readonly starting_wh: number;
@@ -523,7 +538,7 @@ export interface AcStartupStoragePoint {
   readonly accessible_capacity_wh: number;
   readonly reserve_wh: number;
   readonly discharge_efficiency: number;
-  readonly cell_temperature_c: number;
+  readonly cell_temperature_c?: number;
   /** Project observation for every active member in the exact startup assembly. */
   readonly bms_discharge_permission?: 'confirmed' | 'inhibited';
   /** Exact fitted observations for the declared occurrence. The aggregate

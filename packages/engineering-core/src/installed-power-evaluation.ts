@@ -50,6 +50,10 @@ import {
   evaluateInstalledConnection,
 } from './physical-connections.js';
 import { coincidentDcOperatingPoint } from './operating-point-contract.js';
+import {
+  hasContextualPortLimits,
+  portRecommendationInterpretation,
+} from './logical-port-recommendations.js';
 
 /** Nominal compatibility and caller-selected directed routes, never architecture generation. */
 export const evaluateInstalledPowerTopology = (
@@ -71,6 +75,8 @@ export const evaluateInstalledPowerTopology = (
     componentFor,
     endpointDomain,
   } = context;
+  const separateRecommendations =
+    topology.port_constraint_interpretation === portRecommendationInterpretation;
   // Checked once per exact installed edge. A passive switch only gains the
   // contact evidence it owns, and only for the supplied closed-circuit budget.
   const contactStates = new Map<string, { status: PassportStatus; factIds: string[] }>();
@@ -372,7 +378,7 @@ export const evaluateInstalledPowerTopology = (
         batteryPureAxisPermission(pure, bank.series_count, bank.parallel_count).status ===
           'satisfied' &&
         observed?.domain === 'dc' &&
-        !observed.constraints?.length &&
+        !hasContextualPortLimits(observed, separateRecommendations) &&
         typeof nominal === 'number' &&
         native != null
       ) {
@@ -524,7 +530,18 @@ export const evaluateInstalledPowerTopology = (
     // Flat port ratings must not erase constraints with temperature, PV Voc,
     // startup, hysteresis or cross-port context. This bounded nominal proof does
     // not interpret those contexts; their presence prevents a complete assertion.
-    if (observed?.constraints?.length) state = statusOf([state, 'unresolved']);
+    if (hasContextualPortLimits(observed, separateRecommendations))
+      state = statusOf([state, 'unresolved']);
+    if (separateRecommendations)
+      for (const constraint of observed?.constraints ?? []) {
+        if (constraint.kind !== 'recommended_range' || !constraint.range) continue;
+        const { min, max } = constraint.range;
+        context.warnings.push({
+          code: 'published_port_operating_recommendation',
+          instance_id: binding.instance_id,
+          message: `Port ${binding.port_id} has a published ${min}–${max} ${constraint.unit} ${constraint.quantity} recommendation. Confirm its applicability to the operating duty.`,
+        });
+      }
     bindingStates.set(
       binding.id,
       decide(
@@ -1676,7 +1693,20 @@ export const evaluateInstalledPowerTopology = (
                       maximum_string_fraction: aggregate.maximum_string_fraction,
                     }),
               });
+        for (const warning of limit?.rating_applicability?.warnings ?? [])
+          context.warnings.push({
+            ...warning,
+            instance_id: bank.instance_id,
+          });
         const delivered = dispatch!.storage_current_a * (bankVolts ?? 0);
+        const memberShare =
+          aggregate?.maximum_string_fraction ??
+          ((aggregate?.active_string_ids.length ?? 1) === 1 ? 1 : undefined);
+        const exceedsAbsolutePort =
+          limit?.rating_applicability &&
+          limit.logical_port_ceiling_a !== undefined &&
+          memberShare !== undefined &&
+          dispatch!.storage_current_a * memberShare > limit.logical_port_ceiling_a;
         const needed = required === undefined ? undefined : Math.max(0, required);
         const unit = Number.EPSILON * Math.max(1, Math.abs(delivered), needed ?? 0);
         const status =
@@ -1684,19 +1714,25 @@ export const evaluateInstalledPowerTopology = (
             ? 'satisfied'
             : needed === undefined || !limit
               ? 'unresolved'
-              : limit.timed_circuit_evidence_holds_below_w !== undefined &&
-                  Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
-                  Math.max(delivered, needed) <= limit.timed_circuit_evidence_holds_below_w + unit
-                ? 'unresolved'
-                : delivered > limit.maximum_bus_w + unit
-                  ? 'blocked'
-                  : limit.status === 'unresolved'
+              : exceedsAbsolutePort
+                ? 'blocked'
+                : limit.rating_applicability && limit.status === 'unresolved'
+                  ? 'unresolved'
+                  : limit.timed_circuit_evidence_holds_below_w !== undefined &&
+                      Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
+                      Math.max(delivered, needed) <=
+                        limit.timed_circuit_evidence_holds_below_w + unit
                     ? 'unresolved'
-                    : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
-                      ? 'unresolved'
-                      : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
-                        ? 'blocked'
-                        : 'satisfied';
+                    : delivered > limit.maximum_bus_w + unit
+                      ? 'blocked'
+                      : limit.status === 'unresolved'
+                        ? 'unresolved'
+                        : needed > limit.maximum_bus_w + unit &&
+                            basis.unestablished_source_ids.length
+                          ? 'unresolved'
+                          : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
+                            ? 'blocked'
+                            : 'satisfied';
         missionDischargeStatus = status;
         decide(
           'mission-battery-discharge:' + bank.id,

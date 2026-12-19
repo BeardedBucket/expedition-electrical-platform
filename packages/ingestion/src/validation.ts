@@ -35,6 +35,8 @@ import {
   STORAGE_COMPOSITION_REVISION,
   RECURRING_DISCHARGE_COMPOSITION_REVISION,
   FITTED_DISCHARGE_COMPOSITION_REVISION,
+  PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
+  PORT_RECOMMENDATION_COMPOSITION_REVISION,
   PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION,
   BATTERY_CHEMISTRY_COMPOSITION_REVISION,
   isComponentStructureTarget,
@@ -686,9 +688,12 @@ export const validateProductCandidate = (
               fact.normalization?.method_version !== PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION) &&
             (field !== 'battery.chemistry' ||
               fact.normalization?.method_version !== BATTERY_CHEMISTRY_COMPOSITION_REVISION) &&
+            (field !== 'ports' ||
+              fact.normalization?.method_version !== PORT_RECOMMENDATION_COMPOSITION_REVISION) &&
             (field !== 'battery_discharge_service' ||
               (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
-                fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION))
+                fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION &&
+                fact.normalization?.method_version !== PUBLISHED_DISCHARGE_CONDITIONS_REVISION))
           )
             return false;
           try {
@@ -718,14 +723,21 @@ export const validateProductCandidate = (
                 (fact) =>
                   fact?.normalization?.method_version ===
                     RECURRING_DISCHARGE_COMPOSITION_REVISION ||
-                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION,
+                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
               ),
               support.every(
                 (fact) =>
                   fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
                   fact?.normalization?.method_version ===
                     PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
                   fact?.normalization?.method_version === BATTERY_CHEMISTRY_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+                  fact?.normalization?.method_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
               ),
             )
           : undefined;

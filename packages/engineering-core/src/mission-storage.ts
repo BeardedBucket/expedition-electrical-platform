@@ -1,6 +1,7 @@
 import type { ComponentLibraryRecord, ComponentLibraryRange } from './component-library.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
+import { publishedRatingApplicability } from './published-rating-applicability.js';
 
 export interface MissionBatteryPoint {
   readonly port_id: string;
@@ -29,6 +30,7 @@ export interface MissionBatteryLimit {
   readonly circuit_service_envelope_ids?: readonly string[];
   readonly timed_circuit_evidence_holds_below_w?: number;
   readonly receiving_floor_v?: number;
+  readonly rating_applicability?: ReturnType<typeof dischargeRatingApplicability>;
 }
 
 const covers = (published: ComponentLibraryRange, actual: ComponentLibraryRange) =>
@@ -45,6 +47,20 @@ export function dischargeBmsPermission(
 }
 
 type BatteryDischargeService = NonNullable<ComponentLibraryRecord['battery_discharge_service']>;
+
+export function dischargeRatingApplicability(
+  service: BatteryDischargeService,
+  point: Pick<MissionBatteryPoint, 'cell_temperature_c' | 'soc'>,
+) {
+  return publishedRatingApplicability([
+    {
+      dimension: 'cell temperature (°C)',
+      published: service.cell_temperature_c,
+      operating: point.cell_temperature_c,
+    },
+    { dimension: 'state of charge (fraction)', published: service.soc, operating: point.soc },
+  ]);
+}
 
 /** Current on the logical port describes its published operating maximum.
  * Circuit envelopes independently establish supported service. Their
@@ -130,19 +146,26 @@ export function batteryDischargePortLimits(
   };
 }
 
-/** The declared operating SOC range and member temperature must be covered by
- * the exact published member rating. Series members carry string current.
- * A parallel bank credits only the independently bounded largest string share. */
+/** Published SOC and temperature conditions limit rating credit. Series
+ * members carry string current. A parallel bank credits only the independently
+ * bounded largest string share. */
 export function missionBatteryLimit(
   record: ComponentLibraryRecord,
   point: MissionBatteryPoint,
 ): MissionBatteryLimit {
-  const noCredit = (status: PassportStatus, reason: string) => ({
+  const noCredit = (
+    status: PassportStatus,
+    reason: string,
+    rating_applicability?: MissionBatteryLimit['rating_applicability'],
+    logical_port_ceiling_a?: number,
+  ) => ({
     status,
     reason,
     maximum_bus_w: 0,
     maximum_bank_a: null,
     member_a: null,
+    ...(rating_applicability ? { rating_applicability } : {}),
+    ...(logical_port_ceiling_a === undefined ? {} : { logical_port_ceiling_a }),
   });
   if (point.active_strings === 0) return noCredit('satisfied', 'no_active_storage_strings');
   const service = record.battery_discharge_service;
@@ -153,11 +176,17 @@ export function missionBatteryLimit(
     service.additional_conditions?.length ||
     !service.source_ref_ids.length ||
     service.source_ref_ids.some((id) => !record.source_refs?.some((ref) => ref.id === id)) ||
-    point.cell_temperature_c === undefined
+    (!service.condition_basis && point.cell_temperature_c === undefined)
   )
     return noCredit('unresolved', 'applicable_member_discharge_evidence_missing');
   const bms = dischargeBmsPermission(service.bms, point.bms_discharge_permission);
-  if (bms === undefined) return noCredit('unresolved', 'member_bms_permission_missing');
+  const applicability = service.condition_basis
+    ? dischargeRatingApplicability(service, point)
+    : undefined;
+  if (applicability && (bms === false || point.bms_discharge_permission === 'inhibited'))
+    return noCredit('blocked', 'member_bms_discharge_inhibited', applicability);
+  if (bms === undefined)
+    return noCredit('unresolved', 'member_bms_permission_missing', applicability);
   const fraction = point.active_strings === 1 ? 1 : point.maximum_string_fraction;
   if (fraction === undefined) return noCredit('unresolved', 'member_current_sharing_missing');
   const nominalMemberV = point.nominal_bank_voltage_v / point.series_count;
@@ -165,18 +194,19 @@ export function missionBatteryLimit(
     service.terminal_voltage_v.min * point.series_count - point.maximum_feeder_drop_v;
   if (
     !covers(service.terminal_voltage_v, { min: nominalMemberV, max: nominalMemberV }) ||
-    !covers(service.soc, point.soc) ||
-    !covers(service.cell_temperature_c, {
-      min: point.cell_temperature_c,
-      max: point.cell_temperature_c,
-    }) ||
+    (!service.condition_basis &&
+      (!covers(service.soc, point.soc) ||
+        !covers(service.cell_temperature_c, {
+          min: point.cell_temperature_c!,
+          max: point.cell_temperature_c!,
+        }))) ||
     !bms ||
     fraction <= 0 ||
     fraction > 1 ||
     !(receivingV > 0) ||
     point.active_strings * fraction < 1 - Number.EPSILON
   )
-    return noCredit('blocked', 'incompatible_member_discharge_conditions');
+    return noCredit('blocked', 'incompatible_member_discharge_conditions', applicability);
 
   const timed = point.timed;
   if (
@@ -205,6 +235,13 @@ export function missionBatteryLimit(
     : typeof logicalPortCurrent === 'number'
       ? logicalPortCurrent
       : logicalPortCurrent?.max;
+  if (applicability && applicability.status !== 'applicable')
+    return noCredit(
+      'unresolved',
+      `member_discharge_rating_${applicability.status}`,
+      applicability,
+      portCeiling,
+    );
   // The discharge publication establishes service at the stated conditions.
   // An independently applicable absolute port limit still bounds each member
   // before its current is projected through the supported string share.
@@ -240,5 +277,6 @@ export function missionBatteryLimit(
         }
       : {}),
     receiving_floor_v: receivingV,
+    ...(applicability ? { rating_applicability: applicability } : {}),
   };
 }

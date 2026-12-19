@@ -100,6 +100,10 @@ import {
   statusOf,
   usesPureSeriesPortVoltage,
 } from './nominal-domain-semantics.js';
+import {
+  hasPortRecommendations,
+  portRecommendationInterpretation,
+} from './logical-port-recommendations.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import {
   bindProductSelection,
@@ -673,6 +677,7 @@ function select(input: DcDesignInput, generation: ArchitectureGenerationResult, 
     undefined,
     undefined,
     input.storage.port_voltage_basis === pureSeriesPortVoltageBasis,
+    input.port_constraint_interpretation === portRecommendationInterpretation,
   );
 }
 
@@ -1511,7 +1516,7 @@ function evaluateCombination(
       enforce_port_current_limit: usesCorrectedFittedOperatingModel(
         input.fitted_operation?.operating_model,
       ),
-      ...(input.storage.operation
+      ...(input.storage.operation?.cell_temperature_c !== undefined
         ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
         : {}),
       ...(input.storage.operation?.bms_discharge_permission === undefined
@@ -2180,8 +2185,12 @@ function evaluateCombination(
                     battery_source_protection_binding_id: 'storage.dc',
                     ...(input.storage.operation
                       ? {
-                          temperature_c: input.storage.operation.cell_temperature_c,
-                          temperature_point: 'battery_cell' as const,
+                          ...(input.storage.operation.cell_temperature_c === undefined
+                            ? {}
+                            : {
+                                temperature_c: input.storage.operation.cell_temperature_c,
+                                temperature_point: 'battery_cell' as const,
+                              }),
                           bms_state: {
                             charge_enabled:
                               item.point?.charge_enabled ?? input.storage.operation.charge_enabled,
@@ -2296,7 +2305,7 @@ function evaluateCombination(
                             mission_basis: {
                               minimum_soc: input.storage.minimum_soc,
                               maximum_soc: input.storage.maximum_soc,
-                              ...(input.storage.operation
+                              ...(input.storage.operation?.cell_temperature_c !== undefined
                                 ? { cell_temperature_c: input.storage.operation.cell_temperature_c }
                                 : {}),
                               ...(input.storage.operation?.bms_discharge_permission === undefined
@@ -3122,7 +3131,7 @@ export function designDcSystems(
 function buildDcDesign(request: DcDesignInput, current = false) {
   assertRecommendationSchema(request, 'dcDesign');
   const snapshot = JSON.parse(serializePassportValue(request)) as DcDesignInput;
-  const operatingInput =
+  const fittedInput =
     current && snapshot.fitted_operation
       ? {
           ...snapshot,
@@ -3132,6 +3141,10 @@ function buildDcDesign(request: DcDesignInput, current = false) {
           },
         }
       : snapshot;
+  const operatingInput: DcDesignInput =
+    current && snapshot.catalog.some((record) => record.ports?.some(hasPortRecommendations))
+      ? { ...fittedInput, port_constraint_interpretation: portRecommendationInterpretation }
+      : fittedInput;
   // Keep the interpretation in the portable request. Historical reconstruction
   // uses the recorded selector even if the same product is offered today.
   const seriesVoltage =

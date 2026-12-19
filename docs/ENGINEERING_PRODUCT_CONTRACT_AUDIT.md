@@ -1,5 +1,123 @@
 # Engineering product contract audit
 
+Use the [engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+for current acceptance. The checkpoint tables and published receipt identities
+below remain historical evidence. The inherited member inventory is the
+starting point for reconciling intended decisions against live behavior.
+
+## Current reconciliation
+
+### Battery discharge applicability
+
+This correction applies to B04 and B05 and the `system.mission` and
+`ac.startup-and-recovery` decision families. Their established decisions compare
+normal or recurring storage duty at the installed member and account for
+current limits, loaded terminal voltage, losses and available stored energy.
+Earlier automatic composition required both a published cell-temperature
+range and state-of-charge range for every continuous discharge rating. The
+installed consumer also required a temperature observation in all cases.
+
+Current `battery_discharge_service` composition records the exact supplying
+port, continuous discharge A, loaded terminal V range, BMS premise and
+publication provenance. The recorded rating scope includes a cell-temperature
+interval in °C and an SOC interval as a fraction when the publication asserts
+them. Project evidence supplies actual cell temperature when applicable and
+planned SOC over the service interval. The actual SOC trajectory and available
+reserve belong to project design and calculation. Discharge permission
+remains a separate exact operating observation when the publication requires
+it. Fitted terminals, wire losses, current share, physical port limits and
+protection remain independent inputs.
+
+Composition `production-battery-discharge.v4` and preparation
+`engineering-ingestion-contract.v10` carry this interpretation through ordinary
+composition and retained source review. Earlier preparation and discharge
+records preserve their original rules. Current mission and startup evidence
+reports which declared conditions were covered, unknown or outside scope.
+Missing manufacturer conditions are advisory. Missing project evidence for a
+declared condition and a point outside a rating's scope withhold its credit.
+A known inhibition, absolute port overcurrent or applicable timing violation
+is still adverse. Unknown discharge duty or contradictory source assertions
+remain reviewable without filling the service.
+
+See the fictional publication lifecycle in `battery-input-contract.test.ts`
+and the independently fitted startup cases in `battery-fitted-startup.test.ts`.
+These cases cover the verified service, complete mandatory product binding,
+installed duty, project observation holds and portable replay. They do not
+establish real product coverage or installation safety.
+
+### Port recommendation applicability
+
+An exact interface still needs its own nominal V and, for AC, its own Hz.
+An output-capacity decision needs independent evidence of the selected port's
+power capability. Earlier port gates withheld these comparisons whenever the
+port carried any typed constraint, including a source recommendation.
+
+The current selector and installed proof treat an exact manufacturer's
+recommended operating current as guidance. Ordinary source composition
+retains its A interval on the selected AC or DC port and compares the owner,
+direction and publication with the port declaration. AC input uses an
+explicit RMS current interval. The installed proof surfaces the applicable
+recommendation without granting actual operating, thermal or protective
+credit. Other contextual limits keep their existing qualification path.
+
+The Tamarack proof deliberately uses a discharge current below the advisory
+range. Required voltage and storage gates still pass, the installed trace
+shows guidance, and the independent absolute and fitted circuit limits
+still bound the 95 A source duty to 30 A. Earlier selector and installed
+request revisions remain reproducible with their original gating. Incomplete
+or conflicting recommendations remain reviewable without replacing the port
+declaration.
+
+### Decision requirements carried forward
+
+Use the linked fitted and ordinary-lifecycle receipts for comparison controls
+and exact precision. Ranges refer to the entire applicable interval. Electrical
+and thermal comparisons use the retained normalized value or conservative
+envelope with its source precision. Do not add a tolerance to admit a value
+beyond a published bound. Each conditional input applies to the declared mode,
+fit or authority recorded in that row.
+
+| Decision family | Required manufacturer input for this scope | Required independent input and disposition |
+| --- | --- | --- |
+| DC conversion binding | Exact function, direction, named DC endpoints and nominal V; explicit excluded capabilities when published | Project owns required role, topology and isolation request. Require one complete witnessed binding. Missing role evidence holds, an explicit incompatibility blocks. |
+| DC conversion duty | Independent applicable port V, A and W on each side, mode and applicable efficiency fraction | Project declares direction, source and load point. Calculate loss on the input side. A typical-only efficiency withholds fixed-loss credit. |
+| Shared DC conversion capacity | Applicable input and output A, W and V at the common converter in its selected mode | Project declares coincident route demands and supplying domain. Compare summed delivered output and loss-inclusive input separately. Unknown route demand withholds a complete comparison; a known exceedance blocks. |
+| Vehicle and regulated dispatch | Exact source and conversion mode, rated service by port, battery charge window and bounded reverse applicability where required | Project owns source availability W, BMS or mode state, load and configured limits. Missing authority on a reverse path holds that path; charger output does not establish battery acceptance. |
+| DC fitted receiving voltage | Directed conversion, independently rated endpoints and applicable loss facts; conductor and terminal capabilities from their respective products | Project owns exact outgoing and return routes, measured or supported Ω, loaded source V and demand W. Calculate receiving V and loss. A missing return or resistance holds; PE does not substitute for a DC return. |
+| AC supply and continuous service | VAC RMS, Hz, continuous A RMS, W and VA for the selected port, equipment mode and phase | Project supplies exact line assignment, load W and PF or VA, source voltage and active mode. Respect each independent limit. The real-power rating cannot establish apparent-power capacity. |
+| AC split phase | Opposed phase eligibility, each pole rating, identified neutral and PE, supported bond or source relationship | Project declares L–N and L–L loads, source phase relationship, neutral and PE routes. Neutral cancellation requires supported linear phase behavior. Unknown phase relationships withhold that credit. |
+| AC transfer | Supported supply pair, bypass duty, conductor switching and independently applicable interruption or transition duration | Project declares selected source, actual configuration and load interruption tolerance in time. A miswired protective return or out-of-limit interruption blocks its own decision. |
+| AC startup and recovery | Named inverter or bypass event limits, W/VA/A and duration or recovery; exact supplying battery service, loaded V and BMS premise | Project supplies occurrence, true repeat interval, active strings, SOC trajectory, share, actual permission if applicable and fitted DC path. Calculate held voltage and energy; a known duration exceedance remains adverse. |
+| AC synchronized assistance | Exact source bypass and assisted output, injection mode and fault isolation claims | Project owns selected source, configured charger reduction, concurrent AC demand and fitted DC contribution. Evaluate passing and injection separately. Evidence of synchronous service cannot qualify fault isolation. |
+| AC coordination | Exact peer, approved firmware/link relationship, mode compatibility and supported sharing | Project identifies the actual units, phases, configured controls and line assignments. Unknown share or peer holds group credit. Independently rated equipment cannot imply compatible coordination. |
+| PV reference and temperature | Exact Voc/Vmp and Isc/Imp, reference irradiance, spectrum and cell °C, applicable coefficient sign, units, domain and uncertainty | Project supplies cell-temperature interval and module layout. Apply the source-owned coefficient within its domain. Unsupported extrapolation holds; a known absolute Voc exceedance blocks. |
+| PV tracker assignment and startup | Exact tracker and terminal IDs, separate absolute maxima and continuous/short-circuit A, operating range and startup/restart V | Project supplies array membership, matched battery class and operating state. Require the applicable threshold and fitted terminal, and preserve the distinct absolute and startup comparisons. |
+| PV budget and clipping | Rated module and tracker values, applicable controller output W/A, applicable battery-voltage class and conversion evidence | Project supplies available solar, independent coincident demand and battery acceptance. Calculate the clipping and deliverable contribution; unsupported resource or controller input holds dependent power. |
+| PV physical path and reverse duty | Exact polarity and mating terminals, reverse A or A²s, module and terminal withstand, protection application claims | Project supplies fitted loop, source exposure, clearing window and exact conductor fit. Keep reverse exposure, interruption, clearing and part withstand independently traceable. |
+| Distribution contacts and ways | Named terminals and contact state, independently rated continuous/timed duty and permitted fitted branches | Project declares exact contacts, switch position, branches and loading. Apply condition-specific contact limits, and withhold protection coverage for an unproven branch. |
+| Distribution feeder demand | Applicable upstream and branch devices, conductor and terminal ratings; source-owned controller states when exclusion is asserted | Project declares loads, their shared route and exact fitted noncoincidence evidence. Compare feasible feeder demand with applicable limits. Missing exclusion credit preserves the coincident obligation. |
+| Protection source inventory | Applicable operating paths, reverse behavior, isolation and stored or converted source output capability | Project owns fitted topology, source states, selectors and positive and return circuits. Require each possible contributing feed or independently established exclusion. |
+| DC fault interruption and clearing | Exact protective application, DC V, prospective A bounds, time constant, clearing times and separately rated withstand | Project or scoped study supplies prospective exposure at matched contacts and operating state. A current ceiling cannot replace interruption evidence. Known interruption or clearing violations remain visible even when another input is missing. |
+| AC fault interruption and clearing | AC equipment, line and pole arrangements, applicable RMS interruption, clearing and peak/thermal withstand | Project or scoped study supplies voltage, Hz, prospective RMS A, return and bonding, source response and relevant dynamics. Require the exact L–N, L–L or L–PE scope. |
+| Tested protection combination | Exact constituent identities, arrangement and independently applicable tested application and fault bounds | Project binds the selected fit and scoped prospective exposure. Unsupported orientation, holder or association withholds combination credit. Standalone and combination findings stay distinct. |
+| Protection selectivity and residual duty | Applicable upstream and downstream curves, exact scope and separately evidenced protective application | Project supplies common route contact scopes and independently bounded fault currents. Compare conservative clearing and earliest-operation intervals, preserving missing paired scope and independent withstand findings. |
+| Physical terminals and cable | Exact terminals and keyed mates, conductor count/material/area, permitted cable construction and source torque interval | Project supplies fitted endpoints, lengths, installed conductors and measured or confirmed torque when required. Nominal V compatibility gives no physical-mating or torque credit. |
+| Physical return and PE | Exact terminal role, contact relationships, switching and source bond or PE ownership | Project supplies explicit outgoing and return routes, installed bonds and the active source. A changed protective conductor or discontinuity is its own adverse finding. |
+| Ampacity | Applicable base conductor duty, material, insulation and terminals with their independent current or construction ratings | Project owns routing, grouping and temperatures; policy owns separately adopted corrections. Calculate corrected A in scope. Optional margin guidance cannot make an exceeded limit eligible. |
+| Coincident load demand | Applicable input consumption or limit for source-owned device states | Project owns declared simultaneous loads and schedules, exact circuits and any verified energized-state exclusion. Add obligations over the shared route; missing exclusion evidence cannot reduce them. |
+| Timed use and energy | Applicable device-state W and event duty/recovery for a configured product | Project declares actual state, duration, chronological horizon and availability. Calculate Wh with modeled states. An unknown interval cannot be assigned zero demand. |
+| Monitoring supply and sensing | Exact supply/sense ports, range, accuracy basis, shunt and calibration or transfer evidence where applicable | Project identifies the installed shunt or direct sensor, polarity, measured point and calibration. Unknown transfer or inaccurate fit holds or blocks its own measurement predicate. |
+| Communication peers | Exact compatible peer, protocol, required revision/firmware and intermediate hardware or pin roles | Project identifies the actual peer, wiring and configured installation. Hold unconfirmed links. Typed endpoints alone confer no communication compatibility or control authority. |
+| Control state | Defined supported action and state relationships for the exact product, link or control path | Project or observation supplies actual state, fitted relationship and required witness. State-dependent credits hold without that evidence. Dynamic behavior needs its own model. |
+| Installation geometry and thermal load | Body and mounting envelope, allowed orientation, access/ventilation and source-asserted cooling or derating | Project supplies measured routes, orientation, access, ambient and actual concurrent duty or cooling as needed. Apply published curves only in their domain. Missing optional geometry cannot establish a measured fit. |
+| Configuration and commissioning | Exact product setting or dependency, applicable units and installation conditions | Project supplies actual configured setting and content-bound observation or inspection. Missing or stale observations remain unresolved; configured value and preferred target are separate. |
+| Procurement | Exact compatible accessories, included kit members, quantity basis and known source mass when used | Project supplies quantity and commercial terms and owns substitution choice. Retain incomplete price and mass separately. Engineering eligibility precedes commercial filtering. |
+| Mission adequacy | Supported sources, conversion, applicable battery energy and discharge/service, fitted limits and charge acceptance | Project supplies load/resource chronology, storage initial SOC and reserve, operation state and fitted paths. Calculate energy and power by interval. Missing service cannot contribute energy; reserve or scoped current violation remains adverse. |
+| Recommendation | Verified evidence for the exact complete selected product and fitted option | Project owns the candidate alternatives, binding, intended fit and preferences. Rank only within the applicable eligibility contract, retaining exact adverse and unresolved options. |
+| Eligibility and integrity | Verified, immutable canonical product and content-addressed source evidence | Project owns signed or explicit scoped authority where required. Reconstruct deterministic decisions, exact hashes and provenance. A portable digest establishes identity, independently of factual or installation authority. |
+
+## Historical audit
+
 The product contract starts at the production consumer. A stored quantity is
 ready for engineering use when its meaning, units, owner, source applicability,
 approval and verification all match that consumer's expectations. A fitted

@@ -350,6 +350,7 @@ export interface DcFittedOperationBasis {
 }
 
 export interface DcDesignInput {
+  readonly port_constraint_interpretation?: 'logical-port-recommendations.v1';
   readonly installation_alternatives?: readonly import('./practical-installation-contracts.js').ProposedInstallation[];
   /** Internal search selection. The design input schema admits alternatives only. */
   readonly active_installation?: import('./practical-installation-contracts.js').ProposedInstallation;
@@ -411,7 +412,7 @@ export interface DcDesignInput {
     /** Project operating envelope for the modeled battery, with independent
      * source publication required for applicable temperature/current. */
     readonly operation?: {
-      readonly cell_temperature_c: number;
+      readonly cell_temperature_c?: number;
       readonly charge_enabled: boolean;
       readonly discharge_enabled: boolean;
       /** Independent report for all active members during the declared operation. */

@@ -14,6 +14,7 @@ import { capabilityAllowsPathParticipants } from './component-library.js';
 import { passiveDisconnectWitness } from './physical-connections.js';
 import type { ExaminedProductEvidence } from './engineering-passport-contracts.js';
 import { includesValue, maximum } from './installed-system-context.js';
+import { hasContextualPortLimits } from './logical-port-recommendations.js';
 import { passportDigest } from './portable-json.js';
 import { batteryPureAxisPermission } from './conditional-engineering.js';
 import { seriesPortVoltage, usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
@@ -134,6 +135,7 @@ export const evaluateProductWitness = (
   functionalInput?: ProductSelectionInput['functional_engineering'],
   catalog: readonly ComponentLibraryRecord[] = [record],
   currentSeriesVoltage = true,
+  separateRecommendations = false,
 ): CandidateBindingEvaluation => {
   const calculations: SelectionCalculation[] = [];
   const accepted = !evaluationContext ? canUseEngineeringPath(record, '', evaluationContext) : true;
@@ -387,7 +389,7 @@ export const evaluateProductWitness = (
           !permission ||
           batteryPureAxisPermission(permission, series, parallel).status !== 'satisfied' ||
           port?.domain !== 'dc' ||
-          port.constraints?.length ||
+          hasContextualPortLimits(port, separateRecommendations) ||
           typeof nominal !== 'number' ||
           memberVoltage == null
         )
@@ -395,7 +397,9 @@ export const evaluateProductWitness = (
             c,
             evidence,
             undefined,
-            port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+            hasContextualPortLimits(port, separateRecommendations)
+              ? 'contextual_rating_unresolved'
+              : 'fact_missing',
           );
         const bankVoltage = seriesPortVoltage(memberVoltage, series)!;
         calculate(
@@ -441,6 +445,7 @@ export const evaluateProductWitness = (
         if (gate) return gate;
       }
       const evidence = fact(`ports.${port?.id ?? 'missing'}.voltage_v`, port?.voltage_v, 'V');
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       let voltage = port?.voltage_v;
       if (assembly && accepted && typeof voltage === 'number')
         voltage = calculate(
@@ -453,12 +458,13 @@ export const evaluateProductWitness = (
       return result(
         c,
         evidence,
-        port?.constraints?.length ? undefined : includesValue(voltage, c.voltage_v),
-        port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+        contextual ? undefined : includesValue(voltage, c.voltage_v),
+        contextual ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
     ac_frequency: (c) => {
       const port = portFor(c.interface_id);
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       if (port?.frequency_hz === undefined) {
         const gate = functionalGate(c, port?.id, 'frequency', c.frequency_hz);
         if (gate) return gate;
@@ -466,8 +472,8 @@ export const evaluateProductWitness = (
       return result(
         c,
         fact(`ports.${port?.id ?? 'missing'}.frequency_hz`, port?.frequency_hz, 'Hz'),
-        port?.constraints?.length ? undefined : includesValue(port?.frequency_hz, c.frequency_hz),
-        port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+        contextual ? undefined : includesValue(port?.frequency_hz, c.frequency_hz),
+        contextual ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
     minimum_output_power: (c) => {
@@ -477,15 +483,14 @@ export const evaluateProductWitness = (
         if (gate) return gate;
       }
       const limit = maximum(port?.power_w);
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       // Headline product W and other ports never fill this gate. Material contexts
       // remain unresolved until a typed interpreter can establish applicability.
       return result(
         c,
         fact(`ports.${port?.id ?? 'missing'}`, port, 'W'),
-        limit === undefined || port?.constraints?.length || assembly
-          ? undefined
-          : limit >= c.power_w,
-        port?.constraints?.length || assembly ? 'contextual_rating_unresolved' : 'fact_missing',
+        limit === undefined || contextual || assembly ? undefined : limit >= c.power_w,
+        contextual || assembly ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
     battery_chemistry: (c) => {

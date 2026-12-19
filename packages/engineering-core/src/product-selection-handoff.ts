@@ -19,9 +19,11 @@ import type {
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
 import {
-  SERIES_VOLTAGE_SELECTOR_REVISION,
+  selectorUsesPortRecommendations,
+  selectorUsesSeriesVoltage,
   validateSelectionForHandoff,
 } from './product-selection.js';
+import { currentPortRecommendationInput } from './logical-port-recommendations.js';
 import {
   pureSeriesPortVoltageBasis,
   usesPureSeriesPortVoltage,
@@ -435,7 +437,7 @@ export const bindProductSelection = (
               .domain_id,
             series_count: s.product.assembly?.series_count ?? 1,
             parallel_count: s.product.assembly?.parallel_count ?? 1,
-            ...(result.selector_revision === SERIES_VOLTAGE_SELECTOR_REVISION &&
+            ...(selectorUsesSeriesVoltage(result.selector_revision) &&
             (s.product.assembly?.series_count ?? 1) > 1 &&
             result.input.corpus.some(
               (record) => record.id === s.product.component_id && usesPureSeriesPortVoltage(record),
@@ -452,6 +454,8 @@ export const bindProductSelection = (
   // Fresh ownership prevents edits to handoff schedules or bindings from mutating
   // the portable selection artifact. Canonical records stay real, exact snapshots.
   const catalog = [...result.input.corpus];
+  if (selectorUsesPortRecommendations(result.selector_revision))
+    input = currentPortRecommendationInput(input, catalog);
   if (options.pv_modules?.length) {
     if (!options.installed_pv)
       throw new Error('PV module materialization requires an explicit PV scenario');

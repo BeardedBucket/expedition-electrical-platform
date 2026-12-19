@@ -4,6 +4,11 @@
 
 Help users distinguish technical fit from real-world confidence without turning the project into a retailer review aggregator.
 
+[Engineering rating applicability](ENGINEERING_INPUT_DEVELOPMENT.md#rating-applicability)
+governs technical predicates. A rating qualification warning accompanies the
+affected result. It has no published safety-advisory severity or authority to
+override a known limit, independent protection duty or evidence hold.
+
 ## Separate signals
 
 - Engineering fit
