@@ -108,7 +108,9 @@ explicit setting conditions. Fitted configuration supplies the active setting.
 An applicable band controls the comparison and a missing setting leaves the
 comparison unresolved even if a factory nominal is published. A published
 output voltage tolerance, RMS current, apparent power, and real power retain
-independent predicates and source conditions.
+independent predicates and source conditions. Concurrent charger draw and
+pass-through load each retain their own current rating. Their sum is compared
+against the separately published common-input limit and the fitted supply limit.
 
 A PV power coefficient with a generic power label requires an independent
 maximum-power reference row for the same product and document. The normalized

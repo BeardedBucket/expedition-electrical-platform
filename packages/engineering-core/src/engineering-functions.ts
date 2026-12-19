@@ -3188,11 +3188,25 @@ export function evaluateFunctionalDiagnostic(
             : total <= use.source_limit_a,
           'Concurrent charger and pass-through demand must share the same explicitly programmed/source AC current budget',
         );
+        // A charger-input rating scopes the charging leg of the simultaneous
+        // service. The total already includes pass-through demand and answers
+        // the independent common-input ceiling and fitted source-limit checks.
+        if (
+          (use.mode === 'charging' || use.mode === 'bypass') &&
+          facts(['charger_ac_input_current'], 'ac').length
+        )
+          bound(
+            'charger_input_current',
+            ['charger_ac_input_current'],
+            use.mode === 'charging' && context.operating_point
+              ? (pointInput ?? use.charger_input_a)
+              : use.charger_input_a,
+            'max',
+            'ac',
+          );
         bound(
           'input_current',
-          use.mode === 'charging'
-            ? ['input_current_max', 'ac_input_current_per_leg', 'charger_ac_input_current']
-            : ['input_current_max', 'ac_input_current_per_leg'],
+          ['input_current_max', 'ac_input_current_per_leg'],
           total,
           'max',
           'ac',

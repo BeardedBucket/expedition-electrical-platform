@@ -1115,6 +1115,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       { legacy_installed: true, directions: ['input'] },
     ),
     property(
+      'ac.charger_input_current_a',
+      'charger_ac_input_current',
+      'A',
+      'current',
+      'number',
+      'at_most',
+      rating,
+      { domains: ['ac'], directions: ['input'] },
+    ),
+    property(
       'electrical.qualified_charge_current_a',
       'charge_current',
       'A',

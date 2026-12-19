@@ -757,7 +757,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'Incoming selector limits',
           'Low and high thresholds adjustable between 85 and 136 volts RMS.',
         ],
-        ['Incoming service', '12 A RMS maximum. 57 to 63 Hz.'],
+        [
+          'Incoming service',
+          '12 A RMS combined maximum. The charger input alone is rated 6 A RMS. 57 to 63 Hz.',
+        ],
         ['Charging service', '22 to 29 VDC, maximum 9 A continuously.'],
         ['Battery feed for inverter', '20 to 30 VDC.'],
         ['Emergency line service', '120 volts RMS, 60 Hz and 900 VA. One phase.'],
@@ -786,6 +789,16 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'ac',
         ],
         ['incoming-current', 'input_current_max', 12, 'A', 'absolute', 'input', undefined, 'ac'],
+        [
+          'charger-input-current',
+          'charger_ac_input_current',
+          6,
+          'A',
+          'continuous',
+          'input',
+          undefined,
+          'ac',
+        ],
         [
           'incoming-frequency',
           'input_frequency_range',
@@ -942,6 +955,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       mode = 'charging' as const as 'charging' | 'inversion',
       ambient = 25 as number | null,
       outputPower = 600,
+      chargerPower = 192,
+      passThroughCurrent = 5,
     } = {}) => {
       const input = structuredClone(project.input);
       delete input.requirements.operational_plan;
@@ -962,8 +977,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
               direction: 'forward',
               input_voltage_v: inputVoltage,
               output_voltage_v: 24,
-              current_a: 8,
-              output_power_w: 192,
+              current_a: chargerPower / 24,
+              output_power_w: chargerPower,
               frequency_hz: 60,
               ac_acceptance_window_v: window,
               input_power_factor: 1,
@@ -971,8 +986,8 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
                 fraction: 0.8,
                 rationale: 'Independent commissioning estimate at this load point.',
               },
-              bypass_load_a: 5,
-              charger_input_a: 2,
+              bypass_load_a: passThroughCurrent,
+              charger_input_a: chargerPower / (120 * 0.8),
               source_limit_a: shoreLimit,
               neutral_bond_state: fittedBond,
               source_present: true,
@@ -1021,6 +1036,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       'ac_acceptance_configuration',
       'input_voltage',
       'input_current',
+      'charger_input_current',
       'charge_power',
       'source_current',
       'neutral_bond',
@@ -1033,12 +1049,15 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     const windowOutside = run({ window: { min: 80, max: 132 } });
     const pointOutside = run({ inputVoltage: 102 });
     const undersizedShore = run({ shoreLimit: 6 });
+    const excessiveChargerDraw = run({ chargerPower: 672, passThroughCurrent: 4, shoreLimit: 12 });
     const unintendedBond = run({ fittedBond: 'closed' });
     const inverting = run({ mode: 'inversion', fittedBond: 'closed', sourceBonded: false });
     const unverified = run({ verified: false });
     expect(status(windowOutside, 'ac_acceptance_configuration')).toBe('blocked');
     expect(status(pointOutside, 'input_voltage')).toBe('blocked');
     expect(status(undersizedShore, 'source_current')).toBe('blocked');
+    expect(status(excessiveChargerDraw, 'charger_input_current')).toBe('blocked');
+    expect(status(excessiveChargerDraw, 'input_current')).toBe('satisfied');
     expect(status(unintendedBond, 'neutral_bond')).toBe('blocked');
     expect(status(unintendedBond, 'source_bond_coordination')).toBe('blocked');
     expect(status(inverting, 'neutral_bond')).toBe('satisfied');
