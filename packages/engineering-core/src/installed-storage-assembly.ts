@@ -1,5 +1,6 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import {
   circuitLegResistance,
@@ -316,8 +317,12 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
               row.breaker.direction === 'bidirectional' &&
               (!row.breaker.polarity || row.breaker.polarity === 'positive') &&
               row.breaker.line_port_id === protector.line_port_id &&
-              within(row.ambient_c, proof.ambient_c) &&
-              !row.additional_conditions?.length &&
+              (context.currentTerminalRatings || row.rating_environment_basis
+                ? publishedProtectionEnvironment(row, assumption ? proof.ambient_c : undefined)
+                    .status === 'applicable'
+                : row.ambient_c &&
+                  within(row.ambient_c, proof.ambient_c) &&
+                  !row.additional_conditions?.length) &&
               row.source_ref_ids.every((id) =>
                 device?.source_refs?.some((source) => source.id === id),
               ),

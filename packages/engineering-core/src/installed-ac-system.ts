@@ -18,7 +18,10 @@ import {
   fixedAcProtectionMatchesInventory,
   qualifiedAcProfile,
 } from './ac-design-fitting.js';
-import { installedTerminalRating } from './terminal-rating-applicability.js';
+import {
+  installedTerminalRating,
+  type TerminalRatingResolver,
+} from './terminal-rating-applicability.js';
 import { splitSignals } from './ac-split-phase.js';
 import {
   coordinatedInverterIds,
@@ -33,8 +36,10 @@ import {
 } from './ac-design-operating.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { acFaultQualification, circuitTerminationChecks } from './installed-circuit.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import { evaluateStandardsSizing } from './standards-policy.js';
 import {
+  acContactRatingAt,
   acOperatingRangeStatus,
   acRange,
   acResidualStatus,
@@ -208,6 +213,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const premise = id && assumptions.get(id);
     return !!(premise && premise.origin === 'project' && premise.statement.trim());
   };
+  const terminalRating: TerminalRatingResolver = (record, point, ambient) =>
+    installedTerminalRating(
+      context,
+      record,
+      point,
+      project(basis.assumption_id) ? ambient : undefined,
+    );
   const check = (
     id: string,
     status: PassportStatus,
@@ -732,9 +744,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       completeAc,
       volts,
       topology.dc_dispatch?.normal_ac_dispatch === 'charging_disabled',
-      context.currentTerminalRatings
-        ? (record, terminal, ambient) => installedTerminalRating(context, record, terminal, ambient)
-        : undefined,
+      context.currentTerminalRatings ? terminalRating : undefined,
     );
   const plan = adjusted || nominalPlan;
   if (fitted) {
@@ -951,10 +961,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         record,
         { instance, port },
         conductor,
-        context.currentTerminalRatings
-          ? (product, terminal, ambient) =>
-              installedTerminalRating(context, product, terminal, ambient)
-          : undefined,
+        context.currentTerminalRatings ? terminalRating : undefined,
         basis.ambient_c,
       );
     return term?.point_id ? key(instance, term.point_id) : undefined;
@@ -1061,8 +1068,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const record = records.get(term.endpoint_id);
         const rating =
           record &&
-          installedTerminalRating(
-            context,
+          terminalRating(
             record,
             record.connection_points?.find((p) => p.id === term.point_id),
             basis.ambient_c,
@@ -1746,6 +1752,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             },
             frequency_hz: first.frequency_hz,
           };
+        const applicability = context.currentTerminalRatings
+          ? acContactRatingAt(
+              rated,
+              voltage,
+              project(basis.assumption_id) ? basis.ambient_c : undefined,
+              profile,
+            )
+          : undefined;
+        const limit = context.currentTerminalRatings
+          ? applicability?.continuous_a
+          : rated?.continuous_a;
         check(
           'contact-rating.' + mode + '.' + instance + '.' + id,
           statusOf([
@@ -1755,10 +1772,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
               rated?.frequency_hz,
               rated?.additional_conditions,
             ),
-            compare(rated ? duty <= rated.continuous_a : undefined),
+            compare(limit === undefined ? undefined : duty <= limit),
           ]),
           'An energized contact retains its own rated voltage, frequency and carry envelope.',
-          { actual: voltage ?? null, rated: rated ?? null, current_a: duty },
+          {
+            actual: voltage ?? null,
+            rated: rated ?? null,
+            current_a: duty,
+            ...(applicability
+              ? {
+                  current_applicability: applicability.continuous,
+                  applicable_limit_a: limit ?? null,
+                }
+              : {}),
+          },
         );
       }
       if (mode === point.source && isExternal) {
@@ -1933,9 +1960,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   rating.frequency_hz,
                   envelope?.frequency_hz ?? { min: design.frequency_hz, max: design.frequency_hz },
                 ) &&
-                rating.ambient_c.min <= basis.ambient_c &&
-                rating.ambient_c.max >= basis.ambient_c &&
-                !rating.additional_conditions?.length &&
+                (context.currentTerminalRatings || rating.rating_environment_basis
+                  ? publishedProtectionEnvironment(
+                      rating,
+                      projectWitness(context, basis.assumption_id) ? basis.ambient_c : undefined,
+                    ).status === 'applicable'
+                  : rating.ambient_c &&
+                    rating.ambient_c.min <= basis.ambient_c &&
+                    rating.ambient_c.max >= basis.ambient_c &&
+                    !rating.additional_conditions?.length) &&
                 rating.source_ref_ids.length &&
                 rating.source_ref_ids.every((id) =>
                   record.source_refs?.some((ref) => ref.id === id),
@@ -2185,8 +2218,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                           compare(ampacity === undefined ? undefined : ampacity >= ceiling),
                           ...[lead.from, lead.to].map((term) => {
                             const record = records.get(term.endpoint_id)!;
-                            const rating = installedTerminalRating(
-                              context,
+                            const rating = terminalRating(
                               record,
                               record.connection_points?.find(({ id }) => id === term.point_id),
                               basis.ambient_c,
@@ -2256,8 +2288,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                       ),
                       ...[lead.from, lead.to].flatMap((term) => {
                         const record = records.get(term.endpoint_id)!;
-                        const rating = installedTerminalRating(
-                          context,
+                        const rating = terminalRating(
                           record,
                           record.connection_points?.find((p) => p.id === term.point_id),
                           basis.ambient_c,
@@ -2849,12 +2880,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       feeds: exactFeeds.map((feed) => asFaultFeed(feed, feed.state)),
       leads,
       records,
-      ...(context.currentTerminalRatings
-        ? {
-            terminal_rating: (record, terminal, ambient) =>
-              installedTerminalRating(context, record, terminal, ambient),
-          }
-        : {}),
+      ...(context.currentTerminalRatings ? { terminal_rating: terminalRating } : {}),
       protective_contacts: new Set(protectors.map(({ contact }) => contact.id)),
       selectivity: design.protection_selectivity,
       protection: (mode, id, combined) => faultProtection.get([mode, id, combined].join('/')),
@@ -3325,6 +3351,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 }
               : undefined;
           const protector = protectors.some((row) => row.contact.id === id);
+          const applicable = context.currentTerminalRatings
+            ? acContactRatingAt(
+                rating,
+                operating,
+                project(basis.assumption_id) ? basis.ambient_c : undefined,
+                profile,
+              )
+            : undefined;
+          const limit = context.currentTerminalRatings
+            ? applicable?.continuous_a
+            : rating?.continuous_a;
+          const service = context.currentTerminalRatings
+            ? applicable?.service_transient
+            : rating?.service_transient;
           return [
             {
               id,
@@ -3345,10 +3385,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                         {
                           owner: id,
                           evidence_id: profile?.source_ref_ids.join(',') ?? 'unestablished',
-                          current_a: rating?.continuous_a ?? null,
-                          ...(rating?.service_transient
-                            ? { service_transient: rating.service_transient }
-                            : {}),
+                          current_a: limit ?? null,
+                          ...(service ? { service_transient: service } : {}),
                         },
                       ],
                       protector ? { application: protection.get(id)?.application } : undefined,

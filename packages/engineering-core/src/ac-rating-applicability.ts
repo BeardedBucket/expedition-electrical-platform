@@ -3,9 +3,15 @@ import type { ComponentLibraryRange, ComponentLibraryRecord } from './component-
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { coversAcRange } from './ac-design-operating.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import {
+  publishedAmbientApplicability,
+  publishedRatingApplicability,
+  type PublishedAmbientConditions,
+} from './published-rating-applicability.js';
 
 type Range = ComponentLibraryRange;
 export type AcElectricalRange = { voltage_v: Range; frequency_hz: Range };
+type AcContactRating = NonNullable<AcEquipmentProfile['contact_operating_ranges']>[string];
 export const acPredicate = (value: boolean | undefined): PassportStatus =>
   value === undefined ? 'unresolved' : value ? 'satisfied' : 'blocked';
 
@@ -28,6 +34,46 @@ export function acOperatingRangeStatus(
     acPredicate(actual && frequency ? coversAcRange(frequency, actual.frequency_hz) : undefined),
     conditions?.length ? 'unresolved' : 'satisfied',
   ]);
+}
+
+/** The published voltage and frequency cover both contact duties. A source
+ * may attach a further condition to the sustained or timed assertion alone. */
+export function acContactRatingAt(
+  row: AcContactRating | undefined,
+  actual: AcElectricalRange | undefined,
+  ambient: number | undefined,
+  equipment: PublishedAmbientConditions | undefined,
+) {
+  if (!row) return;
+  const electrical = publishedRatingApplicability([
+    { dimension: 'voltage_v', published: row.voltage_v, operating: actual?.voltage_v },
+    { dimension: 'frequency_hz', published: row.frequency_hz, operating: actual?.frequency_hz },
+  ]);
+  const continuous = publishedAmbientApplicability(
+    [equipment, row, row.attribute_conditions?.continuous_a],
+    ambient,
+    true,
+  );
+  const transient =
+    row.service_transient &&
+    publishedAmbientApplicability(
+      [equipment, row, row.attribute_conditions?.service_transient],
+      ambient,
+      true,
+    );
+  return {
+    electrical,
+    continuous,
+    transient,
+    continuous_a:
+      electrical.status === 'applicable' && continuous.status === 'applicable'
+        ? row.continuous_a
+        : undefined,
+    service_transient:
+      electrical.status === 'applicable' && transient?.status === 'applicable'
+        ? row.service_transient
+        : undefined,
+  };
 }
 
 export function acResidualStatus(

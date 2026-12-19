@@ -3,7 +3,7 @@ import type { WholeSystemEvaluationInput } from './engineering-passport-contract
 import type { TerminalAttribute, TerminalRating } from './installed-circuit.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { canUseEngineeringPath } from './evaluation-authority.js';
-import { publishedRatingApplicability } from './published-rating-applicability.js';
+import { publishedAmbientApplicability } from './published-rating-applicability.js';
 
 export const terminalRatingBasis = 'terminal-rating-applicability.v1' as const;
 
@@ -51,9 +51,6 @@ export function applicableTerminalRating(
   canUse: (attribute: TerminalAttribute) => boolean,
 ) {
   if (!row || !ownsTerminalSources(record, row.source_ref_ids)) return;
-  const rowScope = publishedRatingApplicability([
-    { dimension: 'ambient_c', published: row.ambient_c, operating: ambient },
-  ]);
   const scope = attributes
     .filter((attribute) => row[attribute] !== undefined)
     .map((attribute) => {
@@ -61,24 +58,8 @@ export function applicableTerminalRating(
       if (!ownsTerminalSources(record, refs) || !canUse(attribute))
         return { attribute, status: 'unverified' as const, conditions: [] };
       const local = attribute === 'domain' ? undefined : row.attribute_conditions?.[attribute];
-      const localScope = publishedRatingApplicability([
-        { dimension: 'ambient_c', published: local?.ambient_c, operating: ambient },
-      ]);
-      const conditions = [
-        ...(row.ambient_c ? rowScope.evidence : []),
-        ...(local?.ambient_c || (!row.ambient_c && electricalDuty(attribute))
-          ? localScope.evidence
-          : []),
-      ];
-      const status =
-        row.additional_conditions?.length || local?.additional_conditions?.length
-          ? 'unconfirmed'
-          : rowScope.status === 'outside_scope' || localScope.status === 'outside_scope'
-            ? 'outside_scope'
-            : rowScope.status === 'unconfirmed' || localScope.status === 'unconfirmed'
-              ? 'unconfirmed'
-              : 'applicable';
-      return { attribute, status, conditions } as const;
+      const scope = publishedAmbientApplicability([row, local], ambient, electricalDuty(attribute));
+      return { attribute, status: scope.status, conditions: scope.evidence } as const;
     });
   const applicable = scope.filter(({ status }) => status === 'applicable');
   const rating: TerminalRating = {
@@ -121,8 +102,18 @@ export function currentTerminalRatingInput(
 }
 
 export const hasTerminalRating = (record: ComponentLibraryRecord) =>
-  record.connection_points?.some(({ termination_rating }) => termination_rating !== undefined) ||
-  record.circuit_protection?.kind === 'fuse_holder';
+  record.connection_points?.some(
+    ({ termination_rating, dc_mating }) =>
+      termination_rating !== undefined || dc_mating !== undefined,
+  ) ||
+  record.circuit_protection?.kind === 'fuse_holder' ||
+  (record.circuit_protection?.kind !== undefined &&
+    record.circuit_protection.applications.some(
+      ({ rating_environment_basis }) => !!rating_environment_basis,
+    )) ||
+  Object.values(record.ac_equipment?.contact_operating_ranges ?? {}).some(
+    ({ attribute_conditions }) => !!attribute_conditions,
+  );
 
 export type TerminalRatingResolver = (
   record: ComponentLibraryRecord,

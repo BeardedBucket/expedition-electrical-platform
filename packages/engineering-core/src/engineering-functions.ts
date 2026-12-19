@@ -46,6 +46,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import functionalSchema from '../../../data/schemas/functional-engineering.schema.json' with { type: 'json' };
 import functionalRuleData from '../../../data/rules/functional-engineering.json' with { type: 'json' };
 import { evaluateEngineeringEnvelope, type OperatingScenario } from './engineering-envelope.js';
+import { publishedMeasurementApplicability } from './published-rating-applicability.js';
 
 const Ajv = Ajv2020 as unknown as new (options: object) => {
   compile(schema: unknown): ((v: unknown) => boolean) & { errors?: unknown };
@@ -70,6 +71,7 @@ freezeFunctionalRule(functionalRuleData);
 
 export const FUNCTIONAL_ENGINEERING_VERSION = 'functional-engineering.v2';
 export const functionalRatingApplicabilityBasis = 'functional-rating-applicability.v1';
+export const functionalMeasurementApplicabilityBasis = 'functional-rating-applicability.v2';
 export type EngineeringFunctionKind =
   | 'pv_source'
   | 'charge_controller'
@@ -248,7 +250,8 @@ export interface FunctionalEngineeringContext {
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
-  rating_applicability?: typeof functionalRatingApplicabilityBasis;
+  rating_applicability?:
+    typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
   uses: FunctionalEngineeringUse[];
   arrays?: FunctionalPvArray[];
   connections?: {
@@ -1950,8 +1953,7 @@ export function evaluateFunctionalDiagnostic(
     ) =>
       facts(quantities, domain).filter(
         (f) =>
-          (context.rating_applicability !== functionalRatingApplicabilityBasis ||
-            functionalRatingMode(f, use, fn.kind) === true) &&
+          (!context.rating_applicability || functionalRatingMode(f, use, fn.kind) === true) &&
           qualified(f) &&
           (!bases || bases.includes(f.basis)),
       );
@@ -2204,18 +2206,17 @@ export function evaluateFunctionalDiagnostic(
                   ? actual <= v.max
                   : actual >= v.min
                 : undefined;
-      const trace =
-        context.rating_applicability === functionalRatingApplicabilityBasis
-          ? functionalRatingTrace(
-              facts(quantities, domain),
-              q?.ids ?? [],
-              use,
-              fn.kind,
-              actual,
-              direction,
-              qualified,
-            )
-          : undefined;
+      const trace = context.rating_applicability
+        ? functionalRatingTrace(
+            facts(quantities, domain),
+            q?.ids ?? [],
+            use,
+            fn.kind,
+            actual,
+            direction,
+            qualified,
+          )
+        : undefined;
       const hardLimits = trace?.hard_restriction_fact_ids ?? [];
       const hardHolds = trace?.unresolved_hard_restriction_fact_ids ?? [];
       add(
@@ -2438,7 +2439,7 @@ export function evaluateFunctionalDiagnostic(
       // continuous capacity for that same mode. Each receives its own verdict
       // at this operating point. No joint derating curve is inferred.
       if (
-        context.rating_applicability === functionalRatingApplicabilityBasis &&
+        context.rating_applicability &&
         fn.operating_modes?.some(
           (mode) => mode.id === use.mode && mode.direction === use.direction,
         ) &&
@@ -3339,28 +3340,63 @@ export function evaluateFunctionalDiagnostic(
       );
       const accuracy = value(['current_accuracy_percent']),
         a = profile.instrumentation?.accuracy?.find((a) => a.quantity === 'current');
+      const currentMeasurement =
+        context.rating_applicability === functionalMeasurementApplicabilityBasis;
+      const scope =
+        currentMeasurement && a
+          ? publishedMeasurementApplicability(
+              'dc_current',
+              a,
+              use.measured_current_a,
+              use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+            )
+          : undefined;
       const applicable =
         accuracy &&
         a &&
         a.electrical_domain === 'dc' &&
         a.basis !== 'unknown' &&
         a.basis === use.accuracy_basis &&
-        a.range &&
         use.measured_current_a !== undefined &&
-        within(use.measured_current_a, a.range) === true &&
-        a.temperature_c &&
-        use.temperature_c !== undefined &&
-        within(use.temperature_c, a.temperature_c) === true &&
+        (currentMeasurement
+          ? scope?.status === 'applicable' &&
+            (a.basis !== 'full_scale' || !!a.range) &&
+            accuracy.value === a.percent &&
+            !!a.domain_evidence_ids?.length
+          : a.range &&
+            within(use.measured_current_a, a.range) === true &&
+            a.temperature_c &&
+            use.temperature_c !== undefined &&
+            within(use.temperature_c, a.temperature_c) === true) &&
         (a.required_shunt_a === undefined ||
-          (shunt?.current_a === a.required_shunt_a && shunt?.drop_mv === a.required_shunt_drop_mv));
+          (shunt?.current_a === a.required_shunt_a &&
+            shunt?.drop_mv === a.required_shunt_drop_mv &&
+            (!currentMeasurement || a.required_shunt_drop_mv !== undefined)));
       add(
         use.id + '.accuracy',
         use.id,
         applicable && numeric(accuracy.value) && use.required_accuracy_percent !== undefined
           ? accuracy.value <= use.required_accuracy_percent
           : undefined,
-        'Accuracy requires source denominator, DC measurement domain, range, reference shunt and applicable temperature; calibration is a separate prerequisite',
-        accuracy?.ids ?? [],
+        currentMeasurement
+          ? 'Compare accuracy at the exact DC sample and denominator within the published measurement and shunt conditions. Calibration remains an independent prerequisite.'
+          : 'Accuracy requires source denominator, DC measurement domain, range, reference shunt and applicable temperature; calibration is a separate prerequisite',
+        currentMeasurement
+          ? [
+              ...new Set([
+                ...(accuracy?.ids ?? []),
+                ...(a?.evidence_ids ?? []),
+                ...(a?.domain_evidence_ids ?? []),
+              ]),
+            ]
+          : (accuracy?.ids ?? []),
+        currentMeasurement
+          ? {
+              scope: scope ?? null,
+              basis: a?.basis ?? null,
+              sample_a: use.measured_current_a ?? null,
+            }
+          : undefined,
       );
       add(
         use.id + '.measurement_path',
@@ -3868,17 +3904,19 @@ export function evaluateFunctionalDiagnostic(
   }
   return {
     version: FUNCTIONAL_ENGINEERING_VERSION,
-    rule_data:
-      context.rating_applicability === functionalRatingApplicabilityBasis
-        ? {
-            ...structuredClone(functionalRuleData),
-            version: '2.2.0',
-            assumptions: [
-              ...functionalRuleData.assumptions,
-              'Exact published rating conditions retain their source and observation values. An independently applicable absolute restriction can be adverse while another rating remains unresolved.',
-            ],
-          }
-        : structuredClone(functionalRuleData),
+    rule_data: context.rating_applicability
+      ? {
+          ...structuredClone(functionalRuleData),
+          version:
+            context.rating_applicability === functionalMeasurementApplicabilityBasis
+              ? '2.3.0'
+              : '2.2.0',
+          assumptions: [
+            ...functionalRuleData.assumptions,
+            'Exact published rating conditions retain their source and observation values. An independently applicable absolute restriction can be adverse while another rating remains unresolved.',
+          ],
+        }
+      : structuredClone(functionalRuleData),
     diagnostic_status: checks.some((c) => c.truth === 'NO')
       ? 'BLOCKED'
       : checks.some((c) => c.truth === 'UNKNOWN') || !checks.length

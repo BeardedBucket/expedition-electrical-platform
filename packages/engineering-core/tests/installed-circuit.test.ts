@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -35,6 +35,7 @@ import type { ProjectDefaultPolicy, StandardsPlan } from '../src/standards-polic
 import { electricalStandardsRegistry } from '../src/standards-policy.js';
 import { projectProtectionTopology } from '../src/authored-protection.js';
 import type { SourceGroundedDraft } from '../src/source-grounded-draft.js';
+import { terminalRatingBasis } from '../src/terminal-rating-applicability.js';
 
 type Mutable<T> = T extends readonly (infer V)[]
   ? Mutable<V>[]
@@ -1861,6 +1862,142 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     delete ride.service_curve;
     expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
   });
+
+  // The same fitted interruption witness exercises both canonical protection
+  // shapes and both electrical domains without sharing source interpretations.
+  it.each([
+    ['dc', 'fuse'],
+    ['dc', 'breaker'],
+    ['ac', 'breaker'],
+  ] as const)(
+    'binds ordinary %s %s interruption when the publication leaves ambient unstated',
+    async (domain, style) => {
+      const f = fixture(domain, style);
+      f.device.manufacturer = 'Fixture';
+      f.device.part_number = 'PROTECTIVE-DEVICE';
+      f.input.architecture.power_topology.terminal_rating_basis = terminalRatingBasis;
+      const voltage = domain === 'dc' ? 'VDC' : 'VAC';
+      const working = domain === 'dc' ? '27' : '123';
+      const faultVoltage = (domain === 'dc' ? '22 to 27 ' : '118 to 123 ') + voltage;
+      const rows = (ambient?: string): [string, string][] => {
+        const ambientRow: [string, string][] =
+          ambient === undefined ? [] : [['operating ambient', ambient]];
+        const common: [string, string][] = [
+          ['standard', 'Fictional Junco primary application tests'],
+          ['application use', 'Primary'],
+          ['working voltage', working + ' ' + voltage],
+          ['continuous current', '10 A'],
+          ...ambientRow,
+        ];
+        const prefix = domain.toUpperCase();
+        return [
+          [prefix + ' bidirectional port line', faultVoltage],
+          [prefix + ' bidirectional port load', faultVoltage],
+          ['Conductive contact series', 'Port line to port load'],
+          ...(style === 'fuse'
+            ? ([
+                ['DC fuse branch: protected relationship', 'series'],
+                ...[
+                  ...common,
+                  ['form factor', 'fixture-ferrule'],
+                  ['interrupting prospective current', '100 to 800 A'],
+                  ['interrupting voltage', faultVoltage],
+                  ['interrupting DC time constant', '0 to 5 ms'],
+                ].map(([label, value]) => ['DC fuse: ' + label, value] as [string, string]),
+              ] as [string, string][])
+            : ([
+                ['Circuit breaker branch: protected relationship', 'series'],
+                ...[
+                  ...common,
+                  ['feed direction', 'Line to load'],
+                  ['line port', 'line'],
+                  ['series poles', domain === 'dc' ? '2' : '1'],
+                  ['interruption prospective current', '100 to 800 A'],
+                  ['interruption voltage', faultVoltage],
+                  ...(domain === 'dc'
+                    ? [['interruption DC time constant', '0 to 5 ms']]
+                    : [
+                        ['phases', '1'],
+                        ['frequency', '59 to 61 Hz'],
+                        ['interruption power factor', '0.7 to 1 PF'],
+                        ['interruption test basis', 'Published RMS power-factor test'],
+                      ]),
+                ].map(
+                  ([label, value]) =>
+                    [prefix + ' breaker application branch: ' + label, value] as [string, string],
+                ),
+              ] as [string, string][])),
+        ];
+      };
+      const prepare = (ambient?: string) =>
+        prepareHtmlProduct(
+          'Junco Proven Branch Protector',
+          'PROTECTIVE-DEVICE',
+          rows(ambient),
+          f.device.manufacturer,
+        );
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-protector-ambient-'));
+      const admit = async (directory: string, ambient?: string) => {
+        const destination = join(root, directory);
+        await mkdir(destination);
+        return admitTestProduct(await prepare(ambient), destination, {
+          approved_fields: [
+            'ports',
+            'conductive_relationships',
+            'protection',
+            'circuit_protection',
+          ],
+          product_role: style,
+          category: style,
+        });
+      };
+      try {
+        const omitted = await admit('unstated');
+        const declared = await admit('declared', '0 to 10 °C');
+        expect(
+          (await prepare('unbounded')).bridge.candidate.component_data.circuit_protection,
+        ).toBeUndefined();
+        expect(omitted.verified.circuit_protection).toMatchObject({
+          applications: [{ rating_environment_basis: 'published-protection-environment.v1' }],
+        });
+        const evaluate = (record: ComponentLibraryRecord) => {
+          expect(record.id).toBe(f.device.id);
+          return evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        };
+        const interruption = (passport: ReturnType<typeof evaluate>) =>
+          passport.decisions.find(({ id }) => id === 'circuit:protect:interruption');
+        const inScope = evaluate(omitted.verified);
+        const outside = evaluate(declared.verified);
+        const pending = evaluate(omitted.unverified);
+        expect(interruption(inScope)?.status).toBe('satisfied');
+        expect(interruption(outside)?.status).toBe('unresolved');
+        expect(interruption(pending)?.status).toBe('unresolved');
+        delete f.circuit.ambient_c;
+        const unstated = evaluate(omitted.verified);
+        const missing = evaluate(declared.verified);
+        expect(interruption(unstated)?.status).toBe('satisfied');
+        expect(interruption(missing)?.status).toBe('unresolved');
+        f.circuit.fault!.prospective_a.max = 810;
+        const adverse = evaluate(omitted.verified);
+        expect(interruption(adverse)?.status).toBe('blocked');
+        captureEngineeringProof('ordinary-protection-environment-' + domain + '-' + style, {
+          source: [omitted.review, declared.review],
+          inScope,
+          outside,
+          pending,
+          unstated,
+          missing,
+          adverse,
+        });
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+    30_000,
+  );
 
   it('uses an ordinary reviewed breaker service curve on a fitted repeating load', async () => {
     const f = fixture('dc', 'breaker');

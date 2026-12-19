@@ -1058,7 +1058,7 @@ export const createInstalledSystemContext = (
         consume(record, path + '.additional_conditions', row.additional_conditions, factIds);
         for (const { attribute } of qualified?.scope ?? []) {
           consume(record, path + '.' + attribute, row[attribute], factIds);
-          if (attribute !== 'ambient_c' && attribute !== 'domain')
+          if (attribute !== 'domain')
             consume(
               record,
               path + '.attribute_conditions.' + attribute,

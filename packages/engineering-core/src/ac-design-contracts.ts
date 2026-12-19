@@ -481,6 +481,14 @@ export interface AcEquipmentProfile {
         readonly continuous_a: number;
         readonly service_transient?: ServiceTransientLimit;
         readonly additional_conditions?: readonly string[];
+        readonly attribute_conditions?: Readonly<
+          Partial<
+            Record<
+              'continuous_a' | 'service_transient',
+              import('./published-rating-applicability.js').PublishedAmbientConditions
+            >
+          >
+        >;
       }
     >
   >;

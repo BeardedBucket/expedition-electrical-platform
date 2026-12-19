@@ -89,3 +89,4 @@ export {
   type TimeCurrentSection,
 } from './protective-device-time-current.js';
 export type { InstalledReturnLink } from './installed-return-path.js';
+export { protectionEnvironmentBasis } from './published-rating-applicability.js';

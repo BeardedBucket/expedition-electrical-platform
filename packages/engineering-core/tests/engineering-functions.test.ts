@@ -1,5 +1,8 @@
 import { verifySyntheticRecord } from './fixtures/verification.js';
-import { evaluateFunctionalEngineering } from '../src/functional-engineering-evaluation.js';
+import {
+  currentFunctionalRatingContext,
+  evaluateFunctionalEngineering,
+} from '../src/functional-engineering-evaluation.js';
 import { prepareFunctionalProduct as prepareV1 } from '../src/engineering-functions-v1.js';
 import {
   canonicalEngineeringContent,
@@ -545,6 +548,64 @@ describe('source-owned functional engineering, authority and composition', () =>
     const withinMagnitude = run(monitor, { measured_current_a: -100 });
     expect(check(withinMagnitude, 'measurement_limit')?.truth).toBe('YES');
     expect(check(withinMagnitude, 'measurement_range')?.truth).toBe('NO');
+  });
+  it('applies a functional monitor accuracy to the published measurement scope', () => {
+    const monitor = record('monitor', [
+      fact('current_accuracy_percent', 0.5, '%', { basis: 'measurement' }),
+    ]);
+    const profile = monitor.engineering_profile!;
+    const ids = [profile.source_specification!.facts[0]!.id];
+    profile.instrumentation = {
+      version: 'instrumentation.v1',
+      accuracy: [
+        {
+          quantity: 'current',
+          electrical_domain: 'dc',
+          basis: 'reading',
+          percent: 0.5,
+          evidence_ids: ids,
+          domain_evidence_ids: ids,
+          range: { min: -25, max: 100 },
+        },
+      ],
+    };
+    const reading = (
+      record: ComponentLibraryRecord,
+      patch: Partial<FunctionalEngineeringUse> = {},
+    ) => {
+      const request = currentFunctionalRatingContext({
+        version: 'functional-engineering.v2',
+        uses: [
+          use(record, {
+            measured_current_a: -20,
+            required_accuracy_percent: 0.6,
+            accuracy_basis: 'reading',
+            ...patch,
+          }),
+        ],
+      });
+      return check(
+        evaluateFunctionalEngineering(
+          request,
+          [{ id: 'device', component_id: record.id }],
+          [record],
+        ),
+        'accuracy',
+      )!;
+    };
+    const verified = verifySyntheticRecord({ ...monitor, verification_status: 'verified' });
+    expect(reading(verified)).toMatchObject({
+      truth: 'YES',
+      authority: { kind: 'admitted_source' },
+    });
+    expect(reading(verified, { required_accuracy_percent: 0.4 }).truth).toBe('NO');
+    expect(reading(verified, { measured_current_a: -26 }).truth).toBe('UNKNOWN');
+    expect(reading(verified, { measured_current_a: undefined }).truth).toBe('UNKNOWN');
+    expect(reading(monitor).authority?.kind).toBe('provisional_source');
+    profile.instrumentation.accuracy![0]!.temperature_c = { min: 0, max: 40 };
+    const scoped = verifySyntheticRecord({ ...monitor, verification_status: 'verified' });
+    expect(reading(scoped).truth).toBe('UNKNOWN');
+    expect(reading(scoped, { temperature_c: 20, temperature_point: 'ambient' }).truth).toBe('YES');
   });
   it('separates relay minimum trigger delay from peak duration and does not invent latched history', () => {
     const relay = record('switch', [

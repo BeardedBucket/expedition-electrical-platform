@@ -37,6 +37,27 @@ their normal promotion path. The scope travels through canonical admission and
 separate engineering verification. Recorded earlier preparation revisions still
 use their original grammar. Unsupported prose remains reviewable evidence.
 
+The same ambient appraisal applies to both keyed PV mating faces and to each
+native AC contact assertion. The PV proof retains the assembly, point, actual
+current, voltage and permitted conductor temperature for each comparison. It
+adds contact fault withstand only when that fitted route has an applicable
+protective clearing basis. The mechanical mate and polarity remain independent
+from rated operating duty. The fitted AC solver starts with the exact source
+voltage and frequency and expands the voltage by the project's permitted
+drop. Each fitted path must prove its calculated drop separately. The
+installed native contact proof also checks the local modeled voltage. A
+condition on continuous carry leaves a separately applicable timed assertion
+available within its own duration and recovery limits.
+
+Protective interruption, clearing and sustained current remain separate exact
+source comparisons. Ingestion v12 can retain a complete interruption
+application whose source omits an operating ambient range. The canonical
+source basis makes that omission explicit. If a range is stated, the fitted
+ambient needs its own project witness. A known point outside the range leaves
+the sourced protective application unresolved. The omission supplies no
+project ambient, clearing time, fault dynamics, installation assessment or
+holder assembly evidence.
+
 The installed monitor compares an accuracy assertion only after confirming its
 DC measurement domain, denominator and any specified external shunt. A range
 or ambient condition affects the comparison only when the publication states
@@ -46,6 +67,10 @@ Withheld current-content verification withholds the accuracy and measurement
 ceiling. The v4 operating diagnostic records the condition evidence and
 advisories. Older operating artifacts and recommendation handoffs retain their
 recorded comparison on replay.
+Functional monitor checks use the same measurement scope when the request
+selects the v2 functional rating interpretation. The accuracy and calibration
+checks remain separate, and the request's retained interpretation controls
+exact reconstruction.
 
 Use the [engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
 for current acceptance. The checkpoint tables and published receipt identities

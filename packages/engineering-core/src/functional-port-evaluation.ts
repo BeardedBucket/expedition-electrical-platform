@@ -6,10 +6,7 @@ import {
   scopedFunctionalCheckStatus,
   evaluateFunctionalEngineering,
 } from './functional-engineering-evaluation.js';
-import {
-  functionalRatingApplicabilityBasis,
-  type FunctionalEngineeringContext,
-} from './engineering-functions.js';
+import { type FunctionalEngineeringContext } from './engineering-functions.js';
 import { statusOf } from './nominal-domain-semantics.js';
 
 /** Re-evaluate the existing authoritative function consumer at the exact required
@@ -149,7 +146,7 @@ export function evaluateFunctionalPortRequirement(
     status: statusOf([
       scopedFunctionalCheckStatus(check, result.version, evaluationContext),
       ...(quantity === 'power' &&
-      context.rating_applicability === functionalRatingApplicabilityBasis &&
+      context.rating_applicability &&
       'operating_modes' in fn &&
       fn.operating_modes?.length
         ? result.checks

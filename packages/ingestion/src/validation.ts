@@ -30,7 +30,9 @@ import {
 import {
   composeComponentStructure,
   AC_RATING_ENVIRONMENT_REVISION,
+  AC_CONTACT_SCOPE_REVISION,
   TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+  PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
@@ -694,6 +696,10 @@ export const validateProductCandidate = (
               fact.normalization?.method_version !== PORT_RECOMMENDATION_COMPOSITION_REVISION) &&
             (field !== 'connection_points' ||
               fact.normalization?.method_version !== TERMINAL_ATTRIBUTE_SCOPE_REVISION) &&
+            (field !== 'circuit_protection' ||
+              fact.normalization?.method_version !== PROTECTION_ENVIRONMENT_COMPOSITION_REVISION) &&
+            (field !== 'ac_equipment' ||
+              fact.normalization?.method_version !== AC_CONTACT_SCOPE_REVISION) &&
             (field !== 'battery_discharge_service' ||
               (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
                 fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION &&
@@ -719,6 +725,7 @@ export const validateProductCandidate = (
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
                 AC_RATING_ENVIRONMENT_REVISION,
+                AC_CONTACT_SCOPE_REVISION,
                 TERMINAL_ATTRIBUTE_SCOPE_REVISION,
                 GENERATION_COMPOSITION_REVISION,
                 STORAGE_COMPOSITION_REVISION,
@@ -746,10 +753,16 @@ export const validateProductCandidate = (
                   fact?.normalization?.method_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
               ),
               support.every(
-                (fact) => fact?.normalization?.method_version === AC_RATING_ENVIRONMENT_REVISION,
+                (fact) =>
+                  fact?.normalization?.method_version === AC_RATING_ENVIRONMENT_REVISION ||
+                  fact?.normalization?.method_version === AC_CONTACT_SCOPE_REVISION,
               ),
               support.every(
-                (fact) => fact?.normalization?.method_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+                (fact) =>
+                  fact?.normalization?.method_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === AC_CONTACT_SCOPE_REVISION ||
+                  fact?.normalization?.method_version ===
+                    PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
               ),
             )
           : undefined;

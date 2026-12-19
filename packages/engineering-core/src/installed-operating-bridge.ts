@@ -12,7 +12,10 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
 import { batteryPureAxisPermission } from './conditional-engineering.js';
-import { publishedRatingApplicability } from './published-rating-applicability.js';
+import {
+  publishedMeasurementApplicability,
+  type publishedRatingApplicability,
+} from './published-rating-applicability.js';
 
 export interface InstalledOperatingScenario {
   version: 'installed-operating-scenario.v1';
@@ -396,10 +399,7 @@ function bindOperatingVersion(
         supported(p, a.domain_evidence_ids ?? [], 'instrument_measurement_domain');
       const scope =
         monitoringRatings && a
-          ? publishedRatingApplicability([
-              { dimension: m.quantity, published: a.range, operating: m.measured_value },
-              { dimension: 'ambient_c', published: a.temperature_c, operating: m.temperature_c },
-            ])
+          ? publishedMeasurementApplicability(m.quantity, a, m.measured_value, m.temperature_c)
           : undefined;
       if (scope && verified && domainSupported && a?.basis === m.basis)
         warnings.push(

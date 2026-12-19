@@ -35,6 +35,10 @@ import type {
 import type { InstalledConductorTableWitness, TableConductor } from './conductor-ampacity.js';
 import { protectionPublicationObservations } from './authored-protection.js';
 import {
+  protectionEnvironmentBasis,
+  publishedProtectionEnvironment,
+} from './published-rating-applicability.js';
+import {
   evaluateUpstreamProtection,
   exactFeederProtectorNameplate,
   feederPublicationFacts,
@@ -52,7 +56,7 @@ interface Range {
 }
 interface PublishedBasis {
   readonly source_ref_ids: readonly string[];
-  readonly ambient_c: Range;
+  readonly ambient_c?: Range;
   /** Unsupported additional manufacturer conditions keep this row out of evaluation. */
   readonly additional_conditions?: readonly string[];
 }
@@ -131,6 +135,7 @@ export interface PublishedTimeCurrent extends TimeCurrentBounds {
 }
 
 export interface InterruptingApplication extends Application {
+  readonly rating_environment_basis?: typeof protectionEnvironmentBasis;
   readonly time_current?: PublishedTimeCurrent;
   readonly use: 'primary' | 'supplemental';
   /** Published nameplate A; continuous_a is the qualified sustained envelope. */
@@ -187,6 +192,7 @@ export type CircuitProtectionSpecification =
       readonly kind: 'fuse_holder';
       readonly form_factor: string;
       readonly assemblies: readonly (Application & {
+        readonly ambient_c: Range;
         readonly fuse_component_id: string;
         readonly assembly_sccr_a: number;
         readonly short_circuit?: FaultQualification;
@@ -343,6 +349,7 @@ function usable(record: ComponentLibraryRecord, row: PublishedBasis) {
   return (
     owns(record, row.source_ref_ids) &&
     !row.additional_conditions?.length &&
+    !!row.ambient_c &&
     row.ambient_c.min <= row.ambient_c.max
   );
 }
@@ -450,9 +457,27 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     )
       errors.push(path + ': termination rating basis exceeds maximum temperature');
   };
-  for (const point of record.connection_points ?? [])
+  for (const point of record.connection_points ?? []) {
     if (point.termination_rating)
       terminal(point.termination_rating, 'connection_points.' + point.id + '.termination_rating');
+    const mating = point.dc_mating;
+    for (const [attribute, condition] of Object.entries(mating?.attribute_conditions ?? {})) {
+      const path = `connection_points.${point.id}.dc_mating.attribute_conditions.${attribute}`;
+      if (!Object.hasOwn(mating!, attribute))
+        errors.push(path + ': scoped condition requires its exact assertion');
+      range(condition.ambient_c, path + '.ambient_c');
+    }
+  }
+  for (const [contact, rating] of Object.entries(
+    record.ac_equipment?.contact_operating_ranges ?? {},
+  )) {
+    for (const [attribute, condition] of Object.entries(rating.attribute_conditions ?? {})) {
+      const path = `ac_equipment.contact_operating_ranges.${contact}.attribute_conditions.${attribute}`;
+      if (!Object.hasOwn(rating, attribute))
+        errors.push(path + ': scoped condition requires its exact assertion');
+      range(condition.ambient_c, path + '.ambient_c');
+    }
+  }
   for (const port of record.ports ?? []) {
     const rows = port.circuit_operating_envelopes ?? [];
     if (new Set(rows.map((r) => r.id)).size !== rows.length)
@@ -533,6 +558,8 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     spec.applications.forEach((row, i) => {
       const p = 'circuit_protection.applications.' + i;
       basis(row, p);
+      if (!row.ambient_c && row.rating_environment_basis !== protectionEnvironmentBasis)
+        errors.push(p + ': ambient range or explicit publication basis required');
       if (row.nominal_a !== undefined && row.continuous_a > row.nominal_a)
         errors.push(
           p + ': qualified continuous current cannot exceed the nominal overcurrent rating',
@@ -872,12 +899,30 @@ export function evaluateInstalledCircuits(
           : 'unresolved',
       'The exact fitted fuse or breaker must own external overcurrent interruption on the selected relationship.',
     );
+    const currentEnvironments = context.currentTerminalRatings;
     const profiles =
-      spec && spec.kind !== 'fuse_holder' ? spec.applications.filter((a) => usable(owned, a)) : [];
+      spec && spec.kind !== 'fuse_holder'
+        ? spec.applications.filter((a) =>
+            currentEnvironments || a.rating_environment_basis
+              ? owns(owned, a.source_ref_ids)
+              : usable(owned, a),
+          )
+        : [];
     const rows = profiles.filter((a) => a.domain === domain);
     const ambient = circuit.ambient_c;
-    const applicable =
-      ambient === undefined ? [] : rows.filter((row) => within(ambient, row.ambient_c));
+    const establishedAmbient = projectWitness(context, circuit.assumption_id) ? ambient : undefined;
+    const environments = rows.map((row) =>
+      currentEnvironments || row.rating_environment_basis
+        ? publishedProtectionEnvironment(row, establishedAmbient)
+        : null,
+    );
+    const currentApplication = currentEnvironments || environments.some(Boolean);
+    const applicable = rows.filter((row, index) => {
+      const environment = environments[index];
+      return environment
+        ? environment.status === 'applicable'
+        : ambient !== undefined && !!row.ambient_c && within(ambient, row.ambient_c);
+    });
     const a = applicable.length === 1 ? applicable[0] : undefined;
     if (topology.upstream_protection_basis === upstreamProtectionBasis && feederDestination) {
       const endpoint = bindings.get(feederDestination);
@@ -1027,8 +1072,17 @@ export function evaluateInstalledCircuits(
     );
     check(
       'application',
-      compare(ambient === undefined || !rows.length || applicable.length > 1 ? undefined : !!a),
+      compare(
+        currentApplication
+          ? a
+            ? true
+            : undefined
+          : ambient === undefined || !rows.length || applicable.length > 1
+            ? undefined
+            : !!a,
+      ),
       'Manufacturer ambient and additional conditions must be established for this exact rating.',
+      currentApplication ? { environments } : null,
     );
     if (domain === 'ac')
       check(
@@ -1320,7 +1374,7 @@ export function evaluateInstalledCircuits(
             model,
             path,
             assembly.termination,
-            circuit.ambient_c,
+            projectWitness(context, circuit.assumption_id) ? circuit.ambient_c : undefined,
             ids,
           );
           evaluateRuns(rating?.rating);
@@ -1692,7 +1746,9 @@ export function evaluateInstalledCircuits(
                       model,
                       `connection_points.${observedPoint.id}.termination_rating`,
                       rating,
-                      circuit.ambient_c,
+                      projectWitness(context, circuit.assumption_id)
+                        ? circuit.ambient_c
+                        : undefined,
                       ids,
                     )
                   : undefined;

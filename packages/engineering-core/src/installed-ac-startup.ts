@@ -21,6 +21,7 @@ import {
 import type { evaluateInstalledStorageAssembly } from './installed-storage-assembly.js';
 import { storagePhysicalBinding } from './installed-power-topology.js';
 import { circuitLegResistance, type ConductorLeg, type Termination } from './installed-circuit.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import { statusOf } from './nominal-domain-semantics.js';
 import type { RoutePower } from './routed-current.js';
 
@@ -268,6 +269,7 @@ export function evaluateInstalledAcStartup(
     port: string,
     ambient: number,
     voltage: number,
+    ambientAssumption: string,
   ) => {
     const spec = context.canUse(device, 'circuit_protection')
       ? device.circuit_protection
@@ -279,8 +281,14 @@ export function evaluateInstalledAcStartup(
               row.domain === 'dc' &&
               row.use === 'primary' &&
               row.working_voltage_v >= voltage &&
-              contains(row.ambient_c, ambient) &&
-              !row.additional_conditions?.length &&
+              (context.currentTerminalRatings || row.rating_environment_basis
+                ? publishedProtectionEnvironment(
+                    row,
+                    projectWitness(context, ambientAssumption) ? ambient : undefined,
+                  ).status === 'applicable'
+                : row.ambient_c &&
+                  contains(row.ambient_c, ambient) &&
+                  !row.additional_conditions?.length) &&
               row.breaker?.line_port_id === port &&
               row.source_ref_ids.length > 0 &&
               row.source_ref_ids.every((id) => device.source_refs?.some((ref) => ref.id === id)),
@@ -468,6 +476,7 @@ export function evaluateInstalledAcStartup(
             protective.line_port_id,
             assembly.ambient_c,
             max,
+            assembly.assumption_id,
           ),
         });
       scope(
@@ -559,6 +568,7 @@ export function evaluateInstalledAcStartup(
         context.bindings.get(edge.from)?.port_id ?? '',
         assembly.ambient_c,
         batteryMax ?? timed.voltage_v.max,
+        assembly.assumption_id,
       );
       const proof = qualifyCircuitServiceEvent(event(current), [], { application: app });
       scope(

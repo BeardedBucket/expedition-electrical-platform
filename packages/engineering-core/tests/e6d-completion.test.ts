@@ -291,7 +291,11 @@ describe('E6D completion qualification', () => {
         'Connection point output.ac_neutral to connection point output.protective_earth',
       ],
       ...[...bypassContacts, 'pe.protective_earth', 'bond'].flatMap((id) => [
-        ['AC contact ' + id + ': operating limits', '110 to 260 VAC; 59 to 61 Hz; 32 A RMS'],
+        [
+          'AC contact ' + id + ': operating limits',
+          '110 to 260 VAC; 59 to 61 Hz; 32 A RMS' +
+            (id === 'bypass.ac_line' ? '; ambient 0 to 45 °C' : ''),
+        ],
         ...operationalPairs.flatMap((pair) => [
           [
             'Split AC contact ' + id + ' pair ' + pair + ': voltage',
@@ -351,6 +355,12 @@ describe('E6D completion qualification', () => {
       expect(ordinary.verified.ac_equipment?.power_assist).toMatchObject({
         timed_split_phase: { source: 'shore', duration_s: 2, minimum_repeat_interval_s: 60 },
         input_fault_isolation: { relationship_ids: bypassContacts },
+      });
+      expect(
+        ordinary.verified.ac_equipment?.contact_operating_ranges?.['bypass.ac_line'],
+      ).toMatchObject({
+        continuous_a: 32,
+        attribute_conditions: { continuous_a: { ambient_c: { min: 0, max: 45 } } },
       });
       expect(
         ordinary.verified.ac_equipment?.split_phase?.passthrough?.inverter_isolation,
@@ -543,6 +553,30 @@ describe('E6D completion qualification', () => {
           message: expect.stringContaining('connection_points.output.ac_line.termination_rating'),
         }),
       );
+      const restrictedContactPath = join(root, 'restricted-contact');
+      await mkdir(restrictedContactPath);
+      const restrictedContact = await admitTestProduct(
+        await prepareHtmlProduct(
+          prepared.intake.product_model,
+          prepared.intake.manufacturer_part_number!,
+          source.map(([name, value]) => [
+            name,
+            name === 'AC contact bypass.ac_line: operating limits'
+              ? '110 to 260 VAC; 59 to 61 Hz; 1 A RMS; ambient 0 to 10 °C'
+              : value,
+          ]),
+          prepared.intake.manufacturer,
+        ),
+        restrictedContactPath,
+        approval,
+      );
+      const outsideContactScope = evaluatedProduct(restrictedContact.verified, associated);
+      expect(decision(outsideContactScope, fittedId)?.status).toBe('unresolved');
+      const contactId = 'installed-ac:contact-rating.shore.ac.combined.bypass.ac_line';
+      expect(decision(outsideContactScope, contactId)).toMatchObject({
+        status: 'unresolved',
+        inputs: { applicable_limit_a: null, current_applicability: { status: 'outside_scope' } },
+      });
       captureEngineeringProof('ordinary-fitted-timed-assist', {
         source,
         review: ordinary.review,
@@ -555,6 +589,8 @@ describe('E6D completion qualification', () => {
         absent_pass_through_isolation: decision(bypassWithoutIsolation, transferId),
         restricted_terminal_publication: restricted.review,
         outside_terminal_scope: outsideTerminalScope,
+        restricted_contact_publication: restrictedContact.review,
+        outside_contact_scope: outsideContactScope,
       });
     } finally {
       await rm(root, { recursive: true });

@@ -36,6 +36,7 @@ import type {
   Termination,
 } from './installed-circuit.js';
 import { circuitLegResistance, dcFaultQualification } from './installed-circuit.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import type { InstalledPowerBinding, InstalledPowerEdge } from './installed-power-topology.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
@@ -466,7 +467,11 @@ function breakerOptions(
   catalog: readonly ComponentLibraryRecord[],
   volts: number,
   ambient: number,
+  input: DcDesignInput,
+  assumptionId: string,
 ) {
+  const current = input.published_rating_basis === 'published-rating-applicability.v2';
+  const establishedAmbient = correctionAuthority(input, assumptionId) ? ambient : undefined;
   return catalog
     .flatMap((record) => {
       const protection = record.circuit_protection;
@@ -479,7 +484,9 @@ function breakerOptions(
           !map ||
           map.poles_in_series !== 1 ||
           (map.polarity !== undefined && map.polarity !== 'positive') ||
-          !voltageFits(rating.ambient_c, ambient) ||
+          (current || rating.rating_environment_basis
+            ? publishedProtectionEnvironment(rating, establishedAmbient).status !== 'applicable'
+            : !voltageFits(rating.ambient_c, ambient)) ||
           rating.working_voltage_v < volts
         )
           return [];
@@ -1084,7 +1091,7 @@ export function fitDcDesign(
     const reverseContact = feeder?.supply_contact === 'load';
     const available =
       load || feeder
-        ? breakerOptions(inventory, volts, basis.ambient_c).filter(
+        ? breakerOptions(inventory, volts, basis.ambient_c, input, basis.assumption_id).filter(
             ({ rating }) => !reverseContact || rating.breaker?.direction === 'bidirectional',
           )
         : [];
@@ -1926,7 +1933,7 @@ export function fitDcPvArray(
       solar.string_fault && routing.string_home_run_length_m > basis.source_to_protector_length_m
         ? choose(
             'pv-protector:' + string.id,
-            breakerOptions(input.catalog, volts, basis.ambient_c)
+            breakerOptions(input.catalog, volts, basis.ambient_c, input, basis.assumption_id)
               .filter(
                 (row) =>
                   row.rating.continuous_a >= current &&
@@ -2273,7 +2280,9 @@ export function fitDcStorageInterconnections(
       row.available_string_ids.includes(string.id) ? row.maximum_member_current_a : 0,
     );
     const peak = Math.max(0, ...currents.map((current) => current ?? 0));
-    const options = installed ? breakerOptions(input.catalog, volts, basis.ambient_c) : [];
+    const options = installed
+      ? breakerOptions(input.catalog, volts, basis.ambient_c, input, basis.assumption_id)
+      : [];
     const eligible = options.filter(
       (row) =>
         row.rating.breaker?.direction === 'bidirectional' &&

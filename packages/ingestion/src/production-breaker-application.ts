@@ -1,5 +1,6 @@
 import {
   checkTimeCurrentConsistency,
+  protectionEnvironmentBasis,
   type ComponentLibraryRecord,
 } from '@expedition/engineering-core';
 import { protectiveQuantity, protectiveRange } from './production-fuse-application.js';
@@ -61,6 +62,7 @@ export function composeBreakerApplication(
   facts: readonly QualifiedFactArtifact[],
   sourceRef: string,
   owned: IsOwned,
+  allowUnstatedAmbient = false,
 ): ComponentLibraryRecord['circuit_protection'] {
   const relationships = composeBreakerTopology(facts.filter(isBreakerTopology), owned);
   if (!relationships?.instances.length) return undefined;
@@ -99,7 +101,9 @@ export function composeBreakerApplication(
     return undefined;
   const applications = [...groups]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, set]) => applicationFor(key.startsWith('ac/') ? 'ac' : 'dc', set, sourceRef));
+    .map(([key, set]) =>
+      applicationFor(key.startsWith('ac/') ? 'ac' : 'dc', set, sourceRef, allowUnstatedAmbient),
+    );
   if (!applications.length || !applications.every((item) => item !== undefined)) return undefined;
   return {
     kind: 'breaker',
@@ -112,6 +116,7 @@ function applicationFor(
   domain: 'dc' | 'ac',
   members: Map<string, QualifiedFactArtifact>,
   sourceRef: string,
+  allowUnstatedAmbient: boolean,
 ): InterruptingApplication | undefined {
   const take = (key: string) => {
     const entry = members.get(key);
@@ -131,6 +136,7 @@ function applicationFor(
     return fact && protectiveRange(fact, unit, floor);
   };
   const voltageUnit = domain === 'dc' ? 'vdc' : 'vac';
+  const hasAmbient = members.has('operating ambient');
   const ambient = range('operating ambient', '°c', -Infinity);
   const working = quantity('working voltage', voltageUnit);
   const continuous = quantity('continuous current', 'a');
@@ -235,7 +241,7 @@ function applicationFor(
       points.every(({ current_a }) => current_a >= rideCurrent.min && current_a <= rideCurrent.max),
     );
   if (
-    !ambient ||
+    (!ambient && (!allowUnstatedAmbient || hasAmbient)) ||
     !working ||
     !continuous ||
     (hasNominal && (!nominal || nominal < continuous)) ||
@@ -264,7 +270,9 @@ function applicationFor(
   return {
     source_ref_ids: [sourceRef],
     domain,
-    ambient_c: ambient,
+    ...(ambient
+      ? { ambient_c: ambient }
+      : { rating_environment_basis: protectionEnvironmentBasis }),
     working_voltage_v: working,
     continuous_a: continuous,
     ...(nominal ? { nominal_a: nominal } : {}),

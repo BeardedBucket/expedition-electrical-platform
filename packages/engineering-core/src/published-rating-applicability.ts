@@ -6,6 +6,25 @@ type RangeCondition = {
   readonly operating?: ComponentLibraryRange | number;
 };
 
+export interface PublishedAmbientConditions {
+  readonly ambient_c?: ComponentLibraryRange;
+  readonly additional_conditions?: readonly string[];
+}
+
+export const protectionEnvironmentBasis = 'published-protection-environment.v1' as const;
+
+export function publishedProtectionEnvironment(
+  rating: PublishedAmbientConditions & { readonly rating_environment_basis?: string },
+  ambient: number | undefined,
+) {
+  // Older protection records required an explicit range. Only an interpreted
+  // publication that admits unreported ambient can use an unstated condition.
+  const environment = publishedAmbientApplicability([rating], ambient, true);
+  return !rating.ambient_c && rating.rating_environment_basis !== protectionEnvironmentBasis
+    ? { ...environment, status: 'unconfirmed' as const }
+    : environment;
+}
+
 /** Match the whole operating interval. A missing declaration carries no
  * applicability claim. A point outside a published rating scope establishes
  * no credit at that rating; explicit hard limits are evaluated separately. */
@@ -59,5 +78,56 @@ export function publishedRatingApplicability(conditions: readonly RangeCondition
           ]
         : []),
     ],
+  };
+}
+
+export function publishedMeasurementApplicability(
+  quantity: string,
+  rating: {
+    readonly range?: ComponentLibraryRange;
+    readonly temperature_c?: ComponentLibraryRange;
+  },
+  reading: number | undefined,
+  ambient: number | undefined,
+) {
+  return publishedRatingApplicability([
+    { dimension: quantity, published: rating.range, operating: reading },
+    { dimension: 'ambient_c', published: rating.temperature_c, operating: ambient },
+  ]);
+}
+
+/** A scoped assertion inherits every applicable shared condition. Retained
+ * conditions the evaluator cannot interpret still withhold that assertion. */
+export function publishedAmbientApplicability(
+  scopes: readonly (PublishedAmbientConditions | undefined)[],
+  ambient: number | undefined,
+  reportUnstated: boolean,
+) {
+  const ranges = scopes.flatMap((scope) =>
+    scope?.ambient_c
+      ? [{ dimension: 'ambient_c', published: scope.ambient_c, operating: ambient }]
+      : [],
+  );
+  const result = publishedRatingApplicability(
+    ranges.length || !reportUnstated ? ranges : [{ dimension: 'ambient_c', operating: ambient }],
+  );
+  const unsupported = scopes.flatMap((scope) => scope?.additional_conditions ?? []);
+  return {
+    ...result,
+    status:
+      unsupported.length && result.status === 'applicable'
+        ? ('unconfirmed' as const)
+        : result.status,
+    warnings: unsupported.length
+      ? [
+          ...result.warnings.filter(({ code }) => code !== 'published_rating_conditions_unstated'),
+          {
+            code: 'published_rating_conditions_unconfirmed',
+            message:
+              'The publication retains an additional condition whose exact applicability is unconfirmed.',
+          },
+        ]
+      : result.warnings,
+    unsupported,
   };
 }

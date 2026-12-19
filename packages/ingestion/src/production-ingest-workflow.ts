@@ -37,8 +37,10 @@ import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
 import { PV_COEFFICIENT_OBSERVATION_REVISION } from './production-pv-member-meaning.js';
 import {
   AC_RATING_ENVIRONMENT_REVISION,
+  AC_CONTACT_SCOPE_REVISION,
   PORT_RECOMMENDATION_COMPOSITION_REVISION,
   TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+  PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
   PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
 } from './production-component-structure.js';
 
@@ -335,7 +337,10 @@ export const prepareProductionIngestReview = async (
   const revision =
     request.preparation_revision === 'engineering-ingestion-contract.v12' ||
     proposals.some(
-      ({ provenance }) => provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+      ({ provenance }) =>
+        provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
+        provenance.rule_version === AC_CONTACT_SCOPE_REVISION ||
+        provenance.rule_version === PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
     )
       ? 'engineering-ingestion-contract.v12'
       : request.preparation_revision === 'engineering-ingestion-contract.v11' ||

@@ -1984,6 +1984,19 @@
               "maximum_conductor_temperature_c": {
                 "type": "number"
               },
+              "attribute_conditions": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "working_voltage_v": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "withstand_a2s": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_conductor_temperature_c": {
+                    "$ref": "#/$defs/terminalAttributeConditions"
+                  }
+                }
+              },
               "additional_conditions": {
                 "type": "array",
                 "items": {
@@ -2915,7 +2928,6 @@
                 "type": "object",
                 "required": [
                   "source_ref_ids",
-                  "ambient_c",
                   "domain",
                   "working_voltage_v",
                   "continuous_a",
@@ -2923,8 +2935,13 @@
                   "use",
                   "interruption"
                 ],
+                "anyOf": [
+                  { "required": ["ambient_c"] },
+                  { "required": ["rating_environment_basis"] }
+                ],
                 "additionalProperties": false,
                 "properties": {
+                  "rating_environment_basis": { "const": "published-protection-environment.v1" },
                   "source_ref_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -3442,7 +3459,6 @@
                 "type": "object",
                 "required": [
                   "source_ref_ids",
-                  "ambient_c",
                   "domain",
                   "working_voltage_v",
                   "continuous_a",
@@ -3451,8 +3467,13 @@
                   "interruption",
                   "breaker"
                 ],
+                "anyOf": [
+                  { "required": ["ambient_c"] },
+                  { "required": ["rating_environment_basis"] }
+                ],
                 "additionalProperties": false,
                 "properties": {
+                  "rating_environment_basis": { "const": "published-protection-environment.v1" },
                   "source_ref_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -5529,6 +5550,15 @@
               "continuous_a": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "attribute_conditions": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "service_transient": { "$ref": "#/$defs/terminalAttributeConditions" }
+                }
               },
               "service_transient": {
                 "type": "object",

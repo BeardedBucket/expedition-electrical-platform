@@ -7,12 +7,19 @@ const terminal =
   /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*(?:[:–-]\s*|\s+)(conductor (?:area|size|cross[- ]section|materials?)|insulation types?|dc mating interface|accepted (?:mates|mate interfaces)|dc polarity|working (?:dc|ac) voltage|continuous dc current|timed dc service|(?:dc|ac) fault energy withstand|terminal mating family|terminal rating temperature|maximum conductor temperature|operating ambient temperature)$/i;
 const scopedContinuous =
   /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*continuous (dc|ac) current at ambient$/i;
+const matingDuty =
+  /^(?:terminal|connection point) ([a-z0-9][a-z0-9._-]*)\s*[:–-]\s*dc mating (working voltage|continuous current(?: at ambient)?|fault energy withstand|maximum conductor temperature)$/i;
 
 export const TERMINAL_ATTRIBUTE_SCOPE_REVISION = 'terminal-attribute-scope.v1';
 export const hasScopedTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
-  scopedContinuous.test(fact.metadata.source_label?.trim() ?? '');
-export const scopedTerminalPointId = (fact: QualifiedFactArtifact) =>
-  scopedContinuous.exec(fact.metadata.source_label?.trim() ?? '')?.[1].toLowerCase();
+  scopedContinuous.test(fact.metadata.source_label?.trim() ?? '') ||
+  matingDuty.test(fact.metadata.source_label?.trim() ?? '');
+export const scopedTerminalPointId = (fact: QualifiedFactArtifact) => {
+  const parsed = scopedContinuous.exec(fact.metadata.source_label?.trim() ?? '');
+  return parsed?.[2].toLowerCase() === 'ac' && readConstraint(fact, true, true)
+    ? parsed[1].toLowerCase()
+    : undefined;
+};
 
 export const hasTerminalConstraintLabel = (fact: QualifiedFactArtifact) =>
   terminal.test(fact.metadata.source_label?.trim() ?? '');
@@ -105,8 +112,34 @@ function readConstraint(
   allowScoped = false,
 ): Member | undefined {
   if (owned && allowScoped) {
-    const scoped = scopedContinuous.exec(fact.metadata.source_label?.trim() ?? '');
-    if (scoped) {
+    const sourceLabel = fact.metadata.source_label?.trim() ?? '';
+    const scoped = scopedContinuous.exec(sourceLabel);
+    const mating = matingDuty.exec(sourceLabel);
+    const matingMember = mating?.[2].toLowerCase();
+    if (mating && matingMember !== 'continuous current at ambient') {
+      const units = {
+        'working voltage': ['working_voltage_v', 'VDC'],
+        'continuous current': ['continuous_a', 'A'],
+        'fault energy withstand': ['withstand_a2s', 'A²s'],
+        'maximum conductor temperature': ['maximum_conductor_temperature_c', '°C'],
+      } as const;
+      const [property, unit] = units[matingMember as keyof typeof units];
+      const quantity = /^([+-]?\d+(?:\.\d+)?)\s*(\S+)$/i.exec(
+        String(fact.metadata.raw_value).trim(),
+      );
+      const value = Number(quantity?.[1]);
+      if (
+        !quantity ||
+        fact.metadata.source_unit ||
+        quantity[2].toLowerCase() !== unit.toLowerCase() ||
+        !Number.isFinite(value) ||
+        (unit !== '°C' && value <= 0)
+      )
+        return;
+      return { point: mating[1].toLowerCase(), kind: 'dc_mating', property, value, domain: 'dc' };
+    }
+    const owner = scoped ?? mating;
+    if (owner) {
       // This statement qualifies current for the named terminal only. It does
       // not set a permissible ambient range for the complete terminal row.
       const raw = String(fact.metadata.raw_value).trim();
@@ -114,7 +147,7 @@ function readConstraint(
         /^(\d+(?:\.\d+)?)\s*(A RMS|A)\s+at\s+([+-]?\d+(?:\.\d+)?)\s*(?:to|–)\s*([+-]?\d+(?:\.\d+)?)\s*°C$/i.exec(
           raw,
         );
-      const domain = scoped[2].toLowerCase() === 'ac' ? 'ac' : 'dc';
+      const domain = scoped?.[2].toLowerCase() === 'ac' ? 'ac' : 'dc';
       if (
         !match ||
         fact.metadata.source_unit ||
@@ -124,8 +157,8 @@ function readConstraint(
       const [value, min, max] = [match[1], match[3], match[4]].map(Number);
       if (![value, min, max].every(Number.isFinite) || value <= 0 || min > max) return;
       return {
-        point: scoped[1].toLowerCase(),
-        kind: 'termination_rating',
+        point: owner[1].toLowerCase(),
+        kind: mating ? 'dc_mating' : 'termination_rating',
         property: 'continuous_a',
         value,
         domain,
@@ -355,9 +388,16 @@ export function composeTerminalConstraints(
   const domains = new Set(members.flatMap(({ domain }) => (domain ? [domain] : [])));
   if (domains.size > 1) return undefined;
   const [domain] = domains;
-  const attributeConditions = Object.fromEntries(
-    members.flatMap(({ property, ambient_c }) => (ambient_c ? [[property, { ambient_c }]] : [])),
-  );
+  const attributeConditions = (kind: Member['kind']): Record<string, JsonValue> => {
+    const conditions = Object.fromEntries(
+      members.flatMap((member) =>
+        member.kind === kind && member.ambient_c
+          ? [[member.property, { ambient_c: member.ambient_c }]]
+          : [],
+      ),
+    );
+    return Object.keys(conditions).length ? { attribute_conditions: conditions } : {};
+  };
   if (
     Object.keys(mating).length &&
     (point.connection_kind !== 'mating_connector' || !mating.interface_id || !mating.conductor)
@@ -366,11 +406,11 @@ export function composeTerminalConstraints(
   return {
     rating: {
       ...fields('termination_rating'),
-      ...(Object.keys(attributeConditions).length
-        ? { attribute_conditions: attributeConditions }
-        : {}),
+      ...attributeConditions('termination_rating'),
       ...(domain ? { domain } : {}),
     },
-    ...(Object.keys(mating).length ? { mating: { ...mating, source_ref_id: sourceRef } } : {}),
+    ...(Object.keys(mating).length
+      ? { mating: { ...mating, ...attributeConditions('dc_mating'), source_ref_id: sourceRef } }
+      : {}),
   };
 }
