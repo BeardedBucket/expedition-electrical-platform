@@ -2986,20 +2986,35 @@ export function evaluateFunctionalDiagnostic(
     }
     if (fn.kind === 'inverter_charger') {
       inputV();
-      if (use.frequency_hz !== undefined)
+      const inversion = use.mode === 'inversion' || use.mode === 'inverting';
+      if (use.frequency_hz !== undefined) {
+        // A range published for a selected setting owns this predicate. An
+        // unconfirmed setting or out-of-scope range cannot fall back to the
+        // factory nominal and thereby supply an installed frequency decision.
+        const outputFrequency = facts(['output_frequency_range'], 'ac').some((fact) =>
+          functionalModeApplies(fact, use, fn.kind),
+        )
+          ? 'output_frequency_range'
+          : 'output_frequency_hz';
         bound(
           'frequency',
-          ['inversion', 'inverting'].includes(use.mode ?? '')
-            ? ['output_frequency_hz']
-            : ['input_frequency_range'],
+          [inversion ? outputFrequency : 'input_frequency_range'],
           use.frequency_hz,
           'within',
           'ac',
         );
-      if (use.mode === 'inversion' || use.mode === 'inverting') {
+      }
+      if (inversion) {
         power();
         bound('apparent_power', ['output_apparent_power'], use.apparent_power_va, 'max', 'ac');
-        bound('output_voltage', ['output_voltage_nominal'], use.output_voltage_v, 'within', 'ac');
+        const outputVoltage = facts(['output_voltage_tolerance_range'], 'ac').some((fact) =>
+          functionalModeApplies(fact, use, fn.kind),
+        )
+          ? 'output_voltage_tolerance_range'
+          : 'output_voltage_nominal';
+        bound('output_voltage', [outputVoltage], use.output_voltage_v, 'within', 'ac');
+        if (use.current_a !== undefined && facts(['output_current'], 'ac').length)
+          bound('output_current', ['output_current'], use.current_a, 'max', 'ac');
         const phase = value(['ac_phase'], 'ac');
         add(
           use.id + '.phase',

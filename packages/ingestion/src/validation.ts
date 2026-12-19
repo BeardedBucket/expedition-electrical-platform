@@ -5,6 +5,7 @@ import {
   reviewedStructureView,
 } from './reviewed-structure-source.js';
 import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
+import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import { checkAuthoredCandidateProof } from './authored-admission.js';
 import addFormats from 'ajv-formats';
 import candidateSchema from '../../../data/schemas/product-candidate.schema.json' with { type: 'json' };
@@ -782,6 +783,10 @@ export const validateProductCandidate = (
                   fact?.normalization?.method_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
                   fact?.normalization?.method_version ===
                     PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === BATTERY_INTERFACE_COMPOSITION_REVISION,
               ),
             )
           : undefined;

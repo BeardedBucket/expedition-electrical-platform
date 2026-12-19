@@ -565,6 +565,185 @@ async function admitAuthoredHtmlFixture({
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('uses the fitted inverter frequency setting and retains separate AC rating boundaries', async () => {
+    const setting = (value: number) => ({ key: 'configured_output_frequency', value, unit: 'Hz' });
+    const equipment = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Sable Power Works',
+      model: 'Harbor AC 59',
+      code: 'HAC-59',
+      role: 'inverter_charger',
+      format: 'table',
+      rows: [
+        ['Equipment class', 'Inverter and charger with one AC service output.'],
+        [
+          'Incoming line and battery',
+          'AC thresholds selectable in 105–135 V. DC feed range 10–15 V.',
+        ],
+        ['Connections', 'Incoming AC uses AC-IN and storage uses the BATT terminals.'],
+        ['Charge setting', 'Charging current can be set from 0 to 18 A.'],
+        [
+          'Output frequency',
+          'The 60 Hz default is 59.8–60.2 Hz. The 50 Hz setting is 49.8–50.2 Hz.',
+        ],
+        ['Continuous inverter output', '117–123 V AC, 8 A RMS, 900 VA at AC-OUT.'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'multifunction', 'text', 'descriptive', 'none'],
+        [
+          'incoming',
+          'ac_input_acceptance_programming_range',
+          { min: 105, max: 135 },
+          'V',
+          'operating',
+          'input',
+          undefined,
+          'ac',
+        ],
+        ['battery', 'input_voltage_range', { min: 10, max: 15 }, 'V', 'operating', 'input'],
+        ['charge', 'current_setting_range', { min: 0, max: 18 }, 'A', 'operating', 'output'],
+        [
+          'voltage-nominal',
+          'output_voltage_nominal',
+          120,
+          'V',
+          'nominal',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['default', 'output_frequency_hz', 60, 'Hz', 'nominal', 'output', undefined, 'ac'],
+        [
+          'band-60',
+          'output_frequency_range',
+          { min: 59.8, max: 60.2 },
+          'Hz',
+          'operating',
+          'output',
+          [setting(60)],
+          'ac',
+        ],
+        [
+          'band-50',
+          'output_frequency_range',
+          { min: 49.8, max: 50.2 },
+          'Hz',
+          'operating',
+          'output',
+          [setting(50)],
+          'ac',
+        ],
+        [
+          'volts',
+          'output_voltage_tolerance_range',
+          { min: 117, max: 123 },
+          'V',
+          'operating',
+          'output',
+          undefined,
+          'ac',
+        ],
+        ['current', 'output_current', 8, 'A', 'continuous', 'output', undefined, 'ac'],
+        ['apparent', 'output_apparent_power', 900, 'VA', 'continuous', 'output', undefined, 'ac'],
+        [
+          'terminal',
+          'functional_terminal_role',
+          'inverter_charger.ac_output',
+          'text',
+          'descriptive',
+          'output',
+          undefined,
+          'ac',
+        ],
+        [
+          'ac-terminal',
+          'functional_terminal_role',
+          'inverter_charger.ac_input',
+          'text',
+          'descriptive',
+          'input',
+          undefined,
+          'ac',
+        ],
+        [
+          'dc-terminal',
+          'functional_terminal_role',
+          'inverter_charger.battery',
+          'text',
+          'descriptive',
+          'bidirectional',
+        ],
+      ],
+      ports: [
+        {
+          id: 'AC-OUT',
+          label: 'AC service output',
+          domain: 'ac',
+          direction: 'output',
+          source_fact_ids: ['terminal'],
+        },
+        {
+          id: 'AC-IN',
+          label: 'Line service input',
+          domain: 'ac',
+          direction: 'input',
+          source_fact_ids: ['ac-terminal'],
+        },
+        {
+          id: 'BATT',
+          label: 'Storage terminals',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['dc-terminal'],
+        },
+      ],
+    });
+    const run = (
+      requested: number,
+      configured?: number,
+      volts = 120,
+      current = 8,
+      va = 900,
+      verified = true,
+    ) => {
+      const product = verified ? equipment.verified : equipment.unverified;
+      return evaluateFunctionalEngineering(
+        {
+          version: 'functional-engineering.v2',
+          operating_point: 'electrical-operating-point.v1',
+          uses: [
+            {
+              id: 'inversion',
+              instance_id: 'inverter',
+              function_id: 'function.inverter_charger',
+              power_path_id: 'function.inverter_charger.invert',
+              mode: 'inversion',
+              output_voltage_v: volts,
+              current_a: current,
+              apparent_power_va: va,
+              frequency_hz: requested,
+              conditions: configured === undefined ? [] : [setting(configured)],
+            },
+          ],
+        },
+        [{ id: 'inverter', component_id: product.id }],
+        [product],
+      );
+    };
+    const status = (result: ReturnType<typeof run>, check: string) =>
+      functionalCheckStatus(
+        result.checks.find(({ id }) => id === 'inversion.' + check)!,
+        result.version,
+      );
+    expect(status(run(49.8, 50), 'frequency')).toBe('satisfied');
+    expect(status(run(60.2, 60), 'frequency')).toBe('satisfied');
+    expect(status(run(50, 60), 'frequency')).toBe('blocked');
+    expect(status(run(60), 'frequency')).toBe('unresolved');
+    expect(status(run(60, 60, 123.1), 'output_voltage')).toBe('blocked');
+    expect(status(run(60, 60, 120, 8.1), 'output_current')).toBe('blocked');
+    expect(status(run(60, 60, 120, 8, 901), 'apparent_power')).toBe('blocked');
+    expect(status(run(60, 60, 120, 8, 900, false), 'frequency')).toBe('unresolved');
+  });
+
   it('evaluates an ordinary published inverter charger and its fitted source budget', async () => {
     const equipment = await admitAuthoredHtmlFixture({
       manufacturer: 'Fictional Sable Power Works',

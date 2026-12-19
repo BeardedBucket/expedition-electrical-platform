@@ -11,6 +11,7 @@ import { buildProductionProductCandidate } from './production-candidate-bridge.j
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import { parseContextualMeasurement } from './qualified-values.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
+import { hasScopedPdfSharedSupply } from './pdf-layout-qualification.js';
 
 /** Bind a projected, explicit DC input envelope to the existing installed
  * source-draft consumer. The project still owns the instance and applied
@@ -79,7 +80,7 @@ export function bindProductionSupply(
     if (
       !fact ||
       artifactDigest(fact) !== reference.digest ||
-      !hasScopedHtmlSupply(fact) ||
+      !(hasScopedHtmlSupply(fact) || hasScopedPdfSharedSupply(fact)) ||
       !preparation.qualifications.some((result) =>
         result.facts.some(
           (qualified) => qualified.id === fact.id && artifactDigest(qualified) === reference.digest,

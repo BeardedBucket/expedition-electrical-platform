@@ -45,6 +45,7 @@ import {
   buildProductionSemanticProposals,
   buildDocumentExtractionArtifact,
   buildProductionProductCandidate,
+  bindProductionSupply,
   extractPdfDocument,
   qualifyDocumentExtraction,
   reconcileQualifiedFactsForWholeIntake,
@@ -121,6 +122,16 @@ describe('independent PDF layout production mechanisms', () => {
     ).toBe(false);
     expect(voltage(otherOrder)).toBeUndefined();
     expect(voltage(historical)).toBeUndefined();
+    if (current.status !== 'review_ready') throw Error('Expected a review candidate');
+    const supply = current.proposals.find(
+      (row) => row.target === 'electrical.input_voltage_range_v',
+    );
+    expect(supply?.qualified_value?.value).toEqual({ min: 8, max: 70 });
+    const binding = bindProductionSupply(current, supply!.id, 'fixture.painted-supply');
+    expect(binding?.draft.product.manufacturer_part_number).toBe('ORDER-42');
+    expect(binding?.draft.facts[0]).toMatchObject({
+      normalized: { value: { min: 8, max: 70 }, unit: 'V' },
+    });
   });
 
   it('applies ordinary auxiliary placement and thermal ratings at the same proposed location', async () => {
@@ -664,6 +675,58 @@ describe('independent PDF layout production mechanisms', () => {
     );
     for (const held of [historical, charger, conditional])
       expect(held.bridge.candidate?.field_evidence[target]).toBeUndefined();
+  });
+
+  it('admits a distinct logical storage interface from owned battery service statements', async () => {
+    const rows = [
+      ['Battery type', 'Rechargeable LiFePO4 battery'],
+      ['Operating voltage range', '20 - 29.2V'],
+      ['Continuous charge current', '40 A recommended / 50% charge-rate guidance'],
+      ['Max continuous discharge', '90 A'],
+    ] as const;
+    const prepareStorage = (spec: readonly (readonly [string, string])[], revision?: Revision) =>
+      prepareHtmlProduct(
+        'Marsh Storage',
+        'MS-47',
+        spec,
+        'Fictional Marsh Works',
+        'metadata',
+        revision,
+      );
+    const prepared = await prepareStorage(rows);
+    const missing = await prepareStorage(rows.slice(0, -1));
+    const conflict = await prepareStorage([...rows, ['Operating voltage range', '19 - 29.2V']]);
+    const historical = await prepareStorage(rows, 'engineering-ingestion-contract.v12');
+    for (const held of [missing, conflict, historical]) {
+      expect(held.bridge.candidate?.component_data.ports).toBeUndefined();
+      expect(held.bridge.candidate?.component_data.capabilities).toBeUndefined();
+    }
+    expect(prepared.preparation_revision).toBe('engineering-ingestion-contract.v13');
+    const root = await mkdtemp(join(tmpdir(), 'expedition-source-battery-interface-'));
+    try {
+      const { verified, unverified } = await admitTestProduct(prepared, root, {
+        approved_fields: ['ports', 'capabilities'],
+        product_role: 'battery',
+        category: 'battery',
+      });
+      expect(hasCurrentCanonicalVerification(unverified)).toBe(false);
+      expect(hasCurrentCanonicalVerification(verified)).toBe(true);
+      expect(verified.ports).toEqual([
+        {
+          id: 'battery',
+          direction: 'bidirectional',
+          domain: 'dc',
+          voltage_v: { min: 20, max: 29.2 },
+        },
+      ]);
+      expect(verified.capabilities).toEqual([
+        { id: 'storage.battery', type: 'energy_storage', port_ids: ['battery'] },
+      ]);
+      expect(verified.connection_points).toBeUndefined();
+      expect(verified.battery?.charge_current?.maximum_continuous_a).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true });
+    }
   });
 
   it('keeps paired heated cell limits bound to agreeing Celsius and Fahrenheit endpoints', async () => {

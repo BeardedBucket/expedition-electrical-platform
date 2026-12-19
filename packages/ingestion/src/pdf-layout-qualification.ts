@@ -42,6 +42,19 @@ interface Relationship {
 }
 export const PDF_DC_OUTPUT_SCOPE = 'pdf-dc-output-scope.v1';
 export const PDF_PAINTED_SHARED_ROW_REVISION = '2.1.0';
+const paintedSharedRowProof =
+  'single-operation painted shared value under explicit model and order-code columns';
+export const hasScopedPdfSharedSupply = (fact: QualifiedFactArtifact) =>
+  fact.qualifier === PDF_SOURCE_LAYOUT &&
+  fact.qualifier_version === PDF_PAINTED_SHARED_ROW_REVISION &&
+  fact.metadata.applicability.kind === 'exact_mpn_or_sku' &&
+  /^supply voltage$/i.test(fact.metadata.source_label?.trim() ?? '') &&
+  !fact.metadata.alternative_interpretations?.length &&
+  !!fact.evidence?.some(
+    (item) =>
+      item.text === `${PDF_SOURCE_LAYOUT}: ${paintedSharedRowProof}` &&
+      isQualificationProvenance(item, fact),
+  );
 export const hasScopedPdfDcOutput = (fact: QualifiedFactArtifact) =>
   fact.qualifier === PDF_SOURCE_LAYOUT &&
   !!fact.evidence?.some(
@@ -354,23 +367,8 @@ function paintedSharedRelationships(
   const owned = [header, ...siblings];
   const start = Math.min(...owned.map((cell) => cell.left));
   const end = Math.max(...owned.map((cell) => cell.right));
-  const nextHeading = cells
-    .filter(
-      (cell) =>
-        cell.top <= header.bottom &&
-        cell.left < start &&
-        cell.right >= end &&
-        cell.items.length === 1,
-    )
-    .sort((a, b) => b.top - a.top)[0];
-  return cells.flatMap((value) => {
-    if (
-      value.top > header.bottom ||
-      value.bottom < (nextHeading?.top ?? -Infinity) ||
-      value.left > start ||
-      value.right < end
-    )
-      return [];
+  const rows = cells.flatMap((value) => {
+    if (value.top > header.bottom || value.left > start || value.right < end) return [];
     const labels = cells.filter(
       (cell) =>
         cell.right <= value.left &&
@@ -378,19 +376,35 @@ function paintedSharedRelationships(
         cell.bottom === value.bottom &&
         /[A-Za-z]/.test(words(cell.items)),
     );
-    if (labels.length !== 1) return [];
-    return [
-      {
-        label: labels[0].items,
-        value: value.items,
-        identity: header.items,
-        sections: [],
-        model,
-        orderCode,
-        proof: 'single-operation painted shared value under explicit model and order-code columns',
-      },
-    ];
+    return labels.length === 1 ? [{ label: labels[0], value }] : [];
   });
+  const first = rows.sort((a, b) => b.value.top - a.value.top)[0];
+  if (!first) return [];
+  // A shared value may extend just past the header's paint. A section break
+  // must span the independently proved *label* column too.
+  const nextHeading = cells
+    .filter(
+      (cell) =>
+        cell.top <= header.bottom &&
+        cell.left <= first.label.left &&
+        cell.right >= end &&
+        cell.items.length === 1,
+    )
+    .sort((a, b) => b.top - a.top)[0];
+  return rows
+    .filter(
+      ({ label, value }) =>
+        label.left === first.label.left && value.bottom >= (nextHeading?.top ?? -Infinity),
+    )
+    .map(({ label, value }) => ({
+      label: label.items,
+      value: value.items,
+      identity: header.items,
+      sections: [],
+      model,
+      orderCode,
+      proof: paintedSharedRowProof,
+    }));
 }
 
 /** Open tables require two independently painted row rules plus a repeated

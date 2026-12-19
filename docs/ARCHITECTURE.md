@@ -93,6 +93,21 @@ preparation revision can project the explicitly distinguished battery member
 nominal voltage without mistaking a separately named system class for a member
 rating. Exact earlier preparation selectors retain their recorded meanings.
 
+An exact source-owned battery type, operating voltage range and evidence of
+both charge and discharge can establish a logical bidirectional storage
+interface for selection. These sources establish a role and its operating port.
+Member nominal voltage, installed terminals, charge acceptance, continuous
+current and interconnected assembly permissions each require their own proof.
+An exact shared PDF supply row may also bind the existing provisional installed
+supply diagnostic when qualification resolves its source context.
+
+Inverter source interpretation can establish AC output frequency bands under
+explicit setting conditions. Fitted configuration supplies the active setting.
+An applicable band controls the comparison and a missing setting leaves the
+comparison unresolved even if a factory nominal is published. A published
+output voltage tolerance, RMS current, apparent power, and real power retain
+independent predicates and source conditions.
+
 Preserve the scope and originating authority of each claim during composition.
 A publication can establish a product's capability under stated conditions.
 The project establishes its proposed assembly, configured settings and

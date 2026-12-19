@@ -30,6 +30,7 @@ import { PDF_CONNECTED_SHARED_ROW_REVISION } from './pdf-grid-qualification.js';
 import { PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
 import { PDF_PAINTED_SHARED_ROW_REVISION } from './pdf-layout-qualification.js';
 import { PDF_SOURCE_LAYOUT } from './pdf-layout-structure.js';
+import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import {
   buildProductionProductCandidate,
   type ProductionCandidateBridgeResult,
@@ -358,8 +359,10 @@ export const prepareProductionIngestReview = async (
         (qualifier === PDF_SOURCE_LAYOUT &&
           qualifier_version?.split('+')[0] === PDF_PAINTED_SHARED_ROW_REVISION),
     ) ||
-    proposals.some(
-      ({ provenance }) => provenance.rule_version === BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION,
+    proposals.some(({ provenance }) =>
+      [BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION, BATTERY_INTERFACE_COMPOSITION_REVISION].includes(
+        provenance.rule_version ?? '',
+      ),
     )
       ? 'engineering-ingestion-contract.v13'
       : request.preparation_revision === 'engineering-ingestion-contract.v12' ||

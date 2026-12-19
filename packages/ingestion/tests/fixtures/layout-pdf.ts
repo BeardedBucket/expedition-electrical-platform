@@ -31,7 +31,7 @@ export function layoutPdfSource(
   let stream = '0.5 w\n';
   const method = options.method ?? 'aligned';
   if (method === 'painted' && options.paintedShared) {
-    stream += '40 700 190 25 re f\n240 700 150 25 re f\n400 700 140 25 re f\n';
+    stream += '40 700 190 25 re f\n240.5 700 149.5 25 re f\n400 700 140 25 re f\n';
     stream +=
       text(250, 710, options.missingIdentity ? 'EX-42 ORDER-43' : 'EX-42 ORDER-42 ORDER-43') +
       text(410, 710, 'EX-99 ORDER-99');
@@ -110,13 +110,16 @@ export function layoutPdfSource(
     else if (options.fragments && n === 0)
       stream += text(50, y, 'DC output') + text(95, y, 'voltage');
     else if (options.dimensions && n === 2) stream += text(50, y, 'DIMENSION');
+    else if (options.paintedShared && n === 2) stream += text(50, y, 'Supply voltage');
     else stream += text(50, y, label);
     stream += text(
       options.crossing ? 100 : method === 'aligned' ? 240 : 250,
       options.segmentedSummary ? y + 3 : options.displaced && n === 0 ? y - 15 : y,
       options.dimensions && n === 2
         ? `32*125.2*102mm (${options.dimensions === 'explicit' ? 'W*H*D' : 'W*H'})`
-        : value,
+        : options.paintedShared && n === 2
+          ? '8 to 70 VDC'
+          : value,
     );
     if (method === 'aligned')
       stream += text(options.familyRules ? 335 : 400, options.segmentedSummary ? y - 5 : y, other);

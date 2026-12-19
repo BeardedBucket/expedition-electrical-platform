@@ -15,6 +15,7 @@ import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import {
   AC_CONNECTION_COMPOSITION_REVISION,
   acConnectionIsBound,
@@ -963,6 +964,17 @@ const evaluateCandidatePromotion = (
         fact.normalization?.method_version === revision &&
         selectedFieldEvidence[fact.field]?.includes(fact.id),
     );
+  if (approvedBy(BATTERY_INTERFACE_COMPOSITION_REVISION) && review.product_role !== 'battery')
+    return {
+      status: 'invalid',
+      issues: [
+        issue(
+          'promotion_invalid_component',
+          'review.product_role',
+          'A product-owned storage interface requires an explicitly approved battery role.',
+        ),
+      ],
+    };
   if (
     (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) ||
       approvedBy(PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION)) &&

@@ -18,6 +18,11 @@ import {
 import { parseExactUnitValue } from './units.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import {
+  BATTERY_INTERFACE_COMPOSITION_REVISION,
+  batteryInterfaceEvidence,
+  composeBatteryInterface,
+} from './production-battery-interface.js';
+import {
   REVIEWED_STRUCTURE_COMPOSITION_REVISION,
   reviewedStructureView,
 } from './reviewed-structure-source.js';
@@ -157,6 +162,7 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === AC_CONNECTION_COMPOSITION_REVISION ||
   revision === GENERATION_COMPOSITION_REVISION ||
   revision === STORAGE_COMPOSITION_REVISION ||
+  revision === BATTERY_INTERFACE_COMPOSITION_REVISION ||
   revision === CONNECTOR_COMPOSITION_REVISION ||
   revision === DC_OPERATING_COMPOSITION_REVISION ||
   revision === DC_OPERATING_SCOPE_REVISION ||
@@ -1873,10 +1879,13 @@ export function composeComponentStructure(
   sourceContractV10 = false,
   sourceContractV11 = false,
   sourceContractV12 = false,
+  batteryInterfaceContract = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
     return undefined;
+  if (batteryInterfaceContract && (target === 'ports' || target === 'capabilities'))
+    return composeBatteryInterface(target, facts, allowOwnedRow);
   if (target === 'ac_equipment')
     return acServiceValue(facts, sourceContractV4, sourceContractV11, sourceContractV12);
   if (target === 'ports') {
@@ -2117,6 +2126,7 @@ export function productionComponentProposals(
   sourceContractV10 = false,
   sourceContractV11 = false,
   sourceContractV12 = false,
+  sourceContractV13 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -2364,7 +2374,18 @@ export function productionComponentProposals(
                     : auxiliaryLabels[target].some((pattern) => pattern.test(labels(fact))),
     ),
   ]);
-  const portValues = composeComponentStructure('ports', ports) as unknown as Port[] | undefined;
+  const inferredBatteryInterface =
+    sourceContractV13 &&
+    !ports.length &&
+    !storageRows.length &&
+    !pathRows.length &&
+    !generationRows.length &&
+    !all.some((fact) => unsupportedFunction(fact) === 'energy_storage')
+      ? batteryInterfaceEvidence(all, allowOwnedRow)
+      : [];
+  const portValues = (inferredBatteryInterface.length
+    ? composeBatteryInterface('ports', inferredBatteryInterface, allowOwnedRow)
+    : composeComponentStructure('ports', ports)) as unknown as Port[] | undefined;
   const efficiencies = auxiliaryRows.find(([target]) => target === 'efficiency_fraction')![1];
   if (efficiencies.length && pathRows.length === 1) {
     const path = readPublishedPath(pathRows[0]);
@@ -2881,13 +2902,14 @@ export function productionComponentProposals(
     ),
     QualifiedFactArtifact[],
   ][] = [
-    ['ports', [...ports, ...recommendations]],
+    ['ports', [...ports, ...recommendations, ...inferredBatteryInterface]],
     [
       'capabilities',
       [
         ...pathRows,
         ...generationRows.filter((fact) => !generationHeld.includes(fact)),
         ...storageRows.filter((fact) => !storageHeld.includes(fact)),
+        ...inferredBatteryInterface,
       ],
     ],
     ['capabilities.generation', generationHeld],
@@ -3041,6 +3063,10 @@ export function productionComponentProposals(
       const pureAssemblyContract = sourceContractV8 && target === 'battery.pure_axis_permissions';
       const chemistryContract = sourceContractV8 && target === 'battery.chemistry';
       const recommendationContract = target === 'ports' && recommendations.length > 0;
+      const batteryInterfaceContract =
+        inferredBatteryInterface.length > 0 &&
+        (target === 'ports' || target === 'capabilities') &&
+        facts.every((fact) => inferredBatteryInterface.includes(fact));
       let proposed = isComponentStructureTarget(target)
         ? composeComponentStructure(
             target,
@@ -3055,6 +3081,7 @@ export function productionComponentProposals(
             (sourceContractV10 && dischargeContract) || recommendationContract,
             sourceContractV11,
             sourceContractV12,
+            batteryInterfaceContract,
           )
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
@@ -3404,85 +3431,87 @@ export function productionComponentProposals(
                                               )
                                             ? COMPONENT_CONSTRAINTS_REVISION
                                             : COMPONENT_STRUCTURE_REVISION,
-          ...(sourceContractV12 &&
-          target === 'installation_requirements' &&
-          proposed &&
-          (proposed as { thermal?: { rating_environment_basis?: string } }).thermal
-            ?.rating_environment_basis
-            ? { rule_version: INSTALLATION_THERMAL_SCOPE_REVISION }
+          ...(batteryInterfaceContract && proposed
+            ? { rule_version: BATTERY_INTERFACE_COMPOSITION_REVISION }
             : sourceContractV12 &&
-                target === 'conductive_relationships' &&
+                target === 'installation_requirements' &&
                 proposed &&
-                facts.some(
-                  (fact) =>
-                    contactLabel.test(labels(fact)) &&
-                    contactGroup.test(String(fact.metadata.raw_value).trim()),
-                )
-              ? { rule_version: CONDUCTIVE_GROUP_COMPOSITION_REVISION }
+                (proposed as { thermal?: { rating_environment_basis?: string } }).thermal
+                  ?.rating_environment_basis
+              ? { rule_version: INSTALLATION_THERMAL_SCOPE_REVISION }
               : sourceContractV12 &&
-                  (target === 'power_paths' || target === 'capabilities') &&
+                  target === 'conductive_relationships' &&
                   proposed &&
-                  facts.some(isDcChargingPath)
-                ? { rule_version: DC_CHARGING_PATH_REVISION }
+                  facts.some(
+                    (fact) =>
+                      contactLabel.test(labels(fact)) &&
+                      contactGroup.test(String(fact.metadata.raw_value).trim()),
+                  )
+                ? { rule_version: CONDUCTIVE_GROUP_COMPOSITION_REVISION }
                 : sourceContractV12 &&
-                    target === 'power_paths' &&
-                    Array.isArray(proposed) &&
-                    (
-                      proposed as unknown as NonNullable<ComponentLibraryRecord['power_paths']>
-                    ).some(
-                      ({ dc_conversion }) =>
-                        dc_conversion?.ambient_c ||
-                        dc_conversion?.attribute_conditions ||
-                        dc_conversion?.additional_conditions?.length,
-                    )
-                  ? { rule_version: DC_OPERATING_SCOPE_REVISION }
+                    (target === 'power_paths' || target === 'capabilities') &&
+                    proposed &&
+                    facts.some(isDcChargingPath)
+                  ? { rule_version: DC_CHARGING_PATH_REVISION }
                   : sourceContractV12 &&
-                      target === 'circuit_protection' &&
-                      proposed &&
+                      target === 'power_paths' &&
+                      Array.isArray(proposed) &&
                       (
-                        proposed as unknown as Extract<
-                          NonNullable<ComponentLibraryRecord['circuit_protection']>,
-                          {
-                            kind: 'breaker' | 'fuse';
-                          }
-                        >
-                      ).applications?.some(
-                        ({ rating_environment_basis }) => rating_environment_basis,
+                        proposed as unknown as NonNullable<ComponentLibraryRecord['power_paths']>
+                      ).some(
+                        ({ dc_conversion }) =>
+                          dc_conversion?.ambient_c ||
+                          dc_conversion?.attribute_conditions ||
+                          dc_conversion?.additional_conditions?.length,
                       )
-                    ? { rule_version: PROTECTION_ENVIRONMENT_COMPOSITION_REVISION }
+                    ? { rule_version: DC_OPERATING_SCOPE_REVISION }
                     : sourceContractV12 &&
-                        target.startsWith('connection_points') &&
-                        facts.some(hasScopedTerminalConstraintLabel)
-                      ? { rule_version: TERMINAL_ATTRIBUTE_SCOPE_REVISION }
-                      : target === 'ac_equipment' && hasScopedAcCarry(proposed)
-                        ? { rule_version: AC_CONTACT_SCOPE_REVISION }
-                        : target === 'ac_equipment' &&
-                            proposed &&
-                            (proposed as Record<string, JsonValue>).rating_environment_basis
-                          ? { rule_version: AC_RATING_ENVIRONMENT_REVISION }
-                          : recommendationContract ||
-                              target === 'ports.recommended_operating_current'
-                            ? { rule_version: PORT_RECOMMENDATION_COMPOSITION_REVISION }
-                            : chemistryContract
-                              ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
-                              : pureAssemblyContract
-                                ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
-                                : sourceContractV8 && target === 'battery_discharge_service'
-                                  ? {
-                                      rule_version: sourceContractV10
-                                        ? PUBLISHED_DISCHARGE_CONDITIONS_REVISION
-                                        : FITTED_DISCHARGE_COMPOSITION_REVISION,
-                                    }
-                                  : sourceContractV7 &&
-                                      target.startsWith('battery_discharge_service') &&
-                                      facts.some(
-                                        (fact) =>
-                                          recurringDischargeLabel.test(labels(fact)) ||
-                                          readDischarge(fact, true)?.value ===
-                                            'requires_observed_permission',
-                                      )
-                                    ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
-                                    : {}),
+                        target === 'circuit_protection' &&
+                        proposed &&
+                        (
+                          proposed as unknown as Extract<
+                            NonNullable<ComponentLibraryRecord['circuit_protection']>,
+                            {
+                              kind: 'breaker' | 'fuse';
+                            }
+                          >
+                        ).applications?.some(
+                          ({ rating_environment_basis }) => rating_environment_basis,
+                        )
+                      ? { rule_version: PROTECTION_ENVIRONMENT_COMPOSITION_REVISION }
+                      : sourceContractV12 &&
+                          target.startsWith('connection_points') &&
+                          facts.some(hasScopedTerminalConstraintLabel)
+                        ? { rule_version: TERMINAL_ATTRIBUTE_SCOPE_REVISION }
+                        : target === 'ac_equipment' && hasScopedAcCarry(proposed)
+                          ? { rule_version: AC_CONTACT_SCOPE_REVISION }
+                          : target === 'ac_equipment' &&
+                              proposed &&
+                              (proposed as Record<string, JsonValue>).rating_environment_basis
+                            ? { rule_version: AC_RATING_ENVIRONMENT_REVISION }
+                            : recommendationContract ||
+                                target === 'ports.recommended_operating_current'
+                              ? { rule_version: PORT_RECOMMENDATION_COMPOSITION_REVISION }
+                              : chemistryContract
+                                ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
+                                : pureAssemblyContract
+                                  ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
+                                  : sourceContractV8 && target === 'battery_discharge_service'
+                                    ? {
+                                        rule_version: sourceContractV10
+                                          ? PUBLISHED_DISCHARGE_CONDITIONS_REVISION
+                                          : FITTED_DISCHARGE_COMPOSITION_REVISION,
+                                      }
+                                    : sourceContractV7 &&
+                                        target.startsWith('battery_discharge_service') &&
+                                        facts.some(
+                                          (fact) =>
+                                            recurringDischargeLabel.test(labels(fact)) ||
+                                            readDischarge(fact, true)?.value ===
+                                              'requires_observed_permission',
+                                        )
+                                      ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
+                                      : {}),
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

@@ -275,6 +275,7 @@ export const buildProductionSemanticProposals = (
           sourceContractV10,
           sourceContractV11,
           sourceContractV12,
+          sourceContractV13,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]
