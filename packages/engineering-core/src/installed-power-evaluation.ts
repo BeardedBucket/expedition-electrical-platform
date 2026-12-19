@@ -4,7 +4,13 @@ import {
   batteryPureAxisPermission,
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
-import { directionalDcRating, directionalRatingBasis } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalInstalledAmbient,
+  directionalRatingBasis,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import { missionBatteryLimit } from './mission-storage.js';
 import { usesCorrectedFittedOperatingModel } from './fitted-operating-model.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
@@ -1177,8 +1183,23 @@ export const evaluateInstalledPowerTopology = (
         direction &&
         directionalDcRating(component, exactPath) &&
         consume(component, 'power_paths.' + edge.power_path_id, exactPath, factIds)?.dc_conversion;
-      const inputV = inputDomain.nominal_voltage_v,
-        outputV = outputDomain.nominal_voltage_v;
+      const duty = applicableDirectionalDuty(
+        pathRating,
+        directionalInstalledAmbient(context, direction),
+      );
+      const currentScope = !!duty?.scope.length;
+      const operating = explicitUse?.length === 1 ? explicitUse[0] : undefined;
+      const sourceVoltage =
+        inputDomain.id === supply.from
+          ? request.requirements.operating_point?.external_supplies.find(
+              ({ domain_id }) => domain_id === supply.from,
+            )?.voltage_v
+          : undefined;
+      const inputV =
+        (currentScope ? (operating?.input_voltage_v ?? sourceVoltage) : undefined) ??
+        inputDomain.nominal_voltage_v;
+      const outputV =
+        (currentScope ? operating?.output_voltage_v : undefined) ?? outputDomain.nominal_voltage_v;
       if (direction) {
         const project = context.assumptions.get(direction.assumption_id);
         const sourceDomain = direction.external_source_domain_id;
@@ -1205,13 +1226,17 @@ export const evaluateInstalledPowerTopology = (
         const remoteV = direction.mode === 'supply' ? outputV : inputV;
         const known =
           pathRating &&
+          duty?.complete &&
           inputV !== undefined &&
           outputV !== undefined &&
           project?.origin === 'project' &&
           project.statement.trim() &&
           direction.source_separation === 'confirmed' &&
           isolationKnown;
-        const actualW = pathRating ? requiredPower / pathRating.efficiency_fraction : undefined;
+        const applicable = duty?.applicable;
+        const actualW = applicable?.efficiency_fraction
+          ? requiredPower / applicable.efficiency_fraction
+          : undefined;
         const currentRating = topology.directional_rating_basis === directionalRatingBasis;
         const reverseExcess =
           sourceDomain !== undefined &&
@@ -1221,25 +1246,31 @@ export const evaluateInstalledPowerTopology = (
           remoteV > blocking.maximum_voltage_v;
         // A nameplate on this exact directed path can establish a known
         // excess even while source separation or a different port is held.
+        const exceeds = (actual: number | undefined, limit: number | undefined) =>
+          actual !== undefined && limit !== undefined && actual > limit;
         const exceedsRating =
           pathRating &&
           (pathRating.mode !== direction.mode ||
             (inputV !== undefined &&
               (inputV < pathRating.input_voltage_v.min ||
                 inputV > pathRating.input_voltage_v.max ||
-                actualW! / inputV > pathRating.maximum_input_a)) ||
+                exceeds(
+                  actualW === undefined ? undefined : actualW / inputV,
+                  applicable?.maximum_input_a,
+                ))) ||
             (outputV !== undefined &&
               (outputV < pathRating.output_voltage_v.min ||
                 outputV > pathRating.output_voltage_v.max ||
-                requiredPower / outputV > pathRating.maximum_output_a)) ||
-            actualW! > pathRating.maximum_input_w ||
-            requiredPower > pathRating.maximum_output_w);
+                exceeds(requiredPower / outputV, applicable?.maximum_output_a))) ||
+            exceeds(actualW, applicable?.maximum_input_w) ||
+            exceeds(requiredPower, applicable?.maximum_output_w));
         const adverse = reverseExcess || exceedsRating || (requiredPower > 0 && !direction.enabled);
         const state =
           adverse && (known || currentRating) ? 'blocked' : known ? 'satisfied' : 'unresolved';
         if (
           currentRating &&
           pathRating &&
+          !currentScope &&
           state === 'satisfied' &&
           !context.warnings.some(
             (warning) =>
@@ -1266,16 +1297,34 @@ export const evaluateInstalledPowerTopology = (
               input_power_w: actualW ?? null,
               output_power_w: requiredPower,
               rating: pathRating ?? null,
+              ...(currentScope ? { rating_applicability: duty?.scope ?? [] } : {}),
             },
             factIds,
-            [direction.assumption_id],
+            [
+              direction.assumption_id,
+              ...(direction.ambient_assumption_id ? [direction.ambient_assumption_id] : []),
+            ],
           ),
         );
+      }
+      if (!direction && exactPath?.dc_conversion && hasDirectionalScope(exactPath.dc_conversion)) {
+        states.push(
+          decide(
+            'directional-dc:' + supply.id + ':' + edge.id,
+            'unresolved',
+            'independent_directional_dc_conversion',
+            'The scoped DC publication needs an exact installed direction and its independent operating conditions.',
+            { path_id: exactPath.id },
+            factIds,
+          ),
+        );
+        requiredPower = undefined;
+        continue;
       }
       const loadedEfficiency =
         explicitUse?.length === 1 ? explicitUse[0]!.efficiency_assumption : undefined;
       const efficiency = pathRating
-        ? pathRating.efficiency_fraction
+        ? duty?.applicable.efficiency_fraction
         : loadedEfficiency?.rationale.trim()
           ? loadedEfficiency.fraction
           : consume(
@@ -2026,6 +2075,11 @@ export const evaluateInstalledPowerTopology = (
           direction &&
           directionalDcRating(component, path) &&
           consume(component, 'power_paths.' + edge.power_path_id, path, facts)?.dc_conversion;
+        const directionalDuty = applicableDirectionalDuty(
+          directed,
+          directionalInstalledAmbient(context, direction),
+        );
+        const applicable = directionalDuty?.applicable;
         const portLimit = (side: 'input' | 'output', kind: 'power' | 'current') => {
           const binding = side === 'input' ? input : output;
           const logical = side === 'input' ? inPort : port;
@@ -2041,10 +2095,10 @@ export const evaluateInstalledPowerTopology = (
           );
         };
         const caps = [
-          ['output_w', lower, scalar, directed?.maximum_output_w],
-          ['output_a', outputCurrent, portLimit('output', 'current'), directed?.maximum_output_a],
-          ['input_w', inputPower, portLimit('input', 'power'), directed?.maximum_input_w],
-          ['input_a', inputCurrent, portLimit('input', 'current'), directed?.maximum_input_a],
+          ['output_w', lower, scalar, applicable?.maximum_output_w],
+          ['output_a', outputCurrent, portLimit('output', 'current'), applicable?.maximum_output_a],
+          ['input_w', inputPower, portLimit('input', 'power'), applicable?.maximum_input_w],
+          ['input_a', inputCurrent, portLimit('input', 'current'), applicable?.maximum_input_a],
         ] as const;
         if (caps.some(([, value]) => value !== null && !Number.isFinite(value)))
           throw new TypeError('Nonfinite coincident converter budget');
@@ -2064,6 +2118,7 @@ export const evaluateInstalledPowerTopology = (
           overLimit || proof?.status === 'blocked'
             ? 'blocked'
             : total === undefined ||
+                (directionalDuty && !directionalDuty.complete) ||
                 !consistentInput ||
                 inputRows.length !== count ||
                 outputCurrent === null

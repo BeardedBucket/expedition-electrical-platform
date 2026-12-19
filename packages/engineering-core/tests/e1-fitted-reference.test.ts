@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -934,6 +934,7 @@ describe('E1 fitted reference subproofs', () => {
         source_separation: 'confirmed' | 'unresolved',
         record = published.verified,
         historical?: typeof exactOperatingSnapshot,
+        ambient?: number,
       ) => {
         const generation = generateArchitectures({
           ...base.generation.input,
@@ -971,6 +972,12 @@ describe('E1 fitted reference subproofs', () => {
                       enabled: true,
                       assumption_id: fittedProtectionAssumption.id,
                       source_separation,
+                      ...(ambient === undefined
+                        ? {}
+                        : {
+                            ambient_c: ambient,
+                            ambient_assumption_id: fittedProtectionAssumption.id,
+                          }),
                     },
                   ],
                 },
@@ -1016,6 +1023,61 @@ describe('E1 fitted reference subproofs', () => {
         adverse,
         withheld,
         historical,
+      });
+      const scopedRoot = join(root, 'scoped');
+      await mkdir(scopedRoot);
+      const scoped = await admitTestProduct(
+        await prepareHtmlProduct(
+          model,
+          'BR-24',
+          rows.map(([name, value]) =>
+            name === 'DC conversion path convert: Maximum output power'
+              ? [name + ' at ambient', '120 W at 0 to 40 °C']
+              : [name, value],
+          ),
+          'Fictional Brant Controls',
+        ),
+        scopedRoot,
+        {
+          approved_fields: ['ports', 'power_paths', 'capabilities'],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      expect(scoped.verified.power_paths?.[0]?.dc_conversion?.attribute_conditions).toEqual({
+        maximum_output_w: { ambient_c: { min: 0, max: 40 } },
+      });
+      const inScope = run(60, 'confirmed', scoped.verified, undefined, 20);
+      const missingAmbient = run(60, 'confirmed', scoped.verified);
+      const outside = run(60, 'confirmed', scoped.verified, undefined, 50);
+      const independent = run(65, 'unresolved', scoped.verified, undefined, 50);
+      const pending = run(60, 'confirmed', scoped.unverified, undefined, 20);
+      expect(check(inScope)?.status).toBe('satisfied');
+      expect(check(missingAmbient)?.status).toBe('unresolved');
+      expect(check(outside)).toMatchObject({
+        status: 'unresolved',
+        inputs: {
+          input_power_w: 75,
+          rating_applicability: expect.arrayContaining([
+            expect.objectContaining({ attribute: 'maximum_output_w', status: 'outside_scope' }),
+          ]),
+        },
+      });
+      expect(check(independent)).toMatchObject({
+        status: 'blocked',
+        inputs: { input_power_w: 81.25 },
+      });
+      expect(check(pending)?.status).toBe('unresolved');
+      expect(parseEngineeringPassport(serializeEngineeringPassport(exact(outside)))).toEqual(
+        exact(outside),
+      );
+      captureEngineeringProof('ordinary-fitted-directed-dc-ambient', {
+        review: scoped.review,
+        in_scope: exact(inScope),
+        missing_ambient: exact(missingAmbient),
+        outside_scope: exact(outside),
+        independent_input_limit: exact(independent),
+        pending_authority: exact(pending),
       });
     } finally {
       await rm(root, { recursive: true });

@@ -105,6 +105,7 @@ export interface AcSplitPhaseEquipment {
     readonly voltage_v: ComponentLibraryRange;
     readonly frequency_hz: ComponentLibraryRange;
     readonly continuous_a: number;
+    readonly continuous_conditions?: import('./published-rating-applicability.js').PublishedAmbientConditions;
   };
 }
 
@@ -505,6 +506,7 @@ export interface AcEquipmentProfile {
       readonly voltage_v: ComponentLibraryRange;
       readonly frequency_hz: ComponentLibraryRange;
       readonly continuous_a: number;
+      readonly continuous_conditions?: import('./published-rating-applicability.js').PublishedAmbientConditions;
       readonly test_waveform: 'sinusoidal_ac';
       readonly test_current_ma: ComponentLibraryRange;
       readonly maximum_trip_s: number;

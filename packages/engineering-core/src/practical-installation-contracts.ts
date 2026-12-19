@@ -82,10 +82,11 @@ export interface InstallationPartRequirement {
 }
 
 export interface ThermalInstallationRequirements {
-  readonly operating_ambient_c: ComponentLibraryRange;
+  readonly rating_environment_basis?: 'published-installation-environment.v1';
+  readonly operating_ambient_c?: ComponentLibraryRange;
   readonly storage_ambient_c?: ComponentLibraryRange;
-  readonly allowed_airflow: readonly string[];
-  readonly allowed_enclosures: readonly string[];
+  readonly allowed_airflow?: readonly string[];
+  readonly allowed_enclosures?: readonly string[];
   /** Per mode, independent of any project cooling-capacity observation. */
   readonly heat_rejection?: readonly { readonly mode_id: string; readonly maximum_w: number }[];
   /** Output limit over the entire declared ambient range. No interpolation. */

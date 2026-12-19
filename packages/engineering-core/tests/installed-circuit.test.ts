@@ -480,11 +480,52 @@ describe('fitted branch protection and wiring in Phase 3', () => {
           ambient: number | undefined,
           torque: number,
           record = ordinary.verified,
+          conductorScope?: 'matched' | 'unmatched',
         ) => {
           const f = fixture(domain, 'breaker');
           if (ambient === undefined) delete f.circuit.ambient_c;
           else f.circuit.ambient_c = ambient;
           f.circuit.runs[0]!.terminations![1]!.torque_nm = torque;
+          if (conductorScope && ambient !== undefined) {
+            const leg = f.circuit.runs[0]!.outgoing;
+            const thermal = leg.thermal!;
+            thermal.ambient_c = ambient;
+            const installation = {
+              environment: 'fictional enclosure',
+              current_carrying_conductors: 1,
+              insulation_temperature_c: 90,
+            };
+            thermal.ampacity_correction = {
+              version: 'scoped-conductor-ampacity.v1',
+              installed: installation,
+              publications: [
+                {
+                  assumption_id: thermal.assumption_id,
+                  source: {
+                    url: 'https://conductor.example.test/ratings',
+                    locator: 'Fictional continuous-current test',
+                  },
+                  material: leg.material,
+                  area_mm2: leg.area_mm2,
+                  insulation_type: leg.insulation_type,
+                  installation: {
+                    ...installation,
+                    environment:
+                      conductorScope === 'matched'
+                        ? installation.environment
+                        : 'different fictional enclosure',
+                  },
+                  routing: thermal.routing,
+                  bundle_size: thermal.bundle_size,
+                  ambient_c: { min: 0, max: 10 },
+                  conductor_temperature_c: { min: 0, max: 90 },
+                  terminal_temperature_basis_c: thermal.terminal_temperature_basis_c,
+                  base_ampacity_a: 15,
+                  factor: 0.5,
+                },
+              ],
+            };
+          }
           return evaluateInstalledSystem(
             f.input,
             f.records().map((item) => (item.id === record.id ? record : item)),
@@ -499,6 +540,8 @@ describe('fitted branch protection and wiring in Phase 3', () => {
         const outside = evaluate(40, 1.5);
         const incompatible = evaluate(undefined, 3);
         const unverified = evaluate(25, 1.5, ordinary.unverified);
+        const corrected = evaluate(9, 1.5, ordinary.verified, 'matched');
+        const unresolvedCorrection = evaluate(9, 1.5, ordinary.verified, 'unmatched');
         expect(decision(covered)).toMatchObject({
           inputs: {
             checks: {
@@ -536,10 +579,25 @@ describe('fitted branch protection and wiring in Phase 3', () => {
             },
           },
         });
+        const ampacity = (proof: typeof covered) =>
+          proof.decisions.find(
+            ({ id }) => id === 'circuit:protect:protected-wire-outgoing-thermal',
+          );
+        expect(decision(corrected)?.status).toBe('unresolved');
+        expect(ampacity(corrected)).toMatchObject({
+          status: 'blocked',
+          inputs: { corrected_ampacity_a: 7.5 },
+        });
+        expect(ampacity(unresolvedCorrection)).toMatchObject({
+          status: 'unresolved',
+          inputs: { corrected_ampacity_a: null },
+        });
         expect(parseEngineeringPassport(serializeEngineeringPassport(covered))).toEqual(covered);
         captureEngineeringProof(`ordinary-fitted-${domain}-terminal-rating-scope`, {
           review: ordinary.review,
           covered,
+          corrected,
+          unresolved_correction: unresolvedCorrection,
           missing,
           outside,
           incompatible,

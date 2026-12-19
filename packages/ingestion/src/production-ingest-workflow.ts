@@ -38,6 +38,10 @@ import { PV_COEFFICIENT_OBSERVATION_REVISION } from './production-pv-member-mean
 import {
   AC_RATING_ENVIRONMENT_REVISION,
   AC_CONTACT_SCOPE_REVISION,
+  DC_OPERATING_SCOPE_REVISION,
+  DC_CHARGING_PATH_REVISION,
+  CONDUCTIVE_GROUP_COMPOSITION_REVISION,
+  INSTALLATION_THERMAL_SCOPE_REVISION,
   PORT_RECOMMENDATION_COMPOSITION_REVISION,
   TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
@@ -340,6 +344,10 @@ export const prepareProductionIngestReview = async (
       ({ provenance }) =>
         provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
         provenance.rule_version === AC_CONTACT_SCOPE_REVISION ||
+        provenance.rule_version === DC_OPERATING_SCOPE_REVISION ||
+        provenance.rule_version === DC_CHARGING_PATH_REVISION ||
+        provenance.rule_version === CONDUCTIVE_GROUP_COMPOSITION_REVISION ||
+        provenance.rule_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
         provenance.rule_version === PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
     )
       ? 'engineering-ingestion-contract.v12'

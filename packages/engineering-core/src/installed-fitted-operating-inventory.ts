@@ -1,7 +1,12 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import { qualifiedAcProfile } from './ac-design-fitting.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalInstalledAmbient,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { solveFittedDcRadial, type FittedDcRadialInput } from './fitted-operating-losses.js';
 import { fittedDemandBinding } from './fitted-route-refinement.js';
@@ -48,11 +53,18 @@ function routeDuty(context: InstalledSystemContext) {
       const path = record.power_paths?.find((item) => item.id === edge.power_path_id);
       const directional =
         path && context.canUse(record, 'power_paths.' + path.id)
-          ? directionalDcRating(record, path)?.efficiency_fraction
+          ? directionalDcRating(record, path)
           : undefined;
       const eta =
-        directional ??
-        (context.canUse(record, 'efficiency_fraction') ? record.efficiency_fraction : undefined);
+        path?.dc_conversion && hasDirectionalScope(path.dc_conversion)
+          ? applicableDirectionalDuty(
+              directional,
+              directionalInstalledAmbient(context, context.conversionPoints.get(id)),
+            )?.applicable.efficiency_fraction
+          : (directional?.efficiency_fraction ??
+            (context.canUse(record, 'efficiency_fraction')
+              ? record.efficiency_fraction
+              : undefined));
       if (!eta || eta > 1) return;
       add(outputs, id, watts);
       efficiency.set(id, eta);

@@ -36,7 +36,10 @@ import {
 } from './ac-design-operating.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { acFaultQualification, circuitTerminationChecks } from './installed-circuit.js';
-import { publishedProtectionEnvironment } from './published-rating-applicability.js';
+import {
+  publishedAmbientApplicability,
+  publishedProtectionEnvironment,
+} from './published-rating-applicability.js';
 import { evaluateStandardsSizing } from './standards-policy.js';
 import {
   acContactRatingAt,
@@ -2148,6 +2151,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   pEarth && nInput
                     ? earth.has(pEarth) && !reachable(nInput, graph).has(pEarth)
                     : undefined,
+                  context.currentTerminalRatings || residual?.application?.continuous_conditions
+                    ? { ambient_c: project(basis.assumption_id) ? basis.ambient_c : undefined }
+                    : undefined,
                 );
               })()
             : basis.branch_residual_protection === 'not_required'
@@ -2646,7 +2652,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     for (const id of point.active_load_ids.filter((id) => assignments?.[id] === 'l1_l2')) {
       const role = 'ac.branch-protection.' + id;
       const record = records.get(role)!;
-      const residual = qualifiedAcProfile(record)?.split_phase?.residual;
+      const profile = qualifiedAcProfile(record);
+      const residual = profile?.split_phase?.residual;
       const trip = basis.residual_trip;
       const ports = protectors.filter((row) => row.instance === role);
       const identities = ports.flatMap(({ input, contact }) => [
@@ -2668,6 +2675,23 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           ({ input, output, contact }) => !reachable(output, graph, contact.id).has(input),
         );
       const frequency = feedVoltage(point.source)?.frequency_hz;
+      const operating =
+        phase.line_to_line_v && frequency
+          ? { voltage_v: phase.line_to_line_v, frequency_hz: frequency }
+          : undefined;
+      const rangeStatus = acOperatingRangeStatus(
+        operating,
+        residual?.voltage_v,
+        residual?.frequency_hz,
+      );
+      const carryScope =
+        (context.currentTerminalRatings || residual?.continuous_conditions) && residual
+          ? publishedAmbientApplicability(
+              [profile, residual.continuous_conditions],
+              project(basis.assumption_id) ? basis.ambient_c : undefined,
+              false,
+            )
+          : undefined;
       check(
         'residual.' + role,
         basis.branch_residual_protection === 'not_required'
@@ -2683,13 +2707,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                         !line2.has(protectiveEarth)
                     : undefined,
                 ),
-                acOperatingRangeStatus(
-                  phase.line_to_line_v && frequency
-                    ? { voltage_v: phase.line_to_line_v, frequency_hz: frequency }
-                    : undefined,
-                  residual?.voltage_v,
-                  residual?.frequency_hz,
-                ),
+                rangeStatus,
                 compare(
                   residual && basis.residual_limit_ma !== undefined
                     ? residual.maximum_trip_current_ma <= basis.residual_limit_ma
@@ -2703,7 +2721,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                     : undefined,
                 ),
                 compare(
-                  residual
+                  residual &&
+                    (!carryScope ||
+                      (rangeStatus === 'satisfied' && carryScope.status === 'applicable'))
                     ? ports.every(
                         ({ output }) => (lineDuty.get(output) ?? 0) <= residual.continuous_a,
                       )
@@ -2711,7 +2731,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 ),
               ]),
         'Residual-current sensing covers the actual two live conductors without borrowing a neutral or PE path.',
-        automaticFaults ? { residual: residual ?? null } : { residual },
+        automaticFaults
+          ? {
+              residual: residual ?? null,
+              ...(carryScope ? { carry_applicability: carryScope } : {}),
+            }
+          : { residual },
       );
     }
   }

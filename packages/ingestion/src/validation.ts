@@ -31,6 +31,10 @@ import {
   composeComponentStructure,
   AC_RATING_ENVIRONMENT_REVISION,
   AC_CONTACT_SCOPE_REVISION,
+  DC_OPERATING_SCOPE_REVISION,
+  DC_CHARGING_PATH_REVISION,
+  CONDUCTIVE_GROUP_COMPOSITION_REVISION,
+  INSTALLATION_THERMAL_SCOPE_REVISION,
   TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
@@ -700,6 +704,14 @@ export const validateProductCandidate = (
               fact.normalization?.method_version !== PROTECTION_ENVIRONMENT_COMPOSITION_REVISION) &&
             (field !== 'ac_equipment' ||
               fact.normalization?.method_version !== AC_CONTACT_SCOPE_REVISION) &&
+            (field !== 'power_paths' ||
+              fact.normalization?.method_version !== DC_OPERATING_SCOPE_REVISION) &&
+            ((field !== 'power_paths' && field !== 'capabilities') ||
+              fact.normalization?.method_version !== DC_CHARGING_PATH_REVISION) &&
+            (field !== 'conductive_relationships' ||
+              fact.normalization?.method_version !== CONDUCTIVE_GROUP_COMPOSITION_REVISION) &&
+            (field !== 'installation_requirements' ||
+              fact.normalization?.method_version !== INSTALLATION_THERMAL_SCOPE_REVISION) &&
             (field !== 'battery_discharge_service' ||
               (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
                 fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION &&
@@ -721,11 +733,14 @@ export const validateProductCandidate = (
               support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
               [
                 INSTALLATION_PART_IDENTITY_REVISION,
+                INSTALLATION_THERMAL_SCOPE_REVISION,
                 PHYSICAL_TERMINAL_COMPOSITION_REVISION,
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
                 AC_RATING_ENVIRONMENT_REVISION,
                 AC_CONTACT_SCOPE_REVISION,
+                DC_OPERATING_SCOPE_REVISION,
+                DC_CHARGING_PATH_REVISION,
                 TERMINAL_ATTRIBUTE_SCOPE_REVISION,
                 GENERATION_COMPOSITION_REVISION,
                 STORAGE_COMPOSITION_REVISION,
@@ -761,6 +776,10 @@ export const validateProductCandidate = (
                 (fact) =>
                   fact?.normalization?.method_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
                   fact?.normalization?.method_version === AC_CONTACT_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === DC_OPERATING_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === DC_CHARGING_PATH_REVISION ||
+                  fact?.normalization?.method_version === CONDUCTIVE_GROUP_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
                   fact?.normalization?.method_version ===
                     PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
               ),

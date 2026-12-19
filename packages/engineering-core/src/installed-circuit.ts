@@ -478,6 +478,19 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
       range(condition.ambient_c, path + '.ambient_c');
     }
   }
+  const ac = record.ac_equipment;
+  range(
+    ac?.residual?.application?.continuous_conditions?.ambient_c,
+    'ac_equipment.residual.application.continuous_conditions.ambient_c',
+  );
+  range(
+    ac?.split_phase?.line_2_residual?.application?.continuous_conditions?.ambient_c,
+    'ac_equipment.split_phase.line_2_residual.application.continuous_conditions.ambient_c',
+  );
+  range(
+    ac?.split_phase?.residual?.continuous_conditions?.ambient_c,
+    'ac_equipment.split_phase.residual.continuous_conditions.ambient_c',
+  );
   for (const port of record.ports ?? []) {
     const rows = port.circuit_operating_envelopes ?? [];
     if (new Set(rows.map((r) => r.id)).size !== rows.length)

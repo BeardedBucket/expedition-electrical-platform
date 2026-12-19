@@ -18,7 +18,10 @@ import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { conversionPowerToCurrent } from './calculations.js';
 import {
+  applicableDirectionalDuty,
+  directionalDesignAmbient,
   directionalDcRating,
+  hasDirectionalScope,
   type InstalledDcConversionPoint,
 } from './directional-dc-conversion.js';
 import { evaluateChargingBus } from './charging-control.js';
@@ -845,13 +848,17 @@ function loadBusPower(
       if (edge.kind !== 'required_power_path') continue;
       const selected = record(input, choices, edge.role_id);
       const path = selectedPathId(selection, choices, edge.role_id, edge.path_id);
-      const eff =
-        (selected && hasCurrentCanonicalVerification(selected)
+      const directed =
+        selected && hasCurrentCanonicalVerification(selected)
           ? directionalDcRating(
               selected,
-              selected?.power_paths?.find((row) => row.id === path),
-            )?.efficiency_fraction
-          : undefined) ?? efficiency(selected);
+              selected.power_paths?.find((row) => row.id === path),
+            )
+          : undefined;
+      const eff = directed
+        ? applicableDirectionalDuty(directed, directionalDesignAmbient(input))?.applicable
+            .efficiency_fraction
+        : efficiency(selected);
       if (eff === undefined) return;
       const upstream = topology.bindings.find((binding) => binding.id === edge.from);
       const voltageV = topology.domains.find(
@@ -1475,6 +1482,7 @@ function evaluateCombination(
           pv
             ? { maximum_w: pv.usable_input_w, trackers: pv.tracker_limits, status: pv.status }
             : undefined,
+          directionalDesignAmbient(input),
         );
       })
     : [];
@@ -2113,6 +2121,9 @@ function evaluateCombination(
           const path = selected?.power_paths?.find((row) => row.id === edge.power_path_id);
           if (!plan && !path?.dc_conversion) return [];
           const charging = edge.from === 'charging.' + source.id + '.input';
+          const duty = path?.dc_conversion;
+          const ambient =
+            duty && hasDirectionalScope(duty) ? directionalDesignAmbient(input) : undefined;
           return [
             {
               edge_id: edge.id,
@@ -2124,6 +2135,9 @@ function evaluateCombination(
                 source.regulation?.reverse_current_blocking ??
                 'unresolved',
               ...(plan ? { external_source_domain_id: 'domain.source.' + source.id } : {}),
+              ...(ambient === undefined
+                ? {}
+                : { ambient_c: ambient, ambient_assumption_id: input.installation.assumption_id }),
             },
           ];
         });

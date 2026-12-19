@@ -125,8 +125,22 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["operating_ambient_c", "allowed_airflow", "allowed_enclosures"],
+              "anyOf": [
+                { "required": ["operating_ambient_c", "allowed_airflow", "allowed_enclosures"] },
+                {
+                  "required": ["rating_environment_basis"],
+                  "anyOf": [
+                    { "required": ["operating_ambient_c"] },
+                    { "required": ["storage_ambient_c"] },
+                    { "required": ["allowed_airflow"] },
+                    { "required": ["allowed_enclosures"] },
+                    { "required": ["heat_rejection"] },
+                    { "required": ["output_limits"] }
+                  ]
+                }
+              ],
               "properties": {
+                "rating_environment_basis": { "const": "published-installation-environment.v1" },
                 "operating_ambient_c": {
                   "type": "object",
                   "additionalProperties": false,
@@ -1019,6 +1033,24 @@
               },
               "mode": {
                 "enum": ["charge", "supply"]
+              },
+              "ambient_c": {
+                "$ref": "#/$defs/installedCircuitTerminalRating/properties/ambient_c"
+              },
+              "additional_conditions": {
+                "$ref": "#/$defs/installedCircuitTerminalRating/properties/additional_conditions"
+              },
+              "attribute_conditions": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "maximum_input_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_input_w": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_output_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_output_w": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "efficiency_fraction": { "$ref": "#/$defs/terminalAttributeConditions" }
+                }
               },
               "input_voltage_v": {
                 "type": "object",
@@ -5460,6 +5492,7 @@
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
+                "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" },
                 "additional_conditions": {
                   "type": "array",
                   "items": {
@@ -5897,6 +5930,7 @@
                       "type": "number",
                       "exclusiveMinimum": 0
                     },
+                    "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" },
                     "additional_conditions": {
                       "type": "array",
                       "items": {
@@ -6043,7 +6077,8 @@
                 "continuous_a": {
                   "type": "number",
                   "exclusiveMinimum": 0
-                }
+                },
+                "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" }
               }
             },
             "port_operating_applications": {

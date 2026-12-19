@@ -6,7 +6,12 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
 import { currentFittedOperatingModel } from './fitted-operating-model.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalDesignAmbient,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
 import { designTerminalRating } from './terminal-rating-applicability.js';
 import {
@@ -381,6 +386,7 @@ function proposeLead(
 }
 
 export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandCase[]) {
+  const ambient = directionalDesignAmbient(input);
   const graph = bound.input.architecture.power_topology;
   const binding = new Map(graph.bindings.map((b) => [b.id, b]));
   const instances = bound.input.architecture.installation.component_instances ?? [];
@@ -419,8 +425,14 @@ export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly Dc
             (r) => r.id === instances.find((i) => i.id === edge.instance_id)?.component_id,
           );
           const path = record?.power_paths?.find((row) => row.id === edge.power_path_id);
+          const rating = directionalDcRating(record, path);
           const efficiency =
-            directionalDcRating(record, path)?.efficiency_fraction ?? record?.efficiency_fraction;
+            path?.dc_conversion && hasDirectionalScope(path.dc_conversion)
+              ? applicableDirectionalDuty(
+                  record && hasCurrentCanonicalVerification(record) ? rating : undefined,
+                  ambient,
+                )?.applicable.efficiency_fraction
+              : (rating?.efficiency_fraction ?? record?.efficiency_fraction);
           const volts = graph.domains.find(
             (d) => d.id === binding.get(edge.from)?.domain_id,
           )?.nominal_voltage_v;

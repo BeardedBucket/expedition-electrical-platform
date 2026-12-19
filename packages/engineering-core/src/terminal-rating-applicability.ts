@@ -27,6 +27,15 @@ const electricalDuty = (attribute: TerminalAttribute) =>
   attribute === 'service_transient' ||
   attribute === 'withstand_a2s';
 
+export function terminalExpectedDomain(
+  record: ComponentLibraryRecord,
+  point?: ComponentConnectionPoint,
+) {
+  if (!point?.port_id) return;
+  const domain = record.ports?.find(({ id }) => id === point.port_id)?.domain;
+  return domain === 'dc' || domain === 'ac' ? domain : undefined;
+}
+
 export const ownsTerminalSources = (record: ComponentLibraryRecord, refs: readonly string[]) =>
   refs.length > 0 && refs.every((id) => record.source_refs?.some((source) => source.id === id));
 
@@ -49,6 +58,7 @@ export function applicableTerminalRating(
   row: TerminalRating | undefined,
   ambient: number | undefined,
   canUse: (attribute: TerminalAttribute) => boolean,
+  expectedDomain?: TerminalRating['domain'],
 ) {
   if (!row || !ownsTerminalSources(record, row.source_ref_ids)) return;
   const scope = attributes
@@ -57,6 +67,13 @@ export function applicableTerminalRating(
       const refs = row.attribute_source_ref_ids?.[attribute] ?? row.source_ref_ids;
       if (!ownsTerminalSources(record, refs) || !canUse(attribute))
         return { attribute, status: 'unverified' as const, conditions: [] };
+      if (
+        row.domain &&
+        expectedDomain &&
+        row.domain !== expectedDomain &&
+        (electricalDuty(attribute) || attribute === 'working_voltage_v')
+      )
+        return { attribute, status: 'outside_scope' as const, conditions: [] };
       const local = attribute === 'domain' ? undefined : row.attribute_conditions?.[attribute];
       const scope = publishedAmbientApplicability([row, local], ambient, electricalDuty(attribute));
       return { attribute, status: scope.status, conditions: scope.evidence } as const;
@@ -111,9 +128,10 @@ export const hasTerminalRating = (record: ComponentLibraryRecord) =>
     record.circuit_protection.applications.some(
       ({ rating_environment_basis }) => !!rating_environment_basis,
     )) ||
-  Object.values(record.ac_equipment?.contact_operating_ranges ?? {}).some(
-    ({ attribute_conditions }) => !!attribute_conditions,
-  );
+  Object.keys(record.ac_equipment?.contact_operating_ranges ?? {}).length > 0 ||
+  !!record.ac_equipment?.residual?.application?.continuous_conditions ||
+  !!record.ac_equipment?.split_phase?.line_2_residual?.application?.continuous_conditions ||
+  !!record.ac_equipment?.split_phase?.residual?.continuous_conditions;
 
 export type TerminalRatingResolver = (
   record: ComponentLibraryRecord,
@@ -123,7 +141,13 @@ export type TerminalRatingResolver = (
 
 export const designTerminalRating: TerminalRatingResolver = (record, point, ambient) => {
   if (!point || !canUseEngineeringPath(record, `connection_points.${point.id}`)) return;
-  return applicableTerminalRating(record, point.termination_rating, ambient, () => true)?.rating;
+  return applicableTerminalRating(
+    record,
+    point.termination_rating,
+    ambient,
+    () => true,
+    terminalExpectedDomain(record, point),
+  )?.rating;
 };
 
 export function installedTerminalRating(

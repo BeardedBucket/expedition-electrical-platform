@@ -72,6 +72,32 @@ selects the v2 functional rating interpretation. The accuracy and calibration
 checks remain separate, and the request's retained interpretation controls
 exact reconstruction.
 
+A directed DC publication may attach an ambient interval to the entire duty
+envelope or to one published limit or efficiency. The project supplies the
+converter ambient and the witnessed mode. The scoped capacity is available
+only when the required directional assertions apply. Independently applicable
+input and output restrictions still compare against the loss-inclusive duty.
+The forward DC charging function and the reverse conversion function each own
+their published path. An ordinary multi-position conductive group records the
+exact set of common terminals and its independently stated current and voltage
+limits. Attachment allocation verifies that group before sharing terminal
+positions across vehicle operating states.
+
+Native AC residual protection evaluates continuous contact duty within the
+applicable electrical and stated ambient scope. A scope specific to continuous
+carry leaves independently applicable sensing, measured current and trip-time
+tests available. The installed line, neutral or two-line relationship still
+has to match the publication's sensing topology and the protective-earth route
+remains a separate project premise.
+
+An installation publication can state ambient limits, airflow, enclosure,
+heat rejection and output limits independently. Current preparation preserves
+the stated members and records the missing environmental declarations. The
+installed evaluator still requires the exact proposed location, any published
+clearance, and an independently assessed cooling capacity for the concurrent
+mode. The output comparison uses the actual fitted load and a single
+published ambient band that covers the whole proposed range.
+
 Use the [engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
 for current acceptance. The checkpoint tables and published receipt identities
 below remain historical evidence. The inherited member inventory is the

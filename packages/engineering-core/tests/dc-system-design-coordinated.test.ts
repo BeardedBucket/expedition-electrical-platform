@@ -1,4 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import { evaluateInstalledSystem } from '../src/engineering-passport.js';
 import { proposeDcDispatch, type DcSourceEquipment } from '../src/dc-system-design-operating.js';
@@ -491,12 +499,14 @@ describe('coordinated requirements-driven DC design', () => {
     ).toBe('satisfied');
   });
 
-  it('selects one reversible converter and sizes its shared wires from separately rated paths', () => {
+  // Each route is evaluated first on the independent reference and then on
+  // the ordinary admitted equipment within the same two operating states.
+  it('selects one reversible converter and sizes its shared wires from separately rated paths', async () => {
     const base = coordinatedRequirements();
     const bidirectional = designBidirectionalConverter();
     const generator = designExternalDcSource(12, 20, 'reverse-test-source');
     const { changes: _events, ...first } = base.operating_cases[0]!;
-    const result = designDcSystems({
+    const requirements: DcDesignInput = {
       ...base,
       schema_version: 'dc-system-design.v3',
       max_design_attempts: 1,
@@ -546,7 +556,8 @@ describe('coordinated requirements-driven DC design', () => {
           requested_charge_a: 0,
         },
       ],
-    });
+    };
+    const result = designDcSystems(requirements);
     const candidate = result.candidates[0]!;
     const passports = candidate.scenarios?.map(
       (point) => point.recommendation.options[0]!.passport,
@@ -582,7 +593,223 @@ describe('coordinated requirements-driven DC design', () => {
         ),
       ),
     ).toBe('satisfied');
-  });
+    const publication: [string, string][] = [
+      ['DC bidirectional port remote', '11 to 13 VDC'],
+      ['DC bidirectional port house', '23 to 25 VDC'],
+      ['DC charging path forward', 'From remote to house; isolated'],
+      ['DC conversion path reverse', 'From house to remote; isolated'],
+    ];
+    for (const [prefix, fields] of [
+      [
+        'DC charging path forward: ',
+        [
+          ['Mode', 'Charge'],
+          ['Input voltage range', '11 to 13 VDC'],
+          ['Output voltage range', '23 to 25 VDC'],
+          ['Maximum input current', '20 A'],
+          ['Maximum input power', '240 W'],
+          ['Maximum output current', '12 A'],
+          ['Maximum output power at ambient', '192 W at 0 to 40 °C'],
+          ['Fixed efficiency', '80%'],
+        ],
+      ],
+      [
+        'DC conversion path reverse: ',
+        [
+          ['Mode', 'Supply'],
+          ['Input voltage range', '23 to 25 VDC'],
+          ['Output voltage range', '11 to 13 VDC'],
+          ['Maximum input current', '8 A'],
+          ['Maximum input power', '120 W'],
+          ['Maximum output current', '8 A'],
+          ['Maximum output power at ambient', '80 W at 0 to 40 °C'],
+          ['Fixed efficiency', '75%'],
+        ],
+      ],
+    ] as const)
+      for (const [field, value] of fields) publication.push([prefix + field, value]);
+    for (const [id, voltage] of [
+      ['remote', '11 to 13 VDC'],
+      ['house', '23 to 25 VDC'],
+    ] as const) {
+      publication.push(
+        [`DC bidirectional port ${id}: maximum operating current`, '20 A'],
+        [`DC bidirectional port ${id}: maximum operating power`, '240 W'],
+        [`DC operating service supply at port ${id}: service type`, 'Supplies the circuit'],
+        [`DC operating service supply at port ${id}: operating voltage`, voltage],
+        [`DC operating service supply at port ${id}: continuous current`, '20 A'],
+        [`DC operating service acceptance at port ${id}: service type`, 'Draws from the circuit'],
+        [`DC operating service acceptance at port ${id}: operating voltage`, voltage],
+        [`DC operating service acceptance at port ${id}: maximum receiving current`, '20 A'],
+        [`Integral source protection ${id}: Working voltage`, '60 VDC'],
+        [`Integral source protection ${id}: Maximum fault current`, '45 A'],
+        [`Integral source protection ${id}: Maximum clearing time`, '0.01 s'],
+        [`Integral source protection ${id}: Minimum protected conductor ampacity`, '10 A'],
+        [`Integral source protection ${id}: Maximum DC time constant`, '2 ms'],
+      );
+      for (const pole of ['positive', 'negative']) {
+        const rail = id + '.' + pole;
+        publication.push(
+          [
+            `Conductive relationship ${rail}.rail`,
+            `Connection points ${rail}, ${rail}.1, ${rail}.2`,
+          ],
+          [`Conductive relationship ${rail}.rail: maximum DC voltage`, '60 VDC'],
+          [`Conductive relationship ${rail}.rail: continuous DC current`, '40 A'],
+        );
+        for (const suffix of ['', '.1', '.2']) {
+          const point = id + '.' + pole + suffix;
+          publication.push(
+            [`Connection point ${point} on port ${id}`, 'Field conductor terminal'],
+            [`Terminal ${point}: conductor role`, pole],
+            [`Terminal ${point}: conductor material`, 'Copper'],
+            [`Terminal ${point}: conductor area`, '1 to 10 mm²'],
+            [`Terminal ${point}: insulation type`, 'fictional jacket'],
+            [`Connection point ${point} tightening torque`, '1 to 2 N·m'],
+            [`Terminal ${point}: terminal rating temperature`, '75 °C'],
+            [`Terminal ${point}: maximum conductor temperature`, '90 °C'],
+            [`Terminal ${point}: terminal mating family`, 'fictional compression terminal'],
+            [`Terminal ${point}: working DC voltage`, '60 VDC'],
+            [`Terminal ${point}: DC fault energy withstand`, '100 A²s'],
+            [`Terminal ${point}: continuous DC current at ambient`, '40 A at 0 to 40 °C'],
+          );
+        }
+      }
+    }
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-reversible-vehicle-'));
+    try {
+      const ordinary = await admitTestProduct(
+        await prepareHtmlProduct(
+          'Kestrel Two Circuit Converter',
+          'KTC-20',
+          publication,
+          'Fictional Kestrel Systems',
+        ),
+        root,
+        {
+          approved_fields: [
+            'ports',
+            'power_paths',
+            'capabilities',
+            'connection_points',
+            'physical_connection_model',
+            'conductive_relationships',
+            'integral_source_protection',
+          ],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      expect(ordinary.verified.capabilities).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'forward', type: 'charging' }),
+          expect.objectContaining({ id: 'reverse', type: 'dc_to_dc_conversion' }),
+        ]),
+      );
+      const ordinaryResult = designDcSystems({
+        ...requirements,
+        catalog: requirements.catalog.map((record) =>
+          record.id === bidirectional.id ? ordinary.verified : record,
+        ),
+        fixed_equipment: [
+          ...requirements.fixed_equipment.map((fixed) =>
+            fixed.component_id === bidirectional.id
+              ? { ...fixed, component_id: ordinary.verified.id }
+              : fixed,
+          ),
+          {
+            role: 'conversion',
+            load_id: 'light',
+            component_id: 'fixture.aster.dc_to_dc_conversion-24-12',
+          },
+        ],
+      });
+      const fitted = ordinaryResult.candidates[0]!;
+      const ordinaryPassports = fitted.scenarios?.map(
+        (scenario) => scenario.recommendation.options[0]!.passport,
+      );
+      expect(ordinaryPassports, fitted.issue).toHaveLength(2);
+      expect(
+        fitted.status,
+        JSON.stringify({
+          issue: fitted.issue,
+          scenarios: fitted.scenarios?.map(
+            ({ dispatch_status, charging, physical_status, demand }) => ({
+              dispatch_status,
+              charging,
+              physical_status,
+              source_dispatch: demand.source_dispatch,
+            }),
+          ),
+          outstanding: ordinaryPassports?.flatMap(({ decisions }) =>
+            decisions
+              .filter(
+                ({ status, code }) => status !== 'satisfied' && code !== 'project_default_missing',
+              )
+              .map(({ id, status }) => [id, status]),
+          ),
+        }),
+      ).toBe('satisfied');
+      const scoped = ordinaryPassports!.map(({ decisions }) =>
+        decisions.find(
+          ({ id, code, status }) =>
+            (id.startsWith('directional-dc:charge.vehicle:') ||
+              id.startsWith('directional-dc:supply.remote-radio:')) &&
+            code === 'independent_directional_dc_conversion' &&
+            status === 'satisfied',
+        ),
+      );
+      expect(scoped.every(Boolean)).toBe(true);
+      const supply = ordinaryPassports![1]!;
+      const revise = (ambient: number | undefined, record = ordinary.verified) => {
+        const input = structuredClone(supply.input);
+        const topology = input.architecture.power_topology;
+        return evaluateInstalledSystem(
+          {
+            ...input,
+            architecture: {
+              ...input.architecture,
+              power_topology: {
+                ...topology,
+                directional_dc_conversion: topology.directional_dc_conversion?.map((point) => {
+                  if (!point.enabled || point.mode !== 'supply') return point;
+                  const { ambient_c: _, ambient_assumption_id: _assumption, ...rest } = point;
+                  return ambient === undefined
+                    ? rest
+                    : {
+                        ...rest,
+                        ambient_c: ambient,
+                        ambient_assumption_id: base.installation.assumption_id,
+                      };
+                }),
+              },
+            },
+          },
+          supply.component_bindings.map(({ record: current }) =>
+            current.id === record.id ? record : current,
+          ),
+        );
+      };
+      const rating = (passport: typeof supply) =>
+        passport.decisions.find(({ id }) => id.startsWith('directional-dc:supply.remote-radio:'));
+      const outside = revise(50);
+      const missing = revise(undefined);
+      const pending = revise(20, ordinary.unverified);
+      expect(rating(supply)?.status).toBe('satisfied');
+      expect(rating(outside)?.status).toBe('unresolved');
+      expect(rating(missing)?.status).toBe('unresolved');
+      expect(rating(pending)?.status).toBe('unresolved');
+      captureEngineeringProof('ordinary-fitted-reversible-vehicle-ambient', {
+        review: ordinary.review,
+        ordinaryPassports,
+        outside,
+        missing,
+        pending,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 120_000);
 
   it('proposes distinct source interfaces and redispatches real load and source changes on one fit', () => {
     const result = designDcSystems(coordinatedRequirements());

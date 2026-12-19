@@ -86,6 +86,7 @@ export function acResidualStatus(
   running: AcElectricalRange | undefined,
   duty_a: number,
   peSeparated: boolean | undefined,
+  environment?: { readonly ambient_c?: number },
 ) {
   if (installation.branch_residual_protection !== 'required')
     return installation.branch_residual_protection === 'not_required' ? 'satisfied' : 'unresolved';
@@ -103,10 +104,24 @@ export function acResidualStatus(
       : undefined,
   );
   if (!row) return statusOf([identity, 'unresolved']);
+  const applicability = acOperatingRangeStatus(
+    running,
+    row.voltage_v,
+    row.frequency_hz,
+    row.additional_conditions,
+  );
+  const currentKnown =
+    !environment ||
+    (applicability === 'satisfied' &&
+      publishedAmbientApplicability(
+        [profile, row, row.continuous_conditions],
+        environment.ambient_c,
+        false,
+      ).status === 'applicable');
   return statusOf([
     identity,
-    acOperatingRangeStatus(running, row.voltage_v, row.frequency_hz, row.additional_conditions),
-    acPredicate(duty_a <= row.continuous_a),
+    applicability,
+    acPredicate(currentKnown ? duty_a <= row.continuous_a : undefined),
     acPredicate(peSeparated),
     acPredicate(
       line && neutral

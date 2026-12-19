@@ -440,6 +440,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["edge_id", "assumption_id", "mode", "enabled", "source_separation"],
+        "dependentRequired": {
+          "ambient_c": ["ambient_assumption_id"],
+          "ambient_assumption_id": ["ambient_c"]
+        },
         "properties": {
           "edge_id": {
             "$ref": "#/$defs/id"
@@ -458,7 +462,9 @@
           },
           "external_source_domain_id": {
             "$ref": "#/$defs/id"
-          }
+          },
+          "ambient_c": { "type": "number" },
+          "ambient_assumption_id": { "$ref": "#/$defs/id" }
         }
       }
     },

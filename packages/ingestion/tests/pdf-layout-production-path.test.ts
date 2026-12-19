@@ -20,6 +20,13 @@ import type { WholeSystemEvaluationInput } from '../../engineering-core/src/engi
 import { qualifyDcSource } from '../../engineering-core/src/dc-system-design-operating.js';
 import { designDcSystems } from '../../engineering-core/src/dc-system-design.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
+import {
+  evaluatePlacement,
+  type RecordPracticalFinding,
+} from '../../engineering-core/src/installation-placement.js';
+import { hasCurrentCanonicalVerification } from '../../engineering-core/src/canonical-verification.js';
+import type { InstalledSystemContext } from '../../engineering-core/src/installed-system-context.js';
+import type { ProposedInstallation } from '../../engineering-core/src/practical-installation-contracts.js';
 import { missionBatteryLimit } from '../../engineering-core/src/mission-storage.js';
 import {
   evaluateInstalledConnection,
@@ -92,6 +99,160 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('applies ordinary auxiliary placement and thermal ratings at the same proposed location', async () => {
+    const rows = [
+      ['Outer dimensions (h x w x d)', '40 x 30 x 20 mm'],
+      ['Mounting orientation base-down', 'Body axes xyz; permitted surfaces: cabinet-floor'],
+      ['Clearance for base-down: ventilation', 'Before 0, 0, 0 mm; after 15, 0, 0 mm; required'],
+      ['Operating ambient temperature range', '0 to 40 °C'],
+      ['Allowed cooling airflow', 'crossflow'],
+      ['Maximum heat rejection in operating', '7 W'],
+      ['Maximum continuous output across ambient interval', '10 W from 0 to 30 °C'],
+    ] as const;
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-auxiliary-thermal-'));
+    try {
+      const ordinary = await admitTestProduct(
+        await prepareHtmlProduct(
+          'Pipit Auxiliary Regulator',
+          'PAR-10',
+          rows,
+          'Fictional Pipit Controls',
+        ),
+        root,
+        {
+          approved_fields: ['dimensions_mm', 'installation_requirements'],
+          category: 'other',
+          product_role: 'other',
+        },
+      );
+      const thermal = ordinary.verified.installation_requirements?.thermal;
+      expect(thermal).toMatchObject({
+        rating_environment_basis: 'published-installation-environment.v1',
+        allowed_airflow: ['crossflow'],
+      });
+      expect(thermal).not.toHaveProperty('allowed_enclosures');
+      const evaluate = (
+        record: ComponentLibraryRecord,
+        ambient: number,
+        capacity: number,
+        width = 100,
+      ) => {
+        const plan: ProposedInstallation = {
+          version: 'proposed-installation.v2',
+          id: 'fictional-installation',
+          assumption_id: 'fixture-cabinet',
+          locations: [
+            {
+              id: 'aux-bay',
+              surface_kind: 'cabinet-floor',
+              volume: { origin_mm: [0, 0, 0], size_mm: [width, 100, 100] },
+              obstructions: [],
+              thermal: {
+                ambient_c: { min: ambient, max: ambient },
+                airflow: 'crossflow',
+                enclosure: 'open-back',
+                cooling_capacity: [
+                  { mode_id: 'operating', maximum_w: capacity, assumption_id: 'fixture-cabinet' },
+                ],
+              },
+            },
+          ],
+          placements: [
+            {
+              instance_id: 'aux',
+              component_id: record.id,
+              location_id: 'aux-bay',
+              orientation_id: 'base-down',
+              origin_mm: [0, 0, 0],
+            },
+          ],
+          fixed_placements: [],
+          routes: [],
+          terminations: [],
+          settings: [],
+          fitted_parts: [],
+          purchasing: [],
+          commissioning: [],
+        };
+        const verified = hasCurrentCanonicalVerification(record);
+        const warnings: { code: string; message: string; instance_id?: string }[] = [];
+        const decisions: Record<string, unknown> = {};
+        const finding: RecordPracticalFinding = (category, id, check, status, reason) => {
+          decisions[`${category}:${id}:${check}`] = { status, reason };
+        };
+        const context = {
+          instances: new Map([['aux', { id: 'aux', component_id: record.id }]]),
+          assumptions: new Map([
+            [
+              'fixture-cabinet',
+              {
+                id: 'fixture-cabinet',
+                origin: 'project',
+                statement:
+                  'Fictional project location, operating ambient and independently assessed cooling capacity.',
+              },
+            ],
+          ]),
+          componentFor: () => record,
+          consume: <T>(_: ComponentLibraryRecord, _path: string, value: T) =>
+            verified ? value : undefined,
+          topology: { edges: [{ kind: 'power_path', id: 'aux-conversion', instance_id: 'aux' }] },
+          decisions: [
+            {
+              id: 'operating-dispatch:aux-conversion',
+              status: 'satisfied',
+              inputs: { required_output_w: 8 },
+            },
+          ],
+          warnings,
+        } as unknown as InstalledSystemContext;
+        const equipment = evaluatePlacement(
+          context,
+          plan,
+          new Map([['aux', verified ? record.installation_requirements : undefined]]),
+          finding,
+        );
+        return { plan, equipment, decisions, warnings };
+      };
+      const covered = evaluate(ordinary.verified, 25, 10);
+      const outside = evaluate(ordinary.verified, 35, 10);
+      const inadequateCooling = evaluate(ordinary.verified, 35, 4);
+      const cramped = evaluate(ordinary.verified, 25, 10, ordinary.verified.dimensions_mm!.x + 10);
+      const pending = evaluate(ordinary.unverified, 25, 10);
+      expect(covered.decisions).toMatchObject({
+        'placement:aux:body': { status: 'satisfied' },
+        'thermal:aux:clearance:ventilation': { status: 'satisfied' },
+        'thermal:aux:output_derating': { status: 'satisfied' },
+        'thermal:aux-bay:cooling:operating': { status: 'satisfied' },
+      });
+      expect(covered.warnings).toContainEqual(
+        expect.objectContaining({
+          instance_id: 'aux',
+          code: 'published_rating_conditions_unstated',
+        }),
+      );
+      expect(outside.decisions['thermal:aux:output_derating']).toMatchObject({
+        status: 'unresolved',
+      });
+      expect(inadequateCooling.decisions['thermal:aux-bay:cooling:operating']).toMatchObject({
+        status: 'blocked',
+      });
+      expect(cramped.decisions['thermal:aux:clearance:ventilation']).toMatchObject({
+        status: 'blocked',
+      });
+      expect(pending.decisions['thermal:aux:basis']).toMatchObject({ status: 'unresolved' });
+      captureEngineeringProof('ordinary-auxiliary-thermal-placement', {
+        review: ordinary.review,
+        covered,
+        outside,
+        inadequateCooling,
+        cramped,
+        pending,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
   it('uses ordinary exact companion, interface and negative function declarations in product fit', async () => {
     const rows = [
       ['Function not provided: dc-to-dc conversion', 'Not provided'],
@@ -1091,6 +1252,9 @@ describe('independent PDF layout production mechanisms', () => {
     const moduleRows = [
       [`Voc (${reference})`, '20 V'],
       [`Vmp (${reference})`, '17 V'],
+      [`Isc (${reference})`, '1.5 A'],
+      [`Imp (${reference})`, '1.2 A'],
+      [`Pmax (${reference})`, '20 W'],
       [
         'Temperature coefficient of open-circuit voltage',
         '−0.4 %/K; valid over -20 °C to 70 °C cell temperature',
@@ -1098,6 +1262,7 @@ describe('independent PDF layout production mechanisms', () => {
       ['Vmp temperature coefficient', '-0.05 V/K (valid for cell temperatures -20 to 70 °C)'],
       ['Open circuit voltage measurement uncertainty', '±2 %'],
       ['Relative measurement uncertainty for Vmp', '1 %'],
+      ['Pmax measurement uncertainty', '1 %'],
       ['Maximum module system voltage', '25 V'],
     ] as const;
     const module = await prepareHtmlProduct(
@@ -1177,6 +1342,12 @@ describe('independent PDF layout production mechanisms', () => {
         ['MPPT primary: PV startup voltage above the battery', '3 V'],
         ['MPPT primary: running voltage above battery voltage', '2 V'],
         ['MPPT primary: restart voltage above battery', '3.5 V'],
+        ['Tracker primary: terminal pv-in maximum short-circuit current', '2.1 A'],
+        ['Tracker primary: terminal pv-in maximum operating current', '1.8 A'],
+        [
+          'Tracker primary: maximum array reference power',
+          '25 W for 12 V battery class; clipping prohibited',
+        ],
       ],
       'Fixture',
     );
@@ -1239,6 +1410,12 @@ describe('independent PDF layout production mechanisms', () => {
         cell_min_c = -10,
         battery_max_v = 13,
         authority: ComponentLibraryRecord | null = controllerRecords.verified,
+        operating?: {
+          isc?: number;
+          imp?: number;
+          batteryClass?: number;
+          restartObserved?: boolean;
+        },
       ) => {
         const receipt = buildPortableEngineeringEnvelope({
           ...(authority
@@ -1262,8 +1439,14 @@ describe('independent PDF layout production mechanisms', () => {
             cell_min_c,
             cell_max_c: 50,
             start_cell_c: 35,
-            restart_cell_c: 40,
+            ...(operating?.restartObserved === false ? {} : { restart_cell_c: 40 }),
             battery_max_v,
+            battery_nominal_v: operating?.batteryClass ?? 12,
+            current_upper_factors: {
+              isc: operating?.isc ?? 1,
+              imp: operating?.imp ?? 1,
+              rationale: 'Independent project upper factors for this fictional irradiance window.',
+            },
             irradiance_w_m2: 1000,
             spectrum: 'AM1.5G',
             cell_temperature_rationale:
@@ -1306,6 +1489,34 @@ describe('independent PDF layout production mechanisms', () => {
       expect(run(2).operating_upper_voltage).toMatchObject({ status: 'BLOCKED', limit: 21 });
       expect(run(1, -10, 14).start_headroom).toMatchObject({ status: 'BLOCKED', limit: 17 });
       expect(run(1, -30).absolute_cold_voc).toMatchObject({ status: 'UNRESOLVED' });
+      const verifiedController = controllerRecords.verified;
+      const covered = run(1, -10, 12);
+      const excessShortCircuit = run(1, -10, 12, verifiedController, { isc: 1.5 });
+      const excessOperating = run(1, -10, 12, verifiedController, { imp: 1.6 });
+      const unknownBatteryClass = run(1, -10, 12, verifiedController, { batteryClass: 24 });
+      const missingRestart = run(1, -10, 12, verifiedController, { restartObserved: false });
+      expect(covered.start_headroom?.status).toBe('ELIGIBLE');
+      expect(covered.run_headroom?.status).toBe('ELIGIBLE');
+      expect(covered.restart_headroom?.status).toBe('ELIGIBLE');
+      expect(eligible.restart_headroom?.status).toBe('BLOCKED');
+      expect(missingRestart.restart_headroom?.status).toBe('UNRESOLVED');
+      expect(missingRestart.start_headroom?.status).toBe('ELIGIBLE');
+      expect(excessShortCircuit.terminal_short_circuit_current).toMatchObject({
+        status: 'BLOCKED',
+        actual: 2.25,
+        limit: 2.1,
+      });
+      expect(excessShortCircuit.terminal_operating_current?.status).toBe('ELIGIBLE');
+      expect(excessOperating.terminal_operating_current).toMatchObject({
+        status: 'BLOCKED',
+        actual: expect.closeTo(1.92),
+        limit: 1.8,
+      });
+      expect(excessOperating.terminal_short_circuit_current?.status).toBe('ELIGIBLE');
+      expect(covered.conditional_pv_power?.status).toBe('ELIGIBLE');
+      expect(run(2).conditional_pv_power?.status).toBe('BLOCKED');
+      expect(unknownBatteryClass.conditional_pv_power?.status).toBe('UNRESOLVED');
+      expect(unknownBatteryClass.absolute_cold_voc?.status).toBe('ELIGIBLE');
       for (const withheld of [
         null,
         controllerRecords.record,
@@ -1316,6 +1527,17 @@ describe('independent PDF layout production mechanisms', () => {
           status: 'UNRESOLVED',
         });
       }
+      captureEngineeringProof('ordinary-pv-tracker-conditions', {
+        module: module.review_package,
+        controller: controller.review_package,
+        covered,
+        excessShortCircuit,
+        excessOperating,
+        unknownBatteryClass,
+        missingRestart,
+        restartOnly: eligible,
+        withheld: run(1, -10, 12, controllerRecords.record),
+      });
     } finally {
       await rm(root, { recursive: true });
     }
@@ -1469,6 +1691,8 @@ describe('independent PDF layout production mechanisms', () => {
             : value,
         ]),
       'Fixture',
+      'metadata',
+      'engineering-ingestion-contract.v11',
     );
     expect(incomplete.bridge.candidate?.component_data).toMatchObject({
       ports: [{ id: 'output', domain: 'dc' }],

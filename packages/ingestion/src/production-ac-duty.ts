@@ -2,6 +2,7 @@ import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import type { JsonValue } from './contracts.js';
 import type { QualifiedFactArtifact } from './production-contracts.js';
 import { composeSplitDuty, splitDutyGroup } from './production-ac-split-duty.js';
+import { readAcCarryScope } from './production-ac-residual.js';
 
 type Equipment = NonNullable<ComponentLibraryRecord['ac_equipment']>;
 type ContactRange = NonNullable<Equipment['contact_operating_ranges']>[string];
@@ -56,21 +57,10 @@ export function composeAcDuty(
     let raw = String(fact.metadata.raw_value).trim();
     const contact = label[3]?.toLowerCase();
     if (contact) {
-      // A suffix belongs to the exact assertion on this source row. It is
-      // independent of the conditions of a separate sustained or timed fact.
-      const appended =
-        scopedContacts &&
-        /;\s*ambient\s+(-?\d+(?:\.\d+)?)\s+to\s+(-?\d+(?:\.\d+)?)\s*°C$/i.exec(raw);
-      const ambient = appended ? { min: Number(appended[1]), max: Number(appended[2]) } : undefined;
-      if (appended && ambient) {
-        if (
-          !Number.isFinite(ambient.min) ||
-          !Number.isFinite(ambient.max) ||
-          ambient.min > ambient.max
-        )
-          return undefined;
-        raw = raw.slice(0, appended.index);
-      }
+      const scope = readAcCarryScope(raw, scopedContacts);
+      if (!scope) return undefined;
+      const { ambient } = scope;
+      raw = scope.text;
       if (label[4].toLowerCase() === 'timed service') {
         const profile = new RegExp(
           `^${number}\\s*A RMS for ${number}\\s*s; minimum repeat interval ${number}\\s*s$`,

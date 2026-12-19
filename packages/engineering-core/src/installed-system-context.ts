@@ -16,7 +16,11 @@ import { validateComponentLibraryRecord } from './component-library.js';
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { coincidentDcOperatingPoint } from './operating-point-contract.js';
-import { applicableTerminalRating, terminalRatingBasis } from './terminal-rating-applicability.js';
+import {
+  applicableTerminalRating,
+  terminalExpectedDomain,
+  terminalRatingBasis,
+} from './terminal-rating-applicability.js';
 import type { TerminalRating } from './installed-circuit.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import {
@@ -1033,22 +1037,36 @@ export const createInstalledSystemContext = (
     const canUse = (member: string) =>
       canUseEngineeringPath(record, path + '.' + member, evaluationContext);
     const verified = !cached && !evaluationContext && canUseEngineeringPath(record, path);
+    const domain = cached
+      ? undefined
+      : terminalExpectedDomain(
+          record,
+          record.connection_points?.find(
+            ({ id }) => path === `connection_points.${id}.termination_rating`,
+          ),
+        );
     const qualified = cached
       ? points.get(ambient)
-      : applicableTerminalRating(record, row, ambient, (attribute) => {
-          const local =
-            attribute === 'ambient_c' || attribute === 'domain'
-              ? undefined
-              : row.attribute_conditions?.[attribute];
-          return (
-            verified ||
-            (!!evaluationContext &&
-              canUse(attribute) &&
-              (!row.ambient_c || canUse('ambient_c')) &&
-              (!row.additional_conditions?.length || canUse('additional_conditions')) &&
-              (!local || canUse('attribute_conditions.' + attribute)))
-          );
-        });
+      : applicableTerminalRating(
+          record,
+          row,
+          ambient,
+          (attribute) => {
+            const local =
+              attribute === 'ambient_c' || attribute === 'domain'
+                ? undefined
+                : row.attribute_conditions?.[attribute];
+            return (
+              verified ||
+              (!!evaluationContext &&
+                canUse(attribute) &&
+                (!row.ambient_c || canUse('ambient_c')) &&
+                (!row.additional_conditions?.length || canUse('additional_conditions')) &&
+                (!local || canUse('attribute_conditions.' + attribute)))
+            );
+          },
+          domain,
+        );
     if (factIds) {
       // Canonical verification covers the entire content snapshot. Scope a
       // custom grant's evidence to the individual assertions it could admit.
@@ -1079,12 +1097,16 @@ export const createInstalledSystemContext = (
         conditions.find(({ result }) => result === 'unstated');
       if (status === 'applicable' && !condition) continue;
       const name =
-        !condition || (condition.result === 'unstated' && status !== 'applicable')
-          ? 'unconfirmed'
-          : condition.result;
+        !condition && status === 'outside_scope'
+          ? status
+          : !condition || (condition.result === 'unstated' && status !== 'applicable')
+            ? 'unconfirmed'
+            : condition.result;
       const detail = condition?.published
         ? attribute + ' ' + JSON.stringify(condition.published)
-        : attribute;
+        : !condition && status === 'outside_scope'
+          ? `${attribute} (${row.domain} publication, ${domain} connection)`
+          : attribute;
       groups.set(name, [...(groups.get(name) ?? []), detail]);
     }
     for (const [name, fields] of groups)

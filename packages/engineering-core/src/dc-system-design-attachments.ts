@@ -13,7 +13,10 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { overlappingFittedReturns } from './fitted-return-ownership.js';
-import { applicableTerminalRating } from './terminal-rating-applicability.js';
+import {
+  applicableTerminalRating,
+  terminalExpectedDomain,
+} from './terminal-rating-applicability.js';
 
 type Endpoint = {
   binding: InstalledPowerBinding;
@@ -87,8 +90,13 @@ function qualify(
   const rating = !verified
     ? undefined
     : currentTerminalRatings
-      ? applicableTerminalRating(record, point.termination_rating, basis.ambient_c, () => true)
-          ?.rating
+      ? applicableTerminalRating(
+          record,
+          point.termination_rating,
+          basis.ambient_c,
+          () => true,
+          terminalExpectedDomain(record, point),
+        )?.rating
       : point.termination_rating;
   const { term, leg, lead } = attachment;
   const termination: Termination = {
