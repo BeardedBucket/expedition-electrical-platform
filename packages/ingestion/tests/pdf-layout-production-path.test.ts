@@ -1604,14 +1604,35 @@ describe('independent PDF layout production mechanisms', () => {
       ['Battery discharge service: Timed current', '126 A for 10 s; minimum repeat interval 60 s'],
     ] as const;
     const prepared = await prepareHtmlProduct('Willow Battery', 'WB-42', rows, 'Fixture');
-    const incomplete = await prepareHtmlProduct(
+    const withoutSocRows = rows.filter(([name]) => !name.includes('State of charge'));
+    const withoutPublishedSoc = await prepareHtmlProduct(
       'Willow Battery',
       'WB-42',
-      rows.filter(([name]) => !name.includes('State of charge')),
+      withoutSocRows,
       'Fixture',
     );
-    expect(incomplete.bridge.candidate?.component_data).toHaveProperty('ports');
-    expect(incomplete.bridge.candidate?.component_data).not.toHaveProperty(
+    expect(withoutPublishedSoc.bridge.candidate?.component_data).toMatchObject({
+      ports: [expect.objectContaining({ id: 'battery' })],
+      battery_discharge_service: {
+        condition_basis: 'published-operating-conditions.v1',
+        cell_temperature_c: { min: -10, max: 55 },
+        continuous_a: 95,
+      },
+    });
+    expect(
+      withoutPublishedSoc.bridge.candidate?.component_data.battery_discharge_service,
+    ).not.toHaveProperty('soc');
+    // Earlier preparations keep the original mandatory SOC interpretation.
+    const historical = await prepareHtmlProduct(
+      'Willow Battery',
+      'WB-42',
+      withoutSocRows,
+      'Fixture',
+      'metadata',
+      'engineering-ingestion-contract.v8',
+    );
+    expect(historical.bridge.candidate?.component_data).toHaveProperty('ports');
+    expect(historical.bridge.candidate?.component_data).not.toHaveProperty(
       'battery_discharge_service',
     );
     const approval: ProductionApproval = {
@@ -1673,9 +1694,11 @@ describe('independent PDF layout production mechanisms', () => {
           timed: { duration_s: 11, minimum_repeat_interval_s: 60 },
         }).status,
       ).toBe('blocked');
-      expect(missionBatteryLimit(verified, { ...premises, cell_temperature_c: 65 }).status).toBe(
-        'blocked',
-      );
+      expect(missionBatteryLimit(verified, { ...premises, cell_temperature_c: 65 })).toMatchObject({
+        status: 'unresolved',
+        reason: 'member_discharge_rating_outside_scope',
+        maximum_bus_w: 0,
+      });
     } finally {
       await rm(destinationRoot, { recursive: true });
     }
