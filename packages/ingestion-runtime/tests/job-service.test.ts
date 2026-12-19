@@ -19,6 +19,7 @@ import {
   type FunctionalEngineeringResult,
 } from '../../engineering-core/src/engineering-functions.js';
 import { evaluateFunctionalEngineering } from '../../engineering-core/src/functional-engineering-evaluation.js';
+import { evaluateFunctionalPortRequirement } from '../../engineering-core/src/functional-port-evaluation.js';
 import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
@@ -2516,7 +2517,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         '<p>Rated conversion overload delivers 150 W and 13 A for up to 5 seconds. This is 125% of continuous output. Recovery requires 30 seconds at half continuous load or less.</p>',
         '<p>From 1000 m up to 4000 m, lower the ambient upper limit by 3 °C for each 1000 m of additional elevation.</p>',
         '<p>Continuous output at 50 °C effective ambient is 100% of the 120 W rating. At 70 °C effective ambient use 50%. With the elevation correction applied, interpolate in a straight line between those two points.</p>',
-        '<p>Service mode is forward only and requires firmware 1.15 or later.</p>',
+        '<p>Service mode is forward only and requires firmware 1.15 or later. In that mode the output is rated for up to 96 W continuous at 0 to 40 °C ambient. Accepts 20 to 28 V DC up to 8 A, with 11 to 13 V DC output up to 10 A continuous.</p>',
       ].join('');
       const prepared = await prepare('10 A', '', await root(), publication);
       const { runtime } = service(storage, prepared);
@@ -2634,7 +2635,55 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       const ratedLoad = { key: 'load', value: 'rated', unit: 'text' };
       const peakTime = { key: 'duration_s', value: 5, unit: 's' };
       const sourceScope = (f: ReturnType<typeof fact>) => ({ ...f, mode: 'all' });
+      const serviceLimits = directional
+        ? [
+            fact(
+              'fixture.service.input-voltage',
+              'mode_source_voltage_range',
+              { min: 20, max: 28 },
+              'V',
+              'operating',
+              'input',
+            ),
+            fact(
+              'fixture.service.output-voltage',
+              'mode_receiving_voltage_range',
+              { min: 11, max: 13 },
+              'V',
+              'operating',
+              'output',
+            ),
+            fact(
+              'fixture.service.input-current',
+              'mode_source_current_limit',
+              8,
+              'A',
+              'continuous',
+              'input',
+            ),
+            fact(
+              'fixture.service.output-current',
+              'mode_current_limit',
+              10,
+              'A',
+              'continuous',
+              'output',
+            ),
+          ].map((row) => ({ ...row, mode: 'service' }))
+        : [];
       const measures = [
+        ...serviceLimits,
+        ...(directional
+          ? [
+              {
+                ...fact('fixture.service.power', 'output_power', 96, 'W', 'continuous', 'output'),
+                mode: 'service',
+                conditions: [
+                  { key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 40 } },
+                ],
+              },
+            ]
+          : []),
         {
           ...fact('fixture.continuous', 'output_power', 120, 'W', 'continuous', 'output'),
           conditions: referenceConditions,
@@ -2999,7 +3048,12 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         rationale:
           'The converter application sheet gives distinct rated conversion, timed recovery, elevation applicability and forward service requirements.',
         supporting_fact_ids: directional
-          ? ['fixture.mode', 'fixture.firmware']
+          ? [
+              'fixture.mode',
+              'fixture.firmware',
+              'fixture.service.power',
+              ...serviceLimits.map(({ id }) => id),
+            ]
           : measures.map(({ id }) => id),
         contracts: {
           version: 'functional-product-preparation.v2' as const,
@@ -3077,6 +3131,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
                         to_port_id: 'source.out',
                         source_fact_ids: ['fixture.mode'],
                         firmware_min_fact_id: 'fixture.firmware',
+                        source_voltage_range_fact_id: 'fixture.service.input-voltage',
+                        receiver_voltage_range_fact_id: 'fixture.service.output-voltage',
+                        maximum_input_current_fact_id: 'fixture.service.input-current',
+                        maximum_current_fact_id: 'fixture.service.output-current',
                         interlocks: [],
                         requires_return_path: false,
                       },
@@ -3169,11 +3227,68 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         expect(outcomes.current?.truth).toBe('YES');
         expect(outcomes.earlier?.truth).toBe('NO');
         expect(outcomes.unknown?.truth).toBe('UNKNOWN');
+        const fitted = (
+          output_power_w: number,
+          temperature_c?: number,
+          firmware_version?: string,
+        ) =>
+          evaluateFunctionalPortRequirement(
+            {
+              version: 'functional-engineering.v2',
+              rating_applicability: 'functional-rating-applicability.v1',
+              uses: [
+                {
+                  id: 'service',
+                  instance_id: 'converter',
+                  function_id: 'function.dc_converter',
+                  power_path_id: 'mode.service',
+                  mode: 'service',
+                  direction: 'forward',
+                  input_voltage_v: 24,
+                  output_voltage_v: 12,
+                  output_power_w,
+                  current_a: output_power_w / 12,
+                  efficiency_assumption: {
+                    fraction: 0.8,
+                    rationale: 'Fictional fitted project loss premise',
+                  },
+                  temperature_point: 'ambient',
+                  ...(temperature_c === undefined ? {} : { temperature_c }),
+                  mode_state: {
+                    enabled: true,
+                    input_current_limit_a: 8,
+                    output_current_limit_a: 10,
+                    ...(firmware_version ? { firmware_version } : {}),
+                  },
+                  conditions: [],
+                },
+              ],
+            },
+            [{ id: 'converter', component_id: product.id }],
+            [product],
+            'converter',
+            'source.out',
+            'power',
+            output_power_w,
+            undefined,
+            'mode.service',
+          );
+        const published_service = {
+          covered: fitted(96, 24, '1.15'),
+          firmware_unconfirmed: fitted(96, 24),
+          outside_scope: fitted(96, 41, '1.15'),
+          operating_point_over_limit: fitted(97, 24),
+        };
+        expect(published_service.covered?.status).toBe('satisfied');
+        expect(published_service.firmware_unconfirmed?.status).toBe('unresolved');
+        expect(published_service.outside_scope?.status).toBe('unresolved');
+        expect(published_service.operating_point_over_limit?.status).toBe('blocked');
         captureEngineeringProof('ordinary-functional-firmware', {
           publication: capture.source?.body.text,
           approval: authorized,
           record: product,
           outcomes,
+          published_service,
         });
         return;
       }

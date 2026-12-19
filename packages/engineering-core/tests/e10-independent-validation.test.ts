@@ -317,7 +317,7 @@ describe('E10 independent engineering validation', () => {
         energy.battery_delta_wh,
     ).toBeCloseTo(0, 6);
     const passport = service!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.33.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.38.0');
     expect(passport.result.status).toBe('satisfied');
     const originalBattery = physicalPowerAssistReference().catalog.find(
       ({ battery }) => !!battery,
@@ -373,7 +373,7 @@ describe('E10 independent engineering validation', () => {
       inputs: { limit: { member_a: 30, logical_port_ceiling_a: 30, maximum_bus_w: 720 } },
     });
     expect(limited.result.status).toBe('blocked');
-    expect(limited.evaluator_revision).toBe('installed-system-proof/1.33.0');
+    expect(limited.evaluator_revision).toBe('installed-system-proof/1.38.0');
     expect(evaluateInstalledSystem(omitted, records)).toEqual(passport);
     const recommendation = service!.recommendation;
     const oldSelectors = omitted.architecture.power_topology;
@@ -521,7 +521,7 @@ describe('E10 independent engineering validation', () => {
       historicalPassport.input,
       historicalPassport.component_bindings.map(({ record }) => record),
     );
-    expect(reevaluated.evaluator_revision).toBe('installed-system-proof/1.33.0');
+    expect(reevaluated.evaluator_revision).toBe('installed-system-proof/1.38.0');
     expect(reevaluated.input.architecture.power_topology.ac_system).toBeUndefined();
     expect(
       reevaluated.decisions.find(({ id }) => id === 'fitted-dc-operating:storage')?.status,

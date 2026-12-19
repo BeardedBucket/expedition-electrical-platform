@@ -447,6 +447,7 @@ export function installedProofRevision(
   if (
     input.requirements.functional_engineering?.rating_applicability ||
     input.architecture.power_topology.directional_rating_basis ||
+    input.architecture.power_topology.consumption_rating_basis ||
     usesSourceAcRatingEnvironment(input, snapshot)
   )
     return 'installed-system-proof/1.38.0';
@@ -525,6 +526,7 @@ export function installedProofRuleData(
       : pointRules;
   return input.requirements.functional_engineering?.rating_applicability ||
     input.architecture.power_topology.directional_rating_basis ||
+    input.architecture.power_topology.consumption_rating_basis ||
     usesSourceAcRatingEnvironment(input, snapshot)
     ? {
         ...protectionRules,

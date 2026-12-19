@@ -1433,6 +1433,8 @@ function functionalRatingMode(
 ) {
   if (['all', 'mounting', 'battery'].includes(fact.mode)) return true;
   if (!use.mode || use.mode === 'unknown') return undefined;
+  if (kind === 'dc_converter' && use.rating_basis === 'peak' && fact.basis === 'peak')
+    return functionalModeApplies({ ...fact, mode: peakFactMode(fact) }, use, kind);
   return fact.mode === 'unknown' ? undefined : functionalModeApplies(fact, use, kind);
 }
 
@@ -2432,6 +2434,21 @@ export function evaluateFunctionalDiagnostic(
           'Directional mode current, voltage and real power must be one simultaneous output point.',
           fn.source_fact_ids,
         );
+      // Exact configured-mode predicates do not erase a separate published
+      // continuous capacity for that same mode. Each receives its own verdict
+      // at this operating point. No joint derating curve is inferred.
+      if (
+        context.rating_applicability === functionalRatingApplicabilityBasis &&
+        fn.operating_modes?.some(
+          (mode) => mode.id === use.mode && mode.direction === use.direction,
+        ) &&
+        facts(['output_power']).some(
+          (fact) =>
+            (fact.basis === 'continuous' || fact.basis === 'operating') &&
+            functionalRatingMode(fact, use, fn.kind) === true,
+        )
+      )
+        power();
     }
     if (fn.kind === 'dc_converter' && !conditionalMode) {
       if (context.operating_point) {

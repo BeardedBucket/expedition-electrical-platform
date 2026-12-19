@@ -8,6 +8,7 @@
     "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
     "upstream_protection_basis": { "const": "distribution-upstream-protection.v1" },
     "directional_rating_basis": { "const": "directional-rating-applicability.v1" },
+    "consumption_rating_basis": { "const": "published-consumption-applicability.v1" },
     "proposed_installation": {
       "$ref": "#/$defs/proposed_installation"
     },

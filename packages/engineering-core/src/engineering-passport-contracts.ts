@@ -94,7 +94,7 @@ export interface InstalledSystemRequirements {
   readonly load_states: readonly {
     readonly id: string;
     readonly binding_id: string;
-    readonly state: 'active' | 'idle' | 'standby' | 'quiescent' | 'off';
+    readonly state: 'active' | 'idle' | 'standby' | 'sleep' | 'quiescent' | 'off';
     readonly duration_hours?: number;
     readonly power:
       | { readonly kind: 'requirement'; readonly watts: number; readonly assumption_id: string }

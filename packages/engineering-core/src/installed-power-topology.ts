@@ -64,6 +64,7 @@ export interface InstalledPowerTopology {
   readonly port_constraint_interpretation?: 'logical-port-recommendations.v1';
   readonly upstream_protection_basis?: 'distribution-upstream-protection.v1';
   readonly directional_rating_basis?: 'directional-rating-applicability.v1';
+  readonly consumption_rating_basis?: 'published-consumption-applicability.v1';
   readonly proposed_installation?: import('./practical-installation-contracts.js').ProposedInstallation;
   readonly automatic_dc_faults?: import('./dc-fault-contracts.js').InstalledAutomaticDcFaults;
   readonly fitted_route_realization?: FittedRouteRealization;

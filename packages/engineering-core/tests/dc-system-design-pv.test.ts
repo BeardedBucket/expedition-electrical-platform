@@ -111,7 +111,7 @@ describe('requirements-driven integrated PV design', () => {
     ).toBe(1);
     expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
     const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.9.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.38.0');
     expect(passport.decisions).toContainEqual(
       expect.objectContaining({
         id: 'installed-pv:charging.solar:dispatch',
@@ -321,7 +321,7 @@ describe('exact E4 PV correction revision', () => {
       JSON.stringify(design.search.attempts.map(({ status, issue }) => [status, issue])),
     ).toBe('satisfied');
     const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.10.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.38.0');
     expect(pvString(passport)?.inputs).toMatchObject({
       reverse_current_a: 12,
       protection_checks: {

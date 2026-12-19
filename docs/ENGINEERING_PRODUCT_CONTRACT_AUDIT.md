@@ -37,6 +37,23 @@ publication without an extra ambient condition to supply its stated service
 ratings. A separately published equipment ambient range and the fitted
 ambient premises of conductor and protection decisions retain their scope.
 
+Device-side consumption uses the independently scheduled state and duration.
+The publication owns its measurement basis. If it states supply voltage or
+display conditions, those conditions must match the fitted or modeled input.
+A guarded exact-model observation can retain DC or AC consumption without a
+stated voltage, with an applicability advisory on use. The existing schedule
+can now name a published sleep state. The evaluator grants no automatic sleep
+entry, wake, dwell or transition credit.
+
+An exact configured converter mode can also carry its own continuous output
+rating. The power comparison and existing firmware, terminal range and
+configured current predicates use the same operating point. The qualified
+capacity depends on the applicable mode. An independently known output excess
+remains adverse while a firmware observation is missing. The service fixture
+demonstrates this conjunction using a stated ambient interval. A new
+firmware-dependent derating relationship still requires its own source and
+engineering model.
+
 ### Battery discharge applicability
 
 This correction applies to B04 and B05 and the `system.mission` and

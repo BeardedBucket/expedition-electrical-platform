@@ -96,15 +96,36 @@ export const parseSourceObservations = (
   label: string,
   raw: string,
   sourceUnit?: string,
+  guardedDeviceState = false,
 ): readonly SourceObservation[] | undefined => {
   if (target !== 'electrical.power_consumption_w') {
     const context = parseContextualMeasurement(target, raw, sourceUnit);
     return context ? [context] : undefined;
   }
-  const condition = parsePowerConsumptionCondition(label);
+  const condition =
+    parsePowerConsumptionCondition(label) ??
+    (guardedDeviceState &&
+    /^(?:power draw|power consumption) (?:while the unit is|in device mode) sleep$/i.test(
+      label.trim().replace(/\s+/g, ' '),
+    )
+      ? { operating_state: 'sleep' as const }
+      : undefined);
   if (!condition || (sourceUnit !== undefined && sourceUnit.trim().toLowerCase() !== 'w'))
     return undefined;
   const number = '(\\d+(?:\\.\\d+)?|\\.\\d+)';
+  // Guarded review can establish the exact state, watts and electrical domain
+  // even when the retained publication gives no additional voltage condition.
+  const bare =
+    guardedDeviceState && 'operating_state' in condition
+      ? raw.trim().match(new RegExp('^' + number + '\\s*W\\s+(AC|DC)$', 'i'))
+      : null;
+  if (bare && Number.isFinite(Number(bare[1])))
+    return [
+      {
+        value: Number(bare[1]),
+        qualifiers: { ...condition, electrical_domain: bare[2]!.toLowerCase() as 'ac' | 'dc' },
+      },
+    ];
   const pattern = new RegExp(`^\\s*${number}\\s*W\\s*@?\\s*${number}\\s*V\\s*(AC|DC)?\\s*$`, 'i');
   const byContext = new Map<string, SourceObservation>();
   for (const segment of raw.split('|')) {

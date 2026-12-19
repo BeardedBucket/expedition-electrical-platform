@@ -162,7 +162,7 @@ describe('E6B fitted topology', () => {
       ['portable', 50],
     ]);
     expect(candidate.mission?.finite_duration.status).toBe('satisfied');
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.15.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.38.0');
     const inventory = candidate.fitted_inventory!;
     expect(inventory.physical_configuration_digest).toBe(candidate.physical_configuration_digest);
     expect(

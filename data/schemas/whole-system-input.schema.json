@@ -955,7 +955,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "binding_id": { "$ref": "#/$defs/id" },
-        "state": { "enum": ["active", "idle", "standby", "quiescent", "off"] },
+        "state": { "enum": ["active", "idle", "standby", "sleep", "quiescent", "off"] },
         "duration_hours": { "$ref": "#/$defs/nonnegative" },
         "power": {
           "oneOf": [

@@ -34,6 +34,7 @@ import {
   evaluateFunctionalEngineering,
 } from './functional-engineering-evaluation.js';
 import {
+  currentConsumptionRatingInput,
   evaluateInstalledScheduledDemand,
   evaluateInstalledBatteryBanks,
 } from './installed-energy-evaluation.js';
@@ -58,7 +59,10 @@ export function currentPublishedRatingInput(
           },
         }
       : input;
-  return currentUpstreamProtectionInput(currentDirectionalRatingInput(rated), catalog);
+  return currentUpstreamProtectionInput(
+    currentConsumptionRatingInput(currentDirectionalRatingInput(rated)),
+    catalog,
+  );
 }
 
 export const evaluateInstalledSystem = (

@@ -375,6 +375,7 @@ export const evaluateRecommendation = (
       ({ passport }) =>
         passport.input.requirements.functional_engineering?.rating_applicability ||
         passport.input.architecture.power_topology.directional_rating_basis ||
+        passport.input.architecture.power_topology.consumption_rating_basis ||
         passport.input.architecture.power_topology.upstream_protection_basis,
     )
       ? PUBLISHED_RATING_RECOMMENDATION_REVISION

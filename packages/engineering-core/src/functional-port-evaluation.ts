@@ -6,7 +6,11 @@ import {
   scopedFunctionalCheckStatus,
   evaluateFunctionalEngineering,
 } from './functional-engineering-evaluation.js';
-import { type FunctionalEngineeringContext } from './engineering-functions.js';
+import {
+  functionalRatingApplicabilityBasis,
+  type FunctionalEngineeringContext,
+} from './engineering-functions.js';
+import { statusOf } from './nominal-domain-semantics.js';
 
 /** Re-evaluate the existing authoritative function consumer at the exact required
  * port/design point. This is deliberately not a second scalar rating registry:
@@ -142,7 +146,19 @@ export function evaluateFunctionalPortRequirement(
   }
   return {
     check,
-    status: scopedFunctionalCheckStatus(check, result.version, evaluationContext),
+    status: statusOf([
+      scopedFunctionalCheckStatus(check, result.version, evaluationContext),
+      ...(quantity === 'power' &&
+      context.rating_applicability === functionalRatingApplicabilityBasis &&
+      'operating_modes' in fn &&
+      fn.operating_modes?.length
+        ? result.checks
+            .filter(
+              (row) => row.subject === use.id && row.id.startsWith(use.id + '.conditional_mode.'),
+            )
+            .map((row) => scopedFunctionalCheckStatus(row, result.version, evaluationContext))
+        : []),
+    ]),
     use_id: use.id,
     source_fact_ids: check.fact_ids,
   };
