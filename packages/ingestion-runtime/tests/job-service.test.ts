@@ -1452,6 +1452,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['Function', 'Measures battery current through the remote shunt.'],
         ['PWR terminals', 'Supply the meter electronics between 18 and 30 VDC.'],
         ['SIG terminals', 'Read the shunt voltage. The nominal 200 A element develops 50 mV.'],
+        ['Measurement operating range', '−80 to +80 A at an ambient temperature of 0 to 35 °C.'],
         ['Measurement magnitude limit', '100 A'],
       ],
       [
@@ -1468,6 +1469,15 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ['supply-voltage', 'input_voltage_range', { min: 18, max: 30 }, 'V', 'operating', 'input'],
         ['current', 'reference_shunt_current', 200, 'A', 'nominal', 'none'],
         ['drop', 'reference_shunt_drop', 50, 'mV', 'nominal', 'none'],
+        [
+          'measurement-range',
+          'measurement_current_range',
+          { min: -80, max: 80 },
+          'A',
+          'operating',
+          'input',
+          [{ key: 'ambient_temperature_c', unit: 'degC', value: { min: 0, max: 35 } }],
+        ],
         ['measurement', 'shunt_measurement_max', 100, 'A', 'absolute', 'input'],
       ],
       [
@@ -1585,7 +1595,13 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     ]);
 
     const project = completeSyntheticEnergyFixture(1, 60, 100, 24).handoff;
-    const run = (dwell: number, closed: boolean, calibrated: boolean, verified: boolean) => {
+    const run = (
+      dwell: number,
+      closed: boolean,
+      calibrated: boolean,
+      verified: boolean,
+      { supplyV = 24, measuredA = 2.5, ambient = 25 as number | null, contactA = 2.5 } = {},
+    ) => {
       const input = structuredClone(project.input);
       delete input.requirements.operational_plan;
       input.architecture.installation.component_instances!.push(
@@ -1601,9 +1617,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           function_id: 'function.monitor',
           mode: 'measurement',
           direction: 'forward',
-          input_voltage_v: 24,
-          measured_current_a: 2.5,
-          measured_drop_mv: 0.625,
+          input_voltage_v: supplyV,
+          measured_current_a: measuredA,
+          measured_drop_mv: (measuredA * 50) / 200,
+          temperature_point: 'ambient',
+          ...(ambient !== null ? { temperature_c: ambient } : {}),
           installed_shunt: {
             current_a: 200,
             drop_mv: 50,
@@ -1619,7 +1637,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           mode: 'switching',
           direction: 'forward',
           input_voltage_v: 24,
-          current_a: 2.5,
+          current_a: contactA,
           automatic_switch: {
             control_voltage_v: 24,
             sensed_voltage_v: 19,
@@ -1659,6 +1677,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     const premature = run(4, false, false, true);
     const wrongState = run(5, true, true, true);
     const unverified = run(5, false, true, false);
+    const missingAmbient = run(5, false, true, true, { ambient: null });
+    const outsideAmbient = run(5, false, true, true, { ambient: 40 });
+    const aboveLimit = run(5, false, true, true, { ambient: null, measuredA: -101 });
+    const wrongSupply = run(5, false, true, true, { supplyV: 17 });
+    const excessContactDuty = run(4, false, true, true, { contactA: 41 });
     const check = (passport: typeof selected, id: string) => {
       const result = passport.functional_engineering!;
       const value = result.checks.find((check) => check.id === id);
@@ -1666,8 +1689,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       return functionalCheckStatus(value!, result.version);
     };
     for (const id of [
+      'monitor-use.input_voltage',
       'monitor-use.shunt_configuration',
       'monitor-use.measurement_limit',
+      'monitor-use.measurement_range',
       'monitor-use.calibration',
       'battery-sense.relationship',
     ])
@@ -1678,6 +1703,32 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(check(wrongState, 'switch-use.automatic_state')).toBe('blocked');
     expect(check(unverified, 'switch-use.automatic_state')).toBe('unresolved');
     expect(check(unverified, 'monitor-use.measurement_limit')).toBe('unresolved');
+    for (const held of [missingAmbient, outsideAmbient]) {
+      expect(check(held, 'monitor-use.measurement_range')).toBe('unresolved');
+      expect(check(held, 'monitor-use.measurement_limit')).toBe('satisfied');
+      expect(check(held, 'monitor-use.input_voltage')).toBe('satisfied');
+    }
+    expect(check(aboveLimit, 'monitor-use.measurement_range')).toBe('unresolved');
+    expect(check(aboveLimit, 'monitor-use.measurement_limit')).toBe('blocked');
+    expect(check(wrongSupply, 'monitor-use.input_voltage')).toBe('blocked');
+    expect(check(excessContactDuty, 'switch-use.contact_current')).toBe('blocked');
+    expect(check(excessContactDuty, 'switch-use.automatic_state')).toBe('unresolved');
+    expect(selected.result.warnings).toContainEqual(
+      expect.objectContaining({
+        code: 'published_rating_conditions_unstated',
+        message: expect.stringContaining('switch-use.contact_current'),
+      }),
+    );
+    const measurementRating = selected.functional_engineering!.checks.find(
+      ({ id }) => id === 'monitor-use.measurement_range',
+    )!.rating_applicability;
+    expect(measurementRating?.ratings).toMatchObject([
+      {
+        fact_id: 'nm-44.measurement-range',
+        state: 'applied',
+        conditions: [{ status: 'covered', operating: 25, value: { min: 0, max: 35 } }],
+      },
+    ]);
     captureEngineeringProof('ordinary-fitted-functional-terminal-roles', {
       meter: meter.review,
       relay: relay.review,
@@ -1685,6 +1736,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       held_calibration: premature.functional_engineering,
       incorrect_switch_state: wrongState.functional_engineering,
       before_engineering_verification: unverified.functional_engineering,
+      unconfirmed_measurement_ambient: missingAmbient.functional_engineering,
+      outside_measurement_ambient: outsideAmbient.functional_engineering,
+      independent_measurement_excess: aboveLimit.functional_engineering,
+      incompatible_supply: wrongSupply.functional_engineering,
+      independent_contact_excess: excessContactDuty.functional_engineering,
     });
   });
 

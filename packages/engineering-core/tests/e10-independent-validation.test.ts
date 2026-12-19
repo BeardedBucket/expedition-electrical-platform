@@ -418,8 +418,18 @@ describe('E10 independent engineering validation', () => {
         limitedRecords,
       ),
     ).toThrow(/operating models must agree|requires its exact basis/);
+    const v2Input = withModels('fitted-operating-model.v2', 'fitted-operating-model.v2');
+    // The historical request predates the rating applicability selectors in the current handoff.
+    const { directional_rating_basis: _laterRatingBasis, ...v2Topology } =
+      v2Input.architecture.power_topology;
+    const { rating_applicability: _laterFunctionalRatings, ...v2Functional } =
+      v2Input.requirements.functional_engineering!;
     const intermediate = evaluateInstalledSnapshot(
-      withModels('fitted-operating-model.v2', 'fitted-operating-model.v2'),
+      {
+        ...v2Input,
+        architecture: { ...v2Input.architecture, power_topology: v2Topology },
+        requirements: { ...v2Input.requirements, functional_engineering: v2Functional },
+      },
       records,
     );
     expect(intermediate.evaluator_revision).toBe('installed-system-proof/1.32.0');
@@ -458,7 +468,7 @@ describe('E10 independent engineering validation', () => {
       parseEngineeringPassport(
         JSON.stringify({ ...downgrade, passport_digest: passportDigest(downgrade) }),
       ),
-    ).toThrow(/Unsupported evaluator revision/);
+    ).toThrow(/Unsupported rule data snapshot/);
     const forged = { ...body, input: changedRequest };
     expect(() =>
       parseEngineeringPassport(
