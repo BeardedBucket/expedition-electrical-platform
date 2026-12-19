@@ -99,7 +99,9 @@ interface for selection. These sources establish a role and its operating port.
 Member nominal voltage, installed terminals, charge acceptance, continuous
 current and interconnected assembly permissions each require their own proof.
 An exact shared PDF supply row may also bind the existing provisional installed
-supply diagnostic when qualification resolves its source context.
+supply diagnostic when qualification resolves its source context. A published
+monitor supply minimum is a one-sided operating predicate. It can rule out low
+voltage while full supply-range compatibility remains independently unresolved.
 
 Inverter source interpretation can establish AC output frequency bands under
 explicit setting conditions. Fitted configuration supplies the active setting.

@@ -957,6 +957,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       { legacy_installed: true, directions: ['input'] },
     ),
     property(
+      'electrical.minimum_supply_voltage_v',
+      'minimum_supply_voltage',
+      'V',
+      'voltage',
+      'number',
+      'at_least',
+      operating,
+      { domains: dc, directions: ['input'] },
+    ),
+    property(
       'electrical.output_voltage_range_v',
       'output_voltage_range',
       'V',

@@ -3291,6 +3291,16 @@ export function evaluateFunctionalDiagnostic(
     }
     if (fn.kind === 'monitor') {
       inputV();
+      // A lower supply boundary can disqualify a point independently. It
+      // supplies neither an upper boundary nor a startup or standby rating.
+      if (facts(['minimum_supply_voltage'], 'dc').length)
+        bound(
+          'minimum_supply_voltage',
+          ['minimum_supply_voltage'],
+          use.input_voltage_v,
+          'min',
+          'dc',
+        );
       const shunt = use.installed_shunt;
       if (
         shunt &&

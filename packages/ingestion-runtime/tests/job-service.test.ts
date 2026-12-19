@@ -1630,6 +1630,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       [
         ['Function', 'Measures battery current through the remote shunt.'],
         ['PWR terminals', 'Supply the meter electronics between 18 and 30 VDC.'],
+        ['Minimum operating supply', 'The meter requires at least 18 VDC at PWR.'],
         ['SIG terminals', 'Read the shunt voltage. The nominal 200 A element develops 50 mV.'],
         ['Measurement operating range', '−80 to +80 A at an ambient temperature of 0 to 35 °C.'],
         ['Measurement magnitude limit', '100 A'],
@@ -1646,6 +1647,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         ],
         ['sense-role', 'functional_terminal_role', 'monitor.sense', 'text', 'descriptive', 'input'],
         ['supply-voltage', 'input_voltage_range', { min: 18, max: 30 }, 'V', 'operating', 'input'],
+        ['supply-minimum', 'minimum_supply_voltage', 18, 'V', 'operating', 'input'],
         ['current', 'reference_shunt_current', 200, 'A', 'nominal', 'none'],
         ['drop', 'reference_shunt_drop', 50, 'mV', 'nominal', 'none'],
         [
@@ -1860,6 +1862,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     const outsideAmbient = run(5, false, true, true, { ambient: 40 });
     const aboveLimit = run(5, false, true, true, { ambient: null, measuredA: -101 });
     const wrongSupply = run(5, false, true, true, { supplyV: 17 });
+    const overSupply = run(5, false, true, true, { supplyV: 31 });
     const excessContactDuty = run(4, false, true, true, { contactA: 41 });
     const check = (passport: typeof selected, id: string) => {
       const result = passport.functional_engineering!;
@@ -1882,6 +1885,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(check(wrongState, 'switch-use.automatic_state')).toBe('blocked');
     expect(check(unverified, 'switch-use.automatic_state')).toBe('unresolved');
     expect(check(unverified, 'monitor-use.measurement_limit')).toBe('unresolved');
+    expect(check(unverified, 'monitor-use.minimum_supply_voltage')).toBe('unresolved');
     for (const held of [missingAmbient, outsideAmbient]) {
       expect(check(held, 'monitor-use.measurement_range')).toBe('unresolved');
       expect(check(held, 'monitor-use.measurement_limit')).toBe('satisfied');
@@ -1890,6 +1894,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
     expect(check(aboveLimit, 'monitor-use.measurement_range')).toBe('unresolved');
     expect(check(aboveLimit, 'monitor-use.measurement_limit')).toBe('blocked');
     expect(check(wrongSupply, 'monitor-use.input_voltage')).toBe('blocked');
+    expect(check(wrongSupply, 'monitor-use.minimum_supply_voltage')).toBe('blocked');
+    expect(check(overSupply, 'monitor-use.input_voltage')).toBe('blocked');
+    expect(check(overSupply, 'monitor-use.minimum_supply_voltage')).toBe('satisfied');
     expect(check(excessContactDuty, 'switch-use.contact_current')).toBe('blocked');
     expect(check(excessContactDuty, 'switch-use.automatic_state')).toBe('unresolved');
     expect(selected.result.warnings).toContainEqual(
