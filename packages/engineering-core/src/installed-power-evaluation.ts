@@ -1709,30 +1709,27 @@ export const evaluateInstalledPowerTopology = (
           dispatch!.storage_current_a * memberShare > limit.logical_port_ceiling_a;
         const needed = required === undefined ? undefined : Math.max(0, required);
         const unit = Number.EPSILON * Math.max(1, Math.abs(delivered), needed ?? 0);
-        const status =
-          needed === 0 || dispatch!.discharge_enabled === false
+        const status = exceedsAbsolutePort
+          ? 'blocked'
+          : needed === 0 || dispatch!.discharge_enabled === false
             ? 'satisfied'
             : needed === undefined || !limit
               ? 'unresolved'
-              : exceedsAbsolutePort
-                ? 'blocked'
-                : limit.rating_applicability && limit.status === 'unresolved'
+              : limit.rating_applicability && limit.status === 'unresolved'
+                ? 'unresolved'
+                : limit.timed_circuit_evidence_holds_below_w !== undefined &&
+                    Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
+                    Math.max(delivered, needed) <= limit.timed_circuit_evidence_holds_below_w + unit
                   ? 'unresolved'
-                  : limit.timed_circuit_evidence_holds_below_w !== undefined &&
-                      Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
-                      Math.max(delivered, needed) <=
-                        limit.timed_circuit_evidence_holds_below_w + unit
-                    ? 'unresolved'
-                    : delivered > limit.maximum_bus_w + unit
-                      ? 'blocked'
-                      : limit.status === 'unresolved'
+                  : delivered > limit.maximum_bus_w + unit
+                    ? 'blocked'
+                    : limit.status === 'unresolved'
+                      ? 'unresolved'
+                      : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
                         ? 'unresolved'
-                        : needed > limit.maximum_bus_w + unit &&
-                            basis.unestablished_source_ids.length
-                          ? 'unresolved'
-                          : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
-                            ? 'blocked'
-                            : 'satisfied';
+                        : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
+                          ? 'blocked'
+                          : 'satisfied';
         missionDischargeStatus = status;
         decide(
           'mission-battery-discharge:' + bank.id,

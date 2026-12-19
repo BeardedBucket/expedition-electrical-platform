@@ -243,7 +243,11 @@ describe('Published battery discharge rating conditions', () => {
           ...withoutTemperature,
           bms_discharge_permission: undefined,
         }),
-      ).toMatchObject({ status: 'unresolved', reason: 'member_bms_permission_missing' });
+      ).toMatchObject({
+        status: 'unresolved',
+        reason: 'member_bms_permission_missing',
+        logical_port_ceiling_a: 30,
+      });
       expect(
         missionBatteryLimit(admitted.verified, {
           ...withoutTemperature,

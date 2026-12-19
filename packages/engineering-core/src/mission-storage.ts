@@ -173,7 +173,7 @@ export function missionBatteryLimit(
     !hasCurrentCanonicalVerification(record) ||
     !service ||
     service.port_id !== point.port_id ||
-    service.additional_conditions?.length ||
+    (!service.condition_basis && service.additional_conditions?.length) ||
     !service.source_ref_ids.length ||
     service.source_ref_ids.some((id) => !record.source_refs?.some((ref) => ref.id === id)) ||
     (!service.condition_basis && point.cell_temperature_c === undefined)
@@ -183,10 +183,16 @@ export function missionBatteryLimit(
   const applicability = service.condition_basis
     ? dischargeRatingApplicability(service, point)
     : undefined;
+  const timed = point.timed;
+  const fitted = service.fitted_limit_version === 'battery-discharge-fitted-limits.v1';
+  const limits = fitted ? batteryDischargePortLimits(record, service, timed) : undefined;
+  // A verified absolute port ceiling still constrains independently known
+  // current when permission or the native service envelope is unresolved.
+  const hold = (status: PassportStatus, reason: string) =>
+    noCredit(status, reason, applicability, applicability ? limits?.absolute_a : undefined);
   if (applicability && (bms === false || point.bms_discharge_permission === 'inhibited'))
-    return noCredit('blocked', 'member_bms_discharge_inhibited', applicability);
-  if (bms === undefined)
-    return noCredit('unresolved', 'member_bms_permission_missing', applicability);
+    return hold('blocked', 'member_bms_discharge_inhibited');
+  if (bms === undefined) return hold('unresolved', 'member_bms_permission_missing');
   const fraction = point.active_strings === 1 ? 1 : point.maximum_string_fraction;
   if (fraction === undefined) return noCredit('unresolved', 'member_current_sharing_missing');
   const nominalMemberV = point.nominal_bank_voltage_v / point.series_count;
@@ -206,25 +212,25 @@ export function missionBatteryLimit(
     !(receivingV > 0) ||
     point.active_strings * fraction < 1 - Number.EPSILON
   )
-    return noCredit('blocked', 'incompatible_member_discharge_conditions', applicability);
+    return hold('blocked', 'incompatible_member_discharge_conditions');
 
-  const timed = point.timed;
+  if (service.additional_conditions?.length)
+    return hold('unresolved', 'applicable_member_discharge_evidence_missing');
+
   if (
     timed &&
     (!service.timed ||
       timed.minimum_repeat_interval_s === undefined ||
       service.timed.minimum_repeat_interval_s === undefined)
   )
-    return noCredit('unresolved', 'applicable_timed_member_discharge_evidence_missing');
+    return hold('unresolved', 'applicable_timed_member_discharge_evidence_missing');
   if (
     timed &&
     (timed.duration_s > service.timed!.maximum_s ||
       timed.minimum_repeat_interval_s! < service.timed!.minimum_repeat_interval_s!)
   )
-    return noCredit('blocked', 'member_discharge_event_outside_recovery_or_duration');
+    return hold('blocked', 'member_discharge_event_outside_recovery_or_duration');
   const dischargeA = timed ? service.timed!.maximum_a : service.continuous_a;
-  const fitted = service.fitted_limit_version === 'battery-discharge-fitted-limits.v1';
-  const limits = fitted ? batteryDischargePortLimits(record, service, timed) : undefined;
   if (fitted && !limits) return noCredit('unresolved', 'supplying_port_evidence_missing');
   const logicalPortCurrent =
     !fitted && point.enforce_port_current_limit
@@ -236,18 +242,13 @@ export function missionBatteryLimit(
       ? logicalPortCurrent
       : logicalPortCurrent?.max;
   if (applicability && applicability.status !== 'applicable')
-    return noCredit(
-      'unresolved',
-      `member_discharge_rating_${applicability.status}`,
-      applicability,
-      portCeiling,
-    );
+    return hold('unresolved', `member_discharge_rating_${applicability.status}`);
   // The discharge publication establishes service at the stated conditions.
   // An independently applicable absolute port limit still bounds each member
   // before its current is projected through the supported string share.
   const hardMemberA = Math.min(dischargeA, portCeiling ?? dischargeA);
   if (limits?.circuit_duty_unestablished)
-    return noCredit('unresolved', 'applicable_supplying_circuit_duty_missing');
+    return hold('unresolved', 'applicable_supplying_circuit_duty_missing');
   const member = Math.min(hardMemberA, limits?.circuit_a ?? hardMemberA);
   const maximum_bank_a = member / fraction;
   // Energy dispatch credits the receiving side at the published minimum loaded
