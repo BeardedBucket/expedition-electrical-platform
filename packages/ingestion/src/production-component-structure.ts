@@ -44,9 +44,13 @@ import {
   composeCableConstraints,
   hasCableConstraintLabel,
   hasTerminalConstraintLabel,
+  hasScopedTerminalConstraintLabel,
   hasTimedDcServiceLabel,
   qualifyTerminalConstraints,
+  scopedTerminalPointId,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
 } from './production-terminal-constraints.js';
+export { TERMINAL_ATTRIBUTE_SCOPE_REVISION } from './production-terminal-constraints.js';
 import {
   hasFuseApplicationLabel,
   hasFuseCurveLabel,
@@ -128,6 +132,7 @@ export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
   revision === PORT_RECOMMENDATION_COMPOSITION_REVISION ||
   revision === AC_RATING_ENVIRONMENT_REVISION ||
+  revision === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
   revision === PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
   revision === BATTERY_CHEMISTRY_COMPOSITION_REVISION ||
   revision === CONTACT_CARRY_COMPOSITION_REVISION ||
@@ -1245,6 +1250,7 @@ function auxiliaryValue(
   target: AuxiliaryRoot,
   facts: readonly QualifiedFactArtifact[],
   sourceContractV4: boolean,
+  sourceContractV12: boolean,
 ): JsonValue | undefined {
   if (target === 'efficiency_fraction') {
     const paths = facts.filter((fact) => pathLabel.test(fact.metadata.source_label?.trim() ?? ''));
@@ -1370,7 +1376,11 @@ function auxiliaryValue(
     const acCurrents =
       continuous.every((item) => item !== undefined) && uniqueFacts(continuous, (item) => item.id);
     if (!acCurrents) return;
-    const additional = facts.filter(hasTerminalConstraintLabel);
+    const additional = facts.filter(
+      (fact) =>
+        hasTerminalConstraintLabel(fact) ||
+        (sourceContractV12 && hasScopedTerminalConstraintLabel(fact)),
+    );
     const combined = distinct.map((point) => {
       const rating = ratings.find((item) => item.id === point.id);
       const current = acCurrents.find((item) => item.id === point.id);
@@ -1379,6 +1389,7 @@ function auxiliaryValue(
         sourceRefId(facts[0]),
         additional,
         (fact) => allowOwnedRow(fact, terminalHeadings),
+        sourceContractV12,
       );
       if (!constraints) return undefined;
       const earth =
@@ -1780,6 +1791,7 @@ export function composeComponentStructure(
   sourceContractV8 = false,
   sourceContractV10 = false,
   sourceContractV11 = false,
+  sourceContractV12 = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
@@ -1947,7 +1959,8 @@ export function composeComponentStructure(
     const values = new Set(facts.map(readBatteryChemistry));
     return values.size === 1 ? [...values][0] : undefined;
   }
-  if (isAuxiliaryRoot(target)) return auxiliaryValue(target, facts, sourceContractV4);
+  if (isAuxiliaryRoot(target))
+    return auxiliaryValue(target, facts, sourceContractV4, sourceContractV12);
   const isGeneration = (fact: QualifiedFactArtifact) =>
     generationLabel.test(fact.metadata.source_label?.trim() ?? '');
   const isStorage = (fact: QualifiedFactArtifact) =>
@@ -2014,6 +2027,7 @@ export function productionComponentProposals(
   sourceContractV8 = false,
   sourceContractV10 = false,
   sourceContractV11 = false,
+  sourceContractV12 = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -2294,8 +2308,22 @@ export function productionComponentProposals(
   }
   const pointRows = auxiliaryRows.find(([target]) => target === 'connection_points')![1];
   const pointOwners = pointRows.map(readPhysicalPoint).filter((point) => point !== undefined);
+  const scopedPoints = new Set(
+    sourceContractV12 ? all.map(scopedTerminalPointId).filter(Boolean) : [],
+  );
+  const competingAcPoints = new Set(
+    all.flatMap((fact) => {
+      const id = acTerminalRatingLabel.exec(labels(fact))?.[1].toLowerCase();
+      return id && scopedPoints.has(id) ? [id] : [];
+    }),
+  );
+  const competing = (fact: QualifiedFactArtifact) => {
+    const id =
+      scopedTerminalPointId(fact) ?? acTerminalRatingLabel.exec(labels(fact))?.[1].toLowerCase();
+    return id !== undefined && competingAcPoints.has(id);
+  };
   const currentRows = sourceContractV4
-    ? all.filter((fact) => acTerminalRatingLabel.test(labels(fact)))
+    ? all.filter((fact) => acTerminalRatingLabel.test(labels(fact)) && !competing(fact))
     : [];
   if (
     currentRows.length &&
@@ -2366,7 +2394,9 @@ export function productionComponentProposals(
     extended
       ? all.filter(
           (fact) =>
-            hasTerminalConstraintLabel(fact) && (sourceContractV5 || !hasTimedDcServiceLabel(fact)),
+            (hasTerminalConstraintLabel(fact) &&
+              (sourceContractV5 || !hasTimedDcServiceLabel(fact))) ||
+            (sourceContractV12 && hasScopedTerminalConstraintLabel(fact) && !competing(fact)),
         )
       : [],
     pointOwners,
@@ -2376,6 +2406,7 @@ export function productionComponentProposals(
     (point, fact, domain) =>
       ports.every((row) => row.source_capture.digest === fact.source_capture.digest) &&
       !!portValues?.some((port) => port.id === point.port_id && port.domain === domain),
+    sourceContractV12,
   );
   pointRows.push(...constraints.projected);
   const thermalRows = extended
@@ -2737,7 +2768,10 @@ export function productionComponentProposals(
       sourceContractV8 ? all.filter((fact) => pureAxisLabel.test(labels(fact))) : [],
     ],
     ['battery_discharge_service.timed', partialTimed],
-    ['connection_points.constraints', constraints.held],
+    [
+      'connection_points.constraints',
+      [...constraints.held, ...(sourceContractV12 ? all.filter(competing) : [])],
+    ],
     [
       'conductive_relationships.voltage',
       contactRatingHeld.filter((fact) => contactVoltageLabel.test(labels(fact))),
@@ -2767,6 +2801,11 @@ export function productionComponentProposals(
     'connection_points',
     pointRows,
     sourceContractV4,
+    false,
+    false,
+    false,
+    false,
+    sourceContractV12,
   ) as unknown as ComponentLibraryRecord['connection_points'];
   const contacts = composeComponentStructure(
     'conductive_relationships',
@@ -2877,6 +2916,7 @@ export function productionComponentProposals(
               chemistryContract,
             (sourceContractV10 && dischargeContract) || recommendationContract,
             sourceContractV11,
+            sourceContractV12,
           )
         : undefined;
       if (target === 'power_paths' || target === 'capabilities') {
@@ -3224,31 +3264,35 @@ export function productionComponentProposals(
                                               )
                                             ? COMPONENT_CONSTRAINTS_REVISION
                                             : COMPONENT_STRUCTURE_REVISION,
-          ...(target === 'ac_equipment' &&
-          proposed &&
-          (proposed as Record<string, JsonValue>).rating_environment_basis
-            ? { rule_version: AC_RATING_ENVIRONMENT_REVISION }
-            : recommendationContract || target === 'ports.recommended_operating_current'
-              ? { rule_version: PORT_RECOMMENDATION_COMPOSITION_REVISION }
-              : chemistryContract
-                ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
-                : pureAssemblyContract
-                  ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
-                  : sourceContractV8 && target === 'battery_discharge_service'
-                    ? {
-                        rule_version: sourceContractV10
-                          ? PUBLISHED_DISCHARGE_CONDITIONS_REVISION
-                          : FITTED_DISCHARGE_COMPOSITION_REVISION,
-                      }
-                    : sourceContractV7 &&
-                        target.startsWith('battery_discharge_service') &&
-                        facts.some(
-                          (fact) =>
-                            recurringDischargeLabel.test(labels(fact)) ||
-                            readDischarge(fact, true)?.value === 'requires_observed_permission',
-                        )
-                      ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
-                      : {}),
+          ...(sourceContractV12 &&
+          target.startsWith('connection_points') &&
+          facts.some(hasScopedTerminalConstraintLabel)
+            ? { rule_version: TERMINAL_ATTRIBUTE_SCOPE_REVISION }
+            : target === 'ac_equipment' &&
+                proposed &&
+                (proposed as Record<string, JsonValue>).rating_environment_basis
+              ? { rule_version: AC_RATING_ENVIRONMENT_REVISION }
+              : recommendationContract || target === 'ports.recommended_operating_current'
+                ? { rule_version: PORT_RECOMMENDATION_COMPOSITION_REVISION }
+                : chemistryContract
+                  ? { rule_version: BATTERY_CHEMISTRY_COMPOSITION_REVISION }
+                  : pureAssemblyContract
+                    ? { rule_version: PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION }
+                    : sourceContractV8 && target === 'battery_discharge_service'
+                      ? {
+                          rule_version: sourceContractV10
+                            ? PUBLISHED_DISCHARGE_CONDITIONS_REVISION
+                            : FITTED_DISCHARGE_COMPOSITION_REVISION,
+                        }
+                      : sourceContractV7 &&
+                          target.startsWith('battery_discharge_service') &&
+                          facts.some(
+                            (fact) =>
+                              recurringDischargeLabel.test(labels(fact)) ||
+                              readDischarge(fact, true)?.value === 'requires_observed_permission',
+                          )
+                        ? { rule_version: RECURRING_DISCHARGE_COMPOSITION_REVISION }
+                        : {}),
           rationale:
             proposed === undefined
               ? 'Incomplete or competing source members, publication scopes or referenced ports require review.'

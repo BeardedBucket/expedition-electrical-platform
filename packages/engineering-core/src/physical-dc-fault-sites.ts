@@ -175,9 +175,17 @@ export function physicalFaultSites(
   }
   const faultTerminal = (pole: PhysicalPole): Part[] => {
     if (!pole.point_id) return [];
-    const point = componentFor(pole.instance_id).connection_points?.find(
-      ({ id }) => id === pole.point_id,
-    );
+    const record = componentFor(pole.instance_id);
+    const point = record.connection_points?.find(({ id }) => id === pole.point_id);
+    const rating =
+      context.currentTerminalRatings && point
+        ? context.qualifyTerminal(
+            record,
+            `connection_points.${point.id}.termination_rating`,
+            point.termination_rating,
+            undefined,
+          )?.rating
+        : point?.termination_rating;
     return [
       {
         kind: 'fault_terminal',
@@ -185,7 +193,7 @@ export function physicalFaultSites(
         instance_id: pole.instance_id,
         conductor: pole.conductor,
         point_id: pole.point_id,
-        ...terminalLimits(point?.termination_rating),
+        ...terminalLimits(rating),
       },
     ];
   };
@@ -336,9 +344,18 @@ export function physicalSectionParts(
             : {}),
         },
         ...leg.contacts.map((row) => {
-          const point = context
-            .componentFor(row.instance_id)
-            .connection_points?.find(({ id }) => id === row.point_id);
+          const record = context.componentFor(row.instance_id);
+          const point = record.connection_points?.find(({ id }) => id === row.point_id);
+          const rating =
+            context.currentTerminalRatings && point
+              ? context.qualifyTerminal(
+                  record,
+                  `connection_points.${point.id}.termination_rating`,
+                  point.termination_rating,
+                  applicable?.ambient_c,
+                  evidence,
+                )?.rating
+              : point?.termination_rating;
           return {
             kind: 'field_contact' as const,
             id: pointKey(row.instance_id, row.point_id, pole),
@@ -347,7 +364,7 @@ export function physicalSectionParts(
             point_id: row.point_id,
             resistance_ohm: row.resistance_ohm,
             full_current_only: cable.length > 1,
-            ...terminalLimits(point?.termination_rating),
+            ...terminalLimits(rating),
           };
         }),
         ...leg.ties.flatMap(({ instance_id, relationship_id, point_id, evidence }) =>

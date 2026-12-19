@@ -11139,6 +11139,17 @@
       },
       "additionalProperties": false
     },
+    "terminalAttributeConditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "ambient_c": { "$ref": "#/$defs/installedCircuitTerminalRating/properties/ambient_c" },
+        "additional_conditions": {
+          "$ref": "#/$defs/installedCircuitTerminalRating/properties/additional_conditions"
+        }
+      }
+    },
     "installedCircuitTerminalRating": {
       "type": "object",
       "required": ["source_ref_ids"],
@@ -11243,6 +11254,24 @@
         "continuous_a": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "attribute_conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "materials": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "area_mm2": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "insulation_types": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "torque_nm": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "rating_temperature_c": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "maximum_temperature_c": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "mating_family": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "working_voltage_v": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "service_transient": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "withstand_a2s": { "$ref": "#/$defs/terminalAttributeConditions" }
+          }
         },
         "attribute_source_ref_ids": {
           "type": "object",

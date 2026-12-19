@@ -1,5 +1,52 @@
 # Engineering product contract audit
 
+## Fitted terminal rating applicability
+
+The physical terminal identity, product duties, conductor fit and installed
+environment have different owners. A verified terminal may publish a common
+operating scope and separate conditions for individual assertions. The
+`attribute_conditions` map records the latter on the existing terminal rating.
+Separate provenance alone does not detach an assertion from a genuinely shared
+condition. An opaque row condition withholds the whole row. An opaque
+attribute condition withholds only its named assertion. Exact topology and
+other independently established installation requirements remain in effect.
+
+The shared terminal applicability evaluator uses the fitted ambient supplied by
+the consuming decision. It does not infer ambient from a manufacturer rating
+or from conductor temperature. A scoped current, transient or fault rating
+outside its ambient interval supplies no credit. Applicable independent
+voltage and torque limits still compare against actual fit. Where an electrical
+duty has no additional ambient condition, the fitted proof retains the rating
+and records an advisory. It cannot supply independent conductor capability,
+permission to energize, clearing evidence, or installation approval.
+
+The selected terminal rating is projected before use by cable and attachment
+selection, fitted DC resistance networks, native AC and DC service and fault
+proofs, storage strings, PV field terminations, practical installation and
+protection coverage. Current design and recommendation admission select the
+terminal interpretation and retain it in their portable artifacts. Exact replay
+uses the recorded selector. Earlier designs, recommendations and installed
+passports continue to reconstruct their prior interpretation without rewriting
+the product record or the archive.
+
+Ingestion preparation v12 adds an exact terminal continuous-current statement
+with a stated ambient interval. It requires the named point and its same-edition
+logical port with the correct electrical domain. Conflicting current statements
+are withheld for review, while separately supported terminal fields retain
+their normal promotion path. The scope travels through canonical admission and
+separate engineering verification. Recorded earlier preparation revisions still
+use their original grammar. Unsupported prose remains reviewable evidence.
+
+The installed monitor compares an accuracy assertion only after confirming its
+DC measurement domain, denominator and any specified external shunt. A range
+or ambient condition affects the comparison only when the publication states
+it. The observed sample is still required. A full-scale claim also needs its
+source scale, and the independent calibration requirement remains visible.
+Withheld current-content verification withholds the accuracy and measurement
+ceiling. The v4 operating diagnostic records the condition evidence and
+advisories. Older operating artifacts and recommendation handoffs retain their
+recorded comparison on replay.
+
 Use the [engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
 for current acceptance. The checkpoint tables and published receipt identities
 below remain historical evidence. The inherited member inventory is the

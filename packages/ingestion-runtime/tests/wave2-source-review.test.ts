@@ -107,16 +107,22 @@ function intent(p: ReviewReadyProductionIngest): HumanAdjudicationIntent {
   };
 }
 describe('Wave 2 native source to durable human correction', () => {
-  it.each(['external shunt', 'direct current'] as const)(
+  it.each(['external shunt', 'direct current', 'direct current without ambient'] as const)(
     'admits an independently reviewed shunt measurement scope or direct path through the installed monitor consumer (%s)',
     async (path) => {
-      const direct = path === 'direct current';
-      const [model, part] = direct ? ['Juniper Panel Meter', 'JM-10'] : ['Birch Gauge', 'BG-18'];
+      const direct = path !== 'external shunt';
+      const conditioned = path !== 'direct current without ambient';
+      const [model, part] = !conditioned
+        ? ['Juniper Lantern Meter', 'JM-11']
+        : direct
+          ? ['Juniper Panel Meter', 'JM-10']
+          : ['Birch Gauge', 'BG-18'];
       const rows = direct
         ? [
             [
               'Accuracy of current measurement',
-              '±0.08 % of reading; range -10 to 10 A; ambient 10 to 40 °C',
+              '±0.08 % of reading; range -10 to 10 A' +
+                (conditioned ? '; ambient 10 to 40 °C' : ''),
             ],
             ['Measurement circuit domain', 'DC'],
           ]
@@ -173,7 +179,7 @@ describe('Wave 2 native source to durable human correction', () => {
             : 'add',
           disposition: 'ready',
           rationale: direct
-            ? 'The direct measurement specification gives the DC quantity, denominator, range and ambient.'
+            ? 'The direct measurement specification names the DC quantity and denominator and retains every condition stated in the source.'
             : 'The manual gives exact accuracy, separate shunt transfer, circuit domain and measurement ceiling.',
           statements: suggestions.map(({ statement }) => statement),
         },
@@ -219,7 +225,7 @@ describe('Wave 2 native source to durable human correction', () => {
       type Monitoring = NonNullable<
         Parameters<typeof bindInstalledOperating>[2]['uses'][number]['monitoring']
       >;
-      const compare = (monitoring: Monitoring) =>
+      const compare = (monitoring: Monitoring, sourceRecord = record) =>
         bindInstalledOperating(
           {
             architecture: {
@@ -253,7 +259,7 @@ describe('Wave 2 native source to durable human correction', () => {
             },
             assumptions: [],
           },
-          [record],
+          [sourceRecord],
           {
             version: 'installed-operating-scenario.v1',
             uses: [
@@ -277,17 +283,41 @@ describe('Wave 2 native source to durable human correction', () => {
         const scoped = compare(current);
         const strict = compare({ ...current, max_error_percent: 0.05 });
         const outside = compare({ ...current, measured_value: 11 });
+        const missingAmbient = compare({ ...current, temperature_c: undefined });
+        const pendingAuthority = compare(current, pending.record as typeof record);
         expect(status(scoped, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
         expect(status(strict, 'measurement_accuracy_bound')).toBe('BLOCKED');
         expect(status(outside, 'measurement_accuracy_conditions_applicability_unknown')).toBe(
           'UNRESOLVED',
         );
-        captureEngineeringProof('ordinary-fitted-monitor-direct-current', {
-          publication: source,
-          approval,
-          record,
-          outcomes: { scoped, strict, outside },
-        });
+        expect(status(pendingAuthority, 'measurement_accuracy_authority_unresolved')).toBe(
+          'UNRESOLVED',
+        );
+        expect(status(pendingAuthority, 'measurement_accuracy_bound')).toBeUndefined();
+        if (conditioned)
+          expect(
+            status(missingAmbient, 'measurement_accuracy_conditions_applicability_unknown'),
+          ).toBe('UNRESOLVED');
+        else {
+          expect(status(missingAmbient, 'measurement_accuracy_bound')).toBe('ELIGIBLE');
+          expect(missingAmbient.warnings).toContainEqual(
+            expect.objectContaining({
+              code: 'published_rating_conditions_unstated',
+              instance_id: 'monitor',
+            }),
+          );
+        }
+        captureEngineeringProof(
+          conditioned
+            ? 'ordinary-fitted-monitor-direct-current'
+            : 'ordinary-fitted-monitor-unstated-ambient',
+          {
+            publication: source,
+            approval,
+            record,
+            outcomes: { scoped, strict, outside, missingAmbient, pendingAuthority },
+          },
+        );
         return;
       }
       const current: Monitoring = {

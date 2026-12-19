@@ -3,6 +3,7 @@ import { currentFittedOperatingModel } from './fitted-operating-model.js';
 import { overlappingFittedReturns } from './fitted-return-ownership.js';
 import { directionalDcRating } from './directional-dc-conversion.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import { designTerminalRating } from './terminal-rating-applicability.js';
 import type { ComponentLogicalPort } from './component-library.js';
 import type { DcDemandCase, DcDesignInput } from './dc-system-design-contracts.js';
 import { wirePeaks, type fitDcDesign } from './dc-system-design-fitting.js';
@@ -110,10 +111,11 @@ export function fittedDcOperation(
     for (const term of terms) {
       const binding = bindingFor(term.endpoint_id);
       const record = instances.get(binding?.instance_id ?? term.endpoint_id);
+      const point = record?.connection_points?.find((point) => point.id === term.point_id);
       const rating =
-        record &&
-        hasCurrentCanonicalVerification(record) &&
-        record.connection_points?.find((point) => point.id === term.point_id)?.termination_rating;
+        input.published_rating_basis === 'published-rating-applicability.v2' && record
+          ? designTerminalRating(record, point, input.installation.ambient_c)
+          : record && hasCurrentCanonicalVerification(record) && point?.termination_rating;
       const matches = scope.field_contacts.filter(
         (row) => row.mating_family === term.mating_family && row.material === leg.material,
       );

@@ -423,6 +423,137 @@ const check = (f: Fixture, id: string) =>
   f.run().decisions.find((d) => d.id === 'circuit:protect:' + id)!;
 describe('fitted branch protection and wiring in Phase 3', () => {
   it.each(['dc', 'ac'] as const)(
+    'applies an ordinary %s terminal current rating only within its explicitly published ambient scope',
+    async (domain) => {
+      const dc = domain === 'dc';
+      const label = domain.toUpperCase();
+      const ports = ['input', 'return'] as const;
+      const rows = ports.flatMap((port): [string, string][] => [
+        [`${label} input power port ${port}`, dc ? '22 to 27 VDC' : '118 to 123 VAC'],
+        [`Connection point ${port} on port ${port}`, 'Field conductor terminal'],
+        [
+          `Terminal ${port}: conductor role`,
+          port === 'input' ? (dc ? 'Positive' : 'Line') : dc ? 'Negative' : 'Neutral',
+        ],
+        [`Connection point ${port} tightening torque`, '1 to 2 N·m'],
+        [`Terminal ${port}: conductor area`, '1.5 to 6 mm²'],
+        [`Terminal ${port}: conductor materials`, 'Copper'],
+        [`Terminal ${port}: insulation types`, 'fixture-insulation'],
+        [`Terminal ${port}: terminal rating temperature`, '75 °C'],
+        [`Terminal ${port}: maximum conductor temperature`, '90 °C'],
+        [`Terminal ${port}: terminal mating family`, 'fixture-lug'],
+        [`Terminal ${port}: working ${label} voltage`, dc ? '27 VDC' : '123 VAC'],
+        [
+          `Terminal ${port}: continuous ${label} current at ambient`,
+          `15 ${dc ? 'A' : 'A RMS'} at 10 to 35 °C`,
+        ],
+        [`Terminal ${port}: ${label} fault energy withstand`, '500 A²s'],
+      ]);
+      const prepare = (revision?: 'engineering-ingestion-contract.v11') =>
+        prepareHtmlProduct('Junco Load Termination', 'SINK', rows, 'Fixture', 'metadata', revision);
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-terminal-rating-'));
+      try {
+        const legacy = await prepare('engineering-ingestion-contract.v11');
+        expect(legacy.bridge.candidate?.component_data.connection_points).not.toContainEqual(
+          expect.objectContaining({
+            termination_rating: expect.objectContaining({ continuous_a: 15 }),
+          }),
+        );
+        const current = await prepare();
+        expect(current.preparation_revision).toBe('engineering-ingestion-contract.v12');
+        const ordinary = await admitTestProduct(current, root, {
+          approved_fields: ['ports', 'connection_points', 'physical_connection_model'],
+          category: 'other',
+          product_role: 'other',
+        });
+        expect(ordinary.verified.connection_points?.find(({ id }) => id === 'input')).toMatchObject(
+          {
+            termination_rating: {
+              continuous_a: 15,
+              torque_nm: { min: 1, max: 2 },
+              attribute_conditions: { continuous_a: { ambient_c: { min: 10, max: 35 } } },
+            },
+          },
+        );
+        const evaluate = (
+          ambient: number | undefined,
+          torque: number,
+          record = ordinary.verified,
+        ) => {
+          const f = fixture(domain, 'breaker');
+          if (ambient === undefined) delete f.circuit.ambient_c;
+          else f.circuit.ambient_c = ambient;
+          f.circuit.runs[0]!.terminations![1]!.torque_nm = torque;
+          return evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        };
+        const decision = (value: ReturnType<typeof evaluate>) =>
+          value.decisions.find(
+            ({ id }) => id === 'termination:protect:protected-wire:forward:sink.input',
+          );
+        const covered = evaluate(25, 1.5);
+        const missing = evaluate(undefined, 1.5);
+        const outside = evaluate(40, 1.5);
+        const incompatible = evaluate(undefined, 3);
+        const unverified = evaluate(25, 1.5, ordinary.unverified);
+        expect(decision(covered)).toMatchObject({
+          inputs: {
+            checks: {
+              continuous: 'satisfied',
+              torque: 'satisfied',
+              working_voltage: 'satisfied',
+            },
+          },
+        });
+        for (const held of [missing, outside])
+          expect(decision(held)).toMatchObject({
+            status: 'unresolved',
+            inputs: {
+              checks: {
+                continuous: 'unresolved',
+                torque: 'satisfied',
+                working_voltage: 'satisfied',
+              },
+            },
+          });
+        expect(decision(incompatible)).toMatchObject({
+          status: 'blocked',
+          inputs: {
+            checks: {
+              continuous: 'unresolved',
+              torque: 'blocked',
+            },
+          },
+        });
+        expect(decision(unverified)).toMatchObject({
+          inputs: {
+            checks: {
+              continuous: 'unresolved',
+              torque: 'unresolved',
+            },
+          },
+        });
+        expect(parseEngineeringPassport(serializeEngineeringPassport(covered))).toEqual(covered);
+        captureEngineeringProof(`ordinary-fitted-${domain}-terminal-rating-scope`, {
+          review: ordinary.review,
+          covered,
+          missing,
+          outside,
+          incompatible,
+          unverified,
+        });
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+    // Each case executes five Passports and verifies an exact replay. Under
+    // the concurrent full suite the DC fixture exceeded the default five seconds.
+    30_000,
+  );
+
+  it.each(['dc', 'ac'] as const)(
     'uses an independently verified ordinary fuse-holder assembly on the fitted %s fuse',
     async (domain) => {
       const f = fixture(domain, 'fuse');

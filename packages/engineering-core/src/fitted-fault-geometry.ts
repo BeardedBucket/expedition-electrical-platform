@@ -75,6 +75,18 @@ export function fittedFaultGeometry(
       const instance = binding?.instance_id ?? term.endpoint_id;
       const record = context.instances.has(instance) ? context.componentFor(instance) : undefined;
       const point = record?.connection_points?.find(({ id }) => id === term.point_id);
+      const thermal = conductor.thermal;
+      const ambient =
+        thermal && projectWitness(context, thermal.assumption_id) ? thermal.ambient_c : undefined;
+      const rating =
+        context.currentTerminalRatings && record && point
+          ? context.qualifyTerminal(
+              record,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              ambient,
+            )?.rating
+          : point?.termination_rating;
       const rows = basis.contacts.filter(
         ({ mating_family, material }) =>
           mating_family === term.mating_family && material === conductor.material,
@@ -84,7 +96,7 @@ export function fittedFaultGeometry(
         !point ||
         !term.mating_verified ||
         !context.canUse(record, 'connection_points.' + point.id) ||
-        point.termination_rating?.mating_family !== term.mating_family ||
+        rating?.mating_family !== term.mating_family ||
         (binding &&
           ((point.port_id !== undefined && point.port_id !== binding.port_id) ||
             !record.physical_connection_model?.groups.some(

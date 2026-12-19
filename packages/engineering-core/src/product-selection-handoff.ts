@@ -134,6 +134,7 @@ export const bindProductSelection = (
      */
     readonly project_demand_schedules?: readonly ExactDemandSchedule[];
   } = {},
+  currentMeasurementRatings = true,
 ): {
   input: WholeSystemEvaluationInput;
   catalog: readonly ComponentLibraryRecord[];
@@ -655,7 +656,12 @@ export const bindProductSelection = (
   // Preserve every earlier architecture/selection/PV hold before applying the
   // exact operating requirement gate. This adds no ports, wiring or chosen roles.
   const operatingBinding = options.installed_operating
-    ? bindInstalledOperating(pvBinding?.bound_input ?? input, catalog, options.installed_operating)
+    ? bindInstalledOperating(
+        pvBinding?.bound_input ?? input,
+        catalog,
+        options.installed_operating,
+        currentMeasurementRatings,
+      )
     : undefined;
   const sourceDraftBinding = options.installed_source_drafts
     ? bindInstalledSourceDrafts(

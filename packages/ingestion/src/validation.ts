@@ -30,6 +30,7 @@ import {
 import {
   composeComponentStructure,
   AC_RATING_ENVIRONMENT_REVISION,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
@@ -691,6 +692,8 @@ export const validateProductCandidate = (
               fact.normalization?.method_version !== BATTERY_CHEMISTRY_COMPOSITION_REVISION) &&
             (field !== 'ports' ||
               fact.normalization?.method_version !== PORT_RECOMMENDATION_COMPOSITION_REVISION) &&
+            (field !== 'connection_points' ||
+              fact.normalization?.method_version !== TERMINAL_ATTRIBUTE_SCOPE_REVISION) &&
             (field !== 'battery_discharge_service' ||
               (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
                 fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION &&
@@ -716,6 +719,7 @@ export const validateProductCandidate = (
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
                 AC_RATING_ENVIRONMENT_REVISION,
+                TERMINAL_ATTRIBUTE_SCOPE_REVISION,
                 GENERATION_COMPOSITION_REVISION,
                 STORAGE_COMPOSITION_REVISION,
               ].some((revision) =>
@@ -743,6 +747,9 @@ export const validateProductCandidate = (
               ),
               support.every(
                 (fact) => fact?.normalization?.method_version === AC_RATING_ENVIRONMENT_REVISION,
+              ),
+              support.every(
+                (fact) => fact?.normalization?.method_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION,
               ),
             )
           : undefined;

@@ -1,3 +1,4 @@
+import { designTerminalRating, hasTerminalRating } from './terminal-rating-applicability.js';
 import {
   architectureGenerationPolicy,
   generateArchitectures,
@@ -1415,6 +1416,9 @@ function evaluateCombination(
         usesCompleteFittedProof(input),
         volts,
         normal === 'charging_disabled',
+        input.published_rating_basis === 'published-rating-applicability.v2'
+          ? designTerminalRating
+          : undefined,
       );
       if (key) acOperatingPlans.set(key, fitted);
       return fitted;
@@ -2396,8 +2400,9 @@ function evaluateCombination(
         recommendationInput,
         undefined,
         exactOperatingSnapshot,
-        input.published_rating_basis === 'published-rating-applicability.v1',
-        input.published_rating_basis === 'published-rating-applicability.v1',
+        input.published_rating_basis !== undefined,
+        input.published_rating_basis !== undefined,
+        input.published_rating_basis === 'published-rating-applicability.v2',
       );
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
@@ -3168,14 +3173,17 @@ function buildDcDesign(request: DcDesignInput, current = false) {
       );
     });
   const ratedInput: DcDesignInput =
-    current &&
-    (snapshot.source?.reversible ||
-      snapshot.catalog.some(
-        (record) =>
-          record.engineering_profile?.functional_model?.version === 'functional-engineering.v2',
-      ))
-      ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v1' }
-      : operatingInput;
+    current && snapshot.catalog.some(hasTerminalRating)
+      ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v2' }
+      : current &&
+          (snapshot.source?.reversible ||
+            snapshot.catalog.some(
+              (record) =>
+                record.engineering_profile?.functional_model?.version ===
+                'functional-engineering.v2',
+            ))
+        ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v1' }
+        : operatingInput;
   const input: DcDesignInput = seriesVoltage
     ? {
         ...ratedInput,

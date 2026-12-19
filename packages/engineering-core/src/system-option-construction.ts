@@ -5,6 +5,7 @@ import {
   evaluateInstalledSnapshot,
 } from './whole-system-evaluator.js';
 import { currentCoincidentDcInput } from './operating-point-contract.js';
+import { currentTerminalRatingInput } from './terminal-rating-applicability.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import type {
   DeferredCandidate,
@@ -157,8 +158,14 @@ export const materializeSystemOption = (
   choice: SystemOptionChoice,
   currentCoincidentDc: boolean,
   currentRatingApplicability: boolean,
+  currentTerminalRatings: boolean,
 ) => {
-  const bound = bindProductSelection(source.selection, choice.bindings, source.handoff);
+  const bound = bindProductSelection(
+    source.selection,
+    choice.bindings,
+    source.handoff,
+    currentTerminalRatings,
+  );
   const { handoff } = source;
   const { installation, power_topology: topology } = bound.input.architecture;
   const instances = new Set(installation.component_instances?.map((instance) => instance.id));
@@ -191,8 +198,11 @@ export const materializeSystemOption = (
       throw new TypeError('PV handoff controller conflicts with the exact selected record.');
   }
   const input = currentCoincidentDc ? currentCoincidentDcInput(bound.input) : bound.input;
+  const rated = currentRatingApplicability
+    ? currentPublishedRatingInput(input, bound.catalog)
+    : input;
   const passport = evaluateInstalledSnapshot(
-    currentRatingApplicability ? currentPublishedRatingInput(input, bound.catalog) : input,
+    currentTerminalRatings ? currentTerminalRatingInput(rated, bound.catalog) : rated,
     bound.catalog,
   );
   const identity = { choice, passport_digest: passport.passport_digest };

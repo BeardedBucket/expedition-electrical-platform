@@ -16,6 +16,8 @@ import { validateComponentLibraryRecord } from './component-library.js';
 import { usesPhysicalDcFaultGeometry } from './dc-fault-contracts.js';
 import { hasPublishedPvOperatingBasis } from './pv-operating-voltage-publication.js';
 import { coincidentDcOperatingPoint } from './operating-point-contract.js';
+import { applicableTerminalRating, terminalRatingBasis } from './terminal-rating-applicability.js';
+import type { TerminalRating } from './installed-circuit.js';
 import { assertFittedRouteRealization } from './fitted-route-refinement.js';
 import {
   currentFittedOperatingModel,
@@ -444,6 +446,8 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis)
+    return 'installed-system-proof/1.39.0';
   if (
     input.requirements.functional_engineering?.rating_applicability ||
     input.architecture.power_topology.directional_rating_basis ||
@@ -524,19 +528,30 @@ export function installedProofRuleData(
           ],
         }
       : pointRules;
-  return input.requirements.functional_engineering?.rating_applicability ||
+  const applicableRules =
+    input.requirements.functional_engineering?.rating_applicability ||
     input.architecture.power_topology.directional_rating_basis ||
     input.architecture.power_topology.consumption_rating_basis ||
     usesSourceAcRatingEnvironment(input, snapshot)
+      ? {
+          ...protectionRules,
+          version: '1.38.0',
+          assumptions: [
+            ...('assumptions' in protectionRules ? protectionRules.assumptions : []),
+            'Source-qualified functional and directed DC decisions retain rating applicability and independent hard restrictions on the exact fitted operating point.',
+          ],
+        }
+      : protectionRules;
+  return input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis
     ? {
-        ...protectionRules,
-        version: '1.38.0',
+        ...applicableRules,
+        version: '1.39.0',
         assumptions: [
-          ...('assumptions' in protectionRules ? protectionRules.assumptions : []),
-          'Source-qualified functional and directed DC decisions retain rating applicability and independent hard restrictions on the exact fitted operating point.',
+          ...('assumptions' in applicableRules ? applicableRules.assumptions : []),
+          'Terminal assertions apply at the fitted point within their verified individual and shared conditions. Missing or out-of-scope duty supplies no rating credit.',
         ],
       }
-    : protectionRules;
+    : applicableRules;
 }
 
 function usesSourceAcRatingEnvironment(
@@ -993,12 +1008,111 @@ export const createInstalledSystemContext = (
   const getPort = (binding: InstalledPowerBinding): ComponentLogicalPort | undefined =>
     componentFor(binding.instance_id).ports?.find((port) => port.id === binding.port_id);
 
+  const currentTerminalRatings = topology.terminal_rating_basis === terminalRatingBasis;
+  // The exact immutable record and fitted ambient own a single projection
+  // within this evaluation, even when several fitted decisions reuse it.
+  const terminalRatings = new Map<
+    string,
+    Map<number | undefined, ReturnType<typeof applicableTerminalRating>>
+  >();
+  const qualifyTerminal = (
+    record: ComponentLibraryRecord,
+    path: string,
+    row: TerminalRating | undefined,
+    ambient: number | undefined,
+    factIds?: string[],
+  ) => {
+    if (!currentTerminalRatings || !row) return;
+    const key = record.id + ':' + path;
+    let points = terminalRatings.get(key);
+    if (!points) {
+      points = new Map();
+      terminalRatings.set(key, points);
+    }
+    const cached = points.has(ambient);
+    const canUse = (member: string) =>
+      canUseEngineeringPath(record, path + '.' + member, evaluationContext);
+    const verified = !cached && !evaluationContext && canUseEngineeringPath(record, path);
+    const qualified = cached
+      ? points.get(ambient)
+      : applicableTerminalRating(record, row, ambient, (attribute) => {
+          const local =
+            attribute === 'ambient_c' || attribute === 'domain'
+              ? undefined
+              : row.attribute_conditions?.[attribute];
+          return (
+            verified ||
+            (!!evaluationContext &&
+              canUse(attribute) &&
+              (!row.ambient_c || canUse('ambient_c')) &&
+              (!row.additional_conditions?.length || canUse('additional_conditions')) &&
+              (!local || canUse('attribute_conditions.' + attribute)))
+          );
+        });
+    if (factIds) {
+      // Canonical verification covers the entire content snapshot. Scope a
+      // custom grant's evidence to the individual assertions it could admit.
+      if (!evaluationContext) consume(record, path, row, factIds);
+      else {
+        consume(record, path + '.ambient_c', row.ambient_c, factIds, 'degC');
+        consume(record, path + '.additional_conditions', row.additional_conditions, factIds);
+        for (const { attribute } of qualified?.scope ?? []) {
+          consume(record, path + '.' + attribute, row[attribute], factIds);
+          if (attribute !== 'ambient_c' && attribute !== 'domain')
+            consume(
+              record,
+              path + '.attribute_conditions.' + attribute,
+              row.attribute_conditions?.[attribute],
+              factIds,
+            );
+        }
+      }
+    }
+    if (cached) return qualified;
+    points.set(ambient, qualified);
+    const groups = new Map<string, string[]>();
+    for (const { attribute, status, conditions } of qualified?.scope ?? []) {
+      if (status === 'unverified') continue;
+      const condition =
+        conditions.find(({ result }) => result === 'outside_scope') ??
+        conditions.find(({ result }) => result === 'unconfirmed') ??
+        conditions.find(({ result }) => result === 'unstated');
+      if (status === 'applicable' && !condition) continue;
+      const name =
+        !condition || (condition.result === 'unstated' && status !== 'applicable')
+          ? 'unconfirmed'
+          : condition.result;
+      const detail = condition?.published
+        ? attribute + ' ' + JSON.stringify(condition.published)
+        : attribute;
+      groups.set(name, [...(groups.get(name) ?? []), detail]);
+    }
+    for (const [name, fields] of groups)
+      warnings.push({
+        code: 'published_rating_conditions_' + name,
+        message:
+          record.id +
+          ' ' +
+          path +
+          ' has ' +
+          name +
+          ' conditions for ' +
+          fields.join(', ') +
+          '. Fitted ambient °C ' +
+          (ambient ?? 'unknown') +
+          '.',
+      });
+    return qualified;
+  };
+
   return {
     evaluationContext,
     projectPolicyAuthority,
     projectInstallation: trustedProjectInstallation(projectPolicyAuthority),
     canUse: (component: ComponentLibraryRecord, path: string) =>
       canUseEngineeringPath(component, path, evaluationContext),
+    currentTerminalRatings,
+    qualifyTerminal,
     request,
     topology,
     installation,

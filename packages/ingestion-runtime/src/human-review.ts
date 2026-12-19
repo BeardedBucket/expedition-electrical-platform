@@ -176,7 +176,9 @@ export function rebuildHumanPreparation(
   const structuralReview = facts.some(
     (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
   );
-  const sourceContractV11 = original.preparation_revision === 'engineering-ingestion-contract.v11';
+  const sourceContractV12 = original.preparation_revision === 'engineering-ingestion-contract.v12';
+  const sourceContractV11 =
+    sourceContractV12 || original.preparation_revision === 'engineering-ingestion-contract.v11';
   const sourceContractV10 =
     sourceContractV11 || original.preparation_revision === 'engineering-ingestion-contract.v10';
   const sourceContractV9 =
@@ -210,6 +212,7 @@ export function rebuildHumanPreparation(
     sourceContractV9,
     sourceContractV10,
     sourceContractV11,
+    sourceContractV12,
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,

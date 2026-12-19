@@ -4,6 +4,7 @@ import { acTerminal, qualifiedAcProfile } from './ac-design-fitting.js';
 import { solveSplitAssistNetwork, type SignedResistiveSection } from './ac-assist-network.js';
 import { coordinatedInverterIds, qualifyAcCoordination } from './ac-inverter-coordination.js';
 import { measuredAcNetwork } from './ac-measured-network.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
@@ -24,6 +25,7 @@ export function fittedParallelInverterPoint(
   plan: Plan,
   dcVoltage: number | undefined,
   event: boolean,
+  terminalRating?: TerminalRatingResolver,
 ) {
   if (plan.standby) return { ...plan, fitted_ac: { status: 'satisfied' as const } };
   const { requirements } = system;
@@ -54,7 +56,16 @@ export function fittedParallelInverterPoint(
     point.source !== 'inverter'
   )
     return hold('exact independently regulated common output and simultaneous sharing');
-  const network = measuredAcNetwork(system, point, catalog, basis, false, () => false, true);
+  const network = measuredAcNetwork(
+    system,
+    point,
+    catalog,
+    basis,
+    false,
+    () => false,
+    true,
+    terminalRating,
+  );
   const endpoint = (instance: string, portRole: string, conductor: (typeof poles)[number]) => {
     const record = catalog.get(
       system.equipment.find((row) => row.instance_id === instance)?.component_id ?? '',

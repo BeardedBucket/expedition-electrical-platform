@@ -860,14 +860,14 @@ function fullDutyParallelFit(
         if (duplicate) return ['blocked' as const];
         const record = context.componentFor(binding.instance_id);
         const point = record.connection_points?.find(({ id }) => id === term.point_id);
-        const rating = point?.termination_rating;
         const group = record.physical_connection_model?.groups.find(
           ({ port_id }) => port_id === binding.port_id,
         );
         if (
           !point ||
-          !rating ||
-          rating.additional_conditions?.length ||
+          (!context.currentTerminalRatings &&
+            (!point.termination_rating ||
+              point.termination_rating.additional_conditions?.length)) ||
           !group ||
           !context.canUse(record, 'connection_points.' + point.id) ||
           !context.canUse(record, 'physical_connection_model') ||
@@ -906,6 +906,14 @@ function fullDutyParallelFit(
             !conditions?.length,
         )?.value;
         const ambient = original.thermal!.ambient_c;
+        const rating = context.currentTerminalRatings
+          ? context.qualifyTerminal(
+              record,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              projectWitness(context, original.thermal!.assumption_id) ? ambient : undefined,
+            )?.rating
+          : point.termination_rating;
         const ampacity = correctedConductorAmpacity(original, (id) => projectWitness(context, id));
         if (ampacity === undefined) return ['unresolved' as const];
         const maximumNormal = Math.max(protectedCurrent, ampacity);
@@ -926,6 +934,7 @@ function fullDutyParallelFit(
               ambient,
               faultEnergy,
               maximumNormal,
+              context.currentTerminalRatings,
             ),
           ),
         ];
@@ -1030,7 +1039,15 @@ function feederApproachFit(
       if (!binding || !attachment?.point_id) return false;
       const model = context.componentFor(binding.instance_id);
       const point = model.connection_points?.find(({ id }) => id === attachment.point_id);
-      const rating = point?.termination_rating;
+      const rating =
+        context.currentTerminalRatings && point
+          ? context.qualifyTerminal(
+              model,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              proof.circuit.ambient_c,
+            )?.rating
+          : point?.termination_rating;
       const physical = model.physical_connection_model;
       return !!(
         point &&
@@ -1056,6 +1073,7 @@ function feederApproachFit(
             proof.circuit.ambient_c,
             undefined,
             nominal,
+            context.currentTerminalRatings,
           ),
         ).every(([key, status]) => key === 'fault_withstand' || status === 'satisfied')
       );

@@ -267,14 +267,23 @@ export function evaluatePracticalConnections(
       const proposed = terminals.get(key);
       if (proposed) used.add(key);
       const rating =
-        product &&
-        point &&
-        context.consume(
-          product,
-          'connection_points.' + point.id + '.termination_rating',
-          acTerminalRating(product, point),
-          [],
-        );
+        context.currentTerminalRatings && product && point
+          ? context.qualifyTerminal(
+              product,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              leg.thermal && projectWitness(context, leg.thermal.assumption_id)
+                ? leg.thermal.ambient_c
+                : undefined,
+            )?.rating
+          : product &&
+            point &&
+            context.consume(
+              product,
+              'connection_points.' + point.id + '.termination_rating',
+              acTerminalRating(product, point),
+              [],
+            );
       const subject = id + ':' + termination.endpoint_id;
       const match = proposed && proposed.point_id === termination.point_id;
       record(

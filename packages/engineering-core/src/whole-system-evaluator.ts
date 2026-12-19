@@ -17,6 +17,7 @@ import { currentCoincidentDcInput } from './operating-point-contract.js';
 import { currentPortRecommendationInput } from './logical-port-recommendations.js';
 import { currentUpstreamProtectionInput } from './distribution-upstream-protection.js';
 import { currentDirectionalRatingInput } from './directional-dc-conversion.js';
+import { currentTerminalRatingInput } from './terminal-rating-applicability.js';
 import {
   createInstalledSystemContext,
   statusOf,
@@ -70,22 +71,24 @@ export const evaluateInstalledSystem = (
   catalog: readonly ComponentLibraryRecord[],
   evaluationContext?: EngineeringEvaluationContext,
   projectPolicyAuthority?: ProjectPolicyAuthority,
+  currentTerminalRatings = true,
 ): EngineeringPassport => {
   assertPortableValue(input);
   const topology = input.architecture.power_topology;
   const current = currentFittedHandoff(topology);
-  return evaluateInstalledSnapshot(
-    currentPublishedRatingInput(
-      currentPortRecommendationInput(
-        currentCoincidentDcInput(
-          current === topology
-            ? input
-            : { ...input, architecture: { ...input.architecture, power_topology: current } },
-        ),
-        catalog,
+  const rated = currentPublishedRatingInput(
+    currentPortRecommendationInput(
+      currentCoincidentDcInput(
+        current === topology
+          ? input
+          : { ...input, architecture: { ...input.architecture, power_topology: current } },
       ),
       catalog,
     ),
+    catalog,
+  );
+  return evaluateInstalledSnapshot(
+    currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated,
     catalog,
     evaluationContext,
     projectPolicyAuthority,

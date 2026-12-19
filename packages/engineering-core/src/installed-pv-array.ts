@@ -624,9 +624,18 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
         );
         const physicalKey = JSON.stringify([assigned.instance_id, term.point_id]);
         const terminationRating = point?.termination_rating;
-        const qualifiedRating = terminationRating?.additional_conditions?.length
-          ? undefined
-          : terminationRating;
+        const qualifiedRating =
+          context.currentTerminalRatings && point
+            ? context.qualifyTerminal(
+                record,
+                `connection_points.${point.id}.termination_rating`,
+                terminationRating,
+                array.ambient_c,
+                facts,
+              )?.rating
+            : terminationRating?.additional_conditions?.length
+              ? undefined
+              : terminationRating;
         if (term.point_id && occupied.has(physicalKey)) return 'blocked' as const;
         if (term.point_id) occupied.add(physicalKey);
         const mapped =
@@ -701,6 +710,7 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
                 array.ambient_c,
                 faultEnergy,
                 normalA,
+                context.currentTerminalRatings,
               );
         return statusOf([
           verdict(mapped),

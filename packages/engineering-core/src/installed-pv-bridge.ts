@@ -253,11 +253,18 @@ export function evaluateInstalledPv(
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledPvScenario,
   evaluationContext?: EngineeringEvaluationContext,
+  currentTerminalRatings = true,
 ) {
   const binding = bindInstalledPv(input, catalog, scenario, evaluationContext);
   return {
     binding,
-    passport: evaluateInstalledSystem(binding.bound_input, catalog, evaluationContext),
+    passport: evaluateInstalledSystem(
+      binding.bound_input,
+      catalog,
+      evaluationContext,
+      undefined,
+      currentTerminalRatings,
+    ),
   };
 }
 export function replayInstalledPv(
@@ -265,7 +272,13 @@ export function replayInstalledPv(
   evaluationContext?: EngineeringEvaluationContext,
 ) {
   const b = raw.binding,
-    replayed = evaluateInstalledPv(b.input, b.catalog, b.scenario, evaluationContext);
+    replayed = evaluateInstalledPv(
+      b.input,
+      b.catalog,
+      b.scenario,
+      evaluationContext,
+      raw.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
+    );
   if (serializePassportValue(raw) !== serializePassportValue(replayed))
     throw new Error('Installed PV exact replay mismatch');
   return replayed;

@@ -43,6 +43,7 @@ import {
 import {
   productionComponentProposals,
   AC_RATING_ENVIRONMENT_REVISION,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   isProductionComponentStructure,
   COMPONENT_CONSTRAINTS_REVISION,
   BATTERY_BANK_COMPOSITION_REVISION,
@@ -133,6 +134,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
         AC_RATING_ENVIRONMENT_REVISION,
+        TERMINAL_ATTRIBUTE_SCOPE_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -163,6 +165,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
         AC_RATING_ENVIRONMENT_REVISION,
+        TERMINAL_ATTRIBUTE_SCOPE_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -180,6 +183,7 @@ export const buildProductionSemanticProposals = (
   retainCoefficientObservations = false,
   sourceContractV10 = false,
   sourceContractV11 = false,
+  sourceContractV12 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -268,6 +272,7 @@ export const buildProductionSemanticProposals = (
           sourceContractV8,
           sourceContractV10,
           sourceContractV11,
+          sourceContractV12,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

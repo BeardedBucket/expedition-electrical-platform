@@ -64,6 +64,10 @@ export interface TerminalRating {
   readonly attribute_source_ref_ids?: Readonly<
     Partial<Record<TerminalAttribute, readonly string[]>>
   >;
+  /** Conditions explicitly attached to one assertion by the publication. */
+  readonly attribute_conditions?: Readonly<
+    Partial<Record<Exclude<TerminalAttribute, 'ambient_c' | 'domain'>, TerminalConditions>>
+  >;
   readonly ambient_c?: Range;
   readonly additional_conditions?: readonly string[];
   readonly materials?: readonly string[];
@@ -79,7 +83,7 @@ export interface TerminalRating {
   readonly withstand_a2s?: number;
   readonly service_transient?: ServiceTransientLimit;
 }
-type TerminalAttribute =
+export type TerminalAttribute =
   | 'ambient_c'
   | 'materials'
   | 'area_mm2'
@@ -93,6 +97,11 @@ type TerminalAttribute =
   | 'continuous_a'
   | 'service_transient'
   | 'withstand_a2s';
+
+interface TerminalConditions {
+  readonly ambient_c?: Range;
+  readonly additional_conditions?: readonly string[];
+}
 
 interface Application extends PublishedBasis {
   readonly domain: 'dc' | 'ac';
@@ -426,6 +435,11 @@ export function circuitProtectionErrors(record: ComponentLibraryRecord): string[
     for (const [attribute, ids] of Object.entries(value.attribute_source_ref_ids ?? {}))
       if (!(attribute in value) || !owns(record, ids))
         errors.push(path + '.' + attribute + ': assertion or exact source reference missing');
+    for (const [attribute, conditions] of Object.entries(value.attribute_conditions ?? {})) {
+      if (!Object.hasOwn(value, attribute))
+        errors.push(path + '.' + attribute + ': scoped condition requires its exact assertion');
+      range(conditions.ambient_c, path + '.attribute_conditions.' + attribute + '.ambient_c');
+    }
     range(value.ambient_c, path + '.ambient_c');
     range(value.area_mm2, path + '.area_mm2');
     range(value.torque_nm, path + '.torque_nm');
@@ -584,6 +598,7 @@ export function circuitTerminationChecks(
   currentAmbient: number | undefined,
   totalClearingA2s?: number,
   continuousA?: number,
+  applicabilityResolved = false,
 ) {
   return {
     conductor_function: compare(
@@ -619,11 +634,17 @@ export function circuitTerminationChecks(
         ? leg.conductor_temperature_c <= rating.maximum_temperature_c
         : undefined,
     ),
-    ambient: compare(
-      rating?.ambient_c && currentAmbient !== undefined
-        ? within(currentAmbient, rating.ambient_c)
-        : undefined,
-    ),
+    // Current callers already intersect the published conditions with the
+    // fitted point. A missing ambient clause cannot become a second gate.
+    ...(!applicabilityResolved
+      ? {
+          ambient: compare(
+            rating?.ambient_c && currentAmbient !== undefined
+              ? within(currentAmbient, rating.ambient_c)
+              : undefined,
+          ),
+        }
+      : {}),
     continuous: compare(
       rating?.continuous_a !== undefined && continuousA !== undefined
         ? continuousA <= rating.continuous_a
@@ -1293,7 +1314,17 @@ export function evaluateInstalledCircuits(
         );
         // A fuse has contacts, while the holder owns the line/load wire terminations.
         // The holder rating applies only on the selected fuse edge's two bindings.
-        if (assembly && usableTerminal(model, assembly.termination))
+        if (assembly && context.currentTerminalRatings && evidence?.kind === 'fuse_holder') {
+          const path = `circuit_protection.assemblies.${evidence.assemblies.indexOf(assembly)}.termination`;
+          const rating = context.qualifyTerminal(
+            model,
+            path,
+            assembly.termination,
+            circuit.ambient_c,
+            ids,
+          );
+          evaluateRuns(rating?.rating);
+        } else if (assembly && usableTerminal(model, assembly.termination))
           evaluateRuns(assembly.termination);
         else evaluateRuns();
       }
@@ -1651,14 +1682,30 @@ export function evaluateInstalledCircuits(
               const holderSide =
                 !returning && t.endpoint_id === edge.to && !!holderTerminal && !!observedPoint;
               const rating = holderSide ? holderTerminal : observedPoint?.termination_rating;
-              const applicableRating =
-                holderSide ||
-                (model &&
-                  rating &&
-                  usableTerminal(model, rating) &&
-                  (mapped || (assigned && assigned !== 'unknown')))
-                  ? rating
+              const qualified =
+                context.currentTerminalRatings &&
+                !holderSide &&
+                model &&
+                observedPoint &&
+                (mapped || (assigned && assigned !== 'unknown'))
+                  ? context.qualifyTerminal(
+                      model,
+                      `connection_points.${observedPoint.id}.termination_rating`,
+                      rating,
+                      circuit.ambient_c,
+                      ids,
+                    )
                   : undefined;
+              const applicableRating =
+                context.currentTerminalRatings && !holderSide
+                  ? qualified?.rating
+                  : holderSide ||
+                      (model &&
+                        rating &&
+                        usableTerminal(model, rating) &&
+                        (mapped || (assigned && assigned !== 'unknown')))
+                    ? rating
+                    : undefined;
               limits.push({
                 owner,
                 current_a:
@@ -1695,6 +1742,7 @@ export function evaluateInstalledCircuits(
                   ? Math.max(clearing.maximum_a2s, overloadClearing.maximum_a2s)
                   : undefined,
                 circuit.continuous_load_a,
+                context.currentTerminalRatings,
               );
               const state = statusOf(Object.values(detail));
               decide(
@@ -1702,7 +1750,18 @@ export function evaluateInstalledCircuits(
                 state,
                 'installed_terminal_attributes',
                 'Electrical, fitted mechanical, thermal and fault predicates are evaluated independently.',
-                { endpoint: t.endpoint_id, point_id: t.point_id ?? null, checks: detail },
+                {
+                  endpoint: t.endpoint_id,
+                  point_id: t.point_id ?? null,
+                  checks: detail,
+                  ...(qualified
+                    ? {
+                        rating_applicability: qualified.scope.filter(
+                          ({ conditions, status }) => conditions.length || status !== 'applicable',
+                        ),
+                      }
+                    : {}),
+                },
                 ids,
                 [circuit.assumption_id],
               );

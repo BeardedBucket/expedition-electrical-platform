@@ -12,6 +12,7 @@ import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { fittedSeriesPowerCurrent } from './fitted-operating-losses.js';
 import { measuredAcNetwork } from './ac-measured-network.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 import { statusOf } from './nominal-domain-semantics.js';
 
 type Installation = Pick<
@@ -42,6 +43,7 @@ export function fittedPowerAssistPoint(
   dispatchedChargerW?: number,
   bankVoltage?: number,
   chargeDisabled = false,
+  terminalRating?: TerminalRatingResolver,
 ) {
   const { requirements: design } = system;
   const unavailable = (reason: string, status: PassportStatus = 'unresolved') => {
@@ -116,7 +118,16 @@ export function fittedPowerAssistPoint(
     )
   )
     return unavailable('independently established sinusoidal unity-power-factor assist conditions');
-  const network = measuredAcNetwork(system, point, catalog, measurements, false, () => false, true);
+  const network = measuredAcNetwork(
+    system,
+    point,
+    catalog,
+    measurements,
+    false,
+    () => false,
+    true,
+    terminalRating,
+  );
   const endpoint = (id: string, role: string, signal: (typeof signals)[number]) => {
     const record = records.get(id);
     const port = qualifiedAcProfile(record)?.ports[role];

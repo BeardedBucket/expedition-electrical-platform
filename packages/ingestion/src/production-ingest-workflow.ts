@@ -38,6 +38,7 @@ import { PV_COEFFICIENT_OBSERVATION_REVISION } from './production-pv-member-mean
 import {
   AC_RATING_ENVIRONMENT_REVISION,
   PORT_RECOMMENDATION_COMPOSITION_REVISION,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
 } from './production-component-structure.js';
 
@@ -66,7 +67,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v8'
     | 'engineering-ingestion-contract.v9'
     | 'engineering-ingestion-contract.v10'
-    | 'engineering-ingestion-contract.v11';
+    | 'engineering-ingestion-contract.v11'
+    | 'engineering-ingestion-contract.v12';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -79,7 +81,8 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v8'
         | 'engineering-ingestion-contract.v9'
         | 'engineering-ingestion-contract.v10'
-        | 'engineering-ingestion-contract.v11';
+        | 'engineering-ingestion-contract.v11'
+        | 'engineering-ingestion-contract.v12';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -118,9 +121,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV11 =
+  const sourceContractV12 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v11';
+    request.preparation_revision === 'engineering-ingestion-contract.v12';
+  const sourceContractV11 =
+    sourceContractV12 || request.preparation_revision === 'engineering-ingestion-contract.v11';
   const sourceContractV10 =
     sourceContractV11 || request.preparation_revision === 'engineering-ingestion-contract.v10';
   const sourceContractV9 =
@@ -323,26 +328,34 @@ export const prepareProductionIngestReview = async (
     sourceContractV9,
     sourceContractV10,
     sourceContractV11,
+    sourceContractV12,
   );
   // Record a newer rule only when it affects this package or was explicitly
   // selected for replay. Older packages retain their preparation identity.
   const revision =
-    request.preparation_revision === 'engineering-ingestion-contract.v11' ||
-    proposals.some(({ provenance }) => provenance.rule_version === AC_RATING_ENVIRONMENT_REVISION)
-      ? 'engineering-ingestion-contract.v11'
-      : request.preparation_revision === 'engineering-ingestion-contract.v10' ||
+    request.preparation_revision === 'engineering-ingestion-contract.v12' ||
+    proposals.some(
+      ({ provenance }) => provenance.rule_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+    )
+      ? 'engineering-ingestion-contract.v12'
+      : request.preparation_revision === 'engineering-ingestion-contract.v11' ||
           proposals.some(
-            ({ provenance }) =>
-              provenance.rule_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
-              provenance.rule_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
+            ({ provenance }) => provenance.rule_version === AC_RATING_ENVIRONMENT_REVISION,
           )
-        ? 'engineering-ingestion-contract.v10'
-        : request.preparation_revision === 'engineering-ingestion-contract.v9' ||
+        ? 'engineering-ingestion-contract.v11'
+        : request.preparation_revision === 'engineering-ingestion-contract.v10' ||
             proposals.some(
-              ({ provenance }) => provenance.rule_version === PV_COEFFICIENT_OBSERVATION_REVISION,
+              ({ provenance }) =>
+                provenance.rule_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+                provenance.rule_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
             )
-          ? 'engineering-ingestion-contract.v9'
-          : inheritedRevision;
+          ? 'engineering-ingestion-contract.v10'
+          : request.preparation_revision === 'engineering-ingestion-contract.v9' ||
+              proposals.some(
+                ({ provenance }) => provenance.rule_version === PV_COEFFICIENT_OBSERVATION_REVISION,
+              )
+            ? 'engineering-ingestion-contract.v9'
+            : inheritedRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,

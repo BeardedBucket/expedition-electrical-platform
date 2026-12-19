@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -249,7 +249,12 @@ describe('E6D completion qualification', () => {
             ['Connection point ' + point + ' on port ' + port, 'Field conductor terminal'],
             ['Terminal ' + point + ': conductor role', generic],
             ['Split AC port ' + port + ': ' + specific + ' terminal', point],
-            ['Terminal ' + point + ': continuous AC current', '45 A RMS'],
+            point === 'output.ac_line'
+              ? [
+                  'Terminal ' + point + ': continuous AC current at ambient',
+                  '45 A RMS at 0 to 45 °C',
+                ]
+              : ['Terminal ' + point + ': continuous AC current', '45 A RMS'],
             ['Terminal ' + point + ': working AC voltage', '300 VAC'],
             ['Terminal ' + point + ': AC fault energy withstand', '900 A²s'],
           ];
@@ -318,11 +323,10 @@ describe('E6D completion qualification', () => {
       source,
       'Fictional Larch Controls',
       'metadata',
-      'engineering-ingestion-contract.v4',
     );
     const root = await mkdtemp(join(tmpdir(), 'ordinary-timed-assist-'));
     try {
-      const ordinary = await admitTestProduct(prepared, root, {
+      const approval = {
         approved_fields: [
           'ports',
           'connection_points',
@@ -334,7 +338,15 @@ describe('E6D completion qualification', () => {
           'ac_equipment',
         ],
         category: 'other',
-        product_role: 'inverter_charger',
+        product_role: 'inverter_charger' as const,
+      };
+      const ordinary = await admitTestProduct(prepared, root, approval);
+      expect(
+        ordinary.verified.connection_points?.find(({ id }) => id === 'output.ac_line'),
+      ).toMatchObject({
+        termination_rating: {
+          attribute_conditions: { continuous_a: { ambient_c: { min: 0, max: 45 } } },
+        },
       });
       expect(ordinary.verified.ac_equipment?.power_assist).toMatchObject({
         timed_split_phase: { source: 'shore', duration_s: 2, minimum_repeat_interval_s: 60 },
@@ -480,7 +492,6 @@ describe('E6D completion qualification', () => {
           source.filter(([label]) => label !== 'Split AC pass-through: shore inverter isolation'),
           'Fictional Larch Controls',
           'table',
-          'engineering-ingestion-contract.v4',
         ),
         root,
         {
@@ -506,6 +517,32 @@ describe('E6D completion qualification', () => {
       expect(
         decision(bypassWithoutIsolation, 'installed-ac:isolation.shore.inverter')?.status,
       ).toBe('blocked');
+      const restrictedPath = join(root, 'restricted');
+      await mkdir(restrictedPath);
+      const restricted = await admitTestProduct(
+        await prepareHtmlProduct(
+          prepared.intake.product_model,
+          prepared.intake.manufacturer_part_number!,
+          source.map(([name, value]) => [
+            name,
+            name === 'Terminal output.ac_line: continuous AC current at ambient'
+              ? '45 A RMS at 0 to 10 °C'
+              : value,
+          ]),
+          prepared.intake.manufacturer,
+          'metadata',
+        ),
+        restrictedPath,
+        approval,
+      );
+      const outsideTerminalScope = evaluatedProduct(restricted.verified, associated);
+      expect(decision(outsideTerminalScope, fittedId)?.status).not.toBe('satisfied');
+      expect(outsideTerminalScope.result.warnings).toContainEqual(
+        expect.objectContaining({
+          code: 'published_rating_conditions_outside_scope',
+          message: expect.stringContaining('connection_points.output.ac_line.termination_rating'),
+        }),
+      );
       captureEngineeringProof('ordinary-fitted-timed-assist', {
         source,
         review: ordinary.review,
@@ -516,6 +553,8 @@ describe('E6D completion qualification', () => {
         pass_through_without_assist: bypassPassport,
         without_isolation_publication: withoutIsolation.review,
         absent_pass_through_isolation: decision(bypassWithoutIsolation, transferId),
+        restricted_terminal_publication: restricted.review,
+        outside_terminal_scope: outsideTerminalScope,
       });
     } finally {
       await rm(root, { recursive: true });

@@ -199,7 +199,18 @@ function stringNetwork(
         const instance = binding?.instance_id ?? term.endpoint_id;
         const record = context.instances.has(instance) && context.componentFor(instance);
         const point = record && record.connection_points?.find(({ id }) => id === term.point_id);
-        return point && point.termination_rating?.continuous_a;
+        if (!record || !point) return;
+        if (!context.currentTerminalRatings) return point.termination_rating?.continuous_a;
+        const ambient =
+          leg.thermal && projectWitness(context, leg.thermal.assumption_id)
+            ? leg.thermal.ambient_c
+            : undefined;
+        return context.qualifyTerminal(
+          record,
+          `connection_points.${point.id}.termination_rating`,
+          point.termination_rating,
+          ambient,
+        )?.rating.continuous_a;
       });
       if (
         conductor === undefined ||

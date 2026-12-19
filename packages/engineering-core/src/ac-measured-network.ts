@@ -5,6 +5,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { ServiceTransientLimit } from './circuit-sizing.js';
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { Termination } from './installed-circuit.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 
 type Conductor = 'ac_line' | 'ac_line_2' | 'ac_neutral';
 type Installation = Pick<InstalledAcSystem, 'equipment' | 'leads' | 'requirements'>;
@@ -20,6 +21,7 @@ export function measuredAcNetwork(
   scheduled: boolean,
   timely: (rating: ServiceTransientLimit | undefined) => boolean,
   complete: boolean,
+  terminalRating: TerminalRatingResolver = acTerminalRating,
 ) {
   const design = system.requirements;
   const equipment = new Map(
@@ -69,9 +71,10 @@ export function measuredAcNetwork(
       const record = equipment.get(term.endpoint_id);
       return (
         record &&
-        acTerminalRating(
+        terminalRating(
           record,
           record.connection_points?.find(({ id }) => id === term.point_id),
+          design.installation.ambient_c,
         )
       );
     });

@@ -1,6 +1,7 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { acDemand, coversAcRange } from './ac-design-operating.js';
-import { acTerminalRating, qualifiedAcProfile } from './ac-design-fitting.js';
+import { qualifiedAcProfile } from './ac-design-fitting.js';
+import { installedTerminalRating } from './terminal-rating-applicability.js';
 import { acPredicate } from './ac-rating-applicability.js';
 import { projectWitness } from './circuit-demand-evidence.js';
 import {
@@ -223,7 +224,7 @@ export function evaluateInstalledAcStartup(
       topology.source_protection?.physical_endpoints?.find((row) => row.endpoint_id === endpoint)
         ?.binding_id ?? '',
     );
-  const termRating = (term: Termination) => {
+  const termRating = (term: Termination, ambient: number | undefined) => {
     const binding = physical(term.endpoint_id);
     const record = binding
       ? componentFor(binding.instance_id)
@@ -235,12 +236,12 @@ export function evaluateInstalledAcStartup(
       record &&
       context.canUse(record, 'connection_points.' + term.point_id) &&
       term.mating_verified === true
-        ? acTerminalRating(record, point)
+        ? installedTerminalRating(context, record, point, ambient)
         : undefined;
     return rating;
   };
-  const termLimit = (term: Termination): CircuitLimit => {
-    const rating = termRating(term);
+  const termLimit = (term: Termination, ambient: number | undefined): CircuitLimit => {
+    const rating = termRating(term, ambient);
     return {
       owner: term.endpoint_id + '/' + (term.point_id ?? '?'),
       evidence_id: rating?.source_ref_ids.join(',') ?? 'unestablished',
@@ -449,8 +450,8 @@ export function evaluateInstalledAcStartup(
       const cableProofs = string.wires.map((wire) =>
         qualifyCircuitServiceEvent(event(currentA), [
           legLimit(wire.id, wire.leg),
-          termLimit(wire.from),
-          termLimit(wire.to),
+          termLimit(wire.from, assembly.ambient_c),
+          termLimit(wire.to, assembly.ambient_c),
         ]),
       );
       const dropOhms = string.wires.map((wire) => resistance(wire.leg));
@@ -586,9 +587,15 @@ export function evaluateInstalledAcStartup(
         ? [run.outgoing]
         : undefined;
     const terms = [...(run?.terminations ?? []), ...(run?.return_terminations ?? [])];
+    const ambientAt = (term: Termination) => {
+      const thermal = (term.conductor === 'negative' ? run?.return_leg : run?.outgoing)?.thermal;
+      return thermal && projectWitness(context, thermal.assumption_id)
+        ? thermal.ambient_c
+        : undefined;
+    };
     const proof = qualifyCircuitServiceEvent(event(current), [
       ...(pair ? pair.map((leg, index) => legLimit(id + '.' + index, leg)) : []),
-      ...terms.map(termLimit),
+      ...terms.map((term) => termLimit(term, ambientAt(term))),
     ]);
     const ohms = pair && pair.map(resistance);
     if (ohms && ohms.every((value) => value !== undefined))
@@ -604,7 +611,7 @@ export function evaluateInstalledAcStartup(
         ),
         proof.status,
         ...terms.map((term) => {
-          const rating = termRating(term);
+          const rating = termRating(term, ambientAt(term));
           return acPredicate(
             rating?.working_voltage_v === undefined || batteryMax === undefined
               ? undefined

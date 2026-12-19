@@ -13,12 +13,12 @@ import {
   acPointConductor,
   acSegmentConductors,
   acStockConductor,
-  acTerminalRating,
   fittedAcTermination,
   fixedAcEquipment,
   fixedAcProtectionMatchesInventory,
   qualifiedAcProfile,
 } from './ac-design-fitting.js';
+import { installedTerminalRating } from './terminal-rating-applicability.js';
 import { splitSignals } from './ac-split-phase.js';
 import {
   coordinatedInverterIds,
@@ -732,6 +732,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       completeAc,
       volts,
       topology.dc_dispatch?.normal_ac_dispatch === 'charging_disabled',
+      context.currentTerminalRatings
+        ? (record, terminal, ambient) => installedTerminalRating(context, record, terminal, ambient)
+        : undefined,
     );
   const plan = adjusted || nominalPlan;
   if (fitted) {
@@ -942,7 +945,18 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   const endpoint = (instance: string, port: string, conductor: FittedAcConductor) => {
     const record = records.get(instance);
-    const term = record && fittedAcTermination(record, { instance, port }, conductor);
+    const term =
+      record &&
+      fittedAcTermination(
+        record,
+        { instance, port },
+        conductor,
+        context.currentTerminalRatings
+          ? (product, terminal, ambient) =>
+              installedTerminalRating(context, product, terminal, ambient)
+          : undefined,
+        basis.ambient_c,
+      );
     return term?.point_id ? key(instance, term.point_id) : undefined;
   };
   const leads = new Map(system.leads.map((lead) => [lead.id, lead]));
@@ -1047,9 +1061,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const record = records.get(term.endpoint_id);
         const rating =
           record &&
-          acTerminalRating(
+          installedTerminalRating(
+            context,
             record,
             record.connection_points?.find((p) => p.id === term.point_id),
+            basis.ambient_c,
           );
         if (conductor !== 'protective_earth')
           currentLimits.push({
@@ -1071,6 +1087,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           basis.ambient_c,
           undefined,
           conductor === 'protective_earth' ? 0 : continuous,
+          context.currentTerminalRatings,
         );
         return Object.values(checks);
       });
@@ -2168,9 +2185,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                           compare(ampacity === undefined ? undefined : ampacity >= ceiling),
                           ...[lead.from, lead.to].map((term) => {
                             const record = records.get(term.endpoint_id)!;
-                            const rating = acTerminalRating(
+                            const rating = installedTerminalRating(
+                              context,
                               record,
                               record.connection_points?.find(({ id }) => id === term.point_id),
+                              basis.ambient_c,
                             );
                             return compare(
                               rating?.continuous_a === undefined
@@ -2237,9 +2256,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                       ),
                       ...[lead.from, lead.to].flatMap((term) => {
                         const record = records.get(term.endpoint_id)!;
-                        const rating = acTerminalRating(
+                        const rating = installedTerminalRating(
+                          context,
                           record,
                           record.connection_points?.find((p) => p.id === term.point_id),
+                          basis.ambient_c,
                         );
                         return [
                           compare(
@@ -2828,6 +2849,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       feeds: exactFeeds.map((feed) => asFaultFeed(feed, feed.state)),
       leads,
       records,
+      ...(context.currentTerminalRatings
+        ? {
+            terminal_rating: (record, terminal, ambient) =>
+              installedTerminalRating(context, record, terminal, ambient),
+          }
+        : {}),
       protective_contacts: new Set(protectors.map(({ contact }) => contact.id)),
       selectivity: design.protection_selectivity,
       protection: (mode, id, combined) => faultProtection.get([mode, id, combined].join('/')),

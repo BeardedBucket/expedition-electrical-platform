@@ -582,19 +582,32 @@ export function evaluateInstalledStorageAssembly(context: InstalledSystemContext
           if (desired.instance_id === rail.instance_id)
             railTerminals.get(desired.polarity)!.add(end.point_id);
         }
-        const rating: TerminalRating | undefined = point?.termination_rating;
+        const raw = point?.termination_rating;
+        const rating: TerminalRating | undefined =
+          context.currentTerminalRatings && point
+            ? context.qualifyTerminal(
+                owner,
+                `connection_points.${point.id}.termination_rating`,
+                raw,
+                proof.ambient_c,
+                ids,
+              )?.rating
+            : raw?.additional_conditions?.length
+              ? undefined
+              : raw;
         return statusOf([
           compare(point && model ? mapped : undefined),
           ...Object.values(
             circuitTerminationChecks(
               leg,
               end,
-              rating?.additional_conditions?.length ? undefined : rating,
+              rating,
               workingV,
               'dc',
               proof.ambient_c,
               faultEnergy,
               appliedA,
+              context.currentTerminalRatings,
             ),
           ),
         ]);
