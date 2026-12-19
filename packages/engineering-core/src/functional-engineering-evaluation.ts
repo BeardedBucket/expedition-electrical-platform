@@ -22,7 +22,8 @@ import {
 export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
 ): FunctionalEngineeringContext {
-  return context.version === 'functional-engineering.v2' && !context.rating_applicability
+  if (context.version !== 'functional-engineering.v2') return context;
+  const rated: FunctionalEngineeringContext = !context.rating_applicability
     ? {
         ...context,
         rating_applicability: context.uses.some(
@@ -32,6 +33,16 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
+  return !rated.nameplate_binding &&
+    rated.uses.some((use) =>
+      use.conditions.some(
+        ({ key }) =>
+          key === 'nameplate_reference_temperature_c' ||
+          key === 'nameplate_reference_discharge_rate',
+      ),
+    )
+    ? { ...rated, nameplate_binding: 'battery-nameplate-reference.v1' }
+    : rated;
 }
 
 /** Backend authority boundary shared by selection and installation. Structural

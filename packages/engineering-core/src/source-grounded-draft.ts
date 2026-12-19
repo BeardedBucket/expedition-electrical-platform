@@ -116,6 +116,9 @@ export interface SourceGroundedFact {
   conditions: { key: string; value: DraftValue; unit: string }[];
   unresolved_conditions: string[];
   disposition: 'typed_consumer' | 'retained_source_fact' | 'evidence_ambiguity';
+  /** Admission can retain the original fact to witness a physical group or
+   * other reviewed relationship without releasing its engineering value. */
+  engineering_use?: 'source_support_only';
 }
 const Ajv = Ajv2020 as unknown as new (options: object) => {
   compile(schema: unknown): (value: unknown) => boolean;

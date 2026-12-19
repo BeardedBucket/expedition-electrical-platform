@@ -120,6 +120,8 @@ export function qualifyEngineeringProperty(
   // Representation and qualification are separate. A typed binding may retain
   // a source hold; the consumer cannot treat that binding as an applicable YES.
   const representation_errors = missing.slice(unresolved.length);
+  if (fact.engineering_use === 'source_support_only')
+    missing.push('Reviewed as supporting evidence only; engineering use was not selected');
   if (
     fact.disposition === 'evidence_ambiguity' &&
     !(scopeNotes.length > 0 && unresolved.length === 0)
@@ -191,7 +193,9 @@ export function qualifyEngineeringProperty(
 export function proposedEngineeringPropertyBindings(draft: SourceGroundedDraft) {
   return draft.facts.flatMap((f) => {
     const assessment = qualifyEngineeringProperty(f);
-    return assessment.contract && !assessment.representation_errors.length
+    return f.engineering_use !== 'source_support_only' &&
+      assessment.contract &&
+      !assessment.representation_errors.length
       ? [{ property_id: assessment.contract.id, fact_id: f.id }]
       : [];
   });

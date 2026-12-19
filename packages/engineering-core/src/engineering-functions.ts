@@ -249,6 +249,7 @@ export interface FunctionalEngineeringContext {
   dc_returns?: DcReturnNetwork;
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
+  nameplate_binding?: 'battery-nameplate-reference.v1';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;

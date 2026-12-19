@@ -2369,6 +2369,9 @@
               },
               "disposition": {
                 "enum": ["typed_consumer", "retained_source_fact", "evidence_ambiguity"]
+              },
+              "engineering_use": {
+                "const": "source_support_only"
               }
             },
             "required": [

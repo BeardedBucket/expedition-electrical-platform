@@ -22,6 +22,10 @@ import { evaluateFunctionalEngineering } from '../../engineering-core/src/functi
 import { evaluateFunctionalPortRequirement } from '../../engineering-core/src/functional-port-evaluation.js';
 import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
+import { generateArchitectures } from '../../engineering-core/src/architecture-generation.js';
+import { evaluateProductSelection } from '../../engineering-core/src/product-selection.js';
+import { bindProductSelection } from '../../engineering-core/src/product-selection-handoff.js';
+import type { FunctionalEngineeringContext } from '../../engineering-core/src/engineering-functions.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
@@ -317,6 +321,7 @@ async function admitAuthoredFixture(
   proposal: AuthoredDraftProposal,
   batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
   auxiliaryFactIds: string[] = [],
+  withheldFactIds: string[] = [],
 ) {
   const storage = await root();
   const { runtime } = service(storage, prepared);
@@ -373,7 +378,9 @@ async function admitAuthoredFixture(
       proposal_digest: entry.proposal_digest,
       review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
       engineering_fact_ids: facts
-        .filter(({ quantity }) => quantity !== 'supported_function')
+        .filter(
+          ({ id, quantity }) => quantity !== 'supported_function' && !withheldFactIds.includes(id),
+        )
         .map(({ id }) => id),
       ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
       ...(auxiliaryFactIds.length ? { auxiliary_function_fact_ids: auxiliaryFactIds } : {}),
@@ -471,6 +478,7 @@ async function admitAuthoredHtmlFixture({
   format,
   auxiliaryFactIds = [],
   localFunctionId,
+  withheldFactIds = [],
 }: {
   manufacturer: string;
   model: string;
@@ -482,6 +490,7 @@ async function admitAuthoredHtmlFixture({
   format: 'table' | 'metadata';
   auxiliaryFactIds?: string[];
   localFunctionId?: string;
+  withheldFactIds?: string[];
 }) {
   const prepared = await prepareHtmlProduct(
     model,
@@ -563,10 +572,201 @@ async function admitAuthoredHtmlFixture({
       },
     ],
   };
-  return admitAuthoredFixture(prepared, proposal, undefined, auxiliaryFactIds.map(factId));
+  return admitAuthoredFixture(
+    prepared,
+    proposal,
+    undefined,
+    auxiliaryFactIds.map(factId),
+    withheldFactIds.map(factId),
+  );
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('binds a published reference nameplate to selection and installed nominal storage', async () => {
+    const reference = [
+      { key: 'reference_temperature_c', value: 25, unit: 'degC' },
+      { key: 'reference_discharge_rate_max', value: 1, unit: 'C-rate' },
+    ];
+    const product = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Reach Storage',
+      model: 'Reach 24',
+      code: 'RS-24',
+      role: 'battery',
+      format: 'table',
+      rows: [
+        ['Function', '24 V rechargeable storage with one DC battery pair.'],
+        ['Nameplate', 'At 25 °C and up to 1C, the nominal values are 100 Ah and 2400 Wh.'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+        ['nominal', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'],
+        ['capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional', reference],
+        ['energy', 'energy', 2400, 'Wh', 'nominal', 'bidirectional', reference],
+        ['current', 'discharge_current', 20, 'A', 'continuous', 'output'],
+      ],
+      ports: [
+        {
+          id: 'pair',
+          label: 'Battery pair',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['current'],
+        },
+      ],
+    });
+    expect(product.verified.battery?.nominal_energy_wh).toBeUndefined();
+    expect(product.verified.battery?.nominal_capacity_ah).toBeUndefined();
+    const compare = (record: ComponentLibraryRecord, temperature: number, minimum: number) => {
+      const generation = generateArchitectures({
+        schema_version: '2.0.0',
+        assumptions: [],
+        requirements: {
+          id: 'reference-only',
+          fixed_house_voltage_v: 24,
+          loads: [
+            { id: 'demand', domain: { kind: 'dc', nominal_voltage_v: 24 }, required_power_w: 60 },
+          ],
+          storage: { required: true, minimum_nominal_energy_wh: minimum },
+          charging_sources: [],
+          operating_point: {
+            version: 'engineering-operating-point.v1',
+            coincident_load_ids: ['demand'],
+            external_supplies: [],
+          },
+        },
+      });
+      const context: FunctionalEngineeringContext = {
+        version: 'functional-engineering.v2',
+        uses: [
+          {
+            id: 'battery',
+            instance_id: 'storage',
+            function_id: 'function.battery',
+            mode: 'discharge',
+            conditions: [
+              { key: 'nameplate_reference_temperature_c', value: temperature, unit: 'degC' },
+              { key: 'nameplate_reference_discharge_rate', value: 0.5, unit: 'C-rate' },
+            ],
+          },
+        ],
+      };
+      const selected = evaluateProductSelection({
+        schema_version: '1.0.0',
+        generation,
+        candidate_id: generation.candidates[0]!.id,
+        corpus: [record],
+        fixed_existing: [],
+        assemblies: [],
+        functional_engineering: {
+          context,
+          instances: [{ id: 'storage', role_id: 'storage', component_id: record.id }],
+        },
+      });
+      const binding = selected.roles
+        .find(({ role }) => role.id === 'storage')!
+        .candidates.flatMap(({ bindings }) => bindings)
+        .find(({ witness }) => Object.values(witness.interfaces).includes('source.pair'))!;
+      const gate = binding.gates.find(
+        ({ constraint }) => constraint.kind === 'minimum_nominal_storage_energy',
+      );
+      return { selected, context, binding, gate };
+    };
+    const accepted = compare(product.verified, 25, 2400);
+    expect(accepted.gate).toMatchObject({
+      truth: 'YES',
+      functional_proof: {
+        source_fact_ids: expect.arrayContaining(['rs-24.capacity', 'rs-24.energy']),
+      },
+    });
+    expect(compare(product.verified, 24, 2400).gate?.truth).toBe('UNKNOWN');
+    expect(compare(product.verified, 25, 2401).gate?.truth).toBe('NO');
+    expect(compare(product.unverified, 25, 2400).gate?.truth).toBe('UNKNOWN');
+    const handoff = bindProductSelection(
+      accepted.selected,
+      [{ role_id: 'storage', component_id: product.verified.id, binding_id: accepted.binding.id }],
+      { functional_engineering: accepted.context },
+    );
+    const fitted = evaluateInstalledSystem(handoff.input, handoff.catalog);
+    expect(fitted.decisions.find(({ id }) => id === 'bank:storage')).toMatchObject({
+      status: 'satisfied',
+      output: { nominalEnergyWh: 2400, nominalCapacityAh: 100 },
+    });
+    expect(fitted.result.installation_safety).toBe('not_evaluated');
+  });
+
+  it('keeps a terminal witness when its published current is withheld from engineering', async () => {
+    const publish = (withheldFactIds: string[]) =>
+      admitAuthoredHtmlFixture({
+        manufacturer: 'Fictional Inlet Storage',
+        model: 'Inlet 24',
+        code: 'IS-24',
+        role: 'battery',
+        format: 'table',
+        rows: [
+          ['Equipment class', 'Rechargeable LiFePO4 battery.'],
+          ['Nameplate', '24 V nominal and 100 Ah capacity.'],
+          ['Terminal pair', 'Continuous 20 A discharge through the common battery pair.'],
+        ],
+        fields: [
+          ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+          ['nominal', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'],
+          ['capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional'],
+          ['current', 'discharge_current', 20, 'A', 'continuous', 'output'],
+        ],
+        ports: [
+          {
+            id: 'pair',
+            label: 'Battery pair',
+            domain: 'dc',
+            direction: 'bidirectional',
+            source_fact_ids: ['current'],
+          },
+        ],
+        withheldFactIds,
+      });
+    const selected = await publish([]);
+    const withheld = await publish(['current']);
+    expect(withheld.verified.electrical?.nominal_voltage_v).toBe(24);
+    expect(withheld.verified.ports).toEqual(selected.verified.ports);
+    expect(withheld.verified.engineering_profile?.source_specification?.facts).toContainEqual(
+      expect.objectContaining({ id: 'is-24.current', engineering_use: 'source_support_only' }),
+    );
+    expect(withheld.verified.engineering_profile?.property_bindings).not.toContainEqual(
+      expect.objectContaining({ fact_id: 'is-24.current' }),
+    );
+    const current = (record: ComponentLibraryRecord, amps: number) => {
+      const result = evaluateFunctionalEngineering(
+        {
+          version: 'functional-engineering.v2',
+          operating_point: 'electrical-operating-point.v1',
+          uses: [
+            {
+              id: 'battery',
+              instance_id: 'fit',
+              function_id: 'function.battery',
+              mode: 'discharge',
+              rating_basis: 'continuous',
+              input_voltage_v: 24,
+              output_voltage_v: 24,
+              current_a: amps,
+              conditions: [{ key: 'duty', value: 'continuous', unit: 'text' }],
+            },
+          ],
+        },
+        [{ id: 'fit', component_id: record.id }],
+        [record],
+      );
+      return functionalCheckStatus(
+        result.checks.find((check) => check.id === 'battery.current')!,
+        result.version,
+      );
+    };
+    expect(current(selected.verified, 20)).toBe('satisfied');
+    expect(current(selected.verified, 21)).toBe('blocked');
+    expect(current(withheld.verified, 20)).toBe('unresolved');
+    expect(current(selected.unverified, 20)).toBe('unresolved');
+  });
+
   it('uses the fitted inverter frequency setting and retains separate AC rating boundaries', async () => {
     const setting = (value: number) => ({ key: 'configured_output_frequency', value, unit: 'Hz' });
     const equipment = await admitAuthoredHtmlFixture({

@@ -66,8 +66,11 @@ export function projectAuthoredComponent(
   const portKey = (id: string) => id.toLowerCase();
   if (d.ports && new Set(d.ports.map((p) => portKey(p.id))).size !== d.ports.length)
     throw Error('Port normalization collision');
+  const engineeringFacts = d.facts.filter((f) => f.engineering_use !== 'source_support_only');
   const one = (quantity: string, unit: string) => {
-    const matches = d.facts.filter((f) => f.quantity === quantity && f.normalized.unit === unit);
+    const matches = engineeringFacts.filter(
+      (f) => f.quantity === quantity && f.normalized.unit === unit,
+    );
     return matches.length === 1 ? matches[0] : undefined;
   };
   const scalar = <U extends string>(quantity: string, unit: U): EngineeringValue<U> | undefined => {
@@ -252,7 +255,7 @@ export function projectAuthoredComponent(
         evidence_ids: [phase.id, ...acNominal.evidence_ids],
       },
     ];
-  const body = d.facts.find(
+  const body = engineeringFacts.find(
     (f) =>
       f.quantity === 'body_size' &&
       f.basis === 'body' &&

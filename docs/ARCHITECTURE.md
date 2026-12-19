@@ -117,6 +117,23 @@ use the same fact ID, functional diagnostics resolve it with the product identit
 The installed evidence trace still reads each fact from its original record and
 the authority check uses the unchanged content-bound snapshot.
 
+New guarded authored admissions record the engineering fact selection used to
+build the candidate. A reviewed assertion can witness a port, path or physical
+layout without supplying its numerical rating to engineering. Keep its original
+statement, conditions and locator in the source profile and mark that use as
+source support only. The typed property and direct field projections withhold
+that value. Explicitly selected function premises and documented configuration
+contracts keep their own scope. Earlier approvals replay the selection basis
+stored with the approval, including the original behavior when it is absent.
+
+An explicit battery nameplate reference can supply a minimum nominal storage
+comparison and nominal bank arithmetic when the publication states its Ah and
+Wh under the same reference conditions. Selection and installed evaluation
+use the existing functional reference predicate for the exact battery. The
+request records the binding interpretation for replay. Reference Ah and Wh stay
+off unconditional fields, and actual temperature, usable energy, BMS state and
+assembly permission retain independent inputs and decisions.
+
 A PV power coefficient with a generic power label requires an independent
 maximum-power reference row for the same product and document. The normalized
 coefficient retains its original unit and publication. A missing cell-temperature

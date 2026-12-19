@@ -6,6 +6,7 @@ import {
 } from './conditional-engineering.js';
 import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
 import { deriveNativeBatteryUnit, deriveBatteryBank } from './battery-power.js';
+import { evaluateBatteryNameplateReference } from './battery-nameplate-reference.js';
 import { directPowerToCurrent } from './calculations.js';
 import { evaluateLoadStateEnergy } from './load-state-energy.js';
 import type {
@@ -406,13 +407,34 @@ export const evaluateInstalledBatteryBanks = (
       factIds,
       'V',
     );
-    const capacity = consume(
+    const directCapacity = consume(
       component,
       'battery.nominal_capacity_ah',
       component.battery?.nominal_capacity_ah,
       factIds,
       'Ah',
     );
+    const reference =
+      directCapacity === undefined
+        ? evaluateBatteryNameplateReference(
+            request.requirements.functional_engineering,
+            { id: bank.instance_id, component_id: component.id },
+            [...context.components.values()],
+            context.evaluationContext,
+          )
+        : undefined;
+    const referenceInputs = reference?.sourceFacts.map((source) =>
+      consume(
+        component,
+        `engineering_profile.source_specification.facts.${source.id}`,
+        source,
+        factIds,
+        source.normalized.unit,
+      ),
+    );
+    const qualifiedReference =
+      referenceInputs?.length && referenceInputs.every(Boolean) ? reference?.nominal : undefined;
+    const capacity = directCapacity ?? qualifiedReference?.capacityAh;
     const legacySeries = consume(
       component,
       'battery.allowed_series_count',
@@ -530,13 +552,14 @@ export const evaluateInstalledBatteryBanks = (
       : pure?.status === 'satisfied'
         ? pure.parallel
         : legacyParallel;
-    const energyWh = consume(
+    const sourceEnergyWh = consume(
       component,
       'battery.nominal_energy_wh',
       component.battery?.nominal_energy_wh,
       factIds,
       'Wh',
     );
+    const energyWh = sourceEnergyWh ?? qualifiedReference?.energyWh;
     const batteryCapability = consume(
       component,
       request.requirements.operating_point
@@ -656,7 +679,9 @@ export const evaluateInstalledBatteryBanks = (
       `bank:${bank.id}`,
       energyWh === undefined
         ? 'nominalEnergyWh = unitVoltageV * unitCapacityAh * seriesCount * parallelCount'
-        : 'nominalEnergyWh = canonicalUnitEnergyWh * seriesCount * parallelCount',
+        : sourceEnergyWh === undefined
+          ? 'nominalEnergyWh = publishedReferenceUnitEnergyWh * seriesCount * parallelCount'
+          : 'nominalEnergyWh = canonicalUnitEnergyWh * seriesCount * parallelCount',
       {
         unit_voltage_v: voltage,
         unit_capacity_ah: capacity,

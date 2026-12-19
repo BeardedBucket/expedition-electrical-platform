@@ -77,6 +77,9 @@ export interface AuthoredAdmissionRequest {
   proposal_digest: string;
   review_snapshot: string;
   engineering_fact_ids: string[];
+  /** The runtime sets this on new approvals. An absent basis replays earlier
+   * approvals with their original candidate and evidence identities. */
+  fact_usage_basis?: 'selected-engineering-facts.v1';
 }
 
 export class AuthoredAdmissionError extends Error {
@@ -103,6 +106,7 @@ export function assertAuthoredAdmissionRequest(
           'proposal_digest',
           'review_snapshot',
           'engineering_fact_ids',
+          'fact_usage_basis',
           'physical_layout',
           'functional_preparation',
           'auxiliary_function_fact_ids',
@@ -115,7 +119,8 @@ export function assertAuthoredAdmissionRequest(
     !Array.isArray(r.engineering_fact_ids) ||
     !r.engineering_fact_ids.length ||
     r.engineering_fact_ids.some((id) => typeof id !== 'string' || !id.trim()) ||
-    new Set(r.engineering_fact_ids).size !== r.engineering_fact_ids.length
+    new Set(r.engineering_fact_ids).size !== r.engineering_fact_ids.length ||
+    (r.fact_usage_basis !== undefined && r.fact_usage_basis !== 'selected-engineering-facts.v1')
   )
     throw new AuthoredAdmissionError(400, 'Invalid authored admission selection');
   if (
@@ -305,6 +310,7 @@ export function buildAuthoredAdmission({
     throw new AuthoredAdmissionError(409, 'Authored admission source/review snapshot is stale');
 
   const draft = entry.proposal.draft;
+  const { ports: proposedPorts, power_paths: proposedPaths, ...sourceContent } = draft;
   const role = draft.product.role_proposal;
   if (!role?.source_fact_ids.length) throw Error('An explicit role interpretation is required');
   const progress = authoredReviewProgress(entry, history);
@@ -465,11 +471,11 @@ export function buildAuthoredAdmission({
   // hardware, polarity or mating remain unresolved. Preserve those source
   // qualifications in sourceFacts. Numeric ratings and conversion paths still
   // require the stricter predicate; geometry never supplies their permission.
-  const ports = draft.ports?.filter((port) =>
+  const ports = proposedPorts?.filter((port) =>
     port.source_fact_ids.every((id) => reviewedSource(id, port.voltage_v === undefined)),
   );
   const portIds = new Set(ports?.map((port) => port.id));
-  const paths = draft.power_paths?.filter(
+  const paths = proposedPaths?.filter(
     (path) =>
       portIds.has(path.from_port) &&
       portIds.has(path.to_port) &&
@@ -501,13 +507,35 @@ export function buildAuthoredAdmission({
       );
     if (!sourceFacts.some((f) => f.id === id)) sourceFacts.push(byId.get(id)!.effective_fact);
   }
+  if (request.fact_usage_basis && !protection) {
+    const engineeringUses = new Set([
+      ...request.engineering_fact_ids,
+      ...role.source_fact_ids,
+      ...auxiliaryIds,
+      ...(proposedFunction?.supporting_fact_ids ?? []),
+      ...configurations.map((f) => f.id),
+    ]);
+    // The same source assertion can witness a terminal group without making
+    // its numeric rating part of the approved engineering selection. Retain
+    // the fact and its original review, and record that narrower use only on
+    // the candidate projection. Protection has a separate exact role-bound
+    // property selection which is validated as a complete contract above.
+    for (const [index, fact] of sourceFacts.entries())
+      if (
+        !engineeringUses.has(fact.id) &&
+        qualifyEngineeringProperty(fact, 'functional-v1').contract
+      )
+        sourceFacts[index] = { ...fact, engineering_use: 'source_support_only' };
+  }
   sourceFacts.sort((a, b) => a.id.localeCompare(b.id));
   const sourceDraft = {
-    ...draft,
+    ...sourceContent,
     product: { ...draft.product, role_proposal: resolvedRole },
     facts: sourceFacts,
-    ...(ports ? { ports } : {}),
-    ...(paths ? { power_paths: paths } : {}),
+    // The source schema omits unknown topology. Missing reviewed groups stay
+    // visible in the physical-evidence holds on the candidate.
+    ...(ports?.length ? { ports } : {}),
+    ...(paths?.length ? { power_paths: paths } : {}),
   };
   const currentProjection =
     preparation.preparation_revision === 'engineering-ingestion-contract.v6' ||
@@ -913,6 +941,7 @@ export function buildAuthoredAdmission({
     preparation_digest: entry.preparation_digest,
     review_snapshot: request.review_snapshot,
     fact_decisions: sourceFacts.map((f) => [f.id, byId.get(f.id)?.review?.decision_digest ?? null]),
+    ...(request.fact_usage_basis ? { fact_usage_basis: request.fact_usage_basis } : {}),
     ...(request.physical_layout ? { physical_layout: request.physical_layout } : {}),
     ...(proposedFunction ? { functional_preparation: proposedFunction } : {}),
     ...(auxiliaryIds.length ? { auxiliary_function_fact_ids: [...auxiliaryIds].sort() } : {}),

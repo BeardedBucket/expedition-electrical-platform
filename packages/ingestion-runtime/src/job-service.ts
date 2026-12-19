@@ -1117,7 +1117,13 @@ export class IngestionJobService {
       throw new JobStoreConflictError('Authored admission job version is stale');
     if (job.state !== 'review_ready' || job.approval || job.finalization_request)
       throw Error('Authored admission preview requires an unapproved review-ready job');
-    return previewAuthoredAdmission(this.authoredAdmissionInput(job, request), catalogContext);
+    return previewAuthoredAdmission(
+      this.authoredAdmissionInput(job, {
+        ...request,
+        fact_usage_basis: 'selected-engineering-facts.v1',
+      }),
+      catalogContext,
+    );
   }
 
   async submitApproval(
@@ -1138,6 +1144,7 @@ export class IngestionJobService {
       if (issues.length) throw new Error(`Invalid production approval: ${issues.join('; ')}`);
       if (authored) {
         assertAuthoredAdmissionRequest(authored);
+        authored.fact_usage_basis = 'selected-engineering-facts.v1';
         if (authored.expected_job_version !== version)
           throw new JobStoreConflictError('Authored admission job version is stale');
         if (approval.decision !== 'approved' || deferral)
