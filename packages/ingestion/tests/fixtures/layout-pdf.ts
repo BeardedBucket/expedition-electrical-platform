@@ -21,6 +21,7 @@ export function layoutPdfSource(
     segmentedSummary?: boolean;
     derating?: 'matched' | 'different-endpoint';
     pvReference?: 'matched' | 'separate-block';
+    pvPowerCoefficient?: boolean;
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
@@ -89,6 +90,9 @@ export function layoutPdfSource(
           [1, 'Temperature Coefficient Of Voc', '-0.36%/K', '-0.5%/K'],
           [2, 'Power Output(W)', '200W', '240W'],
           [3, 'Short Circuit Current Isc(A)', '11.2A', '15A'],
+          ...(options.pvPowerCoefficient
+            ? [[4, 'Temperature Coefficient Of Power', '-0.38%/K', '-0.49%/K']]
+            : []),
         ]
       : options.quantities
         ? [

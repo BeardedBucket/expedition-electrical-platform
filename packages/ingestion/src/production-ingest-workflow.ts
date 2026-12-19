@@ -40,7 +40,10 @@ import { prepareProfileQualifiedEvidence } from './profile-qualified-evidence.js
 import { qualifyHtmlProduct } from './html-product-qualification.js';
 import { prepareNativeModelReview } from './native-model-review.js';
 import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
-import { PV_COEFFICIENT_OBSERVATION_REVISION } from './production-pv-member-meaning.js';
+import {
+  PV_COEFFICIENT_OBSERVATION_REVISION,
+  PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
+} from './production-pv-member-meaning.js';
 import {
   AC_RATING_ENVIRONMENT_REVISION,
   AC_CONTACT_SCOPE_REVISION,
@@ -360,9 +363,11 @@ export const prepareProductionIngestReview = async (
           qualifier_version?.split('+')[0] === PDF_PAINTED_SHARED_ROW_REVISION),
     ) ||
     proposals.some(({ provenance }) =>
-      [BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION, BATTERY_INTERFACE_COMPOSITION_REVISION].includes(
-        provenance.rule_version ?? '',
-      ),
+      [
+        BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION,
+        BATTERY_INTERFACE_COMPOSITION_REVISION,
+        PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
+      ].includes(provenance.rule_version ?? ''),
     )
       ? 'engineering-ingestion-contract.v13'
       : request.preparation_revision === 'engineering-ingestion-contract.v12' ||

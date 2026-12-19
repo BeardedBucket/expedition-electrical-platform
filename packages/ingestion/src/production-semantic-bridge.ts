@@ -36,6 +36,7 @@ import {
 } from './production-pv-composition.js';
 import {
   PV_COEFFICIENT_OBSERVATION_REVISION,
+  PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
   PV_LIMITS_COMPOSITION_REVISION,
   PV_MEASUREMENT_CONTEXT_REVISION,
   PV_PHYSICAL_COMPOSITION_REVISION,
@@ -128,6 +129,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
         PV_COEFFICIENT_OBSERVATION_REVISION,
+        PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         COMPONENT_CONSTRAINTS_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
@@ -160,6 +162,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
         PV_COEFFICIENT_OBSERVATION_REVISION,
+        PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
@@ -263,6 +266,7 @@ export const buildProductionSemanticProposals = (
           sourceBasis,
           sourceContractV4,
           retainCoefficientObservations,
+          sourceContractV13,
         ),
         ...productionComponentProposals(
           input,

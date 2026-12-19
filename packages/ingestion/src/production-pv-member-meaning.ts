@@ -9,6 +9,7 @@ export const PV_LIMITS_COMPOSITION_REVISION = 'production-pv-profile.v2';
 export const PV_PHYSICAL_COMPOSITION_REVISION = 'production-pv-physical-limits.v1';
 export const PV_MEASUREMENT_CONTEXT_REVISION = 'production-pv-measurement-context.v1';
 export const PV_COEFFICIENT_OBSERVATION_REVISION = 'production-pv-coefficient-observation.v1';
+export const PV_POWER_COEFFICIENT_OBSERVATION_REVISION = 'production-pv-power-coefficient.v1';
 const number = '[+-]?\\d+(?:\\.\\d+)?';
 const degreeC = '(?:°\\s*c|degc)';
 const temperatureDomain = new RegExp(

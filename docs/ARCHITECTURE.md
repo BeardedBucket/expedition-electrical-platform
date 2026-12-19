@@ -108,6 +108,11 @@ comparison unresolved even if a factory nominal is published. A published
 output voltage tolerance, RMS current, apparent power, and real power retain
 independent predicates and source conditions.
 
+A PV power coefficient with a generic power label requires an independent
+maximum-power reference row for the same product and document. The normalized
+coefficient retains its original unit and publication. A missing cell-temperature
+domain leaves extrapolation unresolved.
+
 Preserve the scope and originating authority of each claim during composition.
 A publication can establish a product's capability under stated conditions.
 The project establishes its proposed assembly, configured settings and

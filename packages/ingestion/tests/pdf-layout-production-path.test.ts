@@ -1195,6 +1195,28 @@ describe('independent PDF layout production mechanisms', () => {
       );
     }
   });
+  it('retains a power coefficient only with the exact module Pmax reference', async () => {
+    const current = await prepare({ pvReference: 'matched', pvPowerCoefficient: true });
+    const historical = await prepare(
+      { pvReference: 'matched', pvPowerCoefficient: true },
+      'engineering-ingestion-contract.v12',
+    );
+    const withoutReference = await prepare({
+      pvReference: 'separate-block',
+      pvPowerCoefficient: true,
+    });
+    const profile = (result: typeof current) =>
+      result.status === 'review_ready' &&
+      result.bridge.candidate?.component_data.engineering_profile;
+    expect(current.preparation_revision).toBe('engineering-ingestion-contract.v13');
+    expect(profile(current)).toHaveProperty('pv.coefficients.pmax', {
+      value: -0.38,
+      unit: 'percent/K',
+      evidence_ids: [expect.any(String)],
+    });
+    expect(profile(historical)).not.toHaveProperty('pv.coefficients.pmax');
+    expect(profile(withoutReference)).toBeFalsy();
+  });
   it('composes source-owned reference values and requires approval for isolated canonical admission', async () => {
     const prepared = await prepare({ pvReference: 'matched' });
     if (prepared.status !== 'review_ready') throw Error('not ready');

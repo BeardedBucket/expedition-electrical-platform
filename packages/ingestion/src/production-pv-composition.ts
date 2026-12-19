@@ -25,6 +25,7 @@ import { reviewedStructureView } from './reviewed-structure-source.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 import {
   PV_COEFFICIENT_OBSERVATION_REVISION,
+  PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
   PV_LIMITS_COMPOSITION_REVISION,
   PV_MEASUREMENT_CONTEXT_REVISION,
   PV_PHYSICAL_COMPOSITION_REVISION,
@@ -47,7 +48,8 @@ export const isProductionPvComposition = (revision: string | undefined) =>
   revision === PV_CONTROLLER_COMPOSITION_REVISION ||
   revision === PV_PHYSICAL_COMPOSITION_REVISION ||
   revision === PV_MEASUREMENT_CONTEXT_REVISION ||
-  revision === PV_COEFFICIENT_OBSERVATION_REVISION;
+  revision === PV_COEFFICIENT_OBSERVATION_REVISION ||
+  revision === PV_POWER_COEFFICIENT_OBSERVATION_REVISION;
 
 const quantities = [
   ['voc_v', 'V', /^(?:voc|(?:voltage )?open[- ]circuit(?: voltage)?(?: voc)?)(?:\s*\(v\))?$/i],
@@ -156,6 +158,7 @@ function sourceConditions(fact: QualifiedFactArtifact) {
  * condition. Any actual material context keeps the normal scoped interpretation. */
 function publishedCoefficientObservation(
   fact: QualifiedFactArtifact,
+  exactPowerOwner = false,
 ): ObservationResult | undefined {
   const label = fact.metadata.source_label?.trim();
   if (!label || !exactSourceFact(fact)) return;
@@ -178,10 +181,38 @@ function publishedCoefficientObservation(
     ...fact,
     metadata: { ...fact.metadata, alternative_interpretations: undefined },
   };
-  const read = readPvSupplement(cleanFact, label, conditions, true, false, true);
+  const read = readPvSupplement(
+    cleanFact,
+    exactPowerOwner ? 'Temperature coefficient of maximum power' : label,
+    conditions,
+    true,
+    false,
+    true,
+  );
   return read?.observation?.supplement === 'coefficient' && !read.observation.cell_domain_c
     ? read
     : undefined;
+}
+
+/** An unqualified “power” label is ambiguous outside an exact PV nameplate.
+ * The independent Pmax row supplies quantity identity within that publication.
+ * It supplies neither a cell-temperature domain nor extrapolation permission. */
+function sharesPvPowerReference(
+  fact: QualifiedFactArtifact,
+  candidates: readonly QualifiedFactArtifact[],
+) {
+  return (
+    /^temperature coefficient (?:of|for) power$/i.test(fact.metadata.source_label?.trim() ?? '') &&
+    !!fact.document_extraction &&
+    candidates.some(
+      (base) =>
+        base.document_extraction?.digest === fact.document_extraction?.digest &&
+        base.source_capture.digest === fact.source_capture.digest &&
+        base.metadata.applicability.kind === fact.metadata.applicability.kind &&
+        base.metadata.applicability.value === fact.metadata.applicability.value &&
+        readPvObservation(base)?.observation?.key === 'pmax_w',
+    )
+  );
 }
 
 const controllerQuantities = {
@@ -675,6 +706,7 @@ export function productionPvProposals(
   sourceBasis = false,
   controllerLimits = false,
   retainCoefficientObservations = false,
+  retainPowerCoefficient = false,
 ): SemanticProposal[] {
   const groups = new Map<
     string,
@@ -684,12 +716,17 @@ export function productionPvProposals(
     ? publishedMeasurementContexts(input.facts)
     : new Map<string, ObservationResult>();
   const observed = new Set<string>();
+  const observedPower = new Set<string>();
   for (const fact of input.facts) {
+    const ownedPower = retainPowerCoefficient && sharesPvPowerReference(fact, input.facts);
     const coefficient =
       retainCoefficientObservations && !measured.has(fact.id)
-        ? publishedCoefficientObservation(fact)
+        ? publishedCoefficientObservation(fact, ownedPower)
         : undefined;
-    if (coefficient) observed.add(fact.id);
+    if (coefficient) {
+      observed.add(fact.id);
+      if (ownedPower) observedPower.add(fact.id);
+    }
     const read =
       measured.get(fact.id) ??
       coefficient ??
@@ -848,15 +885,17 @@ export function productionPvProposals(
             ? PV_CONTROLLER_COMPOSITION_REVISION
             : ordered.some(({ fact }) => measured.has(fact.id))
               ? PV_MEASUREMENT_CONTEXT_REVISION
-              : retainsCoefficient
-                ? PV_COEFFICIENT_OBSERVATION_REVISION
-                : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
-                  ? PV_PHYSICAL_COMPOSITION_REVISION
-                  : sourceBasis && trackerMember && member.endsWith('.operating_range')
-                    ? PV_BASIS_COMPOSITION_REVISION
-                    : isExtendedMember(member)
-                      ? PV_LIMITS_COMPOSITION_REVISION
-                      : PV_COMPOSITION_REVISION,
+              : ordered.some(({ fact }) => observedPower.has(fact.id))
+                ? PV_POWER_COEFFICIENT_OBSERVATION_REVISION
+                : retainsCoefficient
+                  ? PV_COEFFICIENT_OBSERVATION_REVISION
+                  : sourceBasis && (isPvPhysicalMember(member) || member.endsWith('.input_sharing'))
+                    ? PV_PHYSICAL_COMPOSITION_REVISION
+                    : sourceBasis && trackerMember && member.endsWith('.operating_range')
+                      ? PV_BASIS_COMPOSITION_REVISION
+                      : isExtendedMember(member)
+                        ? PV_LIMITS_COMPOSITION_REVISION
+                        : PV_COMPOSITION_REVISION,
         rationale: reason,
       },
     };
@@ -892,6 +931,9 @@ export function composeProductionPvProfile(
       .filter((fact) => fact.normalization?.method_version === PV_MEASUREMENT_CONTEXT_REVISION)
       .flatMap((fact) => (fact.pv_reference_source ? [fact.pv_reference_source] : [])),
   );
+  const retainedFacts = facts.flatMap((fact) =>
+    fact.pv_reference_source ? [fact.pv_reference_source] : [],
+  );
   let reference: Reference | undefined;
   for (const fact of facts) {
     const qualified = fact.pv_reference_source;
@@ -907,7 +949,12 @@ export function composeProductionPvProfile(
         ? (controllerObservation(qualified) ?? trackerDutyObservation(qualified))
         : fact.normalization?.method_version === PV_COEFFICIENT_OBSERVATION_REVISION
           ? publishedCoefficientObservation(qualified)
-          : (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))
+          : fact.normalization?.method_version === PV_POWER_COEFFICIENT_OBSERVATION_REVISION
+            ? publishedCoefficientObservation(
+                qualified,
+                sharesPvPowerReference(qualified, retainedFacts),
+              )
+            : (measured.get(qualified.id) ?? readPvObservation(qualified, true, sourceBasis))
       )?.observation;
     const owner = qualified?.metadata.applicability;
     const expected = owner?.kind === 'exact_product' ? model : identity.manufacturer_part_number;
