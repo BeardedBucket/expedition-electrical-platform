@@ -1,5 +1,9 @@
 # Greenfield ingestion ownership and acceptance
 
+For standing development and acceptance, follow the
+[engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md).
+The campaign and counts below are historical evidence.
+
 This campaign used `semantic-assertions.v6` and
 `production-semantic-bridge.v11`. The old v3/v8 pressure corpus remains a separate
 regression. Its persisted observations do not acquire new context typing.
@@ -86,6 +90,14 @@ Genuine missing model contracts are reported separately from the current-model
 denominator. Retained opaque text and zero-authority identity evidence earn no
 engineering coverage. A candidate package does not by itself prove coverage,
 product approval, source verification or engineering eligibility.
+
+For current acceptance, trace each applicable engineering assertion through
+the exact edition and model, extraction, qualification, normalization, mapping,
+review and downstream engineering. Report stage counts with separate
+denominators. Use newly prepared real candidate structures under isolated
+validation authority where the retained evidence supports them. Record
+manufacturer omissions, missing independent project evidence and pending human
+authority separately from repairable extraction, mapping and consumer gaps.
 
 The frozen campaign records first-pass and corrected production jobs separately.
 Offline replay uses the original captured bytes through the normal job workflow;

@@ -66,6 +66,21 @@ verification. Prove that connection independently of a manufacturer's current
 publication coverage, using isolated fictional publications and independent
 project premises where needed.
 
+Accepted requirements govern these contracts. A demonstrated deficiency may
+require consolidating or replacing an existing mechanism. Keep the active
+architecture coherent and manufacturer neutral. Preserve historical evidence,
+authority and reproducibility with the recorded versions and inputs.
+
+The production contract also runs from retained manufacturer evidence into
+engineering. Reconcile the exact product and source edition first. Trace
+applicable source statements through extraction, qualification, interpretation,
+candidate fields and relationships, review and current-content verification to
+an executed decision. Keep the bounds of each stage visible. In validation,
+exercise the ordinary lifecycle from freshly prepared candidates in a separate
+store and authority context. Actual canonical mutation, engineering
+verification, protection-policy activation and installation safety each retain
+their own controls.
+
 Preserve the scope and originating authority of each claim during composition.
 A publication can establish a product's capability under stated conditions.
 The project establishes its proposed assembly, configured settings and

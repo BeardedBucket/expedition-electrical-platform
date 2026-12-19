@@ -10,6 +10,14 @@ Work in the provided branch and worktree. Do not autonomously create or switch b
 
 On Windows PowerShell, invoke npm as `npm.cmd`. Run npm validation commands sequentially, never concurrently. Use focused validation for the code, rules, or data changed. For full, release, or pull-request validation, follow `CONTRIBUTING.md` and the repository scripts rather than maintaining a command list here. Do not run broad write-mode formatters across unrelated files.
 
+## Standing development and acceptance instructions
+
+Accepted requirements and intended capabilities govern the architecture. Existing implementation, prior tests and prior acceptance provide evidence about an implementation. Correct, consolidate, replace or remove it when a demonstrated deficiency warrants the change. Prefer coherent generic mechanisms over accumulating adapters, special cases and competing implementations. Preserve historical evidence, authority decisions and exact reproducibility through the recorded contracts and replay inputs.
+
+An authorized milestone includes investigation, implementation, integration testing and correction within its scope. Continue independently through correctable findings and use signed checkpoints when authorized. Return for acceptance only after demonstrating the original requirements in integrated production behavior, using available real-world evidence and reporting distinct source, project and human-authority holds. A schema, extraction, isolated predicate, regression run or checkpoint alone does not establish completion.
+
+Interrupt for a genuine owner-authority decision, an essential unavailable dependency, irreconcilable requirements, material scope expansion or a blocking environment limitation. Finish independent authorized work where possible. Mark a forced handoff as incomplete and identify the blocker, the evidence, and the remaining work. Development authorization leaves integration or merge, real canonical approval or amendment, real engineering verification, protection-policy activation, installation safety and new milestones under their established owner-controlled authority. Follow the [engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md) for evidence and acceptance.
+
 ## Commit signing in the consolidated Windows checkout
 
 When an assignment authorizes committing, run the private project signing preflight before the first development commit. From the checkout, use `pwsh -File ../review-archive/runs/git-signing-automatic-availability-pr87/Assert-EepCommitSigning.ps1 -Phase BeforeCommit` in the native Windows Codex shell. The preflight confirms effective repository-local SSH signing, the Windows agent, the registered key fingerprint and disposable signing with local verification. It can start the existing `ssh-agent` service when permitted.

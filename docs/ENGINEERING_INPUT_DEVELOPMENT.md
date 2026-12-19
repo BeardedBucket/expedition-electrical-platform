@@ -4,6 +4,29 @@ This directive governs development of the engineering and product input
 contracts. It applies to resumed work and handoffs. Safety, versioned replay,
 source integrity and independent human authority continue to apply.
 
+## Governing requirements and authorization
+
+Intended capabilities and accepted requirements define the architecture.
+Existing code, fixtures and accepted reports are evidence for a particular
+implementation. Diagnose demonstrated deficiencies against the requirement.
+Correct, consolidate, replace or remove an inadequate mechanism when that
+improves the supported production contract. Prefer reusable, manufacturer-neutral
+mechanisms. Justify replacement by its demonstrated effect on the requirements
+and keep exact historical results reproducible with their recorded inputs,
+source evidence, authority decisions and evaluator revisions.
+
+An authorized milestone includes investigation, implementation, integrated
+validation and correction. Use internal checkpoints and signed development
+commits where authorized. Continue through every correctable in-scope finding.
+An interruption requires a genuine owner decision, an unavailable essential
+dependency, an irreconcilable requirement, material scope expansion or an
+execution limitation. Finish independent authorized work first where possible.
+A forced handoff records its incomplete status, blocker, evidence and remaining
+authorized tasks. Integration or merge, real canonical approval or amendment,
+real engineering verification, activation of a production protection policy,
+installation safety and a materially new milestone retain their separate
+owner-controlled authority.
+
 ## Development order
 
 1. Reconcile the intended decisions in the accepted E1–E10 requirements,
@@ -15,12 +38,17 @@ source integrity and independent human authority continue to apply.
    composition through admission, content-bound verification, complete product
    binding and installed execution. Use independently authored fictional
    publications whenever prior evidence does not demonstrate that connection.
-3. Validate representative real systems against the engineering contract.
-   Record absent manufacturer or installation evidence against the affected
-   decision. Bring an overlooked existing requirement back to step 1.
-4. Align automatic ingestion to those contracts using fixed observation
-   inventories. An exact source-grounded authored path can meet the production
-   connection when automation still requires review.
+3. Reconcile retained real sources and products by exact identity and edition.
+   Inspect the evidence for each applicable engineering input and compare it
+   with extraction, qualification, normalization, mapping and review outputs.
+   Repair generic mechanisms where a published applicable input is lost. A
+   guarded source-grounded interpretation can supply a structured review input
+   when automation cannot settle it.
+4. Use the newly prepared real candidates in controlled validation through
+   ordinary admission, separate verification and downstream selection, design
+   and installed engineering. Isolate validation authority from real canonical
+   records. Report the executed decision and precise holds. Bring overlooked
+   existing requirements and correctable failures back to step 1.
 
 The engineering product contract audit, its 36-family continuation inventory,
 and the frozen battery inventory provide the reconciliation baseline.
@@ -28,6 +56,12 @@ Keep existing members and append omissions with their rationale. Count
 engineering contract connections, applicable manufacturer evidence, ingestion
 preparation and engineering consumption independently. Completing a schema,
 extraction, single predicate or staged proposal does not close a decision.
+Measure distinct source-observable assertions, extracted and qualified
+observations, mapped fields and relationships, applicable consumed inputs and
+complete engineering decisions with their own denominators. Keep genuine
+manufacturer, project and review-authority holds distinct from correctable
+software defects. A previous canonical result is a preservation comparison.
+The current integration proof must consume the outputs of current preparation.
 
 ## Rating applicability
 
@@ -80,10 +114,9 @@ and the final review to the exact feature head and tree.
   every rating are superseded where the publication does not assert a relevant
   condition. Preserve independently necessary installation premises and the
   historical artifact's interpretation.
-- The prior PR #88 owner-review handoff is a development checkpoint. The
-  engineering contract, real-product validation and ingestion alignment remain
-  one open milestone. Internal checkpoints do not authorize integration or
-  require separate continuation approval.
+- Earlier instructions that treated a successful checkpoint, a fictional proof
+  or a run against existing canonical snapshots as final acceptance are
+  superseded by the integrated evidence requirements above.
 
 Retain historical documents, test evidence and immutable review packages in
 their recorded scope. Real canonical changes and current-content engineering
