@@ -18,7 +18,16 @@ import type {
   ProductSelectionResult,
   StorageAssemblyIntent,
 } from './product-selection-contracts.js';
-import { validateSelectionForHandoff } from './product-selection.js';
+import {
+  selectorUsesPortRecommendations,
+  selectorUsesSeriesVoltage,
+  validateSelectionForHandoff,
+} from './product-selection.js';
+import { currentPortRecommendationInput } from './logical-port-recommendations.js';
+import {
+  pureSeriesPortVoltageBasis,
+  usesPureSeriesPortVoltage,
+} from './nominal-domain-semantics.js';
 import { serializePassportValue } from './portable-json.js';
 import { assertPassportSchema } from './passport-integrity.js';
 import {
@@ -125,6 +134,7 @@ export const bindProductSelection = (
      */
     readonly project_demand_schedules?: readonly ExactDemandSchedule[];
   } = {},
+  currentMeasurementRatings = true,
 ): {
   input: WholeSystemEvaluationInput;
   catalog: readonly ComponentLibraryRecord[];
@@ -428,6 +438,13 @@ export const bindProductSelection = (
               .domain_id,
             series_count: s.product.assembly?.series_count ?? 1,
             parallel_count: s.product.assembly?.parallel_count ?? 1,
+            ...(selectorUsesSeriesVoltage(result.selector_revision) &&
+            (s.product.assembly?.series_count ?? 1) > 1 &&
+            result.input.corpus.some(
+              (record) => record.id === s.product.component_id && usesPureSeriesPortVoltage(record),
+            )
+              ? { port_voltage_basis: pureSeriesPortVoltageBasis }
+              : {}),
             ...(energy?.kind === 'minimum_nominal_storage_energy'
               ? { required_nominal_energy_wh: energy.energy_wh }
               : {}),
@@ -438,6 +455,8 @@ export const bindProductSelection = (
   // Fresh ownership prevents edits to handoff schedules or bindings from mutating
   // the portable selection artifact. Canonical records stay real, exact snapshots.
   const catalog = [...result.input.corpus];
+  if (selectorUsesPortRecommendations(result.selector_revision))
+    input = currentPortRecommendationInput(input, catalog);
   if (options.pv_modules?.length) {
     if (!options.installed_pv)
       throw new Error('PV module materialization requires an explicit PV scenario');
@@ -637,7 +656,12 @@ export const bindProductSelection = (
   // Preserve every earlier architecture/selection/PV hold before applying the
   // exact operating requirement gate. This adds no ports, wiring or chosen roles.
   const operatingBinding = options.installed_operating
-    ? bindInstalledOperating(pvBinding?.bound_input ?? input, catalog, options.installed_operating)
+    ? bindInstalledOperating(
+        pvBinding?.bound_input ?? input,
+        catalog,
+        options.installed_operating,
+        currentMeasurementRatings,
+      )
     : undefined;
   const sourceDraftBinding = options.installed_source_drafts
     ? bindInstalledSourceDrafts(

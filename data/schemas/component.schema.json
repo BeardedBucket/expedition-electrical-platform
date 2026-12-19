@@ -125,8 +125,22 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["operating_ambient_c", "allowed_airflow", "allowed_enclosures"],
+              "anyOf": [
+                { "required": ["operating_ambient_c", "allowed_airflow", "allowed_enclosures"] },
+                {
+                  "required": ["rating_environment_basis"],
+                  "anyOf": [
+                    { "required": ["operating_ambient_c"] },
+                    { "required": ["storage_ambient_c"] },
+                    { "required": ["allowed_airflow"] },
+                    { "required": ["allowed_enclosures"] },
+                    { "required": ["heat_rejection"] },
+                    { "required": ["output_limits"] }
+                  ]
+                }
+              ],
               "properties": {
+                "rating_environment_basis": { "const": "published-installation-environment.v1" },
                 "operating_ambient_c": {
                   "type": "object",
                   "additionalProperties": false,
@@ -1020,6 +1034,24 @@
               "mode": {
                 "enum": ["charge", "supply"]
               },
+              "ambient_c": {
+                "$ref": "#/$defs/installedCircuitTerminalRating/properties/ambient_c"
+              },
+              "additional_conditions": {
+                "$ref": "#/$defs/installedCircuitTerminalRating/properties/additional_conditions"
+              },
+              "attribute_conditions": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "maximum_input_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_input_w": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_output_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_output_w": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "efficiency_fraction": { "$ref": "#/$defs/terminalAttributeConditions" }
+                }
+              },
               "input_voltage_v": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1409,6 +1441,18 @@
             }
           },
           "additionalProperties": false
+        },
+        "pure_axis_permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "source_ref_id"],
+          "anyOf": [{ "required": ["series"] }, { "required": ["parallel"] }],
+          "properties": {
+            "version": { "const": "battery-pure-axis-permissions.v1" },
+            "source_ref_id": { "type": "string", "minLength": 1 },
+            "series": { "$ref": "#/$defs/pureBatteryAxis" },
+            "parallel": { "$ref": "#/$defs/pureBatteryAxis" }
+          }
         },
         "allowed_series_count": {
           "description": "Permitted count of identical battery units in series per string, directly published or derived from a clean voltage-class relationship with root derived_fields provenance. This is not a recommendation, total battery count, arbitrary bank size, or parallel-string count.",
@@ -1971,6 +2015,19 @@
               },
               "maximum_conductor_temperature_c": {
                 "type": "number"
+              },
+              "attribute_conditions": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "working_voltage_v": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "withstand_a2s": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "maximum_conductor_temperature_c": {
+                    "$ref": "#/$defs/terminalAttributeConditions"
+                  }
+                }
               },
               "additional_conditions": {
                 "type": "array",
@@ -2903,7 +2960,6 @@
                 "type": "object",
                 "required": [
                   "source_ref_ids",
-                  "ambient_c",
                   "domain",
                   "working_voltage_v",
                   "continuous_a",
@@ -2911,8 +2967,13 @@
                   "use",
                   "interruption"
                 ],
+                "anyOf": [
+                  { "required": ["ambient_c"] },
+                  { "required": ["rating_environment_basis"] }
+                ],
                 "additionalProperties": false,
                 "properties": {
+                  "rating_environment_basis": { "const": "published-protection-environment.v1" },
                   "source_ref_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -3430,7 +3491,6 @@
                 "type": "object",
                 "required": [
                   "source_ref_ids",
-                  "ambient_c",
                   "domain",
                   "working_voltage_v",
                   "continuous_a",
@@ -3439,8 +3499,13 @@
                   "interruption",
                   "breaker"
                 ],
+                "anyOf": [
+                  { "required": ["ambient_c"] },
+                  { "required": ["rating_environment_basis"] }
+                ],
                 "additionalProperties": false,
                 "properties": {
+                  "rating_environment_basis": { "const": "published-protection-environment.v1" },
                   "source_ref_ids": {
                     "type": "array",
                     "minItems": 1,
@@ -4582,11 +4647,12 @@
         "voltage_v",
         "frequency_hz",
         "waveform",
-        "ambient_c",
         "ports",
         "continuous"
       ],
+      "anyOf": [{ "required": ["ambient_c"] }, { "required": ["rating_environment_basis"] }],
       "properties": {
+        "rating_environment_basis": { "const": "published-ac-service-environment.v1" },
         "role": {
           "enum": [
             "shore",
@@ -5426,6 +5492,7 @@
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
+                "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" },
                 "additional_conditions": {
                   "type": "array",
                   "items": {
@@ -5516,6 +5583,15 @@
               "continuous_a": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "attribute_conditions": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+                  "service_transient": { "$ref": "#/$defs/terminalAttributeConditions" }
+                }
               },
               "service_transient": {
                 "type": "object",
@@ -5854,6 +5930,7 @@
                       "type": "number",
                       "exclusiveMinimum": 0
                     },
+                    "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" },
                     "additional_conditions": {
                       "type": "array",
                       "items": {
@@ -6000,7 +6077,8 @@
                 "continuous_a": {
                   "type": "number",
                   "exclusiveMinimum": 0
-                }
+                },
+                "continuous_conditions": { "$ref": "#/$defs/terminalAttributeConditions" }
               }
             },
             "port_operating_applications": {
@@ -6549,16 +6627,17 @@
     "battery_discharge_service": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "port_id",
-        "source_ref_ids",
-        "terminal_voltage_v",
-        "cell_temperature_c",
-        "soc",
-        "bms",
-        "continuous_a"
-      ],
+      "required": ["port_id", "source_ref_ids", "terminal_voltage_v", "bms", "continuous_a"],
+      "if": { "required": ["condition_basis"] },
+      "then": { "required": ["fitted_limit_version"] },
+      "else": { "required": ["cell_temperature_c", "soc"] },
       "properties": {
+        "condition_basis": {
+          "const": "published-operating-conditions.v1"
+        },
+        "fitted_limit_version": {
+          "const": "battery-discharge-fitted-limits.v1"
+        },
         "port_id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]*$",
@@ -6620,7 +6699,7 @@
           }
         },
         "bms": {
-          "enum": ["permits_discharge", "interrupts"]
+          "enum": ["permits_discharge", "interrupts", "requires_observed_permission"]
         },
         "continuous_a": {
           "type": "number",
@@ -10083,6 +10162,20 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "pureBatteryAxis": {
+      "oneOf": [
+        { "const": false },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 1 },
+            "max": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
     "installationPartV1": {
       "type": "object",
       "additionalProperties": false,
@@ -11111,6 +11204,17 @@
       },
       "additionalProperties": false
     },
+    "terminalAttributeConditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "ambient_c": { "$ref": "#/$defs/installedCircuitTerminalRating/properties/ambient_c" },
+        "additional_conditions": {
+          "$ref": "#/$defs/installedCircuitTerminalRating/properties/additional_conditions"
+        }
+      }
+    },
     "installedCircuitTerminalRating": {
       "type": "object",
       "required": ["source_ref_ids"],
@@ -11215,6 +11319,24 @@
         "continuous_a": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "attribute_conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "materials": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "area_mm2": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "insulation_types": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "torque_nm": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "rating_temperature_c": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "maximum_temperature_c": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "mating_family": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "working_voltage_v": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "continuous_a": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "service_transient": { "$ref": "#/$defs/terminalAttributeConditions" },
+            "withstand_a2s": { "$ref": "#/$defs/terminalAttributeConditions" }
+          }
         },
         "attribute_source_ref_ids": {
           "type": "object",

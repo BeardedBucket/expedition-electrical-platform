@@ -4,7 +4,7 @@ import {
   usesCompletedPracticalAc,
   usesCompleteFittedProof,
 } from './dc-system-design-contracts.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import { applicableDirectionalDuty, directionalDcRating } from './directional-dc-conversion.js';
 import { availablePvInputW } from './pv-controller-operating.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import type { fittedDcOperation } from './dc-design-fitted-operation.js';
@@ -70,6 +70,7 @@ export function qualifyDcSource(
     trackers: NonNullable<DcSourceEquipment['solar_trackers']>;
     status: DcSourceEquipment['operating_status'];
   },
+  ambient?: number,
 ): DcSourceEquipment | undefined {
   const path = forwardPathId
     ? record?.power_paths?.find((candidate) => candidate.id === forwardPathId)
@@ -77,9 +78,12 @@ export function qualifyDcSource(
       ? record.power_paths[0]
       : undefined;
   const directional = directionalDcRating(record, path);
-  const efficiency =
-    directional?.efficiency_fraction ??
-    (source.reversible ? undefined : record?.efficiency_fraction);
+  const duty = applicableDirectionalDuty(directional, ambient);
+  const efficiency = directional
+    ? duty?.applicable.efficiency_fraction
+    : source.reversible
+      ? undefined
+      : record?.efficiency_fraction;
   if (
     !record ||
     !path ||
@@ -109,19 +113,19 @@ export function qualifyDcSource(
     (inputW ?? Infinity) * efficiency,
     (inputA ?? Infinity) * range.min * efficiency,
     sourceCurrentBoundW * efficiency,
-    directional
+    duty
       ? Math.min(
-          directional.maximum_output_w,
-          directional.maximum_output_a * volts,
-          directional.maximum_input_w * efficiency,
-          directional.maximum_input_a * range.min * efficiency,
+          duty.applicable.maximum_output_w ?? Infinity,
+          (duty.applicable.maximum_output_a ?? Infinity) * volts,
+          (duty.applicable.maximum_input_w ?? Infinity) * efficiency,
+          (duty.applicable.maximum_input_a ?? Infinity) * range.min * efficiency,
         )
       : Infinity,
   );
   return {
     source,
     efficiency,
-    output_max_w,
+    output_max_w: duty && !duty.complete ? 0 : output_max_w,
     ...(solarInput
       ? {
           solar_input_limit_w: solarInput.maximum_w ?? 0,
@@ -140,6 +144,7 @@ export function qualifyDcSource(
         : !source.regulation ||
             solarInput?.status === 'unresolved' ||
             (!mode && !directional && !solarInput) ||
+            (duty && !duty.complete) ||
             (source.reversible && source.reversible.source_separation !== 'confirmed') ||
             !inputRange ||
             (inputA === undefined && inputW === undefined) ||
@@ -771,6 +776,27 @@ export function proposeDcDispatch(
       });
       return {
         point: { ...window.state, id: 'operating-point-' + (index + 1), hours },
+        ...(input.storage.operation &&
+        initialWh !== undefined &&
+        accessibleWh !== undefined &&
+        accessibleWh > 0
+          ? {
+              memberDischarge: {
+                assumption_id:
+                  input.storage.assembly?.assumption_id ?? input.installation.assumption_id,
+                ...(input.storage.operation.cell_temperature_c === undefined
+                  ? {}
+                  : { cell_temperature_c: input.storage.operation.cell_temperature_c }),
+                soc: {
+                  min: Math.min(initialWh, step.ending_wh) / accessibleWh,
+                  max: Math.max(initialWh, step.ending_wh) / accessibleWh,
+                },
+                ...(input.storage.operation.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
+              },
+            }
+          : {}),
         ...(usesCurrentAc(input) &&
         (window.state.ac?.source === 'inverter' || assistTimed) &&
         window.state.ac?.startup_load_id &&
@@ -787,7 +813,18 @@ export function proposeDcDispatch(
                     ? trajectory.reserve_wh
                     : accessibleWh * input.storage.minimum_soc,
                 discharge_efficiency: input.storage.discharge_efficiency,
-                cell_temperature_c: input.storage.operation.cell_temperature_c,
+                ...(input.storage.operation.cell_temperature_c === undefined
+                  ? {}
+                  : { cell_temperature_c: input.storage.operation.cell_temperature_c }),
+                ...(input.storage.operation.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: input.storage.operation.bms_discharge_permission }),
+                ...(input.storage.operation.member_discharge_observations === undefined
+                  ? {}
+                  : {
+                      member_discharge_observations:
+                        input.storage.operation.member_discharge_observations,
+                    }),
               },
             }
           : {}),
@@ -823,12 +860,17 @@ export function proposeDcDispatch(
           (window.batteryLimit?.status === 'blocked' && load > output) ||
           (window.batteryLimit?.status === 'satisfied' &&
             load - window.available > window.batteryLimit.maximum_bus_w &&
+            (window.batteryLimit.timed_circuit_evidence_holds_below_w === undefined ||
+              load - window.available > window.batteryLimit.timed_circuit_evidence_holds_below_w) &&
             step.unserved_wh > 0)
             ? ('blocked' as const)
             : window.timed_source_status === 'unresolved' ||
                 window.state.scheduled_event?.status === 'unresolved' ||
                 lossOperation?.proof.status === 'unresolved' ||
                 (window.batteryLimit?.status === 'unresolved' && load > output) ||
+                (window.batteryLimit?.timed_circuit_evidence_holds_below_w !== undefined &&
+                  load - window.available > window.batteryLimit.maximum_bus_w &&
+                  step.unserved_wh > 0) ||
                 sources.some((source) => source.operating_status === 'unresolved') ||
                 (control &&
                   control.coordination !== 'battery_current_feedback' &&

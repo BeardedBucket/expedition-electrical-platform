@@ -7,7 +7,7 @@ import {
   type Termination,
 } from './installed-circuit.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import { serializePassportValue } from './passport-integrity.js';
 import { byKey, type RecordPracticalFinding } from './installation-placement.js';
 import type {
@@ -267,14 +267,23 @@ export function evaluatePracticalConnections(
       const proposed = terminals.get(key);
       if (proposed) used.add(key);
       const rating =
-        product &&
-        point &&
-        context.consume(
-          product,
-          'connection_points.' + point.id + '.termination_rating',
-          acTerminalRating(product, point),
-          [],
-        );
+        context.currentTerminalRatings && product && point
+          ? context.qualifyTerminal(
+              product,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              leg.thermal && projectWitness(context, leg.thermal.assumption_id)
+                ? leg.thermal.ambient_c
+                : undefined,
+            )?.rating
+          : product &&
+            point &&
+            context.consume(
+              product,
+              'connection_points.' + point.id + '.termination_rating',
+              acTerminalRating(product, point),
+              [],
+            );
       const subject = id + ':' + termination.endpoint_id;
       const match = proposed && proposed.point_id === termination.point_id;
       record(

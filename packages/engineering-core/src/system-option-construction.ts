@@ -1,6 +1,11 @@
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
-import { evaluateInstalledSnapshot } from './whole-system-evaluator.js';
+import {
+  currentPublishedRatingInput,
+  evaluateInstalledSnapshot,
+} from './whole-system-evaluator.js';
+import { currentCoincidentDcInput } from './operating-point-contract.js';
+import { currentTerminalRatingInput } from './terminal-rating-applicability.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import type {
   DeferredCandidate,
@@ -151,8 +156,16 @@ export const constructSystemChoices = (
 export const materializeSystemOption = (
   source: SelectionOptionSource,
   choice: SystemOptionChoice,
+  currentCoincidentDc: boolean,
+  currentRatingApplicability: boolean,
+  currentTerminalRatings: boolean,
 ) => {
-  const bound = bindProductSelection(source.selection, choice.bindings, source.handoff);
+  const bound = bindProductSelection(
+    source.selection,
+    choice.bindings,
+    source.handoff,
+    currentTerminalRatings,
+  );
   const { handoff } = source;
   const { installation, power_topology: topology } = bound.input.architecture;
   const instances = new Set(installation.component_instances?.map((instance) => instance.id));
@@ -184,7 +197,14 @@ export const materializeSystemOption = (
     if (controller?.component_id !== handoff.installed_pv.pv.controller_id)
       throw new TypeError('PV handoff controller conflicts with the exact selected record.');
   }
-  const passport = evaluateInstalledSnapshot(bound.input, bound.catalog);
+  const input = currentCoincidentDc ? currentCoincidentDcInput(bound.input) : bound.input;
+  const rated = currentRatingApplicability
+    ? currentPublishedRatingInput(input, bound.catalog)
+    : input;
+  const passport = evaluateInstalledSnapshot(
+    currentTerminalRatings ? currentTerminalRatingInput(rated, bound.catalog) : rated,
+    bound.catalog,
+  );
   const identity = { choice, passport_digest: passport.passport_digest };
   return {
     id: `system-option.${passportDigest(identity).slice(7)}`,

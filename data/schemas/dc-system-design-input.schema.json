@@ -19,6 +19,10 @@
     "recommendation_context"
   ],
   "properties": {
+    "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
+    "published_rating_basis": {
+      "enum": ["published-rating-applicability.v1", "published-rating-applicability.v2"]
+    },
     "installation_alternatives": {
       "$comment": "The existing design-attempt ceiling is 16 per nominal voltage. This list cannot independently admit an unbounded set of full installation scenarios.",
       "type": "array",
@@ -348,6 +352,7 @@
             }
           }
         },
+        "port_voltage_basis": { "const": "pure-series-port-voltage.v1" },
         "minimum_nominal_energy_wh": {
           "type": "number",
           "exclusiveMinimum": 0
@@ -411,7 +416,7 @@
         "operation": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cell_temperature_c", "charge_enabled", "discharge_enabled"],
+          "required": ["charge_enabled", "discharge_enabled"],
           "properties": {
             "cell_temperature_c": {
               "type": "number"
@@ -421,6 +426,12 @@
             },
             "discharge_enabled": {
               "type": "boolean"
+            },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
+            },
+            "member_discharge_observations": {
+              "$ref": "urn:expedition-electrical-platform:schema:installed-power-topology#/$defs/member_discharge_observations"
             }
           }
         },
@@ -536,6 +547,9 @@
         },
         "equalization": {
           "type": "boolean"
+        },
+        "configured_chemistry": {
+          "enum": ["flooded_lead_acid", "agm", "gel", "lifepo4"]
         },
         "temperature_compensation": {
           "type": "boolean"

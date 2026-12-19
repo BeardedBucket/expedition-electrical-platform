@@ -35,12 +35,16 @@ import {
   PV_CONTROLLER_COMPOSITION_REVISION,
 } from './production-pv-composition.js';
 import {
+  PV_COEFFICIENT_OBSERVATION_REVISION,
+  PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
   PV_LIMITS_COMPOSITION_REVISION,
   PV_MEASUREMENT_CONTEXT_REVISION,
   PV_PHYSICAL_COMPOSITION_REVISION,
 } from './production-pv-member-meaning.js';
 import {
   productionComponentProposals,
+  AC_RATING_ENVIRONMENT_REVISION,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
   isProductionComponentStructure,
   COMPONENT_CONSTRAINTS_REVISION,
   BATTERY_BANK_COMPOSITION_REVISION,
@@ -124,11 +128,15 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         PV_LIMITS_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_COEFFICIENT_OBSERVATION_REVISION,
+        PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         COMPONENT_CONSTRAINTS_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
+        AC_RATING_ENVIRONMENT_REVISION,
+        TERMINAL_ATTRIBUTE_SCOPE_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -153,10 +161,14 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         PV_CONTROLLER_COMPOSITION_REVISION,
         PV_BASIS_COMPOSITION_REVISION,
         PV_MEASUREMENT_CONTEXT_REVISION,
+        PV_COEFFICIENT_OBSERVATION_REVISION,
+        PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
+        AC_RATING_ENVIRONMENT_REVISION,
+        TERMINAL_ATTRIBUTE_SCOPE_REVISION,
         DC_OPERATING_COMPOSITION_REVISION,
       ].includes(proposal.provenance.rule_version ?? ''),
   );
@@ -169,6 +181,13 @@ export const buildProductionSemanticProposals = (
   sourceBasis = false,
   sourceContractV4 = false,
   sourceContractV5 = false,
+  sourceContractV7 = false,
+  sourceContractV8 = false,
+  retainCoefficientObservations = false,
+  sourceContractV10 = false,
+  sourceContractV11 = false,
+  sourceContractV12 = false,
+  sourceContractV13 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -188,6 +207,8 @@ export const buildProductionSemanticProposals = (
     reconcilePresentation,
     sourceContractV4,
     sourceContractV5,
+    sourceContractV7,
+    sourceContractV13,
   );
   const interpreted =
     interpreter === 'semantic-assertions.v2'
@@ -239,13 +260,26 @@ export const buildProductionSemanticProposals = (
         });
   const structured = composeEngineering
     ? [
-        ...productionPvProposals(input, reconcilePresentation, sourceBasis, sourceContractV4),
+        ...productionPvProposals(
+          input,
+          reconcilePresentation,
+          sourceBasis,
+          sourceContractV4,
+          retainCoefficientObservations,
+          sourceContractV13,
+        ),
         ...productionComponentProposals(
           input,
           reconcilePresentation,
           sourceBasis,
           sourceContractV4,
           sourceContractV5,
+          sourceContractV7,
+          sourceContractV8,
+          sourceContractV10,
+          sourceContractV11,
+          sourceContractV12,
+          sourceContractV13,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

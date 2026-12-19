@@ -9,6 +9,7 @@ import { statusOf } from './nominal-domain-semantics.js';
 import { checkFittedOperatingInventory } from './installed-fitted-operating-inventory.js';
 import { currentFittedOperatingModel } from './fitted-operating-model.js';
 import { overlappingFittedReturns } from './fitted-return-ownership.js';
+import type { PassportStatus } from './engineering-passport-contracts.js';
 
 export function verifyInstalledFittedOperation(
   context: InstalledSystemContext,
@@ -77,7 +78,7 @@ export function verifyInstalledFittedOperation(
     entry: { conductor_ohm: number; contact_ohm: number; maximum_current_a: number },
     leg: ConductorLeg,
     terms: readonly Termination[] | undefined,
-  ) => {
+  ): PassportStatus => {
     const r = circuitLegResistance(leg, (id) => projectWitness(context, id));
     if (
       r === undefined ||
@@ -86,7 +87,7 @@ export function verifyInstalledFittedOperation(
       terms?.length !== 2 ||
       terms.some((term) => term.mating_verified !== true)
     )
-      return false;
+      return 'blocked';
     const contacts = terms.map((term) =>
       fit.basis!.field_contacts.filter(
         (row) => row.mating_family === term.mating_family && row.material === leg.material,
@@ -102,24 +103,37 @@ export function verifyInstalledFittedOperation(
             const record = context.instances.has(instance)
               ? context.componentFor(instance)
               : undefined;
-            return record && hasCurrentCanonicalVerification(record)
-              ? record.connection_points?.find(({ id }) => id === term.point_id)?.termination_rating
-                  ?.continuous_a
-              : undefined;
+            const point = record?.connection_points?.find(({ id }) => id === term.point_id);
+            if (!record || !point) return;
+            if (!context.currentTerminalRatings)
+              return hasCurrentCanonicalVerification(record)
+                ? point.termination_rating?.continuous_a
+                : undefined;
+            return context.qualifyTerminal(
+              record,
+              `connection_points.${point.id}.termination_rating`,
+              point.termination_rating,
+              leg.thermal!.ambient_c,
+            )?.rating.continuous_a;
           })
         : [];
     const ampacity = correctedConductorAmpacity(leg, (id) => projectWitness(context, id));
-    return (
-      ampacity !== undefined &&
-      terminalLimits.every((limit) => limit !== undefined && entry.maximum_current_a <= limit) &&
-      contacts.every((rows) => rows.length === 1) &&
-      r === entry.conductor_ohm &&
-      contacts.reduce((sum, rows) => sum + rows[0]!.resistance_ohm, 0) === entry.contact_ohm &&
-      entry.maximum_current_a <= ampacity
-    );
+    if (
+      ampacity === undefined ||
+      entry.maximum_current_a > ampacity ||
+      terminalLimits.some((limit) => limit !== undefined && entry.maximum_current_a > limit) ||
+      contacts.some((rows) => rows.length !== 1) ||
+      r !== entry.conductor_ohm ||
+      contacts.reduce((sum, rows) => sum + rows[0]!.resistance_ohm, 0) !== entry.contact_ohm
+    )
+      return 'blocked';
+    if (terminalLimits.some((limit) => limit === undefined))
+      return context.currentTerminalRatings ? 'unresolved' : 'blocked';
+    return 'satisfied';
   };
   const radials: ReturnType<typeof solveFittedDcRadial>[] = [];
   const results = fit.domains.map(({ root, edges, nodes }) => {
+    let heldTerminal: string | undefined;
     for (const edge of edges)
       for (const section of edge.sections) {
         if (!section.run_id || known.has(section.id) || knownRuns.has(section.run_id))
@@ -150,18 +164,26 @@ export function verifyInstalledFittedOperation(
           !!section.path.single_pole !==
             (!!installed.fault_return_wire_edge_id && !installed.return_leg) ||
           positive.length !== section.path.positive.length ||
-          returning.length !== section.path.return.length ||
-          !positive.every(({ leg, terminations }, i) =>
-            matchesLeg(section.path.positive[i]!, leg, terminations),
-          ) ||
-          !returning.every(({ leg, terminations }, i) =>
-            matchesLeg(section.path.return[i]!, leg, terminations),
-          )
+          returning.length !== section.path.return.length
         )
           return reject(
             'conductor, termination or return evidence differs at ' + section.run_id,
             'blocked',
           );
+        const terminationStatus = statusOf([
+          ...positive.map(({ leg, terminations }, i) =>
+            matchesLeg(section.path.positive[i]!, leg, terminations),
+          ),
+          ...returning.map(({ leg, terminations }, i) =>
+            matchesLeg(section.path.return[i]!, leg, terminations),
+          ),
+        ]);
+        if (terminationStatus === 'blocked')
+          return reject(
+            'conductor, termination or return evidence differs at ' + section.run_id,
+            'blocked',
+          );
+        if (terminationStatus === 'unresolved') heldTerminal ??= section.run_id;
         if (section.passive_device) {
           const { instance_id, relationship_id } = section.passive_device;
           const exact = [...context.edges.values()].find(
@@ -183,6 +205,10 @@ export function verifyInstalledFittedOperation(
             return 'unresolved' as const;
         } else if (section.path.passive_ohm !== 0) return 'blocked' as const;
       }
+    // An unresolved rating cannot supply a current cap to the network solve.
+    // Finish checking the recorded sections so a distinct known mismatch wins.
+    if (heldTerminal)
+      return reject('unestablished terminal rating applicability at ' + heldTerminal, 'unresolved');
     const solved = solveFittedDcRadial(root, edges, nodes);
     radials.push(solved);
     const protectionStates =

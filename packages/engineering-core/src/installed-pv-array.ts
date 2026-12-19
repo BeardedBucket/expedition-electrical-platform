@@ -1,5 +1,6 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { projectWitness } from './circuit-demand-evidence.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import {
   evaluatePvControllerCapacity,
   pvEnvelopeInputVersion,
@@ -28,6 +29,7 @@ import {
   pvCableAssemblyFit,
   pvCableEndFit,
   pvMatingDuty,
+  applicablePvMatingDuty,
   type FittedDcCableAssembly,
 } from './pv-mating-assembly.js';
 
@@ -369,14 +371,27 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     const rating =
       protectorRecord &&
       consume(protectorRecord, 'circuit_protection', protectorRecord.circuit_protection, facts);
-    const fitsApplication = (row: import('./installed-circuit.js').InterruptingApplication) =>
+    type Application = import('./installed-circuit.js').InterruptingApplication;
+    const matchesApplication = (row: Application) =>
       row.use === 'primary' &&
       row.domain === 'dc' &&
       row.breaker?.direction === 'bidirectional' &&
       row.breaker.poles_in_series === 1 &&
       row.breaker.line_port_id === protector?.line_port_id &&
-      (row.breaker.polarity === undefined || row.breaker.polarity === 'positive') &&
-      within(array.ambient_c, row.ambient_c);
+      (row.breaker.polarity === undefined || row.breaker.polarity === 'positive');
+    const environment = (row: Application) =>
+      context.currentTerminalRatings || row.rating_environment_basis
+        ? publishedProtectionEnvironment(
+            row,
+            projectWitness(context, array.assumption_id) ? array.ambient_c : undefined,
+          )
+        : undefined;
+    const fitsApplication = (row: Application) =>
+      matchesApplication(row) &&
+      (environment(row)?.status ??
+        (row.ambient_c && within(array.ambient_c, row.ambient_c)
+          ? 'applicable'
+          : 'outside_scope')) === 'applicable';
     const selectedApplication =
       rating?.kind === 'breaker' && protector?.application_index !== undefined
         ? rating.applications[protector.application_index]
@@ -389,6 +404,22 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
             : undefined
           : rating.applications.find(fitsApplication)
         : undefined;
+    const matchingApplication =
+      exact && selectedApplication && matchesApplication(selectedApplication)
+        ? selectedApplication
+        : !exact && rating?.kind === 'breaker'
+          ? rating.applications.find(matchesApplication)
+          : undefined;
+    const applicationEnvironment = matchingApplication && environment(matchingApplication);
+    const applicationStatus = verdict(
+      application
+        ? !exact || !application.additional_conditions?.length
+          ? true
+          : undefined
+        : applicationEnvironment || !rating
+          ? undefined
+          : false,
+    );
     const interrupt = application?.interruption;
     const clearing = application?.total_clearing;
     const faultKnown =
@@ -435,13 +466,7 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
     const independentProtection =
       exact && protector
         ? {
-            application: verdict(
-              rating && !application
-                ? false
-                : application && !application.additional_conditions?.length
-                  ? true
-                  : undefined,
-            ),
+            application: applicationStatus,
             relationship: verdict(deviceMapped),
             working_voltage_and_current: verdict(
               applicableFault && application && member?.max_series_fuse_a && own
@@ -489,7 +514,7 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
       : protector
         ? statusOf([
             verdict(deviceMapped),
-            verdict(rating && !application ? false : application ? true : undefined),
+            applicationStatus,
             verdict(
               reverseSafe === true
                 ? true
@@ -587,6 +612,15 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
         ? clearing
         : undefined;
     const faultEnergy = protector ? qualifiedClearing?.maximum_a2s : undefined;
+    const operatingAmbient = projectWitness(context, array.assumption_id)
+      ? array.ambient_c
+      : undefined;
+    const matingChecks: {
+      wire_index: number;
+      instance_id: string | null;
+      point_id: string | null;
+      result: ReturnType<typeof applicablePvMatingDuty>;
+    }[] = [];
     const conductorStates = physical.wires.map((wire, i) => {
       const thermal = wire.leg.thermal;
       const ampacity = correctedConductorAmpacity(
@@ -624,9 +658,18 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
         );
         const physicalKey = JSON.stringify([assigned.instance_id, term.point_id]);
         const terminationRating = point?.termination_rating;
-        const qualifiedRating = terminationRating?.additional_conditions?.length
-          ? undefined
-          : terminationRating;
+        const qualifiedRating =
+          context.currentTerminalRatings && point
+            ? context.qualifyTerminal(
+                record,
+                `connection_points.${point.id}.termination_rating`,
+                terminationRating,
+                operatingAmbient,
+                facts,
+              )?.rating
+            : terminationRating?.additional_conditions?.length
+              ? undefined
+              : terminationRating;
         if (term.point_id && occupied.has(physicalKey)) return 'blocked' as const;
         if (term.point_id) occupied.add(physicalKey);
         const mapped =
@@ -685,8 +728,56 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
                   !!context.topology.pv_arrays,
                 )
               : ('unresolved' as const),
-            pvMatingDuty(equipmentInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
-            pvMatingDuty(cableInterface, workingV, normalA, array.ambient_c, wire.leg, duties),
+            ...(context.currentTerminalRatings
+              ? [
+                  {
+                    subject: equipmentInterface,
+                    instance: assigned.instance_id,
+                    point: term.point_id,
+                  },
+                  { subject: cableInterface, instance: fitted?.instance_id, point: cablePointId },
+                ].map(({ subject, instance, point }) => {
+                  const proof = applicablePvMatingDuty(
+                    subject,
+                    workingV,
+                    normalA,
+                    operatingAmbient,
+                    wire.leg,
+                    duties,
+                  );
+                  matingChecks.push({
+                    wire_index: i,
+                    instance_id: instance ?? null,
+                    point_id: point ?? null,
+                    result: proof,
+                  });
+                  for (const { attribute, scope } of proof.checks)
+                    for (const warning of scope?.warnings ?? [])
+                      context.warnings.push({
+                        ...warning,
+                        ...(instance ? { instance_id: instance } : {}),
+                        message: 'PV connector ' + attribute + '. ' + warning.message,
+                      });
+                  return proof.status;
+                })
+              : [
+                  pvMatingDuty(
+                    equipmentInterface,
+                    workingV,
+                    normalA,
+                    array.ambient_c,
+                    wire.leg,
+                    duties,
+                  ),
+                  pvMatingDuty(
+                    cableInterface,
+                    workingV,
+                    normalA,
+                    array.ambient_c,
+                    wire.leg,
+                    duties,
+                  ),
+                ]),
           ]);
         }
         const ratings =
@@ -701,6 +792,7 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
                 array.ambient_c,
                 faultEnergy,
                 normalA,
+                context.currentTerminalRatings,
               );
         return statusOf([
           verdict(mapped),
@@ -820,10 +912,12 @@ function evaluateInstalledPvArray(context: InstalledSystemContext, array: Instal
         reverse_current_a: reverse ?? null,
         no_protector_required: reverseSafe ?? null,
         conductor_states: conductorStates,
+        ...(matingChecks.length ? { mating_checks: matingChecks } : {}),
         drop_v: drop ?? null,
         terminal_headroom: headroom,
         ...(inputChecks ? { exact_input_checks: inputChecks } : {}),
         protection: protectedState,
+        ...(applicationEnvironment ? { protection_environment: applicationEnvironment } : {}),
         ...(independentProtection ? { protection_checks: independentProtection } : {}),
         fault: array.fault ?? null,
         path: path?.id ?? null,

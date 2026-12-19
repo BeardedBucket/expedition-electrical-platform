@@ -1,6 +1,7 @@
 import type { EngineeringSeverity } from './battery-power.js';
 
-export type LoadStateClassification = 'active' | 'idle' | 'standby' | 'quiescent' | 'off' | 'other';
+export type LoadStateClassification =
+  'active' | 'idle' | 'standby' | 'sleep' | 'quiescent' | 'off' | 'other';
 export type LoadStatePowerBasis = 'load-side' | 'battery-side' | 'device-side';
 
 export interface LoadStateSource {

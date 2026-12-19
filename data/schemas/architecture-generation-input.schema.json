@@ -235,7 +235,8 @@
           "properties": {
             "required": { "type": "boolean" },
             "minimum_nominal_energy_wh": { "type": "number", "minimum": 0 },
-            "desired_autonomy_hours": { "type": "number", "exclusiveMinimum": 0 }
+            "desired_autonomy_hours": { "type": "number", "exclusiveMinimum": 0 },
+            "required_chemistry": { "enum": ["flooded_lead_acid", "agm", "gel", "lifepo4"] }
           }
         },
         "unsupported_requirements": {

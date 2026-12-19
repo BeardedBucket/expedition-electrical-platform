@@ -1,9 +1,16 @@
 import {
   applicableContactCarry,
   batteryAssemblyBasis,
+  batteryPureAxisPermission,
   evaluatePvVoltageBasis,
 } from './conditional-engineering.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalInstalledAmbient,
+  directionalRatingBasis,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import { missionBatteryLimit } from './mission-storage.js';
 import { usesCorrectedFittedOperatingModel } from './fitted-operating-model.js';
 import { eventServiceInterval } from './scheduled-service-occurrence.js';
@@ -33,7 +40,12 @@ import {
 } from './standards-policy.js';
 import { functionalUsesForPath } from './functional-path-use.js';
 import { evaluateFunctionalPortRequirement } from './functional-port-evaluation.js';
-import { passiveDomainStates, powerPathDomainStates } from './nominal-domain-semantics.js';
+import {
+  passiveDomainStates,
+  powerPathDomainStates,
+  pureSeriesPortVoltageBasis,
+  seriesPortVoltage,
+} from './nominal-domain-semantics.js';
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { conversionPowerToCurrent, directPowerToCurrent } from './calculations.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
@@ -43,6 +55,11 @@ import {
   logicalElectricalConnections,
   evaluateInstalledConnection,
 } from './physical-connections.js';
+import { coincidentDcOperatingPoint } from './operating-point-contract.js';
+import {
+  hasContextualPortLimits,
+  portRecommendationInterpretation,
+} from './logical-port-recommendations.js';
 
 /** Nominal compatibility and caller-selected directed routes, never architecture generation. */
 export const evaluateInstalledPowerTopology = (
@@ -64,6 +81,8 @@ export const evaluateInstalledPowerTopology = (
     componentFor,
     endpointDomain,
   } = context;
+  const separateRecommendations =
+    topology.port_constraint_interpretation === portRecommendationInterpretation;
   // Checked once per exact installed edge. A passive switch only gains the
   // contact evidence it owns, and only for the supplied closed-circuit budget.
   const contactStates = new Map<string, { status: PassportStatus; factIds: string[] }>();
@@ -336,7 +355,56 @@ export const evaluateInstalledPowerTopology = (
     const bank = banksByInstance.get(binding.instance_id);
     if (bank && bank.domain_id !== binding.domain_id)
       throw new TypeError('Battery-bank ports must bind the declared bank domain.');
-    if (bank && bank.series_count > 1) {
+    let memberVoltageMatchesNominal: boolean | undefined;
+    const currentSeriesBinding = bank?.port_voltage_basis === pureSeriesPortVoltageBasis;
+    if (currentSeriesBinding) {
+      const layout =
+        topology.storage_assembly?.bank_binding_id === binding.id
+          ? context.decisions.find((d) => d.id === 'storage-layout:' + binding.id)
+          : undefined;
+      const nominal = consume(
+        component,
+        'electrical.nominal_voltage_v',
+        component.electrical?.nominal_voltage_v,
+        factIds,
+        'V',
+      );
+      const pure = consume(
+        component,
+        'battery.pure_axis_permissions',
+        component.battery?.pure_axis_permissions,
+        factIds,
+      );
+      const native = portVoltage;
+      portVoltage = undefined;
+      if (
+        layout?.status === 'satisfied' &&
+        pure &&
+        bank.series_count > 1 &&
+        batteryPureAxisPermission(pure, bank.series_count, bank.parallel_count).status ===
+          'satisfied' &&
+        observed?.domain === 'dc' &&
+        !hasContextualPortLimits(observed, separateRecommendations) &&
+        typeof nominal === 'number' &&
+        native != null
+      ) {
+        memberVoltageMatchesNominal = includesValue(native, nominal);
+        portVoltage = seriesPortVoltage(native, bank.series_count);
+        derive(
+          `bank-port:${binding.id}`,
+          'bankPortVoltageV = unitPortVoltageV * explicitlyPermittedSeriesCount',
+          {
+            unit_voltage_v: native,
+            unit_nominal_voltage_v: nominal,
+            series_count: bank.series_count,
+          },
+          portVoltage,
+          'V',
+          factIds,
+          layout.assumption_ids,
+        );
+      }
+    } else if (bank && bank.series_count > 1) {
       const series = consume(
         component,
         'battery.allowed_series_count',
@@ -410,7 +478,12 @@ export const evaluateInstalledPowerTopology = (
         : voltageMatches && observed.domain === dcKind(domain)
           ? 'satisfied'
           : 'blocked';
-    if (observed && observed.voltage_v === undefined && domain.nominal_voltage_v !== undefined) {
+    if (
+      !currentSeriesBinding &&
+      observed &&
+      observed.voltage_v === undefined &&
+      domain.nominal_voltage_v !== undefined
+    ) {
       const proof = functionalPort(
         binding.instance_id,
         binding.port_id,
@@ -426,6 +499,7 @@ export const evaluateInstalledPowerTopology = (
         }
       }
     }
+    if (memberVoltageMatchesNominal === false) state = 'blocked';
     if (binding.binding_scope === 'pv_series_member') {
       const member = request.requirements.pv_circuits?.some((s) =>
         Object.values(s.module_instances).some((m) =>
@@ -462,7 +536,18 @@ export const evaluateInstalledPowerTopology = (
     // Flat port ratings must not erase constraints with temperature, PV Voc,
     // startup, hysteresis or cross-port context. This bounded nominal proof does
     // not interpret those contexts; their presence prevents a complete assertion.
-    if (observed?.constraints?.length) state = statusOf([state, 'unresolved']);
+    if (hasContextualPortLimits(observed, separateRecommendations))
+      state = statusOf([state, 'unresolved']);
+    if (separateRecommendations)
+      for (const constraint of observed?.constraints ?? []) {
+        if (constraint.kind !== 'recommended_range' || !constraint.range) continue;
+        const { min, max } = constraint.range;
+        context.warnings.push({
+          code: 'published_port_operating_recommendation',
+          instance_id: binding.instance_id,
+          message: `Port ${binding.port_id} has a published ${min}–${max} ${constraint.unit} ${constraint.quantity} recommendation. Confirm its applicability to the operating duty.`,
+        });
+      }
     bindingStates.set(
       binding.id,
       decide(
@@ -890,6 +975,16 @@ export const evaluateInstalledPowerTopology = (
   const routedSources: RoutePower[] = [];
   const routedEdges = new Map<string, RoutePower[]>();
   const pathPowers = new Map<string, (number | undefined)[]>();
+  const currentCoincidence =
+    request.requirements.operating_point?.version === coincidentDcOperatingPoint;
+  const converterInputs = new Map<
+    string,
+    {
+      voltage_v: number;
+      power_w: number;
+      current_a: number;
+    }[]
+  >();
   for (const supply of request.requirements.supplies) {
     endpointDomain(supply.from);
     endpointDomain(supply.to);
@@ -1088,8 +1183,23 @@ export const evaluateInstalledPowerTopology = (
         direction &&
         directionalDcRating(component, exactPath) &&
         consume(component, 'power_paths.' + edge.power_path_id, exactPath, factIds)?.dc_conversion;
-      const inputV = inputDomain.nominal_voltage_v,
-        outputV = outputDomain.nominal_voltage_v;
+      const duty = applicableDirectionalDuty(
+        pathRating,
+        directionalInstalledAmbient(context, direction),
+      );
+      const currentScope = !!duty?.scope.length;
+      const operating = explicitUse?.length === 1 ? explicitUse[0] : undefined;
+      const sourceVoltage =
+        inputDomain.id === supply.from
+          ? request.requirements.operating_point?.external_supplies.find(
+              ({ domain_id }) => domain_id === supply.from,
+            )?.voltage_v
+          : undefined;
+      const inputV =
+        (currentScope ? (operating?.input_voltage_v ?? sourceVoltage) : undefined) ??
+        inputDomain.nominal_voltage_v;
+      const outputV =
+        (currentScope ? operating?.output_voltage_v : undefined) ?? outputDomain.nominal_voltage_v;
       if (direction) {
         const project = context.assumptions.get(direction.assumption_id);
         const sourceDomain = direction.external_source_domain_id;
@@ -1116,29 +1226,64 @@ export const evaluateInstalledPowerTopology = (
         const remoteV = direction.mode === 'supply' ? outputV : inputV;
         const known =
           pathRating &&
+          duty?.complete &&
           inputV !== undefined &&
           outputV !== undefined &&
           project?.origin === 'project' &&
           project.statement.trim() &&
           direction.source_separation === 'confirmed' &&
           isolationKnown;
-        const actualW = pathRating ? requiredPower / pathRating.efficiency_fraction : undefined;
-        const state = !known
-          ? 'unresolved'
-          : pathRating.mode !== direction.mode ||
-              (sourceDomain !== undefined &&
-                (!blocking || remoteV! > blocking.maximum_voltage_v)) ||
-              (requiredPower > 0 && !direction.enabled) ||
-              inputV! < pathRating.input_voltage_v.min ||
-              inputV! > pathRating.input_voltage_v.max ||
-              outputV! < pathRating.output_voltage_v.min ||
-              outputV! > pathRating.output_voltage_v.max ||
-              actualW! > pathRating.maximum_input_w ||
-              actualW! / inputV! > pathRating.maximum_input_a ||
-              requiredPower > pathRating.maximum_output_w ||
-              requiredPower / outputV! > pathRating.maximum_output_a
-            ? 'blocked'
-            : 'satisfied';
+        const applicable = duty?.applicable;
+        const actualW = applicable?.efficiency_fraction
+          ? requiredPower / applicable.efficiency_fraction
+          : undefined;
+        const currentRating = topology.directional_rating_basis === directionalRatingBasis;
+        const reverseExcess =
+          sourceDomain !== undefined &&
+          blocking &&
+          isolationKnown &&
+          remoteV !== undefined &&
+          remoteV > blocking.maximum_voltage_v;
+        // A nameplate on this exact directed path can establish a known
+        // excess even while source separation or a different port is held.
+        const exceeds = (actual: number | undefined, limit: number | undefined) =>
+          actual !== undefined && limit !== undefined && actual > limit;
+        const exceedsRating =
+          pathRating &&
+          (pathRating.mode !== direction.mode ||
+            (inputV !== undefined &&
+              (inputV < pathRating.input_voltage_v.min ||
+                inputV > pathRating.input_voltage_v.max ||
+                exceeds(
+                  actualW === undefined ? undefined : actualW / inputV,
+                  applicable?.maximum_input_a,
+                ))) ||
+            (outputV !== undefined &&
+              (outputV < pathRating.output_voltage_v.min ||
+                outputV > pathRating.output_voltage_v.max ||
+                exceeds(requiredPower / outputV, applicable?.maximum_output_a))) ||
+            exceeds(actualW, applicable?.maximum_input_w) ||
+            exceeds(requiredPower, applicable?.maximum_output_w));
+        const adverse = reverseExcess || exceedsRating || (requiredPower > 0 && !direction.enabled);
+        const state =
+          adverse && (known || currentRating) ? 'blocked' : known ? 'satisfied' : 'unresolved';
+        if (
+          currentRating &&
+          pathRating &&
+          !currentScope &&
+          state === 'satisfied' &&
+          !context.warnings.some(
+            (warning) =>
+              warning.code === 'published_directional_rating_conditions_unstated' &&
+              warning.instance_id === edge.instance_id,
+          )
+        )
+          context.warnings.push({
+            code: 'published_directional_rating_conditions_unstated',
+            instance_id: edge.instance_id,
+            message:
+              'The applicable directed rating states a mode and voltage windows. Additional operating conditions are unstated and may affect actual capability.',
+          });
         states.push(
           decide(
             'directional-dc:' + supply.id + ':' + edge.id,
@@ -1152,16 +1297,34 @@ export const evaluateInstalledPowerTopology = (
               input_power_w: actualW ?? null,
               output_power_w: requiredPower,
               rating: pathRating ?? null,
+              ...(currentScope ? { rating_applicability: duty?.scope ?? [] } : {}),
             },
             factIds,
-            [direction.assumption_id],
+            [
+              direction.assumption_id,
+              ...(direction.ambient_assumption_id ? [direction.ambient_assumption_id] : []),
+            ],
           ),
         );
+      }
+      if (!direction && exactPath?.dc_conversion && hasDirectionalScope(exactPath.dc_conversion)) {
+        states.push(
+          decide(
+            'directional-dc:' + supply.id + ':' + edge.id,
+            'unresolved',
+            'independent_directional_dc_conversion',
+            'The scoped DC publication needs an exact installed direction and its independent operating conditions.',
+            { path_id: exactPath.id },
+            factIds,
+          ),
+        );
+        requiredPower = undefined;
+        continue;
       }
       const loadedEfficiency =
         explicitUse?.length === 1 ? explicitUse[0]!.efficiency_assumption : undefined;
       const efficiency = pathRating
-        ? pathRating.efficiency_fraction
+        ? duty?.applicable.efficiency_fraction
         : loadedEfficiency?.rationale.trim()
           ? loadedEfficiency.fraction
           : consume(
@@ -1241,6 +1404,15 @@ export const evaluateInstalledPowerTopology = (
       };
       if (!Number.isFinite(converted.currentA) || !Number.isFinite(converted.inputPowerW))
         throw new TypeError('Nonfinite conversion budget');
+      if (currentCoincidence && inputDomain.kind === 'dc' && outputDomain.kind === 'dc') {
+        const rows = converterInputs.get(id) ?? [];
+        rows.push({
+          voltage_v: operatingVoltage,
+          power_w: converted.inputPowerW,
+          current_a: converted.currentA,
+        });
+        converterInputs.set(id, rows);
+      }
       derive(
         `conversion:${supply.id}:${id}`,
         acInputPoint
@@ -1547,7 +1719,8 @@ export const evaluateInstalledPowerTopology = (
         const enforcePortCurrent = usesCorrectedFittedOperatingModel(
           fittedDispatch?.basis?.operating_model,
         );
-        if (enforcePortCurrent && port) consume(record, 'ports', record.ports, facts);
+        if ((enforcePortCurrent || record.battery_discharge_service?.fitted_limit_version) && port)
+          consume(record, 'ports', record.ports, facts);
         const event = context.topology.ac_system?.fitted_operating?.scheduled_event;
         const service =
           event &&
@@ -1566,6 +1739,9 @@ export const evaluateInstalledPowerTopology = (
                 ...(basis.cell_temperature_c === undefined
                   ? {}
                   : { cell_temperature_c: basis.cell_temperature_c }),
+                ...(basis.bms_discharge_permission === undefined
+                  ? {}
+                  : { bms_discharge_permission: basis.bms_discharge_permission }),
                 soc: { min: basis.minimum_soc, max: basis.maximum_soc },
                 nominal_bank_voltage_v: bankVolts,
                 maximum_feeder_drop_v:
@@ -1591,23 +1767,43 @@ export const evaluateInstalledPowerTopology = (
                       maximum_string_fraction: aggregate.maximum_string_fraction,
                     }),
               });
+        for (const warning of limit?.rating_applicability?.warnings ?? [])
+          context.warnings.push({
+            ...warning,
+            instance_id: bank.instance_id,
+          });
         const delivered = dispatch!.storage_current_a * (bankVolts ?? 0);
+        const memberShare =
+          aggregate?.maximum_string_fraction ??
+          ((aggregate?.active_string_ids.length ?? 1) === 1 ? 1 : undefined);
+        const exceedsAbsolutePort =
+          limit?.rating_applicability &&
+          limit.logical_port_ceiling_a !== undefined &&
+          memberShare !== undefined &&
+          dispatch!.storage_current_a * memberShare > limit.logical_port_ceiling_a;
         const needed = required === undefined ? undefined : Math.max(0, required);
         const unit = Number.EPSILON * Math.max(1, Math.abs(delivered), needed ?? 0);
-        const status =
-          needed === 0 || dispatch!.discharge_enabled === false
+        const status = exceedsAbsolutePort
+          ? 'blocked'
+          : needed === 0 || dispatch!.discharge_enabled === false
             ? 'satisfied'
             : needed === undefined || !limit
               ? 'unresolved'
-              : delivered > limit.maximum_bus_w + unit
-                ? 'blocked'
-                : limit.status === 'unresolved'
+              : limit.rating_applicability && limit.status === 'unresolved'
+                ? 'unresolved'
+                : limit.timed_circuit_evidence_holds_below_w !== undefined &&
+                    Math.max(delivered, needed) > limit.maximum_bus_w + unit &&
+                    Math.max(delivered, needed) <= limit.timed_circuit_evidence_holds_below_w + unit
                   ? 'unresolved'
-                  : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
-                    ? 'unresolved'
-                    : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
-                      ? 'blocked'
-                      : 'satisfied';
+                  : delivered > limit.maximum_bus_w + unit
+                    ? 'blocked'
+                    : limit.status === 'unresolved'
+                      ? 'unresolved'
+                      : needed > limit.maximum_bus_w + unit && basis.unestablished_source_ids.length
+                        ? 'unresolved'
+                        : limit.status === 'blocked' || needed > limit.maximum_bus_w + unit
+                          ? 'blocked'
+                          : 'satisfied';
         missionDischargeStatus = status;
         decide(
           'mission-battery-discharge:' + bank.id,
@@ -1848,6 +2044,109 @@ export const evaluateInstalledPowerTopology = (
       const scalar = maximum(
         consume(component, 'ports.' + output.port_id + '.power_w', port?.power_w, facts, 'W'),
       );
+      if (
+        currentCoincidence &&
+        endpointDomain(edge.from).kind === 'dc' &&
+        endpointDomain(edge.to).kind === 'dc'
+      ) {
+        const input = bindings.get(edge.from)!;
+        const inPort = getPort(input);
+        const outputVoltage = endpointDomain(edge.to).nominal_voltage_v;
+        const inputRows = converterInputs.get(id) ?? [];
+        const inputVoltage = inputRows[0]?.voltage_v;
+        const consistentInput =
+          inputVoltage !== undefined &&
+          inputRows.every(({ voltage_v }) => voltage_v === inputVoltage);
+        const outputCurrent = outputVoltage === undefined ? null : lower / outputVoltage;
+        const inputPower = consistentInput
+          ? inputRows.reduce((sum, row) => sum + row.power_w, 0)
+          : null;
+        const inputCurrent = consistentInput
+          ? inputRows.reduce((sum, row) => sum + row.current_a, 0)
+          : null;
+        const direction = context.conversionPoints.get(id);
+        const path = component.power_paths?.find(
+          (entry) =>
+            entry.id === edge.power_path_id &&
+            entry.from_port === input.port_id &&
+            entry.to_port === output.port_id,
+        );
+        const directed =
+          direction &&
+          directionalDcRating(component, path) &&
+          consume(component, 'power_paths.' + edge.power_path_id, path, facts)?.dc_conversion;
+        const directionalDuty = applicableDirectionalDuty(
+          directed,
+          directionalInstalledAmbient(context, direction),
+        );
+        const applicable = directionalDuty?.applicable;
+        const portLimit = (side: 'input' | 'output', kind: 'power' | 'current') => {
+          const binding = side === 'input' ? input : output;
+          const logical = side === 'input' ? inPort : port;
+          const field = kind === 'power' ? 'power_w' : 'current_a';
+          return maximum(
+            consume(
+              component,
+              `ports.${binding.port_id}.${field}`,
+              logical?.[field],
+              facts,
+              kind === 'power' ? 'W' : 'A',
+            ),
+          );
+        };
+        const caps = [
+          ['output_w', lower, scalar, applicable?.maximum_output_w],
+          ['output_a', outputCurrent, portLimit('output', 'current'), applicable?.maximum_output_a],
+          ['input_w', inputPower, portLimit('input', 'power'), applicable?.maximum_input_w],
+          ['input_a', inputCurrent, portLimit('input', 'current'), applicable?.maximum_input_a],
+        ] as const;
+        if (caps.some(([, value]) => value !== null && !Number.isFinite(value)))
+          throw new TypeError('Nonfinite coincident converter budget');
+        const limits = caps.map(([quantity, known_minimum, port_limit, path_limit]) => ({
+          quantity,
+          known_minimum,
+          port_limit: port_limit ?? null,
+          path_limit: path_limit ?? null,
+        }));
+        const overLimit = caps.some(
+          ([, value, portLimit, pathLimit]) =>
+            value !== null &&
+            ((portLimit !== undefined && value > portLimit) ||
+              (pathLimit !== undefined && value > pathLimit)),
+        );
+        const status =
+          overLimit || proof?.status === 'blocked'
+            ? 'blocked'
+            : total === undefined ||
+                (directionalDuty && !directionalDuty.complete) ||
+                !consistentInput ||
+                inputRows.length !== count ||
+                outputCurrent === null
+              ? 'unresolved'
+              : scalar !== undefined || directed || proof?.status === 'satisfied'
+                ? 'satisfied'
+                : 'unresolved';
+        decide(
+          'shared:' + id,
+          status,
+          'simultaneous_shared_capacity',
+          'Apply both exact converter ports and any directed path limits to the coincident route total and its loss-inclusive input demand. A partial total can only establish an over-limit result.',
+          {
+            edge_id: id,
+            route_count: count,
+            member_power_w: demands.map((p) => p ?? null),
+            total_output_w: total ?? null,
+            output_voltage_v: outputVoltage ?? null,
+            input_voltage_v: consistentInput ? inputVoltage : null,
+            converted_route_count: inputRows.length,
+            limits,
+            functional_proof: proof ?? null,
+          },
+          facts,
+          direction ? [direction.assumption_id] : [],
+        );
+        continue;
+      }
       const status =
         total === undefined
           ? (scalar !== undefined && lower > scalar) || proof?.status === 'blocked'

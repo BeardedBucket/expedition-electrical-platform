@@ -1,8 +1,14 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import { currentFittedOperatingModel } from './fitted-operating-model.js';
 import { overlappingFittedReturns } from './fitted-return-ownership.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalDesignAmbient,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
+import { designTerminalRating } from './terminal-rating-applicability.js';
 import type { ComponentLogicalPort } from './component-library.js';
 import type { DcDemandCase, DcDesignInput } from './dc-system-design-contracts.js';
 import { wirePeaks, type fitDcDesign } from './dc-system-design-fitting.js';
@@ -37,6 +43,7 @@ export function fittedDcOperation(
   },
 ) {
   const scope = input.fitted_operation!;
+  const conversionAmbient = directionalDesignAmbient(input);
   const uncertainReturnOwnership =
     scope.operating_model === currentFittedOperatingModel &&
     overlappingFittedReturns(fitting.handoff).size > 0;
@@ -110,10 +117,11 @@ export function fittedDcOperation(
     for (const term of terms) {
       const binding = bindingFor(term.endpoint_id);
       const record = instances.get(binding?.instance_id ?? term.endpoint_id);
+      const point = record?.connection_points?.find((point) => point.id === term.point_id);
       const rating =
-        record &&
-        hasCurrentCanonicalVerification(record) &&
-        record.connection_points?.find((point) => point.id === term.point_id)?.termination_rating;
+        input.published_rating_basis === 'published-rating-applicability.v2' && record
+          ? designTerminalRating(record, point, input.installation.ambient_c)
+          : record && hasCurrentCanonicalVerification(record) && point?.termination_rating;
       const matches = scope.field_contacts.filter(
         (row) => row.mating_family === term.mating_family && row.material === leg.material,
       );
@@ -527,8 +535,14 @@ export function fittedDcOperation(
       if (edge?.kind !== 'power_path' || domain.root_w <= 0) continue;
       const record = instances.get(edge.instance_id);
       const path = record?.power_paths?.find(({ id }) => id === edge.power_path_id);
+      const rating = directionalDcRating(record, path);
       const eta =
-        directionalDcRating(record, path)?.efficiency_fraction ?? record?.efficiency_fraction;
+        path?.dc_conversion && hasDirectionalScope(path.dc_conversion)
+          ? applicableDirectionalDuty(
+              record && hasCurrentCanonicalVerification(record) ? rating : undefined,
+              conversionAmbient,
+            )?.applicable.efficiency_fraction
+          : (rating?.efficiency_fraction ?? record?.efficiency_fraction);
       if (!eta)
         return { status: 'unresolved' as const, reason: 'applicable_fitted_conversion_efficiency' };
       const nominalOutput = -(powers.get(domain.root_id) ?? 0);

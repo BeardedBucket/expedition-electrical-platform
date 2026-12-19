@@ -359,11 +359,30 @@ export function evaluatePlacement(
       continue;
     }
     const environment = location.thermal;
+    const unstated = [
+      ...(!thermal.operating_ambient_c ? ['operating ambient'] : []),
+      ...(!thermal.allowed_airflow ? ['permitted airflow'] : []),
+      ...(!thermal.allowed_enclosures ? ['permitted enclosures'] : []),
+    ];
+    if (
+      unstated.length &&
+      thermal.rating_environment_basis === 'published-installation-environment.v1'
+    )
+      context.warnings.push({
+        code: 'published_rating_conditions_unstated',
+        instance_id: id,
+        message:
+          'The installation publication leaves ' +
+          unstated.join(', ') +
+          ' unstated. Independent thermal and placement checks still apply.',
+      });
     record(
       'thermal',
       id,
       'ambient',
-      rangeApplies(thermal.operating_ambient_c, environment.ambient_c),
+      thermal.operating_ambient_c
+        ? rangeApplies(thermal.operating_ambient_c, environment.ambient_c)
+        : 'inapplicable',
       'The operating ambient interval must remain inside the equipment limit.',
     );
     if (thermal.storage_ambient_c)
@@ -380,10 +399,13 @@ export function evaluatePlacement(
       'thermal',
       id,
       'airflow_enclosure',
-      thermal.allowed_airflow.includes(environment.airflow) &&
-        thermal.allowed_enclosures.includes(environment.enclosure)
-        ? 'satisfied'
-        : 'blocked',
+      !thermal.allowed_airflow && !thermal.allowed_enclosures
+        ? 'inapplicable'
+        : (!thermal.allowed_airflow || thermal.allowed_airflow.includes(environment.airflow)) &&
+            (!thermal.allowed_enclosures ||
+              thermal.allowed_enclosures.includes(environment.enclosure))
+          ? 'satisfied'
+          : 'blocked',
       'Airflow and enclosure applicability come from the equipment publication.',
     );
     const mode = context.topology.ac_system?.point.source ?? 'operating';

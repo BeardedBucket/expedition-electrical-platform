@@ -11,6 +11,11 @@ import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import scenarioSchema from '../../../data/schemas/installed-operating-scenario.schema.json' with { type: 'json' };
 import { verifiedPublishedBatteryTemperature } from './battery-operating-evidence.js';
+import { batteryPureAxisPermission } from './conditional-engineering.js';
+import {
+  publishedMeasurementApplicability,
+  type publishedRatingApplicability,
+} from './published-rating-applicability.js';
 
 export interface InstalledOperatingScenario {
   version: 'installed-operating-scenario.v1';
@@ -49,6 +54,7 @@ export interface OperatingCheck {
   status: EngineeringStatus;
   explanation: string;
   evidence_ids: string[];
+  rating_applicability?: ReturnType<typeof publishedRatingApplicability>['evidence'];
 }
 const aggregate = (checks: OperatingCheck[]): EngineeringStatus =>
   checks.some((c) => c.status === 'BLOCKED')
@@ -175,12 +181,16 @@ function bindOperatingVersion(
   catalog: readonly ComponentLibraryRecord[],
   raw: InstalledOperatingScenario,
   legacy = false,
+  currentMonitoringRatings = !legacy,
 ) {
   validateScenario(raw);
   if (new Set(catalog.map((r) => r.id)).size !== catalog.length)
     throw new Error('Ambiguous operating catalog');
   const scenario = JSON.parse(JSON.stringify(raw)) as InstalledOperatingScenario;
   const checks: OperatingCheck[] = [];
+  const warnings: { instance_id: string; code: string; message: string }[] = [];
+  const monitoringRatings =
+    currentMonitoringRatings && scenario.uses.some(({ monitoring }) => monitoring !== undefined);
   let publishedBatteryScope = false;
   const examined: ComponentLibraryRecord[] = [];
   for (const u of scenario.uses) {
@@ -189,6 +199,7 @@ function bindOperatingVersion(
       status: EngineeringStatus,
       explanation: string,
       evidence_ids: string[] = [],
+      ratingApplicability?: OperatingCheck['rating_applicability'],
     ) =>
       checks.push({
         code,
@@ -196,6 +207,7 @@ function bindOperatingVersion(
         explanation,
         instance_id: u.instance_id,
         evidence_ids: [...evidence_ids].sort(),
+        ...(ratingApplicability ? { rating_applicability: ratingApplicability } : {}),
       });
     const instances =
       input.architecture.installation.component_instances?.filter((i) => i.id === u.instance_id) ??
@@ -223,7 +235,8 @@ function bindOperatingVersion(
       );
       continue;
     }
-    if (!hasCurrentCanonicalVerification(r))
+    const verified = hasCurrentCanonicalVerification(r);
+    if (!verified)
       add(
         'operating_authority_unresolved',
         'UNRESOLVED',
@@ -287,10 +300,30 @@ function bindOperatingVersion(
             range.evidence_ids,
           );
       }
-      for (const [kind, count, permission] of [
-        ['series', b.series_count, p?.battery_operating?.series_permission],
-        ['parallel', b.parallel_count, p?.battery_operating?.parallel_permission],
-      ] as const) {
+      const pure = r.battery?.pure_axis_permissions;
+      if (pure && (b.series_count !== undefined || b.parallel_count !== undefined)) {
+        const compared = batteryPureAxisPermission(pure, b.series_count, b.parallel_count);
+        const matching = b.matched_bank;
+        const needsMatching = (b.series_count ?? 0) > 1 || (b.parallel_count ?? 0) > 1;
+        add(
+          'battery_pure_axis_permission',
+          !hasCurrentCanonicalVerification(r)
+            ? 'UNRESOLVED'
+            : compared.status === 'blocked' || (needsMatching && matching === false)
+              ? 'BLOCKED'
+              : compared.status === 'unresolved' || (needsMatching && matching !== true)
+                ? 'UNRESOLVED'
+                : 'ELIGIBLE',
+          'Exact counts scope the published pure arrangement. Fitted identity and matching remain independently required.',
+          [pure.source_ref_id],
+        );
+      }
+      for (const [kind, count, permission] of pure
+        ? []
+        : ([
+            ['series', b.series_count, p?.battery_operating?.series_permission],
+            ['parallel', b.parallel_count, p?.battery_operating?.parallel_permission],
+          ] as const)) {
         if (count === undefined) continue;
         if (
           !p ||
@@ -364,6 +397,14 @@ function bindOperatingVersion(
         p &&
         a?.electrical_domain === 'dc' &&
         supported(p, a.domain_evidence_ids ?? [], 'instrument_measurement_domain');
+      const scope =
+        monitoringRatings && a
+          ? publishedMeasurementApplicability(m.quantity, a, m.measured_value, m.temperature_c)
+          : undefined;
+      if (scope && verified && domainSupported && a?.basis === m.basis)
+        warnings.push(
+          ...scope.warnings.map((warning) => ({ ...warning, instance_id: u.instance_id })),
+        );
       if (a && !domainSupported)
         add(
           'measurement_domain_unknown',
@@ -387,7 +428,18 @@ function bindOperatingVersion(
           'UNRESOLVED',
           'Resolution/current magnitude is not accuracy',
         );
-      else if (a.basis === 'unknown' || a.basis !== m.basis)
+      else if (monitoringRatings && !verified)
+        add(
+          'measurement_accuracy_authority_unresolved',
+          'UNRESOLVED',
+          'The published accuracy requires current engineering verification.',
+          a.evidence_ids,
+        );
+      else if (
+        a.basis === 'unknown' ||
+        a.basis !== m.basis ||
+        (monitoringRatings && a.basis === 'full_scale' && !a.range)
+      )
         add(
           'measurement_accuracy_basis_unknown',
           'UNRESOLVED',
@@ -410,20 +462,31 @@ function bindOperatingVersion(
         );
       else if (
         !legacy &&
-        (!a.range ||
-          m.measured_value === undefined ||
-          !a.temperature_c ||
-          m.temperature_c === undefined ||
-          m.measured_value < a.range.min ||
-          m.measured_value > a.range.max ||
-          m.temperature_c < a.temperature_c.min ||
-          m.temperature_c > a.temperature_c.max)
+        (scope
+          ? scope.status !== 'applicable'
+          : !a.range ||
+            m.measured_value === undefined ||
+            !a.temperature_c ||
+            m.temperature_c === undefined ||
+            m.measured_value < a.range.min ||
+            m.measured_value > a.range.max ||
+            m.temperature_c < a.temperature_c.min ||
+            m.temperature_c > a.temperature_c.max)
       )
         add(
           'measurement_accuracy_conditions_applicability_unknown',
           'UNRESOLVED',
           'Accuracy range/temperature applicability must be proved before either sign of the percentage comparison',
           a.evidence_ids,
+          scope?.evidence,
+        );
+      else if (monitoringRatings && m.measured_value === undefined)
+        add(
+          'measurement_sample_unknown',
+          'UNRESOLVED',
+          'An exact reading is required at the installed measurement point.',
+          a.evidence_ids,
+          scope?.evidence,
         );
       else if (domainSupported)
         add(
@@ -431,13 +494,16 @@ function bindOperatingVersion(
           a.percent > m.max_error_percent ? 'BLOCKED' : 'ELIGIBLE',
           'Compare source and requirement percentages on the same explicit denominator',
           a.evidence_ids,
+          scope?.evidence,
         );
       if (
-        !a?.range ||
-        m.measured_value === undefined ||
-        !a.temperature_c ||
-        m.temperature_c === undefined ||
-        !m.calibration_evidence_id
+        monitoringRatings
+          ? !m.calibration_evidence_id
+          : !a?.range ||
+            m.measured_value === undefined ||
+            !a.temperature_c ||
+            m.temperature_c === undefined ||
+            !m.calibration_evidence_id
       )
         add(
           'measurement_conditions_unknown',
@@ -445,10 +511,15 @@ function bindOperatingVersion(
           'Measurement range, applicable temperature and calibration proof are required',
         );
       else if (
-        m.measured_value < a.range.min ||
-        m.measured_value > a.range.max ||
-        m.temperature_c < a.temperature_c.min ||
-        m.temperature_c > a.temperature_c.max
+        !monitoringRatings &&
+        a?.range &&
+        a.temperature_c &&
+        m.measured_value !== undefined &&
+        m.temperature_c !== undefined &&
+        (m.measured_value < a.range.min ||
+          m.measured_value > a.range.max ||
+          m.temperature_c < a.temperature_c.min ||
+          m.temperature_c > a.temperature_c.max)
       )
         add(
           'measurement_conditions_outside_source',
@@ -490,6 +561,13 @@ function bindOperatingVersion(
               'measurement_shunt_limit_applicability_unknown',
               'UNRESOLVED',
               'Installed shunt transfer is missing or differs from the source-rated shunt',
+              shunt.evidence_ids,
+            );
+          else if (monitoringRatings && !verified)
+            add(
+              'measurement_shunt_limit_authority_unresolved',
+              'UNRESOLVED',
+              'The published shunt measurement limit requires current engineering verification.',
               shunt.evidence_ids,
             );
           else if (
@@ -542,15 +620,18 @@ function bindOperatingVersion(
   // Copies and content-bound reconstruction protect callers from mutable preview
   // objects. This gate can only add a failure/unknown; it never clears Phase 5.
   const content = {
-    version: publishedBatteryScope
-      ? ('installed-operating-binding.v3' as const)
-      : legacy
-        ? ('installed-operating-binding.v1' as const)
-        : ('installed-operating-binding.v2' as const),
+    version: monitoringRatings
+      ? ('installed-operating-binding.v4' as const)
+      : publishedBatteryScope
+        ? ('installed-operating-binding.v3' as const)
+        : legacy
+          ? ('installed-operating-binding.v1' as const)
+          : ('installed-operating-binding.v2' as const),
     assertion_scope: 'bounded-temperature-bank-permission-and-measurement' as const,
     scenario,
     catalog: JSON.parse(JSON.stringify(examined)) as ComponentLibraryRecord[],
     checks,
+    ...(monitoringRatings ? { warnings } : {}),
     status: aggregate(checks),
   };
   const digest = passportDigest(content);
@@ -581,27 +662,38 @@ export function bindInstalledOperating(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledOperatingScenario,
+  currentMonitoringRatings = true,
 ) {
-  return bindOperatingVersion(input, catalog, scenario);
+  return bindOperatingVersion(input, catalog, scenario, false, currentMonitoringRatings);
 }
 function evaluateOperatingVersion(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledOperatingScenario,
   legacy = false,
+  currentMonitoringRatings = !legacy,
+  currentTerminalRatings = true,
 ) {
-  const binding = bindOperatingVersion(input, catalog, scenario, legacy);
+  const binding = bindOperatingVersion(input, catalog, scenario, legacy, currentMonitoringRatings);
   const content = {
     version:
-      binding.version === 'installed-operating-binding.v3'
-        ? ('installed-operating-evaluation.v3' as const)
-        : legacy
-          ? ('installed-operating-evaluation.v1' as const)
-          : ('installed-operating-evaluation.v2' as const),
+      binding.version === 'installed-operating-binding.v4'
+        ? ('installed-operating-evaluation.v4' as const)
+        : binding.version === 'installed-operating-binding.v3'
+          ? ('installed-operating-evaluation.v3' as const)
+          : legacy
+            ? ('installed-operating-evaluation.v1' as const)
+            : ('installed-operating-evaluation.v2' as const),
     original_input: JSON.parse(JSON.stringify(input)) as WholeSystemEvaluationInput,
     catalog: JSON.parse(JSON.stringify(catalog)) as ComponentLibraryRecord[],
     binding,
-    passport: evaluateInstalledSystem(binding.input, catalog),
+    passport: evaluateInstalledSystem(
+      binding.input,
+      catalog,
+      undefined,
+      undefined,
+      currentTerminalRatings,
+    ),
   };
   return { ...content, digest: passportDigest(content) };
 }
@@ -620,6 +712,7 @@ export function replayInstalledOperating(raw: unknown) {
       'installed-operating-evaluation.v1',
       'installed-operating-evaluation.v2',
       'installed-operating-evaluation.v3',
+      'installed-operating-evaluation.v4',
     ].includes(r.version)
   )
     throw new Error('Unsupported operating replay version');
@@ -630,6 +723,8 @@ export function replayInstalledOperating(raw: unknown) {
     r.catalog,
     r.binding.scenario,
     r.version === 'installed-operating-evaluation.v1',
+    r.version === 'installed-operating-evaluation.v4',
+    r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
   );
   if (serializePassportValue(reconstructed) !== serializePassportValue(raw))
     throw new Error('Operating evaluation differs from exact replay');

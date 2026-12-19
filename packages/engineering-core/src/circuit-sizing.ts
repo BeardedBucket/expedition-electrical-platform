@@ -1,4 +1,4 @@
-import { storagePhysicalBinding } from './installed-storage-assembly.js';
+import { storagePhysicalBinding } from './installed-power-topology.js';
 import { fittedDemandBinding, fittedSupplyApproach } from './fitted-route-refinement.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import type { InstalledCircuitWitness, InterruptingApplication } from './installed-circuit.js';

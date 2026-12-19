@@ -13,6 +13,10 @@ import type { PassportStatus } from './engineering-passport-contracts.js';
 import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { overlappingFittedReturns } from './fitted-return-ownership.js';
+import {
+  applicableTerminalRating,
+  terminalExpectedDomain,
+} from './terminal-rating-applicability.js';
 
 type Endpoint = {
   binding: InstalledPowerBinding;
@@ -76,12 +80,24 @@ function attachmentCurrent(lead: Lead, conductor: Termination['conductor']) {
 
 function qualify(
   point: ComponentConnectionPoint,
+  record: ComponentLibraryRecord,
   attachment: Attachment,
   basis: DcDesignInstallationBasis,
   verified: boolean,
   independentlyCheckedFault: boolean,
+  currentTerminalRatings: boolean,
 ) {
-  const rating = verified ? point.termination_rating : undefined;
+  const rating = !verified
+    ? undefined
+    : currentTerminalRatings
+      ? applicableTerminalRating(
+          record,
+          point.termination_rating,
+          basis.ambient_c,
+          () => true,
+          terminalExpectedDomain(record, point),
+        )?.rating
+      : point.termination_rating;
   const { term, leg, lead } = attachment;
   const termination: Termination = {
     endpoint_id: term.endpoint_id,
@@ -103,6 +119,7 @@ function qualify(
     basis.ambient_c,
     fault,
     attachmentCurrent(lead, term.conductor) ?? undefined,
+    currentTerminalRatings,
   );
   const status = statusOf([
     ...Object.entries(checks).flatMap(([kind, state]) =>
@@ -129,6 +146,7 @@ export function checkDcAttachments(
   choose: ChooseDesignOption,
   independentlyCheckedFault = false,
   requireExactReturnOwnership = false,
+  currentTerminalRatings = false,
 ): { decisions: Decision[]; handoff: FittedWiringHandoff } {
   const overlappingReturns = requireExactReturnOwnership
     ? overlappingFittedReturns(handoff)
@@ -305,7 +323,16 @@ export function checkDcAttachments(
         status: fitsReservation(point.id, items[0]!.lead.parallel_owner_id)
           ? statusOf(
               items.map(
-                (item) => qualify(point, item, basis, verified, independentlyCheckedFault).status,
+                (item) =>
+                  qualify(
+                    point,
+                    endpoint.record,
+                    item,
+                    basis,
+                    verified,
+                    independentlyCheckedFault,
+                    currentTerminalRatings,
+                  ).status,
               ),
             )
           : ('blocked' as const),
@@ -337,7 +364,17 @@ export function checkDcAttachments(
     const assignments = attachments.map((items, index) => {
       const point = available[[...assignment].find(([, i]) => i === index)?.[0] ?? -1];
       const qualifications = point
-        ? items.map((item) => qualify(point, item, basis, verified, independentlyCheckedFault))
+        ? items.map((item) =>
+            qualify(
+              point,
+              endpoint.record,
+              item,
+              basis,
+              verified,
+              independentlyCheckedFault,
+              currentTerminalRatings,
+            ),
+          )
         : [];
       for (const [i, item] of items.entries()) {
         const fitted = qualifications[i];

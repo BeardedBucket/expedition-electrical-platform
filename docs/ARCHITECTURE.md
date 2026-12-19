@@ -52,6 +52,127 @@ and [the operator runbook](ENGINEERING_CORPUS_WAVE1_RUNBOOK.md), including the
 durable atomic source-adjudication adapter and explicit installed PV gate. See
 [the continuation call paths and authority limits](ENGINEERING_CORPUS_WAVE1_CONTINUATION.md).
 
+## Engineering input contracts
+
+Start with the intended decision and accepted engineering requirements, then
+reconcile the actual production consumer with those requirements. The
+[engineering-first development directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs contract discovery, rating applicability and acceptance. The
+[engineering product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md)
+indexes this work by consumer, decision and distinct input. A contract must
+reach actual execution through generic interpretation or guarded composition,
+admission, and any required approval, guarded write and current-content
+verification. Prove that connection independently of a manufacturer's current
+publication coverage, using isolated fictional publications and independent
+project premises where needed.
+
+Accepted requirements govern these contracts. A demonstrated deficiency may
+require consolidating or replacing an existing mechanism. Keep the active
+architecture coherent and manufacturer neutral. Preserve historical evidence,
+authority and reproducibility with the recorded versions and inputs.
+
+The production contract also runs from retained manufacturer evidence into
+engineering. Reconcile the exact product and source edition first. Trace
+applicable source statements through extraction, qualification, interpretation,
+candidate fields and relationships, review and current-content verification to
+an executed decision. Keep the bounds of each stage visible. In validation,
+exercise the ordinary lifecycle from freshly prepared candidates in a separate
+store and authority context. Actual canonical mutation, engineering
+verification, protection-policy activation and installation safety each retain
+their own controls.
+
+Current preparation v13 recovers an exact shared PDF value when connected
+painted borders enclose the whole printed cell and the source's literal
+headers establish ownership. Painted model lists must contain the requested
+order code explicitly. A gap in the borders, ambiguous ownership or a later
+table can withhold the row. A recovered observation still carries applicable
+notes and partial-publication holds. A stated default AC frequency keeps its
+own printed tolerance and the source's other selectable frequency as context.
+It supplies no continuous band between two selectable frequencies. The same
+preparation revision can project the explicitly distinguished battery member
+nominal voltage without mistaking a separately named system class for a member
+rating. Exact earlier preparation selectors retain their recorded meanings.
+
+An exact source-owned battery type, operating voltage range and evidence of
+both charge and discharge can establish a logical bidirectional storage
+interface for selection. These sources establish a role and its operating port.
+Member nominal voltage, installed terminals, charge acceptance, continuous
+current and interconnected assembly permissions each require their own proof.
+An exact shared PDF supply row may also bind the existing provisional installed
+supply diagnostic when qualification resolves its source context. A published
+monitor supply minimum is a one-sided operating predicate. It can rule out low
+voltage while full supply-range compatibility remains independently unresolved.
+
+Inverter source interpretation can establish AC output frequency bands under
+explicit setting conditions. Fitted configuration supplies the active setting.
+An applicable band controls the comparison and a missing setting leaves the
+comparison unresolved even if a factory nominal is published. A published
+output voltage tolerance, RMS current, apparent power, and real power retain
+independent predicates and source conditions. Concurrent charger draw and
+pass-through load each retain their own current rating. Their sum is compared
+against the separately published common-input limit and the fitted supply limit.
+
+Source fact IDs are local to the reviewed product. When multiple fitted products
+use the same fact ID, functional diagnostics resolve it with the product identity.
+The installed evidence trace still reads each fact from its original record and
+the authority check uses the unchanged content-bound snapshot.
+
+A PV power coefficient with a generic power label requires an independent
+maximum-power reference row for the same product and document. The normalized
+coefficient retains its original unit and publication. A missing cell-temperature
+domain leaves extrapolation unresolved.
+
+Preserve the scope and originating authority of each claim during composition.
+A publication can establish a product's capability under stated conditions.
+The project establishes its proposed assembly, configured settings and
+observations. Engineering derives the fitted quantities and applies the
+applicable policy. An unknown or contradictory material condition remains in
+the evidence and affects the outcome of the dependent decision. Preserve the
+interpretation selected by historical replay when introducing a new version.
+
+An exact PV coefficient can be retained in the proposed engineering profile
+when its publication identifies the quantity and unit and leaves the
+cell-temperature validity domain unasserted. The coefficient must have the
+matching reference member in the same product and edition. A material source
+condition or conflicting assertion still requires review. The calculation
+requires an applicable domain, uncertainty and independent fitted premises
+before using the coefficient. Production preparation v9 and its composition
+revision preserve the distinction through candidate and admission replay.
+
+At an explicit simultaneous DC operating point, count each routed demand once
+at each converter it crosses. The version 2 point compares the shared output
+against the exact port's W and A limits. It compares loss-inclusive input W and
+A against the independent input limits, using the same converted demands as the
+route checks. A known subtotal can establish an excess. Positive shared
+capacity requires a complete coincident total and a common input voltage.
+Recommendation 1.4 and installed proof 1.36 retain this interpretation for
+replay. The version 1 interpretation remains available for historical results.
+Physical conductor and source-side fault coverage keep their own witnesses.
+
+For fitted batteries, native service, source-side port and circuit bounds,
+physical terminations, conductor behavior and protection each retain their
+independent scope. Only a declared hard operating maximum bounds every duty
+within its scope. A continuous rating can establish service within that rating
+during an event. A higher repeating duty needs applicable timed evidence or
+remains unresolved. The fitted AC evaluator binds project BMS observations to
+the exact load event and conducting member. Product selection can separately
+compare a verified chemistry identity with an explicit project requirement.
+
+For an expressly permitted homogeneous pure-series bank, selection and fitted
+evaluation project the native member port rating onto the logical bank
+interface. The series count multiplies a scalar voltage or both endpoints of
+the operating range. The native nominal value and the derived bank nominal
+remain separate from that range. Fitted evaluation requires the matching
+physical layout, and the member ratings still own the terminal, charge,
+loaded-discharge and fault checks. The stored voltage basis keeps prior
+selection and Passport replay on their recorded interpretation.
+
+Retain relevant manufacturer information even where no consumer uses it.
+Whole-product reconciliation has its own scope and coverage assessment.
+Missing source evidence, unavailable automatic interpretation, an open
+architecture connection and a new engineering decision each need their own
+disposition.
+
 ## Human source adjudication and integration validation
 
 Source correction is a provisional, append-only review event over immutable

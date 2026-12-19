@@ -145,6 +145,9 @@
           "additionalProperties": false,
           "properties": {
             "version": { "enum": ["functional-engineering.v1", "functional-engineering.v2"] },
+            "rating_applicability": {
+              "enum": ["functional-rating-applicability.v1", "functional-rating-applicability.v2"]
+            },
             "operating_point": { "const": "electrical-operating-point.v1" },
             "dc_returns": {
               "type": "object",
@@ -954,7 +957,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "binding_id": { "$ref": "#/$defs/id" },
-        "state": { "enum": ["active", "idle", "standby", "quiescent", "off"] },
+        "state": { "enum": ["active", "idle", "standby", "sleep", "quiescent", "off"] },
         "duration_hours": { "$ref": "#/$defs/nonnegative" },
         "power": {
           "oneOf": [
@@ -991,6 +994,7 @@
         "instance_id": { "$ref": "#/$defs/id" },
         "domain_id": { "$ref": "#/$defs/id" },
         "series_count": { "type": "integer", "minimum": 1 },
+        "port_voltage_basis": { "const": "pure-series-port-voltage.v1" },
         "fitted_basis": {
           "type": "object",
           "additionalProperties": false,

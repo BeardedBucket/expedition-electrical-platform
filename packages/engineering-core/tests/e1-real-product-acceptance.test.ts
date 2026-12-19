@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolve } from 'node:path';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import {
   generateArchitectures,
   type ArchitectureGenerationInput,
@@ -47,6 +48,8 @@ const assumption = 'modeled-installation';
 const point = 'engineering-operating-point.v1' as const;
 const functionalVersion = 'functional-engineering.v2' as const;
 const functionalPoint = 'electrical-operating-point.v1' as const;
+const proofAuthority =
+  'Existing content-verified canonical products with explicitly modeled project premises. No live product review or canonical write.';
 const dc = (volts: number) => ({ kind: 'dc' as const, nominal_voltage_v: volts });
 const ac = { kind: 'ac' as const, nominal_voltage_v: 120, frequency_hz: 60 };
 
@@ -333,10 +336,16 @@ describe('E1 modeled installations with current canonical product authority', ()
         assignments: [{ conductor: 'ac_neutral', point_id: 'load.ground' }],
       },
     };
-    expect(recommend(selected, swapped).options[0]!.passport.decisions).toEqual(
+    const incorrectReturn = recommend(selected, swapped);
+    expect(incorrectReturn.options[0]!.passport.decisions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: 'connection:' + acOutput.id, status: 'blocked' }),
       ]),
+    );
+    captureEngineeringProof(
+      'real-system-a',
+      { ...selected, handoff, passport, adverse: incorrectReturn.options[0]!.passport },
+      proofAuthority,
     );
   });
 
@@ -567,6 +576,11 @@ describe('E1 modeled installations with current canonical product authority', ()
         }),
       ]),
     );
+    captureEngineeringProof(
+      'real-system-b',
+      { ...selected, handoff, passport, adverse: start },
+      proofAuthority,
+    );
   });
 
   it.each([dcBreaker, acBreaker])(
@@ -788,6 +802,11 @@ describe('E1 modeled installations with current canonical product authority', ()
             output: expect.objectContaining({ inputPowerW: 75, currentA: 3.125 }),
           }),
         ]),
+      );
+      captureEngineeringProof(
+        output === dcBreaker ? 'real-system-c-dc-breaker' : 'real-system-c-ac-breaker',
+        { ...selected, wiring, passport },
+        proofAuthority,
       );
     },
   );

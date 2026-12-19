@@ -25,6 +25,13 @@ npm.cmd test -- --run
 On macOS or Linux, use the equivalent commands without `.cmd` (for example, `npm run lint`).
 Build commands generate local output under ignored `dist/` directories; do not commit that output.
 
+Integrated milestone acceptance also requires the evidence defined by the
+[engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md).
+Use the original requirements and actual production entry points to validate
+the requested functionality. When available, trace retained real evidence
+through current preparation and into executed decisions. Continue through
+correctable in-scope findings before submitting the milestone for acceptance.
+
 ## Engineering-rule changes
 
 A rule PR should include:

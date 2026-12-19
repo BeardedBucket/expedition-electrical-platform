@@ -105,9 +105,10 @@ export const productionApprovalToPromotionReview = (
       if (ids !== undefined) throw new Error('Non-projected proposal has candidate evidence.');
       continue;
     }
+    const interpretation = interpretationByProposal.get(proposal.id);
+    const humanMapping = interpretation?.state === 'human_mapped';
     if (
-      (proposal.disposition !== 'mapped' &&
-        interpretationByProposal.get(proposal.id)?.state !== 'human_mapped') ||
+      (proposal.disposition !== 'mapped' && !humanMapping) ||
       !ids?.length ||
       !proposal.fact_refs?.length ||
       proposal.fact_refs.some(
@@ -117,28 +118,28 @@ export const productionApprovalToPromotionReview = (
           ),
       ) ||
       ids.some((id) => {
-        const target =
-          interpretationByProposal.get(proposal.id)?.state === 'human_mapped'
-            ? interpretationByProposal.get(proposal.id)?.target
-            : proposal.target;
+        const target = humanMapping ? interpretation.target : proposal.target;
         return !bridge.facts.some((fact) => fact.id === id && fact.field === target);
       })
     )
       throw new Error('Projected proposal has invalid reviewed field evidence.');
-    const collection = proposal.qualified_value ? qualifiedSupport : support;
-    const interpretation = interpretationByProposal.get(proposal.id);
-    const interpretedTarget =
-      interpretation?.state === 'human_mapped'
-        ? (interpretation.target ?? proposal.target)
-        : proposal.target;
-    const key = proposal.qualified_value?.id ?? interpretedTarget;
+    // A guarded mapping can supply a qualified observation for a proposal
+    // whose original automated disposition had no canonical value.
+    const effectiveQualified = humanMapping
+      ? interpretation.qualified_value
+      : proposal.qualified_value;
+    const collection = effectiveQualified ? qualifiedSupport : support;
+    const interpretedTarget = humanMapping
+      ? (interpretation.target ?? proposal.target)
+      : proposal.target;
+    const key = effectiveQualified?.id ?? interpretedTarget;
     if (
-      proposal.qualified_value &&
+      effectiveQualified &&
       !same(
         (candidate.component_data.qualified_values as unknown[] | undefined)?.find(
           (entry) => (entry as { id?: string }).id === key,
         ),
-        proposal.qualified_value,
+        effectiveQualified,
       )
     )
       throw new Error('Reviewed qualified assertion differs from candidate state.');

@@ -6,8 +6,14 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import type { ChooseDesignOption } from './dc-system-design-search.js';
 import { checkDcAttachments } from './dc-system-design-attachments.js';
 import { currentFittedOperatingModel } from './fitted-operating-model.js';
-import { directionalDcRating } from './directional-dc-conversion.js';
+import {
+  applicableDirectionalDuty,
+  directionalDcRating,
+  directionalDesignAmbient,
+  hasDirectionalScope,
+} from './directional-dc-conversion.js';
 import { designSources } from './dc-system-design-operating.js';
+import { designTerminalRating } from './terminal-rating-applicability.js';
 import {
   appliesToParallelStock,
   parallelPoleBounds,
@@ -35,6 +41,7 @@ import type {
   Termination,
 } from './installed-circuit.js';
 import { circuitLegResistance, dcFaultQualification } from './installed-circuit.js';
+import { publishedProtectionEnvironment } from './published-rating-applicability.js';
 import type { InstalledPowerBinding, InstalledPowerEdge } from './installed-power-topology.js';
 import type { InstalledStorageAssembly } from './installed-storage-assembly.js';
 import type { InstalledReturnLink } from './installed-return-path.js';
@@ -107,16 +114,19 @@ function attachment(
   volts: number,
   current: number,
   ambient: number,
+  currentTerminalRatings = false,
 ): Termination {
   const point = pair(endpoint, conductor);
-  const rating = point?.termination_rating;
+  const rating = currentTerminalRatings
+    ? designTerminalRating(endpoint.record, point, ambient)
+    : point?.termination_rating;
   const leg = cable.cable;
   const applicable =
     rating &&
-    hasCurrentCanonicalVerification(endpoint.record) &&
+    (currentTerminalRatings || hasCurrentCanonicalVerification(endpoint.record)) &&
     rating.domain === 'dc' &&
     voltageFits(rating.area_mm2, leg.area_mm2) &&
-    voltageFits(rating.ambient_c, ambient) &&
+    (currentTerminalRatings || voltageFits(rating.ambient_c, ambient)) &&
     rating.materials?.includes(leg.material) &&
     rating.insulation_types?.includes(leg.insulation_type) &&
     rating.working_voltage_v !== undefined &&
@@ -131,6 +141,9 @@ function attachment(
     endpoint_id: physicalId,
     conductor,
     ...(point ? { point_id: point.id } : {}),
+    ...(currentTerminalRatings && rating?.torque_nm
+      ? { torque_nm: (rating.torque_nm.min + rating.torque_nm.max) / 2 }
+      : {}),
     ...(applicable
       ? {
           torque_nm: (rating.torque_nm!.min + rating.torque_nm!.max) / 2,
@@ -159,6 +172,7 @@ function proposeLead(
     readonly practicalRoute?: (id: string) => ReturnType<typeof declaredPhysicalRoute>;
     readonly physicalKey?: string;
     readonly singleConductor?: boolean;
+    readonly currentTerminalRatings?: boolean;
   },
   minimumProtectedCurrent: number,
   from: Endpoint | undefined,
@@ -306,6 +320,7 @@ function proposeLead(
               volts,
               terminalPoles[index] === 'negative' ? negativeA : positiveA,
               basis.ambient_c,
+              basis.currentTerminalRatings,
             ).mating_verified,
         );
       const checks = [
@@ -371,6 +386,7 @@ function proposeLead(
 }
 
 export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly DcDemandCase[]) {
+  const ambient = directionalDesignAmbient(input);
   const graph = bound.input.architecture.power_topology;
   const binding = new Map(graph.bindings.map((b) => [b.id, b]));
   const instances = bound.input.architecture.installation.component_instances ?? [];
@@ -409,8 +425,14 @@ export function wirePeaks(input: DcDesignInput, bound: Bound, cases: readonly Dc
             (r) => r.id === instances.find((i) => i.id === edge.instance_id)?.component_id,
           );
           const path = record?.power_paths?.find((row) => row.id === edge.power_path_id);
+          const rating = directionalDcRating(record, path);
           const efficiency =
-            directionalDcRating(record, path)?.efficiency_fraction ?? record?.efficiency_fraction;
+            path?.dc_conversion && hasDirectionalScope(path.dc_conversion)
+              ? applicableDirectionalDuty(
+                  record && hasCurrentCanonicalVerification(record) ? rating : undefined,
+                  ambient,
+                )?.applicable.efficiency_fraction
+              : (rating?.efficiency_fraction ?? record?.efficiency_fraction);
           const volts = graph.domains.find(
             (d) => d.id === binding.get(edge.from)?.domain_id,
           )?.nominal_voltage_v;
@@ -457,7 +479,11 @@ function breakerOptions(
   catalog: readonly ComponentLibraryRecord[],
   volts: number,
   ambient: number,
+  input: DcDesignInput,
+  assumptionId: string,
 ) {
+  const current = input.published_rating_basis === 'published-rating-applicability.v2';
+  const establishedAmbient = correctionAuthority(input, assumptionId) ? ambient : undefined;
   return catalog
     .flatMap((record) => {
       const protection = record.circuit_protection;
@@ -470,7 +496,9 @@ function breakerOptions(
           !map ||
           map.poles_in_series !== 1 ||
           (map.polarity !== undefined && map.polarity !== 'positive') ||
-          !voltageFits(rating.ambient_c, ambient) ||
+          (current || rating.rating_environment_basis
+            ? publishedProtectionEnvironment(rating, establishedAmbient).status !== 'applicable'
+            : !voltageFits(rating.ambient_c, ambient)) ||
           rating.working_voltage_v < volts
         )
           return [];
@@ -501,6 +529,7 @@ function emitRun(
   basis: DcDesignInput['installation'],
   returnFrom = from,
   returnTo = to,
+  currentTerminalRatings = false,
 ): { run: FittedConductorRun; returnLink?: InstalledReturnLink } {
   const leg = lead.fitted_positive ?? { ...lead.cable.cable, length_m: lead.length_m };
   const ends = [
@@ -518,6 +547,7 @@ function emitRun(
             lead.voltage_v,
             lead.positive_current_a ?? lead.design_current_a,
             basis.ambient_c,
+            currentTerminalRatings,
           ),
         ]
       : [],
@@ -543,6 +573,7 @@ function emitRun(
       lead.voltage_v,
       lead.negative_current_a ?? lead.design_current_a,
       basis.ambient_c,
+      currentTerminalRatings,
     ),
   );
   // Actual point fit is qualified by the attachment allocator after all
@@ -582,6 +613,7 @@ export function fitDcDesign(
   const { fault, ...installation } = input.installation;
   const basis = {
     ...installation,
+    currentTerminalRatings: input.published_rating_basis === 'published-rating-applicability.v2',
     ...(input.active_installation
       ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id) }
       : {}),
@@ -877,7 +909,15 @@ export function fitDcDesign(
     demandWire = lead.wire,
     faultReturnWire?: string,
   ) => {
-    const { run, returnLink } = emitRun(lead, from, to, basis, returnFrom, returnTo);
+    const { run, returnLink } = emitRun(
+      lead,
+      from,
+      to,
+      basis,
+      returnFrom,
+      returnTo,
+      basis.currentTerminalRatings,
+    );
     if (returnLink && !faultReturnWire) return_links.push(returnLink);
     const { cable, ...parameters } = lead;
     const fault = wireFaults.get(demandWire.id);
@@ -1063,7 +1103,7 @@ export function fitDcDesign(
     const reverseContact = feeder?.supply_contact === 'load';
     const available =
       load || feeder
-        ? breakerOptions(inventory, volts, basis.ambient_c).filter(
+        ? breakerOptions(inventory, volts, basis.ambient_c, input, basis.assumption_id).filter(
             ({ rating }) => !reverseContact || rating.breaker?.direction === 'bidirectional',
           )
         : [];
@@ -1367,8 +1407,16 @@ export function fitDcDesign(
     const linePoint = pair(lineEnd, 'positive');
     const compatibleLine =
       beforeLead.adequate === true &&
-      attachment(lineEnd, line.id, 'positive', beforeLead.cable, volts, current, basis.ambient_c)
-        .mating_verified;
+      attachment(
+        lineEnd,
+        line.id,
+        'positive',
+        beforeLead.cable,
+        volts,
+        current,
+        basis.ambient_c,
+        basis.currentTerminalRatings,
+      ).mating_verified;
     if (linePoint)
       connection_verifications.push({
         binding_id: line.id,
@@ -1686,6 +1734,7 @@ export function fitDcDesign(
     choose,
     usesAutomaticDcFaults(input),
     input.fitted_operation?.operating_model === currentFittedOperatingModel,
+    basis.currentTerminalRatings,
   );
   const physical_circuits = coordinated
     ? Array.from(new Set(proposed.map((lead) => lead.physical_id)), (physical_id) => {
@@ -1831,6 +1880,7 @@ export function fitDcPvArray(
       ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id), singleConductor: true }
       : {}),
     ...input.installation,
+    currentTerminalRatings: input.published_rating_basis === 'published-rating-applicability.v2',
     correctionAuthority: (id: string) => correctionAuthority(input, id),
     assumption_id: routing.assumption_id,
     maximum_drop_v: routing.maximum_string_drop_v,
@@ -1895,7 +1945,7 @@ export function fitDcPvArray(
       solar.string_fault && routing.string_home_run_length_m > basis.source_to_protector_length_m
         ? choose(
             'pv-protector:' + string.id,
-            breakerOptions(input.catalog, volts, basis.ambient_c)
+            breakerOptions(input.catalog, volts, basis.ambient_c, input, basis.assumption_id)
               .filter(
                 (row) =>
                   row.rating.continuous_a >= current &&
@@ -2063,6 +2113,7 @@ export function fitDcPvArray(
                     volts,
                     lead.design_current_a,
                     basis.ambient_c,
+                    basis.currentTerminalRatings,
                   )
                 : {}),
             })),
@@ -2083,6 +2134,7 @@ export function fitDcPvArray(
             volts,
             lead.positive_current_a ?? lead.design_current_a,
             basis.ambient_c,
+            basis.currentTerminalRatings,
           ),
         ),
       });
@@ -2107,6 +2159,8 @@ export function fitDcPvArray(
     // The installed string proof owns the applicable current-limited or
     // protective-device withstand basis for each physical leg.
     true,
+    false,
+    basis.currentTerminalRatings,
   );
   const topology: InstalledPvArray = {
     version: usesExactPv(input) ? 'installed-pv-array.v2' : 'installed-pv-array.v1',
@@ -2200,6 +2254,7 @@ export function fitDcStorageInterconnections(
       ? { practicalRoute: (id: string) => declaredPhysicalRoute(input, id), singleConductor: true }
       : {}),
     ...input.installation,
+    currentTerminalRatings: input.published_rating_basis === 'published-rating-applicability.v2',
     correctionAuthority: (id: string) => correctionAuthority(input, id),
     maximum_drop_v: routing.maximum_string_drop_v,
     ...(installed && combinedFault ? { fault: combinedFault } : {}),
@@ -2237,7 +2292,9 @@ export function fitDcStorageInterconnections(
       row.available_string_ids.includes(string.id) ? row.maximum_member_current_a : 0,
     );
     const peak = Math.max(0, ...currents.map((current) => current ?? 0));
-    const options = installed ? breakerOptions(input.catalog, volts, basis.ambient_c) : [];
+    const options = installed
+      ? breakerOptions(input.catalog, volts, basis.ambient_c, input, basis.assumption_id)
+      : [];
     const eligible = options.filter(
       (row) =>
         row.rating.breaker?.direction === 'bidirectional' &&
@@ -2344,6 +2401,7 @@ export function fitDcStorageInterconnections(
           volts,
           lead.design_current_a,
           basis.ambient_c,
+          basis.currentTerminalRatings,
         ),
       );
       fitted.push({
@@ -2361,6 +2419,9 @@ export function fitDcStorageInterconnections(
     leads,
     basis,
     choose,
+    false,
+    false,
+    basis.currentTerminalRatings,
   );
   const drops = proposal.strings.map((string) => {
     const values = paths.get(string.id)!.map((id) => leads.get(id)?.design_drop_v ?? null);

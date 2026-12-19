@@ -285,19 +285,67 @@ export interface PdfCell {
   readonly operators: readonly number[];
 }
 
+type RowStroke = PdfRule & { readonly sourceOperators?: readonly number[] };
+
+/** A renderer may paint one horizontal border as successive table strokes.
+ * Join only collinear runs whose painted extents touch. Ink is already in PDF
+ * user-space units, so this needs no geometric tolerance or guessed gap. The
+ * joined border can enclose a cross-column value, but only actual vertical
+ * strokes establish its width and every original operator remains evidence. */
+function connectedRowBorders(rules: readonly PdfRule[]): RowStroke[] {
+  const rows = new Map<number, PdfRule[]>();
+  for (const rule of rules) {
+    const row = rows.get(rule.a[1]) ?? [];
+    row.push(rule);
+    rows.set(rule.a[1], row);
+  }
+  const runs: { left: number; right: number; y: number; operators: number[] }[] = [];
+  for (const [y, row] of rows) {
+    const spans = row
+      .map((rule) => ({
+        left: Math.min(rule.a[0], rule.b[0]) - rule.ink,
+        right: Math.max(rule.a[0], rule.b[0]) + rule.ink,
+        operator: rule.operator,
+      }))
+      .sort((a, b) => a.left - b.left || a.right - b.right);
+    let run: (typeof runs)[number] | undefined;
+    for (const span of spans) {
+      if (run && span.left <= run.right) {
+        run.right = Math.max(run.right, span.right);
+        run.operators.push(span.operator);
+        continue;
+      }
+      run = { left: span.left, right: span.right, y, operators: [span.operator] };
+      runs.push(run);
+    }
+  }
+  return runs
+    .filter(({ operators }) => operators.length > 1)
+    .map(({ left, right, y, operators }) => ({
+      a: [left, y],
+      b: [right, y],
+      ink: 0,
+      operator: operators[0],
+      sourceOperators: operators,
+    }));
+}
+
 /** Four source-painted boundaries must enclose the entire text run. The
  * connected boundary coverage includes only its declared stroke ink. Overlapping
  * alternative cells are rejected, rather than selecting the smallest/proximal
  * enclosure. Wrapped text remains in one cell with every original item locator.
  */
-export function pdfGridCells(grid: PdfGrid): readonly PdfCell[] {
+export function pdfGridCells(grid: PdfGrid, allowConnectedBorders = false): readonly PdfCell[] {
   // Conservative operational envelope for this initial quadratic placement
   // algorithm (item-rule products plus cell-overlap candidates), not a source
   // correctness tolerance. No production timing evidence establishes a stronger
   // number yet. An indexed implementation should replace this bound when large
   // vector tables require it; raw text/structure remains retained on abstention.
   if (grid.items.length * (grid.rules.length + grid.items.length) > 2_000_000) return [];
-  const horizontal = grid.rules.filter((r) => r.a[1] === r.b[1]);
+  const rowRules = grid.rules.filter((r) => r.a[1] === r.b[1]);
+  const horizontal: readonly RowStroke[] = allowConnectedBorders
+    ? [...rowRules, ...connectedRowBorders(rowRules)]
+    : rowRules;
   const vertical = grid.rules.filter((r) => r.a[0] === r.b[0]);
   const cells = new Map<string, PdfCell>();
   for (const item of grid.items) {
@@ -342,7 +390,12 @@ export function pdfGridCells(grid: PdfGrid): readonly PdfCell[] {
         bottom: bottom.a[1],
         top: top.a[1],
         items: [],
-        operators: [left.operator, right.operator, bottom.operator, top.operator],
+        operators: [
+          left.operator,
+          right.operator,
+          ...(bottom.sourceOperators ?? [bottom.operator]),
+          ...(top.sourceOperators ?? [top.operator]),
+        ],
       });
   }
   const candidates = [...cells.values()].map((c) => ({

@@ -1586,6 +1586,7 @@ const qualifyFromBlock = (
     readonly pdf_layout_version: '1.0.0' | '2.0.0';
     readonly retain_pdf_conditional_context: boolean;
     readonly qualify_pdf_dc_output: boolean;
+    readonly qualify_shared_pdf_rows: boolean;
   },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
@@ -1602,6 +1603,7 @@ const qualifyFromBlock = (
             qualifiers.pdf_layout_version,
             qualifiers.retain_pdf_conditional_context,
             qualifiers.qualify_pdf_dc_output,
+            qualifiers.qualify_shared_pdf_rows,
           ),
         ],
         diagnostics,
@@ -1618,13 +1620,16 @@ const qualifyFromBlock = (
           qualifiers.pdf_layout_version,
           qualifiers.retain_pdf_conditional_context,
           qualifiers.qualify_pdf_dc_output,
+          qualifiers.qualify_shared_pdf_rows,
         ),
       );
     // Select the newer confirmed relationship for the same source row instead
     // of feeding F both a scoped interpretation and v1's all-page unknown note.
     // Unrecovered rows continue through v1; historical artifacts are unchanged.
     return {
-      facts: [...qualifyPdfGrid(document, block, target)].filter(
+      facts: [
+        ...qualifyPdfGrid(document, block, target, qualifiers.qualify_shared_pdf_rows),
+      ].filter(
         (f) => !replacement.some((r) => r.metadata.source_label === f.metadata.source_label),
       ),
       diagnostics,
@@ -1986,6 +1991,7 @@ export const qualifyDocumentExtraction = (
     readonly pdf_layout_version?: '1.0.0' | '2.0.0';
     readonly retain_pdf_conditional_context?: boolean;
     readonly qualify_pdf_dc_output?: boolean;
+    readonly qualify_shared_pdf_rows?: boolean;
   } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
@@ -2112,6 +2118,7 @@ export const qualifyDocumentExtraction = (
       pdf_layout_version: qualifiers.pdf_layout_version ?? ('2.0.0' as const),
       retain_pdf_conditional_context: qualifiers.retain_pdf_conditional_context ?? false,
       qualify_pdf_dc_output: qualifiers.qualify_pdf_dc_output ?? false,
+      qualify_shared_pdf_rows: qualifiers.qualify_shared_pdf_rows ?? false,
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation

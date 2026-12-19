@@ -102,6 +102,7 @@ function readGrid(document: DocumentExtractionArtifact, block: DocumentBlock): P
 }
 
 const wording = (cell: PdfCell) => cell.items.map((i) => i.text).join(' ');
+export const PDF_CONNECTED_SHARED_ROW_REVISION = '1.1.0';
 const boundaryInk = (grid: PdfGrid, cell: PdfCell, coordinate: number) =>
   Math.max(
     0,
@@ -126,6 +127,7 @@ export function qualifyPdfGrid(
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   target: DocumentQualificationTarget,
+  qualifyConnectedSharedRows = false,
 ): readonly QualifiedFactArtifact[] {
   const grid = readGrid(document, block);
   if (!grid || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -144,6 +146,21 @@ export function qualifyPdfGrid(
   const labelBoundary = Math.min(
     ...allHeaders.filter((c) => c.items[0] === header.items[0]).map((c) => c.left),
   );
+  const axis = allHeaders.filter((c) => c.items[0] === header.items[0]);
+  const coveredColumns = (c: PdfCell) => axis.filter((h) => h.left >= c.left && h.right <= c.right);
+  // Add only reconstructed shared cells. Existing complete local observations
+  // keep their original evidence and digest. A partly covered model column
+  // cannot borrow a value whose source cell only encloses a sibling.
+  const additions = qualifyConnectedSharedRows
+    ? pdfGridCells(grid, true).filter(
+        (c) =>
+          c.top <= identity.y &&
+          coveredColumns(c).includes(header) &&
+          coveredColumns(c).length > 1 &&
+          !cells.some((old) => old.items.some((item) => c.items.includes(item))),
+      )
+    : [];
+  const inspected = [...cells, ...additions];
   const owned = cells.filter(
     (c) => c.top <= identity.y && c.left <= identity.x && c.right >= identity.x + identity.width,
   );
@@ -160,24 +177,24 @@ export function qualifyPdfGrid(
     locator: item.location,
     ...(context ? { context: qualifiedContext('source_semantic', 'document-qualification') } : {}),
   });
-  for (const value of owned) {
+  for (const value of [...owned, ...additions]) {
+    const recovered = additions.includes(value);
     const labels = cells.filter((c) => c.right <= labelBoundary && sameRow(grid, c, value));
     // More than one label column may represent group/quantity/condition. Until
     // that hierarchy is represented, do not choose a convenient nearest label.
     if (labels.length !== 1) continue;
     const label = labels[0];
     if (/^(?:models?|products?|versions?)\b/i.test(wording(label))) continue;
-    const row = cells.filter((c) => sameRow(grid, c, value)).sort((a, b) => a.left - b.left);
+    const rowCells = recovered ? inspected : cells;
+    const row = rowCells.filter((c) => sameRow(grid, c, value)).sort((a, b) => a.left - b.left);
     const notes = grid.items.filter(
-      (i) => !cells.some((c) => c.items.includes(i)) && i.y < identity.y,
+      (i) => !rowCells.some((c) => c.items.includes(i)) && i.y < identity.y,
     );
     // The full retained non-cell page context is deliberately explicit. It can
     // include a rating note whose exact value scope has not been mechanically
     // established; downstream semantics must review unknown context, not ignore it.
     const context = notes;
-    const spanningColumns = allHeaders.filter(
-      (h) => h.items[0] === header.items[0] && h.left >= value.left && h.right <= value.right,
-    );
+    const spanningColumns = coveredColumns(value);
     const unpartitioned =
       spanningColumns.length > 1 &&
       value.items.some((i) =>
@@ -204,8 +221,9 @@ export function qualifyPdfGrid(
             : {
                 kind: 'exact_product',
                 value: identity.text,
-                reason:
-                  'pdf-vector-grid.v1: literal model header and source-painted closed row/column boundaries; no SKU attestation',
+                reason: recovered
+                  ? 'pdf-vector-grid.v1: literal model header under a shared cell with connected painted borders; no SKU attestation'
+                  : 'pdf-vector-grid.v1: literal model header and source-painted closed row/column boundaries; no SKU attestation',
               },
           ...(context.length
             ? {
@@ -229,14 +247,15 @@ export function qualifyPdfGrid(
               ...value.items[0].location,
               table: block.locator.table,
               row:
-                [...new Set(cells.map((c) => c.top))].sort((a, b) => b - a).indexOf(value.top) + 1,
+                [...new Set(rowCells.map((c) => c.top))].sort((a, b) => b - a).indexOf(value.top) +
+                1,
               column: row.indexOf(value) + 1,
             },
             context: qualifiedContext('qualification_provenance', 'document-qualification'),
           },
         ],
         qualifier: PDF_VECTOR_STRUCTURE,
-        qualifier_version: '1.0.0',
+        qualifier_version: recovered ? PDF_CONNECTED_SHARED_ROW_REVISION : '1.0.0',
         qualification_state: unpartitioned ? 'ambiguous' : 'structurally_supported',
       }),
     );

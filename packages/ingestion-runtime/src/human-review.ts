@@ -176,7 +176,21 @@ export function rebuildHumanPreparation(
   const structuralReview = facts.some(
     (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
   );
+  const sourceContractV13 = original.preparation_revision === 'engineering-ingestion-contract.v13';
+  const sourceContractV12 =
+    sourceContractV13 || original.preparation_revision === 'engineering-ingestion-contract.v12';
+  const sourceContractV11 =
+    sourceContractV12 || original.preparation_revision === 'engineering-ingestion-contract.v11';
+  const sourceContractV10 =
+    sourceContractV11 || original.preparation_revision === 'engineering-ingestion-contract.v10';
+  const sourceContractV9 =
+    sourceContractV10 || original.preparation_revision === 'engineering-ingestion-contract.v9';
+  const sourceContractV8 =
+    sourceContractV9 || original.preparation_revision === 'engineering-ingestion-contract.v8';
+  const sourceContractV7 =
+    sourceContractV8 || original.preparation_revision === 'engineering-ingestion-contract.v7';
   const sourceContractV5 =
+    sourceContractV7 ||
     original.preparation_revision === 'engineering-ingestion-contract.v5' ||
     original.preparation_revision === 'engineering-ingestion-contract.v6';
   const reconcilePresentation =
@@ -195,6 +209,13 @@ export function rebuildHumanPreparation(
     sourceContractV5 || structuralReview || hasProductionSourceBasis(original.proposals),
     sourceContractV5 || structuralReview || hasSourceContractV4(original.proposals),
     sourceContractV5,
+    sourceContractV7,
+    sourceContractV8,
+    sourceContractV9,
+    sourceContractV10,
+    sourceContractV11,
+    sourceContractV12,
+    sourceContractV13,
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,

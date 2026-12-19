@@ -1,10 +1,12 @@
 import { correctedConductorAmpacity } from './conductor-ampacity.js';
 import type { AcOperatingState, InstalledAcSystem } from './ac-design-contracts.js';
 import { acPointConductor, acTerminalRating, qualifiedAcProfile } from './ac-design-fitting.js';
+import { acContactRatingAt } from './ac-rating-applicability.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { ServiceTransientLimit } from './circuit-sizing.js';
 import type { DcFittedOperationBasis } from './dc-system-design-contracts.js';
 import type { Termination } from './installed-circuit.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 
 type Conductor = 'ac_line' | 'ac_line_2' | 'ac_neutral';
 type Installation = Pick<InstalledAcSystem, 'equipment' | 'leads' | 'requirements'>;
@@ -20,6 +22,7 @@ export function measuredAcNetwork(
   scheduled: boolean,
   timely: (rating: ServiceTransientLimit | undefined) => boolean,
   complete: boolean,
+  terminalRating?: TerminalRatingResolver,
 ) {
   const design = system.requirements;
   const equipment = new Map(
@@ -28,6 +31,45 @@ export function measuredAcNetwork(
       catalog.get(component_id),
     ]),
   );
+  const source =
+    point.source === 'shore' || point.source === 'generator'
+      ? design.sources[point.source]
+      : undefined;
+  const span = (value: number) => ({ min: value, max: value });
+  const enclosure = (ranges: readonly ReturnType<typeof span>[]) => ({
+    min: Math.min(...ranges.map(({ min }) => min)),
+    max: Math.max(...ranges.map(({ max }) => max)),
+  });
+  const inverters =
+    point.source === 'inverter'
+      ? [...equipment.values()].flatMap((record) => {
+          const profile = qualifiedAcProfile(record);
+          return profile?.inversion ? [profile.inversion] : [];
+        })
+      : [];
+  const supply =
+    source?.voltage_v ??
+    (inverters.length
+      ? enclosure(inverters.map((row) => row.output_voltage_v ?? span(design.voltage_v)))
+      : undefined);
+  const frequency =
+    source?.frequency_hz ??
+    (inverters.length
+      ? enclosure(inverters.map((row) => row.output_frequency_hz ?? span(design.frequency_hz)))
+      : undefined);
+  // Each solver checks its fitted drop independently. The source interval
+  // expanded by that project budget bounds a potential on either side of an
+  // energized line or its neutral before any contact rating can supply credit.
+  const operating =
+    supply && frequency && supply.min > design.installation.maximum_drop_v
+      ? {
+          voltage_v: {
+            min: supply.min - design.installation.maximum_drop_v,
+            max: supply.max + design.installation.maximum_drop_v,
+          },
+          frequency_hz: frequency,
+        }
+      : undefined;
   type Section = {
     id: string;
     from: string;
@@ -69,9 +111,10 @@ export function measuredAcNetwork(
       const record = equipment.get(term.endpoint_id);
       return (
         record &&
-        acTerminalRating(
+        (terminalRating ?? acTerminalRating)(
           record,
           record.connection_points?.find(({ id }) => id === term.point_id),
+          design.installation.ambient_c,
         )
       );
     });
@@ -157,10 +200,18 @@ export function measuredAcNetwork(
       );
       const measured = resistance?.length === 1 ? resistance[0]!.resistance_ohm : undefined;
       const contactRating = profile.contact_operating_ranges?.[contact.id];
-      const limit = contactRating?.continuous_a ?? profile.continuous.rms_a;
+      const applicable = terminalRating
+        ? acContactRatingAt(contactRating, operating, design.installation.ambient_c, profile)
+        : undefined;
+      const limit = terminalRating
+        ? applicable?.continuous_a
+        : (contactRating?.continuous_a ?? profile.continuous.rms_a);
+      const service = terminalRating
+        ? applicable?.service_transient
+        : contactRating?.service_transient;
       const transient =
-        complete && timely(contactRating?.service_transient)
-          ? Math.max(limit, contactRating!.service_transient!.maximum_a)
+        complete && service && timely(service)
+          ? Math.max(limit ?? service.maximum_a, service.maximum_a)
           : limit;
       sections.push({
         id: instance + '/' + contact.id,
@@ -168,8 +219,8 @@ export function measuredAcNetwork(
         to,
         conductor,
         ...(measured === undefined ? {} : { passive_ohm: measured, impedance_ohm: measured }),
-        continuous_a: limit,
-        ...(complete ? { timed_a: transient } : {}),
+        ...(limit === undefined ? {} : { continuous_a: limit }),
+        ...(complete && transient !== undefined ? { timed_a: transient } : {}),
       });
     }
   }

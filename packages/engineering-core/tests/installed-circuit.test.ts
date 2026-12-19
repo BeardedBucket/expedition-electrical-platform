@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -35,6 +35,7 @@ import type { ProjectDefaultPolicy, StandardsPlan } from '../src/standards-polic
 import { electricalStandardsRegistry } from '../src/standards-policy.js';
 import { projectProtectionTopology } from '../src/authored-protection.js';
 import type { SourceGroundedDraft } from '../src/source-grounded-draft.js';
+import { terminalRatingBasis } from '../src/terminal-rating-applicability.js';
 
 type Mutable<T> = T extends readonly (infer V)[]
   ? Mutable<V>[]
@@ -422,6 +423,195 @@ type Fixture = ReturnType<typeof fixture>;
 const check = (f: Fixture, id: string) =>
   f.run().decisions.find((d) => d.id === 'circuit:protect:' + id)!;
 describe('fitted branch protection and wiring in Phase 3', () => {
+  it.each(['dc', 'ac'] as const)(
+    'applies an ordinary %s terminal current rating only within its explicitly published ambient scope',
+    async (domain) => {
+      const dc = domain === 'dc';
+      const label = domain.toUpperCase();
+      const ports = ['input', 'return'] as const;
+      const rows = ports.flatMap((port): [string, string][] => [
+        [`${label} input power port ${port}`, dc ? '22 to 27 VDC' : '118 to 123 VAC'],
+        [`Connection point ${port} on port ${port}`, 'Field conductor terminal'],
+        [
+          `Terminal ${port}: conductor role`,
+          port === 'input' ? (dc ? 'Positive' : 'Line') : dc ? 'Negative' : 'Neutral',
+        ],
+        [`Connection point ${port} tightening torque`, '1 to 2 N·m'],
+        [`Terminal ${port}: conductor area`, '1.5 to 6 mm²'],
+        [`Terminal ${port}: conductor materials`, 'Copper'],
+        [`Terminal ${port}: insulation types`, 'fixture-insulation'],
+        [`Terminal ${port}: terminal rating temperature`, '75 °C'],
+        [`Terminal ${port}: maximum conductor temperature`, '90 °C'],
+        [`Terminal ${port}: terminal mating family`, 'fixture-lug'],
+        [`Terminal ${port}: working ${label} voltage`, dc ? '27 VDC' : '123 VAC'],
+        [
+          `Terminal ${port}: continuous ${label} current at ambient`,
+          `15 ${dc ? 'A' : 'A RMS'} at 10 to 35 °C`,
+        ],
+        [`Terminal ${port}: ${label} fault energy withstand`, '500 A²s'],
+      ]);
+      const prepare = (revision?: 'engineering-ingestion-contract.v11') =>
+        prepareHtmlProduct('Junco Load Termination', 'SINK', rows, 'Fixture', 'metadata', revision);
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-terminal-rating-'));
+      try {
+        const legacy = await prepare('engineering-ingestion-contract.v11');
+        expect(legacy.bridge.candidate?.component_data.connection_points).not.toContainEqual(
+          expect.objectContaining({
+            termination_rating: expect.objectContaining({ continuous_a: 15 }),
+          }),
+        );
+        const current = await prepare();
+        expect(current.preparation_revision).toBe('engineering-ingestion-contract.v12');
+        const ordinary = await admitTestProduct(current, root, {
+          approved_fields: ['ports', 'connection_points', 'physical_connection_model'],
+          category: 'other',
+          product_role: 'other',
+        });
+        expect(ordinary.verified.connection_points?.find(({ id }) => id === 'input')).toMatchObject(
+          {
+            termination_rating: {
+              continuous_a: 15,
+              torque_nm: { min: 1, max: 2 },
+              attribute_conditions: { continuous_a: { ambient_c: { min: 10, max: 35 } } },
+            },
+          },
+        );
+        const evaluate = (
+          ambient: number | undefined,
+          torque: number,
+          record = ordinary.verified,
+          conductorScope?: 'matched' | 'unmatched',
+        ) => {
+          const f = fixture(domain, 'breaker');
+          if (ambient === undefined) delete f.circuit.ambient_c;
+          else f.circuit.ambient_c = ambient;
+          f.circuit.runs[0]!.terminations![1]!.torque_nm = torque;
+          if (conductorScope && ambient !== undefined) {
+            const leg = f.circuit.runs[0]!.outgoing;
+            const thermal = leg.thermal!;
+            thermal.ambient_c = ambient;
+            const installation = {
+              environment: 'fictional enclosure',
+              current_carrying_conductors: 1,
+              insulation_temperature_c: 90,
+            };
+            thermal.ampacity_correction = {
+              version: 'scoped-conductor-ampacity.v1',
+              installed: installation,
+              publications: [
+                {
+                  assumption_id: thermal.assumption_id,
+                  source: {
+                    url: 'https://conductor.example.test/ratings',
+                    locator: 'Fictional continuous-current test',
+                  },
+                  material: leg.material,
+                  area_mm2: leg.area_mm2,
+                  insulation_type: leg.insulation_type,
+                  installation: {
+                    ...installation,
+                    environment:
+                      conductorScope === 'matched'
+                        ? installation.environment
+                        : 'different fictional enclosure',
+                  },
+                  routing: thermal.routing,
+                  bundle_size: thermal.bundle_size,
+                  ambient_c: { min: 0, max: 10 },
+                  conductor_temperature_c: { min: 0, max: 90 },
+                  terminal_temperature_basis_c: thermal.terminal_temperature_basis_c,
+                  base_ampacity_a: 15,
+                  factor: 0.5,
+                },
+              ],
+            };
+          }
+          return evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        };
+        const decision = (value: ReturnType<typeof evaluate>) =>
+          value.decisions.find(
+            ({ id }) => id === 'termination:protect:protected-wire:forward:sink.input',
+          );
+        const covered = evaluate(25, 1.5);
+        const missing = evaluate(undefined, 1.5);
+        const outside = evaluate(40, 1.5);
+        const incompatible = evaluate(undefined, 3);
+        const unverified = evaluate(25, 1.5, ordinary.unverified);
+        const corrected = evaluate(9, 1.5, ordinary.verified, 'matched');
+        const unresolvedCorrection = evaluate(9, 1.5, ordinary.verified, 'unmatched');
+        expect(decision(covered)).toMatchObject({
+          inputs: {
+            checks: {
+              continuous: 'satisfied',
+              torque: 'satisfied',
+              working_voltage: 'satisfied',
+            },
+          },
+        });
+        for (const held of [missing, outside])
+          expect(decision(held)).toMatchObject({
+            status: 'unresolved',
+            inputs: {
+              checks: {
+                continuous: 'unresolved',
+                torque: 'satisfied',
+                working_voltage: 'satisfied',
+              },
+            },
+          });
+        expect(decision(incompatible)).toMatchObject({
+          status: 'blocked',
+          inputs: {
+            checks: {
+              continuous: 'unresolved',
+              torque: 'blocked',
+            },
+          },
+        });
+        expect(decision(unverified)).toMatchObject({
+          inputs: {
+            checks: {
+              continuous: 'unresolved',
+              torque: 'unresolved',
+            },
+          },
+        });
+        const ampacity = (proof: typeof covered) =>
+          proof.decisions.find(
+            ({ id }) => id === 'circuit:protect:protected-wire-outgoing-thermal',
+          );
+        expect(decision(corrected)?.status).toBe('unresolved');
+        expect(ampacity(corrected)).toMatchObject({
+          status: 'blocked',
+          inputs: { corrected_ampacity_a: 7.5 },
+        });
+        expect(ampacity(unresolvedCorrection)).toMatchObject({
+          status: 'unresolved',
+          inputs: { corrected_ampacity_a: null },
+        });
+        expect(parseEngineeringPassport(serializeEngineeringPassport(covered))).toEqual(covered);
+        captureEngineeringProof(`ordinary-fitted-${domain}-terminal-rating-scope`, {
+          review: ordinary.review,
+          covered,
+          corrected,
+          unresolved_correction: unresolvedCorrection,
+          missing,
+          outside,
+          incompatible,
+          unverified,
+        });
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+    // Each case executes five Passports and verifies an exact replay. Under
+    // the concurrent full suite the DC fixture exceeded the default five seconds.
+    30_000,
+  );
+
   it.each(['dc', 'ac'] as const)(
     'uses an independently verified ordinary fuse-holder assembly on the fitted %s fuse',
     async (domain) => {
@@ -1730,6 +1920,142 @@ describe('fitted branch protection and wiring in Phase 3', () => {
     delete ride.service_curve;
     expect(proof()).toMatchObject([{ protector: 'unresolved' }]);
   });
+
+  // The same fitted interruption witness exercises both canonical protection
+  // shapes and both electrical domains without sharing source interpretations.
+  it.each([
+    ['dc', 'fuse'],
+    ['dc', 'breaker'],
+    ['ac', 'breaker'],
+  ] as const)(
+    'binds ordinary %s %s interruption when the publication leaves ambient unstated',
+    async (domain, style) => {
+      const f = fixture(domain, style);
+      f.device.manufacturer = 'Fixture';
+      f.device.part_number = 'PROTECTIVE-DEVICE';
+      f.input.architecture.power_topology.terminal_rating_basis = terminalRatingBasis;
+      const voltage = domain === 'dc' ? 'VDC' : 'VAC';
+      const working = domain === 'dc' ? '27' : '123';
+      const faultVoltage = (domain === 'dc' ? '22 to 27 ' : '118 to 123 ') + voltage;
+      const rows = (ambient?: string): [string, string][] => {
+        const ambientRow: [string, string][] =
+          ambient === undefined ? [] : [['operating ambient', ambient]];
+        const common: [string, string][] = [
+          ['standard', 'Fictional Junco primary application tests'],
+          ['application use', 'Primary'],
+          ['working voltage', working + ' ' + voltage],
+          ['continuous current', '10 A'],
+          ...ambientRow,
+        ];
+        const prefix = domain.toUpperCase();
+        return [
+          [prefix + ' bidirectional port line', faultVoltage],
+          [prefix + ' bidirectional port load', faultVoltage],
+          ['Conductive contact series', 'Port line to port load'],
+          ...(style === 'fuse'
+            ? ([
+                ['DC fuse branch: protected relationship', 'series'],
+                ...[
+                  ...common,
+                  ['form factor', 'fixture-ferrule'],
+                  ['interrupting prospective current', '100 to 800 A'],
+                  ['interrupting voltage', faultVoltage],
+                  ['interrupting DC time constant', '0 to 5 ms'],
+                ].map(([label, value]) => ['DC fuse: ' + label, value] as [string, string]),
+              ] as [string, string][])
+            : ([
+                ['Circuit breaker branch: protected relationship', 'series'],
+                ...[
+                  ...common,
+                  ['feed direction', 'Line to load'],
+                  ['line port', 'line'],
+                  ['series poles', domain === 'dc' ? '2' : '1'],
+                  ['interruption prospective current', '100 to 800 A'],
+                  ['interruption voltage', faultVoltage],
+                  ...(domain === 'dc'
+                    ? [['interruption DC time constant', '0 to 5 ms']]
+                    : [
+                        ['phases', '1'],
+                        ['frequency', '59 to 61 Hz'],
+                        ['interruption power factor', '0.7 to 1 PF'],
+                        ['interruption test basis', 'Published RMS power-factor test'],
+                      ]),
+                ].map(
+                  ([label, value]) =>
+                    [prefix + ' breaker application branch: ' + label, value] as [string, string],
+                ),
+              ] as [string, string][])),
+        ];
+      };
+      const prepare = (ambient?: string) =>
+        prepareHtmlProduct(
+          'Junco Proven Branch Protector',
+          'PROTECTIVE-DEVICE',
+          rows(ambient),
+          f.device.manufacturer,
+        );
+      const root = await mkdtemp(join(tmpdir(), 'ordinary-protector-ambient-'));
+      const admit = async (directory: string, ambient?: string) => {
+        const destination = join(root, directory);
+        await mkdir(destination);
+        return admitTestProduct(await prepare(ambient), destination, {
+          approved_fields: [
+            'ports',
+            'conductive_relationships',
+            'protection',
+            'circuit_protection',
+          ],
+          product_role: style,
+          category: style,
+        });
+      };
+      try {
+        const omitted = await admit('unstated');
+        const declared = await admit('declared', '0 to 10 °C');
+        expect(
+          (await prepare('unbounded')).bridge.candidate.component_data.circuit_protection,
+        ).toBeUndefined();
+        expect(omitted.verified.circuit_protection).toMatchObject({
+          applications: [{ rating_environment_basis: 'published-protection-environment.v1' }],
+        });
+        const evaluate = (record: ComponentLibraryRecord) => {
+          expect(record.id).toBe(f.device.id);
+          return evaluateInstalledSystem(
+            f.input,
+            f.records().map((item) => (item.id === record.id ? record : item)),
+          );
+        };
+        const interruption = (passport: ReturnType<typeof evaluate>) =>
+          passport.decisions.find(({ id }) => id === 'circuit:protect:interruption');
+        const inScope = evaluate(omitted.verified);
+        const outside = evaluate(declared.verified);
+        const pending = evaluate(omitted.unverified);
+        expect(interruption(inScope)?.status).toBe('satisfied');
+        expect(interruption(outside)?.status).toBe('unresolved');
+        expect(interruption(pending)?.status).toBe('unresolved');
+        delete f.circuit.ambient_c;
+        const unstated = evaluate(omitted.verified);
+        const missing = evaluate(declared.verified);
+        expect(interruption(unstated)?.status).toBe('satisfied');
+        expect(interruption(missing)?.status).toBe('unresolved');
+        f.circuit.fault!.prospective_a.max = 810;
+        const adverse = evaluate(omitted.verified);
+        expect(interruption(adverse)?.status).toBe('blocked');
+        captureEngineeringProof('ordinary-protection-environment-' + domain + '-' + style, {
+          source: [omitted.review, declared.review],
+          inScope,
+          outside,
+          pending,
+          unstated,
+          missing,
+          adverse,
+        });
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+    30_000,
+  );
 
   it('uses an ordinary reviewed breaker service curve on a fitted repeating load', async () => {
     const f = fixture('dc', 'breaker');

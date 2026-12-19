@@ -1,4 +1,5 @@
 import { acTerminalRating } from './ac-design-fitting.js';
+import type { TerminalRatingResolver } from './terminal-rating-applicability.js';
 import type {
   AcCoordinationRequirement,
   AcDesignRequirements,
@@ -89,6 +90,7 @@ interface Installation {
   feeds: readonly AcFaultFeed[];
   leads: ReadonlyMap<string, FittedAcLead>;
   records: ReadonlyMap<string, ComponentLibraryRecord>;
+  terminal_rating?: TerminalRatingResolver;
   protective_contacts: ReadonlySet<string>;
   selectivity?: AcDesignRequirements['protection_selectivity'];
   protection: (mode: Mode, contact: string, joint: boolean) => AcFaultProtection | undefined;
@@ -212,7 +214,8 @@ function physicalParts(input: Installation, edge: AcFaultEdge, tap?: Tap): Part[
     ...ends.flatMap((end): Part[] => {
       const record = records.get(end.endpoint_id);
       const point = record?.connection_points?.find((row) => row.id === end.point_id);
-      const terminal = record && acTerminalRating(record, point);
+      const terminal =
+        record && (input.terminal_rating ?? acTerminalRating)(record, point, input.ambient_c);
       const contacts = basis.field_contacts.filter(
         (row) =>
           row.mating_family === terminal?.mating_family && row.material === lead.leg.material,
@@ -1343,9 +1346,10 @@ function evaluateSite(
     const record = input.records.get(point.slice(0, slash));
     const rating =
       record &&
-      acTerminalRating(
+      (input.terminal_rating ?? acTerminalRating)(
         record,
         record.connection_points?.find(({ id }) => id === point.slice(slash + 1)),
+        input.ambient_c,
       );
     return [{ id: point, kind: 'terminal', limit: rating }];
   };

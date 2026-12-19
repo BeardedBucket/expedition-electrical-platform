@@ -189,6 +189,7 @@ export function composeAcConnection(
   facts: readonly QualifiedFactArtifact[],
   sourceRef: string,
   allowed: (fact: QualifiedFactArtifact) => boolean,
+  scopedCarry = false,
 ): PublishedConnections | undefined {
   const result: PublishedConnections = {};
   for (const [line, member] of [
@@ -197,7 +198,7 @@ export function composeAcConnection(
   ] as const) {
     const rows = facts.filter((fact) => lineResidualParts(fact)?.line === line);
     if (!rows.length) continue;
-    const residual = composeLineNeutralResidual(rows, sourceRef, allowed);
+    const residual = composeLineNeutralResidual(rows, sourceRef, allowed, scopedCarry);
     if (!residual) return undefined;
     Object.assign(result, { [member]: residual });
   }

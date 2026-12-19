@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  admitTestProduct,
+  prepareHtmlProduct,
+} from '../../ingestion/tests/fixtures/ordinary-product.js';
 import type { ComponentLibraryRecord } from '../src/component-library.js';
 import { designDcSystems, parseDcDesign, type DcDesignInput } from '../src/dc-system-design.js';
 import {
@@ -12,6 +19,7 @@ import {
   solarArrayChoices,
 } from '../src/dc-system-design-pv.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
+import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 
 function withController(
   input: DcDesignInput,
@@ -111,7 +119,7 @@ describe('requirements-driven integrated PV design', () => {
     ).toBe(1);
     expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
     const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.9.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.39.0');
     expect(passport.decisions).toContainEqual(
       expect.objectContaining({
         id: 'installed-pv:charging.solar:dispatch',
@@ -314,6 +322,160 @@ function revisePvRecord(
 }
 
 describe('exact E4 PV correction revision', () => {
+  // The ordinary source replaces one stock assembly within the full routed
+  // system. Keep the other exact component and project premises independent.
+  it('binds a published keyed PV cable and withholds only its condition-dependent contact duty', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ordinary-keyed-pv-rating-'));
+    const reference = designCorrectedPvRequirements(false, true);
+    const originalId = 'fixture.aster.e4-keyed-cable-positive-positive';
+    const product = (ambientMaximum: number, voltage: number) =>
+      prepareHtmlProduct(
+        'Junco Keyed Array Lead',
+        'JKL-20',
+        [
+          ['Factory DC cable ends', 'end-a, end-b'],
+          ['Factory DC cable length', '2 m'],
+          ['Factory DC cable conductor area', '4 mm²'],
+          ['Factory DC cable conductor material', 'Copper'],
+          ['Factory DC cable insulation type', 'fictional-jacket'],
+          ...['end-a', 'end-b'].flatMap((id): [string, string][] => [
+            ['DC bidirectional power port ' + id, '10 to 150 VDC'],
+            ['Connection point ' + id + ' on port ' + id, 'Mating connector'],
+            ['Terminal ' + id + ': DC mating interface', 'aster-e4-keyed-positive-cable'],
+            ['Terminal ' + id + ': accepted mates', 'aster-e4-keyed-positive-equipment'],
+            ['Terminal ' + id + ': DC polarity', 'Positive'],
+            ['Terminal ' + id + ': DC mating working voltage', voltage + ' VDC'],
+            [
+              'Terminal ' + id + ': DC mating continuous current at ambient',
+              '20 A at 0 to ' + ambientMaximum + ' °C',
+            ],
+            ['Terminal ' + id + ': DC mating fault energy withstand', '25 A²s'],
+            ['Terminal ' + id + ': DC mating maximum conductor temperature', '90 °C'],
+          ]),
+        ],
+        'Fictional Junco Wireworks',
+      );
+    const admit = async (folder: string, maximum: number, voltage: number) => {
+      const directory = join(root, folder);
+      await mkdir(directory);
+      const prepared = await product(maximum, voltage);
+      expect(prepared.preparation_revision).toBe('engineering-ingestion-contract.v12');
+      return admitTestProduct(prepared, directory, {
+        approved_fields: ['ports', 'connection_points', 'preterminated_dc_cable'],
+        product_role: 'other',
+        category: 'other',
+      });
+    };
+    try {
+      const ordinary = await admit('covered', 40, 150);
+      const narrow = await admit('outside', 10, 150);
+      const underVoltage = await admit('adverse', 10, 60);
+      expect(ordinary.verified.connection_points?.map(({ dc_mating }) => dc_mating)).toEqual(
+        ['end-a', 'end-b'].map(() =>
+          expect.objectContaining({
+            conductor: 'positive',
+            continuous_a: 20,
+            attribute_conditions: { continuous_a: { ambient_c: { min: 0, max: 40 } } },
+          }),
+        ),
+      );
+      const generated = designDcSystems({
+        ...reference,
+        catalog: reference.catalog.map((record) =>
+          record.id === originalId ? ordinary.verified : record,
+        ),
+        cables: reference.cables.map((cable) =>
+          cable.assembly_component_id === originalId
+            ? {
+                ...cable,
+                assembly_component_id: ordinary.verified.id,
+                cable: { ...cable.cable, insulation_type: 'fictional-jacket' },
+              }
+            : cable,
+        ),
+      }).candidates[0]!;
+      const covered = generated.scenarios?.[0]?.recommendation.options[0]?.passport;
+      expect(
+        covered,
+        JSON.stringify(
+          generated.search.attempts.map(({ choices, status, issue }) => ({
+            status,
+            issue,
+            mating: Object.entries(choices).filter(([key]) => key.startsWith('pv-mating:')),
+          })),
+        ),
+      ).toBeDefined();
+      const strings = covered!.input.architecture.power_topology.pv_array!.strings;
+      const fitted = new Set(
+        covered!.input.architecture.installation.component_instances!.flatMap(
+          ({ id, component_id }) => (component_id === ordinary.verified.id ? [id] : []),
+        ),
+      );
+      const index = strings.findIndex(({ wires }) =>
+        wires.some(
+          ({ connector_assembly }) =>
+            connector_assembly && fitted.has(connector_assembly.instance_id),
+        ),
+      );
+      expect(
+        index,
+        JSON.stringify({
+          fitted: [...fitted],
+          strings: strings.map(({ wires }) =>
+            wires.map(({ connector_assembly }) => connector_assembly ?? null),
+          ),
+          attempts: generated.search.attempts,
+        }),
+      ).toBeGreaterThanOrEqual(0);
+      const fittedId = strings[index]!.wires.find(
+        ({ connector_assembly }) =>
+          connector_assembly && fitted.has(connector_assembly.instance_id),
+      )!.connector_assembly!.instance_id;
+      expect(pvString(covered!, index + 1)?.status).toBe('satisfied');
+      const recheck = (replacement: ComponentLibraryRecord) =>
+        evaluateInstalledSystem(
+          covered!.input,
+          covered!.component_bindings.map(({ record }) =>
+            record.id === ordinary.verified.id ? replacement : record,
+          ),
+        );
+      const outside = recheck(narrow.verified);
+      const adverse = recheck(underVoltage.verified);
+      const unverified = recheck(ordinary.unverified);
+      expect(pvString(outside, index + 1)?.status).toBe('unresolved');
+      expect(pvString(adverse, index + 1)?.status).toBe('blocked');
+      expect(pvString(unverified, index + 1)?.status).toBe('unresolved');
+      const checks = (passport: typeof outside, current: string, voltage: string) =>
+        expect(pvString(passport, index + 1)?.inputs).toMatchObject({
+          mating_checks: expect.arrayContaining([
+            expect.objectContaining({
+              instance_id: fittedId,
+              point_id: 'end-a',
+              result: expect.objectContaining({
+                checks: expect.arrayContaining([
+                  expect.objectContaining({ attribute: 'continuous_a', status: current }),
+                  expect.objectContaining({ attribute: 'working_voltage_v', status: voltage }),
+                ]),
+              }),
+            }),
+          ]),
+        });
+      checks(covered!, 'satisfied', 'satisfied');
+      checks(outside, 'unresolved', 'satisfied');
+      checks(adverse, 'unresolved', 'blocked');
+      checks(unverified, 'unresolved', 'unresolved');
+      captureEngineeringProof('ordinary-fitted-pv-connector-rating-scope', {
+        reviewed_publications: [ordinary.review, narrow.review, underVoltage.review],
+        covered,
+        outside,
+        adverse,
+        unverified,
+      });
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  }, 120_000);
+
   it('independently applies clearing current, voltage, time constant and sustained reverse duty', () => {
     const design = designDcSystems(designCorrectedPvRequirements(true)).candidates[0]!;
     expect(
@@ -321,7 +483,7 @@ describe('exact E4 PV correction revision', () => {
       JSON.stringify(design.search.attempts.map(({ status, issue }) => [status, issue])),
     ).toBe('satisfied');
     const passport = design.scenarios![0]!.recommendation.options[0]!.passport;
-    expect(passport.evaluator_revision).toBe('installed-system-proof/1.10.0');
+    expect(passport.evaluator_revision).toBe('installed-system-proof/1.39.0');
     expect(pvString(passport)?.inputs).toMatchObject({
       reverse_current_a: 12,
       protection_checks: {

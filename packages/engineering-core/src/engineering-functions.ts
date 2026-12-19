@@ -46,6 +46,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import functionalSchema from '../../../data/schemas/functional-engineering.schema.json' with { type: 'json' };
 import functionalRuleData from '../../../data/rules/functional-engineering.json' with { type: 'json' };
 import { evaluateEngineeringEnvelope, type OperatingScenario } from './engineering-envelope.js';
+import { publishedMeasurementApplicability } from './published-rating-applicability.js';
 
 const Ajv = Ajv2020 as unknown as new (options: object) => {
   compile(schema: unknown): ((v: unknown) => boolean) & { errors?: unknown };
@@ -69,6 +70,8 @@ const freezeFunctionalRule = (value: unknown): void => {
 freezeFunctionalRule(functionalRuleData);
 
 export const FUNCTIONAL_ENGINEERING_VERSION = 'functional-engineering.v2';
+export const functionalRatingApplicabilityBasis = 'functional-rating-applicability.v1';
+export const functionalMeasurementApplicabilityBasis = 'functional-rating-applicability.v2';
 export type EngineeringFunctionKind =
   | 'pv_source'
   | 'charge_controller'
@@ -247,6 +250,8 @@ export interface FunctionalEngineeringContext {
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
+  rating_applicability?:
+    typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
   uses: FunctionalEngineeringUse[];
   arrays?: FunctionalPvArray[];
   connections?: {
@@ -314,6 +319,19 @@ export interface FunctionalEngineeringCheck {
   reason: string;
   fact_ids: string[];
   inputs?: unknown;
+  rating_applicability?: {
+    readonly selected_fact_ids: readonly string[];
+    readonly ratings: readonly {
+      readonly fact_id: string;
+      readonly basis: SourceGroundedFact['basis'];
+      readonly publication: SourceGroundedFact['normalized'];
+      readonly state: string;
+      readonly conditions: readonly ReturnType<typeof functionalCondition>[];
+    }[];
+    readonly hard_restriction_fact_ids: readonly string[];
+    readonly unresolved_hard_restriction_fact_ids: readonly string[];
+    readonly advisory?: 'published_rating_conditions_unstated';
+  };
 }
 export interface FunctionalEngineeringCalculation {
   id: string;
@@ -1205,6 +1223,108 @@ const peakFactModeApplies = (f: SourceGroundedFact, mode: string | undefined) =>
   mode !== undefined &&
   !['all', 'unknown'].includes(mode) &&
   (f.mode === 'all' || peakFactMode(f) === normalizedMode(mode));
+type PublishedCondition = SourceGroundedFact['conditions'][number];
+
+function functionalCondition(
+  f: SourceGroundedFact,
+  c: PublishedCondition,
+  use: FunctionalEngineeringUse,
+  qualifiedPeakReference: boolean,
+) {
+  // Rated-load test points describe the source rating basis. Efficiency and
+  // other load-dependent properties retain the actual operating requirement.
+  if (
+    (f.basis === 'continuous' || qualifiedPeakReference) &&
+    sourcePropertyContract(f.quantity, f.normalized.unit)?.functional_reference_conditions?.some(
+      (r) => r.key === c.key && r.unit === c.unit && r.value === c.value,
+    )
+  )
+    return { ...c, operating: null, status: 'reference' as const };
+  if (c.key === 'ambient_max_c' && c.unit === 'degC' && numeric(c.value)) {
+    const ambient = use.temperature_point === 'ambient' ? use.temperature_c : undefined;
+    return {
+      ...c,
+      operating: ambient ?? null,
+      status:
+        ambient === undefined
+          ? ('unconfirmed' as const)
+          : ambient <= c.value
+            ? ('covered' as const)
+            : ('outside_scope' as const),
+    };
+  }
+  const typed: Record<string, { unit: string; value: unknown }> = {
+    input_voltage_v: { unit: 'V', value: use.input_voltage_v },
+    output_voltage_v: { unit: 'V', value: use.output_voltage_v },
+    battery_voltage_v: { unit: 'V', value: use.battery_nominal_voltage_v },
+    ambient_temperature_c: {
+      unit: 'degC',
+      value: use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+    },
+    measurement_point: { unit: 'text', value: use.temperature_point },
+    altitude_m: { unit: 'm', value: use.altitude_m },
+    duration_s: { unit: 's', value: use.duration_s },
+    duration: { unit: 's', value: use.duration_s },
+    power_factor: { unit: 'fraction', value: use.power_factor },
+    input_power_factor: { unit: 'fraction', value: use.input_power_factor },
+    orientation: { unit: 'text', value: use.orientation },
+    phase: { unit: 'text', value: use.source_relationship },
+    trip_kind: { unit: 'text', value: use.bms_state?.previous_trip },
+  };
+  const known = typed[c.key];
+  const supplied =
+    known?.unit === c.unit && known.value !== undefined
+      ? (known.value as PublishedCondition['value'])
+      : use.conditions.find((v) => v.key === c.key && v.unit === c.unit)?.value;
+  const covered =
+    equal(c.value, supplied) ||
+    within(supplied, c.value) === true ||
+    (['duration', 'duration_s'].includes(c.key) &&
+      c.unit === 's' &&
+      numeric(c.value) &&
+      numeric(supplied) &&
+      supplied >= 0 &&
+      supplied <= c.value);
+  return {
+    ...c,
+    operating: supplied ?? null,
+    status:
+      supplied === undefined
+        ? ('unconfirmed' as const)
+        : covered
+          ? ('covered' as const)
+          : ('outside_scope' as const),
+  };
+}
+
+function functionalModeApplies(
+  f: SourceGroundedFact,
+  use: FunctionalEngineeringUse,
+  functionKind?: EngineeringFunctionKind,
+) {
+  return (
+    use.mode === undefined ||
+    normalizedMode(f.mode) === normalizedMode(use.mode) ||
+    f.mode === use.charge_profile_mode ||
+    ['all', 'mounting', 'battery'].includes(f.mode) ||
+    (functionKind === 'monitor' &&
+      use.operating_state !== 'off' &&
+      ['supply', 'measurement', 'monitoring'].includes(f.mode) &&
+      ['supply', 'measurement', 'monitoring'].includes(use.mode)) ||
+    (f.quantity === 'input_turn_on' &&
+      f.mode === 'turn_on' &&
+      use.operating_state === 'starting') ||
+    (f.quantity === 'input_turn_off' &&
+      f.mode === 'turn_off' &&
+      use.operating_state === 'running') ||
+    (f.mode === 'charging' && use.mode.endsWith('_charging')) ||
+    (f.mode.startsWith('charging_') &&
+      normalizedMode(use.mode) === 'charge' &&
+      f.conditions.some((c) => c.key === 'phase')) ||
+    (f.mode === 'ac_input' && ['charging', 'bypass'].includes(use.mode))
+  );
+}
+
 function functionalFactApplies(
   f: SourceGroundedFact,
   use: FunctionalEngineeringUse,
@@ -1214,87 +1334,113 @@ function functionalFactApplies(
 ) {
   return (
     qualifyEngineeringProperty(f, 'functional-v1').typed &&
-    f.conditions.every((c) => {
-      // A rated-load test point for a continuous capacity is a source reference,
-      // not a requirement that the user's load equal the device's full rating.
-      // Other properties (notably efficiency) retain exact load applicability.
-      if (
-        (f.basis === 'continuous' || qualifiedPeakReference) &&
-        sourcePropertyContract(
-          f.quantity,
-          f.normalized.unit,
-        )?.functional_reference_conditions?.some(
-          (r) => r.key === c.key && r.unit === c.unit && r.value === c.value,
-        )
-      )
-        return true;
-      if (c.key === 'ambient_max_c' && c.unit === 'degC' && numeric(c.value))
-        return (
-          use.temperature_point === 'ambient' &&
-          use.temperature_c !== undefined &&
-          use.temperature_c <= c.value
-        );
-      const typed: Record<string, { unit: string; value: unknown }> = {
-        input_voltage_v: { unit: 'V', value: use.input_voltage_v },
-        output_voltage_v: { unit: 'V', value: use.output_voltage_v },
-        battery_voltage_v: { unit: 'V', value: use.battery_nominal_voltage_v },
-        ambient_temperature_c: {
-          unit: 'degC',
-          value: use.temperature_point === 'ambient' ? use.temperature_c : undefined,
-        },
-        measurement_point: { unit: 'text', value: use.temperature_point },
-        altitude_m: { unit: 'm', value: use.altitude_m },
-        duration_s: { unit: 's', value: use.duration_s },
-        duration: { unit: 's', value: use.duration_s },
-        power_factor: { unit: 'fraction', value: use.power_factor },
-        input_power_factor: { unit: 'fraction', value: use.input_power_factor },
-        orientation: { unit: 'text', value: use.orientation },
-        phase: { unit: 'text', value: use.source_relationship },
-        trip_kind: { unit: 'text', value: use.bms_state?.previous_trip },
-      };
-      const known = typed[c.key];
-      const supplied =
-        known?.unit === c.unit && known.value !== undefined
-          ? {
-              key: c.key,
-              unit: c.unit,
-              value: known.value as SourceGroundedFact['conditions'][number]['value'],
-            }
-          : use.conditions.find((v) => v.key === c.key && v.unit === c.unit);
-      return (
-        supplied !== undefined &&
-        (equal(c.value, supplied.value) ||
-          within(supplied.value, c.value) === true ||
-          (['duration', 'duration_s'].includes(c.key) &&
-            c.unit === 's' &&
-            numeric(c.value) &&
-            numeric(supplied.value) &&
-            supplied.value >= 0 &&
-            supplied.value <= c.value))
-      );
+    f.conditions.every((condition) => {
+      const { status } = functionalCondition(f, condition, use, qualifiedPeakReference);
+      return status === 'covered' || status === 'reference';
     }) &&
-    (!mode ||
-      use.mode === undefined ||
-      normalizedMode(f.mode) === normalizedMode(use.mode) ||
-      f.mode === use.charge_profile_mode ||
-      ['all', 'mounting', 'battery'].includes(f.mode) ||
-      (functionKind === 'monitor' &&
-        use.operating_state !== 'off' &&
-        ['supply', 'measurement', 'monitoring'].includes(f.mode) &&
-        ['supply', 'measurement', 'monitoring'].includes(use.mode)) ||
-      (f.quantity === 'input_turn_on' &&
-        f.mode === 'turn_on' &&
-        use.operating_state === 'starting') ||
-      (f.quantity === 'input_turn_off' &&
-        f.mode === 'turn_off' &&
-        use.operating_state === 'running') ||
-      (f.mode === 'charging' && use.mode.endsWith('_charging')) ||
-      (f.mode.startsWith('charging_') &&
-        normalizedMode(use.mode) === 'charge' &&
-        f.conditions.some((c) => c.key === 'phase')) ||
-      (f.mode === 'ac_input' && ['charging', 'bypass'].includes(use.mode)))
+    (!mode || functionalModeApplies(f, use, functionKind))
   );
 }
+
+function functionalRatingTrace(
+  facts: readonly SourceGroundedFact[],
+  selected: readonly string[],
+  use: FunctionalEngineeringUse,
+  kind: EngineeringFunctionKind,
+  actual: number | undefined,
+  comparison: 'max' | 'min' | 'within',
+  applicable: (fact: SourceGroundedFact) => boolean,
+) {
+  const hard = new Map<string, { id: string; value: number }[]>();
+  const unconfirmedHard: string[] = [];
+  let unstated = false;
+  const ratings = facts.map((fact) => {
+    const assessed = qualifyEngineeringProperty(fact, 'functional-v1');
+    const conditions = fact.conditions.map((c) => functionalCondition(fact, c, use, false));
+    const mode = functionalRatingMode(fact, use, kind);
+    const selectedFact = selected.includes(fact.id);
+    const state = selectedFact
+      ? 'applied'
+      : !assessed.typed
+        ? 'source_unqualified'
+        : mode === false
+          ? 'different_mode'
+          : mode === undefined
+            ? 'mode_unconfirmed'
+            : conditions.some((c) => c.status === 'outside_scope')
+              ? 'outside_scope'
+              : conditions.some((c) => c.status === 'unconfirmed')
+                ? 'unconfirmed'
+                : applicable(fact)
+                  ? 'unselected_applicable'
+                  : 'other_scope';
+    const property = assessed.contract;
+    if (
+      actual !== undefined &&
+      selectedFact &&
+      conditions.every(({ status }) => status === 'reference') &&
+      ['continuous', 'operating', 'measurement', 'peak'].includes(fact.basis) &&
+      property &&
+      ['power', 'current', 'apparent_power'].includes(property.dimension)
+    )
+      unstated = true;
+    const value = fact.normalized.value;
+    if (
+      fact.basis === 'absolute' &&
+      property &&
+      ((comparison === 'max' && property.predicate === 'at_most') ||
+        (comparison === 'min' && property.predicate === 'at_least')) &&
+      mode !== false &&
+      !conditions.some((c) => c.status === 'outside_scope')
+    ) {
+      if (assessed.typed && numeric(value) && mode === true && applicable(fact)) {
+        const key = property.id + ':' + fact.electrical_domain + ':' + fact.direction;
+        const rows = hard.get(key) ?? [];
+        rows.push({ id: fact.id, value });
+        hard.set(key, rows);
+      } else unconfirmedHard.push(fact.id);
+    }
+    return {
+      fact_id: fact.id,
+      basis: fact.basis,
+      publication: fact.normalized,
+      state,
+      conditions,
+    };
+  });
+  // An absolute bound can establish an adverse result when another required
+  // rating is held. A conflicting set for the same exact quantity cannot.
+  const violations = [...hard.values()].flatMap((rows) => {
+    const limit = rows[0]!.value;
+    if (rows.some(({ value }) => value !== limit)) {
+      unconfirmedHard.push(...rows.map(({ id }) => id));
+      return [];
+    }
+    return actual !== undefined && (comparison === 'max' ? actual > limit : actual < limit)
+      ? rows.map(({ id }) => id)
+      : [];
+  });
+  return {
+    selected_fact_ids: selected,
+    ratings,
+    hard_restriction_fact_ids: violations,
+    unresolved_hard_restriction_fact_ids: unconfirmedHard,
+    ...(unstated ? { advisory: 'published_rating_conditions_unstated' as const } : {}),
+  };
+}
+
+function functionalRatingMode(
+  fact: SourceGroundedFact,
+  use: FunctionalEngineeringUse,
+  kind: EngineeringFunctionKind,
+) {
+  if (['all', 'mounting', 'battery'].includes(fact.mode)) return true;
+  if (!use.mode || use.mode === 'unknown') return undefined;
+  if (kind === 'dc_converter' && use.rating_basis === 'peak' && fact.basis === 'peak')
+    return functionalModeApplies({ ...fact, mode: peakFactMode(fact) }, use, kind);
+  return fact.mode === 'unknown' ? undefined : functionalModeApplies(fact, use, kind);
+}
+
 function functionalRating(
   draft: SourceGroundedDraft,
   use: FunctionalEngineeringUse,
@@ -1805,7 +1951,12 @@ export function evaluateFunctionalDiagnostic(
       domain?: 'dc' | 'ac',
       bases?: SourceGroundedFact['basis'][],
     ) =>
-      facts(quantities, domain).filter((f) => qualified(f) && (!bases || bases.includes(f.basis)));
+      facts(quantities, domain).filter(
+        (f) =>
+          (!context.rating_applicability || functionalRatingMode(f, use, fn.kind) === true) &&
+          qualified(f) &&
+          (!bases || bases.includes(f.basis)),
+      );
     const curve = fn.thermal_curve;
     const curveTemperature =
       use.temperature_point === 'ambient' &&
@@ -2055,26 +2206,48 @@ export function evaluateFunctionalDiagnostic(
                   ? actual <= v.max
                   : actual >= v.min
                 : undefined;
+      const trace = context.rating_applicability
+        ? functionalRatingTrace(
+            facts(quantities, domain),
+            q?.ids ?? [],
+            use,
+            fn.kind,
+            actual,
+            direction,
+            qualified,
+          )
+        : undefined;
+      const hardLimits = trace?.hard_restriction_fact_ids ?? [];
+      const hardHolds = trace?.unresolved_hard_restriction_fact_ids ?? [];
       add(
         use.id + '.' + name,
         use.id,
-        test,
-        q
-          ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
-          : 'Source rating absent, contradictory, unqualified, or context not supplied',
-        q?.ids ?? facts(quantities, domain).map((f) => f.id),
+        hardLimits.length ? false : hardHolds.length && test === true ? undefined : test,
+        hardLimits.length
+          ? 'The exact operating point exceeds an independently applicable published hard restriction.'
+          : hardHolds.length && test === true
+            ? 'Applicability of an independent mandatory source restriction remains unresolved.'
+            : q
+              ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
+              : 'Source rating absent, contradictory, unqualified, or context not supplied',
+        hardLimits.length || hardHolds.length
+          ? [...new Set([...hardLimits, ...hardHolds, ...(q?.ids ?? [])])]
+          : (q?.ids ?? facts(quantities, domain).map((f) => f.id)),
         {
           actual: actual ?? null,
           source: v ?? null,
           ...(context.headroom_preferences ? { comparison: direction } : {}),
           ...(limitScope === 'published_property' ? {} : { limit_scope: limitScope }),
         },
-        q
-          ? undefined
-          : facts(quantities, domain).length
-            ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
-            : 'SOURCE_NOT_ESTABLISHED',
+        hardHolds.length && test === true && !hardLimits.length
+          ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+          : hardLimits.length || q
+            ? undefined
+            : facts(quantities, domain).length
+              ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+              : 'SOURCE_NOT_ESTABLISHED',
       );
+      if (trace) checks.at(-1)!.rating_applicability = trace;
       return q;
     };
     const inputV = () => {
@@ -2262,6 +2435,21 @@ export function evaluateFunctionalDiagnostic(
           'Directional mode current, voltage and real power must be one simultaneous output point.',
           fn.source_fact_ids,
         );
+      // Exact configured-mode predicates do not erase a separate published
+      // continuous capacity for that same mode. Each receives its own verdict
+      // at this operating point. No joint derating curve is inferred.
+      if (
+        context.rating_applicability &&
+        fn.operating_modes?.some(
+          (mode) => mode.id === use.mode && mode.direction === use.direction,
+        ) &&
+        facts(['output_power']).some(
+          (fact) =>
+            (fact.basis === 'continuous' || fact.basis === 'operating') &&
+            functionalRatingMode(fact, use, fn.kind) === true,
+        )
+      )
+        power();
     }
     if (fn.kind === 'dc_converter' && !conditionalMode) {
       if (context.operating_point) {
@@ -2798,20 +2986,35 @@ export function evaluateFunctionalDiagnostic(
     }
     if (fn.kind === 'inverter_charger') {
       inputV();
-      if (use.frequency_hz !== undefined)
+      const inversion = use.mode === 'inversion' || use.mode === 'inverting';
+      if (use.frequency_hz !== undefined) {
+        // A range published for a selected setting owns this predicate. An
+        // unconfirmed setting or out-of-scope range cannot fall back to the
+        // factory nominal and thereby supply an installed frequency decision.
+        const outputFrequency = facts(['output_frequency_range'], 'ac').some((fact) =>
+          functionalModeApplies(fact, use, fn.kind),
+        )
+          ? 'output_frequency_range'
+          : 'output_frequency_hz';
         bound(
           'frequency',
-          ['inversion', 'inverting'].includes(use.mode ?? '')
-            ? ['output_frequency_hz']
-            : ['input_frequency_range'],
+          [inversion ? outputFrequency : 'input_frequency_range'],
           use.frequency_hz,
           'within',
           'ac',
         );
-      if (use.mode === 'inversion' || use.mode === 'inverting') {
+      }
+      if (inversion) {
         power();
         bound('apparent_power', ['output_apparent_power'], use.apparent_power_va, 'max', 'ac');
-        bound('output_voltage', ['output_voltage_nominal'], use.output_voltage_v, 'within', 'ac');
+        const outputVoltage = facts(['output_voltage_tolerance_range'], 'ac').some((fact) =>
+          functionalModeApplies(fact, use, fn.kind),
+        )
+          ? 'output_voltage_tolerance_range'
+          : 'output_voltage_nominal';
+        bound('output_voltage', [outputVoltage], use.output_voltage_v, 'within', 'ac');
+        if (use.current_a !== undefined && facts(['output_current'], 'ac').length)
+          bound('output_current', ['output_current'], use.current_a, 'max', 'ac');
         const phase = value(['ac_phase'], 'ac');
         add(
           use.id + '.phase',
@@ -2985,11 +3188,25 @@ export function evaluateFunctionalDiagnostic(
             : total <= use.source_limit_a,
           'Concurrent charger and pass-through demand must share the same explicitly programmed/source AC current budget',
         );
+        // A charger-input rating scopes the charging leg of the simultaneous
+        // service. The total already includes pass-through demand and answers
+        // the independent common-input ceiling and fitted source-limit checks.
+        if (
+          (use.mode === 'charging' || use.mode === 'bypass') &&
+          facts(['charger_ac_input_current'], 'ac').length
+        )
+          bound(
+            'charger_input_current',
+            ['charger_ac_input_current'],
+            use.mode === 'charging' && context.operating_point
+              ? (pointInput ?? use.charger_input_a)
+              : use.charger_input_a,
+            'max',
+            'ac',
+          );
         bound(
           'input_current',
-          use.mode === 'charging'
-            ? ['input_current_max', 'ac_input_current_per_leg', 'charger_ac_input_current']
-            : ['input_current_max', 'ac_input_current_per_leg'],
+          ['input_current_max', 'ac_input_current_per_leg'],
           total,
           'max',
           'ac',
@@ -3088,6 +3305,16 @@ export function evaluateFunctionalDiagnostic(
     }
     if (fn.kind === 'monitor') {
       inputV();
+      // A lower supply boundary can disqualify a point independently. It
+      // supplies neither an upper boundary nor a startup or standby rating.
+      if (facts(['minimum_supply_voltage'], 'dc').length)
+        bound(
+          'minimum_supply_voltage',
+          ['minimum_supply_voltage'],
+          use.input_voltage_v,
+          'min',
+          'dc',
+        );
       const shunt = use.installed_shunt;
       if (
         shunt &&
@@ -3152,28 +3379,63 @@ export function evaluateFunctionalDiagnostic(
       );
       const accuracy = value(['current_accuracy_percent']),
         a = profile.instrumentation?.accuracy?.find((a) => a.quantity === 'current');
+      const currentMeasurement =
+        context.rating_applicability === functionalMeasurementApplicabilityBasis;
+      const scope =
+        currentMeasurement && a
+          ? publishedMeasurementApplicability(
+              'dc_current',
+              a,
+              use.measured_current_a,
+              use.temperature_point === 'ambient' ? use.temperature_c : undefined,
+            )
+          : undefined;
       const applicable =
         accuracy &&
         a &&
         a.electrical_domain === 'dc' &&
         a.basis !== 'unknown' &&
         a.basis === use.accuracy_basis &&
-        a.range &&
         use.measured_current_a !== undefined &&
-        within(use.measured_current_a, a.range) === true &&
-        a.temperature_c &&
-        use.temperature_c !== undefined &&
-        within(use.temperature_c, a.temperature_c) === true &&
+        (currentMeasurement
+          ? scope?.status === 'applicable' &&
+            (a.basis !== 'full_scale' || !!a.range) &&
+            accuracy.value === a.percent &&
+            !!a.domain_evidence_ids?.length
+          : a.range &&
+            within(use.measured_current_a, a.range) === true &&
+            a.temperature_c &&
+            use.temperature_c !== undefined &&
+            within(use.temperature_c, a.temperature_c) === true) &&
         (a.required_shunt_a === undefined ||
-          (shunt?.current_a === a.required_shunt_a && shunt?.drop_mv === a.required_shunt_drop_mv));
+          (shunt?.current_a === a.required_shunt_a &&
+            shunt?.drop_mv === a.required_shunt_drop_mv &&
+            (!currentMeasurement || a.required_shunt_drop_mv !== undefined)));
       add(
         use.id + '.accuracy',
         use.id,
         applicable && numeric(accuracy.value) && use.required_accuracy_percent !== undefined
           ? accuracy.value <= use.required_accuracy_percent
           : undefined,
-        'Accuracy requires source denominator, DC measurement domain, range, reference shunt and applicable temperature; calibration is a separate prerequisite',
-        accuracy?.ids ?? [],
+        currentMeasurement
+          ? 'Compare accuracy at the exact DC sample and denominator within the published measurement and shunt conditions. Calibration remains an independent prerequisite.'
+          : 'Accuracy requires source denominator, DC measurement domain, range, reference shunt and applicable temperature; calibration is a separate prerequisite',
+        currentMeasurement
+          ? [
+              ...new Set([
+                ...(accuracy?.ids ?? []),
+                ...(a?.evidence_ids ?? []),
+                ...(a?.domain_evidence_ids ?? []),
+              ]),
+            ]
+          : (accuracy?.ids ?? []),
+        currentMeasurement
+          ? {
+              scope: scope ?? null,
+              basis: a?.basis ?? null,
+              sample_a: use.measured_current_a ?? null,
+            }
+          : undefined,
       );
       add(
         use.id + '.measurement_path',
@@ -3681,7 +3943,19 @@ export function evaluateFunctionalDiagnostic(
   }
   return {
     version: FUNCTIONAL_ENGINEERING_VERSION,
-    rule_data: structuredClone(functionalRuleData),
+    rule_data: context.rating_applicability
+      ? {
+          ...structuredClone(functionalRuleData),
+          version:
+            context.rating_applicability === functionalMeasurementApplicabilityBasis
+              ? '2.3.0'
+              : '2.2.0',
+          assumptions: [
+            ...functionalRuleData.assumptions,
+            'Exact published rating conditions retain their source and observation values. An independently applicable absolute restriction can be adverse while another rating remains unresolved.',
+          ],
+        }
+      : structuredClone(functionalRuleData),
     diagnostic_status: checks.some((c) => c.truth === 'NO')
       ? 'BLOCKED'
       : checks.some((c) => c.truth === 'UNKNOWN') || !checks.length

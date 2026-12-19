@@ -5,6 +5,7 @@ import {
   reviewedStructureView,
 } from './reviewed-structure-source.js';
 import { AC_CONNECTION_COMPOSITION_REVISION } from './production-ac-connection.js';
+import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import { checkAuthoredCandidateProof } from './authored-admission.js';
 import addFormats from 'ajv-formats';
 import candidateSchema from '../../../data/schemas/product-candidate.schema.json' with { type: 'json' };
@@ -29,10 +30,24 @@ import {
 } from './production-native-profile.js';
 import {
   composeComponentStructure,
+  AC_RATING_ENVIRONMENT_REVISION,
+  AC_CONTACT_SCOPE_REVISION,
+  DC_OPERATING_SCOPE_REVISION,
+  DC_CHARGING_PATH_REVISION,
+  CONDUCTIVE_GROUP_COMPOSITION_REVISION,
+  INSTALLATION_THERMAL_SCOPE_REVISION,
+  TERMINAL_ATTRIBUTE_SCOPE_REVISION,
+  PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
   GENERATION_COMPOSITION_REVISION,
   STORAGE_COMPOSITION_REVISION,
+  RECURRING_DISCHARGE_COMPOSITION_REVISION,
+  FITTED_DISCHARGE_COMPOSITION_REVISION,
+  PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
+  PORT_RECOMMENDATION_COMPOSITION_REVISION,
+  PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION,
+  BATTERY_CHEMISTRY_COMPOSITION_REVISION,
   isComponentStructureTarget,
 } from './production-component-structure.js';
 import { canonicalIdFor } from './promotion.js';
@@ -676,7 +691,33 @@ export const validateProductCandidate = (
         )
           return false;
         if (qf.human_source?.statement.mapping?.kind === 'component_structure') {
-          if (fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION)
+          if (
+            fact.normalization?.method_version !== REVIEWED_STRUCTURE_COMPOSITION_REVISION &&
+            (field !== 'battery.pure_axis_permissions' ||
+              fact.normalization?.method_version !== PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION) &&
+            (field !== 'battery.chemistry' ||
+              fact.normalization?.method_version !== BATTERY_CHEMISTRY_COMPOSITION_REVISION) &&
+            (field !== 'ports' ||
+              fact.normalization?.method_version !== PORT_RECOMMENDATION_COMPOSITION_REVISION) &&
+            (field !== 'connection_points' ||
+              fact.normalization?.method_version !== TERMINAL_ATTRIBUTE_SCOPE_REVISION) &&
+            (field !== 'circuit_protection' ||
+              fact.normalization?.method_version !== PROTECTION_ENVIRONMENT_COMPOSITION_REVISION) &&
+            (field !== 'ac_equipment' ||
+              fact.normalization?.method_version !== AC_CONTACT_SCOPE_REVISION) &&
+            (field !== 'power_paths' ||
+              fact.normalization?.method_version !== DC_OPERATING_SCOPE_REVISION) &&
+            ((field !== 'power_paths' && field !== 'capabilities') ||
+              fact.normalization?.method_version !== DC_CHARGING_PATH_REVISION) &&
+            (field !== 'conductive_relationships' ||
+              fact.normalization?.method_version !== CONDUCTIVE_GROUP_COMPOSITION_REVISION) &&
+            (field !== 'installation_requirements' ||
+              fact.normalization?.method_version !== INSTALLATION_THERMAL_SCOPE_REVISION) &&
+            (field !== 'battery_discharge_service' ||
+              (fact.normalization?.method_version !== RECURRING_DISCHARGE_COMPOSITION_REVISION &&
+                fact.normalization?.method_version !== FITTED_DISCHARGE_COMPOSITION_REVISION &&
+                fact.normalization?.method_version !== PUBLISHED_DISCHARGE_CONDITIONS_REVISION))
+          )
             return false;
           try {
             return reviewedStructureView(qf) !== qf;
@@ -693,13 +734,59 @@ export const validateProductCandidate = (
               support.map((fact) => fact!.component_structure_source as QualifiedFactArtifact),
               [
                 INSTALLATION_PART_IDENTITY_REVISION,
+                INSTALLATION_THERMAL_SCOPE_REVISION,
                 PHYSICAL_TERMINAL_COMPOSITION_REVISION,
                 REVIEWED_STRUCTURE_COMPOSITION_REVISION,
                 AC_CONNECTION_COMPOSITION_REVISION,
+                AC_RATING_ENVIRONMENT_REVISION,
+                AC_CONTACT_SCOPE_REVISION,
+                DC_OPERATING_SCOPE_REVISION,
+                DC_CHARGING_PATH_REVISION,
+                TERMINAL_ATTRIBUTE_SCOPE_REVISION,
                 GENERATION_COMPOSITION_REVISION,
                 STORAGE_COMPOSITION_REVISION,
               ].some((revision) =>
                 support.every((fact) => fact?.normalization?.method_version === revision),
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version ===
+                    RECURRING_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === FITTED_DISCHARGE_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+                  fact?.normalization?.method_version ===
+                    PURE_BATTERY_ASSEMBLY_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === BATTERY_CHEMISTRY_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === PUBLISHED_DISCHARGE_CONDITIONS_REVISION ||
+                  fact?.normalization?.method_version === PORT_RECOMMENDATION_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === AC_RATING_ENVIRONMENT_REVISION ||
+                  fact?.normalization?.method_version === AC_CONTACT_SCOPE_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === TERMINAL_ATTRIBUTE_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === AC_CONTACT_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === DC_OPERATING_SCOPE_REVISION ||
+                  fact?.normalization?.method_version === DC_CHARGING_PATH_REVISION ||
+                  fact?.normalization?.method_version === CONDUCTIVE_GROUP_COMPOSITION_REVISION ||
+                  fact?.normalization?.method_version === INSTALLATION_THERMAL_SCOPE_REVISION ||
+                  fact?.normalization?.method_version ===
+                    PROTECTION_ENVIRONMENT_COMPOSITION_REVISION,
+              ),
+              support.every(
+                (fact) =>
+                  fact?.normalization?.method_version === BATTERY_INTERFACE_COMPOSITION_REVISION,
               ),
             )
           : undefined;

@@ -27,6 +27,11 @@ import { acEnvironmentalStatus, acPointInventory } from './ac-design-operating.j
 import { circuitTerminationChecks } from './installed-circuit.js';
 import { logicalElectricalConnections } from './physical-connections.js';
 import { coordinatedInverterIds, coordinationLinkId } from './ac-inverter-coordination.js';
+import {
+  designTerminalRating,
+  legacyTerminalRow,
+  type TerminalRatingResolver,
+} from './terminal-rating-applicability.js';
 
 export const acConductors = ['ac_line', 'ac_neutral', 'protective_earth'] as const;
 
@@ -424,25 +429,19 @@ export function acTerminalRating(
   record: ComponentLibraryRecord,
   point?: ReturnType<typeof acTerminal>,
 ) {
-  const rating = point?.termination_rating;
-  const owns = (ids: readonly string[]) =>
-    ids.length > 0 && ids.every((id) => record.source_refs?.some((ref) => ref.id === id));
-  return rating &&
-    !rating.additional_conditions?.length &&
-    owns(rating.source_ref_ids) &&
-    Object.values(rating.attribute_source_ref_ids ?? {}).every(owns)
-    ? rating
-    : undefined;
+  return legacyTerminalRow(record, point?.termination_rating);
 }
 
 export function fittedAcTermination(
   record: ComponentLibraryRecord,
   endpoint: End,
   lead: FittedAcLead['conductor'],
+  resolveRating: TerminalRatingResolver = acTerminalRating,
+  ambient?: number,
 ) {
   const port = record.ac_equipment?.ports[endpoint.port];
   const point = port === undefined ? undefined : acTerminal(record, port, lead);
-  const rating = point && acTerminalRating(record, point);
+  const rating = point && resolveRating(record, point, ambient);
   if (!point) return;
   return {
     endpoint_id: endpoint.instance,
@@ -464,6 +463,21 @@ export function fitAcSystem(
   choose: ChooseDesignOption,
 ): Omit<InstalledAcSystem, 'point' | 'flow' | 'hours'> | undefined {
   const requirements = input.ac!;
+  const currentTerminalRatings =
+    input.published_rating_basis === 'published-rating-applicability.v2';
+  const terminalRating = currentTerminalRatings ? designTerminalRating : acTerminalRating;
+  const proposedTermination = (
+    record: ComponentLibraryRecord,
+    endpoint: End,
+    lead: FittedAcLead['conductor'],
+  ) =>
+    fittedAcTermination(
+      record,
+      endpoint,
+      lead,
+      terminalRating,
+      requirements.installation.ambient_c,
+    );
   const phaseAssignments = new Map<string, AcLoadConnection>();
   if (requirements.split_phase) {
     for (const load of requirements.loads) {
@@ -515,7 +529,7 @@ export function fitAcSystem(
           qualifiedAcProfile(record) &&
           acEnvironmentalStatus(requirements, record.ac_equipment) === 'satisfied' &&
           minimumEnds.every(({ end, conductors }) =>
-            conductors.every((conductor) => fittedAcTermination(record, end, conductor)),
+            conductors.every((conductor) => proposedTermination(record, end, conductor)),
           )
             ? 0
             : 1,
@@ -565,8 +579,8 @@ export function fitAcSystem(
       chargerAssignment,
     ).map((conductor) => ({
       conductor,
-      from: fittedAcTermination(from, segment.from, conductor),
-      to: fittedAcTermination(to, segment.to, conductor),
+      from: proposedTermination(from, segment.from, conductor),
+      to: proposedTermination(to, segment.to, conductor),
       route: declaredPhysicalRoute(input, segment.id + '.' + conductor),
     }));
     if (mapped.some((pair) => !pair.from || !pair.to)) return;
@@ -581,9 +595,10 @@ export function fitAcSystem(
             { record: from, term: pair.from! },
             { record: to, term: pair.to! },
           ].every(({ record, term }) => {
-            const rating = acTerminalRating(
+            const rating = terminalRating(
               record,
               record.connection_points?.find((row) => row.id === term.point_id),
+              requirements.installation.ambient_c,
             );
             const { conductor_function: _function, ...checks } = circuitTerminationChecks(
               applyPhysicalRoute({ ...wire.cable, length_m: segment.length }, pair.route),
@@ -592,6 +607,9 @@ export function fitAcSystem(
               requirements.split_phase?.line_to_line_v ?? requirements.voltage_v,
               'ac',
               requirements.installation.ambient_c,
+              undefined,
+              undefined,
+              currentTerminalRatings,
             );
             return !Object.values(checks).includes('blocked');
           }),

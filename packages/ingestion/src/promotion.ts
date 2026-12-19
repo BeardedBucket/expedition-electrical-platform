@@ -15,11 +15,13 @@ import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
+import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import {
   AC_CONNECTION_COMPOSITION_REVISION,
   acConnectionIsBound,
 } from './production-ac-connection.js';
 import { BREAKER_COMPOSITION_REVISION } from './production-breaker-application.js';
+import { PROTECTION_ENVIRONMENT_COMPOSITION_REVISION } from './production-fuse-application.js';
 import {
   BATTERY_OPERATING_COMPOSITION_REVISION,
   PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION,
@@ -962,6 +964,17 @@ const evaluateCandidatePromotion = (
         fact.normalization?.method_version === revision &&
         selectedFieldEvidence[fact.field]?.includes(fact.id),
     );
+  if (approvedBy(BATTERY_INTERFACE_COMPOSITION_REVISION) && review.product_role !== 'battery')
+    return {
+      status: 'invalid',
+      issues: [
+        issue(
+          'promotion_invalid_component',
+          'review.product_role',
+          'A product-owned storage interface requires an explicitly approved battery role.',
+        ),
+      ],
+    };
   if (
     (approvedBy(BATTERY_OPERATING_COMPOSITION_REVISION) ||
       approvedBy(PAIRED_BATTERY_OPERATING_COMPOSITION_REVISION)) &&
@@ -1015,6 +1028,7 @@ const evaluateCandidatePromotion = (
     if (
       breaker?.kind === 'breaker' &&
       (approvedBy(BREAKER_COMPOSITION_REVISION) ||
+        approvedBy(PROTECTION_ENVIRONMENT_COMPOSITION_REVISION) ||
         approvedBy(REVIEWED_STRUCTURE_COMPOSITION_REVISION))
     ) {
       const protection = validated.value.protection?.instances.find(

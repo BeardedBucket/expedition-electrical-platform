@@ -249,6 +249,12 @@ export interface ComponentLibraryElectrical {
 }
 
 export interface ComponentLibraryBattery {
+  readonly pure_axis_permissions?: {
+    readonly version: 'battery-pure-axis-permissions.v1';
+    readonly source_ref_id: string;
+    readonly series?: ComponentLibraryRange | false;
+    readonly parallel?: ComponentLibraryRange | false;
+  };
   readonly nominal_capacity_ah?: number | null;
   /**
    * Legacy product-supplied usable Ah. It is not a calculated design-usable
@@ -315,7 +321,24 @@ export interface DcConversionPathRating {
   readonly maximum_output_a: number;
   readonly maximum_output_w: number;
   readonly efficiency_fraction: number;
+  readonly ambient_c?: ComponentLibraryRange;
+  readonly additional_conditions?: readonly string[];
+  readonly attribute_conditions?: Readonly<
+    Partial<
+      Record<
+        DcConversionDuty,
+        import('./published-rating-applicability.js').PublishedAmbientConditions
+      >
+    >
+  >;
 }
+
+export type DcConversionDuty =
+  | 'maximum_input_a'
+  | 'maximum_input_w'
+  | 'maximum_output_a'
+  | 'maximum_output_w'
+  | 'efficiency_fraction';
 
 export interface ComponentPowerPath {
   readonly id: string;
@@ -1294,6 +1317,31 @@ const validateEngineeringConstraints = (input: unknown): readonly string[] => {
     };
     validateCountRange('battery.allowed_series_count', batteryRecord.allowed_series_count);
     validateCountRange('battery.allowed_parallel_count', batteryRecord.allowed_parallel_count);
+    const pure = (battery as ComponentLibraryBattery).pure_axis_permissions;
+    if (pure && typeof pure === 'object') {
+      if (pure.series !== false)
+        validateCountRange('battery.pure_axis_permissions.series', pure.series);
+      if (pure.parallel !== false)
+        validateCountRange('battery.pure_axis_permissions.parallel', pure.parallel);
+      const existingAssembly = (
+        record.engineering_profile as ComponentLibraryRecord['engineering_profile']
+      )?.battery_operating;
+      if (
+        record.product_role !== 'battery' ||
+        !Array.isArray(record.source_refs) ||
+        !record.source_refs.some((ref) => ref.id === pure.source_ref_id) ||
+        (record.conditional_engineering as ComponentLibraryRecord['conditional_engineering'])
+          ?.kind === 'battery_bank' ||
+        existingAssembly?.series_permission !== undefined ||
+        existingAssembly?.parallel_permission !== undefined ||
+        batteryRecord.allowed_series_count != null ||
+        batteryRecord.allowed_parallel_count != null
+      )
+        addMessage(
+          'battery.pure_axis_permissions',
+          'requires exact battery source evidence and unambiguous assembly permission',
+        );
+    }
     if (
       batteryRecord.chemistry !== undefined &&
       batteryRecord.chemistry !== null &&
@@ -1956,6 +2004,33 @@ export const validateComponentLibraryRecord = (
       semanticErrors.push(
         'engineering_profile: owner/model/revision must match the canonical record',
       );
+  }
+  for (const path of record.power_paths ?? []) {
+    const rating = path.dc_conversion;
+    if (
+      !rating ||
+      (!rating.ambient_c && !rating.additional_conditions?.length && !rating.attribute_conditions)
+    )
+      continue;
+    const key = `power_paths.${path.id}.dc_conversion`;
+    if (
+      !record.capabilities?.some(
+        ({ id, type }) =>
+          id === path.capability_id &&
+          (type === 'dc_to_dc_conversion' || (type === 'charging' && rating.mode === 'charge')),
+      ) ||
+      ![path.from_port, path.to_port].every((id) =>
+        record.ports?.some((port) => port.id === id && port.domain === 'dc'),
+      )
+    )
+      semanticErrors.push(key + ': scoped duty requires a named DC conversion capability.');
+    const valid = (range: ComponentLibraryRange | undefined) => !range || range.min <= range.max;
+    if (!valid(rating.ambient_c)) semanticErrors.push(key + ': reversed shared ambient range.');
+    for (const [attribute, { ambient_c }] of Object.entries(rating.attribute_conditions ?? {}))
+      if (!valid(ambient_c))
+        semanticErrors.push(
+          key + '.attribute_conditions.' + attribute + ': reversed ambient range.',
+        );
   }
   for (const capability of record.capabilities ?? []) {
     for (const portId of capability.port_ids ?? []) {

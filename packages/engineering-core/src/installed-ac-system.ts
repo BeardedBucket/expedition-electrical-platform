@@ -13,12 +13,15 @@ import {
   acPointConductor,
   acSegmentConductors,
   acStockConductor,
-  acTerminalRating,
   fittedAcTermination,
   fixedAcEquipment,
   fixedAcProtectionMatchesInventory,
   qualifiedAcProfile,
 } from './ac-design-fitting.js';
+import {
+  installedTerminalRating,
+  type TerminalRatingResolver,
+} from './terminal-rating-applicability.js';
 import { splitSignals } from './ac-split-phase.js';
 import {
   coordinatedInverterIds,
@@ -33,8 +36,13 @@ import {
 } from './ac-design-operating.js';
 import type { InstalledSystemContext } from './installed-system-context.js';
 import { acFaultQualification, circuitTerminationChecks } from './installed-circuit.js';
+import {
+  publishedAmbientApplicability,
+  publishedProtectionEnvironment,
+} from './published-rating-applicability.js';
 import { evaluateStandardsSizing } from './standards-policy.js';
 import {
+  acContactRatingAt,
   acOperatingRangeStatus,
   acRange,
   acResidualStatus,
@@ -208,6 +216,13 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     const premise = id && assumptions.get(id);
     return !!(premise && premise.origin === 'project' && premise.statement.trim());
   };
+  const terminalRating: TerminalRatingResolver = (record, point, ambient) =>
+    installedTerminalRating(
+      context,
+      record,
+      point,
+      project(basis.assumption_id) ? ambient : undefined,
+    );
   const check = (
     id: string,
     status: PassportStatus,
@@ -328,10 +343,11 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         { extent, dimensions: dimensions ?? null },
         facts,
       );
+    const environment = acEnvironmentalStatus(design, profile, source);
     check(
       'equipment.' + role.id,
       statusOf([
-        acEnvironmentalStatus(design, profile, source),
+        environment,
         compare(
           profile ? profile.role === role.kind && (!fixed || fixed === record.id) : undefined,
         ),
@@ -342,6 +358,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       { component_id: record.id, profile: profile ?? null },
       facts,
     );
+    if (
+      profile?.rating_environment_basis === 'published-ac-service-environment.v1' &&
+      !profile.ambient_c &&
+      environment === 'satisfied'
+    )
+      context.warnings.push({
+        code: 'published_rating_conditions_unstated',
+        instance_id: role.id,
+        message:
+          'The applicable AC service publication does not state an ambient temperature range. Actual capability can depend on operating or installation conditions.',
+      });
   }
   let qualifiedParallel = false;
   if (design.coordinated_inverters) {
@@ -720,6 +747,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       completeAc,
       volts,
       topology.dc_dispatch?.normal_ac_dispatch === 'charging_disabled',
+      context.currentTerminalRatings ? terminalRating : undefined,
     );
   const plan = adjusted || nominalPlan;
   if (fitted) {
@@ -930,7 +958,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
   );
   const endpoint = (instance: string, port: string, conductor: FittedAcConductor) => {
     const record = records.get(instance);
-    const term = record && fittedAcTermination(record, { instance, port }, conductor);
+    const term =
+      record &&
+      fittedAcTermination(
+        record,
+        { instance, port },
+        conductor,
+        context.currentTerminalRatings ? terminalRating : undefined,
+        basis.ambient_c,
+      );
     return term?.point_id ? key(instance, term.point_id) : undefined;
   };
   const leads = new Map(system.leads.map((lead) => [lead.id, lead]));
@@ -1035,9 +1071,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
         const record = records.get(term.endpoint_id);
         const rating =
           record &&
-          acTerminalRating(
+          terminalRating(
             record,
             record.connection_points?.find((p) => p.id === term.point_id),
+            basis.ambient_c,
           );
         if (conductor !== 'protective_earth')
           currentLimits.push({
@@ -1059,6 +1096,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           basis.ambient_c,
           undefined,
           conductor === 'protective_earth' ? 0 : continuous,
+          context.currentTerminalRatings,
         );
         return Object.values(checks);
       });
@@ -1717,6 +1755,17 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
             },
             frequency_hz: first.frequency_hz,
           };
+        const applicability = context.currentTerminalRatings
+          ? acContactRatingAt(
+              rated,
+              voltage,
+              project(basis.assumption_id) ? basis.ambient_c : undefined,
+              profile,
+            )
+          : undefined;
+        const limit = context.currentTerminalRatings
+          ? applicability?.continuous_a
+          : rated?.continuous_a;
         check(
           'contact-rating.' + mode + '.' + instance + '.' + id,
           statusOf([
@@ -1726,10 +1775,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
               rated?.frequency_hz,
               rated?.additional_conditions,
             ),
-            compare(rated ? duty <= rated.continuous_a : undefined),
+            compare(limit === undefined ? undefined : duty <= limit),
           ]),
           'An energized contact retains its own rated voltage, frequency and carry envelope.',
-          { actual: voltage ?? null, rated: rated ?? null, current_a: duty },
+          {
+            actual: voltage ?? null,
+            rated: rated ?? null,
+            current_a: duty,
+            ...(applicability
+              ? {
+                  current_applicability: applicability.continuous,
+                  applicable_limit_a: limit ?? null,
+                }
+              : {}),
+          },
         );
       }
       if (mode === point.source && isExternal) {
@@ -1904,9 +1963,15 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   rating.frequency_hz,
                   envelope?.frequency_hz ?? { min: design.frequency_hz, max: design.frequency_hz },
                 ) &&
-                rating.ambient_c.min <= basis.ambient_c &&
-                rating.ambient_c.max >= basis.ambient_c &&
-                !rating.additional_conditions?.length &&
+                (context.currentTerminalRatings || rating.rating_environment_basis
+                  ? publishedProtectionEnvironment(
+                      rating,
+                      projectWitness(context, basis.assumption_id) ? basis.ambient_c : undefined,
+                    ).status === 'applicable'
+                  : rating.ambient_c &&
+                    rating.ambient_c.min <= basis.ambient_c &&
+                    rating.ambient_c.max >= basis.ambient_c &&
+                    !rating.additional_conditions?.length) &&
                 rating.source_ref_ids.length &&
                 rating.source_ref_ids.every((id) =>
                   record.source_refs?.some((ref) => ref.id === id),
@@ -2086,6 +2151,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                   pEarth && nInput
                     ? earth.has(pEarth) && !reachable(nInput, graph).has(pEarth)
                     : undefined,
+                  context.currentTerminalRatings || residual?.application?.continuous_conditions
+                    ? { ambient_c: project(basis.assumption_id) ? basis.ambient_c : undefined }
+                    : undefined,
                 );
               })()
             : basis.branch_residual_protection === 'not_required'
@@ -2156,9 +2224,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                           compare(ampacity === undefined ? undefined : ampacity >= ceiling),
                           ...[lead.from, lead.to].map((term) => {
                             const record = records.get(term.endpoint_id)!;
-                            const rating = acTerminalRating(
+                            const rating = terminalRating(
                               record,
                               record.connection_points?.find(({ id }) => id === term.point_id),
+                              basis.ambient_c,
                             );
                             return compare(
                               rating?.continuous_a === undefined
@@ -2225,9 +2294,10 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                       ),
                       ...[lead.from, lead.to].flatMap((term) => {
                         const record = records.get(term.endpoint_id)!;
-                        const rating = acTerminalRating(
+                        const rating = terminalRating(
                           record,
                           record.connection_points?.find((p) => p.id === term.point_id),
+                          basis.ambient_c,
                         );
                         return [
                           compare(
@@ -2582,7 +2652,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
     for (const id of point.active_load_ids.filter((id) => assignments?.[id] === 'l1_l2')) {
       const role = 'ac.branch-protection.' + id;
       const record = records.get(role)!;
-      const residual = qualifiedAcProfile(record)?.split_phase?.residual;
+      const profile = qualifiedAcProfile(record);
+      const residual = profile?.split_phase?.residual;
       const trip = basis.residual_trip;
       const ports = protectors.filter((row) => row.instance === role);
       const identities = ports.flatMap(({ input, contact }) => [
@@ -2604,6 +2675,23 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
           ({ input, output, contact }) => !reachable(output, graph, contact.id).has(input),
         );
       const frequency = feedVoltage(point.source)?.frequency_hz;
+      const operating =
+        phase.line_to_line_v && frequency
+          ? { voltage_v: phase.line_to_line_v, frequency_hz: frequency }
+          : undefined;
+      const rangeStatus = acOperatingRangeStatus(
+        operating,
+        residual?.voltage_v,
+        residual?.frequency_hz,
+      );
+      const carryScope =
+        (context.currentTerminalRatings || residual?.continuous_conditions) && residual
+          ? publishedAmbientApplicability(
+              [profile, residual.continuous_conditions],
+              project(basis.assumption_id) ? basis.ambient_c : undefined,
+              false,
+            )
+          : undefined;
       check(
         'residual.' + role,
         basis.branch_residual_protection === 'not_required'
@@ -2619,13 +2707,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                         !line2.has(protectiveEarth)
                     : undefined,
                 ),
-                acOperatingRangeStatus(
-                  phase.line_to_line_v && frequency
-                    ? { voltage_v: phase.line_to_line_v, frequency_hz: frequency }
-                    : undefined,
-                  residual?.voltage_v,
-                  residual?.frequency_hz,
-                ),
+                rangeStatus,
                 compare(
                   residual && basis.residual_limit_ma !== undefined
                     ? residual.maximum_trip_current_ma <= basis.residual_limit_ma
@@ -2639,7 +2721,9 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                     : undefined,
                 ),
                 compare(
-                  residual
+                  residual &&
+                    (!carryScope ||
+                      (rangeStatus === 'satisfied' && carryScope.status === 'applicable'))
                     ? ports.every(
                         ({ output }) => (lineDuty.get(output) ?? 0) <= residual.continuous_a,
                       )
@@ -2647,7 +2731,12 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 ),
               ]),
         'Residual-current sensing covers the actual two live conductors without borrowing a neutral or PE path.',
-        automaticFaults ? { residual: residual ?? null } : { residual },
+        automaticFaults
+          ? {
+              residual: residual ?? null,
+              ...(carryScope ? { carry_applicability: carryScope } : {}),
+            }
+          : { residual },
       );
     }
   }
@@ -2816,6 +2905,7 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
       feeds: exactFeeds.map((feed) => asFaultFeed(feed, feed.state)),
       leads,
       records,
+      ...(context.currentTerminalRatings ? { terminal_rating: terminalRating } : {}),
       protective_contacts: new Set(protectors.map(({ contact }) => contact.id)),
       selectivity: design.protection_selectivity,
       protection: (mode, id, combined) => faultProtection.get([mode, id, combined].join('/')),
@@ -3286,6 +3376,20 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                 }
               : undefined;
           const protector = protectors.some((row) => row.contact.id === id);
+          const applicable = context.currentTerminalRatings
+            ? acContactRatingAt(
+                rating,
+                operating,
+                project(basis.assumption_id) ? basis.ambient_c : undefined,
+                profile,
+              )
+            : undefined;
+          const limit = context.currentTerminalRatings
+            ? applicable?.continuous_a
+            : rating?.continuous_a;
+          const service = context.currentTerminalRatings
+            ? applicable?.service_transient
+            : rating?.service_transient;
           return [
             {
               id,
@@ -3306,10 +3410,8 @@ export function evaluateInstalledAcSystem(context: InstalledSystemContext) {
                         {
                           owner: id,
                           evidence_id: profile?.source_ref_ids.join(',') ?? 'unestablished',
-                          current_a: rating?.continuous_a ?? null,
-                          ...(rating?.service_transient
-                            ? { service_transient: rating.service_transient }
-                            : {}),
+                          current_a: limit ?? null,
+                          ...(service ? { service_transient: service } : {}),
                         },
                       ],
                       protector ? { application: protection.get(id)?.application } : undefined,

@@ -3,9 +3,15 @@ import type { ComponentLibraryRange, ComponentLibraryRecord } from './component-
 import type { PassportStatus } from './engineering-passport-contracts.js';
 import { coversAcRange } from './ac-design-operating.js';
 import { statusOf } from './nominal-domain-semantics.js';
+import {
+  publishedAmbientApplicability,
+  publishedRatingApplicability,
+  type PublishedAmbientConditions,
+} from './published-rating-applicability.js';
 
 type Range = ComponentLibraryRange;
 export type AcElectricalRange = { voltage_v: Range; frequency_hz: Range };
+type AcContactRating = NonNullable<AcEquipmentProfile['contact_operating_ranges']>[string];
 export const acPredicate = (value: boolean | undefined): PassportStatus =>
   value === undefined ? 'unresolved' : value ? 'satisfied' : 'blocked';
 
@@ -30,6 +36,46 @@ export function acOperatingRangeStatus(
   ]);
 }
 
+/** The published voltage and frequency cover both contact duties. A source
+ * may attach a further condition to the sustained or timed assertion alone. */
+export function acContactRatingAt(
+  row: AcContactRating | undefined,
+  actual: AcElectricalRange | undefined,
+  ambient: number | undefined,
+  equipment: PublishedAmbientConditions | undefined,
+) {
+  if (!row) return;
+  const electrical = publishedRatingApplicability([
+    { dimension: 'voltage_v', published: row.voltage_v, operating: actual?.voltage_v },
+    { dimension: 'frequency_hz', published: row.frequency_hz, operating: actual?.frequency_hz },
+  ]);
+  const continuous = publishedAmbientApplicability(
+    [equipment, row, row.attribute_conditions?.continuous_a],
+    ambient,
+    true,
+  );
+  const transient =
+    row.service_transient &&
+    publishedAmbientApplicability(
+      [equipment, row, row.attribute_conditions?.service_transient],
+      ambient,
+      true,
+    );
+  return {
+    electrical,
+    continuous,
+    transient,
+    continuous_a:
+      electrical.status === 'applicable' && continuous.status === 'applicable'
+        ? row.continuous_a
+        : undefined,
+    service_transient:
+      electrical.status === 'applicable' && transient?.status === 'applicable'
+        ? row.service_transient
+        : undefined,
+  };
+}
+
 export function acResidualStatus(
   installation: AcDesignRequirements['installation'],
   record: ComponentLibraryRecord,
@@ -40,6 +86,7 @@ export function acResidualStatus(
   running: AcElectricalRange | undefined,
   duty_a: number,
   peSeparated: boolean | undefined,
+  environment?: { readonly ambient_c?: number },
 ) {
   if (installation.branch_residual_protection !== 'required')
     return installation.branch_residual_protection === 'not_required' ? 'satisfied' : 'unresolved';
@@ -57,10 +104,24 @@ export function acResidualStatus(
       : undefined,
   );
   if (!row) return statusOf([identity, 'unresolved']);
+  const applicability = acOperatingRangeStatus(
+    running,
+    row.voltage_v,
+    row.frequency_hz,
+    row.additional_conditions,
+  );
+  const currentKnown =
+    !environment ||
+    (applicability === 'satisfied' &&
+      publishedAmbientApplicability(
+        [profile, row, row.continuous_conditions],
+        environment.ambient_c,
+        false,
+      ).status === 'applicable');
   return statusOf([
     identity,
-    acOperatingRangeStatus(running, row.voltage_v, row.frequency_hz, row.additional_conditions),
-    acPredicate(duty_a <= row.continuous_a),
+    applicability,
+    acPredicate(currentKnown ? duty_a <= row.continuous_a : undefined),
     acPredicate(peSeparated),
     acPredicate(
       line && neutral

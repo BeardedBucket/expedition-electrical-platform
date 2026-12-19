@@ -336,7 +336,7 @@ export function profileMemberValue(
       return { value, unit: 'A' };
     }
     const expanded =
-      /^±\s*(\d+(?:\.\d+)?)\s*% of (reading|full scale); range (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*(A|V); ambient (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*°C(?:; with a (\d+(?:\.\d+)?)\s*A\s*\/\s*(\d+(?:\.\d+)?)\s*mV shunt)?$/i.exec(
+      /^±\s*(\d+(?:\.\d+)?)\s*% of (reading|full scale)(?:; range (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*(A|V))?(?:; ambient (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)\s*°C)?(?:; with a (\d+(?:\.\d+)?)\s*A\s*\/\s*(\d+(?:\.\d+)?)\s*mV shunt)?$/i.exec(
         raw.trim(),
       );
     if (expanded) {
@@ -348,10 +348,12 @@ export function profileMemberValue(
         Number(expanded[index]),
       );
       if (
-        ![percent, min, max, min_c, max_c].every(Number.isFinite) ||
-        max < min ||
-        max_c < min_c ||
-        expanded[5].toLowerCase() !== (quantity === 'current' ? 'a' : 'v') ||
+        !Number.isFinite(percent) ||
+        (expanded[3] &&
+          (![min, max].every(Number.isFinite) ||
+            max < min ||
+            expanded[5].toLowerCase() !== (quantity === 'current' ? 'a' : 'v'))) ||
+        (expanded[6] && (![min_c, max_c].every(Number.isFinite) || max_c < min_c)) ||
         (expanded[8] &&
           (quantity !== 'current' ||
             ![required_shunt_a, required_shunt_drop_mv].every(
@@ -366,8 +368,8 @@ export function profileMemberValue(
         electrical_domain: 'unknown',
         percent,
         basis: expanded[2].toLowerCase() === 'reading' ? 'reading' : 'full_scale',
-        range: { min, max },
-        temperature_c: { min: min_c, max: max_c },
+        ...(expanded[3] ? { range: { min, max } } : {}),
+        ...(expanded[6] ? { temperature_c: { min: min_c, max: max_c } } : {}),
         ...(expanded[8] ? { required_shunt_a, required_shunt_drop_mv } : {}),
       };
     }

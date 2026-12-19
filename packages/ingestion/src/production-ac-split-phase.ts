@@ -1,5 +1,6 @@
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import type { QualifiedFactArtifact } from './production-contracts.js';
+import { readAcCarryScope } from './production-ac-residual.js';
 
 type Equipment = NonNullable<ComponentLibraryRecord['ac_equipment']>;
 type SplitPhase = NonNullable<Equipment['split_phase']>;
@@ -54,6 +55,7 @@ export function splitPhaseObservationGroup(fact: QualifiedFactArtifact) {
 export function composeSplitPhase(
   facts: readonly QualifiedFactArtifact[],
   owned: (fact: QualifiedFactArtifact) => boolean,
+  scopedCarry = false,
 ): SplitPhase | undefined {
   if (!facts.length) return undefined;
   const terminals: Record<string, Terminals> = {};
@@ -170,7 +172,7 @@ export function composeSplitPhase(
   if (!Object.keys(terminals).length) return undefined;
   const supplyEnvelope = supply.size ? composeSupply(supply) : undefined;
   if (supply.size && !supplyEnvelope) return undefined;
-  const residual = differential.size ? composeSplitResidual(differential) : undefined;
+  const residual = differential.size ? composeSplitResidual(differential, scopedCarry) : undefined;
   if (differential.size && !residual) return undefined;
   const passthrough = bypassRatings.size
     ? composeBypassRatings(bypassRatings, bypassIsolation)
@@ -250,7 +252,10 @@ export function composePhaseLineLimits(raw: string | undefined) {
     : undefined;
 }
 
-function composeSplitResidual(rows: ReadonlyMap<string, string>): SplitPhase['residual'] {
+function composeSplitResidual(
+  rows: ReadonlyMap<string, string>,
+  scopedCarry: boolean,
+): SplitPhase['residual'] {
   const sensing = rows.get('sensor wiring');
   const mode =
     sensing === 'differential on both live lines'
@@ -281,7 +286,8 @@ function composeSplitResidual(rows: ReadonlyMap<string, string>): SplitPhase['re
   const voltage_v = range(rows.get('operating voltage'), 'vac');
   const frequency_hz = range(rows.get('operating frequency'), 'hz');
   const test_current_ma = range(rows.get('test current window'), 'ma');
-  const continuous_a = amount('continuous current', 'A RMS');
+  const carrying = readAcCarryScope(rows.get('continuous current') ?? '', scopedCarry);
+  const continuous_a = Number(/^(\d+(?:\.\d+)?)\s*A RMS$/i.exec(carrying?.text ?? '')?.[1]);
   const maximum_trip_current_ma = amount('maximum trip current', 'mA');
   const maximum_trip_s = amount('maximum trip time', 's');
   if (
@@ -293,7 +299,8 @@ function composeSplitResidual(rows: ReadonlyMap<string, string>): SplitPhase['re
     !voltage_v ||
     !frequency_hz ||
     !test_current_ma ||
-    !continuous_a ||
+    !Number.isFinite(continuous_a) ||
+    continuous_a <= 0 ||
     !maximum_trip_current_ma ||
     !maximum_trip_s
   )
@@ -309,6 +316,7 @@ function composeSplitResidual(rows: ReadonlyMap<string, string>): SplitPhase['re
     voltage_v,
     frequency_hz,
     continuous_a,
+    ...(carrying?.ambient ? { continuous_conditions: { ambient_c: carrying.ambient } } : {}),
   };
 }
 

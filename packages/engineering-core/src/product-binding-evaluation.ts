@@ -14,7 +14,10 @@ import { capabilityAllowsPathParticipants } from './component-library.js';
 import { passiveDisconnectWitness } from './physical-connections.js';
 import type { ExaminedProductEvidence } from './engineering-passport-contracts.js';
 import { includesValue, maximum } from './installed-system-context.js';
+import { hasContextualPortLimits } from './logical-port-recommendations.js';
 import { passportDigest } from './portable-json.js';
+import { batteryPureAxisPermission } from './conditional-engineering.js';
+import { seriesPortVoltage, usesPureSeriesPortVoltage } from './nominal-domain-semantics.js';
 import type {
   CandidateBindingEvaluation,
   GateTruth,
@@ -131,6 +134,8 @@ export const evaluateProductWitness = (
   evaluationContext?: EngineeringEvaluationContext,
   functionalInput?: ProductSelectionInput['functional_engineering'],
   catalog: readonly ComponentLibraryRecord[] = [record],
+  currentSeriesVoltage = true,
+  separateRecommendations = false,
 ): CandidateBindingEvaluation => {
   const calculations: SelectionCalculation[] = [];
   const accepted = !evaluationContext ? canUseEngineeringPath(record, '', evaluationContext) : true;
@@ -362,11 +367,85 @@ export const evaluateProductWitness = (
           'engineering_mismatch',
         );
       }
+      const permission = record.battery?.pure_axis_permissions;
+      if (
+        currentSeriesVoltage &&
+        role.function === 'storage' &&
+        series > 1 &&
+        usesPureSeriesPortVoltage(record)
+      ) {
+        const nominal = record.electrical?.nominal_voltage_v;
+        const memberVoltage = port?.voltage_v;
+        const portEvidence = fact(`ports.${port?.id ?? 'missing'}.voltage_v`, memberVoltage, 'V');
+        const nominalEvidence = fact('electrical.nominal_voltage_v', nominal, 'V');
+        const evidence = [
+          ...portEvidence,
+          ...nominalEvidence,
+          ...fact('battery.pure_axis_permissions', permission),
+        ];
+        if (
+          !accepted ||
+          evidence.some((row) => row.engineering_use.state !== 'accepted_input') ||
+          !permission ||
+          batteryPureAxisPermission(permission, series, parallel).status !== 'satisfied' ||
+          port?.domain !== 'dc' ||
+          hasContextualPortLimits(port, separateRecommendations) ||
+          typeof nominal !== 'number' ||
+          memberVoltage == null
+        )
+          return result(
+            c,
+            evidence,
+            undefined,
+            hasContextualPortLimits(port, separateRecommendations)
+              ? 'contextual_rating_unresolved'
+              : 'fact_missing',
+          );
+        const bankVoltage = seriesPortVoltage(memberVoltage, series)!;
+        calculate(
+          'bankNominalVoltageV = unitNominalVoltageV * seriesCount',
+          { unitNominalVoltageV: nominal, seriesCount: series },
+          nominal * series,
+          'V',
+          nominalEvidence,
+        );
+        if (typeof bankVoltage === 'number' && typeof memberVoltage === 'number') {
+          calculate(
+            'bankPortVoltageV = unitPortVoltageV * seriesCount',
+            { unitPortVoltageV: memberVoltage, seriesCount: series },
+            bankVoltage,
+            'V',
+            evidence,
+          );
+        } else if (typeof bankVoltage !== 'number' && typeof memberVoltage !== 'number') {
+          calculate(
+            'bankPortMinV = unitPortMinV * seriesCount',
+            { unitPortMinV: memberVoltage.min, seriesCount: series },
+            bankVoltage.min,
+            'V',
+            evidence,
+          );
+          calculate(
+            'bankPortMaxV = unitPortMaxV * seriesCount',
+            { unitPortMaxV: memberVoltage.max, seriesCount: series },
+            bankVoltage.max,
+            'V',
+            evidence,
+          );
+        }
+        return result(
+          c,
+          evidence,
+          includesValue(memberVoltage, nominal) === true &&
+            includesValue(bankVoltage, c.voltage_v) === true,
+        );
+      }
       if (port?.voltage_v === undefined) {
         const gate = functionalGate(c, port?.id, 'voltage', c.voltage_v);
         if (gate) return gate;
       }
       const evidence = fact(`ports.${port?.id ?? 'missing'}.voltage_v`, port?.voltage_v, 'V');
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       let voltage = port?.voltage_v;
       if (assembly && accepted && typeof voltage === 'number')
         voltage = calculate(
@@ -379,12 +458,13 @@ export const evaluateProductWitness = (
       return result(
         c,
         evidence,
-        port?.constraints?.length ? undefined : includesValue(voltage, c.voltage_v),
-        port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+        contextual ? undefined : includesValue(voltage, c.voltage_v),
+        contextual ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
     ac_frequency: (c) => {
       const port = portFor(c.interface_id);
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       if (port?.frequency_hz === undefined) {
         const gate = functionalGate(c, port?.id, 'frequency', c.frequency_hz);
         if (gate) return gate;
@@ -392,8 +472,8 @@ export const evaluateProductWitness = (
       return result(
         c,
         fact(`ports.${port?.id ?? 'missing'}.frequency_hz`, port?.frequency_hz, 'Hz'),
-        port?.constraints?.length ? undefined : includesValue(port?.frequency_hz, c.frequency_hz),
-        port?.constraints?.length ? 'contextual_rating_unresolved' : 'fact_missing',
+        contextual ? undefined : includesValue(port?.frequency_hz, c.frequency_hz),
+        contextual ? 'contextual_rating_unresolved' : 'fact_missing',
       );
     },
     minimum_output_power: (c) => {
@@ -403,15 +483,22 @@ export const evaluateProductWitness = (
         if (gate) return gate;
       }
       const limit = maximum(port?.power_w);
+      const contextual = hasContextualPortLimits(port, separateRecommendations);
       // Headline product W and other ports never fill this gate. Material contexts
       // remain unresolved until a typed interpreter can establish applicability.
       return result(
         c,
         fact(`ports.${port?.id ?? 'missing'}`, port, 'W'),
-        limit === undefined || port?.constraints?.length || assembly
-          ? undefined
-          : limit >= c.power_w,
-        port?.constraints?.length || assembly ? 'contextual_rating_unresolved' : 'fact_missing',
+        limit === undefined || contextual || assembly ? undefined : limit >= c.power_w,
+        contextual || assembly ? 'contextual_rating_unresolved' : 'fact_missing',
+      );
+    },
+    battery_chemistry: (c) => {
+      const actual = record.battery?.chemistry;
+      return result(
+        c,
+        fact('battery.chemistry', actual),
+        actual == null || actual === 'other' ? undefined : actual === c.chemistry,
       );
     },
     minimum_nominal_storage_energy: (c) => {
@@ -490,6 +577,32 @@ export const evaluateProductWitness = (
           truth,
           reason: truth === 'NO' ? 'engineering_mismatch' : 'assembly_permission_unknown',
           evidence,
+        });
+        continue;
+      }
+      const pure = record.battery?.pure_axis_permissions;
+      if (pure) {
+        const evidence = fact('battery.pure_axis_permissions', pure);
+        const assessment = batteryPureAxisPermission(pure, series, parallel);
+        const truth: GateTruth =
+          !accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input')
+            ? 'UNKNOWN'
+            : assessment.status === 'satisfied'
+              ? 'YES'
+              : assessment.status === 'blocked'
+                ? 'NO'
+                : 'UNKNOWN';
+        assemblyGates.push({
+          axis,
+          count,
+          truth,
+          evidence,
+          reason:
+            truth === 'YES'
+              ? 'requirement_supported'
+              : truth === 'NO'
+                ? 'engineering_mismatch'
+                : 'assembly_permission_unknown',
         });
         continue;
       }

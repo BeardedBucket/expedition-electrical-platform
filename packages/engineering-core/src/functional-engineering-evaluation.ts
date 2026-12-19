@@ -6,13 +6,33 @@ import {
 import { hasCurrentCanonicalVerification } from './canonical-verification.js';
 import { evaluateOperatingHeadroom } from './operating-headroom.js';
 import type { ComponentLibraryRecord } from './component-library.js';
+import { scopeFunctionalEvidence } from './functional-evidence-scope.js';
 import {
   evaluateFunctionalDiagnostic,
+  functionalMeasurementApplicabilityBasis,
+  functionalRatingApplicabilityBasis,
   functionalCheckStatus,
   type FunctionalEngineeringCheck,
   type FunctionalEngineeringContext,
   type FunctionalEngineeringResult,
 } from './engineering-functions.js';
+
+/** Keep the interpretation in the request for exact selector and Passport
+ * reconstruction. Older stored functional inputs retain their existing shape. */
+export function currentFunctionalRatingContext(
+  context: FunctionalEngineeringContext,
+): FunctionalEngineeringContext {
+  return context.version === 'functional-engineering.v2' && !context.rating_applicability
+    ? {
+        ...context,
+        rating_applicability: context.uses.some(
+          ({ required_accuracy_percent }) => required_accuracy_percent !== undefined,
+        )
+          ? functionalMeasurementApplicabilityBasis
+          : functionalRatingApplicabilityBasis,
+      }
+    : context;
+}
 
 /** Backend authority boundary shared by selection and installation. Structural
  * profile validation remains browser-portable and cannot import the Node snapshot
@@ -27,12 +47,30 @@ export function evaluateFunctionalEngineering(
   catalog: readonly ComponentLibraryRecord[],
   evaluationContext?: EngineeringEvaluationContext,
 ): FunctionalEngineeringResult {
+  return evaluateFunctionalEngineeringEvidence(context, instances, catalog, evaluationContext)
+    .result;
+}
+
+/** Installed proof resolves each diagnostic ID back to the original product
+ * fact. Diagnostic aliases are never passed to the canonical verifier, and
+ * sandbox grants retain their original snapshot and fact-ID contract. */
+export function evaluateFunctionalEngineeringEvidence(
+  context: FunctionalEngineeringContext,
+  instances: readonly { id: string; component_id: string }[],
+  catalog: readonly ComponentLibraryRecord[],
+  evaluationContext?: EngineeringEvaluationContext,
+) {
   assertEvaluationContext(evaluationContext, catalog);
   if (evaluationContext && context.version !== 'functional-engineering.v2')
     throw new TypeError('Sandbox authority cannot enable historical functional semantics');
-  const result = evaluateFunctionalDiagnostic(context, instances, catalog);
+  const scope =
+    context.version === 'functional-engineering.v2' && !evaluationContext
+      ? scopeFunctionalEvidence(catalog)
+      : { catalog, evidenceId: (_componentId: string, factId: string) => factId };
+  const result = evaluateFunctionalDiagnostic(context, instances, scope.catalog);
+  const evaluation = { result, evidenceId: scope.evidenceId };
   if (evaluationContext) result.evaluation_provenance = evaluationContext.provenance;
-  if (result.version === 'functional-engineering.v1') return result;
+  if (result.version === 'functional-engineering.v1') return evaluation;
   const admitted =
     instances.length > 0 &&
     instances.every((instance) => {
@@ -65,7 +103,7 @@ export function evaluateFunctionalEngineering(
   };
   if (!admitted && !evaluationContext) {
     bindHeadroom();
-    return result;
+    return evaluation;
   }
   for (const check of result.checks) {
     if (check.authority?.kind !== 'provisional_source') continue;
@@ -89,7 +127,7 @@ export function evaluateFunctionalEngineering(
       ? 'UNRESOLVED'
       : 'SATISFIED';
   bindHeadroom();
-  return result;
+  return evaluation;
 }
 
 /** Simulation labels are not portable authority. Only the explicit live context

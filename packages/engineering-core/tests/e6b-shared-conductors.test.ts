@@ -248,7 +248,7 @@ describe('E6B independently bounded shared-current conductors', () => {
     const { result, candidate, first, normal, passport, issues } = fit(sharedInverterReference());
     expect(candidate.status, issues()).toBe('satisfied');
     expect(result.schema_version).toBe('dc-system-design-result.v12');
-    expect(normal?.rule_revision).toBe('1.16.0');
+    expect(normal?.rule_revision).toBe('1.39.0');
     expect(passport.result.installation_safety).toBe('not_evaluated');
     // 1057.5 W / 0.9 efficiency / (24 V - 0.5 V) is 50 A.
     // A 0.5 m, 10 mm² copper leg has 0.9–0.936 mΩ before its two contacts.

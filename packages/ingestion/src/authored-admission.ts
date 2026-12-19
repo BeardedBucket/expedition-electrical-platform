@@ -510,7 +510,14 @@ export function buildAuthoredAdmission({
     ...(paths ? { power_paths: paths } : {}),
   };
   const currentProjection =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v6';
+    preparation.preparation_revision === 'engineering-ingestion-contract.v6' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v7' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v8' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v9' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v10' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v11' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v12' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v13';
   const authored = projectAuthoredComponent(
     sourceDraft,
     currentProjection ? 'independent-battery-members' : 'historical',

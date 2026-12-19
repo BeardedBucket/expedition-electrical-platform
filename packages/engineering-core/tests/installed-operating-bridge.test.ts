@@ -10,6 +10,7 @@ import { completeInstalledSystemFixture } from './fixtures/whole-system.js';
 import { passportDigest } from '../src/portable-json.js';
 import { generateArchitectures } from '../src/architecture-generation.js';
 import { evaluateProductSelection, bindProductSelection } from '../src/product-selection.js';
+import { verifySyntheticRecord } from './fixtures/verification.js';
 
 // Entirely invented project-owned source/installation values; no manufacturer
 // success, human approval or actual installed eligibility is represented here.
@@ -102,6 +103,17 @@ function fixture() {
   };
   return { ...f, p, instance, scenario };
 }
+
+function verifyMeasurement<T extends Record<string, unknown>>(record: T) {
+  const { engineering_verification_history: _, ...content } = record;
+  return verifySyntheticRecord({ ...content, verification_status: 'verified' as const });
+}
+
+function measurementCatalog(f: ReturnType<typeof fixture>) {
+  return f.catalog.map((record) =>
+    record.id === f.p.component_id ? verifyMeasurement(record) : record,
+  );
+}
 describe('bounded installed operating requirements', () => {
   it.each([
     [4, undefined, 'after_heating', undefined],
@@ -162,7 +174,19 @@ describe('bounded installed operating requirements', () => {
           shunt_drop_mv: mv,
         },
       };
-      const r = evaluateInstalledOperating(f.input, f.catalog, f.scenario);
+      const pending = evaluateInstalledOperating(f.input, f.catalog, f.scenario);
+      expect(
+        pending.binding.checks.find(
+          ({ code }) => code === 'measurement_accuracy_authority_unresolved',
+        )?.status,
+      ).toBe('UNRESOLVED');
+      expect(
+        pending.binding.checks.some(
+          ({ code }) =>
+            code === 'measurement_accuracy_bound' || code === 'measurement_shunt_explicit_limit',
+        ),
+      ).toBe(false);
+      const r = evaluateInstalledOperating(f.input, measurementCatalog(f), f.scenario);
       if (amps !== 250) {
         expect(r.binding.status).toBe(expected);
         expect(r.binding.checks.some((c) => c.code === 'measurement_accuracy_bound')).toBe(false);
@@ -171,9 +195,9 @@ describe('bounded installed operating requirements', () => {
         );
       } else expect(r.binding.status).toBe('BLOCKED'); // independently applicable accuracy NO
       a.percent = 0.05;
-      expect(evaluateInstalledOperating(f.input, f.catalog, f.scenario).binding.status).toBe(
-        expected,
-      );
+      expect(
+        evaluateInstalledOperating(f.input, measurementCatalog(f), f.scenario).binding.status,
+      ).toBe(expected);
       expect(replayInstalledOperating(r)).toEqual(r);
     },
   );
@@ -231,49 +255,60 @@ describe('bounded installed operating requirements', () => {
         storage: { required: false },
       },
     });
-    const selection = evaluateProductSelection({
-      schema_version: '1.0.0',
-      generation,
-      candidate_id: generation.candidates[0].id,
-      corpus: [converter],
-      fixed_existing: [],
-      assemblies: [],
-    });
-    const role = selection.roles[0];
-    const binding = role.candidates[0].bindings.find(
-      (b) =>
-        Object.values(b.witness.interfaces).includes('input') &&
-        Object.values(b.witness.interfaces).every((v) => v !== null) &&
-        Object.values(b.witness.paths).every((v) => v !== null),
-    );
-    expect(binding, JSON.stringify(role.candidates[0].bindings)).toBeDefined();
-    const bound = bindProductSelection(
-      selection,
-      [{ role_id: role.role.id, component_id: converter.id, binding_id: binding!.id }],
-      {
-        installed_operating: {
-          version: 'installed-operating-scenario.v1',
-          uses: [
-            {
-              instance_id: role.role.id,
-              monitoring: {
-                quantity: 'dc_current',
-                max_error_percent: 1,
-                basis: 'reading',
-                measurement_path: 'external_shunt',
-                current_path_a: 300,
-                shunt_current_a: 250,
-                shunt_drop_mv: 75,
+    const bind = (record: typeof converter) => {
+      const selection = evaluateProductSelection({
+        schema_version: '1.0.0',
+        generation,
+        candidate_id: generation.candidates[0].id,
+        corpus: [record],
+        fixed_existing: [],
+        assemblies: [],
+      });
+      const role = selection.roles[0];
+      const binding = role.candidates[0].bindings.find(
+        (b) =>
+          Object.values(b.witness.interfaces).includes('input') &&
+          Object.values(b.witness.interfaces).every((v) => v !== null) &&
+          Object.values(b.witness.paths).every((v) => v !== null),
+      );
+      expect(binding, JSON.stringify(role.candidates[0].bindings)).toBeDefined();
+      const bound = bindProductSelection(
+        selection,
+        [{ role_id: role.role.id, component_id: converter.id, binding_id: binding!.id }],
+        {
+          installed_operating: {
+            version: 'installed-operating-scenario.v1',
+            uses: [
+              {
+                instance_id: role.role.id,
+                monitoring: {
+                  quantity: 'dc_current',
+                  max_error_percent: 1,
+                  basis: 'reading',
+                  measurement_path: 'external_shunt',
+                  current_path_a: 300,
+                  shunt_current_a: 250,
+                  shunt_drop_mv: 75,
+                },
               },
-            },
-          ],
+            ],
+          },
         },
-      },
-    );
-    expect(bound.operating_binding?.status).toBe('BLOCKED');
-    expect(bound.input.requirements.mandatory_conditions?.some((c) => c.id === role.role.id)).toBe(
+      );
+      return { bound, roleId: role.role.id };
+    };
+    const { bound: pending, roleId } = bind(converter);
+    expect(pending.input.requirements.mandatory_conditions?.some((c) => c.id === roleId)).toBe(
       true,
     );
+    expect(pending.operating_binding?.status).toBe('UNRESOLVED');
+    expect(
+      pending.operating_binding?.checks.find(
+        ({ code }) => code === 'measurement_shunt_limit_authority_unresolved',
+      )?.status,
+    ).toBe('UNRESOLVED');
+    const { bound } = bind(verifyMeasurement(converter));
+    expect(bound.operating_binding?.status).toBe('BLOCKED');
     expect(
       bound.input.requirements.mandatory_conditions?.find((c) => c.id === 'installed_operating')
         ?.status,
@@ -334,7 +369,7 @@ describe('bounded installed operating requirements', () => {
         shunt_drop_mv: 75,
       },
     };
-    const r = evaluateInstalledOperating(f.input, f.catalog, f.scenario);
+    const r = evaluateInstalledOperating(f.input, measurementCatalog(f), f.scenario);
     expect(
       r.binding.checks.find((c) => c.code === 'measurement_accuracy_basis_unknown')?.status,
     ).toBe('UNRESOLVED');
@@ -345,7 +380,7 @@ describe('bounded installed operating requirements', () => {
       f.catalog.find((r) => r.id === 'fixture.battery')!.electrical?.discharge_current_a,
     ).toBeUndefined();
     f.scenario.uses[0].monitoring!.quantity = 'dc_voltage';
-    const voltage = evaluateInstalledOperating(f.input, f.catalog, f.scenario);
+    const voltage = evaluateInstalledOperating(f.input, measurementCatalog(f), f.scenario);
     expect(voltage.binding.checks.some((c) => c.code === 'measurement_shunt_explicit_limit')).toBe(
       false,
     );

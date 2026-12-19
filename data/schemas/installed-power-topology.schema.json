@@ -5,6 +5,11 @@
   "required": ["domains", "bindings", "edges"],
   "additionalProperties": false,
   "properties": {
+    "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
+    "upstream_protection_basis": { "const": "distribution-upstream-protection.v1" },
+    "directional_rating_basis": { "const": "directional-rating-applicability.v1" },
+    "consumption_rating_basis": { "const": "published-consumption-applicability.v1" },
+    "terminal_rating_basis": { "const": "terminal-rating-applicability.v1" },
     "proposed_installation": {
       "$ref": "#/$defs/proposed_installation"
     },
@@ -374,6 +379,25 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "maximum": 1
+            },
+            "member_discharge": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["assumption_id", "soc"],
+              "properties": {
+                "assumption_id": { "$ref": "#/$defs/id" },
+                "cell_temperature_c": { "type": "number" },
+                "soc": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "max": { "type": "number", "minimum": 0, "maximum": 1 }
+                  }
+                },
+                "bms_discharge_permission": { "enum": ["confirmed", "inhibited"] }
+              }
             }
           }
         },
@@ -416,6 +440,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["edge_id", "assumption_id", "mode", "enabled", "source_separation"],
+        "dependentRequired": {
+          "ambient_c": ["ambient_assumption_id"],
+          "ambient_assumption_id": ["ambient_c"]
+        },
         "properties": {
           "edge_id": {
             "$ref": "#/$defs/id"
@@ -434,7 +462,9 @@
           },
           "external_source_domain_id": {
             "$ref": "#/$defs/id"
-          }
+          },
+          "ambient_c": { "type": "number" },
+          "ambient_assumption_id": { "$ref": "#/$defs/id" }
         }
       }
     },
@@ -497,6 +527,9 @@
             },
             "cell_temperature_c": {
               "type": "number"
+            },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
             },
             "maximum_feeder_drop_v": {
               "type": "number",
@@ -1051,6 +1084,37 @@
     }
   },
   "$defs": {
+    "member_discharge_observations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assumption_id",
+          "bank_binding_id",
+          "instance_id",
+          "port_id",
+          "load_id",
+          "duration_s",
+          "minimum_repeat_interval_s",
+          "source",
+          "permission"
+        ],
+        "properties": {
+          "assumption_id": { "$ref": "#/$defs/id" },
+          "bank_binding_id": { "$ref": "#/$defs/id" },
+          "instance_id": { "$ref": "#/$defs/id" },
+          "port_id": { "$ref": "#/$defs/id" },
+          "load_id": { "$ref": "#/$defs/id" },
+          "start_h": { "type": "number", "minimum": 0 },
+          "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+          "minimum_repeat_interval_s": { "type": "number", "exclusiveMinimum": 0 },
+          "source": { "enum": ["shore", "generator", "inverter", "off"] },
+          "permission": { "enum": ["confirmed", "inhibited"] }
+        }
+      }
+    },
     "tested_dc_arrangement_association": {
       "type": "object",
       "additionalProperties": false,
@@ -4255,8 +4319,7 @@
             "ending_wh",
             "accessible_capacity_wh",
             "reserve_wh",
-            "discharge_efficiency",
-            "cell_temperature_c"
+            "discharge_efficiency"
           ],
           "properties": {
             "starting_wh": {
@@ -4282,6 +4345,12 @@
             },
             "cell_temperature_c": {
               "type": "number"
+            },
+            "bms_discharge_permission": {
+              "enum": ["confirmed", "inhibited"]
+            },
+            "member_discharge_observations": {
+              "$ref": "#/$defs/member_discharge_observations"
             }
           }
         },

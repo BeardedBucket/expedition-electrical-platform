@@ -14,9 +14,16 @@ const intake: ProductIntake = {
   manufacturer_part_number: 'ORDER-42',
   official_product_uri: 'https://example.test/products/device',
 };
-const prepare = (options: Parameters<typeof vectorPdfSource>[0] = {}, pdfFinalUri?: string) =>
+const prepare = (
+  options: Parameters<typeof vectorPdfSource>[0] = {},
+  pdfFinalUri?: string,
+  preparation_revision?: Parameters<
+    typeof prepareProductionIngestReview
+  >[0]['preparation_revision'],
+) =>
   prepareProductionIngestReview({
     intake,
+    preparation_revision,
     adapter: {
       async capture(request) {
         if (request.uri.endsWith('.pdf'))
@@ -89,6 +96,26 @@ describe('source-painted PDF matrix production path', () => {
       result.qualified_facts.find((f) => f.metadata.source_label === 'DC output voltage')?.metadata
         .raw_value,
     ).toBe('48 VDC');
+  });
+  it('recovers an exact shared source cell only when its painted border is connected', async () => {
+    const current = await prepare({ sharedBorder: 'connected' });
+    const differentEdition = await prepare({ sharedBorder: 'gapped' });
+    const historical = await prepare(
+      { sharedBorder: 'connected' },
+      undefined,
+      'engineering-ingestion-contract.v12',
+    );
+    const voltage = (result: typeof current) =>
+      result.qualified_facts.find((fact) => fact.metadata.source_label === 'DC output voltage');
+    expect(voltage(current)).toMatchObject({
+      qualifier_version: '1.1.0',
+      metadata: { raw_value: '24 VDC', applicability: { kind: 'exact_product', value: 'EX-42' } },
+    });
+    expect(current.status === 'review_ready' && current.preparation_revision).toBe(
+      'engineering-ingestion-contract.v13',
+    );
+    expect(voltage(differentEdition)).toBeUndefined();
+    expect(voltage(historical)).toBeUndefined();
   });
   it.each([{ ambiguous: true }])('abstains from ambiguous model headers %s', async (options) => {
     const result = await prepare(options);
