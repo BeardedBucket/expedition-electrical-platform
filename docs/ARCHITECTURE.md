@@ -112,6 +112,11 @@ independent predicates and source conditions. Concurrent charger draw and
 pass-through load each retain their own current rating. Their sum is compared
 against the separately published common-input limit and the fitted supply limit.
 
+Source fact IDs are local to the reviewed product. When multiple fitted products
+use the same fact ID, functional diagnostics resolve it with the product identity.
+The installed evidence trace still reads each fact from its original record and
+the authority check uses the unchanged content-bound snapshot.
+
 A PV power coefficient with a generic power label requires an independent
 maximum-power reference row for the same product and document. The normalized
 coefficient retains its original unit and publication. A missing cell-temperature

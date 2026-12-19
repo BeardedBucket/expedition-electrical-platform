@@ -470,6 +470,7 @@ async function admitAuthoredHtmlFixture({
   ports,
   format,
   auxiliaryFactIds = [],
+  localFunctionId,
 }: {
   manufacturer: string;
   model: string;
@@ -480,6 +481,7 @@ async function admitAuthoredHtmlFixture({
   ports: NonNullable<AuthoredDraftProposal['draft']['ports']>;
   format: 'table' | 'metadata';
   auxiliaryFactIds?: string[];
+  localFunctionId?: string;
 }) {
   const prepared = await prepareHtmlProduct(
     model,
@@ -494,8 +496,8 @@ async function admitAuthoredHtmlFixture({
   const contentDigest = capture.artifact.content_digest!;
   const sourceId = code.toLowerCase() + '.publication';
   const locator = 'Exact model specifications and installation instructions';
-  // Installed traces keep one provenance entry per source fact ID.
-  const factId = (id: string) => code.toLowerCase() + '.' + id;
+  const factId = (id: string) =>
+    id === 'function' && localFunctionId ? localFunctionId : code.toLowerCase() + '.' + id;
   const facts = fields.map(
     ([id, quantity, value, unit, basis, direction, conditions, domain]): SourceGroundedFact => ({
       id: factId(id),
@@ -1641,6 +1643,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         rows,
         fields,
         ports,
+        localFunctionId: 'published-function',
       });
     const meter = await publish(
       'Narrows Current Meter',
@@ -1874,6 +1877,25 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       ]);
     };
     const selected = run(5, false, true, true);
+    for (const [use, record] of [
+      ['monitor-use', meter.verified],
+      ['switch-use', relay.verified],
+    ] as const) {
+      const decision = selected.decisions.find(({ id }) => id === `functional:${use}.authority`);
+      const refs = decision?.evidence_refs.map(({ evidence_id }) => evidence_id);
+      const evidence = selected.examined_evidence.filter(({ id }) => refs?.includes(id));
+      expect(evidence).toHaveLength(1);
+      expect(evidence[0]).toMatchObject({
+        component_id: record.id,
+        path: 'engineering_profile.source_specification.facts.published-function',
+        engineering_use: { state: 'accepted_input' },
+        source_native: {
+          state: 'retained_source_fact',
+          content_digest:
+            record.engineering_profile!.source_specification!.sources[0]!.content_digest,
+        },
+      });
+    }
     const premature = run(4, false, false, true);
     const wrongState = run(5, true, true, true);
     const unverified = run(5, false, true, false);

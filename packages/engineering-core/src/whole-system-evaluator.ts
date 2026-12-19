@@ -32,7 +32,7 @@ import { evaluatePracticalInstallation } from './practical-installation.js';
 import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js';
 import {
   currentFunctionalRatingContext,
-  evaluateFunctionalEngineering,
+  evaluateFunctionalEngineeringEvidence,
 } from './functional-engineering-evaluation.js';
 import {
   currentConsumptionRatingInput,
@@ -267,14 +267,15 @@ export const evaluateInstalledSnapshot = (
         check.inputs,
       );
   }
-  const functional = request.requirements.functional_engineering
-    ? evaluateFunctionalEngineering(
+  const evaluation = request.requirements.functional_engineering
+    ? evaluateFunctionalEngineeringEvidence(
         request.requirements.functional_engineering,
         [...instances.values()],
         [...components.values()],
         evaluationContext,
       )
     : undefined;
+  const functional = evaluation?.result;
   evaluateInstalledAcSystem(context);
   const pvArray = evaluateInstalledPvArrays(context);
   const assembly = evaluateInstalledStorageAssembly(context);
@@ -296,11 +297,12 @@ export const evaluateInstalledSnapshot = (
       }
     : evaluateInstalledScheduledDemand(context, bindingStates);
   evaluateInstalledBatteryBanks(context, routedSources);
-  if (functional) {
+  if (evaluation && functional) {
     const sourceTrace = new Map<string, string[]>();
     for (const record of components.values())
       for (const fact of record.engineering_profile?.source_specification?.facts ?? []) {
-        if (sourceTrace.has(fact.id))
+        const evidenceId = evaluation.evidenceId(record.id, fact.id);
+        if (sourceTrace.has(evidenceId))
           throw new TypeError('Ambiguous functional source fact identity across product records');
         const traceIds: string[] = [];
         context.consume(
@@ -322,7 +324,7 @@ export const evaluateInstalledSnapshot = (
               unresolved_conditions: fact.unresolved_conditions,
             },
           });
-        sourceTrace.set(fact.id, traceIds);
+        sourceTrace.set(evidenceId, traceIds);
       }
     // A positive provisional diagnostic is visible but cannot remove any of the
     // existing source/product/installation authority predicates. Only an admitted
