@@ -31,5 +31,21 @@ export function sourceReviewQuestions(kind: string, text: string): string[] {
     questions.push(
       'Which model, port and active mode does this rating cover? Do the heading, footnotes or another applicable statement change its scope?',
     );
+  if (
+    /\b(?:maximum|continuous|rated|peak)\s+(?:(?:ac|dc)\s+)?(?:output|input)\s+current\b/i.test(
+      text,
+    )
+  )
+    questions.push(
+      'Which model, port and mode own this current rating? Is it a ceiling, a continuous rating or a timed rating, and which reference conditions apply?',
+    );
+  if (
+    /\b(?:operating (?:ambient )?temperature range|ambient (?:operating )?temperature|rated for operation at temperatures)\b/i.test(
+      text,
+    )
+  )
+    questions.push(
+      'Does this specify an operating interval, a full-rating limit or a test reference? Which rows, measurement point and modes does it cover?',
+    );
   return questions;
 }
