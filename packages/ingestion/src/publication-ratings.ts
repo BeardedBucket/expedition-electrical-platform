@@ -1,4 +1,5 @@
 import { canonicalEngineeringTargetDefinitions } from '@expedition/engineering-core';
+import type { JsonValue } from './contracts.js';
 import { artifactDigest, type QualifiedFactArtifact } from './production-contracts.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 import type { SemanticAssertion, SourceRatingQualifiers } from './semantic-rules.js';
@@ -7,10 +8,12 @@ import { parseExactUnitValue } from './units.js';
 export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
 export const BATTERY_PROTECTION_RATING_INTERPRETER = 'battery-protection-rating.v1';
 export const BATTERY_SYSTEM_NOMINAL_INTERPRETER = 'battery-system-nominal-voltage.v1';
+export const OPERATING_ROW_INTERPRETER = 'publication-operating-row.v1';
 export const isPublicationRatingInterpreter = (value: string) =>
   value === PUBLICATION_RATING_INTERPRETER ||
   value === BATTERY_PROTECTION_RATING_INTERPRETER ||
-  value === BATTERY_SYSTEM_NOMINAL_INTERPRETER;
+  value === BATTERY_SYSTEM_NOMINAL_INTERPRETER ||
+  value === OPERATING_ROW_INTERPRETER;
 
 const partialNote =
   'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
@@ -56,6 +59,70 @@ const exactDocumentRow = (fact: QualifiedFactArtifact, kind: 'html' | 'pdf' = 'p
     )
   );
 };
+
+/** An owned row can establish the printed temperature interval or the finite
+ * set of settings. A reviewer still determines temperature point, duty, and
+ * installed configuration through their separate engineering contracts. */
+export function recognizeOperatingRow(fact: QualifiedFactArtifact): SemanticAssertion | undefined {
+  if (!exactDocumentRow(fact, 'html') && !exactDocumentRow(fact)) return;
+  const label = cleanLabel(fact);
+  const raw = fact.metadata.raw_value;
+  if (typeof raw !== 'string' || fact.metadata.alternative_interpretations?.length) return;
+  const text = raw.trim().replace(/−/g, '-');
+  const temperature = /^([+-]?\d+(?:\.\d+)?)\s*°?\s*C\s+to\s+([+-]?\d+(?:\.\d+)?)\s*°?\s*C$/i;
+  if (/^operating (?:ambient )?temperature range$/i.test(label)) {
+    const limits = temperature.exec(text);
+    if (!limits) return;
+    const [min, max] = limits.slice(1).map(Number);
+    // A Celsius interval may be negative, but cannot extend below absolute zero.
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max || min < -273.15) return;
+    return assertion(
+      fact,
+      label,
+      'thermal.operating_temperature_range_c',
+      { min, max },
+      { source_conditions: [label, ...(fact.metadata.conditions ?? [])] },
+      'qualified',
+      OPERATING_ROW_INTERPRETER,
+    );
+  }
+
+  const sections = fact.metadata.conditions ?? [];
+  // Inverter scope is material for a bare configurable-frequency row. Mixed
+  // section, note or condition text belongs in guarded review.
+  if (
+    sections.length !== 1 ||
+    !/^electrical specifications\s*[:–—-]\s*inverter$/i.test(sections[0]!)
+  )
+    return;
+  const voltage = /^ac output (?:operating )?voltage options$/i.test(label);
+  const frequency = /^(?:ac output )?frequency \(configurable\)$/i.test(label);
+  if (!voltage && !frequency) return;
+  const units = voltage ? /\s*V(?:ac)?$/i : /\s*Hz$/i;
+  if (!units.test(text)) return;
+  const members = text
+    .replace(units, '')
+    .trim()
+    .split(voltage ? /\s*\/\s*/ : /\s+or\s+/i);
+  if (members.length < 2 || members.some((member) => !/^\d+(?:\.\d+)?$/.test(member))) return;
+  const values = members.map(Number);
+  if (
+    values.some((value) => !Number.isFinite(value) || value <= 0) ||
+    new Set(values).size !== values.length
+  )
+    return;
+  return assertion(
+    fact,
+    label,
+    voltage
+      ? 'electrical.ac_output_voltage_options_v'
+      : 'electrical.ac_output_frequency_options_hz',
+    values,
+    { direction: 'output', electrical_domain: 'ac', source_conditions: [sections[0]!, label] },
+    'qualified',
+    OPERATING_ROW_INTERPRETER,
+  );
+}
 
 export function publicationRatingContext(
   fact: QualifiedFactArtifact,
@@ -422,7 +489,7 @@ function assertion(
   fact: QualifiedFactArtifact,
   label: string,
   target: string,
-  value: number | { min: number; max: number },
+  value: JsonValue,
   qualifiers: SourceRatingQualifiers,
   projection: SemanticAssertion['projection'],
   interpreter = PUBLICATION_RATING_INTERPRETER,
@@ -437,9 +504,11 @@ function assertion(
     unit,
     projection,
     rationale:
-      projection === 'scalar'
-        ? 'The exact publication independently identifies the product as a battery and states the unconditional quantity.'
-        : 'Preserve the literal local rating with its named basis and unresolved source scope.',
+      interpreter === OPERATING_ROW_INTERPRETER
+        ? 'Retain the exact operating interval or discrete settings for scoped engineering review.'
+        : projection === 'scalar'
+          ? 'The exact publication independently identifies the product as a battery and states the unconditional quantity.'
+          : 'Preserve the literal local rating with its named basis and unresolved source scope.',
     revision: 1,
   } as const;
   return {

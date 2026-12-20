@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import type {
+  SourceGroundedDraft,
+  SourceGroundedFact,
+} from '@expedition/engineering-core/source-grounded-draft';
 import {
   artifactDigest,
   auditProductionIngestCoverage,
+  authoredSourceInventory,
   prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
+  reconcileAuthoredSourceInventory,
   type CapturedSource,
   type ProductIntake,
   type ManufacturerAcquisitionProfile,
@@ -92,6 +98,138 @@ const linked = {
 };
 
 describe('production ingest review preparation', () => {
+  it('normalizes an owned operating range without assigning an ambient point or a full-power envelope', async () => {
+    const html = `<html><body><h1>Specifications</h1><table>
+      <tr><th>Model</th><th>Example Model (EX-1)</th><th>Example Next (EX-2)</th></tr>
+      <tr><td>Operating Temperature Range</td><td>−40 C to +55C</td><td>0 C to 40 C</td></tr>
+      <tr><td>Storage Temperature Range</td><td>−50 C to +70C</td><td>−10 C to 50 C</td></tr>
+      <tr><td>Operating Temperature Range</td><td>−40 C to +75C (fan running)</td><td>0 C to 40 C</td></tr>
+      </table></body></html>`;
+    const adapterForTable = adapter({ [productUri]: html });
+    const result = await prepareProductionIngestReview({ intake, adapter: adapterForTable });
+    expect(result.status).toBe('review_ready');
+    if (result.status !== 'review_ready') return;
+    expect(result.preparation_revision).toBe('engineering-ingestion-contract.v15');
+    expect(
+      result.proposals.filter((row) => row.target === 'thermal.operating_temperature_range_c'),
+    ).toMatchObject([{ disposition: 'mapped', qualified_value: { value: { min: -40, max: 55 } } }]);
+    const old = await prepareProductionIngestReview({
+      intake,
+      adapter: adapterForTable,
+      preparation_revision: 'engineering-ingestion-contract.v14',
+    });
+    expect(
+      old.status === 'review_ready' &&
+        old.proposals.some((row) => row.target === 'thermal.operating_temperature_range_c'),
+    ).toBe(false);
+  });
+
+  it('requires every linked operating choice to match its exact edition, value cell, setting and inverter scope', () => {
+    const url = 'https://example.test/catalog';
+    const retrieved = '2026-10-07T00:00:00.000Z';
+    const digest = `sha256:${'4'.repeat(64)}`;
+    const range = { unit: 'Hz', members: [50, 60] } as const;
+    const inventory: ReturnType<typeof authoredSourceInventory> = {
+      version: 'authored-source-inventory.v1',
+      digest,
+      editions: [
+        { capture: 'edition', digest, uri: url, retrieved_at: retrieved, qualified_assertions: 1 },
+      ],
+      assertions: [
+        {
+          assertion: 'row',
+          capture: 'edition',
+          capture_digest: digest,
+          locators: ['/html/spec/inverter/rated-frequency/value'],
+          applicability: { kind: 'exact_product', value: 'EX-1' },
+          label: 'Frequency (Configurable)',
+          raw_value: '50 or 60 Hz',
+          proposals: [],
+          operating_choices: range,
+        },
+      ],
+    };
+    const choice = (value: number): SourceGroundedFact => ({
+      id: 'setting-' + value,
+      source_id: 'retained',
+      quantity: 'output_frequency_hz',
+      basis: 'operating',
+      mode: 'inversion',
+      direction: 'output',
+      electrical_domain: 'ac',
+      locator: inventory.assertions[0]!.locators[0]!,
+      context_digest: digest,
+      original: {
+        value: String(value),
+        unit: 'Hz',
+        presentation: 'source_value_reconstruction',
+        source_literal: '50 or 60 Hz',
+      },
+      normalized: { value, unit: 'Hz' },
+      normalization: 'identity',
+      disposition: 'typed_consumer',
+      conditions: [{ key: 'configured_output_frequency', value, unit: 'Hz' }],
+      unresolved_conditions: [],
+    });
+    const draft: SourceGroundedDraft = {
+      version: 'source-grounded-draft.v2',
+      authority: 'codex_prepared_unreviewed',
+      product: {
+        id: 'fixture.ex-1',
+        manufacturer: 'Fixture',
+        model: 'EX-1',
+        manufacturer_part_number: 'EX-1',
+        hardware_revision: null,
+      },
+      intended_use: 'Synthetic source reconciliation',
+      holds: [],
+      sources: [
+        {
+          id: 'retained',
+          url,
+          retrieved_at: retrieved,
+          content_digest: digest,
+          publisher: 'Fixture',
+          model: 'EX-1',
+          identity_locator: '/html/spec',
+          document_revision: null,
+          rights: 'metadata_and_limited_facts_only',
+          redistribution_grant: 'not_established',
+        },
+      ],
+      facts: [choice(50), choice(60)],
+    };
+    const complete = reconcileAuthoredSourceInventory(inventory, draft);
+    expect(complete.rows[0]?.fact_ids).toEqual(['setting-50', 'setting-60']);
+    expect(complete.missing).toEqual([]);
+    const deceptive = [
+      choice(55),
+      { ...choice(60), locator: '/html/spec/inverter/rated-frequency/value/child' },
+      { ...choice(60), mode: 'pass_through' },
+      { ...choice(60), conditions: choice(50).conditions },
+      { ...choice(60), original: { ...choice(60).original, source_literal: '60 Hz' } },
+    ];
+    for (const fact of deceptive) {
+      const partial = reconcileAuthoredSourceInventory(inventory, {
+        ...draft,
+        facts: [choice(50), fact],
+      });
+      expect(partial.rows[0]).toMatchObject({
+        fact_ids: ['setting-50'],
+        unrepresented_operating_choices: [60],
+      });
+      expect(partial.missing).toEqual(['row']);
+    }
+    expect(
+      reconcileAuthoredSourceInventory(inventory, {
+        ...draft,
+        sources: draft.sources.map((source) => ({
+          ...source,
+          retrieved_at: '2026-10-08T00:00:00.000Z',
+        })),
+      }).rows[0]?.fact_ids,
+    ).toEqual([]);
+  });
   it('reports exact-edition extraction, ownership, mapping and missing material context independently', async () => {
     const result = await prepareProductionIngestReview({
       intake,

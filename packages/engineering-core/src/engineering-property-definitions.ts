@@ -255,6 +255,9 @@ export const canonicalEngineeringTargetDefinitions: Readonly<
   // Qualified source-rating targets share this authority with scalar targets;
   // their qualifiers/shape remain closed by canonicalQualifiedValue in schema.
   'electrical.output_current_a': { dimension: 'current', unit: 'A' },
+  'thermal.operating_temperature_range_c': { dimension: 'temperature', unit: 'degC' },
+  'electrical.ac_output_voltage_options_v': { dimension: 'voltage', unit: 'V' },
+  'electrical.ac_output_frequency_options_hz': { dimension: 'frequency', unit: 'Hz' },
   'electrical.input_current_a': { dimension: 'current', unit: 'A' },
   'switch.contact_current_a': { dimension: 'current', unit: 'A' },
   'electrical.transfer_current_a': { dimension: 'current', unit: 'A' },
@@ -1162,7 +1165,7 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       'number',
       'at_most',
       rating,
-      { domains: dc, directions: ['output'] },
+      { domains: ['dc', 'ac'], directions: ['output'] },
     ),
     property(
       'electrical.qualified_discharge_current_a',

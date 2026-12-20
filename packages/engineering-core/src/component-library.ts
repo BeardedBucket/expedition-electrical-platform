@@ -98,6 +98,27 @@ export type PowerConsumptionQualifiers =
 export type CanonicalQualifiedValue =
   | {
       readonly id: string;
+      readonly target: 'thermal.operating_temperature_range_c';
+      readonly value: { readonly min: number; readonly max: number };
+      readonly qualifiers: {
+        readonly kind: 'source_rating';
+        readonly source_conditions: readonly string[];
+      };
+    }
+  | {
+      readonly id: string;
+      readonly target:
+        'electrical.ac_output_voltage_options_v' | 'electrical.ac_output_frequency_options_hz';
+      readonly value: readonly number[];
+      readonly qualifiers: {
+        readonly kind: 'source_rating';
+        readonly source_conditions: readonly string[];
+        readonly direction: 'output';
+        readonly electrical_domain: 'ac';
+      };
+    }
+  | {
+      readonly id: string;
       readonly target:
         | 'dimensions_mm.x'
         | 'dimensions_mm.y'
@@ -991,6 +1012,12 @@ const validateEngineeringConstraints = (input: unknown): readonly string[] => {
         )
           addMessage('qualified_values', 'source-rating range is invalid');
       }
+      if (
+        (entry.target === 'electrical.ac_output_voltage_options_v' ||
+          entry.target === 'electrical.ac_output_frequency_options_hz') &&
+        !entry.value.every((member) => Number.isFinite(member) && member > 0)
+      )
+        addMessage('qualified_values', 'output options must be finite and positive');
       if (entry.target === 'electrical.power_consumption_w') {
         validateFiniteNonNegative('qualified_values.value', entry.value);
         const supply = entry.qualifiers?.supply_voltage_v;

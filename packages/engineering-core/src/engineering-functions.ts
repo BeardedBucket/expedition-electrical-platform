@@ -146,6 +146,8 @@ export interface FunctionalEngineeringUse {
   /** Explicit AC input PF; never borrowed from a different output or mode. */
   input_power_factor?: number;
   current_a?: number;
+  /** Project requirements keep a check visible if its supporting publication is withdrawn. */
+  required_rating_checks?: ('ambient' | 'maximum_ac_output_current')[];
   duration_s?: number;
   rating_basis?: 'continuous' | 'peak';
   duty_history?: { duration_s: number; fraction_of_continuous: number };
@@ -3123,8 +3125,22 @@ export function evaluateFunctionalDiagnostic(
           ? 'output_voltage_tolerance_range'
           : 'output_voltage_nominal';
         bound('output_voltage', [outputVoltage], use.output_voltage_v, 'within', 'ac');
-        if (use.current_a !== undefined && facts(['output_current'], 'ac').length)
-          bound('output_current', ['output_current'], use.current_a, 'max', 'ac');
+        const maximum = ['output_current_max'];
+        const qualifiedCurrent = ['output_current'];
+        const checkMaximum =
+          use.required_rating_checks?.includes('maximum_ac_output_current') ||
+          (use.current_a !== undefined && facts(maximum, 'ac').length > 0);
+        // Compare an explicit maximum and a qualified output rating separately.
+        // A qualified output rating cannot replace a required published maximum.
+        if (checkMaximum) bound('output_current', maximum, use.current_a, 'max', 'ac');
+        if (use.current_a !== undefined && facts(qualifiedCurrent, 'ac').length)
+          bound(
+            checkMaximum ? 'qualified_output_current' : 'output_current',
+            qualifiedCurrent,
+            use.current_a,
+            'max',
+            'ac',
+          );
         const phase = value(['ac_phase'], 'ac');
         add(
           use.id + '.phase',
@@ -3773,7 +3789,10 @@ export function evaluateFunctionalDiagnostic(
       bound('humidity_range', ['humidity_range'], use.relative_humidity_percent, 'within');
     if (facts(['mounting_support_mass_min']).length)
       bound('mounting_support', ['mounting_support_mass_min'], use.mounting_support_mass_kg, 'min');
-    if (draft.facts.some((f) => f.quantity === 'ambient_temperature_range'))
+    if (
+      use.required_rating_checks?.includes('ambient') ||
+      facts(['ambient_temperature_range']).length
+    )
       bound(
         'ambient',
         ['ambient_temperature_range'],

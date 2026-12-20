@@ -136,6 +136,20 @@ whole-product draft can be imported. Editions with extraction gaps remain
 visible for source review. A finite inventory of machine-recognized assertions
 does not establish completeness of a publisher's narrative.
 
+Preparation revision v15 preserves exact, owned operating temperature ranges
+and inverter setting choices as qualified observations. The temperature row
+alone does not establish a measurement point or full-power derating curve.
+Configured voltage and frequency are discrete source options. An installed
+selection remains a separately supplied project premise. A reviewed typed
+interpretation outside the property contract appears with its reason among
+the unmet premises of a v15 approval.
+
+An inverter maximum AC current is a separate comparison from a qualified
+output-current rating. The functional consumer evaluates each under its own
+published conditions. A project can require the ambient or maximum AC current
+check on a specific functional use. The check ID and unresolved reason survive
+withdrawal of its supporting fact, including when a different rating remains.
+
 The runtime derives engineering fact selection for new imports from accepted
 or corrected assertions and the production property contracts, even when the
 caller omits the selection and scope. An explicit list must agree with this

@@ -178,7 +178,8 @@ export function rebuildHumanPreparation(
   );
   const sourceContractV13 =
     original.preparation_revision === 'engineering-ingestion-contract.v13' ||
-    original.preparation_revision === 'engineering-ingestion-contract.v14';
+    original.preparation_revision === 'engineering-ingestion-contract.v14' ||
+    original.preparation_revision === 'engineering-ingestion-contract.v15';
   const sourceContractV12 =
     sourceContractV13 || original.preparation_revision === 'engineering-ingestion-contract.v12';
   const sourceContractV11 =
