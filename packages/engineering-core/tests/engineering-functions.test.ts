@@ -226,6 +226,11 @@ it('uses only the active port and exact configured AC setting on an inverter-cha
     'multifunction',
     [
       fact('input_voltage_range', { min: 20, max: 30 }, 'V', { mode: 'inversion' }),
+      fact('output_frequency_hz', 60, 'Hz', {
+        mode: 'inversion',
+        direction: 'output',
+        electrical_domain: 'ac',
+      }),
       ...[108, 110, 120].map((voltage) =>
         fact('output_voltage_nominal', voltage, 'V', {
           basis: 'nominal',
@@ -241,26 +246,28 @@ it('uses only the active port and exact configured AC setting on an inverter-cha
   const verified = verifySyntheticRecord({ ...pending, verification_status: 'verified' });
   const fn = verified.engineering_profile!.functional_model!.functions[0]!;
   const path = verified.power_paths!.find((p) => p.id.endsWith('.invert'))!;
+  const operatingPoint = (nominal: number, setting?: number): FunctionalEngineeringContext => ({
+    version: 'functional-engineering.v2',
+    uses: [
+      {
+        id: 'invert',
+        instance_id: 'unit',
+        function_id: fn.id,
+        power_path_id: path.id,
+        mode: 'inversion',
+        input_voltage_v: 25,
+        output_voltage_v: nominal,
+        frequency_hz: 60,
+        conditions:
+          setting === undefined
+            ? []
+            : [{ key: 'configured_output_voltage', value: setting, unit: 'V' }],
+      },
+    ],
+  });
   const proof = (port: string, nominal: number, setting?: number) =>
     evaluateFunctionalPortRequirement(
-      {
-        version: 'functional-engineering.v2',
-        uses: [
-          {
-            id: 'invert',
-            instance_id: 'unit',
-            function_id: fn.id,
-            power_path_id: path.id,
-            mode: 'inversion',
-            input_voltage_v: 25,
-            output_voltage_v: nominal,
-            conditions:
-              setting === undefined
-                ? []
-                : [{ key: 'configured_output_voltage', value: setting, unit: 'V' }],
-          },
-        ],
-      },
+      operatingPoint(nominal, setting),
       [{ id: 'unit', component_id: verified.id }],
       [verified],
       'unit',
@@ -276,6 +283,56 @@ it('uses only the active port and exact configured AC setting on an inverter-cha
   expect(
     proof(fn.interfaces.find((i) => i.role === 'ac_input')!.port_id, 120, 120),
   ).toBeUndefined();
+  const passport = evaluateInstalledSystem(
+    {
+      assumptions: [],
+      requirements: {
+        id: 'fixture.configured-output',
+        supplies: [],
+        load_states: [],
+        battery_banks: [],
+        functional_engineering: operatingPoint(120, 120),
+      },
+      architecture: {
+        installation: {
+          schema_version: '1.0.0',
+          id: 'fixture.configured-output',
+          name: 'Configured inverter output',
+          status: 'candidate',
+          component_instances: [{ id: 'unit', component_id: verified.id, status: 'selected' }],
+        },
+        power_topology: {
+          domains: [
+            { id: 'house', kind: 'dc', nominal_voltage_v: 24 },
+            { id: 'service', kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 },
+          ],
+          bindings: [
+            { id: 'input', instance_id: 'unit', port_id: path.from_port, domain_id: 'house' },
+            { id: 'output', instance_id: 'unit', port_id: path.to_port, domain_id: 'service' },
+          ],
+          edges: [],
+        },
+      },
+    },
+    [verified],
+  );
+  const binding = passport.decisions.find((d) => d.id === 'binding:output')!;
+  expect(binding).toMatchObject({
+    status: 'satisfied',
+    inputs: {
+      functional_proofs: [
+        { check: { id: 'invert.output_voltage' }, source_fact_ids: [expect.any(String)] },
+        { check: { id: 'invert.frequency' }, source_fact_ids: [expect.any(String)] },
+      ],
+    },
+  });
+  expect(
+    passport.examined_evidence.some((e) =>
+      binding.evidence_refs.some(
+        (r) => r.evidence_id === e.id && e.path.endsWith('functional_model'),
+      ),
+    ),
+  ).toBe(true);
 });
 it('checks a controller battery terminal range independently of regulated output', () => {
   const pending = record(
