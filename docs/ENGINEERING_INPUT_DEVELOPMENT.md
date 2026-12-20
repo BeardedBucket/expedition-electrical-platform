@@ -79,6 +79,15 @@ voltage. Timed duty needs its duration and applicable recovery evidence.
 Warnings do not qualify protection, operating permission, conductor capability
 or installation safety.
 
+Use the selected directed path when a reviewed function shares a port across
+modes. The same battery port can be an input in inversion and an output in
+charging. A discrete published output option can support a logical AC domain
+when the project supplies the corresponding configuration. Regulated DC charge
+voltage needs its own profile, even when the actual battery-terminal voltage
+falls inside the controller's published operating range. Retain the specific
+fact IDs used by each installed port check so a reviewer can trace either
+decision back to its condition and source.
+
 ## Owner review delivery
 
 For a substantive review, retain one standalone `OWNER_REVIEW.md` and one

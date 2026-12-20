@@ -4,6 +4,7 @@ import {
   evaluateFunctionalEngineering,
 } from '../src/functional-engineering-evaluation.js';
 import { prepareFunctionalProduct as prepareV1 } from '../src/engineering-functions-v1.js';
+import { evaluateFunctionalPortRequirement } from '../src/functional-port-evaluation.js';
 import {
   canonicalEngineeringContent,
   canonicalEngineeringDigest,
@@ -218,6 +219,93 @@ it('projects standalone inversion without an AC source, transfer, or charging pa
       to_port: 'function.ac_output',
     }),
   ]);
+});
+
+it('uses only the active port and exact configured AC setting on an inverter-charger', () => {
+  const pending = record(
+    'multifunction',
+    [
+      fact('input_voltage_range', { min: 20, max: 30 }, 'V', { mode: 'inversion' }),
+      ...[108, 110, 120].map((voltage) =>
+        fact('output_voltage_nominal', voltage, 'V', {
+          basis: 'nominal',
+          direction: 'output',
+          electrical_domain: 'ac',
+          mode: 'inversion',
+          conditions: [{ key: 'configured_output_voltage', value: voltage, unit: 'V' }],
+        }),
+      ),
+    ],
+    'reviewed-source-assertions.v1',
+  );
+  const verified = verifySyntheticRecord({ ...pending, verification_status: 'verified' });
+  const fn = verified.engineering_profile!.functional_model!.functions[0]!;
+  const path = verified.power_paths!.find((p) => p.id.endsWith('.invert'))!;
+  const proof = (port: string, nominal: number, setting?: number) =>
+    evaluateFunctionalPortRequirement(
+      {
+        version: 'functional-engineering.v2',
+        uses: [
+          {
+            id: 'invert',
+            instance_id: 'unit',
+            function_id: fn.id,
+            power_path_id: path.id,
+            mode: 'inversion',
+            input_voltage_v: 25,
+            output_voltage_v: nominal,
+            conditions:
+              setting === undefined
+                ? []
+                : [{ key: 'configured_output_voltage', value: setting, unit: 'V' }],
+          },
+        ],
+      },
+      [{ id: 'unit', component_id: verified.id }],
+      [verified],
+      'unit',
+      port,
+      'voltage',
+      nominal,
+    );
+  expect(proof(path.from_port, 24, 120)?.status).toBe('satisfied');
+  expect(proof(path.to_port, 120, 120)?.status).toBe('satisfied');
+  expect(proof(path.to_port, 115, 110)?.status).toBe('blocked');
+  expect(proof(path.to_port, 115, 115)?.status).toBe('unresolved');
+  expect(proof(path.to_port, 120)?.status).toBe('unresolved');
+  expect(
+    proof(fn.interfaces.find((i) => i.role === 'ac_input')!.port_id, 120, 120),
+  ).toBeUndefined();
+});
+it('checks a controller battery terminal range independently of regulated output', () => {
+  const pending = record(
+    'mppt',
+    [
+      fact('battery_operating_voltage_range', { min: 8, max: 72 }, 'V', {
+        direction: 'output',
+      }),
+    ],
+    'reviewed-source-assertions.v1',
+  );
+  const verified = verifySyntheticRecord({ ...pending, verification_status: 'verified' });
+  const voltages = (voltage: number) => {
+    const result = evaluateFunctionalEngineering(
+      {
+        version: 'functional-engineering.v2',
+        uses: [use(verified, { mode: 'charging', output_voltage_v: voltage })],
+      },
+      [{ id: 'device', component_id: verified.id }],
+      [verified],
+    );
+    return ['battery_terminal_voltage', 'output_voltage'].map((predicate) =>
+      functionalCheckStatus(
+        result.checks.find((c) => c.id === 'use.' + predicate)!,
+        result.version,
+      ),
+    );
+  };
+  expect(voltages(72)).toEqual(['satisfied', 'unresolved']);
+  expect(voltages(73)).toEqual(['blocked', 'unresolved']);
 });
 const converter = () =>
   record('converter', [

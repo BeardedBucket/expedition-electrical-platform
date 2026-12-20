@@ -490,8 +490,11 @@ export const evaluateInstalledPowerTopology = (
         'voltage',
         domain.nominal_voltage_v,
       );
-      if (proof) state = proof.status;
-      else {
+      if (proof) {
+        state = proof.status;
+        if (component.engineering_profile?.source_specification?.assertion_basis)
+          factIds.push(...proof.source_fact_ids);
+      } else {
         const contacts = contactBindings.get(binding.id);
         if (contacts?.length === 1) {
           state = contacts[0]!.status;
@@ -519,15 +522,21 @@ export const evaluateInstalledPowerTopology = (
         domain.frequency_hz === undefined
           ? undefined
           : includesValue(observed?.frequency_hz, domain.frequency_hz);
-      state = statusOf([
-        state,
+      const frequencyProof =
         frequencyMatches === undefined
-          ? (functionalPort(
+          ? functionalPort(
               binding.instance_id,
               binding.port_id,
               'frequency',
               domain.frequency_hz ?? NaN,
-            )?.status ?? 'unresolved')
+            )
+          : undefined;
+      if (frequencyProof && component.engineering_profile?.source_specification?.assertion_basis)
+        factIds.push(...frequencyProof.source_fact_ids);
+      state = statusOf([
+        state,
+        frequencyMatches === undefined
+          ? (frequencyProof?.status ?? 'unresolved')
           : frequencyMatches
             ? 'satisfied'
             : 'blocked',

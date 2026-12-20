@@ -937,6 +937,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       ['nominal', 'recommended'],
       { domains: dc, functional_scope_guard: 'nominal_clipping_power' },
     ),
+    property(
+      'charger.battery_terminal_operating_voltage_v',
+      'battery_operating_voltage_range',
+      'V',
+      'voltage',
+      'range',
+      null,
+      operating,
+      { domains: dc, directions: ['output'] },
+    ),
     ...[
       ['battery.voltage_classes', 'battery_voltage_classes,battery_voltage_selection'],
       ['battery.chemistry_source', 'chemistry'],

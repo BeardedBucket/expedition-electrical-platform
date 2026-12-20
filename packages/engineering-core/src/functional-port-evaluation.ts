@@ -37,6 +37,12 @@ export function evaluateFunctionalPortRequirement(
       (f) => f.id === use.function_id,
     );
     const port = fn?.interfaces.find((i) => i.port_id === portId);
+    const path = record?.power_paths?.find((p) => p.id === use.power_path_id);
+    // For a new reviewed record, a shared function does not give every port
+    // access to the selected path's ratings. In particular, the bidirectional
+    // battery port is the DC input during inversion and the output in charge.
+    const pathScoped = Boolean(record?.engineering_profile?.source_specification?.assertion_basis);
+    if (pathScoped && path && path.from_port !== portId && path.to_port !== portId) return [];
     const active =
       use.power_path_id === undefined ||
       quantity !== 'power' ||
@@ -45,11 +51,13 @@ export function evaluateFunctionalPortRequirement(
         : port?.role === 'ac_output'
           ? ['inversion', 'inverting', 'bypass'].includes(use.mode ?? '')
           : true);
-    return fn && port && active ? [{ use, fn, port }] : [];
+    return fn && port && active ? [{ use, fn, port, path: pathScoped ? path : undefined }] : [];
   });
   if (matches.length !== 1) return undefined;
-  const { use, fn, port } = matches[0]!;
-  const input = ['input', 'ac_input', 'supply'].includes(port.role);
+  const { use, fn, port, path } = matches[0]!;
+  const input = path
+    ? path.from_port === portId
+    : ['input', 'ac_input', 'supply'].includes(port.role);
   if (
     quantity === 'power' &&
     !['output', 'ac_output'].includes(port.role) &&

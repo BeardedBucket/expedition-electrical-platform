@@ -2707,6 +2707,16 @@ export function evaluateFunctionalDiagnostic(
     if (fn.kind === 'charge_controller' && !conditionalMode) {
       inputV();
       const outputEnvelope = outputV();
+      // A controller's allowed battery-terminal voltage is independently
+      // useful. It does not prove which regulated charge profile is available.
+      if (draft.assertion_basis && facts(['battery_operating_voltage_range'], 'dc').length)
+        bound(
+          'battery_terminal_voltage',
+          ['battery_operating_voltage_range'],
+          use.output_voltage_v,
+          'within',
+          'dc',
+        );
       current(['charge_current']);
       if (draft.assertion_basis && facts(['output_current_max'], 'dc').length)
         bound('maximum_output_current', ['output_current_max'], use.current_a, 'max', 'dc');
