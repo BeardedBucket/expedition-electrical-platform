@@ -11,6 +11,54 @@ import {
 } from './fixtures/single-device-system.js';
 
 describe('installed topology trust boundaries', () => {
+  it('uses an accessory-dependent published power only with the exact installed accessory state', () => {
+    const { input, record } = passiveDeviceFixture();
+    const observation = {
+      id: 'accessory-observation',
+      target: 'electrical.power_consumption_w' as const,
+      value: 3,
+      qualifiers: {
+        operating_state: 'standby' as const,
+        electrical_domain: 'dc' as const,
+        supply_voltage_v: 12,
+        accessories: { 'remote-display': 'present' as const },
+      },
+    };
+    const product = { ...record, qualified_values: [observation] };
+    const evaluate = (accessories?: { 'remote-display': 'present' | 'absent' }) =>
+      evaluateInstalledSystem(
+        {
+          ...input,
+          requirements: {
+            ...input.requirements,
+            evaluation_hours: 2,
+            load_states: [
+              {
+                id: 'standby',
+                binding_id: 'one',
+                state: 'standby',
+                duration_hours: 2,
+                power: {
+                  kind: 'component',
+                  qualified_value_id: observation.id,
+                  context: { electrical_domain: 'dc', ...(accessories ? { accessories } : {}) },
+                },
+              },
+            ],
+          },
+        },
+        [product],
+      );
+    const stateDecision = (accessories?: { 'remote-display': 'present' | 'absent' }) =>
+      evaluate(accessories).decisions.find(({ id }) => id === 'load-state:standby');
+    expect(stateDecision({ 'remote-display': 'present' })).toMatchObject({
+      status: 'satisfied',
+      output: { energyWh: 6 },
+    });
+    expect(stateDecision({ 'remote-display': 'absent' })?.status).toBe('unresolved');
+    expect(stateDecision()?.status).toBe('unresolved');
+  });
+
   it('a disconnect relationship does not imply closed state when switching evidence is absent', () => {
     const { input, record } = passiveDeviceFixture();
     expect(

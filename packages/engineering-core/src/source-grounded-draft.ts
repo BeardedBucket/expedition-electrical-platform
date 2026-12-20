@@ -5,6 +5,7 @@ export type DraftValue =
   number | string | boolean | { min: number; max: number } | { x: number; y: number; z: number };
 export interface SourceGroundedDraft {
   version: 'source-grounded-draft.v1' | 'source-grounded-draft.v2';
+  assertion_basis?: 'reviewed-source-assertions.v1';
   authority: 'codex_prepared_unreviewed';
   product: {
     id: string;
@@ -26,6 +27,7 @@ export interface SourceGroundedDraft {
         | 'disconnect'
         | 'distribution_panel'
         | 'monitor'
+        | 'load'
         | 'other';
       category: string;
       source_fact_ids: string[];
@@ -106,6 +108,7 @@ export interface SourceGroundedFact {
     | 'lb_to_kg'
     | 'kwh_to_wh'
     | 'ma_to_a'
+    | 'a_to_ma'
     | 'percent_to_fraction'
     | 'minutes_to_seconds'
     | 'percent_per_celsius_to_percent_per_kelvin'
@@ -255,6 +258,7 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
         lb_to_kg: ['lb', 'kg', 0.45359237],
         kwh_to_wh: ['kWh', 'Wh', 1000],
         ma_to_a: ['mA', 'A', 0.001],
+        a_to_ma: ['A', 'mA', 1000],
         percent_to_fraction: ['%', 'fraction', 0.01],
         minutes_to_seconds: ['min', 's', 60],
         // Temperature intervals have identical magnitude in °C and K; this is

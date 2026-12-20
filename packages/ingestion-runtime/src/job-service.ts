@@ -15,6 +15,8 @@ import {
 } from '@expedition/ingestion';
 import {
   validateAuthoredDraftProposal,
+  authoredDraftCoverage,
+  authoredSourceInventory,
   type AuthoredDraftImport,
   type AuthoredDraftProposal,
 } from '@expedition/ingestion';
@@ -452,6 +454,49 @@ export class IngestionJobService {
   /** Source preparation and authoring snapshots are distinct. Any source review
    * or recovery invalidates the active proposal binding, preserving old history.
    * Caller must reload the exact job version; store CAS owns cross-process safety. */
+  async previewAuthoredSourceInventory(
+    id: string,
+    expectedJobVersion: string,
+    supportingJobs: readonly { id: string; version: string }[] = [],
+  ) {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Authored source inventory snapshot is stale');
+    if (!job.preparation) throw Error('Source inventory requires retained preparation');
+    const sources = await this.authoredSupportingPreparations(id, supportingJobs);
+    return authoredSourceInventory(
+      [job.preparation, ...sources],
+      job.authored_draft_imports?.map((entry) => entry.proposal.draft),
+    );
+  }
+
+  private async authoredSupportingPreparations(
+    id: string,
+    supportingJobs: readonly { id: string; version: string }[],
+  ) {
+    const requested = supportingJobs.map((source) => ({ ...source }));
+    if (
+      new Set(requested.map((s) => s.id)).size !== requested.length ||
+      requested.some((s) => s.id === id)
+    )
+      throw Error('Ambiguous supporting source jobs');
+    const supporting: ProductionIngestWorkflowResult[] = [];
+    for (const source of requested) {
+      const loaded = await this.dependencies.store.loadVersioned(source.id);
+      if (loaded.version !== source.version)
+        throw new JobStoreConflictError('Supporting source job changed');
+      if (
+        !loaded.job.preparation ||
+        loaded.job.approval ||
+        loaded.job.finalization_request ||
+        !['review_ready', 'preparation_failed'].includes(loaded.job.state)
+      )
+        throw Error('Supporting job must retain unapproved source preparation');
+      supporting.push(loaded.job.preparation);
+    }
+    return supporting;
+  }
+
   async previewAuthoredDraft(
     id: string,
     expectedJobVersion: string,
@@ -473,12 +518,7 @@ export class IngestionJobService {
       job.finalization_request
     )
       throw Error('Authoring requires an unapproved retained preparation');
-    if (
-      new Set(supportingJobs.map((s) => s.id)).size !== supportingJobs.length ||
-      supportingJobs.some((s) => s.id === id)
-    )
-      throw Error('Ambiguous supporting source jobs');
-    const supporting: ProductionIngestWorkflowResult[] = [];
+    const supporting = await this.authoredSupportingPreparations(id, supportingJobs);
     if (
       (proposal as Partial<AuthoredDraftProposal> | null)?.draft?.product?.role_proposal?.protection
     ) {
@@ -488,19 +528,6 @@ export class IngestionJobService {
       if (!active || active.preparation_digest !== artifactDigest(job.preparation))
         throw Error('Protection interpretation requires the current retained preparation');
       supporting.push(...active.supporting_preparations);
-    }
-    for (const source of supportingJobs) {
-      const loaded = await this.dependencies.store.loadVersioned(source.id);
-      if (loaded.version !== source.version)
-        throw new JobStoreConflictError('Supporting source job changed');
-      if (
-        !loaded.job.preparation ||
-        loaded.job.approval ||
-        loaded.job.finalization_request ||
-        !['review_ready', 'preparation_failed'].includes(loaded.job.state)
-      )
-        throw Error('Supporting job must retain unapproved source preparation');
-      supporting.push(loaded.job.preparation);
     }
     const validated = validateAuthoredDraftProposal(proposal, job.preparation, supporting);
     // A new import must not borrow a named sibling order code through a
@@ -520,6 +547,12 @@ export class IngestionJobService {
       job.authored_draft_imports ?? [],
       job.authored_fact_reviews ?? [],
     );
+    const sourceCoverage = authoredDraftCoverage(
+      validated,
+      job.preparation,
+      supporting,
+      job.authored_draft_imports,
+    );
     return {
       version: 'authored-draft-preview.v1' as const,
       expected_job_version: version,
@@ -527,6 +560,7 @@ export class IngestionJobService {
       proposal_digest: artifactDigest(validated),
       proposal: validated,
       authority: 'codex_prepared_unreviewed' as const,
+      source_coverage: sourceCoverage,
       supporting_preparations: deserializeJob(
         serializeJob(protectionBase ? supporting : [job.preparation, ...supporting]),
       ) as ProductionIngestWorkflowResult[],
@@ -567,13 +601,19 @@ export class IngestionJobService {
         proposal,
         supportingJobs,
       );
+      if (preview.proposal.draft.product.role_proposal && preview.source_coverage.missing.length)
+        throw new AuthoredAdmissionError(
+          409,
+          'Whole-product draft omits retained source assertions: ' +
+            preview.source_coverage.missing.join(', '),
+        );
       const { job, version } = await this.readVersionedJob(id);
       if (version !== expectedJobVersion)
         throw new JobStoreConflictError('Authored proposal snapshot is stale');
       if (job.authored_draft_imports?.some((i) => i.proposal_digest === preview.proposal_digest))
         return job;
       const entry: AuthoredDraftImport = {
-        version: 'authored-draft-import.v1',
+        version: 'authored-draft-import.v2',
         proposal: preview.proposal,
         proposal_digest: preview.proposal_digest,
         preparation_digest: preview.preparation_digest,
@@ -581,6 +621,7 @@ export class IngestionJobService {
         recorded_at: this.timestamp(),
         authority: 'codex_prepared_unreviewed',
         supporting_preparations: preview.supporting_preparations,
+        source_inventory_digest: preview.source_coverage.digest,
       };
       const updated = {
         ...job,

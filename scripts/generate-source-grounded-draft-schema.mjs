@@ -30,6 +30,7 @@ const schema = {
   ...obj(
     {
       version: { enum: ['source-grounded-draft.v1', 'source-grounded-draft.v2'] },
+      assertion_basis: { const: 'reviewed-source-assertions.v1' },
       authority: { const: 'codex_prepared_unreviewed' },
       product: obj(
         {
@@ -54,6 +55,7 @@ const schema = {
                   'disconnect',
                   'distribution_panel',
                   'monitor',
+                  'load',
                   'other',
                 ],
               },
@@ -167,6 +169,7 @@ const schema = {
                 'lb_to_kg',
                 'kwh_to_wh',
                 'ma_to_a',
+                'a_to_ma',
                 'percent_to_fraction',
                 'minutes_to_seconds',
                 'fahrenheit_to_celsius',

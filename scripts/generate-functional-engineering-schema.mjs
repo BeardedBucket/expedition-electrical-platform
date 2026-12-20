@@ -21,8 +21,10 @@ const kinds = [
   'charge_controller',
   'dc_converter',
   'battery',
+  'inverter',
   'inverter_charger',
   'monitor',
+  'load',
   'disconnect',
   'distribution',
 ];

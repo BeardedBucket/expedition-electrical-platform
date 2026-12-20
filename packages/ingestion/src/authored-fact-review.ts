@@ -382,7 +382,8 @@ export function authoredReviewProgress(
       const item = inherited.get(fact.id);
       if (
         item?.kind === 'source_assertion' &&
-        ['accept', 'correct'].includes(item.decision.outcome) &&
+        (entry.version === 'authored-draft-import.v2' ||
+          ['accept', 'correct'].includes(item.decision.outcome)) &&
         (item.decision.corrected_fact
           ? artifactDigest(item.decision.corrected_fact)
           : item.original_fact_digest) === artifactDigest(fact)

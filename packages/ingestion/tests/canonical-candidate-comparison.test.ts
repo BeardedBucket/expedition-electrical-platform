@@ -47,7 +47,12 @@ const assertion = (
     source_conditions: sourceConditions,
   },
 });
-const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publication) => {
+const compare = (
+  value: CanonicalQualifiedValue,
+  record = canonical,
+  hash = publication,
+  overlay: ProductCandidate['component_data'] = {},
+) => {
   const fact: ProductFact = {
     id: 'fact.a',
     source_id: 'source.a',
@@ -59,6 +64,7 @@ const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publ
     qualified_value: value,
     extraction_method: 'other',
     fact_state: 'provisional',
+    source_locator: { fragment: 'Terminal diagram, drawing A' },
   };
   const source: ProductSource = {
     schema_version: '1.0',
@@ -87,12 +93,85 @@ const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publ
     fact_ids: [fact.id],
     field_evidence: {},
     qualified_value_evidence: { [value.id]: [fact.id] },
-    component_data: { qualified_values: [value] },
+    component_data: { qualified_values: [value], ...overlay },
   };
-  return compareProductionCandidateToCanonical(candidate, record, [fact], [source]);
+  return compareProductionCandidateToCanonical(
+    candidate,
+    record,
+    [fact],
+    [source],
+    overlay.physical_connection_model !== undefined,
+  );
 };
 
 describe('canonical candidate comparison', () => {
+  it('links an exact physical group to its canonical port only for a unique same-source witness', () => {
+    const model = (prefix: string, factId: string) => ({
+      version: 'physical-connection-model.v1' as const,
+      terminals: [
+        {
+          point_id: prefix + '.positive',
+          label: '+',
+          conductor: 'positive' as const,
+          source_fact_ids: [factId],
+        },
+        {
+          point_id: prefix + '.negative',
+          label: '-',
+          conductor: 'negative' as const,
+          source_fact_ids: [factId],
+        },
+      ],
+      groups: [
+        {
+          id: prefix + '.pair',
+          domain: 'dc' as const,
+          port_id: prefix,
+          terminal_ids: [prefix + '.positive', prefix + '.negative'],
+          source_fact_ids: [factId],
+        },
+      ],
+    });
+    const old = {
+      ...canonical,
+      ports: [{ id: 'old-port', direction: 'bidirectional' as const, domain: 'dc' as const }],
+      connection_points: [{ id: 'old-port.positive' }, { id: 'old-port.negative' }],
+      physical_connection_model: model('old-port', 'historical.source'),
+      source_refs: [
+        {
+          id: 'manual-1',
+          uri: 'https://fictional.test/storage',
+          content_hash: publication,
+          fact_ids: ['historical.source'],
+          locator: 'Terminal diagram, drawing A',
+        },
+      ],
+    };
+    const overlay = {
+      ports: [{ id: 'revised-port', domain: 'dc', direction: 'bidirectional' }],
+      physical_connection_model: model('revised-port', 'fact.a'),
+    };
+    const value = assertion('rating', 120, []);
+    expect(compare(value, old, publication, overlay).physical_relationships).toMatchObject({
+      preserved_connection_points: ['old-port.positive', 'old-port.negative'],
+      proposed_groups: [
+        {
+          status: 'exact_edition_correspondence',
+          correspondence: {
+            port: 'old-port',
+            points: [
+              { proposed: 'revised-port.positive', canonical: 'old-port.positive' },
+              { proposed: 'revised-port.negative', canonical: 'old-port.negative' },
+            ],
+          },
+        },
+      ],
+    });
+    expect(
+      compare(value, old, 'sha256:' + 'b'.repeat(64), overlay).physical_relationships,
+    ).toMatchObject({ proposed_groups: [{ status: 'unresolved' }] });
+  });
+
   it('targets a legacy canonical identity when the same exact model now has an order code', () => {
     const legacy = { ...canonical, id: 'fictional-storage.storage-a', part_number: undefined };
     const candidate = {

@@ -80,13 +80,18 @@ const fact = (
   disposition: 'typed_consumer',
   ...extra,
 });
-function record(kind: string, facts: SourceGroundedFact[]): ComponentLibraryRecord {
+function record(
+  kind: string,
+  facts: SourceGroundedFact[],
+  assertionBasis?: SourceGroundedDraft['assertion_basis'],
+): ComponentLibraryRecord {
   facts = facts.map((f, index) => ({
     ...f,
     id: 'fixture.' + kind + '.' + f.quantity + '.' + index,
   }));
   const draft: SourceGroundedDraft = {
     version: 'source-grounded-draft.v2',
+    ...(assertionBasis ? { assertion_basis: assertionBasis } : {}),
     authority: 'codex_prepared_unreviewed',
     product: {
       id: 'fixture.' + kind,
@@ -140,6 +145,80 @@ function record(kind: string, facts: SourceGroundedFact[]): ComponentLibraryReco
     },
   });
 }
+
+it('compares competing range assertions pointwise without choosing an edition', () => {
+  const pending = record(
+    'dccharger',
+    [
+      fact('input_voltage_range', { min: 11, max: 31 }, 'V', { mode: 'vehicle_charging' }),
+      fact('input_voltage_range', { min: 11, max: 35 }, 'V', { mode: 'vehicle_charging' }),
+      fact('input_voltage_range', { min: 9, max: 32 }, 'V', { mode: 'solar_charging' }),
+    ],
+    'reviewed-source-assertions.v1',
+  );
+  const verified = verifySyntheticRecord({ ...pending, verification_status: 'verified' });
+  const evaluate = (voltage: number, mode: string, component = verified) => {
+    const result = evaluateFunctionalEngineering(
+      {
+        version: 'functional-engineering.v2',
+        operating_point: 'electrical-operating-point.v1',
+        uses: [
+          {
+            id: 'charge',
+            instance_id: 'device',
+            function_id: 'function.charge_controller',
+            conditions: [],
+            mode,
+            input_voltage_v: voltage,
+          },
+        ],
+      },
+      [{ id: 'device', component_id: component.id }],
+      [component],
+    );
+    const check = result.checks.find(({ id }) => id === 'charge.input_voltage')!;
+    return { check, status: functionalCheckStatus(check, result.version) };
+  };
+  expect([31, 32, 35, 36].map((v) => evaluate(v, 'vehicle_charging').status)).toEqual([
+    'satisfied',
+    'unresolved',
+    'unresolved',
+    'blocked',
+  ]);
+  expect(evaluate(31, 'reverse').status).toBe('unresolved');
+  expect(evaluate(32, 'solar_charging').status).toBe('satisfied');
+  expect(evaluate(31, 'vehicle_charging', pending).status).toBe('unresolved');
+  expect(evaluate(32, 'vehicle_charging').check.inputs).toMatchObject({
+    source: null,
+    source_comparisons: [
+      { value: { min: 11, max: 31 }, comparison: false },
+      { value: { min: 11, max: 35 }, comparison: true },
+    ],
+  });
+});
+
+it('projects standalone inversion without an AC source, transfer, or charging path', () => {
+  const pending = record(
+    'inverter',
+    [
+      fact('input_voltage_range', { min: 21.4, max: 33 }, 'V', { mode: 'inversion' }),
+      fact('output_voltage_nominal', 120, 'V', {
+        mode: 'inversion',
+        basis: 'nominal',
+        direction: 'output',
+        electrical_domain: 'ac',
+      }),
+    ],
+    'reviewed-source-assertions.v1',
+  );
+  expect(pending.capabilities?.map(({ type }) => type)).toEqual(['inversion']);
+  expect(pending.power_paths).toEqual([
+    expect.objectContaining({
+      from_port: 'function.input',
+      to_port: 'function.ac_output',
+    }),
+  ]);
+});
 const converter = () =>
   record('converter', [
     fact('input_voltage_range', { min: 16.8, max: 33.6 }, 'V'),

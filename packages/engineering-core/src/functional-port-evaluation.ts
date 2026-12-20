@@ -130,15 +130,28 @@ export function evaluateFunctionalPortRequirement(
     // Nominal class compatibility is not a request to change the installed
     // operating setpoint (especially a coupled PV array). Use only the range
     // already qualified at that exact operating context, retaining its authority.
-    const source = (check.inputs as { source?: unknown } | undefined)?.source;
-    const matches =
-      fn.kind === 'disconnect' && typeof source === 'number'
+    const checked = check.inputs as
+      { actual?: unknown; source?: unknown; source_comparisons?: unknown[] } | undefined;
+    const source = checked?.source;
+    const competing = checked?.source_comparisons;
+    // A dispute has no portable voltage range. Keep the actual-point verdict
+    // only for the exact point already evaluated by the source consumer.
+    const consensus =
+      checked?.actual === actual && check.truth !== 'UNKNOWN' ? check.truth === 'YES' : undefined;
+    const matches = competing
+      ? consensus
+      : fn.kind === 'disconnect' && typeof source === 'number'
         ? actual <= source
         : includesValue(source, actual);
     check = {
       ...check,
       truth: matches === undefined ? 'UNKNOWN' : matches ? 'YES' : 'NO',
-      inputs: { actual, source: source ?? null, operating_context_retained: true },
+      inputs: {
+        actual,
+        source: source ?? null,
+        operating_context_retained: true,
+        ...(competing ? { source_comparisons: competing } : {}),
+      },
     };
   }
   return {

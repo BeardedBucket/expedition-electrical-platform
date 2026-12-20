@@ -19,8 +19,84 @@ import { statusOf, dcKind } from './installed-system-context.js';
 import { serializePassportValue } from './passport-integrity.js';
 import { evaluateProjectOwnedDemand } from './project-demand-evaluation.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
+import type { CanonicalQualifiedValue, PowerConsumptionQualifiers } from './component-library.js';
+import type { SourceGroundedFact } from './source-grounded-draft.js';
 
 const publishedConsumptionBasis = 'published-consumption-applicability.v1';
+
+/** An authored measurement uses the same applicability check as a native
+ * qualified value. Conditions here describe the publisher's experiment.
+ * Unrecognized conditions or a non-device mode remain in the profile and
+ * cannot silently qualify a scheduled whole-device demand. */
+function authoredConsumptionObservation(
+  fact: SourceGroundedFact | undefined,
+): CanonicalQualifiedValue | undefined {
+  if (
+    !fact ||
+    fact.quantity !== 'device_power_consumption' ||
+    !qualifyEngineeringProperty(fact, 'functional-v1').typed ||
+    typeof fact.normalized.value !== 'number' ||
+    fact.normalized.value < 0 ||
+    (fact.electrical_domain !== 'ac' && fact.electrical_domain !== 'dc')
+  )
+    return undefined;
+  const states = ['active', 'idle', 'standby', 'sleep', 'off'] as const;
+  const operating_state = states.find((state) => state === fact.mode);
+  if (!operating_state && !['all', 'unknown', 'quiescent'].includes(fact.mode)) return undefined;
+  const accessories: Record<string, 'present' | 'absent'> = Object.create(null);
+  let supply_voltage_v: number | undefined;
+  let displayState: 'on' | 'off' | undefined;
+  let brightness: number | undefined;
+  for (const { key, value, unit } of fact.conditions) {
+    if (key === 'function_scope') continue;
+    if (key === 'supply_voltage_v' && unit === 'V' && typeof value === 'number' && value > 0)
+      supply_voltage_v = value;
+    else if (key === 'display_state' && unit === 'text' && (value === 'on' || value === 'off'))
+      displayState = value;
+    else if (
+      key === 'display_brightness_percent' &&
+      unit === '%' &&
+      typeof value === 'number' &&
+      value >= 0 &&
+      value <= 100
+    )
+      brightness = value;
+    else if (
+      /^accessory:[a-z0-9][a-z0-9._-]*$/.test(key) &&
+      unit === 'text' &&
+      (value === 'present' || value === 'absent')
+    )
+      accessories[key.slice('accessory:'.length)] = value;
+    else return undefined;
+  }
+  if (
+    (brightness !== undefined && displayState !== 'on') ||
+    (operating_state === 'off' && displayState === 'on')
+  )
+    return undefined;
+  const qualifiers = {
+    electrical_domain: fact.electrical_domain,
+    ...(operating_state ? { operating_state } : {}),
+    ...(fact.mode === 'quiescent' ? { measurement_basis: 'quiescent' as const } : {}),
+    ...(supply_voltage_v !== undefined ? { supply_voltage_v } : {}),
+    ...(displayState === 'off' ? { display: { state: 'off' as const } } : {}),
+    ...(displayState === 'on'
+      ? {
+          display: {
+            state: 'on' as const,
+            ...(brightness !== undefined ? { brightness_percent: brightness } : {}),
+          },
+        }
+      : {}),
+    ...(Object.keys(accessories).length ? { accessories } : {}),
+  } as PowerConsumptionQualifiers;
+  return {
+    id: fact.id,
+    target: 'electrical.power_consumption_w',
+    value: fact.normalized.value,
+    qualifiers,
+  };
+}
 
 export function currentConsumptionRatingInput(
   input: WholeSystemEvaluationInput,
@@ -77,13 +153,28 @@ export const evaluateInstalledScheduledDemand = (
     } else if (state.power.qualified_value_id !== undefined) {
       const qualifiedId = state.power.qualified_value_id;
       const observation = component.qualified_values?.find((entry) => entry.id === qualifiedId);
-      const observed = consume(
-        component,
-        `qualified_values.${qualifiedId}`,
-        observation,
-        factIds,
-        'W',
-      );
+      const profile = component.engineering_profile;
+      const draft = profile?.source_specification;
+      const authored =
+        !observation &&
+        draft?.assertion_basis &&
+        profile?.property_bindings?.some(
+          (entry) =>
+            entry.fact_id === qualifiedId &&
+            entry.property_id === 'electrical.device_consumption_observation_w',
+        )
+          ? draft.facts.find((entry) => entry.id === qualifiedId)
+          : undefined;
+      const observed = authored
+        ? authoredConsumptionObservation(
+            consume(
+              component,
+              `engineering_profile.source_specification.facts.${qualifiedId}`,
+              authored,
+              factIds,
+            ),
+          )
+        : consume(component, `qualified_values.${qualifiedId}`, observation, factIds, 'W');
       if (observed?.target === 'electrical.power_consumption_w') {
         const qualifiers = observed.qualifiers;
         const stateMatches =
@@ -103,6 +194,24 @@ export const evaluateInstalledScheduledDemand = (
         const display = qualifiers.display;
         const statedVoltage = qualifiers.supply_voltage_v;
         const installedDisplay = actual?.display;
+        const accessoryScopes = Object.entries(qualifiers.accessories ?? {}).map(
+          ([id, required]) => {
+            const installed = Object.hasOwn(actual?.accessories ?? {}, id)
+              ? actual?.accessories?.[id]
+              : undefined;
+            return {
+              id,
+              required,
+              installed: installed ?? null,
+              status:
+                installed === undefined
+                  ? 'unconfirmed'
+                  : installed === required
+                    ? 'covered'
+                    : 'outside_scope',
+            };
+          },
+        );
         // The schedule already owns the device state. The publication owns its
         // measurement basis. Only independently asserted installation conditions
         // need to be matched, without copying the publication to project input.
@@ -145,11 +254,15 @@ export const evaluateInstalledScheduledDemand = (
                   ? 'covered'
                   : 'outside_scope',
             project_context_consistent: actualConsistent,
+            ...(accessoryScopes.length ? { accessory_scope: accessoryScopes } : {}),
           };
         if (
           stateMatches &&
           (currentRating
-            ? actualConsistent && coveredVoltage && coveredDisplay
+            ? actualConsistent &&
+              coveredVoltage &&
+              coveredDisplay &&
+              accessoryScopes.every((entry) => entry.status === 'covered')
             : contextMatches && qualifiers.supply_voltage_v === unitSupplyVoltage) &&
           qualifiers.electrical_domain === dcKind(domain) &&
           (!bank || bindingStates.get(binding.id) === 'satisfied')

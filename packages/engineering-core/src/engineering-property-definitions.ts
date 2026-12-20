@@ -674,6 +674,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       { domains: dc },
     ),
     property(
+      'electrical.device_consumption_observation_w',
+      'device_power_consumption',
+      'W',
+      'power',
+      'number',
+      null,
+      factual,
+      { domains: ['ac', 'dc'], directions: ['input'] },
+    ),
+    property(
       'electrical.turn_on_threshold_v',
       'input_turn_on',
       'V',
@@ -1133,6 +1143,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       'at_most',
       rating,
       { legacy_installed: true, domains: dc },
+    ),
+    property(
+      'electrical.maximum_output_current_a',
+      'output_current_max',
+      'A',
+      'current',
+      'number',
+      'at_most',
+      rating,
+      { domains: dc, directions: ['output'] },
     ),
     property(
       'electrical.qualified_discharge_current_a',
