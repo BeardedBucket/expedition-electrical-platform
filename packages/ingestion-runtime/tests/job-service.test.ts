@@ -41,6 +41,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  reconcileAuthoredEngineeringScope,
   type AuthoredDraftProposal,
   type AuthoredFactDecision,
   promoteCandidate,
@@ -322,6 +323,7 @@ async function admitAuthoredFixture(
   batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
   auxiliaryFactIds: string[] = [],
   withheldFactIds: string[] = [],
+  completeReview = false,
 ) {
   const storage = await root();
   const { runtime } = service(storage, prepared);
@@ -373,25 +375,48 @@ async function admitAuthoredFixture(
   const selected = async () => {
     const { job: saved, version } = await store.loadVersioned(job.id);
     const entry = saved.authored_draft_imports!.at(-1)!;
+    const options = withheldFactIds.map((fact_id) => ({
+      fact_id,
+      rationale: 'Deliberately withheld from this approved comparison.',
+    }));
+    const scope = completeReview
+      ? reconcileAuthoredEngineeringScope(entry, saved.authored_fact_reviews ?? [], options)
+      : undefined;
     return {
       expected_job_version: version,
       proposal_digest: entry.proposal_digest,
       review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
-      engineering_fact_ids: facts
-        .filter(
-          ({ id, quantity }) => quantity !== 'supported_function' && !withheldFactIds.includes(id),
-        )
-        .map(({ id }) => id),
+      engineering_fact_ids:
+        scope?.engineering_fact_ids ??
+        facts
+          .filter(
+            ({ id, quantity }) =>
+              quantity !== 'supported_function' && !withheldFactIds.includes(id),
+          )
+          .map(({ id }) => id),
+      ...(scope
+        ? {
+            engineering_scope: {
+              version: 'reviewed-engineering-scope.v1' as const,
+              exclusions: options,
+            },
+          }
+        : {}),
       ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
       ...(auxiliaryFactIds.length ? { auxiliary_function_fact_ids: auxiliaryFactIds } : {}),
     };
   };
-  const imported = await selected();
+  const { job: importedJob, version: importedVersion } = await store.loadVersioned(job.id);
+  const importedEntry = importedJob.authored_draft_imports!.at(-1)!;
   await runtime.reviewAuthoredFacts(job.id, {
     version: 'authored-fact-review-request.v1',
-    expected_job_version: imported.expected_job_version,
-    expected_snapshot: imported.review_snapshot,
-    proposal_digest: imported.proposal_digest,
+    expected_job_version: importedVersion,
+    expected_snapshot: authoredReviewSnapshot(
+      job.id,
+      importedEntry,
+      importedJob.authored_fact_reviews ?? [],
+    ),
+    proposal_digest: importedEntry.proposal_digest,
     actor_label: 'Fictional publication reviewer',
     decisions: facts.map(({ id }) => ({
       fact_id: id,
@@ -402,6 +427,13 @@ async function admitAuthoredFixture(
     })),
   });
   const selection = await selected();
+  if (completeReview && selection.engineering_fact_ids.length > 1)
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...selection,
+        engineering_fact_ids: selection.engineering_fact_ids.slice(1),
+      }),
+    ).rejects.toThrow('Engineering selection differs from the reviewed scope');
   if (auxiliaryFactIds.length) {
     await expect(
       runtime.previewAuthoredProductAdmission(job.id, {
@@ -479,6 +511,7 @@ async function admitAuthoredHtmlFixture({
   auxiliaryFactIds = [],
   localFunctionId,
   withheldFactIds = [],
+  completeReview = false,
 }: {
   manufacturer: string;
   model: string;
@@ -491,6 +524,7 @@ async function admitAuthoredHtmlFixture({
   auxiliaryFactIds?: string[];
   localFunctionId?: string;
   withheldFactIds?: string[];
+  completeReview?: boolean;
 }) {
   const prepared = await prepareHtmlProduct(
     model,
@@ -578,6 +612,7 @@ async function admitAuthoredHtmlFixture({
     undefined,
     auxiliaryFactIds.map(factId),
     withheldFactIds.map(factId),
+    completeReview,
   );
 }
 
@@ -723,6 +758,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           },
         ],
         withheldFactIds,
+        completeReview: true,
       });
     const selected = await publish([]);
     const withheld = await publish(['current']);

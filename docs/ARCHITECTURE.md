@@ -126,6 +126,27 @@ that value. Explicitly selected function premises and documented configuration
 contracts keep their own scope. Earlier approvals replay the selection basis
 stored with the approval, including the original behavior when it is absent.
 
+A complete reviewed engineering scope derives the fact selection from the
+accepted or corrected source assertions and the production property contracts.
+A fact outside the selected scope has a review, applicability or representation
+reason. An eligible claim omitted deliberately needs an explicit rationale.
+The approval binds the exact scope and its exclusions. Protection continues to
+take properties from its separately approved role interpretation.
+
+Canonical comparison recognizes an exact manufacturer and model when the
+established record predates the order-code field. The proposed identity routes
+to that existing record's amendment comparison. Two different supplied order
+codes cannot match on model alone. Publication, topology and hardware revision
+comparisons still govern the claims that can be carried forward, and a candidate
+identity never transfers an engineering verification.
+
+New mission designs record the dispatch diagnostic basis. A missing converted
+load propagates the selected route and its missing authority, applicability or
+loaded efficiency to the incomplete energy trajectory. Storage and charge
+acceptance retain independent causes. Earlier snapshots replay their recorded
+diagnostic basis. A source's typical efficiency or output ceiling does not
+establish a loaded efficiency for dispatch.
+
 An explicit battery nameplate reference can supply a minimum nominal storage
 comparison and nominal bank arithmetic when the publication states its Ah and
 Wh under the same reference conditions. Selection and installed evaluation

@@ -9,6 +9,9 @@ import {
 } from '@expedition/engineering-core';
 import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
 import { projectAuthoredComponent } from './authored-component-projection.js';
+import { compareProductionCandidateToCanonical } from './canonical-candidate-comparison.js';
+import { canonicalFieldMappings } from './field-mapping.js';
+import type { NormalizedProductFact } from './normalization-types.js';
 import {
   authoredReviewProgress,
   authoredReviewSnapshot,
@@ -77,6 +80,12 @@ export interface AuthoredAdmissionRequest {
   proposal_digest: string;
   review_snapshot: string;
   engineering_fact_ids: string[];
+  /** Reconcile every reviewed assertion with the current engineering contract.
+   * Deliberately narrower approval requires a reason for each eligible omission. */
+  engineering_scope?: {
+    version: 'reviewed-engineering-scope.v1';
+    exclusions: { fact_id: string; rationale: string }[];
+  };
   /** The runtime sets this on new approvals. An absent basis replays earlier
    * approvals with their original candidate and evidence identities. */
   fact_usage_basis?: 'selected-engineering-facts.v1';
@@ -89,6 +98,61 @@ export class AuthoredAdmissionError extends Error {
   ) {
     super(message);
   }
+}
+
+export function reconcileAuthoredEngineeringScope(
+  entry: AuthoredDraftImport,
+  history: readonly AuthoredFactReviewEvent[],
+  exclusions: NonNullable<AuthoredAdmissionRequest['engineering_scope']>['exclusions'] = [],
+) {
+  const role = entry.proposal.draft.product.role_proposal;
+  const excluded = new Map(exclusions.map(({ fact_id, rationale }) => [fact_id, rationale]));
+  const rows = authoredReviewProgress(entry, history).map(({ fact, effective_fact, review }) => {
+    const qualification = qualifyEngineeringProperty(effective_fact, 'functional-v1');
+    const id = fact.id;
+    let reason: string | undefined;
+    if (role?.source_fact_ids.includes(id)) reason = 'Role interpretation has its own review.';
+    else if (!review) reason = 'Source assertion review is pending.';
+    else if (review.kind !== 'source_assertion')
+      reason = 'Relationship review has its own approval.';
+    else if (!['accept', 'correct'].includes(review.decision.outcome))
+      reason = review.decision.rationale;
+    else if (role?.protection && !role.protection.property_fact_ids.includes(id))
+      reason = 'Outside the reviewed protection property scope.';
+    else if (review.decision.applicability === 'conditional' && !effective_fact.conditions.length)
+      reason = 'Conditional review has no evaluable source predicate.';
+    else if (!qualification.typed)
+      reason = qualification.missing.join('; ') || 'No applicable typed engineering contract.';
+
+    const exclusion = excluded.get(id);
+    if (exclusion !== undefined) {
+      if (reason || role?.protection)
+        throw new AuthoredAdmissionError(400, 'Invalid engineering scope exclusion: ' + id);
+      excluded.delete(id);
+    }
+    return {
+      fact_id: id,
+      quantity: effective_fact.quantity,
+      locator: effective_fact.locator,
+      fact_digest: artifactDigest(effective_fact),
+      ...(qualification.contract ? { contract: qualification.contract.id } : {}),
+      engineering_use:
+        reason || exclusion !== undefined ? ('withheld' as const) : ('selected' as const),
+      ...(reason || exclusion !== undefined ? { reason: reason ?? exclusion } : {}),
+    };
+  });
+  if (excluded.size)
+    throw new AuthoredAdmissionError(
+      400,
+      'Unknown engineering scope exclusions: ' + [...excluded.keys()].join(', '),
+    );
+  return {
+    rows,
+    engineering_fact_ids: rows
+      .filter((row) => row.engineering_use === 'selected')
+      .map((row) => row.fact_id)
+      .sort(),
+  };
 }
 
 export function assertAuthoredAdmissionRequest(
@@ -106,6 +170,7 @@ export function assertAuthoredAdmissionRequest(
           'proposal_digest',
           'review_snapshot',
           'engineering_fact_ids',
+          'engineering_scope',
           'fact_usage_basis',
           'physical_layout',
           'functional_preparation',
@@ -123,6 +188,25 @@ export function assertAuthoredAdmissionRequest(
     (r.fact_usage_basis !== undefined && r.fact_usage_basis !== 'selected-engineering-facts.v1')
   )
     throw new AuthoredAdmissionError(400, 'Invalid authored admission selection');
+  const scope = r.engineering_scope;
+  if (
+    scope !== undefined &&
+    (!scope ||
+      scope.version !== 'reviewed-engineering-scope.v1' ||
+      Object.keys(scope).some((key) => !['version', 'exclusions'].includes(key)) ||
+      !Array.isArray(scope.exclusions) ||
+      scope.exclusions.some(
+        (row) =>
+          !row ||
+          typeof row.fact_id !== 'string' ||
+          !row.fact_id.trim() ||
+          typeof row.rationale !== 'string' ||
+          !row.rationale.trim() ||
+          Object.keys(row).some((key) => !['fact_id', 'rationale'].includes(key)),
+      ) ||
+      new Set(scope.exclusions.map((row) => row.fact_id)).size !== scope.exclusions.length)
+  )
+    throw new AuthoredAdmissionError(400, 'Invalid reviewed engineering scope or exclusion');
   if (
     r.physical_layout &&
     (!r.physical_layout.rationale?.trim() ||
@@ -335,6 +419,18 @@ export function buildAuthoredAdmission({
       'Battery publication fields require the reviewed battery role',
     );
   const protection = resolvedRole.protection;
+  const engineeringScope = request.engineering_scope
+    ? reconcileAuthoredEngineeringScope(entry, history, request.engineering_scope.exclusions)
+    : undefined;
+  if (
+    engineeringScope &&
+    artifactDigest([...request.engineering_fact_ids].sort()) !==
+      artifactDigest(engineeringScope.engineering_fact_ids)
+  )
+    throw new AuthoredAdmissionError(
+      409,
+      'Engineering selection differs from the reviewed scope. Reconcile the complete scope before approval.',
+    );
   if (
     protection &&
     (request.physical_layout ||
@@ -787,6 +883,7 @@ export function buildAuthoredAdmission({
     fact_state: 'provisional',
   }));
   const fieldEvidence: Record<string, string[]> = { engineering_profile: facts.map((f) => f.id) };
+  const normalizedProjections: NormalizedProductFact[] = [];
   if (layout) {
     // Keep each historical source fact on engineering_profile. Promotion owns
     // one field per evidence ID, so the proposed geometry needs distinct derived
@@ -829,6 +926,23 @@ export function buildAuthoredAdmission({
     };
     facts.push(projection);
     fieldEvidence[field] = [projection.id];
+    const mapping = canonicalFieldMappings.find(
+      (rule) => rule.canonical_field === field && rule.target_kind !== 'evidence',
+    );
+    const publication = sources.find((item) => item.id === projection.source_id);
+    // The guarded projection already checked the effective fact, units, value
+    // and scope. Re-parsing its source wording would lose the authored meaning.
+    if (mapping && publication && projection.normalized_value !== undefined)
+      normalizedProjections.push({
+        fact: projection,
+        source: publication,
+        canonical_field: field,
+        normalized_value: projection.normalized_value,
+        normalized_unit: projection.normalized_unit ?? mapping.unit,
+        dimension: mapping.dimension,
+        source_authority: publication.authority,
+        target_kind: 'canonical',
+      });
   };
   const nominalVoltage = projected.electrical?.nominal_voltage_v;
   if (typeof nominalVoltage === 'number')
@@ -942,6 +1056,7 @@ export function buildAuthoredAdmission({
     review_snapshot: request.review_snapshot,
     fact_decisions: sourceFacts.map((f) => [f.id, byId.get(f.id)?.review?.decision_digest ?? null]),
     ...(request.fact_usage_basis ? { fact_usage_basis: request.fact_usage_basis } : {}),
+    ...(request.engineering_scope ? { engineering_scope: request.engineering_scope } : {}),
     ...(request.physical_layout ? { physical_layout: request.physical_layout } : {}),
     ...(proposedFunction ? { functional_preparation: proposedFunction } : {}),
     ...(auxiliaryIds.length ? { auxiliary_function_fact_ids: [...auxiliaryIds].sort() } : {}),
@@ -1077,6 +1192,8 @@ export function buildAuthoredAdmission({
     physicalHolds,
     engineeringHolds,
     bindings,
+    normalizedProjections,
+    ...(engineeringScope ? { engineeringScope } : {}),
   };
 }
 
@@ -1085,6 +1202,18 @@ export function previewAuthoredAdmission(
   catalog?: PromotionCatalogContext,
 ) {
   const binding = buildAuthoredAdmission(input);
+  const proposedId = canonicalIdForIdentity(binding.candidate.identity);
+  const canonicalComparisons = (catalog?.components ?? []).flatMap((record) => {
+    const loaded = validateComponentLibraryRecord(record);
+    if (!loaded.ok) return [];
+    const comparison = compareProductionCandidateToCanonical(
+      binding.candidate,
+      loaded.value,
+      binding.facts,
+      binding.sources,
+    );
+    return comparison.identity_matches ? [comparison] : [];
+  });
   const preview = previewCandidatePromotion(
     binding.candidate,
     binding.sources,
@@ -1096,7 +1225,19 @@ export function previewAuthoredAdmission(
     ...binding,
     preview,
     content_digest: preview.proposal ? artifactDigest(preview.proposal) : null,
-    target_filename: canonicalIdForIdentity(binding.candidate.identity) + '.yaml',
+    target_filename:
+      (canonicalComparisons.length === 1 ? canonicalComparisons[0]!.canonical_id : proposedId) +
+      '.yaml',
+    ...(canonicalComparisons.length ? { canonicalComparisons } : {}),
+    ...(canonicalComparisons.length === 1
+      ? {
+          amendmentCandidate: {
+            ...binding.candidate,
+            facts: binding.facts,
+            normalized_facts: binding.normalizedProjections,
+          },
+        }
+      : {}),
   };
 }
 

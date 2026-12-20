@@ -7,6 +7,7 @@ import type {
   ProductSource,
 } from '../src/contracts.js';
 import { compareProductionCandidateToCanonical } from '../src/canonical-candidate-comparison.js';
+import { canonicalIdentityCollision } from '../src/promotion.js';
 
 const publication = 'sha256:' + 'a'.repeat(64);
 const canonical: ComponentLibraryRecord = {
@@ -92,6 +93,21 @@ const compare = (value: CanonicalQualifiedValue, record = canonical, hash = publ
 };
 
 describe('canonical candidate comparison', () => {
+  it('targets a legacy canonical identity when the same exact model now has an order code', () => {
+    const legacy = { ...canonical, id: 'fictional-storage.storage-a', part_number: undefined };
+    const candidate = {
+      id: 'fictional-storage.sa-1',
+      manufacturer: canonical.manufacturer,
+      model: canonical.model,
+      part_number: canonical.part_number,
+    };
+    expect(compare(assertion('a', 120, []), legacy)).toMatchObject({
+      identity_matches: true,
+      canonical_id: legacy.id,
+    });
+    expect(canonicalIdentityCollision(candidate, [{ ...legacy, part_number: null }])).toBe(true);
+    expect(canonicalIdentityCollision(candidate, [{ ...legacy, part_number: 'SA-2' }])).toBe(false);
+  });
   it('reports missing groups and fields by snapshot index through a reordered partial array', () => {
     const retained = [
       {

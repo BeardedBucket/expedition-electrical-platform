@@ -97,6 +97,7 @@ import type { FunctionalEngineeringContext } from './engineering-functions.js';
 import {
   simulateEnergyTrajectory,
   type EnergyStore,
+  type OperationalCause,
   type OperationalSlice,
 } from './operational-plan.js';
 import {
@@ -836,6 +837,7 @@ function loadBusPower(
   selection: ProductSelectionResult,
   choices: readonly SelectedRoleBinding[],
   point: Case,
+  onUnavailable?: (cause: OperationalCause) => void,
 ) {
   const topology = selection.input.generation.candidates[0]!.topology;
   let total = 0;
@@ -855,16 +857,52 @@ function loadBusPower(
               selected.power_paths?.find((row) => row.id === path),
             )
           : undefined;
-      const eff = directed
-        ? applicableDirectionalDuty(directed, directionalDesignAmbient(input))?.applicable
-            .efficiency_fraction
-        : efficiency(selected);
-      if (eff === undefined) return;
+      const duty = applicableDirectionalDuty(directed, directionalDesignAmbient(input));
+      const eff = directed ? duty?.applicable.efficiency_fraction : efficiency(selected);
+      if (eff === undefined) {
+        const identity = selected?.id ?? edge.role_id;
+        const scope = duty?.scope.find(({ attribute }) => attribute === 'efficiency_fraction');
+        const withoutAuthority = selected && !hasCurrentCanonicalVerification(selected);
+        const noPath = !selected || !path;
+        onUnavailable?.({
+          code: noPath
+            ? 'topology_missing'
+            : withoutAuthority
+              ? 'source_authority_pending'
+              : scope?.status === 'unconfirmed'
+                ? 'installed_context_missing'
+                : 'manufacturer_fact_missing',
+          owner: noPath
+            ? 'engineering'
+            : scope?.status === 'unconfirmed'
+              ? 'installer'
+              : 'manufacturer_review',
+          subject: identity,
+          input: (path ?? edge.path_id) + '.loaded_efficiency_fraction',
+          explanation: noPath
+            ? `Load ${load.id} in ${point.id} has no selected directed conversion route.`
+            : withoutAuthority
+              ? `Load ${load.id} in ${point.id} uses a converter without current content-bound verification.`
+              : scope
+                ? `Load ${load.id} in ${point.id} has no applicable loaded efficiency on the selected route (${scope.status}).`
+                : `Load ${load.id} in ${point.id} requires an applicable loaded efficiency for the selected route. Output power and typical efficiency do not establish that input.`,
+        });
+        return;
+      }
       const upstream = topology.bindings.find((binding) => binding.id === edge.from);
       const voltageV = topology.domains.find(
         (domain) => domain.id === upstream?.domain_id,
       )?.nominal_voltage_v;
-      if (voltageV === undefined) return;
+      if (voltageV === undefined) {
+        onUnavailable?.({
+          code: 'topology_missing',
+          owner: 'engineering',
+          subject: load.id,
+          input: edge.from + '.nominal_voltage_v',
+          explanation: 'The directed conversion route has no upstream nominal voltage domain.',
+        });
+        return;
+      }
       const calculation = conversionPowerToCurrent({ powerW: watts, voltageV, efficiency: eff });
       if (!calculation.ok) return;
       watts = calculation.value.inputPowerW;
@@ -1559,8 +1597,8 @@ function evaluateCombination(
       volts,
       store,
       dispatchSources,
-      (point) => {
-        const dcLoad = loadBusPower(input, seedSelection, choices, point);
+      (point, onUnavailable) => {
+        const dcLoad = loadBusPower(input, seedSelection, choices, point, onUnavailable);
         return dcLoad === undefined ? undefined : dcLoad + (acPlan(point)?.inverter_input_w ?? 0);
       },
       storageStrings,
@@ -1665,7 +1703,10 @@ function evaluateCombination(
     return {
       house_voltage_v: volts,
       status: 'unresolved' as const,
-      issue: 'Ordered dispatch lacks a storage, acceptance or conversion basis.',
+      issue:
+        input.dispatch_diagnostic_basis && operating.trajectory.causes[0]
+          ? operating.trajectory.causes[0].explanation
+          : 'Ordered dispatch lacks a storage, acceptance or conversion basis.',
       selection: seedSelection,
       energy: operating.trajectory,
       ...(storageProposal ? { storage_assembly: storageProposal } : {}),
@@ -3156,16 +3197,20 @@ export function designDcSystems(
 function buildDcDesign(request: DcDesignInput, current = false) {
   assertRecommendationSchema(request, 'dcDesign');
   const snapshot = JSON.parse(serializePassportValue(request)) as DcDesignInput;
+  const diagnosticInput: DcDesignInput =
+    current && snapshot.mission
+      ? { ...snapshot, dispatch_diagnostic_basis: 'dc-dispatch-diagnostics.v1' }
+      : snapshot;
   const fittedInput =
-    current && snapshot.fitted_operation
+    current && diagnosticInput.fitted_operation
       ? {
-          ...snapshot,
+          ...diagnosticInput,
           fitted_operation: {
-            ...snapshot.fitted_operation,
+            ...diagnosticInput.fitted_operation,
             operating_model: currentFittedOperatingModel,
           },
         }
-      : snapshot;
+      : diagnosticInput;
   const operatingInput: DcDesignInput =
     current && snapshot.catalog.some((record) => record.ports?.some(hasPortRecommendations))
       ? { ...fittedInput, port_constraint_interpretation: portRecommendationInterpretation }

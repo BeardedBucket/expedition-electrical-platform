@@ -22,6 +22,7 @@ import type {
 import {
   simulateEnergyTrajectory,
   type EnergyStore,
+  type OperationalCause,
   type OperatingStoragePoint,
   type OperationalSlice,
 } from './operational-plan.js';
@@ -458,14 +459,21 @@ export function proposeDcDispatch(
   volts: number,
   store: EnergyStore,
   sources: readonly DcSourceEquipment[],
-  loadPower: (point: DcDesignOperatingCase) => number | undefined,
+  loadPower: (
+    point: DcDesignOperatingCase,
+    onUnavailable?: (cause: OperationalCause) => void,
+  ) => number | undefined,
   storageStrings?: number,
   mission?: MissionDispatchOptions,
 ) {
   const assistTimed = usesCompletedPracticalAc(input) && !!input.ac?.power_assist;
   const windows = operatingWindows(input, mission?.horizon_h).map((window) => {
     const state = mission?.normal_state?.(window.state) ?? window.state;
-    const load_bus_w = loadPower(state);
+    const causes: OperationalCause[] = [];
+    const load_bus_w = loadPower(
+      state,
+      input.dispatch_diagnostic_basis ? (cause) => causes.push(cause) : undefined,
+    );
     const activeStartup =
       state.scheduled_event && (state.ac?.source === 'inverter' || assistTimed)
         ? input.ac?.loads.find(({ id }) => id === state.scheduled_event?.load_id)?.startup
@@ -530,7 +538,7 @@ export function proposeDcDispatch(
       ...(availableStorage === undefined ? {} : { available_storage_fraction: availableStorage }),
       ...(batteryLimit ? { maximum_discharge_bus_w: batteryLimit.maximum_bus_w } : {}),
       mandatory: 'satisfied',
-      causes: [],
+      causes,
       trace: window.interval_id,
     };
     return {
@@ -682,11 +690,31 @@ export function proposeDcDispatch(
     const source_w = answer.dispatch.reduce((sum, row) => sum + row.delivered_output_w, 0);
     return { source_bus_w: source_w, load_bus_w: Math.max(0, source_w + battery) };
   };
-  const trajectory = simulateEnergyTrajectory(
+  const simulation = simulateEnergyTrajectory(
     windows.map((window) => window.slice),
     store,
     mission?.fitted_operation ? resolvePoint : undefined,
   );
+  const missingWindows = windows.filter(
+    ({ slice }) => slice.load_bus_w === undefined || slice.source_bus_w === undefined,
+  );
+  const diagnosed = missingWindows.flatMap(({ slice }) => slice.causes);
+  // Keep unrelated storage and acceptance causes. Only replace the generic
+  // window diagnostic if each missing window has its originating route cause.
+  const trajectory =
+    !simulation.complete &&
+    diagnosed.length &&
+    missingWindows.every(({ slice }) => slice.causes.length)
+      ? {
+          ...simulation,
+          causes: [
+            ...diagnosed,
+            ...simulation.causes.filter(
+              ({ input }) => input !== 'complete_demand_and_source_windows',
+            ),
+          ],
+        }
+      : simulation;
   const usableWh =
     store.nominal_wh === undefined || store.usable_fraction === undefined
       ? undefined

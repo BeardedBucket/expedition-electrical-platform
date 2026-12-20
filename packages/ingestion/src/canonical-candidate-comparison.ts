@@ -8,8 +8,9 @@ import type {
 import { isCanonicalQualifiedValue } from './qualified-values.js';
 import { artifactDigest } from './production-contracts.js';
 import { deterministicNormalizedValuesEqual } from './reviewed-semantic.js';
+import { sameCanonicalProduct } from './product-canonical-identity.js';
 
-interface ComparisonRow {
+export interface ComparisonRow {
   readonly target: string;
   readonly assertion_id?: string;
   readonly fact_ids: readonly string[];
@@ -18,7 +19,7 @@ interface ComparisonRow {
   readonly status: 'equivalent' | 'covered_by_richer_rating' | 'different' | 'no_comparable_claim';
 }
 
-interface CanonicalMember {
+export interface CanonicalMember {
   readonly path: string;
   readonly value: unknown;
 }
@@ -291,16 +292,14 @@ export function compareProductionCandidateToCanonical(
   sources: readonly ProductSource[],
 ) {
   const candidateIdentity = candidate.identity;
-  const requestedName = identityToken(candidateIdentity.model);
   const canonicalName = identityToken(canonical.model);
-  const requestedOrderCode = identityToken(candidateIdentity.manufacturer_part_number);
   const canonicalOrderCode = identityToken(canonical.part_number);
   const identityMatches =
-    identityToken(candidateIdentity.manufacturer) === identityToken(canonical.manufacturer) &&
-    requestedOrderCode === canonicalOrderCode &&
-    (requestedName === canonicalName ||
-      (!!canonicalOrderCode &&
-        (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
+    sameCanonicalProduct(candidateIdentity, canonical) &&
+    (!candidateIdentity.hardware_revision ||
+      !canonical.manufacturer_revision ||
+      identityToken(candidateIdentity.hardware_revision) ===
+        identityToken(canonical.manufacturer_revision));
   const rows: ComparisonRow[] = [];
   const result = {
     version: 'canonical-candidate-comparison.v4' as const,
