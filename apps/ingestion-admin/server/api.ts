@@ -715,12 +715,21 @@ export function createOperatorApi(
         const body = await jsonBody(req);
         if (
           Object.keys(body).some(
-            (k) => !['expected_review_snapshot', 'document_id', 'offset', 'query'].includes(k),
+            (k) =>
+              ![
+                'expected_review_snapshot',
+                'document_id',
+                'offset',
+                'query',
+                'review_questions_only',
+              ].includes(k),
           ) ||
           typeof body.expected_review_snapshot !== 'string' ||
           typeof body.document_id !== 'string' ||
           typeof body.offset !== 'number' ||
-          (body.query !== undefined && typeof body.query !== 'string')
+          (body.query !== undefined && typeof body.query !== 'string') ||
+          (body.review_questions_only !== undefined &&
+            typeof body.review_questions_only !== 'boolean')
         )
           throw new RequestError(400, 'Choose a retained document and evidence page.');
         if (!service.humanEvidence)
@@ -733,6 +742,9 @@ export function createOperatorApi(
             document_id: body.document_id,
             offset: body.offset,
             ...(typeof body.query === 'string' ? { query: body.query } : {}),
+            ...(typeof body.review_questions_only === 'boolean'
+              ? { review_questions_only: body.review_questions_only }
+              : {}),
           }),
         );
       }

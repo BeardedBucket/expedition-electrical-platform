@@ -50,7 +50,8 @@ export interface ReviewedSemanticInput {
     | 'engineering-ingestion-contract.v10'
     | 'engineering-ingestion-contract.v11'
     | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13';
+    | 'engineering-ingestion-contract.v13'
+    | 'engineering-ingestion-contract.v14';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -669,6 +670,17 @@ export const buildReviewedSemanticInterpretation = (
 };
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
+  buildAutomaticForSemanticRevision(
+    input.preparation_revision === 'engineering-ingestion-contract.v14'
+      ? { ...input, preparation_revision: 'engineering-ingestion-contract.v13' }
+      : input,
+  );
+
+// V14 adds citation-bound publication metadata. The semantic interpretation
+// of the resulting qualified observations uses the existing V13 vocabulary.
+const buildAutomaticForSemanticRevision = (
+  input: ReviewedSemanticInput,
+): readonly SemanticProposal[] =>
   input.preparation_revision === 'engineering-ingestion-contract.v5' ||
   input.preparation_revision === 'engineering-ingestion-contract.v6' ||
   input.preparation_revision === 'engineering-ingestion-contract.v7' ||
