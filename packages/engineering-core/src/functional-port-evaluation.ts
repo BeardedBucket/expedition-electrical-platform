@@ -1,4 +1,4 @@
-import { functionalUsesForPath } from './functional-path-use.js';
+import { functionalUseSupportsPath, functionalUsesForPath } from './functional-path-use.js';
 import { includesValue } from './installed-system-context.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { EngineeringEvaluationContext } from './evaluation-authority.js';
@@ -42,7 +42,15 @@ export function evaluateFunctionalPortRequirement(
     // access to the selected path's ratings. In particular, the bidirectional
     // battery port is the DC input during inversion and the output in charge.
     const pathScoped = Boolean(record?.engineering_profile?.source_specification?.assertion_basis);
-    if (pathScoped && path && path.from_port !== portId && path.to_port !== portId) return [];
+    if (
+      pathScoped &&
+      use.power_path_id &&
+      (!record ||
+        !path ||
+        !functionalUseSupportsPath(use, record, path.id) ||
+        (path.from_port !== portId && path.to_port !== portId))
+    )
+      return [];
     const active =
       use.power_path_id === undefined ||
       quantity !== 'power' ||

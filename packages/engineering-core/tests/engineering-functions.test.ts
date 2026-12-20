@@ -283,6 +283,19 @@ it('uses only the active port and exact configured AC setting on an inverter-cha
   expect(
     proof(fn.interfaces.find((i) => i.role === 'ac_input')!.port_id, 120, 120),
   ).toBeUndefined();
+  const mismatchedUse = operatingPoint(120, 120);
+  mismatchedUse.uses[0]!.mode = 'charging';
+  expect(
+    evaluateFunctionalPortRequirement(
+      mismatchedUse,
+      [{ id: 'unit', component_id: verified.id }],
+      [verified],
+      'unit',
+      path.from_port,
+      'voltage',
+      24,
+    ),
+  ).toBeUndefined();
   const passport = evaluateInstalledSystem(
     {
       assumptions: [],
