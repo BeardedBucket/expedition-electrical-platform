@@ -21,8 +21,10 @@ const kinds = [
   'charge_controller',
   'dc_converter',
   'battery',
+  'inverter',
   'inverter_charger',
   'monitor',
+  'load',
   'disconnect',
   'distribution',
 ];
@@ -523,6 +525,7 @@ const context = obj(
       enum: ['functional-rating-applicability.v1', 'functional-rating-applicability.v2'],
     },
     operating_point: { const: 'electrical-operating-point.v1' },
+    nameplate_binding: { const: 'battery-nameplate-reference.v1' },
     dc_returns: dcReturns,
     headroom_preferences: array(
       obj(

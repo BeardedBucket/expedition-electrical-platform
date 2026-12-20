@@ -13,7 +13,7 @@ import type {
 } from './contracts.js';
 import { validateProductCandidate } from './validation.js';
 import { isCanonicalQualifiedValue, qualifiedValueCollectionValid } from './qualified-values.js';
-import { canonicalIdForIdentity } from './product-canonical-identity.js';
+import { canonicalIdForIdentity, sameCanonicalProduct } from './product-canonical-identity.js';
 import { AC_OPERATION_COMPOSITION_REVISION } from './production-ac-service.js';
 import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import {
@@ -298,7 +298,23 @@ export const canonicalIdentityCollision = (
       (proposal.part_number !== null &&
         proposal.part_number !== undefined &&
         component.manufacturer === proposal.manufacturer &&
-        component.part_number === proposal.part_number),
+        component.part_number === proposal.part_number) ||
+      sameCanonicalProduct(
+        {
+          manufacturer:
+            typeof proposal.manufacturer === 'string' ? proposal.manufacturer : undefined,
+          model: typeof proposal.model === 'string' ? proposal.model : undefined,
+          manufacturer_part_number:
+            typeof proposal.part_number === 'string' ? proposal.part_number : undefined,
+        },
+        {
+          manufacturer:
+            typeof component.manufacturer === 'string' ? component.manufacturer : undefined,
+          model: typeof component.model === 'string' ? component.model : undefined,
+          part_number:
+            typeof component.part_number === 'string' ? component.part_number : undefined,
+        },
+      ),
   );
 
 const sourceRefsFor = (
@@ -867,6 +883,7 @@ const evaluateCandidatePromotion = (
   const proposalIdentity: JsonObject = {
     id: canonicalId,
     manufacturer: canonicalManufacturer,
+    model: canonicalModel,
     ...(candidate.identity.manufacturer_part_number !== undefined
       ? { part_number: candidate.identity.manufacturer_part_number }
       : {}),

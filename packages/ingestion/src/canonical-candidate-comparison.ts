@@ -8,8 +8,9 @@ import type {
 import { isCanonicalQualifiedValue } from './qualified-values.js';
 import { artifactDigest } from './production-contracts.js';
 import { deterministicNormalizedValuesEqual } from './reviewed-semantic.js';
+import { sameCanonicalProduct } from './product-canonical-identity.js';
 
-interface ComparisonRow {
+export interface ComparisonRow {
   readonly target: string;
   readonly assertion_id?: string;
   readonly fact_ids: readonly string[];
@@ -18,7 +19,7 @@ interface ComparisonRow {
   readonly status: 'equivalent' | 'covered_by_richer_rating' | 'different' | 'no_comparable_claim';
 }
 
-interface CanonicalMember {
+export interface CanonicalMember {
   readonly path: string;
   readonly value: unknown;
 }
@@ -108,6 +109,123 @@ const digest = (value: unknown): string | undefined => {
 
 const identityToken = (value: string | null | undefined) =>
   value?.trim().toLowerCase() || undefined;
+
+/** Compare only independently cited physical groups. Equal electrical domain
+ * or similar terminal names alone cannot migrate a fitted connection. Keep the
+ * existing graph and its authority intact even when endpoint identity agrees. */
+function physicalGroupComparison(
+  candidate: ProductCandidate,
+  canonical: ComponentLibraryRecord,
+  facts: readonly ProductFact[],
+  sources: readonly ProductSource[],
+) {
+  type Model = NonNullable<ComponentLibraryRecord['physical_connection_model']>;
+  const proposedValue = candidate.component_data.physical_connection_model as unknown as
+    Model | undefined;
+  const proposed =
+    Array.isArray(proposedValue?.groups) && Array.isArray(proposedValue?.terminals)
+      ? proposedValue
+      : undefined;
+  const existing = canonical.physical_connection_model;
+  const knownPorts = (Array.isArray(candidate.component_data.ports)
+    ? candidate.component_data.ports
+    : []) as unknown as NonNullable<ComponentLibraryRecord['ports']>;
+  const witness = (uri: unknown, hash: string | undefined, locator: unknown) =>
+    typeof uri === 'string' && hash && typeof locator === 'string' && locator.trim()
+      ? [JSON.stringify([uri, hash, locator])]
+      : [];
+  const sourceFor = (id: string) => {
+    const fact = facts.find((entry) => entry.id === id);
+    const source = sources.find((entry) => entry.id === fact?.source_id);
+    const hash = digest(source?.content_hash);
+    return witness(source?.uri, hash, fact?.source_locator?.fragment);
+  };
+  const canonicalSourceFor = (id: string) => [
+    ...(canonical.engineering_profile?.evidence ?? []).flatMap((entry) => {
+      const hash = digest(entry.source_digest);
+      return entry.id === id ? witness(entry.source_url, hash, entry.locator) : [];
+    }),
+    ...(canonical.source_refs ?? []).flatMap((entry) => {
+      const hash = digest(entry.content_hash);
+      const uri = entry.uri ?? entry.url;
+      return Array.isArray(entry.fact_ids) && entry.fact_ids.includes(id)
+        ? witness(uri, hash, entry.locator)
+        : [];
+    }),
+  ];
+  const exactGroup = (
+    model: Model,
+    group: Model['groups'][number],
+    editions: (id: string) => string[],
+  ) => {
+    const points = group.terminal_ids.map((id) => model.terminals.find((t) => t.point_id === id));
+    if (points.some((point) => !point?.label || point.conductor === 'unknown')) return [];
+    return points.map((point) => ({
+      id: point!.point_id,
+      role: JSON.stringify([point!.label, point!.conductor]),
+      editions: [...new Set(point!.source_fact_ids.flatMap(editions))].sort(),
+    }));
+  };
+  const proposals = (proposed?.groups ?? []).map((group) => {
+    const port = knownPorts.find((entry) => entry.id === group.port_id);
+    const points = exactGroup(proposed!, group, sourceFor);
+    const matches = (existing?.groups ?? []).flatMap((old) => {
+      const olderPort = canonical.ports?.find((entry) => entry.id === old.port_id);
+      if (
+        !port ||
+        !olderPort ||
+        olderPort.direction !== port.direction ||
+        olderPort.domain !== port.domain ||
+        group.domain !== old.domain ||
+        !points.length
+      )
+        return [];
+      const oldPoints = exactGroup(existing!, old, canonicalSourceFor);
+      if (oldPoints.length !== points.length) return [];
+      const oldRoles = new Map(oldPoints.map((point) => [point.role, point]));
+      if (
+        oldRoles.size !== oldPoints.length ||
+        new Set(points.map((point) => point.role)).size !== points.length
+      )
+        return [];
+      const correspondence = points.flatMap((point) => {
+        const current = oldRoles.get(point.role);
+        const common = point.editions.filter((edition) => current?.editions.includes(edition));
+        return current && common.length
+          ? [{ proposed: point.id, canonical: current.id, editions: common }]
+          : [];
+      });
+      return correspondence.length === points.length
+        ? [{ group: old.id, port: olderPort.id, points: correspondence }]
+        : [];
+    });
+    return { group: group.id, port: group.port_id, matches };
+  });
+  return {
+    proposed_groups: proposals.map((proposal) => {
+      const match = proposal.matches.length === 1 ? proposal.matches[0] : undefined;
+      const unique =
+        match &&
+        !proposals.some(
+          (other) =>
+            other !== proposal && other.matches.some((entry) => entry.group === match.group),
+        );
+      return {
+        proposed_group: proposal.group,
+        proposed_port: proposal.port ?? null,
+        status: unique ? ('exact_edition_correspondence' as const) : ('unresolved' as const),
+        ...(unique ? { correspondence: match } : {}),
+        ...(!unique
+          ? { reason: 'A unique exact-edition terminal group and port direction are required.' }
+          : {}),
+      };
+    }),
+    preserved_groups: existing?.groups.map((group) => group.id) ?? [],
+    preserved_connection_points: canonical.connection_points?.map((point) => point.id) ?? [],
+    preserved_relationships:
+      canonical.conductive_relationships?.map((relation) => relation.id) ?? [],
+  };
+}
 
 function pvReferenceCoverage(proposed: unknown, canonical: ComponentLibraryRecord) {
   const profile = canonical.engineering_profile;
@@ -289,27 +407,31 @@ export function compareProductionCandidateToCanonical(
   canonical: ComponentLibraryRecord,
   facts: readonly ProductFact[],
   sources: readonly ProductSource[],
+  physicalRelationshipReview = false,
 ) {
   const candidateIdentity = candidate.identity;
-  const requestedName = identityToken(candidateIdentity.model);
   const canonicalName = identityToken(canonical.model);
-  const requestedOrderCode = identityToken(candidateIdentity.manufacturer_part_number);
   const canonicalOrderCode = identityToken(canonical.part_number);
   const identityMatches =
-    identityToken(candidateIdentity.manufacturer) === identityToken(canonical.manufacturer) &&
-    requestedOrderCode === canonicalOrderCode &&
-    (requestedName === canonicalName ||
-      (!!canonicalOrderCode &&
-        (requestedName === canonicalOrderCode || canonicalName === canonicalOrderCode)));
+    sameCanonicalProduct(candidateIdentity, canonical) &&
+    (!candidateIdentity.hardware_revision ||
+      !canonical.manufacturer_revision ||
+      identityToken(candidateIdentity.hardware_revision) ===
+        identityToken(canonical.manufacturer_revision));
   const rows: ComparisonRow[] = [];
   const result = {
-    version: 'canonical-candidate-comparison.v4' as const,
+    version: physicalRelationshipReview
+      ? ('canonical-candidate-comparison.v5' as const)
+      : ('canonical-candidate-comparison.v4' as const),
     candidate_id: candidate.id,
     canonical_id: canonical.id,
     canonical_snapshot: artifactDigest(canonical),
     identity_matches: identityMatches,
     rows,
     canonical_only: [] as CanonicalMember[],
+    ...(identityMatches && physicalRelationshipReview
+      ? { physical_relationships: physicalGroupComparison(candidate, canonical, facts, sources) }
+      : {}),
   };
   if (!identityMatches) return result;
 

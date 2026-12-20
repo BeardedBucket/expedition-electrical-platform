@@ -478,19 +478,21 @@ export const evaluateInstalledPowerTopology = (
         : voltageMatches && observed.domain === dcKind(domain)
           ? 'satisfied'
           : 'blocked';
+    let voltageProof: ReturnType<typeof functionalPort>;
+    let frequencyProof: ReturnType<typeof functionalPort>;
     if (
       !currentSeriesBinding &&
       observed &&
       observed.voltage_v === undefined &&
       domain.nominal_voltage_v !== undefined
     ) {
-      const proof = functionalPort(
+      voltageProof = functionalPort(
         binding.instance_id,
         binding.port_id,
         'voltage',
         domain.nominal_voltage_v,
       );
-      if (proof) state = proof.status;
+      if (voltageProof) state = voltageProof.status;
       else {
         const contacts = contactBindings.get(binding.id);
         if (contacts?.length === 1) {
@@ -519,15 +521,19 @@ export const evaluateInstalledPowerTopology = (
         domain.frequency_hz === undefined
           ? undefined
           : includesValue(observed?.frequency_hz, domain.frequency_hz);
-      state = statusOf([
-        state,
+      frequencyProof =
         frequencyMatches === undefined
-          ? (functionalPort(
+          ? functionalPort(
               binding.instance_id,
               binding.port_id,
               'frequency',
               domain.frequency_hz ?? NaN,
-            )?.status ?? 'unresolved')
+            )
+          : undefined;
+      state = statusOf([
+        state,
+        frequencyMatches === undefined
+          ? (frequencyProof?.status ?? 'unresolved')
           : frequencyMatches
             ? 'satisfied'
             : 'blocked',
@@ -538,6 +544,18 @@ export const evaluateInstalledPowerTopology = (
     // not interpret those contexts; their presence prevents a complete assertion.
     if (hasContextualPortLimits(observed, separateRecommendations))
       state = statusOf([state, 'unresolved']);
+    const functionalProofs = component.engineering_profile?.source_specification?.assertion_basis
+      ? [voltageProof, frequencyProof].filter((proof) => proof !== undefined)
+      : [];
+    // Source fact IDs belong to the nested functional proof. Passport evidence
+    // references resolve through consumed canonical fields in this evaluation.
+    if (functionalProofs.length)
+      consume(
+        component,
+        'engineering_profile.functional_model',
+        component.engineering_profile?.functional_model,
+        factIds,
+      );
     if (separateRecommendations)
       for (const constraint of observed?.constraints ?? []) {
         if (constraint.kind !== 'recommended_range' || !constraint.range) continue;
@@ -559,7 +577,11 @@ export const evaluateInstalledPowerTopology = (
             ? 'port_domain_incompatible'
             : 'port_domain_evidence_missing',
         'Port compatibility uses explicit nominal domain and port-specific facts; absent or context-qualified ratings remain unresolved.',
-        { binding, domain },
+        {
+          binding,
+          domain,
+          ...(functionalProofs.length ? { functional_proofs: functionalProofs } : {}),
+        },
         factIds,
       ),
     );

@@ -254,6 +254,8 @@ export function engineeringProfileErrors(input: unknown): string[] {
         : contract?.id;
     if (!f || !contract || expectedProperty !== b.property_id)
       errors.push('Foreign/unknown engineering property binding');
+    else if (f.engineering_use === 'source_support_only')
+      errors.push('Source support alone cannot supply an engineering property binding');
     else {
       const assessment = qualifyEngineeringProperty(
         f,

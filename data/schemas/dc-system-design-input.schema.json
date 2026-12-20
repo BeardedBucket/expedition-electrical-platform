@@ -19,6 +19,7 @@
     "recommendation_context"
   ],
   "properties": {
+    "dispatch_diagnostic_basis": { "const": "dc-dispatch-diagnostics.v1" },
     "port_constraint_interpretation": { "const": "logical-port-recommendations.v1" },
     "published_rating_basis": {
       "enum": ["published-rating-applicability.v1", "published-rating-applicability.v2"]

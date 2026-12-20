@@ -77,8 +77,10 @@ export type EngineeringFunctionKind =
   | 'charge_controller'
   | 'dc_converter'
   | 'battery'
+  | 'inverter'
   | 'inverter_charger'
   | 'monitor'
+  | 'load'
   | 'disconnect'
   | 'distribution';
 export interface EngineeringFunction {
@@ -249,6 +251,7 @@ export interface FunctionalEngineeringContext {
   dc_returns?: DcReturnNetwork;
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
+  nameplate_binding?: 'battery-nameplate-reference.v1';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
@@ -376,8 +379,10 @@ const kinds: Record<string, EngineeringFunctionKind> = {
   converter: 'dc_converter',
   battery: 'battery',
   multifunction: 'inverter_charger',
+  inverter: 'inverter',
   dccharger: 'charge_controller',
   monitor: 'monitor',
+  load: 'load',
   switch: 'disconnect',
   distribution: 'distribution',
 };
@@ -386,8 +391,10 @@ const capability: Record<EngineeringFunctionKind, CapabilityType> = {
   charge_controller: 'charging',
   dc_converter: 'dc_to_dc_conversion',
   battery: 'energy_storage',
+  inverter: 'inversion',
   inverter_charger: 'inversion',
   monitor: 'monitoring',
+  load: 'load_consumption',
   disconnect: 'distribution',
   distribution: 'distribution',
 };
@@ -662,6 +669,10 @@ const interfaceRoles: Record<
     ['output', 'dc', 'output'],
   ],
   battery: [['battery', 'dc', 'bidirectional']],
+  inverter: [
+    ['input', 'dc', 'input'],
+    ['ac_output', 'ac', 'output'],
+  ],
   inverter_charger: [
     ['battery', 'dc', 'bidirectional'],
     ['ac_input', 'ac', 'input'],
@@ -671,6 +682,7 @@ const interfaceRoles: Record<
     ['supply', 'dc', 'input'],
     ['sense', 'dc', 'input'],
   ],
+  load: [['supply', 'dc', 'input']],
   disconnect: [
     ['contact_a', 'dc', 'bidirectional'],
     ['contact_b', 'dc', 'bidirectional'],
@@ -789,7 +801,9 @@ export function prepareFunctionalProduct(
         (f) =>
           f.quantity === 'input_voltage_range' &&
           f.direction === 'input' &&
-          f.electrical_domain === 'dc',
+          f.electrical_domain === 'dc' &&
+          (!draft.assertion_basis ||
+            ['all', 'charge', 'charging', 'vehicle_charging', 'solar_charging'].includes(f.mode)),
       );
       const modes = [...new Set(inputFacts.map((f) => f.mode))];
       if (modes.length > 1) {
@@ -807,6 +821,10 @@ export function prepareFunctionalProduct(
             source_fact_ids: inputFacts.filter((f) => f.mode === mode).map((f) => f.id),
             physical_terminal_status: 'unknown',
           });
+      } else if (draft.assertion_basis && modes.length === 1 && modes[0] !== 'all') {
+        const input = interfaces.find((entry) => entry.role === 'input')!;
+        input.source_mode = modes[0];
+        input.source_fact_ids = inputFacts.map((fact) => fact.id);
       }
     }
     if (preparation && preparation.version !== 'functional-product-preparation.v2')
@@ -996,6 +1014,15 @@ export function prepareFunctionalProduct(
           };
         });
     }
+    if (f.kind === 'inverter')
+      return [
+        {
+          id: f.id + '.invert',
+          capability_id: f.id,
+          from_port: port('input'),
+          to_port: port('ac_output'),
+        },
+      ];
     if (f.kind === 'inverter_charger') {
       const transfer = draft.facts.some((f) =>
         ['transfer_current', 'transfer_capacity'].includes(f.quantity),
@@ -1953,7 +1980,8 @@ export function evaluateFunctionalDiagnostic(
     ) =>
       facts(quantities, domain).filter(
         (f) =>
-          (!context.rating_applicability || functionalRatingMode(f, use, fn.kind) === true) &&
+          (!(context.rating_applicability || draft.assertion_basis) ||
+            functionalRatingMode(f, use, fn.kind) === true) &&
           qualified(f) &&
           (!bases || bases.includes(f.basis)),
       );
@@ -2192,24 +2220,48 @@ export function evaluateFunctionalDiagnostic(
         } else if (limitScope !== 'qualified_source_curve_at_actual_point') q = undefined;
       }
       const v = q?.value;
+      // Disagreement is evaluated at the requested point. Retain the complete
+      // set of applicable publications and compare each; no replacement range
+      // or preferred edition is inferred. A disputed point earns no credit.
+      const competing =
+        v === undefined &&
+        actual !== undefined &&
+        direction === 'within' &&
+        draft.assertion_basis === 'reviewed-source-assertions.v1'
+          ? select(quantities, domain, bases).map((fact) => ({
+              fact_id: fact.id,
+              value: fact.normalized.value,
+              comparison: within(actual, fact.normalized.value) ?? null,
+            }))
+          : [];
+      const agreement =
+        competing.length > 1 &&
+        typeof competing[0]?.comparison === 'boolean' &&
+        competing.every((entry) => entry.comparison === competing[0]!.comparison)
+          ? competing[0]!.comparison
+          : undefined;
+      const compared = competing.length > 1 ? competing : [];
+      const comparisonIds = q?.ids ?? compared.map((entry) => entry.fact_id);
       const test =
-        actual === undefined || v === undefined
-          ? undefined
-          : direction === 'within'
-            ? within(actual, v)
-            : typeof v === 'number'
-              ? direction === 'max'
-                ? actual <= v
-                : actual >= v
-              : typeof v === 'object' && 'min' in v
+        v === undefined
+          ? agreement
+          : actual === undefined
+            ? undefined
+            : direction === 'within'
+              ? within(actual, v)
+              : typeof v === 'number'
                 ? direction === 'max'
-                  ? actual <= v.max
-                  : actual >= v.min
-                : undefined;
+                  ? actual <= v
+                  : actual >= v
+                : typeof v === 'object' && 'min' in v
+                  ? direction === 'max'
+                    ? actual <= v.max
+                    : actual >= v.min
+                  : undefined;
       const trace = context.rating_applicability
         ? functionalRatingTrace(
             facts(quantities, domain),
-            q?.ids ?? [],
+            comparisonIds,
             use,
             fn.kind,
             actual,
@@ -2227,21 +2279,28 @@ export function evaluateFunctionalDiagnostic(
           ? 'The exact operating point exceeds an independently applicable published hard restriction.'
           : hardHolds.length && test === true
             ? 'Applicability of an independent mandatory source restriction remains unresolved.'
-            : q
-              ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
-              : 'Source rating absent, contradictory, unqualified, or context not supplied',
+            : compared.length
+              ? agreement === undefined
+                ? 'Applicable source assertions disagree at this operating point.'
+                : 'Every applicable source assertion yields the same comparison at this point.'
+              : q
+                ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
+                : 'Source rating absent, contradictory, unqualified, or context not supplied',
         hardLimits.length || hardHolds.length
-          ? [...new Set([...hardLimits, ...hardHolds, ...(q?.ids ?? [])])]
-          : (q?.ids ?? facts(quantities, domain).map((f) => f.id)),
+          ? [...new Set([...hardLimits, ...hardHolds, ...comparisonIds])]
+          : comparisonIds.length
+            ? comparisonIds
+            : facts(quantities, domain).map((f) => f.id),
         {
           actual: actual ?? null,
           source: v ?? null,
+          ...(compared.length ? { source_comparisons: compared } : {}),
           ...(context.headroom_preferences ? { comparison: direction } : {}),
           ...(limitScope === 'published_property' ? {} : { limit_scope: limitScope }),
         },
         hardHolds.length && test === true && !hardLimits.length
           ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
-          : hardLimits.length || q
+          : hardLimits.length || q || agreement !== undefined
             ? undefined
             : facts(quantities, domain).length
               ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
@@ -2608,7 +2667,8 @@ export function evaluateFunctionalDiagnostic(
     }
     if (
       (['dc_converter', 'charge_controller'].includes(fn.kind) ||
-        (fn.kind === 'inverter_charger' && ['inversion', 'inverting'].includes(use.mode ?? ''))) &&
+        (['inverter', 'inverter_charger'].includes(fn.kind) &&
+          normalizedMode(use.mode ?? '') === 'inversion')) &&
       use.output_power_w !== undefined &&
       use.output_power_w > 0 &&
       use.input_voltage_v !== undefined &&
@@ -2646,8 +2706,20 @@ export function evaluateFunctionalDiagnostic(
     }
     if (fn.kind === 'charge_controller' && !conditionalMode) {
       inputV();
-      outputV();
+      const outputEnvelope = outputV();
+      // A controller's allowed battery-terminal voltage is independently
+      // useful. It does not prove which regulated charge profile is available.
+      if (draft.assertion_basis && facts(['battery_operating_voltage_range'], 'dc').length)
+        bound(
+          'battery_terminal_voltage',
+          ['battery_operating_voltage_range'],
+          use.output_voltage_v,
+          'within',
+          'dc',
+        );
       current(['charge_current']);
+      if (draft.assertion_basis && facts(['output_current_max'], 'dc').length)
+        bound('maximum_output_current', ['output_current_max'], use.current_a, 'max', 'dc');
       // This is the range of allowed configuration values. A setpoint does
       // not establish available output current, thermal capacity or battery
       // acceptance, which retain their own checks.
@@ -2666,7 +2738,10 @@ export function evaluateFunctionalDiagnostic(
         );
       const chargeRating = value(['charge_current']);
       const supportedWatts =
-        chargeRating && numeric(chargeRating.value) && use.output_voltage_v !== undefined
+        chargeRating &&
+        numeric(chargeRating.value) &&
+        use.output_voltage_v !== undefined &&
+        (!draft.assertion_basis || within(use.output_voltage_v, outputEnvelope?.value) === true)
           ? calculation(
               use.id + '.regulated_power_limit',
               'Pregulated_supported = source_charge_current * actual_output_voltage',
@@ -2984,9 +3059,44 @@ export function evaluateFunctionalDiagnostic(
           );
       }
     }
-    if (fn.kind === 'inverter_charger') {
+    if (fn.kind === 'load') {
       inputV();
-      const inversion = use.mode === 'inversion' || use.mode === 'inverting';
+      if (use.input_voltage_v !== undefined && facts(['nominal_voltage'], 'dc').length)
+        bound('nominal_supply_class', ['nominal_voltage'], use.input_voltage_v, 'within', 'dc');
+      if (use.current_a !== undefined && facts(['input_current_max'], 'dc').length)
+        bound('load_input_current', ['input_current_max'], use.current_a, 'max', 'dc');
+    }
+    if (draft.assertion_basis && (use.mode === 'standby' || use.mode === 'no_load')) {
+      const quantity = use.mode + '_current_less_than';
+      const limit = value([quantity], 'dc');
+      const voltage = use.input_voltage_v;
+      const watts = use.baseline_input_power_w;
+      const actual =
+        voltage && voltage > 0 && watts !== undefined ? (watts / voltage) * 1000 : undefined;
+      if (facts([quantity], 'dc').length)
+        add(
+          use.id + '.' + use.mode + '_input_current',
+          use.id,
+          actual === undefined || !numeric(limit?.value) ? undefined : actual < limit.value,
+          'Compared the independently declared DC input budget with the published strict limit for this exact device state.',
+          limit?.ids ?? [],
+          { actual_ma: actual ?? null, source_limit_ma: limit?.value ?? null },
+        );
+    }
+    if (fn.kind === 'inverter' || fn.kind === 'inverter_charger') {
+      const standalone = fn.kind === 'inverter';
+      const inversion = normalizedMode(use.mode ?? '') === 'inversion';
+      if (standalone && !inversion) {
+        add(
+          use.id + '.mode',
+          use.id,
+          undefined,
+          'The selected standalone inverter only supplies an inversion interpretation',
+          fn.source_fact_ids,
+        );
+        continue;
+      }
+      inputV();
       if (use.frequency_hz !== undefined) {
         // A range published for a selected setting owns this predicate. An
         // unconfirmed setting or out-of-scope range cannot fall back to the
@@ -3116,7 +3226,7 @@ export function evaluateFunctionalDiagnostic(
           undefined,
           'Select inversion, charging or bypass for the exact single physical device',
         );
-      if (use.bypass_load_a !== undefined || use.charger_input_a !== undefined) {
+      if (!standalone && (use.bypass_load_a !== undefined || use.charger_input_a !== undefined)) {
         const loaded = use.efficiency_assumption;
         const pointInput =
           use.output_power_w !== undefined &&
@@ -3212,11 +3322,7 @@ export function evaluateFunctionalDiagnostic(
           'ac',
         );
       }
-      const bond = value(
-        use.mode === 'inversion' || use.mode === 'inverting'
-          ? ['neutral_bond_inverting']
-          : ['neutral_bond_charging'],
-      );
+      const bond = value(inversion ? ['neutral_bond_inverting'] : ['neutral_bond_charging']);
       const expectedBond =
         bond && typeof bond.value === 'string'
           ? /\bopens?\b/i.test(bond.value)

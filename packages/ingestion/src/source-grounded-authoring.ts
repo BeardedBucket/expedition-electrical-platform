@@ -5,6 +5,11 @@ import {
 } from '@expedition/engineering-core/source-grounded-draft';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
+import {
+  authoredSourceInventory,
+  reconcileAuthoredSourceInventory,
+  type AuthoredSourceCoverage,
+} from './authored-source-inventory.js';
 
 export interface AuthoredSourceProof {
   source_id: string;
@@ -17,9 +22,10 @@ export interface AuthoredDraftProposal {
   version: 'authored-draft-proposal.v1';
   draft: SourceGroundedDraft;
   proofs: AuthoredSourceProof[];
+  source_coverage?: AuthoredSourceCoverage;
 }
 export interface AuthoredDraftImport {
-  version: 'authored-draft-import.v1';
+  version: 'authored-draft-import.v1' | 'authored-draft-import.v2';
   proposal: AuthoredDraftProposal;
   proposal_digest: string;
   preparation_digest: string;
@@ -28,6 +34,7 @@ export interface AuthoredDraftImport {
   authority: 'codex_prepared_unreviewed';
   /** Owned private snapshots keep history replayable after source/semantic recovery. */
   supporting_preparations: ProductionIngestWorkflowResult[];
+  source_inventory_digest?: string;
 }
 const closed = (raw: unknown, keys: string[]) => {
   if (
@@ -51,7 +58,7 @@ export function validateAuthoredDraftProposal(
   preparation: ProductionIngestWorkflowResult,
   supporting: readonly ProductionIngestWorkflowResult[] = [],
 ): AuthoredDraftProposal {
-  closed(raw, ['version', 'draft', 'proofs']);
+  closed(raw, ['version', 'draft', 'proofs', 'source_coverage']);
   const p = raw as AuthoredDraftProposal;
   if (p.version !== 'authored-draft-proposal.v1' || !Array.isArray(p.proofs))
     throw Error('Unsupported authored proposal');
@@ -135,6 +142,23 @@ export function validateAuthoredDraftProposal(
     throw Error('Unused source proof');
   return JSON.parse(JSON.stringify({ ...p, draft })) as AuthoredDraftProposal;
 }
+
+export function authoredDraftCoverage(
+  proposal: AuthoredDraftProposal,
+  preparation: ProductionIngestWorkflowResult,
+  supporting: readonly ProductionIngestWorkflowResult[],
+  prior: readonly AuthoredDraftImport[] = [],
+) {
+  return reconcileAuthoredSourceInventory(
+    authoredSourceInventory(
+      [preparation, ...supporting],
+      prior.map((entry) => entry.proposal.draft),
+    ),
+    proposal.draft,
+    proposal.source_coverage,
+  );
+}
+
 export function validateAuthoredImports(
   imports: readonly AuthoredDraftImport[],
   preparations: readonly ProductionIngestWorkflowResult[],
@@ -144,7 +168,7 @@ export function validateAuthoredImports(
     new Set(imports.map((i) => i.proposal_digest)).size !== imports.length
   )
     throw Error('Duplicate/invalid authored history');
-  for (const i of imports) {
+  for (const [index, i] of imports.entries()) {
     closed(i, [
       'version',
       'proposal',
@@ -154,6 +178,7 @@ export function validateAuthoredImports(
       'recorded_at',
       'authority',
       'supporting_preparations',
+      'source_inventory_digest',
     ]);
     if (!Array.isArray(i.supporting_preparations))
       throw Error('Missing owned source preparation snapshots');
@@ -163,12 +188,26 @@ export function validateAuthoredImports(
     if (
       !p ||
       !/^[a-f0-9]{64}$/.test(i.base_job_version) ||
-      i.version !== 'authored-draft-import.v1' ||
+      !['authored-draft-import.v1', 'authored-draft-import.v2'].includes(i.version) ||
       i.authority !== 'codex_prepared_unreviewed' ||
       !Number.isFinite(Date.parse(i.recorded_at)) ||
       artifactDigest(validateAuthoredDraftProposal(i.proposal, p, i.supporting_preparations)) !==
         i.proposal_digest
     )
       throw Error('Invalid authored history binding');
+    if (i.version === 'authored-draft-import.v2') {
+      const coverage = authoredDraftCoverage(
+        i.proposal,
+        p,
+        i.supporting_preparations,
+        imports.slice(0, index),
+      );
+      if (
+        coverage.digest !== i.source_inventory_digest ||
+        (i.proposal.draft.product.role_proposal && coverage.missing.length)
+      )
+        throw Error('Authored draft no longer reconciles its retained source inventory');
+    } else if (i.source_inventory_digest !== undefined)
+      throw Error('Unexpected historical inventory');
   }
 }

@@ -74,6 +74,8 @@ type PowerConsumptionContext = {
   readonly supply_voltage_v?: number;
   readonly measurement_basis?: 'typical' | 'nominal' | 'maximum' | 'minimum' | 'quiescent';
   readonly electrical_domain?: 'ac' | 'dc';
+  /** Named source-defined accessories. Unspecified means unobserved, not absent. */
+  readonly accessories?: Readonly<Record<string, 'present' | 'absent'>>;
 };
 
 /** Nonempty source conditions; whole-device off cannot have its display on. */

@@ -4,6 +4,7 @@ import type { DcDesignInput } from '../src/dc-system-design.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { missionAcReference, missionReference } from './fixtures/mission-design-products.js';
+import { designConverter } from './fixtures/dc-design-products.js';
 
 const fitted = (input: DcDesignInput) => {
   const artifact = designDcSystems(input);
@@ -36,6 +37,44 @@ function findings(input: ReturnType<typeof fitted>['candidate']) {
     ).values(),
   ];
 }
+
+it('attributes missing scheduled load power to the selected conversion route', () => {
+  const original = missionReference({
+    id: 'fictional-converter-hold',
+    horizon_h: 1,
+    initialAboveReserveWh: 800,
+  });
+  const {
+    efficiency_fraction: _,
+    engineering_verification_history: _verification,
+    ...published
+  } = designConverter(24, 12, 'dc_to_dc_conversion');
+  const converter = verifySyntheticRecord(published);
+  const result = designDcSystems({
+    ...original,
+    loads: original.loads.map((load) => ({ ...load, voltage_v: 12 })),
+    fixed_equipment: [
+      ...original.fixed_equipment,
+      { role: 'conversion', load_id: original.loads[0]!.id, component_id: converter.id },
+    ],
+    catalog: [...original.catalog.filter((record) => record.id !== converter.id), converter],
+  });
+  const candidate = result.candidates[0]!;
+  expect(candidate).toMatchObject({
+    status: 'unresolved',
+    energy: {
+      complete: false,
+      causes: [
+        {
+          code: 'manufacturer_fact_missing',
+          subject: converter.id,
+          input: 'path.loaded_efficiency_fraction',
+        },
+      ],
+    },
+  });
+  expect(parseDcDesign(JSON.stringify(result)).result_digest).toBe(result.result_digest);
+});
 
 it('evaluates an advisory storage margin on compatible fitted missions with different capacity', () => {
   const fixture = missionReference({

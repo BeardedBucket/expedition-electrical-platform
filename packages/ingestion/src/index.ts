@@ -55,6 +55,7 @@ export * from './native-model-grid.js';
 export * from './tracker-reference-preparation.js';
 export * from './engineering-profile-adjudication.js';
 export * from './source-grounded-authoring.js';
+export * from './authored-source-inventory.js';
 export * from './authored-component-projection.js';
 export * from './authored-fact-review.js';
 export * from './authored-admission.js';

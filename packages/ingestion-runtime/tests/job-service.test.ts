@@ -22,6 +22,10 @@ import { evaluateFunctionalEngineering } from '../../engineering-core/src/functi
 import { evaluateFunctionalPortRequirement } from '../../engineering-core/src/functional-port-evaluation.js';
 import { compareEngineeringProperty } from '../../engineering-core/src/qualified-engineering-properties.js';
 import { evaluateInstalledSystem } from '../../engineering-core/src/engineering-passport.js';
+import { generateArchitectures } from '../../engineering-core/src/architecture-generation.js';
+import { evaluateProductSelection } from '../../engineering-core/src/product-selection.js';
+import { bindProductSelection } from '../../engineering-core/src/product-selection-handoff.js';
+import type { FunctionalEngineeringContext } from '../../engineering-core/src/engineering-functions.js';
 import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/engineering-proof.js';
 import { completeSyntheticEnergyFixture } from '../../engineering-core/tests/fixtures/operational-products.js';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
@@ -37,6 +41,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  reconcileAuthoredEngineeringScope,
   type AuthoredDraftProposal,
   type AuthoredFactDecision,
   promoteCandidate,
@@ -312,11 +317,31 @@ const createReviewReady = async (runtime: IngestionJobService) => {
   return ready;
 };
 
+async function accountForFixtureSource(
+  runtime: IngestionJobService,
+  jobId: string,
+  version: string,
+  proposal: AuthoredDraftProposal,
+) {
+  const { source_coverage } = await runtime.previewAuthoredDraft(jobId, version, proposal);
+  proposal.source_coverage = {
+    inventory_digest: source_coverage.digest,
+    dispositions: source_coverage.missing.map((assertion) => ({
+      assertion,
+      outcome: 'withheld',
+      rationale:
+        'The fictional fixture tests the explicitly authored scope; keep the separate prepared observation out of this approval.',
+    })),
+  };
+}
+
 async function admitAuthoredFixture(
   prepared: ReviewReadyProductionIngest,
   proposal: AuthoredDraftProposal,
   batteryPublicationFields?: import('@expedition/ingestion').AuthoredAdmissionRequest['battery_publication_fields'],
   auxiliaryFactIds: string[] = [],
+  withheldFactIds: string[] = [],
+  completeReview = false,
 ) {
   const storage = await root();
   const { runtime } = service(storage, prepared);
@@ -325,6 +350,12 @@ async function admitAuthoredFixture(
   const job = await runtime.prepareJob(created.id);
   assertReviewReady(job);
   const before = await store.loadVersioned(job.id);
+  if (completeReview) {
+    await expect(runtime.importAuthoredDraft(job.id, before.version, proposal)).rejects.toThrow(
+      'Whole-product draft omits retained source assertions',
+    );
+  }
+  await accountForFixtureSource(runtime, job.id, before.version, proposal);
   let operatorImport: { preview: unknown; attachment: unknown } | undefined;
   if (batteryPublicationFields) {
     const file = join(await root(), 'source-interpretation.json');
@@ -368,23 +399,48 @@ async function admitAuthoredFixture(
   const selected = async () => {
     const { job: saved, version } = await store.loadVersioned(job.id);
     const entry = saved.authored_draft_imports!.at(-1)!;
+    const options = withheldFactIds.map((fact_id) => ({
+      fact_id,
+      rationale: 'Deliberately withheld from this approved comparison.',
+    }));
+    const scope = completeReview
+      ? reconcileAuthoredEngineeringScope(entry, saved.authored_fact_reviews ?? [], options)
+      : undefined;
     return {
       expected_job_version: version,
       proposal_digest: entry.proposal_digest,
       review_snapshot: authoredReviewSnapshot(job.id, entry, saved.authored_fact_reviews ?? []),
-      engineering_fact_ids: facts
-        .filter(({ quantity }) => quantity !== 'supported_function')
-        .map(({ id }) => id),
+      engineering_fact_ids:
+        scope?.engineering_fact_ids ??
+        facts
+          .filter(
+            ({ id, quantity }) =>
+              quantity !== 'supported_function' && !withheldFactIds.includes(id),
+          )
+          .map(({ id }) => id),
+      ...(scope
+        ? {
+            engineering_scope: {
+              version: 'reviewed-engineering-scope.v1' as const,
+              exclusions: options,
+            },
+          }
+        : {}),
       ...(batteryPublicationFields ? { battery_publication_fields: batteryPublicationFields } : {}),
       ...(auxiliaryFactIds.length ? { auxiliary_function_fact_ids: auxiliaryFactIds } : {}),
     };
   };
-  const imported = await selected();
+  const { job: importedJob, version: importedVersion } = await store.loadVersioned(job.id);
+  const importedEntry = importedJob.authored_draft_imports!.at(-1)!;
   await runtime.reviewAuthoredFacts(job.id, {
     version: 'authored-fact-review-request.v1',
-    expected_job_version: imported.expected_job_version,
-    expected_snapshot: imported.review_snapshot,
-    proposal_digest: imported.proposal_digest,
+    expected_job_version: importedVersion,
+    expected_snapshot: authoredReviewSnapshot(
+      job.id,
+      importedEntry,
+      importedJob.authored_fact_reviews ?? [],
+    ),
+    proposal_digest: importedEntry.proposal_digest,
     actor_label: 'Fictional publication reviewer',
     decisions: facts.map(({ id }) => ({
       fact_id: id,
@@ -394,7 +450,67 @@ async function admitAuthoredFixture(
       prior_decision_digest: null,
     })),
   });
-  const selection = await selected();
+  let selection = await selected();
+  if (completeReview && selection.engineering_fact_ids.length > 1) {
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...selection,
+        engineering_fact_ids: selection.engineering_fact_ids.slice(1),
+      }),
+    ).rejects.toThrow('Engineering selection differs from the reviewed scope');
+    await expect(
+      runtime.previewAuthoredProductAdmission(job.id, {
+        ...selection,
+        engineering_scope: undefined,
+        engineering_fact_ids: selection.engineering_fact_ids.slice(1),
+      }),
+    ).rejects.toThrow('Engineering selection differs from the reviewed scope');
+    const derived = await runtime.previewAuthoredProductAdmission(job.id, {
+      ...selection,
+      engineering_fact_ids: undefined,
+    });
+    expect(derived.engineeringScope?.engineering_fact_ids).toEqual(
+      [...selection.engineering_fact_ids].sort(),
+    );
+    const withdrawn = selection.engineering_fact_ids.at(-1)!;
+    const reviseSource = async (outcome: 'accept' | 'reject') => {
+      const snapshot = await selected();
+      const saved = await store.load(job.id);
+      const progress = authoredReviewProgress(
+        saved.authored_draft_imports!.at(-1)!,
+        saved.authored_fact_reviews ?? [],
+      );
+      await runtime.reviewAuthoredFacts(job.id, {
+        version: 'authored-fact-review-request.v1',
+        expected_job_version: snapshot.expected_job_version,
+        expected_snapshot: snapshot.review_snapshot,
+        proposal_digest: snapshot.proposal_digest,
+        actor_label: 'Synthetic source revision reviewer',
+        decisions: [
+          {
+            fact_id: withdrawn,
+            outcome,
+            applicability: outcome === 'accept' ? 'exact_model' : 'not_applicable',
+            rationale:
+              'Exercise explicit withdrawal and replacement of the exact fictional source decision.',
+            prior_decision_digest: progress.find((row) => row.fact.id === withdrawn)!.review!
+              .decision_digest,
+          },
+        ],
+      });
+    };
+    await reviseSource('reject');
+    await expect(runtime.previewAuthoredProductAdmission(job.id, selection)).rejects.toThrow(
+      /job version is stale/,
+    );
+    const afterWithdrawal = await runtime.previewAuthoredProductAdmission(job.id, {
+      ...(await selected()),
+      engineering_fact_ids: undefined,
+    });
+    expect(afterWithdrawal.engineeringScope?.engineering_fact_ids).not.toContain(withdrawn);
+    await reviseSource('accept');
+    selection = await selected();
+  }
   if (auxiliaryFactIds.length) {
     await expect(
       runtime.previewAuthoredProductAdmission(job.id, {
@@ -471,6 +587,8 @@ async function admitAuthoredHtmlFixture({
   format,
   auxiliaryFactIds = [],
   localFunctionId,
+  withheldFactIds = [],
+  completeReview = false,
 }: {
   manufacturer: string;
   model: string;
@@ -482,6 +600,8 @@ async function admitAuthoredHtmlFixture({
   format: 'table' | 'metadata';
   auxiliaryFactIds?: string[];
   localFunctionId?: string;
+  withheldFactIds?: string[];
+  completeReview?: boolean;
 }) {
   const prepared = await prepareHtmlProduct(
     model,
@@ -563,10 +683,203 @@ async function admitAuthoredHtmlFixture({
       },
     ],
   };
-  return admitAuthoredFixture(prepared, proposal, undefined, auxiliaryFactIds.map(factId));
+  return admitAuthoredFixture(
+    prepared,
+    proposal,
+    undefined,
+    auxiliaryFactIds.map(factId),
+    withheldFactIds.map(factId),
+    completeReview,
+  );
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('binds a published reference nameplate to selection and installed nominal storage', async () => {
+    const reference = [
+      { key: 'reference_temperature_c', value: 25, unit: 'degC' },
+      { key: 'reference_discharge_rate_max', value: 1, unit: 'C-rate' },
+    ];
+    const product = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Reach Storage',
+      model: 'Reach 24',
+      code: 'RS-24',
+      role: 'battery',
+      format: 'table',
+      rows: [
+        ['Function', '24 V rechargeable storage with one DC battery pair.'],
+        ['Nameplate', 'At 25 °C and up to 1C, the nominal values are 100 Ah and 2400 Wh.'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+        ['nominal', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'],
+        ['capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional', reference],
+        ['energy', 'energy', 2400, 'Wh', 'nominal', 'bidirectional', reference],
+        ['current', 'discharge_current', 20, 'A', 'continuous', 'output'],
+      ],
+      ports: [
+        {
+          id: 'pair',
+          label: 'Battery pair',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['current'],
+        },
+      ],
+    });
+    expect(product.verified.battery?.nominal_energy_wh).toBeUndefined();
+    expect(product.verified.battery?.nominal_capacity_ah).toBeUndefined();
+    const compare = (record: ComponentLibraryRecord, temperature: number, minimum: number) => {
+      const generation = generateArchitectures({
+        schema_version: '2.0.0',
+        assumptions: [],
+        requirements: {
+          id: 'reference-only',
+          fixed_house_voltage_v: 24,
+          loads: [
+            { id: 'demand', domain: { kind: 'dc', nominal_voltage_v: 24 }, required_power_w: 60 },
+          ],
+          storage: { required: true, minimum_nominal_energy_wh: minimum },
+          charging_sources: [],
+          operating_point: {
+            version: 'engineering-operating-point.v1',
+            coincident_load_ids: ['demand'],
+            external_supplies: [],
+          },
+        },
+      });
+      const context: FunctionalEngineeringContext = {
+        version: 'functional-engineering.v2',
+        uses: [
+          {
+            id: 'battery',
+            instance_id: 'storage',
+            function_id: 'function.battery',
+            mode: 'discharge',
+            conditions: [
+              { key: 'nameplate_reference_temperature_c', value: temperature, unit: 'degC' },
+              { key: 'nameplate_reference_discharge_rate', value: 0.5, unit: 'C-rate' },
+            ],
+          },
+        ],
+      };
+      const selected = evaluateProductSelection({
+        schema_version: '1.0.0',
+        generation,
+        candidate_id: generation.candidates[0]!.id,
+        corpus: [record],
+        fixed_existing: [],
+        assemblies: [],
+        functional_engineering: {
+          context,
+          instances: [{ id: 'storage', role_id: 'storage', component_id: record.id }],
+        },
+      });
+      const binding = selected.roles
+        .find(({ role }) => role.id === 'storage')!
+        .candidates.flatMap(({ bindings }) => bindings)
+        .find(({ witness }) => Object.values(witness.interfaces).includes('source.pair'))!;
+      const gate = binding.gates.find(
+        ({ constraint }) => constraint.kind === 'minimum_nominal_storage_energy',
+      );
+      return { selected, context, binding, gate };
+    };
+    const accepted = compare(product.verified, 25, 2400);
+    expect(accepted.gate).toMatchObject({
+      truth: 'YES',
+      functional_proof: {
+        source_fact_ids: expect.arrayContaining(['rs-24.capacity', 'rs-24.energy']),
+      },
+    });
+    expect(compare(product.verified, 24, 2400).gate?.truth).toBe('UNKNOWN');
+    expect(compare(product.verified, 25, 2401).gate?.truth).toBe('NO');
+    expect(compare(product.unverified, 25, 2400).gate?.truth).toBe('UNKNOWN');
+    const handoff = bindProductSelection(
+      accepted.selected,
+      [{ role_id: 'storage', component_id: product.verified.id, binding_id: accepted.binding.id }],
+      { functional_engineering: accepted.context },
+    );
+    const fitted = evaluateInstalledSystem(handoff.input, handoff.catalog);
+    expect(fitted.decisions.find(({ id }) => id === 'bank:storage')).toMatchObject({
+      status: 'satisfied',
+      output: { nominalEnergyWh: 2400, nominalCapacityAh: 100 },
+    });
+    expect(fitted.result.installation_safety).toBe('not_evaluated');
+  });
+
+  it('keeps a terminal witness when its published current is withheld from engineering', async () => {
+    const publish = (withheldFactIds: string[]) =>
+      admitAuthoredHtmlFixture({
+        manufacturer: 'Fictional Inlet Storage',
+        model: 'Inlet 24',
+        code: 'IS-24',
+        role: 'battery',
+        format: 'table',
+        rows: [
+          ['Equipment class', 'Rechargeable LiFePO4 battery.'],
+          ['Nameplate', '24 V nominal and 100 Ah capacity.'],
+          ['Terminal pair', 'Continuous 20 A discharge through the common battery pair.'],
+        ],
+        fields: [
+          ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+          ['nominal', 'nominal_voltage', 24, 'V', 'nominal', 'bidirectional'],
+          ['capacity', 'capacity', 100, 'Ah', 'nominal', 'bidirectional'],
+          ['current', 'discharge_current', 20, 'A', 'continuous', 'output'],
+        ],
+        ports: [
+          {
+            id: 'pair',
+            label: 'Battery pair',
+            domain: 'dc',
+            direction: 'bidirectional',
+            source_fact_ids: ['current'],
+          },
+        ],
+        withheldFactIds,
+        completeReview: true,
+      });
+    const selected = await publish([]);
+    const withheld = await publish(['current']);
+    expect(withheld.verified.electrical?.nominal_voltage_v).toBe(24);
+    expect(withheld.verified.ports).toEqual(selected.verified.ports);
+    expect(withheld.verified.engineering_profile?.source_specification?.facts).toContainEqual(
+      expect.objectContaining({ id: 'is-24.current', engineering_use: 'source_support_only' }),
+    );
+    expect(withheld.verified.engineering_profile?.property_bindings).not.toContainEqual(
+      expect.objectContaining({ fact_id: 'is-24.current' }),
+    );
+    const current = (record: ComponentLibraryRecord, amps: number) => {
+      const result = evaluateFunctionalEngineering(
+        {
+          version: 'functional-engineering.v2',
+          operating_point: 'electrical-operating-point.v1',
+          uses: [
+            {
+              id: 'battery',
+              instance_id: 'fit',
+              function_id: 'function.battery',
+              mode: 'discharge',
+              rating_basis: 'continuous',
+              input_voltage_v: 24,
+              output_voltage_v: 24,
+              current_a: amps,
+              conditions: [{ key: 'duty', value: 'continuous', unit: 'text' }],
+            },
+          ],
+        },
+        [{ id: 'fit', component_id: record.id }],
+        [record],
+      );
+      return functionalCheckStatus(
+        result.checks.find((check) => check.id === 'battery.current')!,
+        result.version,
+      );
+    };
+    expect(current(selected.verified, 20)).toBe('satisfied');
+    expect(current(selected.verified, 21)).toBe('blocked');
+    expect(current(withheld.verified, 20)).toBe('unresolved');
+    expect(current(selected.unverified, 20)).toBe('unresolved');
+  });
+
   it('uses the fitted inverter frequency setting and retains separate AC rating boundaries', async () => {
     const setting = (value: number) => ({ key: 'configured_output_frequency', value, unit: 'Hz' });
     const equipment = await admitAuthoredHtmlFixture({
@@ -2583,7 +2896,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       const facts = [
         fact('fixture.nominal', 'nominal_current', 10, 'A', 'nominal'),
         fact('fixture.voltage', 'voltage_rating', 24, 'V', 'nominal'),
-        fact('fixture.inactive', 'voltage_rating', 48, 'V', 'nominal'),
+        {
+          ...fact('fixture.inactive', 'voltage_rating', 48, 'V', 'nominal'),
+          mode: 'unconfirmed_alternate_mode',
+        },
       ];
       const original: AuthoredDraftProposal = {
         version: 'authored-draft-proposal.v1',
@@ -2650,7 +2966,16 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         });
       };
       const ids = facts.slice(0, 2).map((f) => f.id);
-      const sourceAccepted = await review(ids.map(decision));
+      const sourceAccepted = await review([
+        ...ids.map(decision),
+        {
+          ...decision('fixture.inactive'),
+          outcome: 'defer',
+          applicability: 'ambiguous',
+          rationale:
+            'The independent voltage observation stays out of this exact role pending scope.',
+        },
+      ]);
       const base = sourceAccepted.authored_draft_imports![0]!;
       const current = await read();
       const revision = structuredClone(original);
@@ -2696,6 +3021,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         /exact current source-only/,
       );
       expect((await read()).version).toBe(current.version);
+      await accountForFixtureSource(runtime, job.id, current.version, revision);
       const dry = await runtime.previewAuthoredDraft(job.id, current.version, revision);
       await runtime.importAuthoredDraft(job.id, current.version, revision);
       const selection = async () => {
@@ -2707,9 +3033,9 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
         );
         const progress = authoredReviewProgress(entry, reloaded.authored_fact_reviews!);
         expect(progress.slice(0, 2).map((x) => x.review)).toEqual(
-          sourceAccepted.authored_fact_reviews![0]!.items,
+          sourceAccepted.authored_fact_reviews![0]!.items.slice(0, 2),
         );
-        expect(progress[2]!.review).toBeNull();
+        expect(progress[2]!.review?.decision.outcome).toBe('defer');
         return {
           expected_job_version: version,
           proposal_digest: entry.proposal_digest,
@@ -2895,7 +3221,10 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           'descriptive',
           'none',
         ),
-        fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
+        {
+          ...fact('fixture.held', 'output_current', 15, 'A', 'continuous', 'output'),
+          mode: 'unconfirmed_alternate_mode',
+        },
         {
           ...fact(
             'fixture.mode',
@@ -3125,10 +3454,16 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       await expect(runtime.previewAuthoredDraft(job.id, initial.version, badHash)).rejects.toThrow(
         /digest/,
       );
+      await accountForFixtureSource(runtime, job.id, initial.version, proposal);
       await runtime.importAuthoredDraft(job.id, initial.version, proposal);
       const current = async () => {
         const loaded = await store.loadVersioned(job.id);
         const entry = loaded.job.authored_draft_imports!.at(-1)!;
+        const engineering_fact_ids = ['fixture.input', 'fixture.output', 'fixture.current'];
+        const scope = reconcileAuthoredEngineeringScope(
+          entry,
+          loaded.job.authored_fact_reviews ?? [],
+        );
         return {
           expected_job_version: loaded.version,
           proposal_digest: entry.proposal_digest,
@@ -3137,7 +3472,17 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             entry,
             loaded.job.authored_fact_reviews ?? [],
           ),
-          engineering_fact_ids: ['fixture.input', 'fixture.output', 'fixture.current'],
+          engineering_fact_ids,
+          engineering_scope: {
+            version: 'reviewed-engineering-scope.v1' as const,
+            exclusions: scope.engineering_fact_ids
+              .filter((id) => !engineering_fact_ids.includes(id))
+              .map((fact_id) => ({
+                fact_id,
+                rationale:
+                  'This fixture explicitly limits direct ratings and exercises the other source facts via relationship preparation.',
+              })),
+          },
         };
       };
       const vote = async (ids: string[], held = false) => {
@@ -3217,6 +3562,12 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       const withTorque = {
         ...pending,
         engineering_fact_ids: [...pending.engineering_fact_ids, 'fixture.torque'],
+        engineering_scope: {
+          ...pending.engineering_scope,
+          exclusions: pending.engineering_scope.exclusions.filter(
+            ({ fact_id }) => fact_id !== 'fixture.torque',
+          ),
+        },
         physical_layout,
       };
       const terminalPreview = await runtime.previewAuthoredProductAdmission(job.id, withTorque);

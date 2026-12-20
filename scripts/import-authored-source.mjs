@@ -9,29 +9,32 @@ import {
 const [operation, id, inputFile, expectedVersion, expectedRequest, ...extra] =
   process.argv.slice(2);
 const jobRoot = process.env.INGESTION_JOB_ROOT;
+const isInventory = operation === 'inventory';
 if (
   !jobRoot ||
   !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id ?? '') ||
-  !inputFile ||
+  (!inputFile && !isInventory) ||
   extra.length ||
-  (operation === 'preview'
+  (operation === 'preview' || isInventory
     ? expectedVersion !== undefined
     : operation !== 'import' ||
       !/^[0-9a-f]{64}$/.test(expectedVersion ?? '') ||
       !/^sha256:[0-9a-f]{64}$/.test(expectedRequest ?? ''))
 )
   throw Error(
-    'Set INGESTION_JOB_ROOT to the configured operator job directory. Use preview JOB_ID INPUT.json or import JOB_ID INPUT.json JOB_VERSION REQUEST_DIGEST.',
+    'Set INGESTION_JOB_ROOT to the configured operator job directory. Use inventory JOB_ID [SOURCES.json], preview JOB_ID INPUT.json or import JOB_ID INPUT.json JOB_VERSION REQUEST_DIGEST.',
   );
 
 const {
   proposal,
   supporting_jobs: supporting = [],
   ...unknown
-} = JSON.parse((await readFile(resolve(inputFile), 'utf8')).replace(/^\uFEFF/, ''));
+} = inputFile
+  ? JSON.parse((await readFile(resolve(inputFile), 'utf8')).replace(/^\uFEFF/, ''))
+  : {};
 if (
   Object.keys(unknown).length ||
-  !proposal ||
+  (!isInventory && !proposal) ||
   !Array.isArray(supporting) ||
   supporting.some(
     (job) =>
@@ -64,8 +67,13 @@ if (operation === 'preview') {
       preparation_digest: preview.preparation_digest,
       request_digest: requestDigest,
       authority: preview.authority,
+      source_coverage: preview.source_coverage,
     }),
   );
+} else if (isInventory) {
+  const { version } = await store.loadVersioned(id);
+  const inventory = await service.previewAuthoredSourceInventory(id, version, supporting);
+  console.log(JSON.stringify({ job_id: id, expected_job_version: version, inventory }));
 } else {
   if (requestDigest !== expectedRequest) throw Error('The previewed authored request changed.');
   const job = await service.importAuthoredDraft(id, expectedVersion, proposal, supporting);

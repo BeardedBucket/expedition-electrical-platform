@@ -117,6 +117,84 @@ use the same fact ID, functional diagnostics resolve it with the product identit
 The installed evidence trace still reads each fact from its original record and
 the authority check uses the unchanged content-bound snapshot.
 
+New guarded authored admissions record the engineering fact selection used to
+build the candidate. A reviewed assertion can witness a port, path or physical
+layout without supplying its numerical rating to engineering. Keep its original
+statement, conditions and locator in the source profile and mark that use as
+source support only. The typed property and direct field projections withhold
+that value. Explicitly selected function premises and documented configuration
+contracts keep their own scope. Earlier approvals replay the selection basis
+stored with the approval, including the original behavior when it is absent.
+
+New whole-product imports bind a preparation-owned source inventory. The
+inventory can be previewed before a draft exists. It includes captured
+editions, qualified assertions even when automatic mapping failed, and the
+independently retained assertions from earlier drafts. An exact capture,
+locator and source wording link a draft row to an inventory assertion. A
+missing assertion requires an attributable disposition and reason before a
+whole-product draft can be imported. Editions with extraction gaps remain
+visible for source review. A finite inventory of machine-recognized assertions
+does not establish completeness of a publisher's narrative.
+
+The runtime derives engineering fact selection for new imports from accepted
+or corrected assertions and the production property contracts, even when the
+caller omits the selection and scope. An explicit list must agree with this
+derivation. Deliberately narrower approvals bind the exact omission reasons,
+and approval requires a disposition for each authored assertion. An isolated
+or production candidate may carry a limited interpreted scope while specific
+engineering or fitted decisions remain withheld. That choice requires explicit
+acknowledgement of every named unmet prerequisite, and never grants the
+consumer authority to satisfy it. Protection continues to take properties
+from its separately approved role interpretation. Stored v1 imports recreate
+their original candidate identity and selection behavior.
+
+In a newly reviewed source profile, competing ranges for the same predicate
+stay separate. A reviewed range cannot be removed from the comparison by
+narrowing a selection around a disagreement. The functional consumer compares
+each applicable assertion to the same operating point. Agreement can support
+that point, disagreement withholds it, and there is no synthesized portable
+range for a downstream consumer to borrow. Separate vehicle and solar charging
+inputs, configured output, measured self-consumption, and concurrent modes
+keep independent scopes. A delivered power comparison needs a qualified
+output voltage even when an independent current predicate is already resolved.
+
+Standalone inverters publish one directed DC-to-AC path and no inferred
+charger or transfer. An authored load can supply exact scoped electrical
+observations while the project supplies its own running demand, duty schedule,
+startup and fitted basis. A device-side consumption observation can name
+present or absent accessories independently of display state, supply voltage
+and whole-device operating state. The schedule consumes the same conditioned
+observation after exact canonical verification, including a product-local
+authored profile fact. An omitted accessory observation is unknown. A displayed
+LED condition cannot establish a whole-device state by itself.
+
+Canonical comparison recognizes an exact manufacturer and model when the
+established record predates the order-code field. The proposed identity routes
+to that existing record's amendment comparison. Two different supplied order
+codes cannot match on model alone. Publication, topology and hardware revision
+comparisons still govern the claims that can be carried forward, and a candidate
+identity never transfers an engineering verification.
+Physical convergence needs a unique same-edition correspondence of published
+terminal labels, conductors, and port direction. The comparison retains both
+claimed identifiers and current native connections and relationships. An
+ambiguous, unconnected, or independently cited terminal assignment stays
+unresolved for a guarded amendment and cannot remap installed wiring.
+
+New mission designs record the dispatch diagnostic basis. A missing converted
+load propagates the selected route and its missing authority, applicability or
+loaded efficiency to the incomplete energy trajectory. Storage and charge
+acceptance retain independent causes. Earlier snapshots replay their recorded
+diagnostic basis. A source's typical efficiency or output ceiling does not
+establish a loaded efficiency for dispatch.
+
+An explicit battery nameplate reference can supply a minimum nominal storage
+comparison and nominal bank arithmetic when the publication states its Ah and
+Wh under the same reference conditions. Selection and installed evaluation
+use the existing functional reference predicate for the exact battery. The
+request records the binding interpretation for replay. Reference Ah and Wh stay
+off unconditional fields, and actual temperature, usable energy, BMS state and
+assembly permission retain independent inputs and decisions.
+
 A PV power coefficient with a generic power label requires an independent
 maximum-power reference row for the same product and document. The normalized
 coefficient retains its original unit and publication. A missing cell-temperature

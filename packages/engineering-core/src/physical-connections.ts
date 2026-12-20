@@ -100,9 +100,15 @@ export function logicalElectricalConnections(record: ComponentLibraryRecord) {
     const pair =
       port.domain === 'dc' &&
       functions.some((f) =>
-        ['pv_source', 'battery', 'dc_converter', 'charge_controller', 'inverter_charger'].includes(
-          f.kind,
-        ),
+        [
+          'pv_source',
+          'battery',
+          'dc_converter',
+          'charge_controller',
+          'inverter',
+          'inverter_charger',
+          'load',
+        ].includes(f.kind),
       );
     const conductors: PhysicalConductor[] = pair
       ? ['positive', 'negative']

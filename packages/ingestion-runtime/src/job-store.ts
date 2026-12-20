@@ -611,6 +611,8 @@ export class FileIngestionJobStore implements IngestionJobStore {
         throw Error('Authoring cannot mutate review or product authority');
       if (drafts.length > oldDrafts.length) {
         const draft = drafts.at(-1)!;
+        if (draft.version !== 'authored-draft-import.v2')
+          throw Error('New authored imports require the retained source inventory');
         if (draft.proposal.draft.product.role_proposal?.protection) {
           const active = oldDrafts.at(-1);
           if (

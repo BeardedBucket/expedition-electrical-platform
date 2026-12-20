@@ -1,4 +1,5 @@
 import { evaluateFunctionalPortRequirement } from './functional-port-evaluation.js';
+import { evaluateBatteryNameplateReference } from './battery-nameplate-reference.js';
 import type { ProductSelectionInput } from './product-selection-contracts.js';
 import {
   canUseEngineeringPath,
@@ -503,6 +504,53 @@ export const evaluateProductWitness = (
     },
     minimum_nominal_storage_energy: (c) => {
       const e = energy();
+      if (e.value === undefined && functionalInput) {
+        const inventory = functionalInput.instances.filter(
+          (i) => i.role_id === role.id && i.component_id === record.id,
+        );
+        const reference =
+          inventory.length === 1
+            ? evaluateBatteryNameplateReference(
+                functionalInput.context,
+                inventory[0]!,
+                catalog,
+                evaluationContext,
+              )
+            : undefined;
+        if (reference) {
+          const evidence = reference.sourceFacts.flatMap((source) =>
+            fact(
+              `engineering_profile.source_specification.facts.${source.id}`,
+              source,
+              source.normalized.unit,
+            ),
+          );
+          const unitNameplateWh = reference.nominal?.energyWh;
+          const value =
+            unitNameplateWh === undefined
+              ? undefined
+              : calculate(
+                  'bankNameplateWh = unitNameplateWh * seriesCount * parallelCount',
+                  { unitNameplateWh, seriesCount: series, parallelCount: parallel },
+                  unitNameplateWh * series * parallel,
+                  'Wh',
+                  evidence,
+                );
+          return {
+            ...result(
+              c,
+              evidence,
+              value === undefined ? undefined : value >= c.energy_wh,
+              'contextual_rating_unresolved',
+            ),
+            functional_proof: {
+              check: reference.check,
+              use_id: reference.useId,
+              source_fact_ids: reference.sourceFacts.map(({ id }) => id),
+            },
+          };
+        }
+      }
       return result(c, e.evidence, e.value === undefined ? undefined : e.value >= c.energy_wh);
     },
     directed_power_path: (c) => {

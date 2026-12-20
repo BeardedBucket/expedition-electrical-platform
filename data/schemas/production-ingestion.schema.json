@@ -2618,6 +2618,12 @@
                 }
               },
               "properties": {
+                "accessories": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                  "additionalProperties": { "enum": ["present", "absent"] }
+                },
                 "supply_voltage_v": {
                   "type": "number",
                   "exclusiveMinimum": 0

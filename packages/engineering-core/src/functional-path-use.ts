@@ -17,6 +17,18 @@ export function functionalUseSupportsPath(
     );
   const path = record.power_paths?.find((p) => p.id === pathId),
     cap = record.capabilities?.find((c) => c.id === path?.capability_id);
+  if (
+    record.engineering_profile?.source_specification?.assertion_basis &&
+    modeFunction?.kind === 'charge_controller'
+  ) {
+    const source = modeFunction.interfaces.find((entry) => entry.port_id === path?.from_port);
+    if (source?.source_mode)
+      return (
+        source.source_mode === u.mode ||
+        (['charge', 'charging'].includes(source.source_mode) &&
+          ['charge', 'charging'].includes(u.mode ?? ''))
+      );
+  }
   return cap?.type === 'inversion'
     ? ['inversion', 'inverting'].includes(u.mode ?? '')
     : cap?.type === 'ac_transfer'

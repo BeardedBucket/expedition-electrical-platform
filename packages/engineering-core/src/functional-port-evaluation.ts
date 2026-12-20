@@ -1,4 +1,4 @@
-import { functionalUsesForPath } from './functional-path-use.js';
+import { functionalUseSupportsPath, functionalUsesForPath } from './functional-path-use.js';
 import { includesValue } from './installed-system-context.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { EngineeringEvaluationContext } from './evaluation-authority.js';
@@ -37,6 +37,20 @@ export function evaluateFunctionalPortRequirement(
       (f) => f.id === use.function_id,
     );
     const port = fn?.interfaces.find((i) => i.port_id === portId);
+    const path = record?.power_paths?.find((p) => p.id === use.power_path_id);
+    // For a new reviewed record, a shared function does not give every port
+    // access to the selected path's ratings. In particular, the bidirectional
+    // battery port is the DC input during inversion and the output in charge.
+    const pathScoped = Boolean(record?.engineering_profile?.source_specification?.assertion_basis);
+    if (
+      pathScoped &&
+      use.power_path_id &&
+      (!record ||
+        !path ||
+        !functionalUseSupportsPath(use, record, path.id) ||
+        (path.from_port !== portId && path.to_port !== portId))
+    )
+      return [];
     const active =
       use.power_path_id === undefined ||
       quantity !== 'power' ||
@@ -45,11 +59,13 @@ export function evaluateFunctionalPortRequirement(
         : port?.role === 'ac_output'
           ? ['inversion', 'inverting', 'bypass'].includes(use.mode ?? '')
           : true);
-    return fn && port && active ? [{ use, fn, port }] : [];
+    return fn && port && active ? [{ use, fn, port, path: pathScoped ? path : undefined }] : [];
   });
   if (matches.length !== 1) return undefined;
-  const { use, fn, port } = matches[0]!;
-  const input = ['input', 'ac_input', 'supply'].includes(port.role);
+  const { use, fn, port, path } = matches[0]!;
+  const input = path
+    ? path.from_port === portId
+    : ['input', 'ac_input', 'supply'].includes(port.role);
   if (
     quantity === 'power' &&
     !['output', 'ac_output'].includes(port.role) &&
@@ -130,15 +146,28 @@ export function evaluateFunctionalPortRequirement(
     // Nominal class compatibility is not a request to change the installed
     // operating setpoint (especially a coupled PV array). Use only the range
     // already qualified at that exact operating context, retaining its authority.
-    const source = (check.inputs as { source?: unknown } | undefined)?.source;
-    const matches =
-      fn.kind === 'disconnect' && typeof source === 'number'
+    const checked = check.inputs as
+      { actual?: unknown; source?: unknown; source_comparisons?: unknown[] } | undefined;
+    const source = checked?.source;
+    const competing = checked?.source_comparisons;
+    // A dispute has no portable voltage range. Keep the actual-point verdict
+    // only for the exact point already evaluated by the source consumer.
+    const consensus =
+      checked?.actual === actual && check.truth !== 'UNKNOWN' ? check.truth === 'YES' : undefined;
+    const matches = competing
+      ? consensus
+      : fn.kind === 'disconnect' && typeof source === 'number'
         ? actual <= source
         : includesValue(source, actual);
     check = {
       ...check,
       truth: matches === undefined ? 'UNKNOWN' : matches ? 'YES' : 'NO',
-      inputs: { actual, source: source ?? null, operating_context_retained: true },
+      inputs: {
+        actual,
+        source: source ?? null,
+        operating_context_retained: true,
+        ...(competing ? { source_comparisons: competing } : {}),
+      },
     };
   }
   return {
