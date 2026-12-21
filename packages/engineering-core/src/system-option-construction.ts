@@ -159,6 +159,7 @@ export const materializeSystemOption = (
   currentCoincidentDc: boolean,
   currentRatingApplicability: boolean,
   currentTerminalRatings: boolean,
+  currentRatingDuty: boolean,
 ) => {
   const bound = bindProductSelection(
     source.selection,
@@ -199,7 +200,7 @@ export const materializeSystemOption = (
   }
   const input = currentCoincidentDc ? currentCoincidentDcInput(bound.input) : bound.input;
   const rated = currentRatingApplicability
-    ? currentPublishedRatingInput(input, bound.catalog)
+    ? currentPublishedRatingInput(input, bound.catalog, currentRatingDuty)
     : input;
   const passport = evaluateInstalledSnapshot(
     currentTerminalRatings ? currentTerminalRatingInput(rated, bound.catalog) : rated,

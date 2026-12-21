@@ -47,9 +47,12 @@ export {
 export function currentPublishedRatingInput(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
+  currentRatingDuty = true,
 ) {
   const functional = input.requirements.functional_engineering;
-  const current = functional ? currentFunctionalRatingContext(functional) : undefined;
+  const current = functional
+    ? currentFunctionalRatingContext(functional, currentRatingDuty)
+    : undefined;
   const rated =
     functional && current !== functional
       ? {
@@ -72,6 +75,7 @@ export const evaluateInstalledSystem = (
   evaluationContext?: EngineeringEvaluationContext,
   projectPolicyAuthority?: ProjectPolicyAuthority,
   currentTerminalRatings = true,
+  currentRatingDuty = true,
 ): EngineeringPassport => {
   assertPortableValue(input);
   const topology = input.architecture.power_topology;
@@ -86,6 +90,7 @@ export const evaluateInstalledSystem = (
       catalog,
     ),
     catalog,
+    currentRatingDuty,
   );
   return evaluateInstalledSnapshot(
     currentTerminalRatings ? currentTerminalRatingInput(rated, catalog) : rated,

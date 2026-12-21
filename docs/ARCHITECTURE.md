@@ -1293,7 +1293,8 @@ condition for that use. The binding projects only the declared duty. Duration,
 recovery, temperature and the direction of flow retain their independent
 requirements. Conflicting typed and text declarations of continuous or peak
 duty are rejected. Stored requests without the marker keep their historical
-evaluation behavior.
+evaluation behavior. Installed bridges and recommendations reconstruct the
+interpretation recorded by their embedded passport.
 
 A fitted selection can carry a connection requirement by exact binding ID
 while the fitted witness is unavailable. If the selected port changes, the

@@ -21,6 +21,7 @@ import {
  * reconstruction. Older stored functional inputs retain their existing shape. */
 export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
+  currentRatingDuty = true,
 ): FunctionalEngineeringContext {
   if (context.version !== 'functional-engineering.v2') return context;
   let rated: FunctionalEngineeringContext = !context.rating_applicability
@@ -33,7 +34,7 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
-  if (!rated.duty_binding && rated.uses.some((use) => use.rating_basis))
+  if (currentRatingDuty && !rated.duty_binding && rated.uses.some((use) => use.rating_basis))
     rated = { ...rated, duty_binding: 'functional-rating-duty.v1' };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>

@@ -83,6 +83,7 @@ export const evaluateRecommendation = (
   currentCoincidentDc = reconstruction !== exactOperatingSnapshot,
   currentRatingApplicability = reconstruction !== exactOperatingSnapshot,
   currentTerminalRatings = reconstruction !== exactOperatingSnapshot,
+  currentRatingDuty = reconstruction !== exactOperatingSnapshot,
 ): RecommendationResult => {
   assertRecommendationSchema(input, 'input');
   assertRecommendationSchema(policy, 'policy');
@@ -267,6 +268,7 @@ export const evaluateRecommendation = (
         currentCoincidentDc,
         currentRatingApplicability,
         currentTerminalRatings,
+        currentRatingDuty,
       );
       const facts = deriveTradeoffFacts(exact.id, source, choice, normalized.context, criteria);
       const missing = criteria
@@ -461,6 +463,9 @@ const reconstruct = (value: unknown): RecommendationResult => {
     revision === PUBLISHED_RATING_RECOMMENDATION_REVISION ||
       revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
     revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
+    result.options.some(
+      ({ passport }) => passport.input.requirements.functional_engineering?.duty_binding,
+    ),
   );
   if (serializePassportValue(reproduced) !== serializePassportValue(result))
     throw new TypeError('Recommendation does not reproduce from exact authoritative inputs.');
@@ -492,6 +497,9 @@ export const replayRecommendation = (
     result.engine_revision === PUBLISHED_RATING_RECOMMENDATION_REVISION ||
       result.engine_revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
     result.engine_revision === TERMINAL_RATING_RECOMMENDATION_REVISION,
+    result.options.some(
+      ({ passport }) => passport.input.requirements.functional_engineering?.duty_binding,
+    ),
   );
   if (live.input_digest !== result.input_digest || live.policy_digest !== result.policy_digest)
     throw new TypeError('Recommendation replay selection/choice/profile/context/policy changed.');

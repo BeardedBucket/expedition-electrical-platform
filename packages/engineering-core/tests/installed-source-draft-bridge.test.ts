@@ -95,6 +95,38 @@ function fixture() {
   return { ...f, record, draft, scenario, requirement };
 }
 describe('source-grounded draft installed consumers', () => {
+  it('replays an older typed duty without applying the current duty binding', () => {
+    const f = fixture();
+    const input = {
+      ...f.input,
+      requirements: {
+        ...f.input.requirements,
+        functional_engineering: {
+          version: 'functional-engineering.v2' as const,
+          uses: [
+            {
+              id: 'conversion',
+              instance_id: 'reduce',
+              function_id: 'function.dc_converter',
+              rating_basis: 'continuous' as const,
+              conditions: [],
+            },
+          ],
+        },
+      },
+    };
+    const historical = evaluateInstalledSourceDrafts(input, f.catalog, f.scenario, true, false);
+    const current = evaluateInstalledSourceDrafts(input, f.catalog, f.scenario);
+    expect(
+      historical.passport.input.requirements.functional_engineering?.duty_binding,
+    ).toBeUndefined();
+    expect(current.passport.input.requirements.functional_engineering?.duty_binding).toBe(
+      'functional-rating-duty.v1',
+    );
+    expect(replayInstalledSourceDrafts(historical)).toEqual(historical);
+    expect(replayInstalledSourceDrafts(current)).toEqual(current);
+  });
+
   it('requires literal phase identity before any definite installed comparison', () => {
     const f = fixture();
     const fact = f.draft.facts[0]!;
