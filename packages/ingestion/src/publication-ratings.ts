@@ -4,16 +4,49 @@ import { artifactDigest, type QualifiedFactArtifact } from './production-contrac
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 import type { SemanticAssertion, SourceRatingQualifiers } from './semantic-rules.js';
 import { parseExactUnitValue } from './units.js';
+import { engineeringRatingMeaning } from './engineering-rating-meaning.js';
+import { PDF_SHARED_RATING_REVIEW } from './pdf-layout-qualification.js';
 
 export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
 export const BATTERY_PROTECTION_RATING_INTERPRETER = 'battery-protection-rating.v1';
 export const BATTERY_SYSTEM_NOMINAL_INTERPRETER = 'battery-system-nominal-voltage.v1';
 export const OPERATING_ROW_INTERPRETER = 'publication-operating-row.v1';
+export const ENGINEERING_RATING_INTERPRETER = 'publication-engineering-rating.v1';
 export const isPublicationRatingInterpreter = (value: string) =>
   value === PUBLICATION_RATING_INTERPRETER ||
   value === BATTERY_PROTECTION_RATING_INTERPRETER ||
   value === BATTERY_SYSTEM_NOMINAL_INTERPRETER ||
-  value === OPERATING_ROW_INTERPRETER;
+  value === OPERATING_ROW_INTERPRETER ||
+  value === ENGINEERING_RATING_INTERPRETER;
+
+export function recognizeEngineeringRating(
+  fact: QualifiedFactArtifact,
+): SemanticAssertion | undefined {
+  const rating = engineeringRatingMeaning(fact);
+  if (!rating) return;
+  const scope: SourceRatingQualifiers = {
+    ...(rating.direction ? { direction: rating.direction } : {}),
+    ...(rating.domain ? { electrical_domain: rating.domain } : {}),
+    ...(rating.maximum
+      ? { rating_basis: 'maximum' }
+      : rating.basis === 'continuous'
+        ? { rating_basis: 'continuous' }
+        : {}),
+    source_conditions: [cleanLabel(fact), ...(fact.metadata.conditions ?? [])],
+  };
+  const proposed = assertion(
+    fact,
+    cleanLabel(fact),
+    rating.target,
+    rating.value,
+    scope,
+    'qualified',
+    ENGINEERING_RATING_INTERPRETER,
+  );
+  return rating.review === 'shared_model_cell'
+    ? { ...proposed, review_required_reasons: [PDF_SHARED_RATING_REVIEW] }
+    : proposed;
+}
 
 const partialNote =
   'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
@@ -504,11 +537,13 @@ function assertion(
     unit,
     projection,
     rationale:
-      interpreter === OPERATING_ROW_INTERPRETER
-        ? 'Retain the exact operating interval or discrete settings for scoped engineering review.'
-        : projection === 'scalar'
-          ? 'The exact publication independently identifies the product as a battery and states the unconditional quantity.'
-          : 'Preserve the literal local rating with its named basis and unresolved source scope.',
+      interpreter === ENGINEERING_RATING_INTERPRETER
+        ? 'Preserve the printed rating, scope and notes for ordinary engineering review.'
+        : interpreter === OPERATING_ROW_INTERPRETER
+          ? 'Retain the exact operating interval or discrete settings for scoped engineering review.'
+          : projection === 'scalar'
+            ? 'The exact publication independently identifies the product as a battery and states the unconditional quantity.'
+            : 'Preserve the literal local rating with its named basis and unresolved source scope.',
     revision: 1,
   } as const;
   return {

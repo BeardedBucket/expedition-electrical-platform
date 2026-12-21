@@ -42,6 +42,8 @@ import { designCorrectedPvRequirements } from '../../engineering-core/tests/fixt
 import { verifiedSelectionRequest } from '../../engineering-core/tests/fixtures/selection.js';
 import {
   prepareProductionIngestReview,
+  preparedEngineeringRatings,
+  bindPreparedEngineeringRatings,
   buildProductionSemanticProposals,
   buildDocumentExtractionArtifact,
   buildProductionProductCandidate,
@@ -100,6 +102,82 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('keeps model-owned input limits and requests exact review of centered AC ratings', async () => {
+    const now = await prepare({ ratingMatrix: 'complete' });
+    const prior = await prepare({ ratingMatrix: 'complete' }, 'engineering-ingestion-contract.v15');
+    const adverse = await Promise.all([
+      prepare({ ratingMatrix: 'wrong_heading' }),
+      prepare({ ratingMatrix: 'unknown_note' }),
+      prepare({ ratingMatrix: 'partial_row' }),
+      prepare({ ratingMatrix: 'wrong_model' }),
+    ]);
+    if (now.status !== 'review_ready' || prior.status !== 'review_ready')
+      throw Error('Expected prepared rating matrix');
+    expect(now.preparation_revision).toBe('engineering-ingestion-contract.v16');
+    const rows = preparedEngineeringRatings(now);
+    const row = (quantity: string) => rows.find(({ meaning }) => meaning.quantity === quantity)!;
+    const maximumInput = row('input_current_max');
+    const voltageInput = row('input_voltage_range');
+    const output = row('output_voltage_tolerance_range');
+    const frequency = row('output_frequency_range');
+    const outputMax = row('output_current_max');
+    const power = row('output_power');
+    expect(maximumInput?.meaning).toMatchObject({ value: 51, basis: 'absolute', domain: 'dc' });
+    expect(voltageInput?.meaning.value).toEqual({ min: 23, max: 31 });
+    for (const candidate of [output, frequency, outputMax, power]) {
+      expect(candidate?.question).toContain('exact selected model');
+      expect(now.proposals.find(({ id }) => id === candidate.proposal_id)?.disposition).toBe(
+        'unresolved',
+      );
+      expect(() => bindPreparedEngineeringRatings(now, [{ fact_id: candidate.id }])).toThrow(
+        'selected model',
+      );
+    }
+    const selection = [maximumInput, voltageInput, output, frequency, outputMax, power].map(
+      (candidate) => ({
+        fact_id: candidate.id,
+        ...(candidate.question
+          ? {
+              interpretation: {
+                scope: 'shared_model_cell' as const,
+                rationale:
+                  'The synthetic source deliberately includes these rows in the same shared output group.',
+              },
+            }
+          : {}),
+      }),
+    );
+    const bound = bindPreparedEngineeringRatings(now, selection);
+    expect(
+      bound.facts.find((fact) => fact.quantity === 'output_voltage_tolerance_range')?.normalized
+        .value,
+    ).toEqual({ min: 135.24, max: 140.76 });
+    expect(
+      bound.facts.find((fact) => fact.quantity === 'output_voltage_nominal')?.normalized.value,
+    ).toBe(138);
+    expect(bound.facts.find((fact) => fact.quantity === 'output_current_max')?.conditions).toEqual([
+      { key: 'ambient_temperature_c', value: 30, unit: 'degC' },
+    ]);
+    expect(bound.facts.find((fact) => fact.quantity === 'output_power')?.conditions).toEqual([
+      { key: 'ambient_temperature_c', value: 30, unit: 'degC' },
+      { key: 'power_factor', value: 1, unit: 'fraction' },
+      { key: 'load_kind', value: 'resistive', unit: 'text' },
+    ]);
+    expect(
+      power.evidence
+        .filter((item) => item.role === 'qualifier')
+        .some((item) => item.text?.includes('All power ratings')),
+    ).toBe(true);
+    expect(preparedEngineeringRatings(prior)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[0]!)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[1]!)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[3]!)).toEqual([]);
+    expect(
+      preparedEngineeringRatings(adverse[2]!).some(
+        (item) => item.meaning.quantity === 'input_current_max',
+      ),
+    ).toBe(false);
+  });
   it('uses the publisher printed in an exact authoritative PDF without borrowing from a catalog', async () => {
     const prepareDirect = (
       publisherFooter: 'matching' | 'foreign_contact' | 'competing',

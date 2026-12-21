@@ -28,10 +28,14 @@ import { buildProductionSemanticProposals } from './production-semantic-bridge.j
 import {
   BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION,
   OPERATING_ROW_BRIDGE_REVISION,
+  ENGINEERING_RATING_BRIDGE_REVISION,
 } from './semantic-assertion-bridge.js';
 import { PDF_CONNECTED_SHARED_ROW_REVISION } from './pdf-grid-qualification.js';
 import { PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
-import { PDF_PAINTED_SHARED_ROW_REVISION } from './pdf-layout-qualification.js';
+import {
+  PDF_ENGINEERING_RATING_MATRIX,
+  PDF_PAINTED_SHARED_ROW_REVISION,
+} from './pdf-layout-qualification.js';
 import { PDF_SOURCE_LAYOUT } from './pdf-layout-structure.js';
 import { BATTERY_INTERFACE_COMPOSITION_REVISION } from './production-battery-interface.js';
 import {
@@ -90,7 +94,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v12'
     | 'engineering-ingestion-contract.v13'
     | 'engineering-ingestion-contract.v14'
-    | 'engineering-ingestion-contract.v15';
+    | 'engineering-ingestion-contract.v15'
+    | 'engineering-ingestion-contract.v16';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -107,7 +112,8 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v12'
         | 'engineering-ingestion-contract.v13'
         | 'engineering-ingestion-contract.v14'
-        | 'engineering-ingestion-contract.v15';
+        | 'engineering-ingestion-contract.v15'
+        | 'engineering-ingestion-contract.v16';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -146,9 +152,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV15 =
+  const sourceContractV16 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v15';
+    request.preparation_revision === 'engineering-ingestion-contract.v16';
+  const sourceContractV15 =
+    sourceContractV16 || request.preparation_revision === 'engineering-ingestion-contract.v15';
   const sourceContractV14 =
     sourceContractV15 || request.preparation_revision === 'engineering-ingestion-contract.v14';
   const sourceContractV13 =
@@ -275,6 +283,7 @@ export const prepareProductionIngestReview = async (
         retain_pdf_conditional_context: retainPartialStructure,
         qualify_pdf_dc_output: sourceBasis,
         qualify_shared_pdf_rows: sourceContractV13,
+        qualify_engineering_ratings: sourceContractV16,
       },
     );
     const publisherEvidence =
@@ -378,6 +387,7 @@ export const prepareProductionIngestReview = async (
     sourceContractV12,
     sourceContractV13,
     sourceContractV15,
+    sourceContractV16,
   );
   // Record a newer rule only when it affects this package or was explicitly
   // selected for replay. Older packages retain their preparation identity.
@@ -430,12 +440,20 @@ export const prepareProductionIngestReview = async (
               ? 'engineering-ingestion-contract.v9'
               : inheritedRevision;
   const revision =
-    request.preparation_revision === 'engineering-ingestion-contract.v15' ||
-    proposals.some(({ provenance }) => provenance.rule_version === OPERATING_ROW_BRIDGE_REVISION)
-      ? 'engineering-ingestion-contract.v15'
-      : boundPdfPublisher || request.preparation_revision === 'engineering-ingestion-contract.v14'
-        ? 'engineering-ingestion-contract.v14'
-        : previousRevision;
+    request.preparation_revision === 'engineering-ingestion-contract.v16' ||
+    qualified_facts.some((fact) => fact.qualifier === PDF_ENGINEERING_RATING_MATRIX) ||
+    proposals.some(
+      ({ provenance }) => provenance.rule_version === ENGINEERING_RATING_BRIDGE_REVISION,
+    )
+      ? 'engineering-ingestion-contract.v16'
+      : request.preparation_revision === 'engineering-ingestion-contract.v15' ||
+          proposals.some(
+            ({ provenance }) => provenance.rule_version === OPERATING_ROW_BRIDGE_REVISION,
+          )
+        ? 'engineering-ingestion-contract.v15'
+        : boundPdfPublisher || request.preparation_revision === 'engineering-ingestion-contract.v14'
+          ? 'engineering-ingestion-contract.v14'
+          : previousRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,

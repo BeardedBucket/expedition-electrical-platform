@@ -17,6 +17,9 @@ import {
   validateAuthoredDraftProposal,
   authoredDraftCoverage,
   authoredSourceInventory,
+  preparedEngineeringRatings,
+  bindPreparedEngineeringRatings,
+  type PreparedRatingSelection,
   type AuthoredDraftImport,
   type AuthoredDraftProposal,
 } from '@expedition/ingestion';
@@ -469,6 +472,33 @@ export class IngestionJobService {
       [job.preparation, ...sources],
       job.authored_draft_imports?.map((entry) => entry.proposal.draft),
     );
+  }
+
+  /** Review existing preparation evidence without changing the job or
+   * authorizing a fact. Composition uses the same immutable snapshot. */
+  async previewPreparedEngineeringRatings(
+    id: string,
+    expectedJobVersion: string,
+  ): Promise<ReturnType<typeof preparedEngineeringRatings>> {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Prepared engineering ratings snapshot is stale');
+    if (job.preparation?.status !== 'review_ready' || job.state !== 'review_ready')
+      throw Error('Prepared engineering rating review requires an editable preparation');
+    return preparedEngineeringRatings(job.preparation);
+  }
+
+  async composePreparedEngineeringRatings(
+    id: string,
+    expectedJobVersion: string,
+    selected: readonly PreparedRatingSelection[],
+  ): Promise<ReturnType<typeof bindPreparedEngineeringRatings>> {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Prepared engineering ratings snapshot is stale');
+    if (job.preparation?.status !== 'review_ready' || job.state !== 'review_ready')
+      throw Error('Prepared engineering rating review requires an editable preparation');
+    return bindPreparedEngineeringRatings(job.preparation, selected);
   }
 
   private async authoredSupportingPreparations(

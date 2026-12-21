@@ -1587,6 +1587,7 @@ const qualifyFromBlock = (
     readonly retain_pdf_conditional_context: boolean;
     readonly qualify_pdf_dc_output: boolean;
     readonly qualify_shared_pdf_rows: boolean;
+    readonly qualify_engineering_ratings: boolean;
   },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
@@ -1604,6 +1605,7 @@ const qualifyFromBlock = (
             qualifiers.retain_pdf_conditional_context,
             qualifiers.qualify_pdf_dc_output,
             qualifiers.qualify_shared_pdf_rows,
+            qualifiers.qualify_engineering_ratings,
           ),
         ],
         diagnostics,
@@ -1992,6 +1994,7 @@ export const qualifyDocumentExtraction = (
     readonly retain_pdf_conditional_context?: boolean;
     readonly qualify_pdf_dc_output?: boolean;
     readonly qualify_shared_pdf_rows?: boolean;
+    readonly qualify_engineering_ratings?: boolean;
   } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
@@ -2119,6 +2122,7 @@ export const qualifyDocumentExtraction = (
       retain_pdf_conditional_context: qualifiers.retain_pdf_conditional_context ?? false,
       qualify_pdf_dc_output: qualifiers.qualify_pdf_dc_output ?? false,
       qualify_shared_pdf_rows: qualifiers.qualify_shared_pdf_rows ?? false,
+      qualify_engineering_ratings: qualifiers.qualify_engineering_ratings ?? false,
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation

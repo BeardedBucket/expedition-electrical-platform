@@ -2780,10 +2780,12 @@
             "target": {
               "enum": [
                 "electrical.output_current_a",
+                "electrical.continuous_current_a",
                 "electrical.input_current_a",
                 "electrical.charge_current_a",
                 "electrical.discharge_current_a",
                 "electrical.output_voltage_v",
+                "electrical.connected_battery_voltage_range_v",
                 "electrical.input_voltage_v",
                 "electrical.operating_power_w",
                 "electrical.output_power_w",
@@ -2927,6 +2929,8 @@
                       "enum": [
                         "electrical.input_voltage_v",
                         "electrical.output_voltage_v",
+                        "electrical.connected_battery_voltage_range_v",
+                        "electrical.frequency_hz",
                         "battery.charging_voltage_range_v",
                         "battery.float_voltage_range_v"
                       ]

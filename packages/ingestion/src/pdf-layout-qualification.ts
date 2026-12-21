@@ -42,6 +42,12 @@ interface Relationship {
 }
 export const PDF_DC_OUTPUT_SCOPE = 'pdf-dc-output-scope.v1';
 export const PDF_PAINTED_SHARED_ROW_REVISION = '2.1.0';
+export const PDF_ENGINEERING_RATING_MATRIX = 'pdf-engineering-rating-matrix.v1';
+export const PDF_SHARED_RATING_REVIEW =
+  'Confirm the centered value covers the requested model column.';
+const matrixInputRatings = /^(?:dc input voltage range|(?:maximum|max\.?) (?:dc )?input current)$/i;
+const matrixOutputRatings =
+  /^(?:(?:ac )?output (?:voltage|frequency)|(?:maximum|max\.?) (?:ac )?output current|continuous (?:ac )?output power(?:\s*\(at power factor\s*=\s*[\d.]+\))?)$/i;
 const paintedSharedRowProof =
   'single-operation painted shared value under explicit model and order-code columns';
 export const hasScopedPdfSharedSupply = (fact: QualifiedFactArtifact) =>
@@ -684,6 +690,179 @@ function alignedRelationships(
   return anchored;
 }
 
+/** Establish scope with the printed matrix headings and source order. A
+ * centered singleton supplies a reviewable value. Text alignment alone
+ * cannot establish that the cell spans every model. */
+function engineeringRatingMatrix(
+  layout: PdfSourceLayout,
+  target: DocumentQualificationTarget,
+  aligned: readonly Relationship[],
+) {
+  const items = layout.items.filter((item) => item.upright);
+  const anchors = items.filter((item) => /^model(?:\s+(?:no\.?|numbers?))?$/i.test(item.text));
+  if (anchors.length !== 1) return [];
+  const anchor = anchors[0]!;
+  const headers = items
+    .filter((item) => item.x > anchor.x + anchor.width && sameLine(item, anchor))
+    .sort((a, b) => a.x - b.x);
+  if (
+    headers.length < 2 ||
+    headers.some(
+      (item, index) =>
+        !/^[a-z][a-z0-9._-]*\d[a-z0-9._-]*$/i.test(item.text) ||
+        (index > 0 && headers[index - 1]!.x + headers[index - 1]!.width >= item.x),
+    ) ||
+    new Set(headers.map((item) => item.text)).size !== headers.length
+  )
+    return [];
+  const selected = headers.filter((item) => literalIdentity([item], target));
+  if (selected.length !== 1) return [];
+  const header = selected[0]!;
+  const first = headers[0]!;
+  const ordinal = (item: Item) => item.location.ordinal!;
+  const headings = items.filter(
+    (item) =>
+      /^(?:input|output)$/i.test(item.text) &&
+      item.x + item.width < anchor.x &&
+      item.y < anchor.y &&
+      ordinal(item) > ordinal(header),
+  );
+  if (headings.length !== 2 || new Set(headings.map((item) => item.text.toLowerCase())).size !== 2)
+    return [];
+  const section = headings.find((item) => /^output$/i.test(item.text))!;
+  const input = headings.find((item) => /^input$/i.test(item.text))!;
+  if (ordinal(section) >= ordinal(input) || section.y <= input.y) return [];
+  const functionHeadings = items.filter(
+    (item) => /^dc\s*(?:to|[-–/])\s*ac\s+inverter$/i.test(item.text) && item.y > anchor.y,
+  );
+  if (functionHeadings.length !== 1) return [];
+  const functionHeading = functionHeadings[0]!;
+  const notesHeadings = items.filter((item) => /^notes?:$/i.test(item.text) && item.y < input.y);
+  if (notesHeadings.length !== 1) return [];
+  const notesHeading = notesHeadings[0]!;
+  const noteStarts = items.filter(
+    (item) =>
+      /^\d+\.\s/.test(item.text) &&
+      item.x > notesHeading.x + notesHeading.width &&
+      item.x < first.x &&
+      item.y <= notesHeading.y,
+  );
+  if (
+    !noteStarts.some((item) => sameLine(item, notesHeading)) ||
+    new Set(noteStarts.map((item) => /^\d+/.exec(item.text)![0])).size !== noteStarts.length
+  )
+    return [];
+  const notes = noteStarts.map((start) => {
+    const line = items
+      // Adjacent notes can have overlapping font envelopes. The printed
+      // baseline keeps their conditions from becoming one obligation.
+      .filter((item) => item.x >= start.x && item.y === start.y)
+      .sort((a, b) => a.x - b.x);
+    // A one-em word gap accommodates split unit glyphs. An isolated footer
+    // identifier across the page is not a continuation of the note.
+    const breakAt = line.findIndex(
+      (item, index) =>
+        index > 0 &&
+        item.x - line[index - 1]!.x - line[index - 1]!.width > Math.max(start.height, item.height),
+    );
+    return breakAt < 0 ? line : line.slice(0, breakAt);
+  });
+  const noteItems = notes.flat();
+  const noteLeft = Math.min(...noteStarts.map((item) => item.x));
+  const noteRight = Math.max(...noteItems.map((item) => item.x + item.width));
+  const lastNote = Math.min(...noteStarts.map((item) => item.y));
+  // The same note block can contain an unnumbered continuation. Preserve the
+  // raw passage but abstain from a closed rating if it exceeds this grammar.
+  const noteLineHeight = Math.max(...noteStarts.map((item) => item.height));
+  if (
+    items.some(
+      (item) =>
+        !noteItems.includes(item) &&
+        item.x >= noteLeft &&
+        item.x < noteRight &&
+        item.y < notesHeading.y &&
+        item.y >= lastNote - noteLineHeight,
+    )
+  )
+    return [];
+  // Three repeated full rows corroborate the per-model columns and a printed
+  // section marker inside their vertical run. Ordinal alone is insufficient.
+  const inputRows = aligned
+    .map((row) => ({ ...row, label: row.label.filter((item) => item !== input) }))
+    .filter(
+      (row) =>
+        row.label.length > 0 &&
+        row.identity[0] === header &&
+        ordinal(row.label[0]!) > ordinal(input) &&
+        /^(?:nominal dc input voltage|dc input voltage range|(?:maximum|max\.?) (?:dc )?input current|dc input current at no load)$/i.test(
+          words(row.label),
+        ),
+    );
+  if (
+    inputRows.length < 3 ||
+    !inputRows.some((row) => row.label[0]!.y >= input.y) ||
+    !inputRows.some((row) => row.label[0]!.y <= input.y) ||
+    !inputRows.some((row) => /^dc input voltage range$/i.test(words(row.label)))
+  )
+    return [];
+  const rated = inputRows
+    .filter((row) => matrixInputRatings.test(words(row.label)))
+    .map((row) => ({
+      ...row,
+      sections: [input],
+      proof: 'exact model column in a source-labeled rating matrix',
+    }));
+  const sectionRows = items.filter(
+    (item) => ordinal(item) > ordinal(section) && ordinal(item) < ordinal(input),
+  );
+  if (
+    sectionRows.some(
+      (item) =>
+        item.x + item.width < anchor.x &&
+        /^(?:ac\s+)?(?:pass.through|transfer|bypass|charging)(?: mode)?$/i.test(item.text),
+    )
+  )
+    return [];
+  const central = (first.x + headers.at(-1)!.x + headers.at(-1)!.width) / 2;
+  const outputRows = sectionRows.flatMap((item): Relationship[] => {
+    if (!matrixOutputRatings.test(item.text) || item.x + item.width >= first.x) return [];
+    const row = sectionRows.filter((member) => sameLine(member, item));
+    const label = row.filter((member) => member.x + member.width < first.x);
+    const values = row.filter((member) => !label.includes(member));
+    if (!matrixOutputRatings.test(words(label)) || values.length !== 1) return [];
+    const value = values[0]!;
+    // Half an em bounds rounding in the centered text hypothesis. This is a
+    // review queue trigger, never proof of a shared cell boundary.
+    if (
+      Math.abs(value.x + value.width / 2 - central) > value.height / 2 ||
+      value.x + value.width > headers.at(-1)!.x + headers.at(-1)!.width
+    )
+      return [];
+    return [
+      {
+        label,
+        value: values,
+        identity: [header],
+        sections: [section],
+        proof: 'centered output value under the retained model axis',
+        unresolved: PDF_SHARED_RATING_REVIEW,
+      },
+    ];
+  });
+  if (
+    !outputRows.some((row) => row.label[0]!.y >= section.y) ||
+    !outputRows.some((row) => row.label[0]!.y <= section.y)
+  )
+    return [];
+  return [...rated, ...outputRows].map((row) => ({
+    row,
+    notes,
+    notesHeading,
+    headers,
+    functionHeading,
+  }));
+}
+
 const inputDeratingCaption = /^output derating\s+vs\.?\s+input voltage$/i;
 
 /** Repeated, segmented horizontal rules can enclose wrapped labels without
@@ -948,6 +1127,7 @@ export function qualifyPdfLayout(
   retainConditionalContext = false,
   qualifyDcOutput = false,
   qualifySharedRows = false,
+  qualifyEngineeringRatings = false,
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -960,6 +1140,7 @@ export function qualifyPdfLayout(
   const painted = paintedRelationships(cells, target);
   const shared = qualifySharedRows ? paintedSharedRelationships(cells, target) : [];
   const aligned = alignedRelationships(active, target);
+  const matrix = qualifyEngineeringRatings ? engineeringRatingMatrix(active, target, aligned) : [];
   // A name printed in a model axis cannot also own the entire page as a
   // standalone title. Otherwise the open-table seam joins all sibling cells
   // into one exact value. Recognize the axis even when its rows cannot be
@@ -999,7 +1180,7 @@ export function qualifyPdfLayout(
         i.y <= Math.max(...row.map(glyphTop)),
     );
   });
-  if (!relationships.length) return [];
+  if (!relationships.length && !matrix.length) return [];
   const used = new Set(
     relationships.flatMap((r) => [...r.label, ...r.value, ...r.identity, ...r.sections]),
   );
@@ -1050,7 +1231,7 @@ export function qualifyPdfLayout(
     locator: i.location,
     ...(kind ? { context: qualifiedContext(kind, 'document-qualification') } : {}),
   });
-  return relationships.flatMap((r, index) => {
+  const ordinary = relationships.flatMap((r, index) => {
     // Wrapped cells have independent successive source items. Overlapping
     // font envelopes cannot reorder a continuation ahead of its first line.
     const rowText = (items: Item[]) =>
@@ -1338,4 +1519,46 @@ export function qualifyPdfLayout(
       ),
     ];
   });
+  const ratings = matrix.map(({ row, notes, notesHeading, headers, functionHeading }) => {
+    const label = words(row.label);
+    const raw = words(row.value);
+    return buildQualifiedFactArtifact({
+      source_capture: document.source_capture,
+      source_acquisition: document.source_acquisition,
+      document_extraction: ref,
+      acquisition_candidate_id: document.acquisition_candidate_id,
+      metadata: {
+        source_wording: label,
+        source_label: label,
+        raw_value: raw,
+        raw_identifier: words(row.identity),
+        applicability: row.unresolved
+          ? { kind: 'unresolved', reason: row.unresolved }
+          : { kind: 'exact_product', value: words(row.identity), reason: row.proof },
+        conditions: [
+          ...row.sections.map((item) => item.text),
+          functionHeading.text,
+          ...notes.map(words),
+        ],
+        ...(row.unresolved ? { alternative_interpretations: [row.unresolved] } : {}),
+      },
+      evidence: [
+        ...row.identity.map((item) => evidence('subject', item)),
+        ...row.identity.map((item) => evidence('applicability', item)),
+        ...headers.map((item) => evidence('context', item, 'qualification_provenance')),
+        ...row.label.map((item) => evidence('label', item)),
+        ...row.value.map((item) => evidence('value', item)),
+        ...row.sections.map((item) => evidence('qualifier', item, 'source_semantic')),
+        evidence('qualifier', functionHeading, 'source_semantic'),
+        evidence('context', notesHeading, 'qualification_provenance'),
+        ...notes.flatMap((line) =>
+          line.map((item) => evidence('qualifier', item, 'source_semantic')),
+        ),
+      ],
+      qualifier: PDF_ENGINEERING_RATING_MATRIX,
+      qualifier_version: '1.0.0',
+      qualification_state: row.unresolved ? 'ambiguous' : 'structurally_supported',
+    });
+  });
+  return [...ordinary, ...ratings];
 }

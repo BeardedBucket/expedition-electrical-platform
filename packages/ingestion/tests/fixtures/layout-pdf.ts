@@ -23,12 +23,14 @@ export function layoutPdfSource(
     pvReference?: 'matched' | 'separate-block';
     pvPowerCoefficient?: boolean;
     publisherFooter?: 'matching' | 'foreign_contact' | 'competing';
+    ratingMatrix?: 'complete' | 'unknown_note' | 'wrong_heading' | 'partial_row' | 'wrong_model';
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
     `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${s
       .replace(/[\\()]/g, '\\$&')
       .replaceAll('²', '\\262')
+      .replaceAll('±', '\\261')
       .replaceAll('°', '\\260')}) Tj ET\n`;
   let stream = '0.5 w\n';
   const method = options.method ?? 'aligned';
@@ -151,6 +153,58 @@ export function layoutPdfSource(
       590,
       '4. Derating may be needed under low input voltage. Please check the derating curve for more details.',
     );
+  if (options.ratingMatrix) {
+    const cells = (y: number, label: string, a: string, b: string, c: string) =>
+      text(90, y, label) + text(299, y, a) + text(394, y, b) + text(489, y, c);
+    stream =
+      text(
+        80,
+        748,
+        options.ratingMatrix === 'wrong_heading' ? 'DC-DC Converter' : 'DC-AC Inverter',
+        12,
+      ) +
+      cells(
+        715,
+        'MODEL NO.',
+        'EX-21',
+        options.ratingMatrix === 'wrong_model' ? 'EX-43' : 'EX-42',
+        'EX-63',
+      ) +
+      text(36, 646, 'OUTPUT') +
+      text(90, 690, 'OUTPUT VOLTAGE') +
+      text(381, 690, '138 VAC ± 2%') +
+      text(90, 665, 'MAXIMUM OUTPUT CURRENT') +
+      text(399, 665, '8.4 A') +
+      text(90, 640, 'OUTPUT FREQUENCY') +
+      text(388, 640, '55 Hz ± 1%') +
+      text(90, 615, 'CONTINUOUS OUTPUT POWER (At Power Factor = 1)') +
+      text(387, 615, '920 Watts') +
+      text(36, 509, 'INPUT') +
+      cells(567, 'NOMINAL DC INPUT VOLTAGE', '18 V', '27 V', '54 V') +
+      cells(542, 'DC INPUT VOLTAGE RANGE', '16 - 20 VDC', '23 - 31 VDC', '44 - 59 VDC') +
+      cells(
+        517,
+        'MAXIMUM INPUT CURRENT',
+        '83 A',
+        '51 A',
+        options.ratingMatrix === 'partial_row' ? '' : '32 A',
+      ) +
+      cells(492, 'DC INPUT CURRENT AT NO LOAD', '<0.7 A', '<0.5 A', '<0.2 A') +
+      text(30, 440, 'NOTES:') +
+      text(68, 440, '1. All power ratings are specified for resistive load at power factor = 1.') +
+      text(
+        68,
+        420,
+        '2. All specifications given above are at ambient temperature of 30 °C / 86 °F.',
+      ) +
+      text(
+        68,
+        400,
+        options.ratingMatrix === 'unknown_note'
+          ? '3. Values apply with an optional external fan.'
+          : '3. Specifications are subject to change without notice.',
+      );
+  }
   if (options.publisherFooter) {
     stream +=
       text(40, 70, 'EXAMPLE reserves the right to revise this document.') +

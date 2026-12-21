@@ -38,6 +38,7 @@ export * from './production-ingest-workflow.js';
 export * from './production-coverage.js';
 export * from './production-coverage-consumer.js';
 export * from './production-supply-draft.js';
+export * from './production-engineering-ratings.js';
 export * from './profile-qualified-evidence.js';
 export * from './production-ingest-finalize.js';
 export * from './production-approval-bridge.js';

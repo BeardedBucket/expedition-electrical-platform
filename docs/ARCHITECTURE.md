@@ -150,6 +150,29 @@ published conditions. A project can require the ambient or maximum AC current
 check on a specific functional use. The check ID and unresolved reason survive
 withdrawal of its supporting fact, including when a different rating remains.
 
+Preparation revision v16 reads an exact model column from an inverter rating
+matrix when repeated input rows corroborate the printed section and model axis.
+The qualification keeps each original label, value, model and note locator.
+An aligned singleton in the output block keeps its unresolved model span. A
+reviewer can establish the shared meaning from the retained publication before
+using the prepared value. Unknown notes, incomplete columns and differing
+applicable values stay visible in preparation. They require their own resolution.
+
+The rating interpreter supplies the same numeric values and applied scope to
+semantic proposals and authored review composition. A table-wide ambient
+reference applies to the table ratings. A resistive load and power factor note
+applies to watts. Absolute and nominal endpoints are preserved independently.
+For an HTML continuous current with no direction, or a battery-terminal
+operating range that needs a fitted function assignment, the reviewer confirms
+the missing port meaning. The same prepared-rating review handles the ambient
+measurement point of an operating-temperature publication. Candidate proposals,
+authored scope review, product approval and separate content-bound engineering
+verification each retain their ordinary roles.
+
+A project may keep the DC input maximum, battery-terminal voltage and AC
+tolerance checks visible when a required assertion is withdrawn. Their stable
+IDs then show the missing evidence at the same operating point.
+
 The runtime derives engineering fact selection for new imports from accepted
 or corrected assertions and the production property contracts, even when the
 caller omits the selection and scope. An explicit list must agree with this

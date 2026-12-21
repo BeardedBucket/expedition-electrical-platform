@@ -689,7 +689,8 @@ export function buildAuthoredAdmission({
     preparation.preparation_revision === 'engineering-ingestion-contract.v12' ||
     preparation.preparation_revision === 'engineering-ingestion-contract.v13' ||
     preparation.preparation_revision === 'engineering-ingestion-contract.v14' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15';
+    preparation.preparation_revision === 'engineering-ingestion-contract.v15' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v16';
   const authored = projectAuthoredComponent(
     sourceDraft,
     currentProjection ? 'independent-battery-members' : 'historical',
@@ -1245,7 +1246,8 @@ export function buildAuthoredAdmission({
   // contract. Keep that reason visible and require acknowledgement on new
   // preparations instead of silently reducing the approved engineering scope.
   const interpretationHolds =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15'
+    preparation.preparation_revision === 'engineering-ingestion-contract.v15' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v16'
       ? (engineeringScope?.rows ?? []).flatMap((row) => {
           const reviewed = byId.get(row.fact_id);
           return exactAccepted(reviewed) &&

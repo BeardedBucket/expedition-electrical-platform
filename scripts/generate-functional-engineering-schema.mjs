@@ -292,7 +292,15 @@ const use = obj(
     power_factor: { ...positive, maximum: 1 },
     input_power_factor: { ...positive, maximum: 1 },
     required_rating_checks: {
-      ...array({ enum: ['ambient', 'maximum_ac_output_current'] }),
+      ...array({
+        enum: [
+          'ambient',
+          'maximum_ac_output_current',
+          'maximum_dc_input_current',
+          'battery_terminal_voltage',
+          'ac_output_voltage_tolerance',
+        ],
+      }),
       minItems: 1,
       uniqueItems: true,
     },

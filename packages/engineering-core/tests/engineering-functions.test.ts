@@ -439,6 +439,71 @@ function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse>
 const check = (r: ReturnType<typeof run>, suffix: string) =>
   r.checks.find((c) => c.id === 'use.' + suffix);
 
+it('keeps required DC input, battery terminal and regulated AC tolerance decisions when ratings are withheld', () => {
+  const basis = 'reviewed-source-assertions.v1';
+  const inverterCurrent = fact('input_current_max', 20, 'A', {
+    basis: 'absolute',
+    mode: 'inversion',
+    conditions: [{ key: 'ambient_temperature_c', unit: 'degC', value: 30 }],
+  });
+  const band = fact('output_voltage_tolerance_range', { min: 118, max: 122 }, 'V', {
+    direction: 'output',
+    electrical_domain: 'ac',
+    mode: 'inversion',
+  });
+  const nominal = fact('output_voltage_nominal', 120, 'V', {
+    basis: 'nominal',
+    direction: 'output',
+    electrical_domain: 'ac',
+    mode: 'inversion',
+  });
+  const verified = (kind: string, rows: SourceGroundedFact[]) =>
+    verifySyntheticRecord({ ...record(kind, rows, basis), verification_status: 'verified' });
+  const inversionPoint: Partial<FunctionalEngineeringUse> = {
+    mode: 'inversion',
+    input_voltage_v: 24,
+    output_voltage_v: 120,
+    output_power_w: 240,
+    efficiency_assumption: { fraction: 1, rationale: 'Synthetic conversion premise' },
+    temperature_point: 'ambient',
+    temperature_c: 30,
+    required_rating_checks: ['maximum_dc_input_current', 'ac_output_voltage_tolerance'],
+  };
+  const inverter = verified('inverter', [inverterCurrent, nominal, band]);
+  expect(check(run(inverter, inversionPoint), 'dc_input_current')?.truth).toBe('YES');
+  expect(
+    check(run(inverter, { ...inversionPoint, output_power_w: 504 }), 'dc_input_current')?.truth,
+  ).toBe('NO');
+  expect(
+    check(run(inverter, { ...inversionPoint, temperature_c: undefined }), 'dc_input_current')
+      ?.truth,
+  ).toBe('UNKNOWN');
+  const wrongMode = verified('inverter', [{ ...inverterCurrent, mode: 'charging' }, nominal, band]);
+  expect(check(run(wrongMode, inversionPoint), 'dc_input_current')?.truth).toBe('UNKNOWN');
+  const withdrawn = run(verified('inverter', [nominal]), inversionPoint);
+  expect(check(withdrawn, 'dc_input_current')?.cause).toBe('SOURCE_NOT_ESTABLISHED');
+  expect(check(withdrawn, 'output_voltage')?.cause).toBe('SOURCE_NOT_ESTABLISHED');
+
+  const terminal = fact('battery_operating_voltage_range', { min: 8, max: 60 }, 'V', {
+    direction: 'output',
+    mode: 'charging',
+  });
+  const chargePoint: Partial<FunctionalEngineeringUse> = {
+    mode: 'charging',
+    output_voltage_v: 26,
+    required_rating_checks: ['battery_terminal_voltage'],
+  };
+  const controller = verified('mppt', [terminal]);
+  expect(check(run(controller, chargePoint), 'battery_terminal_voltage')?.truth).toBe('YES');
+  expect(
+    check(run(controller, { ...chargePoint, output_voltage_v: 61 }), 'battery_terminal_voltage')
+      ?.truth,
+  ).toBe('NO');
+  expect(check(run(verified('mppt', []), chargePoint), 'battery_terminal_voltage')?.cause).toBe(
+    'SOURCE_NOT_ESTABLISHED',
+  );
+});
+
 it('keeps the published maximum AC current and operating ambient obligations visible', () => {
   const ambient = fact('ambient_temperature_range', { min: -20, max: 40 }, 'degC', {
     direction: 'none',

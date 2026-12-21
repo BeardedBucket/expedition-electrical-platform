@@ -264,6 +264,7 @@ export const canonicalEngineeringTargetDefinitions: Readonly<
   'electrical.charge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.discharge_current_a': { dimension: 'current', unit: 'A' },
   'electrical.output_voltage_v': { dimension: 'voltage', unit: 'V' },
+  'electrical.connected_battery_voltage_range_v': { dimension: 'voltage', unit: 'V' },
   'electrical.input_voltage_v': { dimension: 'voltage', unit: 'V' },
   'electrical.operating_power_w': { dimension: 'power', unit: 'W' },
   'electrical.output_power_w': { dimension: 'power', unit: 'W' },

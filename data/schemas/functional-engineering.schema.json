@@ -208,7 +208,15 @@
           "input_power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
           "required_rating_checks": {
             "type": "array",
-            "items": { "enum": ["ambient", "maximum_ac_output_current"] },
+            "items": {
+              "enum": [
+                "ambient",
+                "maximum_ac_output_current",
+                "maximum_dc_input_current",
+                "battery_terminal_voltage",
+                "ac_output_voltage_tolerance"
+              ]
+            },
             "minItems": 1,
             "uniqueItems": true
           },
@@ -1372,7 +1380,15 @@
               "input_power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
               "required_rating_checks": {
                 "type": "array",
-                "items": { "enum": ["ambient", "maximum_ac_output_current"] },
+                "items": {
+                  "enum": [
+                    "ambient",
+                    "maximum_ac_output_current",
+                    "maximum_dc_input_current",
+                    "battery_terminal_voltage",
+                    "ac_output_voltage_tolerance"
+                  ]
+                },
                 "minItems": 1,
                 "uniqueItems": true
               },

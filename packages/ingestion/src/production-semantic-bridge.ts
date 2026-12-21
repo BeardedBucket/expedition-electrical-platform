@@ -189,6 +189,7 @@ export const buildProductionSemanticProposals = (
   sourceContractV12 = false,
   sourceContractV13 = false,
   sourceContractV15 = false,
+  sourceContractV16 = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -211,6 +212,7 @@ export const buildProductionSemanticProposals = (
     sourceContractV7,
     sourceContractV13,
     sourceContractV15,
+    sourceContractV16,
   );
   const interpreted =
     interpreter === 'semantic-assertions.v2'

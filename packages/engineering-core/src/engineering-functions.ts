@@ -147,7 +147,13 @@ export interface FunctionalEngineeringUse {
   input_power_factor?: number;
   current_a?: number;
   /** Project requirements keep a check visible if its supporting publication is withdrawn. */
-  required_rating_checks?: ('ambient' | 'maximum_ac_output_current')[];
+  required_rating_checks?: (
+    | 'ambient'
+    | 'maximum_ac_output_current'
+    | 'maximum_dc_input_current'
+    | 'battery_terminal_voltage'
+    | 'ac_output_voltage_tolerance'
+  )[];
   duration_s?: number;
   rating_basis?: 'continuous' | 'peak';
   duty_history?: { duration_s: number; fraction_of_continuous: number };
@@ -2667,10 +2673,13 @@ export function evaluateFunctionalDiagnostic(
         );
       }
     }
+    const takesDcConversionInput =
+      ['dc_converter', 'charge_controller'].includes(fn.kind) ||
+      (['inverter', 'inverter_charger'].includes(fn.kind) &&
+        normalizedMode(use.mode ?? '') === 'inversion');
+    let modeledDcInputCurrent: number | undefined;
     if (
-      (['dc_converter', 'charge_controller'].includes(fn.kind) ||
-        (['inverter', 'inverter_charger'].includes(fn.kind) &&
-          normalizedMode(use.mode ?? '') === 'inversion')) &&
+      takesDcConversionInput &&
       use.output_power_w !== undefined &&
       use.output_power_w > 0 &&
       use.input_voltage_v !== undefined &&
@@ -2687,7 +2696,7 @@ export function evaluateFunctionalDiagnostic(
           [],
           [e.rationale],
         );
-        const inputCurrent = calculation(
+        modeledDcInputCurrent = calculation(
           use.id + '.input_current',
           'Iin = Pin / Vin',
           { Pin: inputPower, Vin: use.input_voltage_v },
@@ -2696,8 +2705,6 @@ export function evaluateFunctionalDiagnostic(
           [],
           [e.rationale],
         );
-        if (!conditionalMode && facts(['input_current_max'], 'dc').length)
-          bound('dc_input_current', ['input_current_max'], inputCurrent, 'max', 'dc');
       } else
         add(
           use.id + '.efficiency',
@@ -2706,12 +2713,22 @@ export function evaluateFunctionalDiagnostic(
           'Qualified efficiency assumption or applicable measured efficiency required; peak/typical efficiency is not a guaranteed budget',
         );
     }
+    if (
+      takesDcConversionInput &&
+      !conditionalMode &&
+      (use.required_rating_checks?.includes('maximum_dc_input_current') ||
+        (modeledDcInputCurrent !== undefined && facts(['input_current_max'], 'dc').length))
+    )
+      bound('dc_input_current', ['input_current_max'], modeledDcInputCurrent, 'max', 'dc');
     if (fn.kind === 'charge_controller' && !conditionalMode) {
       inputV();
       const outputEnvelope = outputV();
       // A controller's allowed battery-terminal voltage is independently
       // useful. It does not prove which regulated charge profile is available.
-      if (draft.assertion_basis && facts(['battery_operating_voltage_range'], 'dc').length)
+      if (
+        use.required_rating_checks?.includes('battery_terminal_voltage') ||
+        (draft.assertion_basis && facts(['battery_operating_voltage_range'], 'dc').length)
+      )
         bound(
           'battery_terminal_voltage',
           ['battery_operating_voltage_range'],
@@ -3119,11 +3136,13 @@ export function evaluateFunctionalDiagnostic(
       if (inversion) {
         power();
         bound('apparent_power', ['output_apparent_power'], use.apparent_power_va, 'max', 'ac');
-        const outputVoltage = facts(['output_voltage_tolerance_range'], 'ac').some((fact) =>
-          functionalModeApplies(fact, use, fn.kind),
-        )
-          ? 'output_voltage_tolerance_range'
-          : 'output_voltage_nominal';
+        const outputVoltage =
+          use.required_rating_checks?.includes('ac_output_voltage_tolerance') ||
+          facts(['output_voltage_tolerance_range'], 'ac').some((fact) =>
+            functionalModeApplies(fact, use, fn.kind),
+          )
+            ? 'output_voltage_tolerance_range'
+            : 'output_voltage_nominal';
         bound('output_voltage', [outputVoltage], use.output_voltage_v, 'within', 'ac');
         const maximum = ['output_current_max'];
         const qualifiedCurrent = ['output_current'];
