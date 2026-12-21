@@ -147,6 +147,63 @@ function record(
   });
 }
 
+it('requires the fitted neutral bond configuration for each published AC mode', () => {
+  const ratedBond = (
+    mode: 'inversion' | 'charging',
+    configured: boolean,
+    value: 'Bond opens' | 'Bond closes',
+  ) =>
+    fact(mode === 'inversion' ? 'neutral_bond_inverting' : 'neutral_bond_charging', value, 'text', {
+      mode,
+      direction: 'output',
+      electrical_domain: 'ac',
+      basis: 'descriptive',
+      conditions: [{ key: 'neutral_bond_configured', value: configured, unit: 'boolean' }],
+    });
+  const verified = verifySyntheticRecord({
+    ...record(
+      'multifunction',
+      [
+        ratedBond('inversion', true, 'Bond closes'),
+        ratedBond('inversion', false, 'Bond opens'),
+        ratedBond('charging', true, 'Bond opens'),
+      ],
+      'reviewed-source-assertions.v1',
+    ),
+    verification_status: 'verified',
+  });
+  const check = (mode: string, state?: 'open' | 'closed', configured?: boolean) => {
+    const result = evaluateFunctionalEngineering(
+      {
+        version: 'functional-engineering.v2',
+        ...currentFunctionalRatingContext,
+        uses: [
+          {
+            id: 'fitted',
+            instance_id: 'unit',
+            function_id: verified.engineering_profile!.functional_model!.functions[0]!.id,
+            mode,
+            neutral_bond_state: state,
+            neutral_bond_configured: configured,
+            conditions: [],
+          },
+        ],
+      },
+      [{ id: 'unit', component_id: verified.id }],
+      [verified],
+    );
+    const decision = result.checks.find(({ id }) => id === 'fitted.neutral_bond')!;
+    return { status: functionalCheckStatus(decision, result.version), facts: decision.fact_ids };
+  };
+  expect(check('inversion', 'closed', true).status).toBe('satisfied');
+  expect(check('inversion', 'open', true).status).toBe('blocked');
+  expect(check('inversion', 'open', false).status).toBe('satisfied');
+  expect(check('inversion', 'closed')).toEqual({ status: 'unresolved', facts: [] });
+  expect(check('inversion', undefined, true).status).toBe('unresolved');
+  expect(check('charging', 'open', true).status).toBe('satisfied');
+  expect(check('charging', 'open', false)).toEqual({ status: 'unresolved', facts: [] });
+});
+
 it('compares competing range assertions pointwise without choosing an edition', () => {
   const pending = record(
     'dccharger',
@@ -825,6 +882,36 @@ function pvFixture(series: number, parallel: number, limit = 20) {
   ];
   return { context, instances, catalog: [solar, controller], solar };
 }
+
+it('keeps a published exclusive PV startup threshold distinct from the running minimum', () => {
+  const { context, instances, catalog } = pvFixture(2, 1);
+  const facts = catalog[1]!.engineering_profile!.source_specification!.facts;
+  facts.push(
+    fact('startup_delta_v', 4, 'V', { mode: 'startup' }),
+    fact('startup_delta_exclusive_v', 5, 'V', { mode: 'startup' }),
+    fact('running_delta_v', 1, 'V', { mode: 'running' }),
+  );
+  const array = context.arrays![0]!;
+  context.uses[0]!.output_voltage_v = 24;
+  const decide = (mode: 'start' | 'run', voltage?: number) => {
+    array.operating_mode = mode;
+    array.operating_input_voltage_v = voltage;
+    return evaluateFunctionalEngineering(context, instances, catalog).checks.find(
+      ({ id }) => id === 'array.tracker.headroom',
+    );
+  };
+  expect(decide('start', 29)).toMatchObject({
+    truth: 'NO',
+    fact_ids: ['fixture.startup_delta_exclusive_v'],
+  });
+  expect(decide('start', 29.1)?.truth).toBe('YES');
+  expect(decide('run', 25)).toMatchObject({ truth: 'YES', fact_ids: ['fixture.running_delta_v'] });
+  expect(decide('start')?.truth).toBe('UNKNOWN');
+  facts
+    .find((f) => f.quantity === 'startup_delta_exclusive_v')!
+    .unresolved_conditions.push('Applicability held');
+  expect(decide('start', 30)?.truth).toBe('UNKNOWN');
+});
 
 describe('source-owned functional engineering, authority and composition', () => {
   it.each(['dccharger', 'mppt'])(

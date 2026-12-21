@@ -1302,6 +1302,7 @@ function functionalCondition(
     duration: { unit: 's', value: use.duration_s },
     power_factor: { unit: 'fraction', value: use.power_factor },
     input_power_factor: { unit: 'fraction', value: use.input_power_factor },
+    neutral_bond_configured: { unit: 'boolean', value: use.neutral_bond_configured },
     orientation: { unit: 'text', value: use.orientation },
     phase: { unit: 'text', value: use.source_relationship },
     trip_kind: { unit: 'text', value: use.bms_state?.previous_trip },
@@ -1711,12 +1712,13 @@ export function evaluateFunctionalDiagnostic(
   for (const use of context.uses) {
     if (new Set(use.conditions.map((c) => c.key)).size !== use.conditions.length)
       throw Error('Competing installed functional conditions');
-    const duplicated: Record<string, number | string | undefined> = {
+    const duplicated: Record<string, number | string | boolean | undefined> = {
       input_voltage_v: use.input_voltage_v,
       battery_voltage_v: use.battery_nominal_voltage_v,
       duration_s: use.duration_s,
       power_factor: use.power_factor,
       input_power_factor: use.input_power_factor,
+      neutral_bond_configured: use.neutral_bond_configured,
       ambient_temperature_c: use.temperature_point === 'ambient' ? use.temperature_c : undefined,
       measurement_point: use.temperature_point,
     };
@@ -4203,8 +4205,19 @@ function evaluateFunctionalArrays(
         undefined,
         'The selected controller has a conditional PV path but no source-owned functional tracker profile',
       );
-    const controllerRating = (quantities: string[]) =>
-      controller && functionalRating(controller.draft, controller.use, quantities, false);
+    const controllerRating = (quantities: string[], sourceMode?: string) =>
+      controller &&
+      functionalRating(
+        sourceMode
+          ? {
+              ...controller.draft,
+              facts: controller.draft.facts.filter((f) => f.mode === sourceMode),
+            }
+          : controller.draft,
+        controller.use,
+        quantities,
+        false,
+      );
     if (
       array.operating_input_voltage_v !== undefined &&
       controllerUse.input_voltage_v !== undefined &&
@@ -4573,10 +4586,19 @@ function evaluateFunctionalArrays(
         trackerContract?.evidence_ids ?? [],
       );
       const mode = array.operating_mode;
+      // New source-owned wording can require a strict startup comparison.
+      // Keep the historical inclusive predicate for its original quantities.
+      // An unresolved strict claim withholds that check, even if an older
+      // inclusive presentation is present on the same record.
+      const exclusiveStart =
+        mode === 'start' && fs.some((fact) => fact.quantity === 'startup_delta_exclusive_v');
       const headroom = controllerRating(
-        mode === 'start'
-          ? ['startup_delta_v', 'startup_headroom']
-          : ['running_delta_v', 'running_headroom'],
+        exclusiveStart
+          ? ['startup_delta_exclusive_v']
+          : mode === 'start'
+            ? ['startup_delta_v', 'startup_headroom']
+            : ['running_delta_v', 'running_headroom'],
+        exclusiveStart ? 'startup' : undefined,
       );
       const batteryVoltage = controllerUse.output_voltage_v;
       add(
@@ -4588,9 +4610,21 @@ function evaluateFunctionalArrays(
           operatingInputVoltage === undefined ||
           !mode
           ? undefined
-          : operatingInputVoltage >= batteryVoltage + headroom.value,
-        'Source-defined start/run headroom compares actual selected PV operating voltage to battery voltage; STC Vmp alone is not an operating-voltage guarantee',
+          : exclusiveStart
+            ? operatingInputVoltage > batteryVoltage + headroom.value
+            : operatingInputVoltage >= batteryVoltage + headroom.value,
+        exclusiveStart
+          ? 'Published strict startup headroom requires PV operating voltage above battery terminal voltage plus the retained difference'
+          : 'Source-defined start/run headroom compares actual selected PV operating voltage to battery voltage; STC Vmp alone is not an operating-voltage guarantee',
         headroom?.ids ?? [],
+        exclusiveStart
+          ? {
+              actual_v: operatingInputVoltage ?? null,
+              battery_v: batteryVoltage ?? null,
+              source_delta_v: headroom?.value ?? null,
+              comparison: 'greater_than',
+            }
+          : undefined,
       );
       const max = trackerContract?.operating_max_v;
       const sourceBasis = trackerContract?.operating_max_basis_evidence;

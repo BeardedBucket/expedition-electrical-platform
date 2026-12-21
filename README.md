@@ -86,8 +86,8 @@ See `docs/LICENSE_POLICY.md` before adding third-party material.
 
 ## Status
 
-The [bounded Wave 3 corpus milestone](docs/CANONICAL_CORPUS_POPULATION_WAVE3.md#final-bounded-checkpoint)
-is complete. The [development handoff](docs/CANONICAL_CORPUS_POPULATION_WAVE3.md#development-handoff)
-separates integrated engineering validation from ingestion and corpus
-maintenance. Engineering rules are human-reviewed, testable, versioned, and
-traceable to a source or explicit project assumption.
+The [integrated engineering roadmap](docs/ENGINEERING_MILESTONE_ROADMAP.md)
+connects manufacturer ingestion, review and installed system validation. The
+[bounded Wave 3 corpus checkpoint](docs/CANONICAL_CORPUS_POPULATION_WAVE3.md#final-bounded-checkpoint)
+records the historical corpus. Engineering rules are human-reviewed, testable,
+versioned, and traceable to a source or explicit project assumption.

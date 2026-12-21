@@ -112,6 +112,22 @@ independent predicates and source conditions. Concurrent charger draw and
 pass-through load each retain their own current rating. Their sum is compared
 against the separately published common-input limit and the fitted supply limit.
 
+The ordinary authored-source command can preview neutral-to-chassis switching
+evidence from a complete retained inverter-charger manual. A single printed
+cover model list and a single switch section containing the inversion, charging
+and alternate-configuration statements establish the bounded proposal. Keep
+each paragraph locator and any named firmware scope in the evidence. Ordinary
+authored review, admission and separate verification grant authority. The
+functional decision also requires independent fitted configuration and bond
+observations. AC protective earth, transfer and DC return remain independent.
+
+A PV note that requires startup voltage to exceed battery terminal voltage by
+an explicit difference owns an exclusive comparison. The next representable
+point above the boundary can satisfy that predicate. Equality still satisfies
+an inclusive running minimum. Earlier source fact types keep their original
+replay behavior. Actual operating voltage and battery terminal voltage supply
+the comparison independently of string Voc and nominal sizing guidance.
+
 Source fact IDs are local to the reviewed product. When multiple fitted products
 use the same fact ID, functional diagnostics resolve it with the product identity.
 The installed evidence trace still reads each fact from its original record and

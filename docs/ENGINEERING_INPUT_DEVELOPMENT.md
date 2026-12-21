@@ -16,16 +16,22 @@ and keep exact historical results reproducible with their recorded inputs,
 source evidence, authority decisions and evaluator revisions.
 
 An authorized milestone includes investigation, implementation, integrated
-validation and correction. Use internal checkpoints and signed development
-commits where authorized. Continue through every correctable in-scope finding.
-An interruption requires a genuine owner decision, an unavailable essential
-dependency, an irreconcilable requirement, material scope expansion or an
-execution limitation. Finish independent authorized work first where possible.
-A forced handoff records its incomplete status, blocker, evidence and remaining
-authorized tasks. Integration or merge, real canonical approval or amendment,
-real engineering verification, activation of a production protection policy,
-installation safety and a materially new milestone retain their separate
-owner-controlled authority.
+validation and correction across ingestion, schema, review, product selection,
+system construction and engineering. Signed development commits are internal
+checkpoints where authorized. Continue through every correctable in-scope
+finding. The [integrated milestone roadmap](ENGINEERING_MILESTONE_ROADMAP.md)
+records the original cases, decision baseline and completion evidence.
+
+Request one owner review when the milestone has zero remaining holds. A
+demonstrated dependency requiring development in another system is the sole
+possible exception. Finish the independent work and bring the owner the system,
+missing capability, affected decisions, proof of the dependency, remaining
+integration work and retest. Missing manufacturer evidence, missing project
+inputs, pending review decisions and failing tests remain open requirements.
+An interruption records incomplete status, evidence and the remaining work.
+Integration or merge, real canonical approval or amendment, real engineering
+verification, production protection-policy activation, installation safety and
+a materially new milestone retain their separate owner-controlled authority.
 
 ## Development order
 
@@ -63,6 +69,12 @@ manufacturer, project and review-authority holds distinct from correctable
 software defects. A previous canonical result is a preservation comparison.
 The current integration proof must consume the outputs of current preparation.
 
+Preserve the acceptance cases, their fixed equipment and their intended
+requirements. A justified rejection or deliberately incomplete control closes
+its control expectation when the exact adverse predicate or missing input is
+demonstrated. An alternative remains a separate design. It cannot resolve an
+original case that requires a complete design.
+
 ## Rating applicability
 
 | Evidence                                                                            | Engineering treatment                                                                                                                                                                                        |
@@ -90,7 +102,7 @@ decision back to its condition and source.
 
 ## Owner review delivery
 
-For a substantive review, retain one standalone `OWNER_REVIEW.md` and one
+For the completed milestone, retain one standalone `OWNER_REVIEW.md` and one
 `OWNER_REVIEW.zip` in a distinct private run under the consolidated project's
 `review-archive/runs`. The ZIP is the single ChatGPT upload. It contains the
 same Markdown, `REVIEW_DATA.json`, `MANIFEST.json`, `evidence/` and

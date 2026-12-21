@@ -401,7 +401,11 @@ export function sourceDraftPvChecks(
     const headroom = array.controller_state
       ? numeric(
           controller.draft,
-          array.controller_state === 'startup' ? 'startup_delta_v' : 'running_delta_v',
+          array.controller_state === 'startup'
+            ? controller.draft.facts.some((f) => f.quantity === 'startup_delta_exclusive_v')
+              ? 'startup_delta_exclusive_v'
+              : 'startup_delta_v'
+            : 'running_delta_v',
         )
       : undefined;
     if (

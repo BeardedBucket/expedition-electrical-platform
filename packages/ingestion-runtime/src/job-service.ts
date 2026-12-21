@@ -18,6 +18,8 @@ import {
   authoredDraftCoverage,
   authoredSourceInventory,
   preparedEngineeringRatings,
+  preparedAcNeutralBond,
+  preparedPvHeadroomEvidence,
   bindPreparedEngineeringRatings,
   type PreparedRatingSelection,
   type AuthoredDraftImport,
@@ -480,12 +482,7 @@ export class IngestionJobService {
     id: string,
     expectedJobVersion: string,
   ): Promise<ReturnType<typeof preparedEngineeringRatings>> {
-    const { job, version } = await this.readVersionedJob(id);
-    if (version !== expectedJobVersion)
-      throw new JobStoreConflictError('Prepared engineering ratings snapshot is stale');
-    if (job.preparation?.status !== 'review_ready' || job.state !== 'review_ready')
-      throw Error('Prepared engineering rating review requires an editable preparation');
-    return preparedEngineeringRatings(job.preparation);
+    return preparedEngineeringRatings(await this.editableSourcePreparation(id, expectedJobVersion));
   }
 
   async composePreparedEngineeringRatings(
@@ -493,12 +490,27 @@ export class IngestionJobService {
     expectedJobVersion: string,
     selected: readonly PreparedRatingSelection[],
   ): Promise<ReturnType<typeof bindPreparedEngineeringRatings>> {
+    return bindPreparedEngineeringRatings(
+      await this.editableSourcePreparation(id, expectedJobVersion),
+      selected,
+    );
+  }
+
+  async previewPreparedAcNeutralBond(id: string, expectedJobVersion: string) {
+    return preparedAcNeutralBond(await this.editableSourcePreparation(id, expectedJobVersion));
+  }
+
+  async previewPreparedPvHeadroom(id: string, expectedJobVersion: string) {
+    return preparedPvHeadroomEvidence(await this.editableSourcePreparation(id, expectedJobVersion));
+  }
+
+  private async editableSourcePreparation(id: string, expectedJobVersion: string) {
     const { job, version } = await this.readVersionedJob(id);
     if (version !== expectedJobVersion)
-      throw new JobStoreConflictError('Prepared engineering ratings snapshot is stale');
+      throw new JobStoreConflictError('Prepared engineering evidence snapshot is stale');
     if (job.preparation?.status !== 'review_ready' || job.state !== 'review_ready')
-      throw Error('Prepared engineering rating review requires an editable preparation');
-    return bindPreparedEngineeringRatings(job.preparation, selected);
+      throw Error('Prepared engineering evidence requires an editable preparation');
+    return job.preparation;
   }
 
   private async authoredSupportingPreparations(

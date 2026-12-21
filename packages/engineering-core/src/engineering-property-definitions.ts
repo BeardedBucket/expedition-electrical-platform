@@ -1569,6 +1569,16 @@ export const qualifiedEngineeringProperties: readonly EngineeringPropertyContrac
       { domains: dc, directions: ['input'], specialized_consumer: 'sourceDraftPvChecks' },
     ),
     property(
+      'pv.start_headroom_exclusive_v',
+      'startup_delta_exclusive_v',
+      'V',
+      'voltage',
+      'number',
+      null,
+      ['operating'],
+      { domains: dc, directions: ['input'], specialized_consumer: 'sourceDraftPvChecks' },
+    ),
+    property(
       'pv.run_headroom_v',
       'running_delta_v,running_headroom',
       'V',

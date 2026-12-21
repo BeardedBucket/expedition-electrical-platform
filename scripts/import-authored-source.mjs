@@ -10,19 +10,22 @@ const [operation, id, inputFile, expectedVersion, expectedRequest, ...extra] =
   process.argv.slice(2);
 const jobRoot = process.env.INGESTION_JOB_ROOT;
 const isInventory = operation === 'inventory';
+const isEvidencePreview = ['ratings', 'neutral-bond', 'pv-headroom'].includes(operation);
 if (
   !jobRoot ||
   !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id ?? '') ||
-  (!inputFile && !isInventory) ||
+  (!inputFile && !isInventory && !isEvidencePreview) ||
   extra.length ||
-  (operation === 'preview' || isInventory
-    ? expectedVersion !== undefined
-    : operation !== 'import' ||
-      !/^[0-9a-f]{64}$/.test(expectedVersion ?? '') ||
-      !/^sha256:[0-9a-f]{64}$/.test(expectedRequest ?? ''))
+  (isEvidencePreview
+    ? inputFile !== undefined
+    : operation === 'preview' || isInventory
+      ? expectedVersion !== undefined
+      : operation !== 'import' ||
+        !/^[0-9a-f]{64}$/.test(expectedVersion ?? '') ||
+        !/^sha256:[0-9a-f]{64}$/.test(expectedRequest ?? ''))
 )
   throw Error(
-    'Set INGESTION_JOB_ROOT to the configured operator job directory. Use inventory JOB_ID [SOURCES.json], preview JOB_ID INPUT.json or import JOB_ID INPUT.json JOB_VERSION REQUEST_DIGEST.',
+    'Set INGESTION_JOB_ROOT to the configured operator job directory. Use ratings JOB_ID, neutral-bond JOB_ID, pv-headroom JOB_ID, inventory JOB_ID [SOURCES.json], preview JOB_ID INPUT.json or import JOB_ID INPUT.json JOB_VERSION REQUEST_DIGEST.',
   );
 
 const {
@@ -34,7 +37,7 @@ const {
   : {};
 if (
   Object.keys(unknown).length ||
-  (!isInventory && !proposal) ||
+  (!isInventory && !isEvidencePreview && !proposal) ||
   !Array.isArray(supporting) ||
   supporting.some(
     (job) =>
@@ -56,7 +59,16 @@ const service = new IngestionJobService({
 // The request digest also binds the chosen supporting versions. The existing
 // runtime owns source-byte validation, exact retry and the compare-and-swap.
 const requestDigest = artifactDigest({ proposal, supporting });
-if (operation === 'preview') {
+if (isEvidencePreview) {
+  const { version } = await store.loadVersioned(id);
+  const evidence =
+    operation === 'ratings'
+      ? await service.previewPreparedEngineeringRatings(id, version)
+      : operation === 'neutral-bond'
+        ? await service.previewPreparedAcNeutralBond(id, version)
+        : await service.previewPreparedPvHeadroom(id, version);
+  console.log(JSON.stringify({ job_id: id, expected_job_version: version, evidence }));
+} else if (operation === 'preview') {
   const { version } = await store.loadVersioned(id);
   const preview = await service.previewAuthoredDraft(id, version, proposal, supporting);
   console.log(
