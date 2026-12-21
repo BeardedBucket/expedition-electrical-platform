@@ -1286,6 +1286,21 @@ observations to the existing functional headroom check. Competing values or
 regimes are rejected. Partial points and recovery do not supply ordinary
 headroom inputs. The earlier conditional profile keeps its recorded handoff,
 including its separate publication, recovery and protection predicates.
+
+Current functional evaluation records its duty interpretation on the request.
+A typed continuous or peak rating basis can supply the matching published text
+condition for that use. The binding projects only the declared duty. Duration,
+recovery, temperature and the direction of flow retain their independent
+requirements. Conflicting typed and text declarations of continuous or peak
+duty are rejected. Stored requests without the marker keep their historical
+evaluation behavior.
+
+A fitted selection can carry a connection requirement by exact binding ID
+while the fitted witness is unavailable. If the selected port changes, the
+requirement can persist at the logical binding and the witness remains scoped
+to its original port. Installed evaluation emits the same connection decision
+ID and holds it until the current port has its own admissible evidence.
+
 Device energy does not become battery-side energy, physical body dimensions do not
 become installed envelope, and permitted series counts do not imply balancing
 or installation approval. Unsupported environmental, autonomy, source-energy,

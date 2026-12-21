@@ -21,6 +21,8 @@ export interface InstalledElectricalDomain {
 
 export interface InstalledPowerBinding {
   readonly connection_verification?: InstalledConnectionVerification;
+  /** A project obligation can persist when the fitted witness is unavailable. */
+  readonly connection_verification_required?: true;
   /** A PV series member is associated with its aggregate source domain; its
    * individual output is not electrically parallel to that whole string. */
   readonly binding_scope?: 'pv_series_member';

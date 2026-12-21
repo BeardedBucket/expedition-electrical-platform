@@ -298,6 +298,7 @@ export const evaluateInstalledPowerTopology = (
     // in Phase 5. Explicit connection witnesses are checked for every category.
     if (
       binding.connection_verification ||
+      binding.connection_verification_required ||
       (connection?.conductors.some((c) => c.physical_point_ids.length === 0) &&
         connection.observed_point_ids.length)
     ) {

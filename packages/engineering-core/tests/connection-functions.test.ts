@@ -9,8 +9,11 @@ import {
   completeSyntheticEnergyFixture,
 } from './fixtures/operational-products.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
-import { evaluateProductSelection } from '../src/product-selection.js';
-import { evaluateInstalledSystem } from '../src/engineering-passport.js';
+import { bindProductSelection, evaluateProductSelection } from '../src/product-selection.js';
+import {
+  evaluateInstalledSystem,
+  serializeEngineeringPassport,
+} from '../src/engineering-passport.js';
 import { captureEngineeringProof } from './fixtures/engineering-proof.js';
 
 function product(kind = 'solar', known = false) {
@@ -227,6 +230,32 @@ describe('electrical functions independent of connector identification', () => {
       status: 'unresolved',
       inputs: { connection: null },
     });
+  });
+  it('carries an exact required connection without transferring or fabricating a witness', () => {
+    const f = completeSyntheticEnergyFixture();
+    const binding = f.handoff.input.architecture.power_topology.bindings.find(
+      (candidate) => candidate.instance_id === 'storage',
+    )!;
+    const handoff = bindProductSelection(f.selection, f.choices, {
+      fitted_wiring: { connection_requirements: [binding.id] },
+    });
+    // The fixture's mission also references a fitted fuse added after selection.
+    // This check exercises the connection requirement on the selected circuit.
+    const requirements = { ...handoff.input.requirements };
+    delete requirements.operational_plan;
+    const result = evaluateInstalledSystem({ ...handoff.input, requirements }, handoff.catalog);
+    const decision = result.decisions.find((d) => d.id === 'connection:' + binding.id);
+    expect(decision).toMatchObject({
+      status: 'unresolved',
+      inputs: { binding: { id: binding.id, connection_verification_required: true } },
+    });
+    expect(decision?.inputs).not.toHaveProperty('binding.connection_verification');
+    expect(() => serializeEngineeringPassport(result)).not.toThrow();
+    expect(() =>
+      bindProductSelection(f.selection, f.choices, {
+        fitted_wiring: { connection_requirements: ['obsolete-binding'] },
+      }),
+    ).toThrow(/exact installed binding/);
   });
   it.each(['confirmed', 'unresolved'] as const)(
     'checks %s installed lead mapping through actual Phase4/5/3',

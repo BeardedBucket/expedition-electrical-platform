@@ -497,6 +497,50 @@ function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse>
 const check = (r: ReturnType<typeof run>, suffix: string) =>
   r.checks.find((c) => c.id === 'use.' + suffix);
 
+it('binds explicit typed duty to the exact published text condition in current evaluation', () => {
+  const battery = record('battery', [
+    fact('discharge_current', 100, 'A', {
+      basis: 'continuous',
+      mode: 'discharge',
+      direction: 'output',
+      conditions: [{ key: 'duty', unit: 'text', value: 'continuous' }],
+    }),
+  ]);
+  const point = use(battery, { direction: 'forward', mode: 'discharge', current_a: 6.25 });
+  const evaluate = (patch: Partial<FunctionalEngineeringUse>) =>
+    check(
+      evaluateFunctionalEngineering(
+        currentFunctionalRatingContext({
+          version: 'functional-engineering.v2',
+          uses: [{ ...point, ...patch }],
+        }),
+        [{ id: 'device', component_id: battery.id }],
+        [battery],
+      ),
+      'current',
+    );
+  const textDuty = { key: 'duty', unit: 'text', value: 'continuous' };
+  const typed = evaluate({ rating_basis: 'continuous' });
+  expect(typed).toMatchObject({
+    truth: 'YES',
+    inputs: { actual: 6.25, source: 100 },
+    rating_applicability: {
+      ratings: [{ conditions: [{ key: 'duty', operating: 'continuous', status: 'covered' }] }],
+    },
+  });
+  expect(evaluate({ conditions: [textDuty] })).toEqual(typed);
+  expect(evaluate({ conditions: [textDuty], rating_basis: 'continuous' })).toEqual(typed);
+  expect(evaluate({ duration_s: 10 })?.truth).toBe('UNKNOWN');
+  expect(evaluate({ rating_basis: 'peak', duration_s: 1 })?.truth).toBe('UNKNOWN');
+  expect(() => evaluate({ conditions: [textDuty], rating_basis: 'peak' })).toThrow(
+    /conflicts.*duty/,
+  );
+  expect(evaluate({ rating_basis: 'continuous', current_a: 101 })?.truth).toBe('NO');
+  expect(check(run(battery, { ...point, rating_basis: 'continuous' }), 'current')?.truth).toBe(
+    'UNKNOWN',
+  );
+});
+
 it('keeps required DC input, battery terminal and regulated AC tolerance decisions when ratings are withheld', () => {
   const basis = 'reviewed-source-assertions.v1';
   const inverterCurrent = fact('input_current_max', 20, 'A', {

@@ -87,6 +87,13 @@
                       }
                     }
                   },
+                  "connection_requirements": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/id"
+                    }
+                  },
                   "pv_voltage_bases": {
                     "type": "array",
                     "items": {

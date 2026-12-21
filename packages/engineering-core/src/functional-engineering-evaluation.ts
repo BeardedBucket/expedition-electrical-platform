@@ -23,7 +23,7 @@ export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
 ): FunctionalEngineeringContext {
   if (context.version !== 'functional-engineering.v2') return context;
-  const rated: FunctionalEngineeringContext = !context.rating_applicability
+  let rated: FunctionalEngineeringContext = !context.rating_applicability
     ? {
         ...context,
         rating_applicability: context.uses.some(
@@ -33,6 +33,8 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
+  if (!rated.duty_binding && rated.uses.some((use) => use.rating_basis))
+    rated = { ...rated, duty_binding: 'functional-rating-duty.v1' };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

@@ -5,6 +5,8 @@ import { functionalUseSupportsPath } from './functional-path-use.js';
 import type { InstalledConnectionVerification } from './physical-connections.js';
 
 export interface FittedSelectionEvidence {
+  /** Exact installed binding IDs requiring a check even without a transferable witness. */
+  readonly connection_requirements?: readonly string[];
   readonly connection_verifications?: readonly {
     readonly binding_id: string;
     readonly verification: InstalledConnectionVerification;
@@ -38,13 +40,18 @@ export function attachFittedSelectionEvidence(
     if (new Set(keys).size !== keys.length) throw new TypeError('Duplicate fitted evidence owner.');
   };
   const connections = evidence.connection_verifications;
+  const requiredConnections = evidence.connection_requirements;
   const voltages = evidence.pv_voltage_bases;
   const batteries = evidence.battery_bases;
   let functional = requirements.functional_engineering;
   unique(connections, (row) => row.binding_id);
+  unique(requiredConnections, (id) => id);
   unique(voltages, (row) => row.edge_id);
   unique(batteries, (row) => row.bank_id);
 
+  for (const id of requiredConnections ?? [])
+    if (!topology.bindings.some((binding) => binding.id === id))
+      throw new TypeError('Connection requirement needs an exact installed binding: ' + id);
   for (const row of connections ?? []) {
     const binding = topology.bindings.find((b) => b.id === row.binding_id);
     if (
@@ -194,7 +201,14 @@ export function attachFittedSelectionEvidence(
         ...topology,
         bindings: topology.bindings.map((binding) => {
           const row = connections?.find((entry) => entry.binding_id === binding.id);
-          return row ? { ...binding, connection_verification: row.verification } : binding;
+          const required = requiredConnections?.includes(binding.id);
+          return row || required
+            ? {
+                ...binding,
+                ...(row ? { connection_verification: row.verification } : {}),
+                ...(required ? { connection_verification_required: true as const } : {}),
+              }
+            : binding;
         }),
         edges: topology.edges.map((edge) => {
           const row = voltages?.find((entry) => entry.edge_id === edge.id);

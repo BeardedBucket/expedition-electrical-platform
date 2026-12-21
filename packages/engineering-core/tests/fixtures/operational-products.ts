@@ -661,6 +661,7 @@ export function completeSyntheticEnergyFixture(
     requirements,
     generation,
     selection,
+    choices,
     handoff: {
       ...handoff,
       input,

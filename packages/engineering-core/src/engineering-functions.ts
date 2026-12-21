@@ -260,6 +260,7 @@ export interface FunctionalEngineeringContext {
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
   nameplate_binding?: 'battery-nameplate-reference.v1';
+  duty_binding?: 'functional-rating-duty.v1';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
@@ -1709,7 +1710,25 @@ export function evaluateFunctionalDiagnostic(
       fn: EngineeringFunction;
     }
   >();
-  for (const use of context.uses) {
+  for (const declared of context.uses) {
+    const declaredDuty = declared.conditions.find(({ key }) => key === 'duty');
+    const basis = context.duty_binding && declared.rating_basis;
+    if (
+      basis &&
+      declaredDuty?.unit === 'text' &&
+      (declaredDuty.value === 'continuous' || declaredDuty.value === 'peak') &&
+      declaredDuty.value !== basis
+    )
+      throw Error('Installed condition conflicts with the explicit functional input: duty');
+    // The typed basis already declares this operating condition. Project it
+    // only for evaluation, so the caller's request and published fact stay intact.
+    const use: FunctionalEngineeringUse =
+      basis && !declaredDuty
+        ? {
+            ...declared,
+            conditions: [...declared.conditions, { key: 'duty', unit: 'text', value: basis }],
+          }
+        : declared;
     if (new Set(use.conditions.map((c) => c.key)).size !== use.conditions.length)
       throw Error('Competing installed functional conditions');
     const duplicated: Record<string, number | string | boolean | undefined> = {
@@ -4092,8 +4111,9 @@ export function evaluateFunctionalDiagnostic(
     rule_data: context.rating_applicability
       ? {
           ...structuredClone(functionalRuleData),
-          version:
-            context.rating_applicability === functionalMeasurementApplicabilityBasis
+          version: context.duty_binding
+            ? '2.4.0'
+            : context.rating_applicability === functionalMeasurementApplicabilityBasis
               ? '2.3.0'
               : '2.2.0',
           assumptions: [
