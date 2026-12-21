@@ -30,7 +30,9 @@ Integrated milestone acceptance also requires the evidence defined by the
 Use the original requirements and actual production entry points to validate
 the requested functionality. When available, trace retained real evidence
 through current preparation and into executed decisions. Continue through
-correctable in-scope findings before submitting the milestone for acceptance.
+correctable in-scope findings. Sign authorized checkpoints for development.
+The [integrated roadmap](docs/ENGINEERING_MILESTONE_ROADMAP.md) governs the
+single owner review after the milestone meets its completion requirements.
 
 ## Engineering-rule changes
 
