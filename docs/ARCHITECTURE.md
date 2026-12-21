@@ -14,9 +14,10 @@ Private deliverable producers derive the archive from the physical checkout.
 Reuse `scripts/project-review-archive.mjs` to validate and create their run
 directories. It checks each child before descending and rejects symbolic links
 and junctions. The archive must be owner-controlled throughout a run. The
-inspection writer uses exclusive file creation and writes the manifest last.
-Keep reviewed or superseded runs separate. Identify the complete package by the
-containing directory, filenames, byte lengths, and SHA-256 digests.
+inspection writer follows the [owner handoff guide](OWNER_HANDOFF.md). It
+stages and verifies a private pair before reserving `handoff/` with exclusive
+creation, and checks the published pair again. Keep reviewed or superseded
+runs separate. Identify the pair by directory, filenames, sizes and SHA-256s.
 
 Wave 3's opt-in functional contracts, normal Phase 4/5/3 connections, provisional
 diagnostic authority, replay and source-unit boundaries are documented in

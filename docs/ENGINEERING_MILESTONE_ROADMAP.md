@@ -45,6 +45,12 @@ governs acceptance and authority.
    preservation evidence on that signed head. Seal one owner review when all
    required decisions and controls have reached their expected outcomes.
 
+When returning work at any stage, prepare and independently verify the fresh
+private pair defined in the [handoff guide](OWNER_HANDOFF.md). Label a return
+with outstanding work `INCOMPLETE`, including a blocker or decision request.
+Use one acceptance gate for the milestone and continue development through
+correctable findings before returning work.
+
 Use signed corrections as internal checkpoints. The only possible owner-review
 exception is a proven dependency requiring development in another system.
 Finish independent work and give the owner the system, capability, affected

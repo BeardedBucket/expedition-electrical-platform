@@ -43,6 +43,9 @@ jobs:
       - name: Validate data and schema files
         run: npm run validate:data
 
+      - name: Test private handoff packaging
+        run: python3 -B -m unittest discover -s scripts -p test_owner_review.py
+
       - name: Build standalone configurator
         run: npm run build
 

@@ -40,6 +40,15 @@ and automatic UI copies are outside the project archive. Link the authoritative
 project copies in handoffs and identify the containing folder, exact filenames,
 sizes, and hashes for each portable inspection package.
 
+Every return of work to the owner, including incomplete work, blockers,
+decision requests and final reviews, requires a fresh private
+`review-archive/runs/<run>/handoff/` containing exactly `OWNER_REVIEW.md` and
+`OWNER_REVIEW.zip`. Keep work files outside that folder. Apply the
+[handoff guide](docs/OWNER_HANDOFF.md), reopen and verify the pair independently,
+and include both links, folder, sizes, SHA-256 digests and readback totals in the
+return. Keep the single milestone acceptance gate. Package when returning work
+and continue through correctable findings without pausing for checkpoints.
+
 Validate the physical checkout and archive relationship before writing private
 reports. Reject escaping paths and redirected output directories. Use exclusive
 writes for immutable artifacts. Preserve earlier reviewed packages as separate

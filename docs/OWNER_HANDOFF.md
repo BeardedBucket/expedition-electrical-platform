@@ -1,0 +1,64 @@
+# Private owner handoffs
+
+Before returning work to the owner, create a fresh run under
+`review-archive/runs/<run>/`. Put exactly `OWNER_REVIEW.md` and
+`OWNER_REVIEW.zip` under that run's `handoff/`. Keep build plans, work files
+and receipts elsewhere in the run. Use a distinct run even for a blocker,
+decision request or recovery of a previous return. Keep all previous runs.
+
+Start the Markdown title with `# INCOMPLETE ` while any milestone obligation
+remains open. A handoff records the current scope and resume state. The
+[engineering-first directive](ENGINEERING_INPUT_DEVELOPMENT.md) owns the
+single acceptance gate. Continue work before returning if there is an authorized
+next step.
+
+## Prepare the inspection inputs
+
+The ZIP is the single ChatGPT upload. It includes the identical Markdown,
+`REVIEW_DATA.json`, `MANIFEST.json` and current `evidence/` and `continuation/`
+payloads. Put the evidence needed to inspect each material claim inside the ZIP.
+Use plain inline Markdown links with relative package paths and `#/<pointer>`
+for optional JSON destinations. HTTPS links can identify authoritative sources
+or hosted results. Archive locations embedded in original receipts are historical
+provenance. Give each relied-on receipt a portable locator. Keep full restricted
+source publications in the private project archive under its licensing policy.
+
+Use a JSON build plan in the new run. Set `head` and `tree` to the exact current
+checkout. List `checkpoints` with the exact `head` and `tree` of each result,
+including the current checkout. Use `status` of `INCOMPLETE` or `COMPLETE` and
+`markdown` for the project-relative Markdown input. Each `artifacts` row needs
+`path` within the ZIP, project-relative `source`, `kind`, and the producing
+`head` and `tree`. Use `recovered` for original bytes, `rerun` for a new
+execution and `derived` for an inspection projection or newly authored summary.
+Record input identity separately when deriving a projection. Use `sha256` to
+pin a known input digest. In `sections`, give each row a unique `id`, a package
+`path` and its RFC 6901 `pointer`. Use an empty pointer for the whole artifact.
+Include at least `results`, `validation`, `holds`, `resume` and `authority`.
+
+Package the actual execution, source and authority receipts required to inspect
+the results. State what each later remediation or rerun validates. Record the
+remaining evidence and authorized resume steps in `continuation/`, including
+exact checkout and draft identity and boundaries on writes or verification.
+
+## Build and independently verify
+
+From the consolidated checkout on Windows, use Python 3 and the existing Node
+archive directory validator. Use `python3` on macOS or Linux.
+
+```powershell
+python -B scripts/owner_review.py build ../review-archive/runs/<run> ../review-archive/runs/<run>/PLAN.json
+python -B scripts/owner_review.py verify ../review-archive/runs/<run>/handoff --head <head> --tree <tree>
+```
+
+The builder checks the checkout and archive boundary and the trees of the
+recorded commits. It retains portable provenance and verifies the staged pair
+before creating the final pair. Run the distinct readback command against the
+finished pair. It verifies folder membership, byte-identical Markdown, ZIP CRCs,
+all manifest sizes and SHA-256s, and each portable evidence path and JSON Pointer.
+The manifest inventories all members except itself. The SHA-256 of the whole
+ZIP covers the manifest. Capture the verification output outside `handoff/`.
+
+Return clickable links to both files, their containing folder, byte lengths,
+SHA-256 values and verification totals. Repair failed validation in a fresh run
+before handing work back. If packaging remains blocked, report the exact blocker
+and mark the handoff incomplete.

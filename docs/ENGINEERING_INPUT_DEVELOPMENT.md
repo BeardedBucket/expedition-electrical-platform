@@ -102,25 +102,18 @@ decision back to its condition and source.
 
 ## Owner review delivery
 
-For the completed milestone, retain one standalone `OWNER_REVIEW.md` and one
-`OWNER_REVIEW.zip` in a distinct private run under the consolidated project's
-`review-archive/runs`. The ZIP is the single ChatGPT upload. It contains the
-same Markdown, `REVIEW_DATA.json`, `MANIFEST.json`, `evidence/` and
-`continuation/`. Lead with decided engineering scope, measured outcomes,
-remaining boundaries and owner decisions. Keep architecture, manufacturer
-evidence, ingestion and engineering execution distinct.
+For each return of work, including a blocker or a decision request, use the
+[owner handoff guide](OWNER_HANDOFF.md). Create a fresh private run with exactly
+`OWNER_REVIEW.md` and `OWNER_REVIEW.zip` in its `handoff/` directory. The ZIP
+alone must support inspection. Include current evidence, resume instructions,
+and the exact head and tree of every validation or engineering result. Keep
+manufacturing claims, product ingestion, installation inputs and execution
+distinct. Identify recovered artifacts and reruns separately.
 
-Index exact receipt sections by relative path and JSON Pointer. Include
-current evidence needed to review the work independently. Reference unchanged
-reviewed evidence by location, byte length and SHA-256. Retain original
-receipt bytes, preserve earlier immutable runs in place, and keep intermediate
-files out of the ZIP unless required for review. Include the current
-continuation state and scope in the package.
-
-Validate the checkout and archive relationship before writing. Independently
-reopen the completed ZIP, verify each member and evidence reference, and report
-the package path, byte length, SHA-256 and included file count. Bind validation
-and the final review to the exact feature head and tree.
+Mark returns with outstanding work `INCOMPLETE`. An incomplete handoff records
+evidence and remaining work for the owner. The milestone still has one
+acceptance gate and one acceptance review. Continue through correctable work
+without interrupting development merely to package a commit.
 
 ## Superseded instructions
 

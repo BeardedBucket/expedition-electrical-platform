@@ -17,12 +17,13 @@ Run the complete validation sequence before opening a pull request. In Windows P
 npm.cmd run lint
 npm.cmd run format:check
 npm.cmd run validate:data
+python -B -m unittest discover -s scripts -p test_owner_review.py
 npm.cmd run build
 npm.cmd run build:embed
 npm.cmd test -- --run
 ```
 
-On macOS or Linux, use the equivalent commands without `.cmd` (for example, `npm run lint`).
+On macOS or Linux, use `npm` and `python3` in the equivalent commands.
 Build commands generate local output under ignored `dist/` directories; do not commit that output.
 
 Integrated milestone acceptance also requires the evidence defined by the
@@ -33,6 +34,8 @@ through current preparation and into executed decisions. Continue through
 correctable in-scope findings. Sign authorized checkpoints for development.
 The [integrated roadmap](docs/ENGINEERING_MILESTONE_ROADMAP.md) governs the
 single owner review after the milestone meets its completion requirements.
+Every owner handoff also follows the private package and independent readback
+instructions in the [handoff guide](docs/OWNER_HANDOFF.md).
 
 ## Engineering-rule changes
 
