@@ -21,6 +21,7 @@ import {
   type AuthoredDraftProposal,
 } from '@expedition/ingestion';
 import { createHumanSourceEvent, rebuildHumanPreparation } from './human-review.js';
+import { sourceReviewQuestions } from './source-review-questions.js';
 import type {
   HumanAdjudicationIntent,
   HumanAdjudicationEvent,
@@ -1544,6 +1545,7 @@ export class IngestionJobService {
       document_id: string;
       offset: number;
       query?: string;
+      review_questions_only?: boolean;
     },
   ) {
     const job = await this.getJob(id);
@@ -1551,6 +1553,26 @@ export class IngestionJobService {
     const document = preparation.document_extractions.find((d) => d.id === request.document_id);
     if (!document || !Number.isSafeInteger(request.offset) || request.offset < 0)
       throw new SemanticDecisionError(400, 'Choose a retained document and valid evidence page.');
+    if (
+      request.review_questions_only !== undefined &&
+      typeof request.review_questions_only !== 'boolean'
+    )
+      throw new SemanticDecisionError(400, 'Choose a valid source review filter.');
+    const capture = preparation.captures.find(
+      (item) => artifactDigest(item) === document.source_capture.digest,
+    );
+    const documentDigest = artifactDigest(document);
+    const locatedFacts = new Map<string, string[]>();
+    for (const fact of preparation.qualified_facts) {
+      if (fact.document_extraction?.digest !== documentDigest) continue;
+      for (const evidence of fact.evidence ?? []) {
+        const path = evidence.locator?.path;
+        if (evidence.role !== 'value' || !path) continue;
+        const ids = locatedFacts.get(path) ?? [];
+        if (!ids.includes(fact.id)) ids.push(fact.id);
+        locatedFacts.set(path, ids);
+      }
+    }
     const entries = document.blocks.flatMap((block) => [
       ...(block.content
         ? [
@@ -1578,19 +1600,32 @@ export class IngestionJobService {
     if (request.query !== undefined && typeof request.query !== 'string')
       throw new SemanticDecisionError(400, 'Source search must be text.');
     const terms = (request.query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matching = entries.filter((entry) =>
-      terms.every((term) =>
-        `${entry.text} ${entry.kind} ${JSON.stringify(entry.locator)}`.toLowerCase().includes(term),
-      ),
-    );
+    const matching = entries.filter((entry) => {
+      const searchable =
+        `${entry.text} ${entry.kind} ${JSON.stringify(entry.locator)}`.toLowerCase();
+      return (
+        terms.every((term) => searchable.includes(term)) &&
+        (!request.review_questions_only || sourceReviewQuestions(entry.kind, entry.text).length > 0)
+      );
+    });
     return {
       document_id: document.id,
+      publication: capture && {
+        uri: capture.final_uri ?? capture.requested_uri,
+        content_digest: capture.content_digest,
+        retrieved_at: capture.retrieved_at,
+        revision: capture.document_revision,
+      },
       document_total: entries.length,
       total: matching.length,
       offset: request.offset,
       next_offset:
         request.offset + pageSize < matching.length ? request.offset + pageSize : undefined,
-      entries: matching.slice(request.offset, request.offset + pageSize),
+      entries: matching.slice(request.offset, request.offset + pageSize).map((entry) => ({
+        ...entry,
+        review_questions: sourceReviewQuestions(entry.kind, entry.text),
+        qualified_fact_ids: locatedFacts.get(entry.locator.path ?? '') ?? [],
+      })),
     };
   }
 

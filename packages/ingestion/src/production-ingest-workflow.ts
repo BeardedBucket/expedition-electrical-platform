@@ -25,7 +25,10 @@ import {
   type QualifiedFactWholeIntakeReconciliationResult,
 } from './reconciliation.js';
 import { buildProductionSemanticProposals } from './production-semantic-bridge.js';
-import { BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION } from './semantic-assertion-bridge.js';
+import {
+  BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION,
+  OPERATING_ROW_BRIDGE_REVISION,
+} from './semantic-assertion-bridge.js';
 import { PDF_CONNECTED_SHARED_ROW_REVISION } from './pdf-grid-qualification.js';
 import { PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
 import { PDF_PAINTED_SHARED_ROW_REVISION } from './pdf-layout-qualification.js';
@@ -40,6 +43,7 @@ import { prepareProfileQualifiedEvidence } from './profile-qualified-evidence.js
 import { qualifyHtmlProduct } from './html-product-qualification.js';
 import { prepareNativeModelReview } from './native-model-review.js';
 import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
+import { bindPdfPublisherEvidence, pdfPublisherEvidence } from './pdf-publisher-evidence.js';
 import {
   PV_COEFFICIENT_OBSERVATION_REVISION,
   PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
@@ -84,7 +88,9 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v10'
     | 'engineering-ingestion-contract.v11'
     | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13';
+    | 'engineering-ingestion-contract.v13'
+    | 'engineering-ingestion-contract.v14'
+    | 'engineering-ingestion-contract.v15';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -99,7 +105,9 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v10'
         | 'engineering-ingestion-contract.v11'
         | 'engineering-ingestion-contract.v12'
-        | 'engineering-ingestion-contract.v13';
+        | 'engineering-ingestion-contract.v13'
+        | 'engineering-ingestion-contract.v14'
+        | 'engineering-ingestion-contract.v15';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -138,9 +146,13 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV13 =
+  const sourceContractV15 =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v13';
+    request.preparation_revision === 'engineering-ingestion-contract.v15';
+  const sourceContractV14 =
+    sourceContractV15 || request.preparation_revision === 'engineering-ingestion-contract.v14';
+  const sourceContractV13 =
+    sourceContractV14 || request.preparation_revision === 'engineering-ingestion-contract.v13';
   const sourceContractV12 =
     sourceContractV13 || request.preparation_revision === 'engineering-ingestion-contract.v12';
   const sourceContractV11 =
@@ -223,6 +235,7 @@ export const prepareProductionIngestReview = async (
       candidate: item.candidate,
     })),
   ];
+  let boundPdfPublisher = false;
   for (const item of extractable) {
     if (!item.capture?.source || item.capture.disposition !== 'authoritative') continue;
     if (
@@ -264,7 +277,21 @@ export const prepareProductionIngestReview = async (
         qualify_shared_pdf_rows: sourceContractV13,
       },
     );
-    const qualification = scopeSupply?.(original) ?? original;
+    const publisherEvidence =
+      sourceContractV14 && !item.capture.artifact.source_provenance?.publisher
+        ? pdfPublisherEvidence(extraction, request.intake.manufacturer)
+        : [];
+    const scoped = scopeSupply?.(original) ?? original;
+    const qualification = publisherEvidence.length
+      ? {
+          ...scoped,
+          facts: scoped.facts.map((fact) => {
+            const bound = bindPdfPublisherEvidence(fact, publisherEvidence);
+            if (bound !== fact) boundPdfPublisher = true;
+            return bound;
+          }),
+        }
+      : scoped;
     qualifications.push(qualification);
     qualified_facts.push(...qualification.facts);
     // Keep native correction records even when ordinary qualification produced
@@ -350,10 +377,11 @@ export const prepareProductionIngestReview = async (
     sourceContractV11,
     sourceContractV12,
     sourceContractV13,
+    sourceContractV15,
   );
   // Record a newer rule only when it affects this package or was explicitly
   // selected for replay. Older packages retain their preparation identity.
-  const revision =
+  const previousRevision =
     request.preparation_revision === 'engineering-ingestion-contract.v13' ||
     qualified_facts.some(
       ({ qualifier, qualifier_version }) =>
@@ -401,6 +429,13 @@ export const prepareProductionIngestReview = async (
                 )
               ? 'engineering-ingestion-contract.v9'
               : inheritedRevision;
+  const revision =
+    request.preparation_revision === 'engineering-ingestion-contract.v15' ||
+    proposals.some(({ provenance }) => provenance.rule_version === OPERATING_ROW_BRIDGE_REVISION)
+      ? 'engineering-ingestion-contract.v15'
+      : boundPdfPublisher || request.preparation_revision === 'engineering-ingestion-contract.v14'
+        ? 'engineering-ingestion-contract.v14'
+        : previousRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,

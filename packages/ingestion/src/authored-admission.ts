@@ -687,7 +687,9 @@ export function buildAuthoredAdmission({
     preparation.preparation_revision === 'engineering-ingestion-contract.v10' ||
     preparation.preparation_revision === 'engineering-ingestion-contract.v11' ||
     preparation.preparation_revision === 'engineering-ingestion-contract.v12' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v13';
+    preparation.preparation_revision === 'engineering-ingestion-contract.v13' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v14' ||
+    preparation.preparation_revision === 'engineering-ingestion-contract.v15';
   const authored = projectAuthoredComponent(
     sourceDraft,
     currentProjection ? 'independent-battery-members' : 'historical',
@@ -1239,7 +1241,24 @@ export function buildAuthoredAdmission({
   const pendingFacts = wholeProduct
     ? (engineeringScope?.rows ?? []).filter((row) => row.pending_review).map((row) => row.fact_id)
     : [];
-  const openChecks = [...new Set([...physicalHolds, ...engineeringHolds])].sort();
+  // A reviewed typed interpretation can fail the authoritative property
+  // contract. Keep that reason visible and require acknowledgement on new
+  // preparations instead of silently reducing the approved engineering scope.
+  const interpretationHolds =
+    preparation.preparation_revision === 'engineering-ingestion-contract.v15'
+      ? (engineeringScope?.rows ?? []).flatMap((row) => {
+          const reviewed = byId.get(row.fact_id);
+          return exactAccepted(reviewed) &&
+            reviewed?.review?.kind === 'source_assertion' &&
+            reviewed.effective_fact.disposition === 'typed_consumer' &&
+            row.engineering_use === 'withheld'
+            ? [`reviewed source fact ${row.fact_id}: ${row.reason}`]
+            : [];
+        })
+      : [];
+  const openChecks = [
+    ...new Set([...physicalHolds, ...engineeringHolds, ...interpretationHolds]),
+  ].sort();
   const acceptedChecks = request.engineering_scope?.held_checks;
   if (
     acceptedChecks &&
@@ -1264,6 +1283,7 @@ export function buildAuthoredAdmission({
     unacknowledgedChecks,
     physicalHolds,
     engineeringHolds,
+    ...(interpretationHolds.length ? { interpretationHolds } : {}),
     bindings,
     normalizedProjections,
     ...(engineeringScope ? { engineeringScope } : {}),

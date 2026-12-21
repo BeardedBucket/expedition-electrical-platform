@@ -15,9 +15,12 @@ function show(count = 2, failure = false) {
         text: i ? `Other retained passage ${i}` : 'Example Model current 500 mA at 25°C',
         kind: 'paragraph' as const,
         locator: { kind: 'html' as const, section: 'Example Model' },
+        review_questions: i ? [] : ['Which operating conditions apply to the current rating?'],
       }));
-      const filtered = entries.filter((entry) =>
-        entry.text.toLowerCase().includes(request.query.toLowerCase()),
+      const filtered = entries.filter(
+        (entry) =>
+          entry.text.toLowerCase().includes(request.query.toLowerCase()) &&
+          (!request.review_questions_only || entry.review_questions.length),
       );
       return {
         document_id: 'document',
@@ -72,6 +75,22 @@ describe('retained source navigator', () => {
       expect.objectContaining({ text: 'Example Model current 500 mA at 25°C' }),
       ['statement', 'model'],
     );
+  });
+  it('filters to review questions and keeps evidence selection explicit', async () => {
+    const { client, onUse } = show();
+    await screen.findByText(/2 source matches/);
+    fireEvent.click(screen.getByLabelText('Show passages with engineering review questions'));
+    await screen.findByText(/1 source match/);
+    expect(client.humanEvidence).toHaveBeenLastCalledWith(
+      'job',
+      expect.objectContaining({ review_questions_only: true, offset: 0 }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Example Model current/ }));
+    expect(
+      screen.getByText('Which operating conditions apply to the current rating?'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Use selected evidence' })).toBeDisabled();
+    expect(onUse).not.toHaveBeenCalled();
   });
   it('uses a compact inline list but exposes all matches in the full browser', async () => {
     show(35);

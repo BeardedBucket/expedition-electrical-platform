@@ -22,6 +22,7 @@ export function layoutPdfSource(
     derating?: 'matched' | 'different-endpoint';
     pvReference?: 'matched' | 'separate-block';
     pvPowerCoefficient?: boolean;
+    publisherFooter?: 'matching' | 'foreign_contact' | 'competing';
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
@@ -150,6 +151,18 @@ export function layoutPdfSource(
       590,
       '4. Derating may be needed under low input voltage. Please check the derating curve for more details.',
     );
+  if (options.publisherFooter) {
+    stream +=
+      text(40, 70, 'EXAMPLE reserves the right to revise this document.') +
+      text(40, 60, 'www.example.test') +
+      text(
+        40,
+        50,
+        options.publisherFooter === 'foreign_contact' ? 'office@other.test' : 'office@example.test',
+      );
+    if (options.publisherFooter === 'competing')
+      stream += text(40, 40, 'OTHER reserves the right to revise this document.');
+  }
   const hasSecondPage = options.secondPage || options.derating;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',

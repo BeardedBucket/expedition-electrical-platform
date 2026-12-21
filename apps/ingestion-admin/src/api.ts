@@ -182,6 +182,7 @@ export const api = {
       document_id: string;
       offset: number;
       query?: string;
+      review_questions_only?: boolean;
     },
   ) =>
     request<HumanEvidencePage>(`/${encodeURIComponent(id)}/review/human-evidence`, 'POST', input),

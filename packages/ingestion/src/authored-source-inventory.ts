@@ -1,6 +1,10 @@
-import type { SourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
+import type {
+  SourceGroundedDraft,
+  SourceGroundedFact,
+} from '@expedition/engineering-core/source-grounded-draft';
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
+import { OPERATING_ROW_INTERPRETER } from './publication-ratings.js';
 
 export interface AuthoredSourceCoverage {
   inventory_digest: string;
@@ -23,10 +27,27 @@ export function authoredSourceInventory(
   const editions = new Map<string, AuthoredInventoryEdition>();
   for (const prepared of preparations) {
     const proposals = new Map<string, string[]>();
+    const choices = new Map<string, NonNullable<AuthoredInventoryAssertion['operating_choices']>>();
     for (const proposal of prepared.status === 'review_ready' ? prepared.proposals : [])
       for (const fact of proposal.fact_refs ?? []) {
         const ids = proposals.get(fact.digest) ?? [];
         proposals.set(fact.digest, [...ids, proposal.id]);
+        const statement = proposal.semantic_assertions?.find(
+          (assertion) =>
+            assertion.source_fact_digest === fact.digest &&
+            assertion.rule.interpreter === OPERATING_ROW_INTERPRETER,
+        );
+        const members = statement?.normalized_value;
+        if (
+          Array.isArray(members) &&
+          members.every((value) => typeof value === 'number') &&
+          (statement?.target === 'electrical.ac_output_voltage_options_v' ||
+            statement?.target === 'electrical.ac_output_frequency_options_hz')
+        )
+          choices.set(fact.digest, {
+            unit: statement.target === 'electrical.ac_output_voltage_options_v' ? 'V' : 'Hz',
+            members,
+          });
       }
     for (const capture of prepared.captures) {
       const captureRef = artifactDigest(capture);
@@ -63,6 +84,7 @@ export function authoredSourceInventory(
           applicability: fact.metadata.applicability,
           ...(fact.metadata.source_label ? { label: fact.metadata.source_label } : {}),
           raw_value: fact.metadata.raw_value,
+          ...(choices.has(assertion) ? { operating_choices: choices.get(assertion)! } : {}),
           proposals: [
             ...new Set([...(prior?.proposals ?? []), ...(proposals.get(assertion) ?? [])]),
           ].sort(),
@@ -133,6 +155,7 @@ export interface AuthoredInventoryAssertion {
   raw_value: ProductionIngestWorkflowResult['qualified_facts'][number]['metadata']['raw_value'];
   proposals: string[];
   prior_quantity?: string;
+  operating_choices?: { unit: 'V' | 'Hz'; members: readonly number[] };
 }
 
 type Inventory = ReturnType<typeof authoredSourceInventory>;
@@ -141,6 +164,33 @@ const publicationText = (value: unknown) =>
     .normalize('NFKC')
     .trim()
     .replace(/\s+/g, ' ');
+
+function linksOperatingChoice(statement: AuthoredInventoryAssertion, fact: SourceGroundedFact) {
+  const choices = statement.operating_choices;
+  if (!choices) return true;
+  const voltage = choices.unit === 'V';
+  const value = fact.normalized.value;
+  // Covering a compound row requires the literal cell and an actual member in
+  // its published mode. A sibling mode, interpolated value or arbitrary source
+  // summary can never stand in for a reviewed setting.
+  return (
+    fact.original.source_literal !== undefined &&
+    publicationText(fact.original.source_literal) === publicationText(statement.raw_value) &&
+    fact.quantity === (voltage ? 'output_voltage_nominal' : 'output_frequency_hz') &&
+    fact.direction === 'output' &&
+    fact.electrical_domain === 'ac' &&
+    fact.mode === 'inversion' &&
+    fact.normalized.unit === choices.unit &&
+    typeof value === 'number' &&
+    choices.members.includes(value) &&
+    fact.conditions.some(
+      (condition) =>
+        condition.key === (voltage ? 'configured_output_voltage' : 'configured_output_frequency') &&
+        condition.unit === choices.unit &&
+        condition.value === value,
+    )
+  );
+}
 
 export function reconcileAuthoredSourceInventory(
   inventory: Inventory,
@@ -171,32 +221,40 @@ export function reconcileAuthoredSourceInventory(
   const roleIds = new Set(draft.product.role_proposal?.source_fact_ids);
   const rows = inventory.assertions.map((assertion) => {
     const edition = inventory.editions.find((entry) => entry.capture === assertion.capture)!;
-    const fact_ids = draft.facts
-      .filter((fact) => {
-        const source = sources.get(fact.source_id);
-        return (
-          !roleIds.has(fact.id) &&
-          source?.content_digest === edition.digest &&
-          source.url === edition.uri &&
-          source.retrieved_at === edition.retrieved_at &&
-          (assertion.prior_quantity === undefined || assertion.prior_quantity === fact.quantity) &&
-          [
-            fact.original.source_literal,
-            fact.original.value,
-            fact.original.value + ' ' + fact.original.unit,
-          ]
-            .filter((value) => value !== undefined)
-            .some((value) => publicationText(value) === publicationText(assertion.raw_value)) &&
-          assertion.locators.includes(fact.locator)
-        );
-      })
-      .map((fact) => fact.id)
-      .sort();
+    const matchingFacts = draft.facts.filter((fact) => {
+      const source = sources.get(fact.source_id);
+      return (
+        !roleIds.has(fact.id) &&
+        source?.content_digest === edition.digest &&
+        source.url === edition.uri &&
+        source.retrieved_at === edition.retrieved_at &&
+        linksOperatingChoice(assertion, fact) &&
+        (assertion.prior_quantity === undefined || assertion.prior_quantity === fact.quantity) &&
+        [
+          fact.original.source_literal,
+          fact.original.value,
+          fact.original.value + ' ' + fact.original.unit,
+        ]
+          .filter((value) => value !== undefined)
+          .some((value) => publicationText(value) === publicationText(assertion.raw_value)) &&
+        assertion.locators.includes(fact.locator)
+      );
+    });
+    const fact_ids = matchingFacts.map((fact) => fact.id).sort();
+    const unrepresented = assertion.operating_choices?.members.filter(
+      (choice) => !matchingFacts.some((fact) => fact.normalized.value === choice),
+    );
+    const partial = !!unrepresented?.length;
     const disposition = dispositions.get(assertion.assertion);
     dispositions.delete(assertion.assertion);
-    if (fact_ids.length && disposition)
+    if (fact_ids.length && !partial && disposition)
       throw Error('Source assertion already represented in the draft: ' + assertion.assertion);
-    return { ...assertion, fact_ids, ...(disposition ? { disposition } : {}) };
+    return {
+      ...assertion,
+      fact_ids,
+      ...(partial ? { unrepresented_operating_choices: unrepresented } : {}),
+      ...(disposition ? { disposition } : {}),
+    };
   });
   if (dispositions.size)
     throw Error('Source inventory contains an unrecognized assertion disposition');
@@ -205,7 +263,9 @@ export function reconcileAuthoredSourceInventory(
     editions: inventory.editions,
     rows,
     missing: rows
-      .filter((row) => !row.fact_ids.length && !row.disposition)
+      .filter(
+        (row) => (!row.fact_ids.length || row.unrepresented_operating_choices) && !row.disposition,
+      )
       .map((row) => row.assertion),
   };
 }

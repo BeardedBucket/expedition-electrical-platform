@@ -264,6 +264,103 @@
       "oneOf": [
         {
           "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "target", "value", "qualifiers"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]+$"
+            },
+            "target": {
+              "const": "thermal.operating_temperature_range_c"
+            },
+            "value": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {
+                  "type": "number",
+                  "minimum": -273.15
+                },
+                "max": {
+                  "type": "number",
+                  "minimum": -273.15
+                }
+              }
+            },
+            "qualifiers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "source_conditions"],
+              "properties": {
+                "kind": {
+                  "const": "source_rating"
+                },
+                "source_conditions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "target", "value", "qualifiers"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]+$"
+            },
+            "target": {
+              "enum": [
+                "electrical.ac_output_voltage_options_v",
+                "electrical.ac_output_frequency_options_hz"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "qualifiers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "source_conditions", "electrical_domain", "direction"],
+              "properties": {
+                "kind": {
+                  "const": "source_rating"
+                },
+                "source_conditions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "electrical_domain": {
+                  "const": "ac"
+                },
+                "direction": {
+                  "const": "output"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
           "required": ["id", "target", "value", "qualifiers"],
           "properties": {
             "id": {

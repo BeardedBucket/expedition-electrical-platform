@@ -50,7 +50,9 @@ export interface ReviewedSemanticInput {
     | 'engineering-ingestion-contract.v10'
     | 'engineering-ingestion-contract.v11'
     | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13';
+    | 'engineering-ingestion-contract.v13'
+    | 'engineering-ingestion-contract.v14'
+    | 'engineering-ingestion-contract.v15';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -669,6 +671,20 @@ export const buildReviewedSemanticInterpretation = (
 };
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
+  buildAutomaticForSemanticRevision(
+    input.preparation_revision === 'engineering-ingestion-contract.v14' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v15'
+      ? { ...input, preparation_revision: 'engineering-ingestion-contract.v13' }
+      : input,
+    input.preparation_revision === 'engineering-ingestion-contract.v15',
+  );
+
+// V14 adds citation-bound publication metadata. The semantic interpretation
+// uses the V13 vocabulary with an explicit additional interpreter in V15.
+const buildAutomaticForSemanticRevision = (
+  input: ReviewedSemanticInput,
+  mapOperatingRows: boolean,
+): readonly SemanticProposal[] =>
   input.preparation_revision === 'engineering-ingestion-contract.v5' ||
   input.preparation_revision === 'engineering-ingestion-contract.v6' ||
   input.preparation_revision === 'engineering-ingestion-contract.v7' ||
@@ -714,6 +730,7 @@ const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal
         input.preparation_revision === 'engineering-ingestion-contract.v12' ||
           input.preparation_revision === 'engineering-ingestion-contract.v13',
         input.preparation_revision === 'engineering-ingestion-contract.v13',
+        mapOperatingRows,
       )
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(

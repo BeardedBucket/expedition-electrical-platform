@@ -38,6 +38,25 @@ export type CanonicalQualifiedValue = JsonObject &
     | SourceRatingQualifiedValue
     | {
         readonly id: string;
+        readonly target: 'thermal.operating_temperature_range_c';
+        readonly value: { readonly min: number; readonly max: number };
+        readonly qualifiers: SourceRatingQualifiedValue['qualifiers'] & {
+          readonly source_conditions: readonly string[];
+        };
+      }
+    | {
+        readonly id: string;
+        readonly target:
+          'electrical.ac_output_voltage_options_v' | 'electrical.ac_output_frequency_options_hz';
+        readonly value: number[];
+        readonly qualifiers: SourceRatingQualifiedValue['qualifiers'] & {
+          readonly source_conditions: readonly string[];
+          readonly direction: 'output';
+          readonly electrical_domain: 'ac';
+        };
+      }
+    | {
+        readonly id: string;
         readonly target: 'electrical.input_voltage_range_v';
         readonly value: { readonly min: number; readonly max: number };
         readonly qualifiers: { readonly electrical_domain: 'ac' | 'dc' };

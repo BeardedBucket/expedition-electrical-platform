@@ -355,6 +355,12 @@
                   "neutral_current_a": { "type": "number", "minimum": 0 },
                   "power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
                   "input_power_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                  "required_rating_checks": {
+                    "type": "array",
+                    "items": { "enum": ["ambient", "maximum_ac_output_current"] },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
                   "rating_basis": { "enum": ["continuous", "peak"] },
                   "duty_history": {
                     "type": "object",

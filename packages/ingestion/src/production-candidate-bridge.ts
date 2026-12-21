@@ -44,6 +44,7 @@ import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
 import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
+import { readPdfPublisherEvidence } from './pdf-publisher-evidence.js';
 import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
 import { isProductionPvComposition } from './production-pv-composition.js';
 import {
@@ -63,7 +64,9 @@ export interface ProductionCandidateBridgeInput {
     | 'engineering-ingestion-contract.v10'
     | 'engineering-ingestion-contract.v11'
     | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13';
+    | 'engineering-ingestion-contract.v13'
+    | 'engineering-ingestion-contract.v14'
+    | 'engineering-ingestion-contract.v15';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -191,6 +194,9 @@ const projectSource = (
     (isSeed && acquisition.officiality !== 'official')
   )
     return { reason: 'capture is not an authoritative official acquisition source' };
+  const publicationBound =
+    input.preparation_revision === 'engineering-ingestion-contract.v14' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v15';
   const claim = applicableIdentity(
     fact,
     input.intake,
@@ -201,10 +207,13 @@ const projectSource = (
       input.preparation_revision === 'engineering-ingestion-contract.v10' ||
       input.preparation_revision === 'engineering-ingestion-contract.v11' ||
       input.preparation_revision === 'engineering-ingestion-contract.v12' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v13',
+      input.preparation_revision === 'engineering-ingestion-contract.v13' ||
+      publicationBound,
   );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
-  const publisher = capture.source_provenance?.publisher;
+  const publisher =
+    capture.source_provenance?.publisher ??
+    (publicationBound ? readPdfPublisherEvidence(fact, input.intake.manufacturer) : undefined);
   if (typeof publisher !== 'string' || !publisher.trim())
     return { reason: 'capture has no supported publisher metadata' };
   const uri = capture.final_uri ?? capture.requested_uri;
@@ -449,7 +458,9 @@ export const buildProductionProductCandidate = (
                   input.preparation_revision === 'engineering-ingestion-contract.v10' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v11' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v12' ||
-                  input.preparation_revision === 'engineering-ingestion-contract.v13'
+                  input.preparation_revision === 'engineering-ingestion-contract.v13' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v14' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v15'
                     ? ['battery type']
                     : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),

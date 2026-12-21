@@ -19,11 +19,13 @@ import {
 } from './semantic-rules.js';
 import {
   BATTERY_SYSTEM_NOMINAL_INTERPRETER,
+  OPERATING_ROW_INTERPRETER,
   isPublicationRatingInterpreter,
   publicationRatingContext,
   recognizeBatteryProtectionRating,
   recognizeBatterySystemNominal,
   recognizePublicationRating,
+  recognizeOperatingRow,
 } from './publication-ratings.js';
 import type { ProductionSemanticBridgeInput } from './production-semantic-bridge.js';
 
@@ -32,6 +34,7 @@ export const PRESENTATION_BRIDGE_REVISION = 'production-semantic-bridge.v14';
 export const PUBLICATION_RATING_BRIDGE_REVISION = 'production-semantic-bridge.v15';
 export const BATTERY_NAMEPLATE_BRIDGE_REVISION = 'production-semantic-bridge.v16';
 export const BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION = 'production-semantic-bridge.v17';
+export const OPERATING_ROW_BRIDGE_REVISION = 'production-semantic-bridge.v18';
 
 /** Source-native F remains immutable diagnostic evidence. This comparison is a
  * separately versioned semantic comparison: it knows the concept, applicability
@@ -45,6 +48,7 @@ export const buildSemanticAssertionProposals = (
   admitBatteryProtection = false,
   admitBatteryNameplate = false,
   admitBatterySystemNominal = false,
+  mapOperatingRows = false,
 ): readonly SemanticProposal[] => {
   const rules = semanticRulesFor(interpreter);
   const scoped = new Map(
@@ -65,6 +69,7 @@ export const buildSemanticAssertionProposals = (
     if (fact.human_source?.statement.mapping?.kind === 'component_structure') continue;
     const recognized = recognizeSemanticAssertion(fact, input.facts, rules, interpreter);
     const assertion =
+      (mapOperatingRows ? recognizeOperatingRow(fact) : undefined) ??
       (admitBatterySystemNominal ? recognizeBatterySystemNominal(fact, input.facts) : undefined) ??
       (admitBatteryNameplate ? recognizeBatteryNameplate(fact, input.facts) : undefined) ??
       (admitBatteryProtection ? recognizeBatteryProtectionRating(fact, input.facts) : undefined) ??
@@ -111,6 +116,7 @@ export const buildSemanticAssertionProposals = (
       prior?.disposition === 'mapped' &&
       assertion.rule.interpreter !== BATTERY_NAMEPLATE_INTERPRETER &&
       assertion.rule.interpreter !== BATTERY_SYSTEM_NOMINAL_INTERPRETER &&
+      assertion.rule.interpreter !== OPERATING_ROW_INTERPRETER &&
       !assertion.review_required_reasons.includes('qualifier_context_unresolved') &&
       !assertion.review_required_reasons.includes('battery_property_owner_required') &&
       !assertion.review_required_reasons.includes('competing_source_units') &&
@@ -186,27 +192,29 @@ export const buildSemanticAssertionProposals = (
       provenance: {
         method: 'rule' as const,
         rule_version:
-          a.rule.interpreter === BATTERY_SYSTEM_NOMINAL_INTERPRETER
-            ? BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION
-            : localRating
-              ? PUBLICATION_RATING_BRIDGE_REVISION
-              : a.rule.interpreter === BATTERY_NAMEPLATE_INTERPRETER
-                ? BATTERY_NAMEPLATE_BRIDGE_REVISION
-                : a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
-                  ? PRESENTATION_BRIDGE_REVISION
-                  : interpreter === 'semantic-assertions.v2'
-                    ? 'production-semantic-bridge.v7'
-                    : interpreter === 'semantic-assertions.v3'
-                      ? 'production-semantic-bridge.v8'
-                      : interpreter === 'semantic-assertions.v4'
-                        ? 'production-semantic-bridge.v9'
-                        : interpreter === 'semantic-assertions.v5'
-                          ? 'production-semantic-bridge.v10'
-                          : interpreter === 'semantic-assertions.v6'
-                            ? 'production-semantic-bridge.v11'
-                            : interpreter === 'semantic-assertions.v7'
-                              ? 'production-semantic-bridge.v12'
-                              : SEMANTIC_BRIDGE_REVISION,
+          a.rule.interpreter === OPERATING_ROW_INTERPRETER
+            ? OPERATING_ROW_BRIDGE_REVISION
+            : a.rule.interpreter === BATTERY_SYSTEM_NOMINAL_INTERPRETER
+              ? BATTERY_SYSTEM_NOMINAL_BRIDGE_REVISION
+              : localRating
+                ? PUBLICATION_RATING_BRIDGE_REVISION
+                : a.rule.interpreter === BATTERY_NAMEPLATE_INTERPRETER
+                  ? BATTERY_NAMEPLATE_BRIDGE_REVISION
+                  : a.rule.interpreter === PRESENTATION_SEMANTIC_INTERPRETER
+                    ? PRESENTATION_BRIDGE_REVISION
+                    : interpreter === 'semantic-assertions.v2'
+                      ? 'production-semantic-bridge.v7'
+                      : interpreter === 'semantic-assertions.v3'
+                        ? 'production-semantic-bridge.v8'
+                        : interpreter === 'semantic-assertions.v4'
+                          ? 'production-semantic-bridge.v9'
+                          : interpreter === 'semantic-assertions.v5'
+                            ? 'production-semantic-bridge.v10'
+                            : interpreter === 'semantic-assertions.v6'
+                              ? 'production-semantic-bridge.v11'
+                              : interpreter === 'semantic-assertions.v7'
+                                ? 'production-semantic-bridge.v12'
+                                : SEMANTIC_BRIDGE_REVISION,
         rationale: `Semantic comparison ${comparison}; F retained independently; ${reasons.join('; ') || 'exact concept, unit dimension, applicability and source conditions preserved'}`,
       },
       input_artifact_digests: [

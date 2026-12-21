@@ -100,6 +100,57 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('uses the publisher printed in an exact authoritative PDF without borrowing from a catalog', async () => {
+    const prepareDirect = (
+      publisherFooter: 'matching' | 'foreign_contact' | 'competing',
+      preparation_revision?: Revision,
+    ) => {
+      const source = layoutPdfSource({ publisherFooter, pvReference: 'matched' });
+      return prepareProductionIngestReview({
+        preparation_revision,
+        intake: {
+          schema_version: '1.0',
+          artifact_kind: 'product_intake',
+          id: 'layout.direct-publisher',
+          manufacturer: 'Example',
+          product_model: 'EX-42',
+          official_product_uri: source.requested_uri,
+        },
+        adapter: {
+          async capture() {
+            return { status: 'success', issues: [], source };
+          },
+        },
+      });
+    };
+    const current = await prepareDirect('matching');
+    expect(current.status).toBe('review_ready');
+    if (current.status !== 'review_ready') throw new Error('Expected an exact PDF preparation');
+    expect(current.preparation_revision).toBe('engineering-ingestion-contract.v14');
+    expect(current.bridge.candidate?.component_data.engineering_profile).toMatchObject({
+      pv: { voc_v: { value: 24.34 } },
+    });
+    expect(current.bridge.sources[0]?.publisher).toBe('EXAMPLE');
+    const trace = current.qualified_facts.find(
+      (fact) => fact.metadata.source_label === 'Voltage Open Circuit Voc(V)',
+    );
+    expect(
+      trace?.evidence
+        ?.filter(({ note }) => note === 'pdf-publisher-contact.v1')
+        .map(({ text, locator }) => [text, locator?.page]),
+    ).toEqual([
+      ['EXAMPLE reserves the right to revise this document.', 1],
+      ['www.example.test', 1],
+      ['office@example.test', 1],
+    ]);
+    for (const comparison of [
+      await prepareDirect('foreign_contact'),
+      await prepareDirect('competing'),
+      await prepareDirect('matching', 'engineering-ingestion-contract.v13'),
+    ]) {
+      expect(comparison.status === 'review_ready' && comparison.bridge.candidate).toBeUndefined();
+    }
+  });
   it('keeps a painted shared specification with its exact model and order code', async () => {
     const layout = { method: 'painted', paintedShared: true } as const;
     const current = await prepare(layout);

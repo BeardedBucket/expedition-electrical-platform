@@ -31,6 +31,7 @@ export function SourceEvidenceNavigator({
       documents.find((document) => document.id === initialDocumentId)?.id ?? documents[0]?.id ?? '',
   );
   const [query, setQuery] = useState('');
+  const [reviewQuestionsOnly, setReviewQuestionsOnly] = useState(false);
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<HumanEvidencePage>();
   const [error, setError] = useState('');
@@ -63,6 +64,7 @@ export function SourceEvidenceNavigator({
         document_id: documentId,
         offset,
         query,
+        ...(reviewQuestionsOnly ? { review_questions_only: true } : {}),
       })
       .then((next) => {
         if (active) setPage(next);
@@ -76,7 +78,7 @@ export function SourceEvidenceNavigator({
     return () => {
       active = false;
     };
-  }, [client, jobId, snapshot, documentId, query, offset, revision, onStale]);
+  }, [client, jobId, snapshot, documentId, query, offset, revision, reviewQuestionsOnly, onStale]);
   useEffect(() => {
     if (!expanded) return;
     const element = dialog.current;
@@ -147,6 +149,20 @@ export function SourceEvidenceNavigator({
             setOffset(0);
           }}
         />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={reviewQuestionsOnly}
+          disabled={disabled}
+          onChange={(event) => {
+            setReviewQuestionsOnly(event.target.checked);
+            setOffset(0);
+            setSelected(undefined);
+            setRoles([]);
+          }}
+        />
+        Show passages with engineering review questions
       </label>
       {error ? (
         <div role="alert">
@@ -243,6 +259,13 @@ export function SourceEvidenceNavigator({
               >
                 <h5>Original manufacturer passage</h5>
                 <pre>{selected.text}</pre>
+                {!!selected.review_questions?.length && (
+                  <ul aria-label="Engineering review questions">
+                    {selected.review_questions.map((question) => (
+                      <li key={question}>{question}</li>
+                    ))}
+                  </ul>
+                )}
                 <p className="muted">
                   {location(selected)} ·{' '}
                   {selected.locator.kind === 'pdf' && !('cell_id' in selected)
@@ -292,8 +315,12 @@ export function SourceEvidenceNavigator({
                   </button>
                 </fieldset>
                 <details>
-                  <summary>Exact retained locator</summary>
+                  <summary>Retained edition and exact locator</summary>
+                  {page.publication && <ReviewValue value={page.publication} />}
                   <ReviewValue value={selected.locator} />
+                  {!!selected.qualified_fact_ids?.length && (
+                    <ReviewValue value={selected.qualified_fact_ids} />
+                  )}
                 </details>
               </article>
             )}

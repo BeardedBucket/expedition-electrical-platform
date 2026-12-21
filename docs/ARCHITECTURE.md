@@ -136,6 +136,20 @@ whole-product draft can be imported. Editions with extraction gaps remain
 visible for source review. A finite inventory of machine-recognized assertions
 does not establish completeness of a publisher's narrative.
 
+Preparation revision v15 preserves exact, owned operating temperature ranges
+and inverter setting choices as qualified observations. The temperature row
+alone does not establish a measurement point or full-power derating curve.
+Configured voltage and frequency are discrete source options. An installed
+selection remains a separately supplied project premise. A reviewed typed
+interpretation outside the property contract appears with its reason among
+the unmet premises of a v15 approval.
+
+An inverter maximum AC current is a separate comparison from a qualified
+output-current rating. The functional consumer evaluates each under its own
+published conditions. A project can require the ambient or maximum AC current
+check on a specific functional use. The check ID and unresolved reason survive
+withdrawal of its supporting fact, including when a different rating remains.
+
 The runtime derives engineering fact selection for new imports from accepted
 or corrected assertions and the production property contracts, even when the
 caller omits the selection and scope. An explicit list must agree with this
@@ -252,6 +266,17 @@ architecture connection and a new engineering decision each need their own
 disposition.
 
 ## Human source adjudication and integration validation
+
+The existing source evidence navigator can filter individual retained passages
+and table cells by engineering review questions. The questions identify wording
+that merits inspection even when preparation qualified no facts. Each result
+keeps the original locator, publication identity and any qualified fact IDs
+bound to that exact extraction and value location. Structured parser records
+and flattened tables do not supply review-question matches. The ordinary
+unfiltered browser still exposes their retained evidence. A question has no
+applicability, mapping or approval effect. The existing source citation and
+review checks govern any use of the passage, and saved artifacts and replay
+identities are unaffected by this view.
 
 Source correction is a provisional, append-only review event over immutable
 captures, retained documents and original automated observations. Its
@@ -801,6 +826,21 @@ changing extraction, artifact hashing, or location meaning. The inline schema
 retains its legacy string-valued `row`, distinct from the numeric row in the
 shared location schema, so this correction adds only ordinal rather than replacing
 the inline schema and altering unrelated serialized compatibility.
+
+### Publisher evidence in retained PDF text
+
+Preparation v14 can project otherwise admissible source facts from an already
+authoritative exact-model PDF that has no capture-level publisher. Require one
+printed rights declaration independently corroborated by a standalone website
+and email on the same page. The printed brand must match the requested
+manufacturer and both contacts must use its same literal domain. This supports
+the publication label in a narrow footer form. Missing, conflicting or
+incompletely extracted text withholds this attribution. The three original
+locators travel with each supporting fact under the extraction's identity.
+The candidate bridge still checks official capture and exact applicability
+independently. A change to publisher metadata never approves the engineering
+assertion. The previous preparation revisions keep their original publisher
+handling and persisted reviews keep their original inputs.
 
 ### Bounded source-capture bytes
 

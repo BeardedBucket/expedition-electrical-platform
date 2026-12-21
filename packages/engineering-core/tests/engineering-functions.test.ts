@@ -439,6 +439,64 @@ function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse>
 const check = (r: ReturnType<typeof run>, suffix: string) =>
   r.checks.find((c) => c.id === 'use.' + suffix);
 
+it('keeps the published maximum AC current and operating ambient obligations visible', () => {
+  const ambient = fact('ambient_temperature_range', { min: -20, max: 40 }, 'degC', {
+    direction: 'none',
+    electrical_domain: 'none',
+  });
+  const current = fact('output_current_max', 10, 'A', {
+    direction: 'output',
+    electrical_domain: 'ac',
+    mode: 'inversion',
+    conditions: [
+      { key: 'ambient_temperature_c', value: 25, unit: 'degC' },
+      { key: 'power_factor', value: 1, unit: 'fraction' },
+      { key: 'load_kind', value: 'resistive', unit: 'text' },
+    ],
+  });
+  const qualifiedOutput = fact('output_current', 9, 'A', {
+    direction: 'output',
+    electrical_domain: 'ac',
+    mode: 'inversion',
+  });
+  const at = (facts: SourceGroundedFact[], patch: Partial<FunctionalEngineeringUse> = {}) => {
+    const r = verifySyntheticRecord({
+      ...record('inverter', facts, 'reviewed-source-assertions.v1'),
+      verification_status: 'verified',
+    });
+    const result = run(r, {
+      mode: 'inversion',
+      current_a: 0.5,
+      temperature_c: 25,
+      temperature_point: 'ambient',
+      power_factor: 1,
+      conditions: [{ key: 'load_kind', value: 'resistive', unit: 'text' }],
+      required_rating_checks: ['ambient', 'maximum_ac_output_current'],
+      ...patch,
+    });
+    return (suffix: string) => check(result, suffix)!;
+  };
+  expect(at([ambient, current])('output_current')).toMatchObject({
+    truth: 'YES',
+    inputs: { actual: 0.5, source: 10 },
+  });
+  expect(at([ambient, current], { current_a: 11 })('output_current').truth).toBe('NO');
+  expect(at([ambient, current], { power_factor: undefined })('output_current').truth).toBe(
+    'UNKNOWN',
+  );
+  expect(at([ambient, current], { conditions: [] })('output_current').truth).toBe('UNKNOWN');
+  expect(at([ambient, current], { temperature_point: 'case' })('output_current').truth).toBe(
+    'UNKNOWN',
+  );
+  expect(at([ambient, current], { temperature_c: 30 })('output_current').truth).toBe('UNKNOWN');
+  expect(at([ambient, qualifiedOutput])('output_current').cause).toBe('SOURCE_NOT_ESTABLISHED');
+  expect(at([ambient, qualifiedOutput])('qualified_output_current').truth).toBe('YES');
+  expect(at([ambient, current])('ambient').truth).toBe('YES');
+  expect(at([ambient, current], { temperature_c: 41 })('ambient').truth).toBe('NO');
+  expect(at([ambient, current], { temperature_point: 'case' })('ambient').truth).toBe('UNKNOWN');
+  expect(at([current])('ambient').cause).toBe('SOURCE_NOT_ESTABLISHED');
+});
+
 describe('independent battery ceilings and reference ratings', () => {
   it.each(['discharge', 'charge'] as const)(
     'qualifies %s in the requested duty and rejects an independent exceedance',

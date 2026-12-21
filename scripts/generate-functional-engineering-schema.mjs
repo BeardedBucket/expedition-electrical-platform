@@ -291,6 +291,11 @@ const use = obj(
     ),
     power_factor: { ...positive, maximum: 1 },
     input_power_factor: { ...positive, maximum: 1 },
+    required_rating_checks: {
+      ...array({ enum: ['ambient', 'maximum_ac_output_current'] }),
+      minItems: 1,
+      uniqueItems: true,
+    },
     rating_basis: { enum: ['continuous', 'peak'] },
     duty_history: obj({ duration_s: nonnegative, fraction_of_continuous: nonnegative }, [
       'duration_s',

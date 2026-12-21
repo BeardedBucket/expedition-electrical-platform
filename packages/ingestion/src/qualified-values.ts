@@ -17,6 +17,11 @@ const validate = new Ajv({ strict: false }).compile({
 export const isCanonicalQualifiedValue = (value: unknown): value is CanonicalQualifiedValue => {
   if (!validate(value)) return false;
   const assertion = value as CanonicalQualifiedValue;
+  if (
+    assertion.target === 'electrical.ac_output_voltage_options_v' ||
+    assertion.target === 'electrical.ac_output_frequency_options_hz'
+  )
+    return assertion.value.every((member) => Number.isFinite(member) && member > 0);
   if ('kind' in assertion.qualifiers && assertion.qualifiers.kind === 'source_rating')
     return typeof assertion.value === 'number'
       ? Number.isFinite(assertion.value)
