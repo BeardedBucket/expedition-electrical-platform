@@ -7,6 +7,7 @@ import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import {
   authoredSourceInventory,
+  authoredScopeBasis,
   reconcileAuthoredSourceInventory,
   type AuthoredSourceCoverage,
 } from './authored-source-inventory.js';
@@ -35,6 +36,17 @@ export interface AuthoredDraftImport {
   /** Owned private snapshots keep history replayable after source/semantic recovery. */
   supporting_preparations: ProductionIngestWorkflowResult[];
   source_inventory_digest?: string;
+  source_inventory_basis?: typeof authoredScopeBasis;
+  source_comparisons?: AuthoredScopeComparison[];
+}
+/** A comparison carries source assertions and their provenance. Review events,
+ * product authority and verification are owned by the original job. */
+export interface AuthoredScopeComparison {
+  job_id: string;
+  job_version: string;
+  proposal_digest: string;
+  draft_digest: string;
+  draft: SourceGroundedDraft;
 }
 const closed = (raw: unknown, keys: string[]) => {
   if (
@@ -148,11 +160,14 @@ export function authoredDraftCoverage(
   preparation: ProductionIngestWorkflowResult,
   supporting: readonly ProductionIngestWorkflowResult[],
   prior: readonly AuthoredDraftImport[] = [],
+  basis?: typeof authoredScopeBasis,
+  comparisons: readonly AuthoredScopeComparison[] = [],
 ) {
   return reconcileAuthoredSourceInventory(
     authoredSourceInventory(
       [preparation, ...supporting],
-      prior.map((entry) => entry.proposal.draft),
+      [...prior.map((entry) => entry.proposal.draft), ...comparisons.map(({ draft }) => draft)],
+      basis,
     ),
     proposal.draft,
     proposal.source_coverage,
@@ -179,6 +194,8 @@ export function validateAuthoredImports(
       'authority',
       'supporting_preparations',
       'source_inventory_digest',
+      'source_inventory_basis',
+      'source_comparisons',
     ]);
     if (!Array.isArray(i.supporting_preparations))
       throw Error('Missing owned source preparation snapshots');
@@ -196,18 +213,54 @@ export function validateAuthoredImports(
     )
       throw Error('Invalid authored history binding');
     if (i.version === 'authored-draft-import.v2') {
+      if (
+        (i.source_inventory_basis !== undefined &&
+          i.source_inventory_basis !== authoredScopeBasis) ||
+        (i.source_comparisons !== undefined &&
+          (i.source_inventory_basis !== authoredScopeBasis ||
+            !Array.isArray(i.source_comparisons) ||
+            i.source_comparisons.some((comparison: AuthoredScopeComparison) => {
+              closed(comparison, [
+                'job_id',
+                'job_version',
+                'proposal_digest',
+                'draft_digest',
+                'draft',
+              ]);
+              const { product } = parseSourceGroundedDraft(comparison.draft);
+              const current = i.proposal.draft.product;
+              return (
+                !comparison.job_id ||
+                !/^[a-f0-9]{64}$/.test(comparison.job_version) ||
+                !/^sha256:[a-f0-9]{64}$/.test(comparison.proposal_digest) ||
+                artifactDigest(comparison.draft) !== comparison.draft_digest ||
+                product.id !== current.id ||
+                product.model !== current.model ||
+                product.manufacturer !== current.manufacturer ||
+                product.manufacturer_part_number !== current.manufacturer_part_number ||
+                product.hardware_revision !== current.hardware_revision
+              );
+            })))
+      )
+        throw Error('Invalid authored source comparison');
       const coverage = authoredDraftCoverage(
         i.proposal,
         p,
         i.supporting_preparations,
         imports.slice(0, index),
+        i.source_inventory_basis,
+        i.source_comparisons,
       );
       if (
         coverage.digest !== i.source_inventory_digest ||
         (i.proposal.draft.product.role_proposal && coverage.missing.length)
       )
         throw Error('Authored draft no longer reconciles its retained source inventory');
-    } else if (i.source_inventory_digest !== undefined)
+    } else if (
+      i.source_inventory_digest !== undefined ||
+      i.source_inventory_basis !== undefined ||
+      i.source_comparisons !== undefined
+    )
       throw Error('Unexpected historical inventory');
   }
 }

@@ -555,6 +555,7 @@ async function admitAuthoredFixture(
   return {
     verified: product.value,
     unverified: previous.value,
+    comparisonFixture: { runtime, store, jobId: job.id, intake: prepared.intake },
     review: {
       publication: prepared.acquisition.seed_capture.source?.body.text,
       proposal,
@@ -694,6 +695,78 @@ async function admitAuthoredHtmlFixture({
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('requires a disposition for an omitted assertion from a versioned prior review', async () => {
+    const previous = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Bench Storage',
+      model: 'Bank 12',
+      code: 'BANK-12',
+      role: 'battery',
+      format: 'metadata',
+      rows: [
+        ['Battery role', 'Battery'],
+        ['Continuous discharge in the specified mode', '12 A'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+        ['nominal', 'nominal_voltage', 12, 'V', 'nominal', 'bidirectional'],
+        ['capacity', 'capacity', 24, 'Ah', 'nominal', 'bidirectional'],
+        ['service', 'discharge_current', 12, 'A', 'continuous', 'output'],
+      ],
+      ports: [
+        {
+          id: 'pair',
+          label: 'Battery terminals',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['nominal'],
+        },
+      ],
+    });
+    const { runtime, store, jobId, intake: nextIntake } = previous.comparisonFixture;
+    const prior = await store.loadVersioned(jobId);
+    const created = await runtime.createJob(nextIntake);
+    const next = await runtime.prepareJob(created.id);
+    const { version } = await store.loadVersioned(next.id);
+    const proposal = structuredClone(previous.review.proposal);
+    delete proposal.source_coverage;
+    proposal.draft.facts = proposal.draft.facts.filter(
+      (fact) => fact.quantity !== 'discharge_current',
+    );
+    const comparison = [
+      { id: jobId, version: prior.version, purpose: 'source_comparison' as const },
+    ];
+    const { source_coverage: coverage } = await runtime.previewAuthoredDraft(
+      next.id,
+      version,
+      proposal,
+      comparison,
+    );
+    const omitted = coverage.rows.find((row) => row.prior_quantity === 'discharge_current')!;
+    expect(omitted.fact_ids).toEqual([]);
+    expect(coverage.missing).toContain(omitted.assertion);
+    await expect(
+      runtime.importAuthoredDraft(next.id, version, proposal, comparison),
+    ).rejects.toThrow(/omits retained/);
+    await expect(
+      runtime.previewAuthoredSourceInventory(next.id, version, [
+        { ...comparison[0]!, version: '0'.repeat(64) },
+      ]),
+    ).rejects.toThrow(/changed/);
+    proposal.source_coverage = {
+      inventory_digest: coverage.digest,
+      dispositions: coverage.missing.map((assertion) => ({
+        assertion,
+        outcome: 'withheld',
+        rationale: 'The prior scope stays visible for a separate current review.',
+      })),
+    };
+    await runtime.importAuthoredDraft(next.id, version, proposal, comparison);
+    const saved = (await store.loadVersioned(next.id)).job;
+    expect(saved.authored_draft_imports?.[0]?.source_comparisons?.[0]?.job_id).toBe(jobId);
+    expect(saved.authored_fact_reviews).toBeUndefined();
+    expect(saved.approval).toBeUndefined();
+  });
+
   it('binds a published reference nameplate to selection and installed nominal storage', async () => {
     const reference = [
       { key: 'reference_temperature_c', value: 25, unit: 'degC' },

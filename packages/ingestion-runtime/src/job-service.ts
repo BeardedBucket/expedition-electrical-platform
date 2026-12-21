@@ -17,6 +17,7 @@ import {
   validateAuthoredDraftProposal,
   authoredDraftCoverage,
   authoredSourceInventory,
+  authoredScopeBasis,
   preparedEngineeringRatings,
   preparedAcNeutralBond,
   preparedPvHeadroomEvidence,
@@ -24,6 +25,7 @@ import {
   type PreparedRatingSelection,
   type AuthoredDraftImport,
   type AuthoredDraftProposal,
+  type AuthoredScopeComparison,
 } from '@expedition/ingestion';
 import { createHumanSourceEvent, rebuildHumanPreparation } from './human-review.js';
 import { sourceReviewQuestions } from './source-review-questions.js';
@@ -202,6 +204,12 @@ export interface FinalizationRequest {
   readonly requested_at: string;
   readonly write_request: Omit<CanonicalWriteRequest, 'promotion'>;
   readonly catalog_context?: PromotionCatalogContext;
+}
+
+interface AuthoredSupportingJob {
+  id: string;
+  version: string;
+  purpose?: 'source_comparison';
 }
 
 export interface IngestionJob {
@@ -463,16 +471,23 @@ export class IngestionJobService {
   async previewAuthoredSourceInventory(
     id: string,
     expectedJobVersion: string,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     const { job, version } = await this.readVersionedJob(id);
     if (version !== expectedJobVersion)
       throw new JobStoreConflictError('Authored source inventory snapshot is stale');
     if (!job.preparation) throw Error('Source inventory requires retained preparation');
-    const sources = await this.authoredSupportingPreparations(id, supportingJobs);
+    const { supporting, comparisons } = await this.authoredSupportingPreparations(
+      job,
+      supportingJobs,
+    );
     return authoredSourceInventory(
-      [job.preparation, ...sources],
-      job.authored_draft_imports?.map((entry) => entry.proposal.draft),
+      [job.preparation, ...supporting],
+      [
+        ...(job.authored_draft_imports ?? []).map((entry) => entry.proposal.draft),
+        ...comparisons.map(({ draft }) => draft),
+      ],
+      authoredScopeBasis,
     );
   }
 
@@ -514,20 +529,44 @@ export class IngestionJobService {
   }
 
   private async authoredSupportingPreparations(
-    id: string,
-    supportingJobs: readonly { id: string; version: string }[],
+    job: IngestionJob,
+    supportingJobs: readonly AuthoredSupportingJob[],
   ) {
     const requested = supportingJobs.map((source) => ({ ...source }));
     if (
       new Set(requested.map((s) => s.id)).size !== requested.length ||
-      requested.some((s) => s.id === id)
+      requested.some(
+        (s) => s.id === job.id || (s.purpose !== undefined && s.purpose !== 'source_comparison'),
+      )
     )
       throw Error('Ambiguous supporting source jobs');
     const supporting: ProductionIngestWorkflowResult[] = [];
+    const comparisons: AuthoredScopeComparison[] = [];
     for (const source of requested) {
       const loaded = await this.dependencies.store.loadVersioned(source.id);
       if (loaded.version !== source.version)
         throw new JobStoreConflictError('Supporting source job changed');
+      if (source.purpose === 'source_comparison') {
+        const prior = loaded.job;
+        if (
+          prior.intake.manufacturer !== job.intake.manufacturer ||
+          prior.intake.product_model !== job.intake.product_model ||
+          prior.intake.manufacturer_part_number !== job.intake.manufacturer_part_number ||
+          !prior.authored_draft_imports?.length
+        )
+          throw Error('Source comparison requires an exact product and retained authored scope');
+        for (const entry of prior.authored_draft_imports) {
+          const { draft } = entry.proposal;
+          comparisons.push({
+            job_id: prior.id,
+            job_version: loaded.version,
+            proposal_digest: entry.proposal_digest,
+            draft_digest: artifactDigest(draft),
+            draft,
+          });
+        }
+        continue;
+      }
       if (
         !loaded.job.preparation ||
         loaded.job.approval ||
@@ -537,20 +576,17 @@ export class IngestionJobService {
         throw Error('Supporting job must retain unapproved source preparation');
       supporting.push(loaded.job.preparation);
     }
-    return supporting;
+    return { supporting, comparisons };
   }
 
   async previewAuthoredDraft(
     id: string,
     expectedJobVersion: string,
     proposal: unknown,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     proposal = deserializeJob(serializeJob(proposal));
-    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as {
-      id: string;
-      version: string;
-    }[];
+    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as AuthoredSupportingJob[];
     const { job, version } = await this.readVersionedJob(id);
     if (version !== expectedJobVersion)
       throw new JobStoreConflictError('Authored proposal snapshot is stale');
@@ -561,7 +597,10 @@ export class IngestionJobService {
       job.finalization_request
     )
       throw Error('Authoring requires an unapproved retained preparation');
-    const supporting = await this.authoredSupportingPreparations(id, supportingJobs);
+    const { supporting, comparisons } = await this.authoredSupportingPreparations(
+      job,
+      supportingJobs,
+    );
     if (
       (proposal as Partial<AuthoredDraftProposal> | null)?.draft?.product?.role_proposal?.protection
     ) {
@@ -573,6 +612,16 @@ export class IngestionJobService {
       supporting.push(...active.supporting_preparations);
     }
     const validated = validateAuthoredDraftProposal(proposal, job.preparation, supporting);
+    if (
+      comparisons.some(
+        ({ draft }) =>
+          draft.product.id !== validated.draft.product.id ||
+          draft.product.hardware_revision !== validated.draft.product.hardware_revision ||
+          draft.product.manufacturer_part_number !==
+            validated.draft.product.manufacturer_part_number,
+      )
+    )
+      throw Error('Foreign product revision in authored source comparison');
     // A new import must not borrow a named sibling order code through a
     // matching family/model name. Older imports replay with their original
     // byte and decision checks, independently of this admission guard.
@@ -595,6 +644,8 @@ export class IngestionJobService {
       job.preparation,
       supporting,
       job.authored_draft_imports,
+      authoredScopeBasis,
+      comparisons,
     );
     return {
       version: 'authored-draft-preview.v1' as const,
@@ -604,6 +655,7 @@ export class IngestionJobService {
       proposal: validated,
       authority: 'codex_prepared_unreviewed' as const,
       source_coverage: sourceCoverage,
+      source_comparisons: comparisons,
       supporting_preparations: deserializeJob(
         serializeJob(protectionBase ? supporting : [job.preparation, ...supporting]),
       ) as ProductionIngestWorkflowResult[],
@@ -613,15 +665,12 @@ export class IngestionJobService {
     id: string,
     expectedJobVersion: string,
     proposal: unknown,
-    supportingJobs: readonly { id: string; version: string }[] = [],
+    supportingJobs: readonly AuthoredSupportingJob[] = [],
   ) {
     // Submission owns copies before its first await. Caller edits cannot change
     // the saved draft, its idempotency identity, or supporting source selection.
     proposal = deserializeJob(serializeJob(proposal));
-    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as {
-      id: string;
-      version: string;
-    }[];
+    supportingJobs = deserializeJob(serializeJob(supportingJobs)) as AuthoredSupportingJob[];
     return this.exclusiveSemanticDecision(id, async () => {
       const initial = await this.readVersionedJob(id);
       // Exact retry after a successful atomic write is idempotent only while its
@@ -665,6 +714,10 @@ export class IngestionJobService {
         authority: 'codex_prepared_unreviewed',
         supporting_preparations: preview.supporting_preparations,
         source_inventory_digest: preview.source_coverage.digest,
+        source_inventory_basis: authoredScopeBasis,
+        ...(preview.source_comparisons.length
+          ? { source_comparisons: preview.source_comparisons }
+          : {}),
       };
       const updated = {
         ...job,

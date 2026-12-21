@@ -112,6 +112,7 @@ export const evaluateRecommendation = (
           s.handoff.fitted_wiring?.route_refinement,
           s.handoff.fitted_wiring?.proposed_installation,
           s.handoff.fitted_wiring?.installed_circuits,
+          s.handoff.fitted_wiring?.connection_requirement_basis,
           s.handoff.fitted_wiring?.connection_requirements,
           s.handoff.fitted_wiring?.connection_verifications,
           s.handoff.fitted_wiring?.pv_voltage_bases,

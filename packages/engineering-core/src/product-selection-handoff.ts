@@ -621,6 +621,7 @@ export const bindProductSelection = (
       },
     };
     const exactEvidence =
+      options.fitted_wiring.connection_requirement_basis !== undefined ||
       options.fitted_wiring.connection_requirements !== undefined ||
       options.fitted_wiring.connection_verifications !== undefined ||
       options.fitted_wiring.pv_voltage_bases !== undefined ||

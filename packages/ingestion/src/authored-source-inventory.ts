@@ -5,6 +5,21 @@ import type {
 import { artifactDigest } from './production-contracts.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import { OPERATING_ROW_INTERPRETER } from './publication-ratings.js';
+import { preparedAcNeutralBond } from './production-ac-bond-evidence.js';
+
+export const authoredScopeBasis = 'review-scope-continuity.v1';
+
+const assertionScope = (fact: SourceGroundedFact) =>
+  artifactDigest({
+    quantity: fact.quantity,
+    basis: fact.basis,
+    mode: fact.mode,
+    direction: fact.direction,
+    domain: fact.electrical_domain,
+    normalized: fact.normalized,
+    conditions: [...fact.conditions].sort((a, b) => a.key.localeCompare(b.key)),
+    unresolved: [...fact.unresolved_conditions].sort(),
+  });
 
 export interface AuthoredSourceCoverage {
   inventory_digest: string;
@@ -22,6 +37,7 @@ export interface AuthoredSourceCoverage {
 export function authoredSourceInventory(
   preparations: readonly ProductionIngestWorkflowResult[],
   earlierDrafts: readonly SourceGroundedDraft[] = [],
+  scopeBasis?: typeof authoredScopeBasis,
 ) {
   const assertions = new Map<string, AuthoredInventoryAssertion>();
   const editions = new Map<string, AuthoredInventoryEdition>();
@@ -91,6 +107,40 @@ export function authoredSourceInventory(
         });
       }
     }
+    if (scopeBasis)
+      for (const { source, facts } of preparedAcNeutralBond(prepared)) {
+        const edition = [...editions.values()].find(
+          ({ digest, uri, retrieved_at }) =>
+            digest === source.content_digest &&
+            uri === source.url &&
+            retrieved_at === source.retrieved_at,
+        );
+        if (!edition) continue;
+        for (const fact of facts) {
+          const scope = assertionScope(fact);
+          const assertion = artifactDigest({
+            capture: edition.capture,
+            locator: fact.locator,
+            scope,
+          });
+          assertions.set(assertion, {
+            assertion,
+            capture: edition.capture,
+            capture_digest: edition.digest,
+            locators: [fact.locator],
+            applicability: {
+              kind: 'exact_product',
+              value: source.model,
+              reason:
+                'Retained model cover and mode-specific publication statement require review.',
+            },
+            label: fact.quantity,
+            raw_value: fact.original.source_literal ?? fact.original.value,
+            proposals: [],
+            scope,
+          });
+        }
+      }
   }
   for (const draft of earlierDrafts) {
     for (const fact of draft.facts) {
@@ -125,6 +175,7 @@ export function authoredSourceInventory(
         raw_value: fact.original.value,
         proposals: [],
         prior_quantity: fact.quantity,
+        ...(scopeBasis ? { scope: assertionScope(fact) } : {}),
       });
     }
   }
@@ -155,6 +206,7 @@ export interface AuthoredInventoryAssertion {
   raw_value: ProductionIngestWorkflowResult['qualified_facts'][number]['metadata']['raw_value'];
   proposals: string[];
   prior_quantity?: string;
+  scope?: string;
   operating_choices?: { unit: 'V' | 'Hz'; members: readonly number[] };
 }
 
@@ -219,6 +271,9 @@ export function reconcileAuthoredSourceInventory(
   const dispositions = new Map(coverage?.dispositions.map((entry) => [entry.assertion, entry]));
   const sources = new Map(draft.sources.map((entry) => [entry.id, entry]));
   const roleIds = new Set(draft.product.role_proposal?.source_fact_ids);
+  const scopes = inventory.assertions.some(({ scope }) => scope !== undefined)
+    ? new Map(draft.facts.map((fact) => [fact.id, assertionScope(fact)]))
+    : undefined;
   const rows = inventory.assertions.map((assertion) => {
     const edition = inventory.editions.find((entry) => entry.capture === assertion.capture)!;
     const matchingFacts = draft.facts.filter((fact) => {
@@ -229,6 +284,7 @@ export function reconcileAuthoredSourceInventory(
         source.url === edition.uri &&
         source.retrieved_at === edition.retrieved_at &&
         linksOperatingChoice(assertion, fact) &&
+        (assertion.scope === undefined || assertion.scope === scopes?.get(fact.id)) &&
         (assertion.prior_quantity === undefined || assertion.prior_quantity === fact.quantity) &&
         [
           fact.original.source_literal,

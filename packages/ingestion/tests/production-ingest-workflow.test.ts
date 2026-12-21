@@ -8,6 +8,7 @@ import {
   artifactDigest,
   auditProductionIngestCoverage,
   authoredSourceInventory,
+  authoredScopeBasis,
   prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
   reconcileAuthoredSourceInventory,
@@ -229,6 +230,18 @@ describe('production ingest review preparation', () => {
         })),
       }).rows[0]?.fact_ids,
     ).toEqual([]);
+    const priorScope = authoredSourceInventory([], [draft], authoredScopeBasis);
+    const [earlier] = draft.facts;
+    const changed = {
+      ...earlier!,
+      conditions: [{ key: 'configured_output_frequency', value: 60, unit: 'Hz' }],
+    };
+    const narrowed = reconcileAuthoredSourceInventory(priorScope, {
+      ...draft,
+      facts: [changed, choice(60)],
+    });
+    expect(narrowed.missing).toHaveLength(1);
+    expect(reconcileAuthoredSourceInventory(priorScope, draft).missing).toEqual([]);
   });
   it('reports exact-edition extraction, ownership, mapping and missing material context independently', async () => {
     const result = await prepareProductionIngestReview({

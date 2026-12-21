@@ -42,7 +42,8 @@ if (
   supporting.some(
     (job) =>
       !job ||
-      Object.keys(job).some((key) => key !== 'id' && key !== 'version') ||
+      Object.keys(job).some((key) => !['id', 'version', 'purpose'].includes(key)) ||
+      (job.purpose !== undefined && job.purpose !== 'source_comparison') ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(job.id ?? '') ||
       !/^[0-9a-f]{64}$/.test(job.version ?? ''),
   )

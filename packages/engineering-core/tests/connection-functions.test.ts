@@ -237,7 +237,7 @@ describe('electrical functions independent of connector identification', () => {
       (candidate) => candidate.instance_id === 'storage',
     )!;
     const handoff = bindProductSelection(f.selection, f.choices, {
-      fitted_wiring: { connection_requirements: [binding.id] },
+      fitted_wiring: { connection_requirement_basis: 'bound-component-ports.v1' },
     });
     // The fixture's mission also references a fitted fuse added after selection.
     // This check exercises the connection requirement on the selected circuit.

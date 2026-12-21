@@ -5,6 +5,8 @@ import { functionalUseSupportsPath } from './functional-path-use.js';
 import type { InstalledConnectionVerification } from './physical-connections.js';
 
 export interface FittedSelectionEvidence {
+  /** Require fitted checks on the exact product ports in this constructed graph. */
+  readonly connection_requirement_basis?: 'bound-component-ports.v1';
   /** Exact installed binding IDs requiring a check even without a transferable witness. */
   readonly connection_requirements?: readonly string[];
   readonly connection_verifications?: readonly {
@@ -40,16 +42,19 @@ export function attachFittedSelectionEvidence(
     if (new Set(keys).size !== keys.length) throw new TypeError('Duplicate fitted evidence owner.');
   };
   const connections = evidence.connection_verifications;
-  const requiredConnections = evidence.connection_requirements;
+  const requiredConnections = new Set(evidence.connection_requirements);
+  if (evidence.connection_requirement_basis === 'bound-component-ports.v1')
+    for (const binding of topology.bindings)
+      if (instance(binding.instance_id)) requiredConnections.add(binding.id);
   const voltages = evidence.pv_voltage_bases;
   const batteries = evidence.battery_bases;
   let functional = requirements.functional_engineering;
   unique(connections, (row) => row.binding_id);
-  unique(requiredConnections, (id) => id);
+  unique(evidence.connection_requirements, (id) => id);
   unique(voltages, (row) => row.edge_id);
   unique(batteries, (row) => row.bank_id);
 
-  for (const id of requiredConnections ?? [])
+  for (const id of requiredConnections)
     if (!topology.bindings.some((binding) => binding.id === id))
       throw new TypeError('Connection requirement needs an exact installed binding: ' + id);
   for (const row of connections ?? []) {
@@ -201,7 +206,7 @@ export function attachFittedSelectionEvidence(
         ...topology,
         bindings: topology.bindings.map((binding) => {
           const row = connections?.find((entry) => entry.binding_id === binding.id);
-          const required = requiredConnections?.includes(binding.id);
+          const required = requiredConnections.has(binding.id);
           return row || required
             ? {
                 ...binding,

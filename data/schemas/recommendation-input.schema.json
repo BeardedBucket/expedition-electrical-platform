@@ -94,6 +94,9 @@
                       "$ref": "urn:expedition-electrical-platform:schema:whole-system-input#/$defs/id"
                     }
                   },
+                  "connection_requirement_basis": {
+                    "const": "bound-component-ports.v1"
+                  },
                   "pv_voltage_bases": {
                     "type": "array",
                     "items": {

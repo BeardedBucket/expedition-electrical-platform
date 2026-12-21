@@ -153,6 +153,16 @@ whole-product draft can be imported. Editions with extraction gaps remain
 visible for source review. A finite inventory of machine-recognized assertions
 does not establish completeness of a publisher's narrative.
 
+New inventories also recover the source assertions produced by the retained
+AC neutral-bond interpretation. The inventory keeps the separate mode,
+configuration and firmware predicates on the same publication. Matching
+words and a locator alone supply no continuity when those predicates differ.
+An operator can name a versioned prior job as a source comparison. The
+comparison contributes its authored scope and provenance. The new job
+still needs the retained bytes, its own review decisions, approval and
+separate content-bound verification. Stored imports retain their original
+inventory interpretation for replay.
+
 Preparation revision v15 preserves exact, owned operating temperature ranges
 and inverter setting choices as qualified observations. The temperature row
 alone does not establish a measurement point or full-power derating curve.
@@ -1301,6 +1311,10 @@ while the fitted witness is unavailable. If the selected port changes, the
 requirement can persist at the logical binding and the witness remains scoped
 to its original port. Installed evaluation emits the same connection decision
 ID and holds it until the current port has its own admissible evidence.
+The fitted handoff can also request checks for all bound component ports.
+Construction derives their identities from the current graph and carries
+the obligation even when there is no observation. Selection derives upstream
+functional holds from the current declared evaluation scenario.
 
 Device energy does not become battery-side energy, physical body dimensions do not
 become installed envelope, and permitted series counts do not imply balancing
