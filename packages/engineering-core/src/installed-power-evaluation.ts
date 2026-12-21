@@ -346,7 +346,9 @@ export const evaluateInstalledPowerTopology = (
         result.status,
         'physical_connection_verification',
         result.reason,
-        { binding, connection },
+        // A fitted witness can outlive its source-owned port interpretation.
+        // Keep the unresolved decision portable when there is no connection view.
+        { binding, connection: connection ?? null },
         factIds,
         proof ? [proof.assumption_id] : [],
       );

@@ -215,6 +215,19 @@ describe('electrical functions independent of connector identification', () => {
     ]);
     expect(c.conductors.every((c) => c.physical_point_ids.length > 0)).toBe(true);
   });
+  it('retains a portable unresolved witness when its bound port lacks a connection view', () => {
+    const f = completeSyntheticEnergyFixture();
+    const binding = f.handoff.input.architecture.power_topology.bindings.find(
+      (candidate) => candidate.instance_id === 'storage',
+    )!;
+    binding.connection_verification = proof();
+    binding.port_id = 'unbound-source-port';
+    const result = evaluateInstalledSystem(f.handoff.input, f.handoff.catalog);
+    expect(result.decisions.find((d) => d.id === 'connection:' + binding.id)).toMatchObject({
+      status: 'unresolved',
+      inputs: { connection: null },
+    });
+  });
   it.each(['confirmed', 'unresolved'] as const)(
     'checks %s installed lead mapping through actual Phase4/5/3',
     (status) => {
