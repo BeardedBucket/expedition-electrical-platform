@@ -167,7 +167,10 @@ operating range that needs a fitted function assignment, the reviewer confirms
 the missing port meaning. The same prepared-rating review handles the ambient
 measurement point of an operating-temperature publication. Candidate proposals,
 authored scope review, product approval and separate content-bound engineering
-verification each retain their ordinary roles.
+verification each retain their ordinary roles. The review preserves the official
+publisher label when the authored identity uses a different case or omits a
+corporate designator. These spelling changes still require a matching full name
+and independently established official capture and exact product applicability.
 
 A project may keep the DC input maximum, battery-terminal voltage and AC
 tolerance checks visible when a required assertion is withdrawn. Their stable

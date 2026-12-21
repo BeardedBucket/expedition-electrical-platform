@@ -64,14 +64,19 @@ import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/e
 import { admitTestProduct, prepareHtmlProduct } from './fixtures/ordinary-product.js';
 
 type Revision = Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'];
-const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?: Revision | true) =>
+const prepare = (
+  options: Parameters<typeof layoutPdfSource>[0] = {},
+  revision?: Revision | true,
+  publisher = 'Independent Example',
+  manufacturer = 'Independent Example',
+) =>
   prepareProductionIngestReview({
     preparation_revision: revision === true ? 'manufacturer-reconciliation.v1' : revision,
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
       id: 'layout.fixture',
-      manufacturer: 'Independent Example',
+      manufacturer,
       product_model: 'EX-42',
       manufacturer_part_number: 'ORDER-42',
       official_product_uri: 'https://example.test/product',
@@ -81,7 +86,7 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
         if (request.uri.endsWith('.pdf'))
           return { status: 'success' as const, issues: [], source: layoutPdfSource(options) };
         const html =
-          '<html><body><script type="application/ld+json">{"@type":"Organization","name":"Independent Example","url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>';
+          `<html><body><script type="application/ld+json">{"@type":"Organization","name":${JSON.stringify(publisher)},"url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>`;
         const bytes = new TextEncoder().encode(html);
         return {
           status: 'success' as const,
@@ -102,6 +107,31 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('retains the official publisher declaration while binding the exact authored identity', async () => {
+    const options = { ratingMatrix: 'complete' } as const;
+    const official = await prepare(options, undefined, 'Independent Example Corporation');
+    const foreign = await prepare(options, undefined, 'Independent Example Services Corporation');
+    const competing = await prepare(
+      options,
+      undefined,
+      'Independent Example Corporation',
+      'Independent Example Limited',
+    );
+    const row = preparedEngineeringRatings(official).find(
+      ({ meaning }) => meaning.quantity === 'input_current_max',
+    );
+    expect(row).toMatchObject({
+      declared_publisher: 'Independent Example Corporation',
+      source: { publisher: 'Independent Example', model: 'EX-42' },
+    });
+    if (!row) throw Error('Expected an official model-specific rating');
+    expect(bindPreparedEngineeringRatings(official, [{ fact_id: row.id }]).sources).toEqual([
+      row.source,
+    ]);
+    expect(preparedEngineeringRatings(foreign)).toEqual([]);
+    expect(preparedEngineeringRatings(competing)).toEqual([]);
+  });
+
   it('keeps model-owned input limits and requests exact review of centered AC ratings', async () => {
     const now = await prepare({ ratingMatrix: 'complete' });
     const prior = await prepare({ ratingMatrix: 'complete' }, 'engineering-ingestion-contract.v15');

@@ -28,6 +28,23 @@ const reviewQuestions: Record<ReviewScope, string> = {
     'Does this operating temperature describe ambient at the proposed component, with any stated limits preserved?',
 };
 
+function publisherMatchesManufacturer(publisher: string, manufacturer: string) {
+  // The authored source identity uses the intake's spelling. An official
+  // capture may use the same name with a legal designator. Keep the printed
+  // label for review. Two differing designators require their own resolution.
+  const normalize = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+  const designator = /,? (?:corporation|corp\.?|incorporated|inc\.?|limited|ltd\.?|llc)$/;
+  const declared = normalize(publisher);
+  const expected = normalize(manufacturer);
+  return (
+    !!declared &&
+    !!expected &&
+    (declared === expected ||
+      declared.replace(designator, '') === expected ||
+      declared === expected.replace(designator, ''))
+  );
+}
+
 /** A snapshot-bound preview for ordinary authored review. It can return
  * numeric suggestions with an explicit scope question. Only the reviewed
  * draft and its independent approval can add a value to a product record. */
@@ -142,14 +159,14 @@ export function preparedEngineeringRatings(preparation: ProductionIngestWorkflow
         !location ||
         !uri ||
         typeof publisher !== 'string' ||
-        !publisher.trim() ||
+        !publisherMatchesManufacturer(publisher, intake.manufacturer) ||
         typeof fact.metadata.raw_value !== 'string'
       )
         return [];
       const source: SourceGroundedDraft['sources'][number] = {
         id: 'rating-source.' + artifactDigest({ capture: fact.source_capture.digest }).slice(7, 31),
         url: uri,
-        publisher,
+        publisher: intake.manufacturer,
         model: intake.product_model,
         identity_locator: identity,
         retrieved_at: capture.artifact.retrieved_at,
@@ -170,6 +187,7 @@ export function preparedEngineeringRatings(preparation: ProductionIngestWorkflow
           id: fact.id,
           proposal_id: proposal.id,
           source,
+          declared_publisher: publisher,
           proof,
           meaning,
           literal: fact.metadata.raw_value,
