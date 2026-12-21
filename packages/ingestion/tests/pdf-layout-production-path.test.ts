@@ -85,8 +85,7 @@ const prepare = (
       async capture(request) {
         if (request.uri.endsWith('.pdf'))
           return { status: 'success' as const, issues: [], source: layoutPdfSource(options) };
-        const html =
-          `<html><body><script type="application/ld+json">{"@type":"Organization","name":${JSON.stringify(publisher)},"url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>`;
+        const html = `<html><body><script type="application/ld+json">{"@type":"Organization","name":${JSON.stringify(publisher)},"url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>`;
         const bytes = new TextEncoder().encode(html);
         return {
           status: 'success' as const,
