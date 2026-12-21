@@ -46,6 +46,7 @@ import {
   type SystemHandoffOptions,
 } from '../src/recommendation.js';
 import { recommendationRequest } from './fixtures/recommendation.js';
+import type { InstalledPvVoltage } from '../src/conditional-engineering.js';
 
 // Portable project-authored numeric fixtures. No manufacturer claim, source
 // acceptance or canonical verification event is fabricated by these tests.
@@ -2255,6 +2256,10 @@ describe('residual premise and peak-mode applicability', () => {
 it('binds the fitted two-pole series circuit through Phase 5 and preserves incomplete wire ratings', () => {
   const f = pvFixture(2, 1);
   const [rawModule, rawController] = f.catalog as [ComponentLibraryRecord, ComponentLibraryRecord];
+  rawController.engineering_profile!.source_specification!.facts.push(
+    fact('startup_delta_exclusive_v', 5, 'V', { mode: 'startup' }),
+    fact('running_delta_v', 1, 'V', { mode: 'running' }),
+  );
   const module = verifySyntheticRecord({
     ...rawModule,
     verification_status: 'verified',
@@ -2272,10 +2277,10 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
     capabilities: [{ id: 'pv', type: 'solar_energy_conversion' }],
     ports: [
       { id: 'function.input', domain: 'dc', direction: 'input', voltage_v: 40 },
-      { id: 'battery', domain: 'dc', direction: 'output', voltage_v: 24, power_w: 200 },
+      { id: 'function.battery', domain: 'dc', direction: 'output', voltage_v: 24, power_w: 200 },
     ],
     power_paths: [
-      { id: 'pv', capability_id: 'pv', from_port: 'function.input', to_port: 'battery' },
+      { id: 'pv', capability_id: 'pv', from_port: 'function.input', to_port: 'function.battery' },
     ],
   } satisfies ComponentLibraryRecord);
   const ocpd = verifySyntheticRecord({
@@ -2372,7 +2377,36 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
     instance_id: id,
     port_id: 'function.output',
   }));
-  const functional = { ...f.context, uses: [{ ...f.context.uses[0]!, instance_id: role.id }] };
+  const functional: FunctionalEngineeringContext = {
+    ...f.context,
+    uses: [
+      {
+        ...f.context.uses[0]!,
+        instance_id: role.id,
+        power_path_id: 'pv',
+        mode: 'charging',
+        direction: 'forward',
+      },
+    ],
+  };
+  const choices = [{ role_id: role.id, component_id: controller.id, binding_id: binding.id }];
+  const edge = bindProductSelection(
+    selection,
+    choices,
+  ).input.architecture.power_topology.edges.find(
+    (entry) => entry.kind === 'power_path' && entry.power_path_id === 'pv',
+  )!;
+  const projectPoint: InstalledPvVoltage = {
+    assumption_id: 'wiring',
+    instance_id: role.id,
+    pv_binding_id: edge.from,
+    battery_binding_id: edge.to,
+    regime: 'running',
+    fault_present: false,
+    output_enabled: true,
+    terminal_pv_v: 25,
+    terminal_battery_v: 24,
+  };
   const cp = { instance_id: role.id, port_id: string.terminal_id };
   const wire = (id: string, from: typeof cp, to: typeof cp, voltage?: number) => ({
     id,
@@ -2385,11 +2419,15 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
     assumption_id: 'wiring',
   });
   const evaluate = (
-    options: { voltage?: number; omitReturn?: boolean; swapReturn?: boolean } = {},
+    options: {
+      voltage?: number;
+      omitReturn?: boolean;
+      swapReturn?: boolean;
+      point?: InstalledPvVoltage;
+    } = {},
   ) => {
     const returnWire = wire('negative-return', cp, members[0]!, 60);
     const positiveWire = wire('positive-feed', members[1]!, cp, 60);
-    const choices = [{ role_id: role.id, component_id: controller.id, binding_id: binding.id }];
     const handoff: SystemHandoffOptions = {
       functional_engineering: functional,
       pv_modules: members.map((m) => ({
@@ -2400,6 +2438,9 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
       fitted_wiring: {
         component_instances: [{ id: 'protector', component_id: ocpd.id, status: 'selected' }],
         component_records: [ocpd],
+        ...(options.point
+          ? { pv_voltage_bases: [{ edge_id: edge.id, basis: options.point }] }
+          : {}),
       },
       installed_pv: {
         version: 'installed-pv-scenario.v3',
@@ -2487,4 +2528,21 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
     decision(evaluate({ voltage: 60, swapReturn: true }), 's0.two_pole_topology')?.status,
   ).toBe('blocked');
   expect(parseEngineeringPassport(serializeEngineeringPassport(report))).toEqual(report);
+  const headroom = (point: InstalledPvVoltage) =>
+    evaluate({ voltage: 60, point }).decisions.find(
+      ({ id }) => id === 'functional:array.tracker.headroom',
+    );
+  expect(headroom(projectPoint)?.status).toBe('satisfied');
+  expect(headroom({ ...projectPoint, regime: 'startup', terminal_pv_v: 29 })?.status).toBe(
+    'blocked',
+  );
+  const partial = { ...projectPoint };
+  delete partial.terminal_battery_v;
+  expect(headroom(partial)?.status).toBe('unresolved');
+  expect(headroom({ ...projectPoint, regime: 'overvoltage_recovery' })?.status).toBe('unresolved');
+  expect(() => headroom({ ...projectPoint, battery_binding_id: edge.from })).toThrow(
+    'exact selected path',
+  );
+  functional.uses[0]!.output_voltage_v = 25;
+  expect(() => headroom(projectPoint)).toThrow('conflicts with the functional operating point');
 });

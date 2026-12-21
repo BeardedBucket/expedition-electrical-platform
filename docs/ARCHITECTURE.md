@@ -1276,6 +1276,15 @@ state/schedule/evaluation contributions, including instances with no schedule.
 PV/DC source-context continuity remains unresolved on nominal equality alone;
 an explicit reviewed solar-conversion path supplies the modeled boundary. Rule
 lifecycle is visible beside the result; executing a draft proof does not approve it.
+
+The Phase 5 fitted handoff accepts a project PV operating witness for a
+typed solar charge path. It binds both endpoints, the operating function and
+the exact array to that one selected path. A declared startup or running point
+with terminal voltages, enabled output and no reported fault can supply those
+observations to the existing functional headroom check. Competing values or
+regimes are rejected. Partial points and recovery do not supply ordinary
+headroom inputs. The earlier conditional profile keeps its recorded handoff,
+including its separate publication, recovery and protection predicates.
 Device energy does not become battery-side energy, physical body dimensions do not
 become installed envelope, and permitted series counts do not imply balancing
 or installation approval. Unsupported environmental, autonomy, source-energy,
