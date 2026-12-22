@@ -10,6 +10,7 @@ import {
 } from './pdf-layout-structure.js';
 import { isQualificationProvenance, qualifiedContext } from './qualified-context.js';
 import { pdfGridCells, PDF_VECTOR_STRUCTURE } from './pdf-vector-structure.js';
+import { PROGRESSIVE_PRODUCT_ENTRY } from './model-column-qualification.js';
 import {
   artifactReference,
   buildQualifiedFactArtifact,
@@ -39,6 +40,7 @@ interface Relationship {
   orderCode?: string;
   unresolved?: string;
   useSourceOrder?: boolean;
+  progressive?: boolean;
 }
 export const PDF_DC_OUTPUT_SCOPE = 'pdf-dc-output-scope.v1';
 export const PDF_PAINTED_SHARED_ROW_REVISION = '2.1.0';
@@ -571,6 +573,88 @@ function ruledRelationships(
           : 'unique literal page title, painted horizontal row bounds and repeated disjoint label/value seam',
       };
     });
+}
+
+/** A large literal page title and repeated painted label/value sections can
+ * own a single-model datasheet with side-by-side specifications. Each cell is
+ * bounded by two matching strokes. Glyph baselines must be inside the cell:
+ * PDF font ascent often includes unpainted space above a rule in these tables.
+ */
+function segmentedSingleModelRows(
+  layout: PdfSourceLayout,
+  target: DocumentQualificationTarget,
+): Relationship[] {
+  const titles = layout.items.filter((item) => literalIdentity([item], target));
+  if (titles.length !== 1) return [];
+  const [title] = titles;
+  const headings = layout.items.filter(
+    ({ text, y, height }) =>
+      y < title.y && height < title.height && /^[A-Z]+(?: [A-Z]+)* SPECIFICATIONS$/.test(text),
+  );
+  if (!headings.length) return [];
+  const horizontal = layout.rules
+    .filter((rule) => rule.ink > 0 && rule.a[1] === rule.b[1] && rule.a[1] < title.y)
+    .sort((a, b) => b.a[1] - a.a[1]);
+  const rows: { label: Item[]; value: Item[]; sections: Item[]; seam: number }[] = [];
+  for (const left of horizontal) {
+    const adjacent = horizontal.filter(
+      (rule) =>
+        rule.a[1] === left.a[1] &&
+        rule.b[0] > left.b[0] &&
+        Math.abs(left.b[0] - rule.a[0]) <= left.ink + rule.ink,
+    );
+    if (adjacent.length !== 1) continue;
+    const [right] = adjacent;
+    const lower = horizontal.find(
+      (rule) =>
+        rule.a[1] < left.a[1] &&
+        Math.abs(rule.a[0] - left.a[0]) <= rule.ink + left.ink &&
+        Math.abs(rule.b[0] - left.b[0]) <= rule.ink + left.ink,
+    );
+    if (!lower) continue;
+    const lowerRight = horizontal.find(
+      (rule) =>
+        rule.a[1] === lower.a[1] &&
+        Math.abs(rule.a[0] - right.a[0]) <= rule.ink + right.ink &&
+        Math.abs(rule.b[0] - right.b[0]) <= rule.ink + right.ink,
+    );
+    if (!lowerRight) continue;
+    const items = layout.items.filter(
+      ({ x, y }) => x >= left.a[0] && x < right.b[0] && y > lower.a[1] && y < left.a[1],
+    );
+    const label = items.filter((item) => item.x + item.width <= left.b[0]);
+    const value = items.filter((item) => item.x >= right.a[0] && item.x + item.width <= right.b[0]);
+    const [heading] = headings
+      .filter((item) => item.x >= left.a[0] && item.x < left.b[0] && item.y > left.a[1])
+      .sort((a, b) => a.y - b.y);
+    if (
+      !heading ||
+      !label.length ||
+      !value.length ||
+      label.length + value.length !== items.length ||
+      items.some(({ height }) => height >= title.height) ||
+      !/[A-Za-z]/.test(words(label)) ||
+      !/\d/.test(words(value))
+    )
+      continue;
+    rows.push({ label, value, sections: [heading], seam: right.a[0] });
+  }
+  // A pair alone can be a caption. Three repeated row seams distinguish
+  // specification sections before anything enters guarded review.
+  return rows
+    .filter(
+      (row) =>
+        rows.filter((other) => other.sections[0] === row.sections[0] && other.seam === row.seam)
+          .length >= 3,
+    )
+    .map(({ label, value, sections }) => ({
+      label,
+      value,
+      sections,
+      identity: [title],
+      progressive: true,
+      proof: 'literal single-model page title with repeated painted two-cell specification rows',
+    }));
 }
 
 /** Layout hypotheses use common glyph intervals, never nearest-y assignment.
@@ -1128,6 +1212,7 @@ export function qualifyPdfLayout(
   qualifyDcOutput = false,
   qualifySharedRows = false,
   qualifyEngineeringRatings = false,
+  progressiveProductEntry = false,
 ): readonly QualifiedFactArtifact[] {
   const layout = readLayout(document, block);
   if (!layout || !document.source_acquisition || document.source_capture.kind !== 'source_capture')
@@ -1159,6 +1244,12 @@ export function qualifyPdfLayout(
     );
   const ruled =
     painted.length || familyAxis ? [] : ruledRelationships(active, target, version === '2.0.0');
+  const segmented =
+    progressiveProductEntry && !painted.length && !familyAxis && !aligned.length
+      ? segmentedSingleModelRows(active, target).filter(
+          ({ label }) => !ruled.some((row) => words(row.label) === words(label)),
+        )
+      : [];
   const summary =
     retainConditionalContext && !painted.length && !aligned.length
       ? ruledSummaryRelationships(active, target)
@@ -1167,6 +1258,7 @@ export function qualifyPdfLayout(
     ...painted,
     ...shared.filter((row) => !painted.some((prior) => words(prior.label) === words(row.label))),
     ...ruled,
+    ...segmented,
     ...summary,
     ...aligned.filter((r) => !painted.some((p) => words(p.label) === words(r.label))),
   ].filter((r) => {
@@ -1262,6 +1354,19 @@ export function qualifyPdfLayout(
       const number = /^\(?([1-9]\d*)(?:\)|\.)/.exec(note)?.[1];
       const marker = number ? new RegExp(`\\bNote\\.?\\s*${number}\\b`, 'i') : undefined;
       if (/specifications?\s*(?:are\s*)?subject to change/i.test(note)) continue;
+      const asterisk =
+        r.progressive &&
+        /^\*\s*\S/.test(note) &&
+        noteGroups.filter(({ note: anchor }) => /^\*/.test(anchor.text)).length === 1 &&
+        relationships.filter((row) => /\*$/.test(words(row.label))).length === 1;
+      const referred =
+        asterisk &&
+        /^\*\s*refer to\s+([a-z]+\s+[a-z]+?)(?:s)?\s+(?:below|above|at)\b/i.exec(note)?.[1];
+      if (referred) {
+        const phrase = new RegExp(`\\b${referred.replace(/\s+/g, '\\s+')}s?\\b`, 'i');
+        if (/\*$/.test(label) || phrase.test(label)) relevant.push(...group.items);
+        continue;
+      }
       if (
         /(?:all\s+(?:specifications|parameters|ratings)|unless\s+otherwise\s+(?:specified|mentioned))/i.test(
           note,
@@ -1467,13 +1572,15 @@ export function qualifyPdfLayout(
         },
       ],
       qualifier: PDF_SOURCE_LAYOUT,
-      qualifier_version: r.orderCode
-        ? PDF_PAINTED_SHARED_ROW_REVISION
-        : deratingAxis.length
-          ? `${version}+pdf-input-derating-axis.v1`
-          : referenceStc
-            ? `${version}+pdf-pv-reference-context.v1`
-            : version,
+      qualifier_version: r.progressive
+        ? PROGRESSIVE_PRODUCT_ENTRY
+        : r.orderCode
+          ? PDF_PAINTED_SHARED_ROW_REVISION
+          : deratingAxis.length
+            ? `${version}+pdf-input-derating-axis.v1`
+            : referenceStc
+              ? `${version}+pdf-pv-reference-context.v1`
+              : version,
       qualification_state: 'structurally_supported',
     });
     // Literal tuple fan-out is source selection, not a calculated dimension or

@@ -67,7 +67,8 @@ export interface ProductionCandidateBridgeInput {
     | 'engineering-ingestion-contract.v13'
     | 'engineering-ingestion-contract.v14'
     | 'engineering-ingestion-contract.v15'
-    | 'engineering-ingestion-contract.v16';
+    | 'engineering-ingestion-contract.v16'
+    | 'engineering-ingestion-contract.v17';
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -195,7 +196,9 @@ const projectSource = (
     (isSeed && acquisition.officiality !== 'official')
   )
     return { reason: 'capture is not an authoritative official acquisition source' };
+  const progressive = input.preparation_revision === 'engineering-ingestion-contract.v17';
   const publicationBound =
+    progressive ||
     input.preparation_revision === 'engineering-ingestion-contract.v14' ||
     input.preparation_revision === 'engineering-ingestion-contract.v15' ||
     input.preparation_revision === 'engineering-ingestion-contract.v16';
@@ -213,12 +216,18 @@ const projectSource = (
       publicationBound,
   );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
+  const uri = capture.final_uri ?? capture.requested_uri;
   const publisher =
     capture.source_provenance?.publisher ??
-    (publicationBound ? readPdfPublisherEvidence(fact, input.intake.manufacturer) : undefined);
+    (publicationBound
+      ? readPdfPublisherEvidence(fact, input.intake.manufacturer, progressive ? uri : undefined)
+      : undefined);
   if (typeof publisher !== 'string' || !publisher.trim())
-    return { reason: 'capture has no supported publisher metadata' };
-  const uri = capture.final_uri ?? capture.requested_uri;
+    return {
+      reason: progressive
+        ? `Identify the publisher that issued this exact document for ${claim.model ?? claim.manufacturer_part_number}. Cite its printed publisher mark or an independently bound manufacturer publication reference for ${uri ?? 'this capture'} (${capture.content_digest ?? 'digest absent'}). The official acquisition alone does not identify the publisher.`
+        : 'capture has no supported publisher metadata',
+    };
   if (!uri || !capture.retrieved_at)
     return { reason: 'capture has no usable URI or retrieval timestamp' };
   const role = isSeed ? 'product_page' : (candidate?.role ?? 'unknown');
@@ -463,7 +472,8 @@ export const buildProductionProductCandidate = (
                   input.preparation_revision === 'engineering-ingestion-contract.v13' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v14' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v15' ||
-                  input.preparation_revision === 'engineering-ingestion-contract.v16'
+                  input.preparation_revision === 'engineering-ingestion-contract.v16' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v17'
                     ? ['battery type']
                     : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),

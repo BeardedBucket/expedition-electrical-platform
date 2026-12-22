@@ -153,6 +153,7 @@ export interface FunctionalEngineeringUse {
     | 'maximum_dc_input_current'
     | 'battery_terminal_voltage'
     | 'ac_output_voltage_tolerance'
+    | 'ac_frequency'
   )[];
   duration_s?: number;
   rating_basis?: 'continuous' | 'peak';
@@ -261,6 +262,7 @@ export interface FunctionalEngineeringContext {
   operating_point?: 'electrical-operating-point.v1';
   nameplate_binding?: 'battery-nameplate-reference.v1';
   duty_binding?: 'functional-rating-duty.v1' | 'functional-rating-duty.v2';
+  decision_basis?: typeof functionalDecisionBasis;
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
@@ -285,6 +287,7 @@ export interface FunctionalEngineeringContext {
     };
   }[];
 }
+export const functionalDecisionBasis = 'functional-decision-obligations.v1';
 export interface FunctionalCheckAuthority {
   version: 'functional-authority.v2';
   kind: 'independent_rule' | 'admitted_source' | 'provisional_source' | 'simulation_source';
@@ -2111,6 +2114,7 @@ export function evaluateFunctionalDiagnostic(
       direction: 'max' | 'min' | 'within' = 'max',
       domain?: 'dc' | 'ac',
       bases?: SourceGroundedFact['basis'][],
+      missingActualReason?: string,
     ) => {
       let q = value(quantities, domain, bases);
       const outer = fn.kind === 'battery' && batteryFunctionalCeiling(draft, use, name);
@@ -2312,6 +2316,20 @@ export function evaluateFunctionalDiagnostic(
         : undefined;
       const hardLimits = trace?.hard_restriction_fact_ids ?? [];
       const hardHolds = trace?.unresolved_hard_restriction_fact_ids ?? [];
+      const missingConditions =
+        context.decision_basis && !q && (name === 'frequency' || name === 'dc_input_current')
+          ? [
+              ...new Set(
+                trace?.ratings.flatMap((rating) =>
+                  rating.state === 'unconfirmed'
+                    ? rating.conditions
+                        .filter(({ status }) => status === 'unconfirmed')
+                        .map(({ key }) => key)
+                    : [],
+                ),
+              ),
+            ].sort()
+          : [];
       add(
         use.id + '.' + name,
         use.id,
@@ -2320,13 +2338,19 @@ export function evaluateFunctionalDiagnostic(
           ? 'The exact operating point exceeds an independently applicable published hard restriction.'
           : hardHolds.length && test === true
             ? 'Applicability of an independent mandatory source restriction remains unresolved.'
-            : compared.length
-              ? agreement === undefined
-                ? 'Applicable source assertions disagree at this operating point.'
-                : 'Every applicable source assertion yields the same comparison at this point.'
-              : q
-                ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
-                : 'Source rating absent, contradictory, unqualified, or context not supplied',
+            : actual === undefined && missingActualReason
+              ? missingActualReason
+              : missingConditions.length
+                ? 'The published rating requires independent operating evidence for ' +
+                  missingConditions.join(', ') +
+                  '.'
+                : compared.length
+                  ? agreement === undefined
+                    ? 'Applicable source assertions disagree at this operating point.'
+                    : 'Every applicable source assertion yields the same comparison at this point.'
+                  : q
+                    ? 'Compared exact condition-qualified source meaning; unrelated unknowns do not erase this predicate'
+                    : 'Source rating absent, contradictory, unqualified, or context not supplied',
         hardLimits.length || hardHolds.length
           ? [...new Set([...hardLimits, ...hardHolds, ...comparisonIds])]
           : comparisonIds.length
@@ -2341,11 +2365,13 @@ export function evaluateFunctionalDiagnostic(
         },
         hardHolds.length && test === true && !hardLimits.length
           ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
-          : hardLimits.length || q || agreement !== undefined
-            ? undefined
-            : facts(quantities, domain).length
-              ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
-              : 'SOURCE_NOT_ESTABLISHED',
+          : actual === undefined && missingActualReason
+            ? 'MISSING_INSTALLED_INPUT'
+            : hardLimits.length || q || agreement !== undefined
+              ? undefined
+              : facts(quantities, domain).length
+                ? 'QUALIFICATION_OR_NORMALIZATION_FAILURE'
+                : 'SOURCE_NOT_ESTABLISHED',
       );
       if (trace) checks.at(-1)!.rating_applicability = trace;
       return q;
@@ -2710,6 +2736,7 @@ export function evaluateFunctionalDiagnostic(
       ['dc_converter', 'charge_controller'].includes(fn.kind) ||
       (['inverter', 'inverter_charger'].includes(fn.kind) &&
         normalizedMode(use.mode ?? '') === 'inversion');
+    const loadedDcDemand = takesDcConversionInput && (use.output_power_w ?? 0) > 0;
     let modeledDcInputCurrent: number | undefined;
     if (
       takesDcConversionInput &&
@@ -2750,9 +2777,28 @@ export function evaluateFunctionalDiagnostic(
       takesDcConversionInput &&
       !conditionalMode &&
       (use.required_rating_checks?.includes('maximum_dc_input_current') ||
-        (modeledDcInputCurrent !== undefined && facts(['input_current_max'], 'dc').length))
+        (context.decision_basis
+          ? loadedDcDemand &&
+            facts(['input_current_max'], 'dc').some((fact) =>
+              functionalModeApplies(fact, use, fn.kind),
+            )
+          : modeledDcInputCurrent !== undefined && facts(['input_current_max'], 'dc').length))
     )
-      bound('dc_input_current', ['input_current_max'], modeledDcInputCurrent, 'max', 'dc');
+      bound(
+        'dc_input_current',
+        ['input_current_max'],
+        modeledDcInputCurrent,
+        'max',
+        'dc',
+        undefined,
+        !context.decision_basis
+          ? undefined
+          : !loadedDcDemand
+            ? 'Declare the positive delivered power for the required loaded DC input-current comparison.'
+            : !use.input_voltage_v || use.input_voltage_v <= 0
+              ? 'Declare the positive DC input voltage for the loaded DC input-current comparison.'
+              : 'Declare a supported loaded-efficiency premise to calculate DC input current. Ambient applicability is independent.',
+      );
     if (fn.kind === 'charge_controller' && !conditionalMode) {
       inputV();
       const outputEnvelope = outputV();
@@ -3161,7 +3207,20 @@ export function evaluateFunctionalDiagnostic(
         continue;
       }
       inputV();
-      if (use.frequency_hz !== undefined) {
+      const acPath = use.power_path_id
+        ? record.power_paths?.find(({ id }) => id === use.power_path_id)
+        : undefined;
+      const acPort = inversion ? acPath?.to_port : acPath?.from_port;
+      const boundAcUse =
+        use.ac_relationship &&
+        acPort &&
+        fn.interfaces.some(({ port_id, domain }) => port_id === acPort && domain === 'ac') &&
+        functionalUsesForPath([use], record, acPath!.id).length === 1;
+      if (
+        use.frequency_hz !== undefined ||
+        (context.decision_basis &&
+          (use.required_rating_checks?.includes('ac_frequency') || boundAcUse))
+      ) {
         // A range published for a selected setting owns this predicate. An
         // unconfirmed setting or out-of-scope range cannot fall back to the
         // factory nominal and thereby supply an installed frequency decision.
@@ -3176,6 +3235,10 @@ export function evaluateFunctionalDiagnostic(
           use.frequency_hz,
           'within',
           'ac',
+          undefined,
+          context.decision_basis
+            ? 'Declare the requested AC frequency for this use. The configured setting and the source-qualified frequency range are independent.'
+            : undefined,
         );
       }
       if (inversion) {
@@ -4326,6 +4389,10 @@ function evaluateFunctionalArrays(
         string,
         { voc: number; vmp: number; isc: number; imp: number; power: number; ids: string[] }[]
       >();
+    const independentVoc = new Map<
+      FunctionalPvArray['strings'][number],
+      { value: number; ids: string[] }
+    >();
     for (const string of array.strings) {
       if (!string.module_instance_ids.length) throw Error('Empty PV string');
       let voc = 0,
@@ -4335,6 +4402,9 @@ function evaluateFunctionalArrays(
         imp: number | undefined,
         complete = true;
       const ids: string[] = [];
+      const vocIds: string[] = [];
+      let referenceVoc = 0;
+      let vocComplete = true;
       for (const instance of string.module_instance_ids) {
         if (used.has(instance)) throw Error('Physical PV module reused across strings');
         used.add(instance);
@@ -4343,17 +4413,16 @@ function evaluateFunctionalArrays(
           pv = profile?.pv;
         if (!record || !profile?.functional_model?.functions.some((f) => f.kind === 'pv_source'))
           throw Error('PV inventory references a missing/non-source physical module');
+        const missingCapacity = !pv?.vmp_v || !pv.isc_a || !pv.imp_a || !pv.pmax_w;
         if (
           !pv?.voc_v ||
-          !pv.vmp_v ||
-          !pv.isc_a ||
-          !pv.imp_a ||
-          !pv.pmax_w ||
           !pv.reference_cell_c ||
           !pv.irradiance_w_m2 ||
-          !pv.spectrum
+          !pv.spectrum ||
+          (!context.decision_basis && missingCapacity)
         ) {
           complete = false;
+          vocComplete = false;
           memberValidity.push({
             instance_id: instance,
             source_complete: false,
@@ -4396,32 +4465,50 @@ function evaluateFunctionalArrays(
           { key: 'irradiance_w_m2', unit: 'W/m2', value: pv.irradiance_w_m2.value },
           { key: 'spectrum', unit: 'text', value: pv.spectrum.value },
         ];
-        const sourceBound =
-          referenceBound &&
-          quantities.every(
-            ([key, quantity]) =>
-              pv[key]!.evidence_ids.length > 0 &&
-              pv[key]!.evidence_ids.every((id) =>
-                profile.source_specification?.facts.some(
-                  (f) =>
-                    f.id === id &&
-                    f.quantity === quantity &&
-                    f.normalized.unit === pv[key]!.unit &&
-                    f.normalized.value === pv[key]!.value &&
-                    qualifyEngineeringProperty(f, 'functional-v1').typed &&
-                    f.conditions.every((c) =>
-                      referenceConditions.some((r) => equivalentJson(r, c)),
-                    ),
-                ),
+        const measurementBound = (key: (typeof quantities)[number][0], quantity: string) => {
+          const rating = pv[key];
+          return (
+            !!rating?.evidence_ids.length &&
+            rating.evidence_ids.every((id) =>
+              profile.source_specification?.facts.some(
+                (f) =>
+                  f.id === id &&
+                  f.quantity === quantity &&
+                  f.normalized.unit === rating.unit &&
+                  f.normalized.value === rating.value &&
+                  qualifyEngineeringProperty(f, 'functional-v1').typed &&
+                  f.conditions.every((c) => referenceConditions.some((r) => equivalentJson(r, c))),
               ),
+            )
           );
+        };
+        const reference =
+          array.cell_temperature_c === pv.reference_cell_c.value &&
+          array.irradiance_w_m2 === pv.irradiance_w_m2.value &&
+          array.spectrum === pv.spectrum.value;
+        if (context.decision_basis) {
+          const ownedVoc = referenceBound && reference && measurementBound('voc_v', 'pv_voc');
+          if (ownedVoc) {
+            referenceVoc += pv.voc_v.value;
+            vocIds.push(
+              ...pv.voc_v.evidence_ids,
+              ...referenceValues.flatMap(([key]) => pv[key]!.evidence_ids),
+            );
+          } else vocComplete = false;
+        }
+        const sourceBound =
+          referenceBound && quantities.every(([key, quantity]) => measurementBound(key, quantity));
         if (!sourceBound) {
           complete = false;
           memberValidity.push({
             instance_id: instance,
             source_complete: false,
-            reference_complete: false,
-            voltage_complete: false,
+            reference_complete: !!context.decision_basis && referenceBound && reference,
+            voltage_complete:
+              !!context.decision_basis &&
+              referenceBound &&
+              reference &&
+              measurementBound('voc_v', 'pv_voc'),
           });
           add(
             array.id + '.' + instance + '.source_binding',
@@ -4434,10 +4521,6 @@ function evaluateFunctionalArrays(
           );
           continue;
         }
-        const reference =
-          array.cell_temperature_c === pv.reference_cell_c.value &&
-          array.irradiance_w_m2 === pv.irradiance_w_m2.value &&
-          array.spectrum === pv.spectrum.value;
         let moduleVoc: number | undefined = reference ? pv.voc_v.value : undefined;
         const coefficient = pv.coefficients?.voc;
         if (
@@ -4469,21 +4552,21 @@ function evaluateFunctionalArrays(
         });
         if (moduleVoc === undefined || !reference) complete = false;
         voc += moduleVoc ?? 0;
-        vmp += pv.vmp_v.value;
-        power += pv.pmax_w.value;
+        vmp += pv.vmp_v!.value;
+        power += pv.pmax_w!.value;
         if (
-          (isc !== undefined && isc !== pv.isc_a.value) ||
-          (imp !== undefined && imp !== pv.imp_a.value)
+          (isc !== undefined && isc !== pv.isc_a!.value) ||
+          (imp !== undefined && imp !== pv.imp_a!.value)
         )
           complete = false;
-        isc = pv.isc_a.value;
-        imp = pv.imp_a.value;
+        isc = pv.isc_a!.value;
+        imp = pv.imp_a!.value;
         ids.push(
           ...pv.voc_v.evidence_ids,
-          ...pv.vmp_v.evidence_ids,
-          ...pv.isc_a.evidence_ids,
-          ...pv.imp_a.evidence_ids,
-          ...pv.pmax_w.evidence_ids,
+          ...pv.vmp_v!.evidence_ids,
+          ...pv.isc_a!.evidence_ids,
+          ...pv.imp_a!.evidence_ids,
+          ...pv.pmax_w!.evidence_ids,
           ...pv.reference_cell_c.evidence_ids,
           ...pv.irradiance_w_m2.evidence_ids,
           ...pv.spectrum.evidence_ids,
@@ -4494,6 +4577,8 @@ function evaluateFunctionalArrays(
         complete: complete && isc !== undefined && imp !== undefined,
         member_instance_ids: [...string.module_instance_ids],
       });
+      if (context.decision_basis && vocComplete)
+        independentVoc.set(string, { value: referenceVoc, ids: vocIds });
       if (!complete || isc === undefined || imp === undefined) {
         add(
           array.id + '.' + string.id,
@@ -4547,105 +4632,154 @@ function evaluateFunctionalArrays(
     const groupValidity: {
       tracker_id: string;
       voltage_model: boolean;
-      grouping: boolean;
+      grouping: boolean | null;
       included: boolean;
     }[] = [];
-    for (const [tracker, strings] of groups) {
-      const equalVoltage = strings.every(
-        (s) => s.voc === strings[0]!.voc && s.vmp === strings[0]!.vmp,
-      );
+    // The declared layout owns the obligation, even when no string qualifies
+    // for power or current arithmetic. The old snapshots used qualified groups.
+    const trackers = context.decision_basis
+      ? new Set(array.strings.map(({ tracker_id }) => tracker_id))
+      : groups.keys();
+    for (const tracker of trackers) {
+      const strings = groups.get(tracker) ?? [];
       const trackerContract = record.engineering_profile?.trackers?.find((t) => t.id === tracker);
       const declaredStrings = array.strings.filter((s) => s.tracker_id === tracker);
+      const complete = strings.length === declaredStrings.length;
+      const equalVoltage =
+        strings.length > 0 &&
+        strings.every((s) => s.voc === strings[0]!.voc && s.vmp === strings[0]!.vmp);
+      const ownedTerminals =
+        trackerContract?.grouping_status === 'source_supported'
+          ? trackerContract.terminal_ids
+          : undefined;
+      const ownership = ownedTerminals
+        ? declaredStrings.every((s) => ownedTerminals.includes(s.terminal_id))
+        : undefined;
+      const parallel = declaredStrings.length > 1;
+      const permission =
+        trackerContract?.grouping_status === 'source_supported'
+          ? trackerContract.input_sharing
+          : undefined;
+      const sharing =
+        !parallel || permission === 'permitted'
+          ? true
+          : permission === 'prohibited'
+            ? false
+            : undefined;
+      // An established prohibition or ownership mismatch remains adverse when
+      // electrical evidence is incomplete. A positive result needs all three.
       const grouping =
-        trackerContract?.grouping_status === 'source_supported' &&
-        declaredStrings.every((s) => trackerContract.terminal_ids?.includes(s.terminal_id)) &&
-        (declaredStrings.length === 1 || trackerContract.input_sharing === 'permitted');
-      const included = equalVoltage && grouping && strings.length === declaredStrings.length;
-      groupValidity.push({ tracker_id: tracker, voltage_model: equalVoltage, grouping, included });
+        ownership === false || sharing === false
+          ? false
+          : ownership === true && sharing === true && complete
+            ? true
+            : undefined;
+      const legacyGrouping = ownership === true && (!parallel || permission === 'permitted');
+      const included =
+        equalVoltage && complete && (context.decision_basis ? grouping === true : legacyGrouping);
+      groupValidity.push({
+        tracker_id: tracker,
+        voltage_model: equalVoltage,
+        grouping: context.decision_basis ? (grouping ?? null) : legacyGrouping,
+        included,
+      });
       if (!included) completeGroups = false;
       // Each established series-string Voc is independently comparable even if
       // parallel behavior is unresolved. No partial current/power bound is used.
       const absolute = controllerRating(['max_input_voc']);
-      for (const [index, string] of strings.entries())
+      const openCircuits = context.decision_basis
+        ? declaredStrings.map((string) => independentVoc.get(string))
+        : strings.map(({ voc, ids }) => ({ value: voc, ids }));
+      for (const [index, string] of openCircuits.entries())
         add(
           array.id + '.' + tracker + '.string' + index + '.absolute_voc',
           array.id,
-          absolute && numeric(absolute.value) ? string.voc <= absolute.value : undefined,
-          'Independent qualified series-string open-circuit ceiling; incomplete parallel current cannot erase an established negative',
-          [...string.ids, ...(absolute?.ids ?? [])],
-          { actual_voc: string.voc, limit: absolute?.value ?? null },
+          string && absolute && numeric(absolute.value)
+            ? string.value <= absolute.value
+            : undefined,
+          string
+            ? 'Independent qualified series-string open-circuit ceiling; incomplete parallel current cannot erase an established negative'
+            : 'Every declared series member needs its own qualified open-circuit voltage at the matching reference point.',
+          [...(string?.ids ?? []), ...(absolute?.ids ?? [])],
+          { actual_voc: string?.value ?? null, limit: absolute?.value ?? null },
         );
-      if (!equalVoltage) {
+      if (strings.length && !equalVoltage) {
         add(
           array.id + '.' + tracker,
           array.id,
           undefined,
           'Unequal parallel-string I/V requires a source-supported model; no equivalent module invented',
         );
-        continue;
+        if (!context.decision_basis) continue;
       }
-      const ids = strings.flatMap((s) => s.ids),
-        current = strings.reduce((n, s) => n + s.isc, 0),
-        power = strings.reduce((n, s) => n + s.power, 0);
-      if (included) {
-        totalIsc += current;
-        totalPower += power;
-      }
-      calculate(
-        array.id + '.' + tracker + '.isc',
-        'Iarray = sum(Istring)',
-        { parallel: strings.length, current },
-        current,
-        'A',
-        ids,
-      );
-      const mpCurrent = strings.reduce((n, s) => n + s.imp, 0);
-      calculate(
-        array.id + '.' + tracker + '.imp',
-        'Imp_array = sum(Imp_string)',
-        { parallel: strings.length, current: mpCurrent },
-        mpCurrent,
-        'A',
-        ids,
-      );
-      calculate(
-        array.id + '.' + tracker + '.pmax',
-        'Parray = sum(Pstring)',
-        { parallel: strings.length, power },
-        power,
-        'W',
-        ids,
-      );
       const fs = controller?.draft.facts ?? [];
-      const qualify = (q: string) =>
-        fs.filter(
-          (f) =>
-            f.quantity === q &&
-            qualifyEngineeringProperty(f).typed &&
-            f.conditions.every((c) =>
-              controllerUse.conditions.some(
-                (v) =>
-                  v.key === c.key &&
-                  v.unit === c.unit &&
-                  (equal(v.value, c.value) || within(v.value, c.value) === true),
+      if (equalVoltage && (complete || !context.decision_basis)) {
+        const ids = strings.flatMap((s) => s.ids),
+          current = strings.reduce((n, s) => n + s.isc, 0),
+          power = strings.reduce((n, s) => n + s.power, 0);
+        if (included) {
+          totalIsc += current;
+          totalPower += power;
+        }
+        calculate(
+          array.id + '.' + tracker + '.isc',
+          'Iarray = sum(Istring)',
+          { parallel: strings.length, current },
+          current,
+          'A',
+          ids,
+        );
+        const mpCurrent = strings.reduce((n, s) => n + s.imp, 0);
+        calculate(
+          array.id + '.' + tracker + '.imp',
+          'Imp_array = sum(Imp_string)',
+          { parallel: strings.length, current: mpCurrent },
+          mpCurrent,
+          'A',
+          ids,
+        );
+        calculate(
+          array.id + '.' + tracker + '.pmax',
+          'Parray = sum(Pstring)',
+          { parallel: strings.length, power },
+          power,
+          'W',
+          ids,
+        );
+        const qualify = (q: string) =>
+          fs.filter(
+            (f) =>
+              f.quantity === q &&
+              qualifyEngineeringProperty(f).typed &&
+              f.conditions.every((c) =>
+                controllerUse.conditions.some(
+                  (v) =>
+                    v.key === c.key &&
+                    v.unit === c.unit &&
+                    (equal(v.value, c.value) || within(v.value, c.value) === true),
+                ),
               ),
-            ),
-        );
-      for (const [name, quantity, actual] of [['voc', 'max_input_voc', strings[0]!.voc]] as const) {
-        const limits = qualify(quantity);
-        const sameLimit = limits.every((f) => equivalentJson(f.normalized, limits[0]!.normalized));
-        const limit =
-          limits.length && sameLimit && numeric(limits[0]!.normalized.value)
-            ? limits[0]!.normalized.value
-            : undefined;
-        add(
-          array.id + '.' + tracker + '.' + name,
-          array.id,
-          actual === undefined || limit === undefined ? undefined : actual <= limit,
-          'Per-owned tracker absolute ceiling; no assumption that it establishes an MPPT operating window',
-          [...ids, ...limits.map((f) => f.id)],
-          { actual: actual ?? null, limit: limit ?? null },
-        );
+          );
+        for (const [name, quantity, actual] of [
+          ['voc', 'max_input_voc', strings[0]!.voc],
+        ] as const) {
+          const limits = qualify(quantity);
+          const sameLimit = limits.every((f) =>
+            equivalentJson(f.normalized, limits[0]!.normalized),
+          );
+          const limit =
+            limits.length && sameLimit && numeric(limits[0]!.normalized.value)
+              ? limits[0]!.normalized.value
+              : undefined;
+          add(
+            array.id + '.' + tracker + '.' + name,
+            array.id,
+            actual === undefined || limit === undefined ? undefined : actual <= limit,
+            'Per-owned tracker absolute ceiling; no assumption that it establishes an MPPT operating window',
+            [...ids, ...limits.map((f) => f.id)],
+            { actual: actual ?? null, limit: limit ?? null },
+          );
+        }
       }
       const terminals = array.strings
         .filter((s) => s.tracker_id === tracker)
@@ -4653,12 +4787,36 @@ function evaluateFunctionalArrays(
       add(
         array.id + '.' + tracker + '.grouping',
         array.id,
-        !trackerContract || trackerContract.grouping_status !== 'source_supported'
-          ? undefined
-          : terminals.every((id) => trackerContract.terminal_ids?.includes(id)) &&
+        context.decision_basis
+          ? grouping
+          : !trackerContract || trackerContract.grouping_status !== 'source_supported'
+            ? undefined
+            : terminals.every((id) => trackerContract.terminal_ids?.includes(id)) &&
               (strings.length === 1 || trackerContract.input_sharing === 'permitted'),
-        'Exact source-owned tracker/terminal grouping and parallel sharing required; an invented label cannot duplicate capacity',
+        !context.decision_basis
+          ? 'Exact source-owned tracker/terminal grouping and parallel sharing required; an invented label cannot duplicate capacity'
+          : ownership === false
+            ? 'One or more declared terminals are outside the exact source-owned tracker group.'
+            : sharing === false
+              ? 'The source prohibits parallel strings on this tracker.'
+              : ownership === undefined
+                ? 'Exact source evidence of tracker and terminal ownership is required.'
+                : sharing === undefined
+                  ? 'The source has not established sharing permission for multiple declared strings on this tracker.'
+                  : !complete
+                    ? 'Every declared string needs a complete qualified source and reference point.'
+                    : 'Tracker ownership, applicable sharing permission and the declared string inventory are established.',
         trackerContract?.evidence_ids ?? [],
+        context.decision_basis
+          ? {
+              declared_strings: declaredStrings.map(({ id }) => id),
+              qualified_strings: strings.length,
+              terminals,
+              ownership: ownership ?? null,
+              parallel_sharing: parallel ? (sharing ?? null) : 'not_required',
+              complete,
+            }
+          : undefined,
       );
       const mode = array.operating_mode;
       // New source-owned wording can require a strict startup comparison.

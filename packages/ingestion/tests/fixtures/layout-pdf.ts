@@ -23,6 +23,7 @@ export function layoutPdfSource(
     pvReference?: 'matched' | 'separate-block';
     pvPowerCoefficient?: boolean;
     publisherFooter?: 'matching' | 'foreign_contact' | 'competing';
+    corporateFooter?: 'matching' | 'no_phone' | 'foreign_site' | 'competing';
     ratingMatrix?: 'complete' | 'unknown_note' | 'wrong_heading' | 'partial_row' | 'wrong_model';
   } = {},
 ): CapturedSource {
@@ -216,6 +217,16 @@ export function layoutPdfSource(
       );
     if (options.publisherFooter === 'competing')
       stream += text(40, 40, 'OTHER reserves the right to revise this document.');
+  }
+  if (options.corporateFooter) {
+    stream += text(40, 79, 'Example Devices, Inc.') + text(40, 70, '1 Technical Lane');
+    if (options.corporateFooter !== 'no_phone') stream += text(40, 62, 'p 234.555.0101');
+    stream += text(
+      40,
+      50,
+      options.corporateFooter === 'foreign_site' ? 'another.test' : 'exampledevices.test',
+    );
+    if (options.corporateFooter === 'competing') stream += text(40, 40, 'Other Devices, Inc.');
   }
   const hasSecondPage = options.secondPage || options.derating;
   const objects = [

@@ -77,6 +77,41 @@ original case that requires a complete design.
 
 ## Rating applicability
 
+### Progressive qualification
+
+Ask only for the inputs applicable to the intended role, mode and direction at
+the current boundary. Selection needs exact reviewed identity, category and
+compatibility with the required role. A connectable witness needs exact owned
+ports and a directed path. A useful engineering comparison also needs the
+independently applicable published fact and its matching operating premise.
+The witness and comparison remain visible if another rating, fitting, or
+aggregate decision is held. Neither their presence nor their result upgrades
+the authority of other evidence. Capture the remaining source assertions with
+individual dispositions and review only the scope needed for the decision.
+
+Use applicability evidence to keep required decision IDs when one premise
+disappears. A selector's bound AC use can owe a frequency check even after the
+requested frequency is withdrawn. A modeled loaded DC input comparison needs
+independent input voltage, loaded conversion loss and any source ambient
+condition. A DC role without an AC obligation acquires no AC frequency check.
+For an assigned PV tracker, use the declared strings for ownership and sharing.
+Unconfirmed sharing with multiple strings holds, and a supported prohibition
+blocks. Loss of one string's qualified data cannot create permission or a
+complete array total. Preserve independently supported adverse comparisons.
+
+The designer can state the intended voltage class and demand, coincident power
+and duty, tracker allocation, route and terminal proposals, ambient envelope,
+configured frequency target, loss assumption with rationale, and planned
+operating schedule with a usable SOC assumption. Repeat the relevant checks
+with separately owned fitted dimensions, conductor and terminal measurements,
+commissioned settings, control and BMS state, current/loss measurements and
+verified protection evidence when their requirements apply. A proposed setting
+can support an explicitly modeled comparison. It cannot satisfy a commissioning
+or installation observation. Preserve capacity, fitting, protection and mission
+holds independently until their own requirements are met.
+
+### Applicability of individual ratings
+
 | Evidence                                                                            | Engineering treatment                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The exact publication states a rating and duty without further operating conditions | Compare the applicable rating in its stated scope and surface a warning about unstated conditions. Independent product-wide limits, policy and installation requirements still apply.                        |

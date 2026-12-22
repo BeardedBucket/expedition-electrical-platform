@@ -8,6 +8,199 @@ import type {
 } from './production-contracts.js';
 
 type Cell = NonNullable<DocumentBlock['cells']>[number];
+export const PROGRESSIVE_PRODUCT_ENTRY = 'progressive-product-entry.v1';
+
+const comparable = (text: string) =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/(\d),(?=\d)/g, '$1.')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** A sectioned specification matrix sometimes prints its family and model in
+ * different places. Retain the uniquely matching variant and linked notes
+ * with the explicit identity question. A numeric variant label never proves
+ * its equivalence to an order code. The reviewed route must bind that link.
+ */
+export function sectionedModelObservations(
+  document: DocumentExtractionArtifact,
+  block: DocumentBlock,
+  target: DocumentQualificationTarget,
+) {
+  if (
+    document.status !== 'extracted' ||
+    !document.source_acquisition ||
+    block.locator.kind !== 'html' ||
+    !block.locator.path ||
+    !block.locator.table ||
+    document.diagnostics?.some(({ code }) => /limit_reached|partial|snapshot/.test(code)) ||
+    document.blocks.some(
+      (b) =>
+        b !== block && b.kind === 'table' && b.locator.path?.startsWith(block.locator.path + '/'),
+    )
+  )
+    return [];
+  const cells = block.cells ?? [];
+  const rows = new Map<number, Cell[]>();
+  for (const cell of cells) {
+    if (
+      cell.source_location.table !== block.locator.table ||
+      cell.source_location.path !== `${block.locator.path}/tr[${cell.row}]/cell[${cell.column}]` ||
+      !Number.isSafeInteger(cell.rowspan ?? 1) ||
+      (cell.rowspan ?? 1) < 1 ||
+      cell.label !== cell.value
+    )
+      return [];
+    const row = rows.get(cell.row) ?? [];
+    if (row.some(({ column }) => column === cell.column)) return [];
+    row.push(cell);
+    rows.set(cell.row, row);
+  }
+  const headers = [...rows].filter(
+    ([, row]) =>
+      row.length > 2 &&
+      /^(?:battery |device |product )?models?$/i.test(
+        row.find(({ column }) => column === 1)?.value ?? '',
+      ),
+  );
+  if (headers.length !== 1) return [];
+  const [[headerRow, axis]] = headers;
+  axis.sort((a, b) => a.column - b.column);
+  const leadingSection = rows.get(headerRow - 1);
+  if (
+    leadingSection?.length !== 1 ||
+    leadingSection[0].column !== 1 ||
+    leadingSection[0].colspan !== axis.length ||
+    !/^[A-Z]{2,}\b/.test(leadingSection[0].value.trim()) ||
+    axis.some(
+      (cell, index) =>
+        cell.column !== index + 1 || (cell.colspan ?? 1) !== 1 || (cell.rowspan ?? 1) !== 1,
+    ) ||
+    new Set(axis.map(({ value }) => comparable(value))).size !== axis.length
+  )
+    return [];
+
+  const requested = target.target_identifier ?? target.product_model ?? '';
+  const exact = axis
+    .slice(1)
+    .filter(
+      ({ value }) =>
+        comparable(value) === comparable(requested) ||
+        comparable(value) === comparable(target.manufacturer_part_number ?? ''),
+    );
+  const designation = comparable(requested).match(
+    /^(.+?) (\d+(?:\.\d+)?\s*v\/\d+(?:\.\d+)?\s*ah)$/,
+  );
+  const family = designation
+    ? document.blocks.filter(
+        (candidate) =>
+          candidate.kind === 'heading' &&
+          comparable(candidate.content ?? '').startsWith(designation[1] + ' '),
+      )
+    : [];
+  const aliases =
+    designation && family.length === 1
+      ? axis.slice(1).filter(({ value }) => comparable(value).endsWith(' ' + designation[2]))
+      : [];
+  if (exact.length > 1 || (!exact.length && aliases.length !== 1)) return [];
+  const identity = exact[0] ?? aliases[0];
+  const incomplete =
+    !exact.length ||
+    (!!target.manufacturer_part_number &&
+      comparable(identity.value) !== comparable(target.manufacturer_part_number));
+  const applicability: ApplicabilityBinding = incomplete
+    ? {
+        kind: 'unresolved',
+        reason: `Confirm the printed model column ${identity.value} against the exact requested identity and order-code publication evidence.`,
+      }
+    : {
+        kind: target.manufacturer_part_number ? 'exact_mpn_or_sku' : 'exact_product',
+        value: identity.value,
+        reason: 'Unique literal printed model column in a sectioned specification table.',
+      };
+  const proof = (role: QualifiedFactEvidence['role'], cell: Cell): QualifiedFactEvidence => ({
+    role,
+    text: cell.value,
+    locator: cell.source_location,
+    source_reference: document.source_capture,
+    ...(role === 'qualifier'
+      ? { context: qualifiedContext('source_semantic', 'model-column-qualification') }
+      : {}),
+  });
+  const notes = cells.filter(
+    (cell) =>
+      cell.column === 1 &&
+      cell.colspan === axis.length &&
+      /^\*\s*\S/.test(cell.value) &&
+      cell.row > headerRow,
+  );
+  const observations = [];
+  let section = leadingSection[0];
+  const verticalSpans = cells.filter(({ rowspan }) => (rowspan ?? 1) > 1);
+  for (const [number, row] of [...rows].sort(([a], [b]) => a - b)) {
+    if (number <= headerRow) continue;
+    // A vertically merged alternate-claim section cannot donate a value to
+    // the model column, or invalidate earlier independently owned rows.
+    if (verticalSpans.some((cell) => cell.row <= number && number < cell.row + cell.rowspan!))
+      continue;
+    row.sort((a, b) => a.column - b.column);
+    const [label] = row;
+    if (label.column !== 1) continue;
+    if (row.length === 1) {
+      if (label.colspan === axis.length && /^[A-Z]{2,}\b/.test(label.value.trim())) section = label;
+      continue;
+    }
+    // Use the original DOM order to expand the source's declared spans into
+    // physical slots. The recorded locator remains the original source cell.
+    let physicalColumn = 1;
+    let value: Cell | undefined;
+    for (const cell of row) {
+      const next = physicalColumn + (cell.colspan ?? 1);
+      if (cell !== label && physicalColumn <= identity.column && next > identity.column)
+        value = cell;
+      physicalColumn = next;
+    }
+    if (
+      (label.colspan ?? 1) !== 1 ||
+      physicalColumn !== axis.length + 1 ||
+      !value ||
+      /^(?:(?:battery |device |product )?models?|(?:manufacturer )?part(?:\s+number)?)$/i.test(
+        label.value.trim(),
+      )
+    )
+      continue;
+    const marked = /\*$/.test(label.value.trim()) || /\*$/.test(value.value.trim());
+    if (marked && notes.length !== 1) continue;
+    observations.push({
+      label,
+      value,
+      identity,
+      applicability,
+      evidence: [
+        proof('subject', identity),
+        proof('applicability', identity),
+        proof('label', label),
+        proof('value', value),
+        ...(family.length === 1
+          ? [
+              {
+                role: 'context' as const,
+                text: family[0].content,
+                locator: family[0].locator,
+                source_reference: document.source_capture,
+                context: qualifiedContext('qualification_provenance', 'model-column-qualification'),
+              },
+            ]
+          : []),
+        ...(section ? [proof('qualifier', section)] : []),
+        ...(marked ? notes : []).map((note) => proof('qualifier', note)),
+      ],
+    });
+  }
+  return observations;
+}
 
 /** A two-cell source header explicitly names a device class and exact model.
  * Full-span section rows change forward context; they never become ratings or

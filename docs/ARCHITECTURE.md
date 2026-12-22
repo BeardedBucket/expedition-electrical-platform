@@ -915,6 +915,25 @@ independently. A change to publisher metadata never approves the engineering
 assertion. The previous preparation revisions keep their original publisher
 handling and persisted reviews keep their original inputs.
 
+Preparation v17 can also retain a unique printed corporate imprint and its
+standalone website and telephone in one bounded contact stack. Match the
+printed legal name independently of the authoritative capture. A site on the
+captured HTTPS host, or a corroborating brand domain embedded in the printed
+contact stack of an officially acquired document on a different host, can
+support the publisher label. Retain the original three locators. An ambiguous
+stack, a reference URL elsewhere in the text, or a CDN alone supplies no
+publisher. The projected review question identifies the exact model, capture
+URI and digest when publisher evidence is still needed.
+
+Progressive v17 qualification recognizes repeated painted label/value cells
+under a unique printed model title and sectioned HTML model matrices. Preserve
+the original table cells, section text, source spans and scoped note markers.
+A family heading with a unique voltage/capacity label can place the appropriate
+column in review. It does not prove that the column is the requested order
+code. A guarded source-grounded disposition must resolve that relationship
+against exact identity evidence before admission. Earlier preparation
+revisions and their reviewed source scopes keep their original interpretation.
+
 ### Bounded source-capture bytes
 
 PDF extraction has an independent parser-input ceiling of 32,000,000 bytes,

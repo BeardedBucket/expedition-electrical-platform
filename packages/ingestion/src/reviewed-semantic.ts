@@ -53,7 +53,8 @@ export interface ReviewedSemanticInput {
     | 'engineering-ingestion-contract.v13'
     | 'engineering-ingestion-contract.v14'
     | 'engineering-ingestion-contract.v15'
-    | 'engineering-ingestion-contract.v16';
+    | 'engineering-ingestion-contract.v16'
+    | 'engineering-ingestion-contract.v17';
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -675,12 +676,15 @@ const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal
   buildAutomaticForSemanticRevision(
     input.preparation_revision === 'engineering-ingestion-contract.v14' ||
       input.preparation_revision === 'engineering-ingestion-contract.v15' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v16'
+      input.preparation_revision === 'engineering-ingestion-contract.v16' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v17'
       ? { ...input, preparation_revision: 'engineering-ingestion-contract.v13' }
       : input,
     input.preparation_revision === 'engineering-ingestion-contract.v15' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v16',
-    input.preparation_revision === 'engineering-ingestion-contract.v16',
+      input.preparation_revision === 'engineering-ingestion-contract.v16' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v17',
+    input.preparation_revision === 'engineering-ingestion-contract.v16' ||
+      input.preparation_revision === 'engineering-ingestion-contract.v17',
   );
 
 // V14 adds citation-bound publication metadata. The semantic interpretation

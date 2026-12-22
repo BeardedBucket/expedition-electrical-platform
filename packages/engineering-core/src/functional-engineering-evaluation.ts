@@ -11,6 +11,7 @@ import {
   evaluateFunctionalDiagnostic,
   declaredFunctionalRatingDuty,
   functionalMeasurementApplicabilityBasis,
+  functionalDecisionBasis,
   functionalRatingApplicabilityBasis,
   functionalCheckStatus,
   type FunctionalEngineeringCheck,
@@ -54,6 +55,20 @@ export function currentFunctionalRatingContext(
           : 'functional-rating-duty.v1',
       };
   }
+  if (
+    !rated.decision_basis &&
+    (rated.arrays?.length ||
+      rated.uses.some(
+        (use) =>
+          use.frequency_hz !== undefined ||
+          use.ac_relationship !== undefined ||
+          use.required_rating_checks?.some(
+            (check) => check === 'ac_frequency' || check === 'maximum_dc_input_current',
+          ) ||
+          (use.output_power_w ?? 0) > 0,
+      ))
+  )
+    rated = { ...rated, decision_basis: functionalDecisionBasis };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

@@ -153,7 +153,13 @@ export function preparedEngineeringRatings(preparation: ProductionIngestWorkflow
       const uri = capture.artifact.final_uri ?? capture.artifact.requested_uri;
       const publisher =
         capture.artifact.source_provenance?.publisher ??
-        readPdfPublisherEvidence(fact, intake.manufacturer);
+        readPdfPublisherEvidence(
+          fact,
+          intake.manufacturer,
+          preparation.preparation_revision === 'engineering-ingestion-contract.v17'
+            ? uri
+            : undefined,
+        );
       if (
         !identity ||
         !location ||

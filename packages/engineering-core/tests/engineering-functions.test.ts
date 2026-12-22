@@ -497,6 +497,65 @@ function run(r: ComponentLibraryRecord, patch: Partial<FunctionalEngineeringUse>
 const check = (r: ReturnType<typeof run>, suffix: string) =>
   r.checks.find((c) => c.id === 'use.' + suffix);
 
+it('keeps loaded input-current and required frequency decisions through independent premise withdrawals', () => {
+  const inverter = record('inverter', [
+    fact('input_current_max', 20, 'A', {
+      basis: 'absolute',
+      mode: 'inversion',
+      conditions: [{ key: 'ambient_temperature_c', unit: 'degC', value: 30 }],
+    }),
+    fact('output_frequency_hz', 60, 'Hz', {
+      direction: 'output',
+      electrical_domain: 'ac',
+      mode: 'inversion',
+      conditions: [{ key: 'output_frequency_setting', unit: 'Hz', value: 60 }],
+    }),
+  ]);
+  const point = use(inverter, {
+    mode: 'inversion',
+    input_voltage_v: 24,
+    output_power_w: 240,
+    frequency_hz: 60,
+    required_rating_checks: ['ac_frequency'],
+    efficiency_assumption: { fraction: 0.8, rationale: 'Modeled loaded operating point' },
+    temperature_point: 'ambient',
+    temperature_c: 30,
+  });
+  const runPoint = (patch: Partial<FunctionalEngineeringUse> = {}) =>
+    evaluateFunctionalEngineering(
+      currentFunctionalRatingContext({
+        version: 'functional-engineering.v2',
+        uses: [{ ...point, ...patch }],
+      }),
+      [{ id: 'device', component_id: inverter.id }],
+      [inverter],
+    );
+  expect(check(runPoint(), 'dc_input_current')?.inputs).toMatchObject({ actual: 12.5 });
+  expect(check(runPoint({ temperature_c: undefined }), 'dc_input_current')).toMatchObject({
+    truth: 'UNKNOWN',
+    inputs: { actual: 12.5 },
+  });
+  const noLoss = runPoint({ efficiency_assumption: undefined });
+  expect(check(noLoss, 'dc_input_current')).toMatchObject({
+    truth: 'UNKNOWN',
+    cause: 'MISSING_INSTALLED_INPUT',
+    reason: expect.stringContaining('loaded-efficiency'),
+  });
+  expect(check(noLoss, 'efficiency')?.truth).toBe('UNKNOWN');
+  expect(check(runPoint(), 'frequency')?.truth).toBe('UNKNOWN');
+  const configured = [{ key: 'output_frequency_setting', unit: 'Hz', value: 60 }];
+  expect(check(runPoint({ conditions: configured }), 'frequency')?.truth).toBe('YES');
+  expect(check(runPoint({ frequency_hz: 50, conditions: configured }), 'frequency')?.truth).toBe(
+    'NO',
+  );
+  expect(
+    check(runPoint({ frequency_hz: undefined, conditions: configured }), 'frequency')?.reason,
+  ).toContain('requested AC frequency');
+  expect(
+    check(runPoint({ frequency_hz: undefined, required_rating_checks: undefined }), 'frequency'),
+  ).toBeUndefined();
+});
+
 it('binds explicit typed duty to the exact published text condition in current evaluation', () => {
   const battery = record('battery', [
     fact('discharge_current', 100, 'A', {
@@ -2122,6 +2181,54 @@ describe('v2 authority, duty scope and complete PV aggregates', () => {
     r = evaluateFunctionalEngineering(f.context, f.instances, f.catalog);
     expect(r.checks.find((c) => c.id === 'array.whole_input_isc')?.truth).toBe('UNKNOWN');
     expect(r.checks.some((c) => c.id.endsWith('.absolute_voc') && c.truth === 'NO')).toBe(true);
+  });
+  it('uses declared string count for ownership and sharing even when a string loses rated power', () => {
+    const f = pvFixture(3, 2, 5);
+    const controller = f.catalog[1]!;
+    const tracker = controller.engineering_profile!.trackers![0]!;
+    const grouping = () => {
+      const result = evaluateFunctionalEngineering(
+        currentFunctionalRatingContext(f.context),
+        f.instances,
+        f.catalog,
+      );
+      return {
+        row: result.checks.find(({ id }) => id === 'array.' + tracker.id + '.grouping'),
+        voc: result.checks.find(({ id }) => id.endsWith('.string0.absolute_voc')),
+        secondVoc: result.checks.find(({ id }) => id.endsWith('.string1.absolute_voc')),
+        whole: result.checks.find(({ id }) => id === 'array.whole_input_isc'),
+      };
+    };
+    delete tracker.input_sharing;
+    expect(grouping().row).toMatchObject({ truth: 'UNKNOWN', inputs: { parallel_sharing: null } });
+    tracker.input_sharing = 'prohibited';
+    expect(grouping().row?.truth).toBe('NO');
+    tracker.input_sharing = 'permitted';
+    expect(grouping().row?.truth).toBe('YES');
+    const incomplete = structuredClone(f.solar);
+    incomplete.id = 'missing-power';
+    delete incomplete.engineering_profile!.pv!.pmax_w;
+    f.catalog.push(incomplete);
+    const second = f.context.arrays![0]!.strings[1]!;
+    f.instances.find(({ id }) => id === second.module_instance_ids[0])!.component_id =
+      incomplete.id;
+    const withdrawn = grouping();
+    expect(withdrawn.row).toMatchObject({
+      truth: 'UNKNOWN',
+      inputs: { qualified_strings: 1, complete: false },
+    });
+    expect(withdrawn.voc?.truth).toBe('NO');
+    expect(withdrawn.secondVoc?.truth).toBe('NO');
+    expect(withdrawn.whole?.truth).toBe('UNKNOWN');
+    delete tracker.input_sharing;
+    expect(grouping().row?.truth).toBe('UNKNOWN');
+    tracker.input_sharing = 'prohibited';
+    expect(grouping().row?.truth).toBe('NO');
+    f.context.arrays![0]!.strings.pop();
+    expect(grouping().row).toMatchObject({
+      truth: 'YES',
+      inputs: { parallel_sharing: 'not_required' },
+    });
   });
 });
 

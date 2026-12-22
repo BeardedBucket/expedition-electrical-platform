@@ -1,6 +1,7 @@
 import type { SourceCaptureAdapter } from './capture-types.js';
 import { extractDocumentAsync } from './document-extraction.js';
 import {
+  artifactDigest,
   artifactReference,
   buildDocumentExtractionArtifact,
   qualifyDocumentExtraction,
@@ -47,7 +48,12 @@ import { prepareProfileQualifiedEvidence } from './profile-qualified-evidence.js
 import { qualifyHtmlProduct } from './html-product-qualification.js';
 import { prepareNativeModelReview } from './native-model-review.js';
 import { scopeHtmlSupplyQualification } from './html-supply-applicability.js';
-import { bindPdfPublisherEvidence, pdfPublisherEvidence } from './pdf-publisher-evidence.js';
+import {
+  bindPdfPublisherEvidence,
+  pdfPublisherEvidence,
+  readPdfPublisherEvidence,
+} from './pdf-publisher-evidence.js';
+import { PROGRESSIVE_PRODUCT_ENTRY } from './model-column-qualification.js';
 import {
   PV_COEFFICIENT_OBSERVATION_REVISION,
   PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
@@ -95,7 +101,8 @@ export interface ProductionIngestWorkflowRequest {
     | 'engineering-ingestion-contract.v13'
     | 'engineering-ingestion-contract.v14'
     | 'engineering-ingestion-contract.v15'
-    | 'engineering-ingestion-contract.v16';
+    | 'engineering-ingestion-contract.v16'
+    | 'engineering-ingestion-contract.v17';
 }
 
 export type ProductionIngestWorkflowResult =
@@ -113,7 +120,8 @@ export type ProductionIngestWorkflowResult =
         | 'engineering-ingestion-contract.v13'
         | 'engineering-ingestion-contract.v14'
         | 'engineering-ingestion-contract.v15'
-        | 'engineering-ingestion-contract.v16';
+        | 'engineering-ingestion-contract.v16'
+        | 'engineering-ingestion-contract.v17';
       readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
       readonly intake: ProductIntake;
       readonly acquisition: SourceAcquisitionResult;
@@ -152,9 +160,11 @@ export const prepareProductionIngestReview = async (
       'Official source resolution required: supply a verified official product URI before preparation.',
     );
   const archived = request.preparation_revision === 'manufacturer-reconciliation.v1';
-  const sourceContractV16 =
+  const progressive =
     request.preparation_revision === undefined ||
-    request.preparation_revision === 'engineering-ingestion-contract.v16';
+    request.preparation_revision === 'engineering-ingestion-contract.v17';
+  const sourceContractV16 =
+    progressive || request.preparation_revision === 'engineering-ingestion-contract.v16';
   const sourceContractV15 =
     sourceContractV16 || request.preparation_revision === 'engineering-ingestion-contract.v15';
   const sourceContractV14 =
@@ -284,11 +294,16 @@ export const prepareProductionIngestReview = async (
         qualify_pdf_dc_output: sourceBasis,
         qualify_shared_pdf_rows: sourceContractV13,
         qualify_engineering_ratings: sourceContractV16,
+        progressive_product_entry: progressive,
       },
     );
     const publisherEvidence =
       sourceContractV14 && !item.capture.artifact.source_provenance?.publisher
-        ? pdfPublisherEvidence(extraction, request.intake.manufacturer)
+        ? pdfPublisherEvidence(
+            extraction,
+            request.intake.manufacturer,
+            progressive ? item.capture.artifact.final_uri : undefined,
+          )
         : [];
     const scoped = scopeSupply?.(original) ?? original;
     const qualification = publisherEvidence.length
@@ -439,21 +454,34 @@ export const prepareProductionIngestReview = async (
                 )
               ? 'engineering-ingestion-contract.v9'
               : inheritedRevision;
+  const needsProgressiveReview =
+    progressive &&
+    qualified_facts.some(
+      (fact) =>
+        fact.qualifier_version === PROGRESSIVE_PRODUCT_ENTRY ||
+        (!captures.find((capture) => artifactDigest(capture) === fact.source_capture.digest)
+          ?.source_provenance?.publisher &&
+          !readPdfPublisherEvidence(fact, request.intake.manufacturer) &&
+          fact.evidence?.some(({ locator }) => locator?.kind === 'pdf')),
+    );
   const revision =
-    request.preparation_revision === 'engineering-ingestion-contract.v16' ||
-    qualified_facts.some((fact) => fact.qualifier === PDF_ENGINEERING_RATING_MATRIX) ||
-    proposals.some(
-      ({ provenance }) => provenance.rule_version === ENGINEERING_RATING_BRIDGE_REVISION,
-    )
-      ? 'engineering-ingestion-contract.v16'
-      : request.preparation_revision === 'engineering-ingestion-contract.v15' ||
+    request.preparation_revision === 'engineering-ingestion-contract.v17' || needsProgressiveReview
+      ? 'engineering-ingestion-contract.v17'
+      : request.preparation_revision === 'engineering-ingestion-contract.v16' ||
+          qualified_facts.some((fact) => fact.qualifier === PDF_ENGINEERING_RATING_MATRIX) ||
           proposals.some(
-            ({ provenance }) => provenance.rule_version === OPERATING_ROW_BRIDGE_REVISION,
+            ({ provenance }) => provenance.rule_version === ENGINEERING_RATING_BRIDGE_REVISION,
           )
-        ? 'engineering-ingestion-contract.v15'
-        : boundPdfPublisher || request.preparation_revision === 'engineering-ingestion-contract.v14'
-          ? 'engineering-ingestion-contract.v14'
-          : previousRevision;
+        ? 'engineering-ingestion-contract.v16'
+        : request.preparation_revision === 'engineering-ingestion-contract.v15' ||
+            proposals.some(
+              ({ provenance }) => provenance.rule_version === OPERATING_ROW_BRIDGE_REVISION,
+            )
+          ? 'engineering-ingestion-contract.v15'
+          : boundPdfPublisher ||
+              request.preparation_revision === 'engineering-ingestion-contract.v14'
+            ? 'engineering-ingestion-contract.v14'
+            : previousRevision;
   const bridge = buildProductionProductCandidate({
     preparation_revision: revision,
     intake: request.intake,

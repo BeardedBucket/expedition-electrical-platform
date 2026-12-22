@@ -258,6 +258,43 @@ describe('independent PDF layout production mechanisms', () => {
       expect(comparison.status === 'review_ready' && comparison.bridge.candidate).toBeUndefined();
     }
   });
+  it('uses a scoped corporate contact stack on an official PDF and withholds competing evidence', async () => {
+    const direct = (corporateFooter: 'matching' | 'no_phone' | 'foreign_site' | 'competing') => {
+      const source = layoutPdfSource({ corporateFooter, pvReference: 'matched' });
+      return prepareProductionIngestReview({
+        intake: {
+          schema_version: '1.0',
+          artifact_kind: 'product_intake',
+          id: 'layout.corporate-publisher',
+          manufacturer: 'Example Devices',
+          product_model: 'EX-42',
+          official_product_uri: source.requested_uri,
+        },
+        adapter: {
+          async capture() {
+            return { status: 'success', issues: [], source };
+          },
+        },
+      });
+    };
+    const accepted = await direct('matching');
+    expect(accepted.status).toBe('review_ready');
+    if (accepted.status !== 'review_ready') throw new Error('expected source review');
+    expect(accepted.preparation_revision).toBe('engineering-ingestion-contract.v17');
+    expect(accepted.bridge.sources[0]?.publisher).toBe('Example Devices, Inc.');
+    expect(accepted.bridge.candidate).toBeDefined();
+    for (const variant of ['no_phone', 'foreign_site', 'competing'] as const) {
+      const withheld = await direct(variant);
+      expect(withheld.status).toBe('review_ready');
+      if (withheld.status !== 'review_ready') throw new Error('expected source review');
+      expect(withheld.bridge.candidate).toBeUndefined();
+      const question = withheld.bridge.non_projected.find(({ reason }) =>
+        reason.includes('Identify the publisher'),
+      );
+      expect(question?.reason).toContain('EX-42');
+      expect(question?.reason).toContain('sha256:');
+    }
+  });
   it('keeps a painted shared specification with its exact model and order code', async () => {
     const layout = { method: 'painted', paintedShared: true } as const;
     const current = await prepare(layout);

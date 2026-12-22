@@ -29,6 +29,10 @@ governs acceptance and authority.
    occur. Prefer reusable interpretation and explicit source-grounded review.
    Rerun a different retained publication layout and prove that newly recovered
    evidence is consumed without a product-specific answer script.
+   Report the first loss per product identity and keep exact capture provenance.
+   Separate scoped entry, port binding and one executed comparison from fitted
+   qualification and the integrated gate. Use applicable stable decision IDs
+   to show what changes after a requirement or premise is withdrawn.
 3. Resolve decisions together across PV and charging, AC and DC conversion,
    storage, dispatch, wiring, returns, terminals, fault protection, physical
    fit and mission adequacy. Bind manufacturing claims to their editions and

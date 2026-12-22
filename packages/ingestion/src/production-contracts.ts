@@ -5,6 +5,8 @@ import { PDF_SOURCE_LAYOUT } from './pdf-layout-structure.js';
 import { qualifiedContext, qualifiedContextValid } from './qualified-context.js';
 import {
   modelColumnObservations,
+  PROGRESSIVE_PRODUCT_ENTRY,
+  sectionedModelObservations,
   modelHeaderPairObservations,
 } from './model-column-qualification.js';
 import { exactModelPartRelation } from './model-part-applicability.js';
@@ -1588,6 +1590,7 @@ const qualifyFromBlock = (
     readonly qualify_pdf_dc_output: boolean;
     readonly qualify_shared_pdf_rows: boolean;
     readonly qualify_engineering_ratings: boolean;
+    readonly progressive_product_entry: boolean;
   },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
@@ -1606,6 +1609,7 @@ const qualifyFromBlock = (
             qualifiers.qualify_pdf_dc_output,
             qualifiers.qualify_shared_pdf_rows,
             qualifiers.qualify_engineering_ratings,
+            qualifiers.progressive_product_entry,
           ),
         ],
         diagnostics,
@@ -1623,6 +1627,8 @@ const qualifyFromBlock = (
           qualifiers.retain_pdf_conditional_context,
           qualifiers.qualify_pdf_dc_output,
           qualifiers.qualify_shared_pdf_rows,
+          false,
+          qualifiers.progressive_product_entry,
         ),
       );
     // Select the newer confirmed relationship for the same source row instead
@@ -1646,6 +1652,7 @@ const qualifyFromBlock = (
     locator?: DocumentSourceLocation,
     evidenceOverride?: readonly QualifiedFactEvidence[],
     scopeBinding?: ApplicabilityBinding,
+    qualifierVersion = qualifiers.qualifier_version,
   ): void => {
     if (!label?.trim()) {
       diagnostics.push({ code: 'missing_label', message: 'a fact label is missing' });
@@ -1686,7 +1693,7 @@ const qualifyFromBlock = (
         metadata,
         evidence,
         qualifier: qualifiers.qualifier,
-        qualifier_version: qualifiers.qualifier_version,
+        qualifier_version: qualifierVersion,
         qualification_state: 'structurally_supported',
       }),
     );
@@ -1908,6 +1915,23 @@ const qualifyFromBlock = (
         }
         return { facts, diagnostics };
       }
+      if (qualifiers.progressive_product_entry) {
+        const sectioned = sectionedModelObservations(document, block, target);
+        if (sectioned.length) {
+          for (const observation of sectioned)
+            addFact(
+              observation.label.value,
+              observation.value.value,
+              observation.identity.value,
+              observation.identity.value,
+              observation.value.source_location,
+              observation.evidence,
+              observation.applicability,
+              PROGRESSIVE_PRODUCT_ENTRY,
+            );
+          return { facts, diagnostics };
+        }
+      }
       diagnostics.push({
         code: 'applicability_unresolved',
         message: directTarget
@@ -1995,6 +2019,7 @@ export const qualifyDocumentExtraction = (
     readonly qualify_pdf_dc_output?: boolean;
     readonly qualify_shared_pdf_rows?: boolean;
     readonly qualify_engineering_ratings?: boolean;
+    readonly progressive_product_entry?: boolean;
   } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
@@ -2123,6 +2148,7 @@ export const qualifyDocumentExtraction = (
       qualify_pdf_dc_output: qualifiers.qualify_pdf_dc_output ?? false,
       qualify_shared_pdf_rows: qualifiers.qualify_shared_pdf_rows ?? false,
       qualify_engineering_ratings: qualifiers.qualify_engineering_ratings ?? false,
+      progressive_product_entry: qualifiers.progressive_product_entry ?? false,
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation

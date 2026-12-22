@@ -299,6 +299,7 @@ const use = obj(
           'maximum_dc_input_current',
           'battery_terminal_voltage',
           'ac_output_voltage_tolerance',
+          'ac_frequency',
         ],
       }),
       minItems: 1,
@@ -539,6 +540,7 @@ const context = obj(
     },
     operating_point: { const: 'electrical-operating-point.v1' },
     duty_binding: { enum: ['functional-rating-duty.v1', 'functional-rating-duty.v2'] },
+    decision_basis: { const: 'functional-decision-obligations.v1' },
     nameplate_binding: { const: 'battery-nameplate-reference.v1' },
     dc_returns: dcReturns,
     headroom_preferences: array(
