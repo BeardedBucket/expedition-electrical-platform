@@ -2196,6 +2196,7 @@ describe('v2 authority, duty scope and complete PV aggregates', () => {
         row: result.checks.find(({ id }) => id === 'array.' + tracker.id + '.grouping'),
         voc: result.checks.find(({ id }) => id.endsWith('.string0.absolute_voc')),
         secondVoc: result.checks.find(({ id }) => id.endsWith('.string1.absolute_voc')),
+        secondColdVoc: result.checks.find(({ id }) => id === 'array.m1.0.cold_voc'),
         whole: result.checks.find(({ id }) => id === 'array.whole_input_isc'),
       };
     };
@@ -2219,6 +2220,7 @@ describe('v2 authority, duty scope and complete PV aggregates', () => {
     });
     expect(withdrawn.voc?.truth).toBe('NO');
     expect(withdrawn.secondVoc?.truth).toBe('NO');
+    expect(withdrawn.secondColdVoc?.truth).toBe('YES');
     expect(withdrawn.whole?.truth).toBe('UNKNOWN');
     delete tracker.input_sharing;
     expect(grouping().row?.truth).toBe('UNKNOWN');

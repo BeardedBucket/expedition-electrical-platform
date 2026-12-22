@@ -4429,6 +4429,13 @@ function evaluateFunctionalArrays(
             reference_complete: false,
             voltage_complete: false,
           });
+          if (context.decision_basis)
+            add(
+              array.id + '.' + instance + '.cold_voc',
+              array.id,
+              undefined,
+              'Qualify the exact module open-circuit voltage and its published reference conditions.',
+            );
           continue;
         }
         const quantities = [
@@ -4486,9 +4493,9 @@ function evaluateFunctionalArrays(
           array.cell_temperature_c === pv.reference_cell_c.value &&
           array.irradiance_w_m2 === pv.irradiance_w_m2.value &&
           array.spectrum === pv.spectrum.value;
+        const voltageBound = referenceBound && measurementBound('voc_v', 'pv_voc');
         if (context.decision_basis) {
-          const ownedVoc = referenceBound && reference && measurementBound('voc_v', 'pv_voc');
-          if (ownedVoc) {
+          if (voltageBound && reference) {
             referenceVoc += pv.voc_v.value;
             vocIds.push(
               ...pv.voc_v.evidence_ids,
@@ -4498,32 +4505,11 @@ function evaluateFunctionalArrays(
         }
         const sourceBound =
           referenceBound && quantities.every(([key, quantity]) => measurementBound(key, quantity));
-        if (!sourceBound) {
-          complete = false;
-          memberValidity.push({
-            instance_id: instance,
-            source_complete: false,
-            reference_complete: !!context.decision_basis && referenceBound && reference,
-            voltage_complete:
-              !!context.decision_basis &&
-              referenceBound &&
-              reference &&
-              measurementBound('voc_v', 'pv_voc'),
-          });
-          add(
-            array.id + '.' + instance + '.source_binding',
-            array.id,
-            undefined,
-            'Typed PV values must equal their exact owned source assertions; a compatible schema/evidence ID alone is insufficient',
-            [],
-            undefined,
-            'QUALIFICATION_OR_NORMALIZATION_FAILURE',
-          );
-          continue;
-        }
-        let moduleVoc: number | undefined = reference ? pv.voc_v.value : undefined;
+        const voltageSupported = context.decision_basis ? voltageBound : sourceBound;
+        let moduleVoc = voltageSupported && reference ? pv.voc_v.value : undefined;
         const coefficient = pv.coefficients?.voc;
         if (
+          voltageSupported &&
           !reference &&
           array.cell_temperature_c !== undefined &&
           coefficient?.cell_domain_c &&
@@ -4537,19 +4523,36 @@ function evaluateFunctionalArrays(
               : pv.voc_v.value *
                 (1 + (coefficient.value * delta) / (coefficient.unit === 'percent/K' ? 100 : 1));
         }
-        add(
-          array.id + '.' + instance + '.cold_voc',
-          array.id,
-          moduleVoc === undefined ? undefined : true,
-          'Voc correction requires the published coefficient validity domain; no beta-Vmp or coefficient extrapolation',
-          [...pv.voc_v.evidence_ids, ...(coefficient?.evidence_ids ?? [])],
-        );
+        if (context.decision_basis || sourceBound)
+          add(
+            array.id + '.' + instance + '.cold_voc',
+            array.id,
+            moduleVoc === undefined ? undefined : true,
+            voltageSupported
+              ? 'Voc correction requires the published coefficient validity domain; no beta-Vmp or coefficient extrapolation'
+              : 'Qualify the exact module open-circuit voltage and its published reference conditions.',
+            [...pv.voc_v.evidence_ids, ...(coefficient?.evidence_ids ?? [])],
+          );
         memberValidity.push({
           instance_id: instance,
-          source_complete: true,
-          reference_complete: reference,
+          source_complete: sourceBound,
+          reference_complete:
+            referenceBound && reference && (sourceBound || !!context.decision_basis),
           voltage_complete: moduleVoc !== undefined,
         });
+        if (!sourceBound) {
+          complete = false;
+          add(
+            array.id + '.' + instance + '.source_binding',
+            array.id,
+            undefined,
+            'Typed PV values must equal their exact owned source assertions; a compatible schema/evidence ID alone is insufficient',
+            [],
+            undefined,
+            'QUALIFICATION_OR_NORMALIZATION_FAILURE',
+          );
+          continue;
+        }
         if (moduleVoc === undefined || !reference) complete = false;
         voc += moduleVoc ?? 0;
         vmp += pv.vmp_v!.value;
