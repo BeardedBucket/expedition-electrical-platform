@@ -231,6 +231,12 @@ def checked_archive(checkout, run):
                     "await prepare(process.cwd(), process.argv[1]);", str(run)], cwd=checkout, check=True)
 
 
+def freeze_paths(checkout, paths):
+    # Sort the serialized names. Windows Path comparison folds case, while
+    # the portable verifier must order the same POSIX names on every OS.
+    return sorted({path.relative_to(checkout).as_posix() for path in paths})
+
+
 def record_blind_freeze(checkout, run, settings_path, products, scenarios, built_head):
     checked_archive(checkout, run)
     require(settings_path.parent == run, 'Keep the frozen workflow settings in the private run')
@@ -271,10 +277,9 @@ def record_blind_freeze(checkout, run, settings_path, products, scenarios, built
 
     def group(paths):
         rows = []
-        for path in sorted(set(paths)):
-            name = path.relative_to(checkout).as_posix()
+        for name in freeze_paths(checkout, paths):
             if name not in cached:
-                cached[name] = receipt(path)
+                cached[name] = receipt(checkout / name)
             rows.append({**cached[name], 'path': name})
         require(rows, 'A frozen input group has no files')
         return {'files': rows, 'sha256': digest(json_bytes(rows))}
@@ -304,9 +309,15 @@ def record_blind_freeze(checkout, run, settings_path, products, scenarios, built
     }
     require(head == git('rev-parse', 'HEAD') and not read_git('status', '--porcelain=v1', '--untracked-files=all'),
             'Checkout changed during the freeze')
+    encoded = json_bytes(frozen)
+    verify_blind_qualification(
+        {'blind_qualification': {'version': 'blind-qualification.v1', 'stage': 'awaiting_inputs'},
+         'status': 'INCOMPLETE'},
+        {FREEZE: encoded}, (head, tree), lambda _path: None,
+    )
     record = run / Path(FREEZE).name
     with record.open('xb') as stream:
-        stream.write(json_bytes(frozen))
+        stream.write(encoded)
     return {**receipt(record), 'head': head, 'tree': tree, 'population': frozen['population'],
             'inventory': {key: {'files': len(v['files']), 'sha256': v['sha256']} for key, v in inventories.items()}}
 

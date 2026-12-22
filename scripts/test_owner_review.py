@@ -1,13 +1,13 @@
 import tempfile
 import unittest
 import warnings
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from owner_review import (
     BLIND_SECTIONS, BUILD_ROOTS, DATA, FREEZE, MANIFEST, MARKDOWN, SOURCE_GROUPS, ZIP,
-    build, digest, json_bytes, verify,
+    build, digest, freeze_paths, json_bytes, verify,
 )
 
 
@@ -76,6 +76,11 @@ class OwnerReviewTest(unittest.TestCase):
         self.pack()
         with self.assertRaisesRegex(ValueError, 'Unsealed blind inventory rules'):
             self.verify()
+
+    def test_freeze_inventory_uses_portable_order_for_windows_paths(self):
+        checkout = PureWindowsPath('C:/project/repository')
+        steps = [checkout / 'pkg' / name for name in ('beta.ts', 'Gamma.ts', 'alpha.ts')]
+        self.assertEqual(freeze_paths(checkout, steps), ['pkg/Gamma.ts', 'pkg/alpha.ts', 'pkg/beta.ts'])
 
     def test_blind_first_pass_seals_input_manifest_and_distinct_report_outputs(self):
         frozen = self.blind_freeze()
