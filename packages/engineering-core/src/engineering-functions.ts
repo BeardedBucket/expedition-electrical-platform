@@ -1478,6 +1478,15 @@ function functionalRatingMode(
   return fact.mode === 'unknown' ? undefined : functionalModeApplies(fact, use, kind);
 }
 
+export function declaredFunctionalRatingDuty(
+  use: FunctionalEngineeringUse,
+): FunctionalEngineeringUse['rating_basis'] {
+  const duty = use.conditions.find(({ key }) => key === 'duty');
+  return duty?.unit === 'text' && (duty.value === 'continuous' || duty.value === 'peak')
+    ? duty.value
+    : undefined;
+}
+
 function functionalRating(
   draft: SourceGroundedDraft,
   use: FunctionalEngineeringUse,
@@ -1712,13 +1721,14 @@ export function evaluateFunctionalDiagnostic(
   >();
   for (const declared of context.uses) {
     const declaredDuty = declared.conditions.find(({ key }) => key === 'duty');
-    const basis = context.duty_binding && declared.rating_basis;
-    if (
-      basis &&
-      declaredDuty?.unit === 'text' &&
-      (declaredDuty.value === 'continuous' || declaredDuty.value === 'peak') &&
-      declaredDuty.value !== basis
-    )
+    const textBasis = declaredFunctionalRatingDuty(declared);
+    const basis =
+      context.duty_binding &&
+      (declared.rating_basis ??
+        (context.duty_binding === 'functional-rating-duty.v2' && declared.direction === 'reverse'
+          ? textBasis
+          : undefined));
+    if (basis && textBasis && textBasis !== basis)
       throw Error('Installed condition conflicts with the explicit functional input: duty');
     // The typed basis already declares this operating condition. Project it
     // only for evaluation, so the caller's request and published fact stay intact.
@@ -1728,7 +1738,9 @@ export function evaluateFunctionalDiagnostic(
             ...declared,
             conditions: [...declared.conditions, { key: 'duty', unit: 'text', value: basis }],
           }
-        : declared;
+        : basis && declared.rating_basis === undefined
+          ? { ...declared, rating_basis: basis }
+          : declared;
     if (new Set(use.conditions.map((c) => c.key)).size !== use.conditions.length)
       throw Error('Competing installed functional conditions');
     const duplicated: Record<string, number | string | boolean | undefined> = {

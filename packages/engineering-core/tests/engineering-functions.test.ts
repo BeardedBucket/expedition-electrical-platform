@@ -671,7 +671,12 @@ describe('independent battery ceilings and reference ratings', () => {
       mode: 'charge',
       direction: 'input',
     });
-    const compare = (facts: SourceGroundedFact[], current_a: number, legacy = false) => {
+    const compare = (
+      facts: SourceGroundedFact[],
+      current_a: number,
+      legacy = false,
+      overrides: Partial<FunctionalEngineeringUse> = {},
+    ) => {
       const battery = record('battery', facts);
       return evaluateFunctionalEngineering(
         currentFunctionalRatingContext(
@@ -683,6 +688,7 @@ describe('independent battery ceilings and reference ratings', () => {
                 mode: 'charge',
                 current_a,
                 rating_basis: 'continuous',
+                ...overrides,
               }),
             ],
           },
@@ -702,6 +708,15 @@ describe('independent battery ceilings and reference ratings', () => {
     expect(check(compare([maximum], 51), 'charge_current_ceiling')?.truth).toBe('NO');
     expect(check(compare([maximum], 51), 'current')?.truth).toBe('NO');
     expect(check(compare([maximum], 50, true), 'current')?.truth).toBe('YES');
+    const textDuty: FunctionalEngineeringUse['conditions'] = [
+      { key: 'duty', unit: 'text', value: 'continuous' },
+    ];
+    expect(
+      compare([maximum], 50, false, { rating_basis: undefined, conditions: textDuty }),
+    ).toEqual(compare([maximum], 50));
+    expect(() =>
+      compare([maximum], 50, false, { conditions: [{ ...textDuty[0]!, value: 'peak' }] }),
+    ).toThrow(/conflicts with the explicit functional input: duty/);
     const continuous = fact('charge_current', 49, 'A', {
       basis: 'continuous',
       mode: 'charge',

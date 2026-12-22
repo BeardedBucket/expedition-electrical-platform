@@ -174,7 +174,9 @@ and competing conditions each remain visible for explicit review. Stored
 imports retain their original inventory interpretation for replay.
 
 Functional duty revision 2 gives a continuous reverse battery duty separate
-absolute-maximum and continuous-current decisions. An applicable absolute
+absolute-maximum and continuous-current decisions. A typed rating basis and
+the equivalent explicit duty condition establish the same continuous request.
+An applicable absolute
 maximum can reject an excessive operating point or programmed setting.
 Qualification within that maximum requires a separate continuous rating,
 and independent temperature, BMS and fitted protection checks retain their

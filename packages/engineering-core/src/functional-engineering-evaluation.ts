@@ -9,6 +9,7 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import { scopeFunctionalEvidence } from './functional-evidence-scope.js';
 import {
   evaluateFunctionalDiagnostic,
+  declaredFunctionalRatingDuty,
   functionalMeasurementApplicabilityBasis,
   functionalRatingApplicabilityBasis,
   functionalCheckStatus,
@@ -37,17 +38,21 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
-  if (currentRatingDuty && !rated.duty_binding && rated.uses.some((use) => use.rating_basis)) {
-    const separateChargeDuty = rated.uses.some(
-      ({ direction, rating_basis }) => direction === 'reverse' && rating_basis === 'continuous',
-    );
-    rated = {
-      ...rated,
-      duty_binding:
-        currentRatingDuty === 'functional-rating-duty.v1' || !separateChargeDuty
-          ? 'functional-rating-duty.v1'
-          : 'functional-rating-duty.v2',
-    };
+  if (currentRatingDuty && !rated.duty_binding) {
+    const separateChargeDuty =
+      currentRatingDuty !== 'functional-rating-duty.v1' &&
+      rated.uses.some(
+        (use) =>
+          use.direction === 'reverse' &&
+          (use.rating_basis ?? declaredFunctionalRatingDuty(use)) === 'continuous',
+      );
+    if (separateChargeDuty || rated.uses.some((use) => use.rating_basis))
+      rated = {
+        ...rated,
+        duty_binding: separateChargeDuty
+          ? 'functional-rating-duty.v2'
+          : 'functional-rating-duty.v1',
+      };
   }
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
