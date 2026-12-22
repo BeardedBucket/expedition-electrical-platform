@@ -37,6 +37,14 @@ single owner review after the milestone meets its completion requirements.
 Every owner handoff also follows the private package and independent readback
 instructions in the [handoff guide](docs/OWNER_HANDOFF.md).
 
+Before the owner supplies blind products or scenarios, finish the independent
+contributor checks and freeze the exact signed head, source and builds using
+the [blind qualification protocol](docs/ENGINEERING_INPUT_DEVELOPMENT.md#blind-product-qualification).
+Run the frozen ordinary workflow with unchanged implementation. Seal the
+first-pass outputs before comparing against the owner's expected answers.
+Preserve the exposed cases as regressions. Any generic correction needs a
+new freeze and fresh unseen coverage for its blind proof.
+
 ## Engineering-rule changes
 
 A rule PR should include:

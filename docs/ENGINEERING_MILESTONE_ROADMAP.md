@@ -10,6 +10,14 @@ original A, B and C requirements and fixed equipment in the comparison. Carry
 justified rejections and missing-input trials as controls with explicit expected
 outcomes. An independent alternative must have its own case identity.
 
+The same acceptance gate includes a blind first pass over 24 products and
+six system scenarios independently chosen by the owner. Finish and verify the
+development baseline, then freeze it before receiving those inputs. Keep the
+owner's expected answers private until after the first-pass seal. The freeze
+handoff is INCOMPLETE pending the blind inputs. For later milestones, agree
+fresh unseen coverage proportional to the changed products, publication
+layouts, engineering roles and system decisions. [Blind qualification protocol](ENGINEERING_INPUT_DEVELOPMENT.md#blind-product-qualification)
+
 The starting baseline comprises 36 decision families, 47 jobs, 26 identities
 and 12 pinned preparations. The signed PR #91 ratings checkpoint preserves the
 125 prior assertions and all 78 installed decision IDs for the four-product
@@ -46,8 +54,14 @@ governs acceptance and authority.
    read-only preservation against the previous immutable receipts.
 5. Run the contributor checks, schema mirrors, both builds, focused and full
    regression, and exact-head hosted CI. Recheck the engineering and
-   preservation evidence on that signed head. Seal one owner review when all
-   required decisions and controls have reached their expected outcomes.
+   preservation evidence on that signed head. Freeze and seal a private
+   readiness handoff before the owner reveals any blind input.
+6. Execute the frozen blind protocol and seal the first-pass results before
+   reading the expected answers. Preserve all outcomes and the disclosed cases
+   as regressions. Fix independently correctable defects and repeat on new
+   unseen controls after a new freeze. Request the single owner acceptance
+   review after all required decisions and controls reach their expected
+   outcomes.
 
 When returning work at any stage, prepare and independently verify the fresh
 private pair defined in the [handoff guide](OWNER_HANDOFF.md). Label a return

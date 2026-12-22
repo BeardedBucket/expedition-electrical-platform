@@ -5,7 +5,10 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from owner_review import DATA, MANIFEST, MARKDOWN, ZIP, build, digest, json_bytes, verify
+from owner_review import (
+    BLIND_SECTIONS, BUILD_ROOTS, DATA, FREEZE, MANIFEST, MARKDOWN, SOURCE_GROUPS, ZIP,
+    build, digest, json_bytes, verify,
+)
 
 
 class OwnerReviewTest(unittest.TestCase):
@@ -30,6 +33,92 @@ class OwnerReviewTest(unittest.TestCase):
                      'sections': [{'id': name, 'path': 'evidence/facts.json', 'pointer': '/points/0'}
                                   for name in ('results', 'validation', 'holds', 'authority')] +
                          [{'id': 'resume', 'path': 'continuation/resume.md', 'pointer': ''}]}
+
+    def evidence(self, path, body):
+        contents = json_bytes(body)
+        self.entries[path] = contents
+        origin = {'kind': 'recovered', 'location': 'test/' + path,
+                  'bytes': len(contents), 'sha256': digest(contents)}
+        row = {'path': path, **self.ident, 'origin': origin}
+        self.data['artifacts'] = [r for r in self.data['artifacts'] if r['path'] != path] + [row]
+
+    def blind_freeze(self):
+        def group(paths):
+            files = [{'path': path, 'bytes': 7, 'sha256': 'f' * 64} for path in sorted(paths)]
+            return {'files': files, 'sha256': digest(json_bytes(files))}
+        return {'version': 'blind-freeze.v1', **self.ident, 'signed': True,
+                'population': {'products': 24, 'scenarios': 6}, 'builds_from': self.ident,
+                'tools': {'node': 'v22', 'python': '3'}, 'inputs_received': False,
+                'expected_answers_received': False,
+                'settings': {'version': 'blind-workflow-settings.v1',
+                             'automatic_model': None, 'review_model': None,
+                             'acquisition': 'Ordinary retained capture', 'review': 'Human review',
+                             'configuration': 'Defaults'},
+                'inventory': {**{name: group(['input/' + name]) for name in SOURCE_GROUPS},
+                              'builds': group([root + '/artifact.js' for root in BUILD_ROOTS])}}
+
+    def test_blind_freeze_requires_exact_unexposed_inputs_and_digests(self):
+        frozen = self.blind_freeze()
+        self.evidence(FREEZE, frozen)
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'Unbound blind freeze'):
+            self.verify()
+        self.data['blind_qualification'] = {'version': 'blind-qualification.v1', 'stage': 'awaiting_inputs'}
+        self.pack()
+        self.assertEqual(self.verify()['blind_stage'], 'awaiting_inputs')
+        for key, value in [('head', 'c' * 40), ('expected_answers_received', True), ('inputs_received', True)]:
+            self.evidence(FREEZE, {**frozen, key: value})
+            self.pack()
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'stale blind freeze'):
+                self.verify()
+        frozen['inventory']['rules']['files'][0]['sha256'] = 'a' * 64
+        self.evidence(FREEZE, frozen)
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'Unsealed blind inventory rules'):
+            self.verify()
+
+    def test_blind_first_pass_seals_input_manifest_and_distinct_report_outputs(self):
+        frozen = self.blind_freeze()
+        self.evidence(FREEZE, frozen)
+        outputs = {name: 'evidence/' + name + '.json' for name in BLIND_SECTIONS}
+        for name, path in outputs.items():
+            self.evidence(path, {'recorded': name})
+        inputs, sealed, compared = ('evidence/inputs.json', 'evidence/sealed.json', 'evidence/compared.json')
+        self.evidence(inputs, {'exact_inputs': ['owner-supplied test fixture']})
+        first = {'version': 'blind-first-pass.v1', 'freeze_sha256': digest(self.entries[FREEZE]),
+                 'population': frozen['population'], 'input_manifest': inputs,
+                 'input_manifest_sha256': digest(self.entries[inputs]),
+                 'expected_answers_seen': False, 'outputs': outputs}
+        binding = {'version': 'blind-qualification.v1', 'stage': 'first_pass_sealed', 'first_pass': sealed}
+        self.data['blind_qualification'] = binding
+        self.evidence(sealed, first)
+        self.pack()
+        self.assertEqual(self.verify()['blind_stage'], 'first_pass_sealed')
+        self.evidence(sealed, {**first, 'expected_answers_seen': True})
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'stale, exposed'):
+            self.verify()
+        self.evidence(sealed, first)
+        self.evidence(inputs, {'different_inputs': []})
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'changed blind input manifest'):
+            self.verify()
+        self.evidence(inputs, {'exact_inputs': ['owner-supplied test fixture']})
+        self.data['status'] = 'COMPLETE'
+        self.entries[MARKDOWN] = b'# COMPLETE checked\n'
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'still pending'):
+            self.verify()
+        self.data['blind_qualification'] = {**binding, 'stage': 'compared', 'comparison': compared}
+        comparison = {'version': 'blind-comparison.v1', 'first_pass_sha256': digest(self.entries[sealed]),
+                      'remaining_blind_holds': 1}
+        self.evidence(compared, comparison)
+        self.pack()
+        with self.assertRaisesRegex(ValueError, 'obligations remain'):
+            self.verify()
+        self.evidence(compared, {**comparison, 'remaining_blind_holds': 0})
+        self.pack()
+        self.assertEqual(self.verify()['blind_stage'], 'compared')
 
     def pack(self, mutate=None, extra=None):
         entries = {**self.entries, DATA: json_bytes(self.data)}

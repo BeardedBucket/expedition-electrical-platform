@@ -62,3 +62,41 @@ Return clickable links to both files, their containing folder, byte lengths,
 SHA-256 values and verification totals. Repair failed validation in a fresh run
 before handing work back. If packaging remains blocked, report the exact blocker
 and mark the handoff incomplete.
+
+## Blind qualification handoffs
+
+Seal a separate INCOMPLETE freeze handoff before receiving blind inputs.
+Use the exact verified signed checkout and completed builds. In the private
+run write workflow settings with version `blind-workflow-settings.v1` and
+explicit `acquisition`, `review` and `configuration` descriptions. Set
+`automatic_model` and `review_model` to null for stages that use no model.
+For model-assisted stages, record the provider, exact identifier, parameters
+and SHA-256 of the pinned prompt. Keep credentials and expected answers out
+of the package.
+
+```powershell
+python -B scripts/owner_review.py freeze ../review-archive/runs/<run> ../review-archive/runs/<run>/BLIND_WORKFLOW_SETTINGS.json --products 24 --scenarios 6
+```
+
+Use the agreed population counts for the milestone. The command verifies the
+signature and clean checkout and records the tree, inventory hashes, toolchain,
+builds and workflow settings. If only handoff or documentation tooling
+changed after the runtime builds, pass the full signed producing commit as
+`--built-head`; the recorder checks for unchanged runtime inputs and stamps
+both checkpoints. Include `BLIND_FREEZE.json` as
+`evidence/BLIND_FREEZE.json` with `blind_qualification` set to version
+`blind-qualification.v1` and stage `awaiting_inputs` in the build plan.
+
+Keep the frozen receipt and evaluation setup fixed after the owner supplies
+inputs. A subsequent `first_pass_sealed` handoff points to a
+`blind-first-pass.v1` receipt at `blind_qualification.first_pass`. Bind
+the original freeze SHA-256, population counts, input manifest and its
+SHA-256, and declare `expected_answers_seen` false. Provide four different
+ZIP evidence members in `outputs` for `automatic`, `review_effort`,
+`isolated_authority`, and `connected_engineering`. Preserve the first-pass
+pair before receiving the owner comparison. A `compared` handoff also
+points to a `blind-comparison.v1` receipt with the first-pass SHA-256 and
+remaining blind hold count. The builder requires that comparison and zero
+blind holds for a newly created COMPLETE handoff. The existing single
+acceptance gate and independent authority still govern the milestone.
+Earlier sealed packages stay independently verifiable.

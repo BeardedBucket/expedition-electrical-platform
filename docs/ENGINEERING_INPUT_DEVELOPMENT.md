@@ -135,6 +135,46 @@ falls inside the controller's published operating range. Retain the specific
 fact IDs used by each installed port check so a reviewer can trace either
 decision back to its condition and source.
 
+## Blind product qualification
+
+Blind product qualification is a permanent part of the single integrated
+acceptance gate. Define the decision scope, evidence rules, measures and
+population size before the independent owner chooses or releases the
+identities. For PR #91 the owner supplies 24 products and six system scenarios
+after the freeze. The implementation team does not select, research or
+request those identities in advance. The owner keeps expected results and
+their rationale private until the first pass has been sealed. Future
+milestones require fresh unseen coverage proportional to the affected roles,
+publication layouts, controls and engineering consequences.
+
+Finish independently achievable implementation, normal regression,
+reproducible builds and preservation checks. Record the verified signed head
+and tree and freeze the build artifacts, data, rules, schemas, extraction,
+mapping, reviewer instructions, prompts, models and configuration. Record
+toolchain versions, acquisition and review settings, and whether any
+model-assisted stage is enabled. When enabled, pin the exact model identifier,
+prompt bytes and inference configuration before input release. If these
+cannot be fixed, keep that aid outside the frozen evaluation. Record the
+ordinary review workflow and settings even when automation is deterministic
+and uses no model. Follow the [freeze handoff checks](OWNER_HANDOFF.md#blind-qualification-handoffs).
+
+After the freeze handoff, ingest the owner's previously unseen inputs using
+the frozen ordinary entry points and isolated stores. Keep execution settings
+and all production code, schemas, rules, prompts, models and configuration
+fixed during the pass. Seal the exact input and capture identities, automatic
+outputs, manual review actions and effort, isolated admission and separate
+content-bound verification, and actual connected engineering results
+independently. Preserve misses, adverse results and missing premises. A
+reviewed interpretation has its own measure. A connected check, a complete
+installed design and a mission result remain separately attributable.
+
+Compare the sealed first pass against the owner's expected results only after
+the seal. Preserve that comparison and the original failures. Once disclosed,
+the cases become regression coverage. Correct reusable mechanisms and run
+the regressions. A corrected replay gives regression evidence. Blind credit
+requires a new freeze and fresh unseen inputs. Preserve the original designs,
+authority boundaries and zero-hold acceptance rules.
+
 ## Owner review delivery
 
 For each return of work, including a blocker or a decision request, use the
