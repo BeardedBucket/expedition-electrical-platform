@@ -673,7 +673,7 @@ function evaluateOperatingVersion(
   legacy = false,
   currentMonitoringRatings = !legacy,
   currentTerminalRatings = true,
-  currentRatingDuty = true,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission = true,
 ) {
   const binding = bindOperatingVersion(input, catalog, scenario, legacy, currentMonitoringRatings);
   const content = {
@@ -727,7 +727,7 @@ export function replayInstalledOperating(raw: unknown) {
     r.version === 'installed-operating-evaluation.v1',
     r.version === 'installed-operating-evaluation.v4',
     r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.duty_binding !== undefined,
+    r.passport.input.requirements.functional_engineering?.duty_binding ?? false,
   );
   if (serializePassportValue(reconstructed) !== serializePassportValue(raw))
     throw new Error('Operating evaluation differs from exact replay');

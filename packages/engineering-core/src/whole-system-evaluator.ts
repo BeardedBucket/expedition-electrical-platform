@@ -33,6 +33,7 @@ import { evaluateInstalledPowerTopology } from './installed-power-evaluation.js'
 import {
   currentFunctionalRatingContext,
   evaluateFunctionalEngineeringEvidence,
+  type FunctionalDutyAdmission,
 } from './functional-engineering-evaluation.js';
 import {
   currentConsumptionRatingInput,
@@ -47,7 +48,7 @@ export {
 export function currentPublishedRatingInput(
   input: WholeSystemEvaluationInput,
   catalog: readonly ComponentLibraryRecord[],
-  currentRatingDuty = true,
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ) {
   const functional = input.requirements.functional_engineering;
   const current = functional
@@ -75,7 +76,7 @@ export const evaluateInstalledSystem = (
   evaluationContext?: EngineeringEvaluationContext,
   projectPolicyAuthority?: ProjectPolicyAuthority,
   currentTerminalRatings = true,
-  currentRatingDuty = true,
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ): EngineeringPassport => {
   assertPortableValue(input);
   const topology = input.architecture.power_topology;

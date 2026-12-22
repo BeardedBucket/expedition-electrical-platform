@@ -260,7 +260,7 @@ export interface FunctionalEngineeringContext {
   headroom_preferences?: OperatingHeadroomPreference[];
   operating_point?: 'electrical-operating-point.v1';
   nameplate_binding?: 'battery-nameplate-reference.v1';
-  duty_binding?: 'functional-rating-duty.v1';
+  duty_binding?: 'functional-rating-duty.v1' | 'functional-rating-duty.v2';
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
@@ -2918,7 +2918,19 @@ export function evaluateFunctionalDiagnostic(
         'within',
         'dc',
       );
-      current(use.direction === 'reverse' ? ['charge_current'] : ['discharge_current']);
+      if (
+        context.duty_binding === 'functional-rating-duty.v2' &&
+        use.direction === 'reverse' &&
+        use.rating_basis === 'continuous'
+      ) {
+        // An absolute charge limit still rejects excess demand. A positive
+        // continuous-duty result needs a separate rating in the same mode.
+        if (facts(['charge_current'], 'dc').some((fact) => fact.basis === 'absolute'))
+          bound('charge_current_ceiling', ['charge_current'], use.current_a, 'max', 'dc', [
+            'absolute',
+          ]);
+        bound('current', ['charge_current'], use.current_a, 'max', 'dc', ['continuous']);
+      } else current(use.direction === 'reverse' ? ['charge_current'] : ['discharge_current']);
       if (use.rating_basis === 'peak' && use.duration_s === undefined)
         add(
           use.id + '.peak_duration',
@@ -4014,12 +4026,28 @@ export function evaluateFunctionalDiagnostic(
           'Explicit battery chemistry and configured charger chemistry must agree; category/model names supply neither',
           chemistry?.ids ?? [],
         );
+        const separatedChargeDuty = context.duty_binding === 'functional-rating-duty.v2';
         const currentLimit = to.draft.facts.filter(
           (f) =>
             f.quantity === 'charge_current' &&
-            ['continuous', 'absolute', 'operating'].includes(f.basis) &&
-            functionalFactApplies(f, to.use, false),
+            (separatedChargeDuty
+              ? f.basis === 'continuous'
+              : ['continuous', 'absolute', 'operating'].includes(f.basis)) &&
+            functionalFactApplies(f, to.use, separatedChargeDuty, false, to.fn.kind),
         );
+        const chargeRestrictions = separatedChargeDuty
+          ? functionalRatingTrace(
+              to.draft.facts.filter((fact) => fact.quantity === 'charge_current'),
+              [],
+              to.use,
+              to.fn.kind,
+              settings?.max_current_a,
+              'max',
+              (fact) => functionalFactApplies(fact, to.use, true, false, to.fn.kind),
+            )
+          : undefined;
+        const chargeExceeded = chargeRestrictions?.hard_restriction_fact_ids ?? [];
+        const chargeUnknown = chargeRestrictions?.unresolved_hard_restriction_fact_ids ?? [];
         const limits = currentLimit.map((f) => f.normalized.value).filter(numeric);
         const applicableLimit = limits.length && new Set(limits).size === 1 ? limits[0] : undefined;
         // A programmed charge ceiling is a continuous setting. Its own source
@@ -4030,17 +4058,29 @@ export function evaluateFunctionalDiagnostic(
         const configured = outer
           ? compareBatteryCeiling(outer, settings?.max_current_a, applicableLimit, limits)
           : undefined;
+        const configuredTest = configured
+          ? configured.test
+          : settings && applicableLimit !== undefined
+            ? settings.max_current_a <= applicableLimit
+            : undefined;
         add(
           c.id + '.charge_current',
           c.id,
-          configured
-            ? configured.test
-            : !settings || applicableLimit === undefined
+          chargeExceeded.length
+            ? false
+            : configuredTest !== false && chargeUnknown.length
               ? undefined
-              : settings.max_current_a <= applicableLimit,
-          configured?.reason ??
-            'Continuous battery charge acceptance is distinct from recommended current or BMS trip/peak rating',
-          [...(outer ? outer.ids : []), ...currentLimit.map((f) => f.id)],
+              : configuredTest,
+          chargeExceeded.length
+            ? 'The configured charger exceeds a published absolute charge restriction'
+            : (configured?.reason ??
+                'Continuous battery charge acceptance is distinct from recommended current or BMS trip/peak rating'),
+          [
+            ...(outer ? outer.ids : []),
+            ...currentLimit.map((f) => f.id),
+            ...chargeExceeded,
+            ...chargeUnknown,
+          ],
           configured?.inputs,
         );
         const batteryChecks = checks.filter(
@@ -4111,11 +4151,14 @@ export function evaluateFunctionalDiagnostic(
     rule_data: context.rating_applicability
       ? {
           ...structuredClone(functionalRuleData),
-          version: context.duty_binding
-            ? '2.4.0'
-            : context.rating_applicability === functionalMeasurementApplicabilityBasis
-              ? '2.3.0'
-              : '2.2.0',
+          version:
+            context.duty_binding === 'functional-rating-duty.v2'
+              ? '2.5.0'
+              : context.duty_binding
+                ? '2.4.0'
+                : context.rating_applicability === functionalMeasurementApplicabilityBasis
+                  ? '2.3.0'
+                  : '2.2.0',
           assumptions: [
             ...functionalRuleData.assumptions,
             'Exact published rating conditions retain their source and observation values. An independently applicable absolute restriction can be adverse while another rating remains unresolved.',

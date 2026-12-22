@@ -69,7 +69,7 @@
               "enum": ["functional-rating-applicability.v1", "functional-rating-applicability.v2"]
             },
             "operating_point": { "const": "electrical-operating-point.v1" },
-            "duty_binding": { "const": "functional-rating-duty.v1" },
+            "duty_binding": { "enum": ["functional-rating-duty.v1", "functional-rating-duty.v2"] },
             "nameplate_binding": { "const": "battery-nameplate-reference.v1" },
             "dc_returns": {
               "type": "object",

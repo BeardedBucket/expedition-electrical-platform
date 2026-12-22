@@ -665,6 +665,59 @@ it('keeps the published maximum AC current and operating ambient obligations vis
 });
 
 describe('independent battery ceilings and reference ratings', () => {
+  it('compares an absolute charging maximum without claiming continuous permission', () => {
+    const maximum = fact('charge_current', 50, 'A', {
+      basis: 'absolute',
+      mode: 'charge',
+      direction: 'input',
+    });
+    const compare = (facts: SourceGroundedFact[], current_a: number, legacy = false) => {
+      const battery = record('battery', facts);
+      return evaluateFunctionalEngineering(
+        currentFunctionalRatingContext(
+          {
+            version: 'functional-engineering.v2',
+            uses: [
+              use(battery, {
+                direction: 'reverse',
+                mode: 'charge',
+                current_a,
+                rating_basis: 'continuous',
+              }),
+            ],
+          },
+          legacy ? 'functional-rating-duty.v1' : true,
+        ),
+        [{ id: 'device', component_id: battery.id }],
+        [battery],
+      );
+    };
+    for (const current of [49, 50]) {
+      const result = compare([maximum], current);
+      expect(check(result, 'charge_current_ceiling')?.truth).toBe('YES');
+      expect(check(result, 'current')?.truth).toBe('UNKNOWN');
+      expect(check(result, 'temperature')?.truth).toBe('UNKNOWN');
+      expect(check(result, 'bms_installation')?.truth).toBe('UNKNOWN');
+    }
+    expect(check(compare([maximum], 51), 'charge_current_ceiling')?.truth).toBe('NO');
+    expect(check(compare([maximum], 51), 'current')?.truth).toBe('NO');
+    expect(check(compare([maximum], 50, true), 'current')?.truth).toBe('YES');
+    const continuous = fact('charge_current', 49, 'A', {
+      basis: 'continuous',
+      mode: 'charge',
+      direction: 'input',
+    });
+    expect(check(compare([maximum, continuous], 49), 'current')?.truth).toBe('YES');
+    expect(check(compare([maximum, continuous], 50), 'current')?.truth).toBe('NO');
+    const unknown = {
+      ...maximum,
+      unresolved_conditions: ['The thermal conditions for this maximum are unresolved.'],
+    };
+    expect(check(compare([unknown], 49), 'charge_current_ceiling')?.truth).toBe('UNKNOWN');
+    expect(check(compare([], 51), 'charge_current_ceiling')).toBeUndefined();
+    expect(check(compare([], 51), 'current')?.truth).toBe('UNKNOWN');
+  });
+
   it.each(['discharge', 'charge'] as const)(
     'qualifies %s in the requested duty and rejects an independent exceedance',
     (mode) => {

@@ -157,11 +157,29 @@ New inventories also recover the source assertions produced by the retained
 AC neutral-bond interpretation. The inventory keeps the separate mode,
 configuration and firmware predicates on the same publication. Matching
 words and a locator alone supply no continuity when those predicates differ.
-An operator can name a versioned prior job as a source comparison. The
-comparison contributes its authored scope and provenance. The new job
-still needs the retained bytes, its own review decisions, approval and
-separate content-bound verification. Stored imports retain their original
-inventory interpretation for replay.
+The authored command can discover prior versions using the current job ID
+and configured job store. It requires the same intake manufacturer, model
+and order code. It verifies retained authoritative publication bytes and
+shows each capture's URL, time and digest, including different captures of
+identical bytes. Prior prepared and authored assertions are comparison
+candidates. Explicitly selecting a prior authored job binds its version;
+the full authored product identity and hardware revision are checked again
+at preview. The current job still needs its retained bytes, its own review,
+approval and separate content-bound verification.
+
+Inventory revision 2 can reconcile an earlier typed assertion across captures
+when the exact bytes, declared edition, locator, wording, named ports, units,
+conditions and interpretation agree. A locator or port alias, a changed source,
+and competing conditions each remain visible for explicit review. Stored
+imports retain their original inventory interpretation for replay.
+
+Functional duty revision 2 gives a continuous reverse battery duty separate
+absolute-maximum and continuous-current decisions. An applicable absolute
+maximum can reject an excessive operating point or programmed setting.
+Qualification within that maximum requires a separate continuous rating,
+and independent temperature, BMS and fitted protection checks retain their
+own authority. Existing recorded duty revisions replay with their original
+semantics.
 
 Preparation revision v15 preserves exact, owned operating temperature ranges
 and inverter setting choices as qualified observations. The temperature row

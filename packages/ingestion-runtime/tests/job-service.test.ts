@@ -761,10 +761,97 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       })),
     };
     await runtime.importAuthoredDraft(next.id, version, proposal, comparison);
+    await expect(
+      runtime.importAuthoredDraft(next.id, version, proposal, comparison),
+    ).resolves.toBeDefined();
+    await expect(runtime.importAuthoredDraft(next.id, version, proposal, [])).rejects.toThrow(
+      /stale/,
+    );
     const saved = (await store.loadVersioned(next.id)).job;
     expect(saved.authored_draft_imports?.[0]?.source_comparisons?.[0]?.job_id).toBe(jobId);
     expect(saved.authored_fact_reviews).toBeUndefined();
     expect(saved.approval).toBeUndefined();
+
+    const oldSource = previous.review.proposal.draft.sources[0]!;
+    const captureAgain = async (suffix: string, code: string, body: string) => {
+      const official_product_uri = oldSource.url + '?capture=' + suffix;
+      const { id } = await runtime.createJob({
+        ...nextIntake,
+        official_product_uri,
+        manufacturer_part_number: code,
+      });
+      const captureRuntime = new IngestionJobService({
+        store,
+        preparationRequest: () => ({
+          adapter: {
+            async capture({ uri }) {
+              return {
+                status: 'success',
+                issues: [],
+                source: { ...source(uri, body), retrieved_at: '2026-10-10T00:00:00Z' },
+              };
+            },
+          },
+          policy: {
+            max_captured_candidates: 0,
+            retention_status: 'retained',
+            snapshot_store: new LocalSnapshotStore(awaitRoot),
+          },
+        }),
+      });
+      await captureRuntime.prepareJob(id);
+      return store.loadVersioned(id);
+    };
+    const awaitRoot = await root();
+    const html = previous.review.publication!;
+    const changed = await captureAgain('changed', 'BANK-12', html + '<!-- revised edition -->');
+    const variant = await captureAgain('variant', 'BANK-12-H', html);
+    const fresh = await captureAgain('fresh', 'BANK-12', html);
+    const discovery = await runtime.discoverSourceComparisons(fresh.job.id, fresh.version);
+    expect(discovery.authority).toBe('comparison_only');
+    const discovered = discovery.candidates.find(({ job_id }) => job_id === jobId)!;
+    expect(discovered.captures[0]).toMatchObject({
+      uri: oldSource.url,
+      same_bytes_in_current: [discovery.captures[0]!.capture],
+    });
+    expect(discovered.captures[0]!.capture).not.toBe(discovery.captures[0]!.capture);
+    expect(
+      discovery.candidates.find(({ job_id }) => job_id === changed.job.id)!.captures[0],
+    ).toMatchObject({ same_bytes_in_current: [] });
+    expect(discovery.candidates.map(({ job_id }) => job_id)).not.toContain(variant.job.id);
+    expect(
+      discovered.authored_assertions[0]!.facts.some(
+        ({ quantity }) => quantity === 'discharge_current',
+      ),
+    ).toBe(true);
+
+    const [newSource] = discovery.captures;
+    const full = structuredClone(previous.review.proposal);
+    delete full.source_coverage;
+    Object.assign(full.draft.sources[0]!, {
+      url: newSource!.uri,
+      retrieved_at: newSource!.retrieved_at,
+    });
+    const chosen = [discovered.selectable_comparison!];
+    const rows = async () =>
+      (await runtime.previewAuthoredDraft(fresh.job.id, fresh.version, full, chosen))
+        .source_coverage.rows;
+    const priorCurrent = (list: Awaited<ReturnType<typeof rows>>) =>
+      list.find(({ prior_quantity }) => prior_quantity === 'discharge_current')!;
+    expect(priorCurrent(await rows()).fact_ids).toEqual(['bank-12.service']);
+    const rating = full.draft.facts.find(({ quantity }) => quantity === 'discharge_current')!;
+    rating.conditions = [{ key: 'ambient_temperature_c', unit: 'degC', value: 25 }];
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    rating.conditions = [];
+    full.draft.sources[0]!.document_revision = 'Different edition label';
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    full.draft.sources[0]!.document_revision = oldSource.document_revision;
+    full.draft.facts = full.draft.facts.filter((fact) => fact.id !== rating.id);
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    const reread = await store.loadVersioned(fresh.job.id);
+    expect(reread.version).toBe(fresh.version);
+    expect(reread.job.authored_fact_reviews).toBeUndefined();
+    expect(reread.job.approval).toBeUndefined();
   });
 
   it('binds a published reference nameplate to selection and installed nominal storage', async () => {

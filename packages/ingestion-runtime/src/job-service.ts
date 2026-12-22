@@ -29,6 +29,11 @@ import {
 } from '@expedition/ingestion';
 import { createHumanSourceEvent, rebuildHumanPreparation } from './human-review.js';
 import { sourceReviewQuestions } from './source-review-questions.js';
+import {
+  currentSourceReviewCaptures,
+  priorSourceReviewCandidate,
+  sameSourceComparisonProduct,
+} from './source-comparison-discovery.js';
 import type {
   HumanAdjudicationIntent,
   HumanAdjudicationEvent,
@@ -210,6 +215,21 @@ interface AuthoredSupportingJob {
   id: string;
   version: string;
   purpose?: 'source_comparison';
+}
+
+function sameAuthoredComparisonSelection(
+  entry: AuthoredDraftImport,
+  selected: readonly AuthoredSupportingJob[],
+) {
+  const recorded = new Map(
+    entry.source_comparisons?.map(({ job_id, job_version }) => [job_id, job_version]),
+  );
+  const requested = selected.filter(({ purpose }) => purpose === 'source_comparison');
+  return (
+    requested.length === recorded.size &&
+    new Set(requested.map(({ id }) => id)).size === requested.length &&
+    requested.every(({ id, version }) => recorded.get(id) === version)
+  );
 }
 
 export interface IngestionJob {
@@ -491,6 +511,33 @@ export class IngestionJobService {
     );
   }
 
+  /** Search the configured job store. The caller starts with only the current
+   * job and explicitly chooses which versioned prior scope to bring to review. */
+  async discoverSourceComparisons(id: string, expectedJobVersion: string) {
+    const { job, version } = await this.readVersionedJob(id);
+    if (version !== expectedJobVersion)
+      throw new JobStoreConflictError('Source comparison snapshot is stale');
+    if (!job.preparation || !['review_ready', 'preparation_failed'].includes(job.state))
+      throw Error('Source comparison discovery requires a current retained preparation');
+    const store = this.dependencies.store;
+    if (!store.listJobIds) throw Error('Job listing is not supported.');
+    const captures = currentSourceReviewCaptures(job);
+    const candidates = [];
+    for (const priorId of [...(await store.listJobIds())].sort()) {
+      if (priorId === id) continue;
+      const prior = await store.loadVersioned(priorId);
+      const candidate = priorSourceReviewCandidate(job, captures, prior);
+      if (candidate) candidates.push(candidate);
+    }
+    return {
+      version: 'source-comparison-discovery.v1' as const,
+      expected_job_version: version,
+      authority: 'comparison_only' as const,
+      captures,
+      candidates,
+    };
+  }
+
   /** Review existing preparation evidence without changing the job or
    * authorizing a fact. Composition uses the same immutable snapshot. */
   async previewPreparedEngineeringRatings(
@@ -549,9 +596,7 @@ export class IngestionJobService {
       if (source.purpose === 'source_comparison') {
         const prior = loaded.job;
         if (
-          prior.intake.manufacturer !== job.intake.manufacturer ||
-          prior.intake.product_model !== job.intake.product_model ||
-          prior.intake.manufacturer_part_number !== job.intake.manufacturer_part_number ||
+          !sameSourceComparisonProduct(prior.intake, job.intake) ||
           !prior.authored_draft_imports?.length
         )
           throw Error('Source comparison requires an exact product and retained authored scope');
@@ -680,7 +725,8 @@ export class IngestionJobService {
           (i) =>
             i.base_job_version === expectedJobVersion &&
             i.proposal_digest === artifactDigest(proposal) &&
-            i.preparation_digest === artifactDigest(initial.job.preparation),
+            i.preparation_digest === artifactDigest(initial.job.preparation) &&
+            sameAuthoredComparisonSelection(i, supportingJobs),
         ) &&
         !initial.job.approval &&
         !initial.job.finalization_request &&
@@ -702,8 +748,16 @@ export class IngestionJobService {
       const { job, version } = await this.readVersionedJob(id);
       if (version !== expectedJobVersion)
         throw new JobStoreConflictError('Authored proposal snapshot is stale');
-      if (job.authored_draft_imports?.some((i) => i.proposal_digest === preview.proposal_digest))
+      const existing = job.authored_draft_imports?.find(
+        (i) => i.proposal_digest === preview.proposal_digest,
+      );
+      if (existing) {
+        if (!sameAuthoredComparisonSelection(existing, supportingJobs))
+          throw new JobStoreConflictError(
+            'Authored proposal already has a different comparison scope',
+          );
         return job;
+      }
       const entry: AuthoredDraftImport = {
         version: 'authored-draft-import.v2',
         proposal: preview.proposal,

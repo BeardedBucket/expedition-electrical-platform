@@ -10,6 +10,7 @@ import {
   authoredScopeBasis,
   reconcileAuthoredSourceInventory,
   type AuthoredSourceCoverage,
+  type AuthoredScopeBasis,
 } from './authored-source-inventory.js';
 
 export interface AuthoredSourceProof {
@@ -36,7 +37,7 @@ export interface AuthoredDraftImport {
   /** Owned private snapshots keep history replayable after source/semantic recovery. */
   supporting_preparations: ProductionIngestWorkflowResult[];
   source_inventory_digest?: string;
-  source_inventory_basis?: typeof authoredScopeBasis;
+  source_inventory_basis?: AuthoredScopeBasis;
   source_comparisons?: AuthoredScopeComparison[];
 }
 /** A comparison carries source assertions and their provenance. Review events,
@@ -160,7 +161,7 @@ export function authoredDraftCoverage(
   preparation: ProductionIngestWorkflowResult,
   supporting: readonly ProductionIngestWorkflowResult[],
   prior: readonly AuthoredDraftImport[] = [],
-  basis?: typeof authoredScopeBasis,
+  basis?: AuthoredScopeBasis,
   comparisons: readonly AuthoredScopeComparison[] = [],
 ) {
   return reconcileAuthoredSourceInventory(
@@ -213,11 +214,13 @@ export function validateAuthoredImports(
     )
       throw Error('Invalid authored history binding');
     if (i.version === 'authored-draft-import.v2') {
+      const knownBasis =
+        i.source_inventory_basis === 'review-scope-continuity.v1' ||
+        i.source_inventory_basis === authoredScopeBasis;
       if (
-        (i.source_inventory_basis !== undefined &&
-          i.source_inventory_basis !== authoredScopeBasis) ||
+        (i.source_inventory_basis !== undefined && !knownBasis) ||
         (i.source_comparisons !== undefined &&
-          (i.source_inventory_basis !== authoredScopeBasis ||
+          (!knownBasis ||
             !Array.isArray(i.source_comparisons) ||
             i.source_comparisons.some((comparison: AuthoredScopeComparison) => {
               closed(comparison, [

@@ -2458,7 +2458,7 @@ function evaluateCombination(
         input.published_rating_basis !== undefined,
         input.published_rating_basis !== undefined,
         input.published_rating_basis === 'published-rating-applicability.v2',
-        input.functional_rating_duty !== undefined,
+        input.functional_rating_duty ?? false,
       );
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
@@ -3252,7 +3252,7 @@ function buildDcDesign(request: DcDesignInput, current = false) {
       (record) =>
         record.engineering_profile?.functional_model?.version === 'functional-engineering.v2',
     )
-      ? { ...ratedInput, functional_rating_duty: 'functional-rating-duty.v1' }
+      ? { ...ratedInput, functional_rating_duty: 'functional-rating-duty.v2' }
       : ratedInput;
   const input: DcDesignInput = seriesVoltage
     ? {

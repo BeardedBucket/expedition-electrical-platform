@@ -350,7 +350,7 @@ export function evaluateInstalledSourceDrafts(
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledSourceDraftScenario,
   currentTerminalRatings = true,
-  currentRatingDuty = true,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission = true,
 ) {
   const binding = bindInstalledSourceDrafts(input, catalog, scenario);
   const content = {
@@ -376,7 +376,7 @@ export function replayInstalledSourceDrafts(raw: unknown) {
     r.binding.catalog,
     r.binding.scenario,
     r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
-    r.passport.input.requirements.functional_engineering?.duty_binding !== undefined,
+    r.passport.input.requirements.functional_engineering?.duty_binding ?? false,
   );
   if (serializePassportValue(rebuilt) !== serializePassportValue(raw))
     throw Error('Source draft replay mismatch');

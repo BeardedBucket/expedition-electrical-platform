@@ -353,7 +353,9 @@ export interface DcDesignInput {
   readonly dispatch_diagnostic_basis?: 'dc-dispatch-diagnostics.v1';
   readonly published_rating_basis?:
     'published-rating-applicability.v1' | 'published-rating-applicability.v2';
-  readonly functional_rating_duty?: 'functional-rating-duty.v1';
+  readonly functional_rating_duty?: NonNullable<
+    import('./engineering-functions.js').FunctionalEngineeringContext['duty_binding']
+  >;
   readonly port_constraint_interpretation?: 'logical-port-recommendations.v1';
   readonly installation_alternatives?: readonly import('./practical-installation-contracts.js').ProposedInstallation[];
   /** Internal search selection. The design input schema admits alternatives only. */

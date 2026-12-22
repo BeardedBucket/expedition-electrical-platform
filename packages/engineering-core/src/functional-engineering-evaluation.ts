@@ -17,11 +17,14 @@ import {
   type FunctionalEngineeringResult,
 } from './engineering-functions.js';
 
+export type FunctionalDutyAdmission =
+  NonNullable<FunctionalEngineeringContext['duty_binding']> | boolean;
+
 /** Keep the interpretation in the request for exact selector and Passport
  * reconstruction. Older stored functional inputs retain their existing shape. */
 export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
-  currentRatingDuty = true,
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ): FunctionalEngineeringContext {
   if (context.version !== 'functional-engineering.v2') return context;
   let rated: FunctionalEngineeringContext = !context.rating_applicability
@@ -34,8 +37,18 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
-  if (currentRatingDuty && !rated.duty_binding && rated.uses.some((use) => use.rating_basis))
-    rated = { ...rated, duty_binding: 'functional-rating-duty.v1' };
+  if (currentRatingDuty && !rated.duty_binding && rated.uses.some((use) => use.rating_basis)) {
+    const separateChargeDuty = rated.uses.some(
+      ({ direction, rating_basis }) => direction === 'reverse' && rating_basis === 'continuous',
+    );
+    rated = {
+      ...rated,
+      duty_binding:
+        currentRatingDuty === 'functional-rating-duty.v1' || !separateChargeDuty
+          ? 'functional-rating-duty.v1'
+          : 'functional-rating-duty.v2',
+    };
+  }
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

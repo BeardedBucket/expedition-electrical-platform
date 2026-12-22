@@ -159,7 +159,7 @@ export const materializeSystemOption = (
   currentCoincidentDc: boolean,
   currentRatingApplicability: boolean,
   currentTerminalRatings: boolean,
-  currentRatingDuty: boolean,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission,
 ) => {
   const bound = bindProductSelection(
     source.selection,
