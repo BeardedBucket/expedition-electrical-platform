@@ -12,6 +12,7 @@ import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import type {
   EngineeringFunction,
   FunctionalEngineeringContext,
+  FunctionalEngineeringCheck,
   FunctionalEngineeringUse,
   FunctionalPvArray,
 } from './engineering-functions.js';
@@ -49,6 +50,128 @@ type Position = {
   use: FunctionalEngineeringUse;
 };
 type Hold = { id: string; reason: string; depends_on: string[] };
+
+// Compose existing checks only for a directed adjacent pair. These conclusions
+// belong to the proposed design, outside the versioned installed passport.
+// In particular, an agreement between two requests proves neither delivery
+// nor an installed path. Keep each check ID and the strict receiver assessment.
+function chargingComparisons(
+  edge: NonNullable<FunctionalEngineeringContext['connections']>[number],
+  from: FunctionalEngineeringUse,
+  to: FunctionalEngineeringUse,
+  checks: readonly FunctionalEngineeringCheck[],
+) {
+  type Truth = FunctionalEngineeringCheck['truth'];
+  const row = (id: string) => {
+    const c = checks.find((c) => c.id === id);
+    return {
+      id,
+      truth: c?.truth ?? ('UNKNOWN' as const),
+      reason: c?.reason ?? 'Required comparison unavailable',
+    };
+  };
+  const compose = (name: string, scope: string, premises: ReturnType<typeof row>[]) => ({
+    id: edge.id + '.' + name,
+    scope,
+    truth: (premises.some((p) => p.truth === 'NO')
+      ? 'NO'
+      : premises.every((p) => p.truth === 'YES')
+        ? 'YES'
+        : 'UNKNOWN') as Truth,
+    premises,
+  });
+  const reference = ({ id, truth, scope }: ReturnType<typeof compose>) => ({
+    id,
+    truth,
+    reason: scope,
+  });
+  const logical = compose(
+    'logical_charge',
+    'Directed regulated output to a receiving battery in charge mode',
+    [
+      row(from.id + '.interface'),
+      row(to.id + '.interface'),
+      row(from.id + '.active_path_mode'),
+      row(edge.id + '.domain'),
+      row(edge.id + '.direction'),
+      row(edge.id + '.regulated_charge'),
+      {
+        id: to.id + '.receive_charge',
+        truth: !to.direction ? 'UNKNOWN' : to.direction === 'reverse' ? 'YES' : 'NO',
+        reason:
+          'Resolve the receiving operation as charge. A bidirectional port alone cannot select charge over discharge.',
+      },
+    ],
+  );
+  const voltage = compose(
+    'charge_boundary',
+    'Logical charging pair with agreeing project voltages',
+    [
+      reference(logical),
+      row(edge.id + '.voltage'),
+      ...(to.output_voltage_v === undefined
+        ? []
+        : [
+            {
+              id: to.id + '.common_voltage',
+              truth: (to.input_voltage_v === undefined
+                ? 'UNKNOWN'
+                : to.output_voltage_v === to.input_voltage_v
+                  ? 'YES'
+                  : 'NO') as Truth,
+              reason: 'Two declared voltages on one bidirectional battery port must agree.',
+            },
+          ]),
+    ],
+  );
+  // Compare the declared currents on the two sides of this adjacency only.
+  // Do not propagate a value through an unknown branch, bank or upstream fuse.
+  const requested = compose('charge_request', 'Same requested voltage and current at both ends', [
+    reference(voltage),
+    {
+      id: edge.id + '.declared_currents',
+      truth:
+        from.current_a === undefined || to.current_a === undefined
+          ? 'UNKNOWN'
+          : from.current_a === to.current_a
+            ? 'YES'
+            : 'NO',
+      reason:
+        'Both product uses must independently declare the same requested current at this boundary.',
+    },
+  ]);
+  const limits = compose(
+    'receiver_limits',
+    'Receiving battery voltage and current limits only at that request',
+    [
+      reference(requested),
+      row(to.id + '.voltage'),
+      row(to.id + '.current'),
+      ...['charge_current_ceiling', 'terminal_point', 'peak_duration'].flatMap((name) => {
+        const id = to.id + '.' + name;
+        return checks.some((c) => c.id === id) ? [row(id)] : [];
+      }),
+    ],
+  );
+  const rated = from.required_rating_checks?.includes('rated_charging_current')
+    ? [
+        compose(
+          'rated_charge_request',
+          'Agreed request against the charger rated current only, without continuous-duty credit',
+          [reference(requested), row(from.id + '.rated_charging_current')],
+        ),
+      ]
+    : [];
+  return {
+    version: 'proposed-charging.v1' as const,
+    edge_id: edge.id,
+    authority: 'diagnostic_only' as const,
+    requested_current_a: { from: from.current_a ?? null, to: to.current_a ?? null },
+    decisions: [logical, voltage, requested, ...rated, limits],
+    strict_receiver: row(edge.id + '.acceptance'),
+    installation: row(edge.id + '.installation'),
+  };
+}
 
 // This entry owns only composition. Selection is rebuilt from the request,
 // directed paths from the selector, functional comparisons from the ordinary
@@ -94,6 +217,53 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
     for (const item of equipment)
       if (!item.record)
         hold('equipment.' + item.id, item.hold ?? 'No supported publication projection');
+    // A reviewed publication can answer the project’s model-function question
+    // before it can bind a directed path. Preserve the fixed position and its
+    // missing witness. Never create a candidate, duplicate an instance or
+    // select an alternative on the strength of this descriptive fact.
+    const declarations = equipment.flatMap(({ id, record }) => {
+      const draft = record?.engineering_profile?.source_specification;
+      const role = draft?.product.role_proposal;
+      if (
+        !record ||
+        !draft ||
+        !role ||
+        role.product_role !== record.product_role ||
+        record.engineering_profile?.functional_model
+      )
+        return [];
+      const facts = draft.facts.filter(
+        (f) =>
+          role.source_fact_ids.includes(f.id) &&
+          f.quantity === 'supported_function' &&
+          f.basis === 'descriptive' &&
+          f.engineering_use === 'source_support_only',
+      );
+      if (!facts.length) return [];
+      hold(
+        'equipment.' + id,
+        'Declared function only. Establish exact directed interfaces and paths for the requested operation.',
+        ...facts.map((f) => id + '.' + f.id),
+      );
+      return [
+        {
+          key: id,
+          component_id: record.id,
+          model: draft.product.model,
+          declared: role.product_role,
+          requested: architecture.required_roles
+            .filter((r) => fixed[r.function] === id)
+            .map((r) => r.function),
+          source_facts: facts.map((f) => ({
+            id: f.id,
+            source_id: f.source_id,
+            locator: f.locator,
+            digest: f.context_digest,
+          })),
+          authority: 'diagnostic_only' as const,
+        },
+      ];
+    });
     const fixed_existing = architecture.required_roles.flatMap((role) => {
       const position = fixed[role.function];
       return position
@@ -417,6 +587,12 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
         ? evaluateProductSelection({ ...input, functional_engineering })
         : provisional;
     const checks = selected.functional_engineering?.checks ?? [];
+    const charging_scopes = connections.flatMap((edge) => {
+      if (edge.kind !== 'charging') return [];
+      const from = context.uses.find((u) => u.id === edge.from_use_id)!;
+      const to = context.uses.find((u) => u.id === edge.to_use_id)!;
+      return [chargingComparisons(edge, from, to, checks)];
+    });
     // Report unresolved predicates even when no complete architecture can
     // be materialized. A source number can be determinate while its authority
     // and the broader product decision remain unresolved.
@@ -537,6 +713,7 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
       selection_digest: selected.result_digest,
       requirements: architecture.required_roles,
       roles,
+      ...(declarations.length ? { declarations } : {}),
       logical_bindings: architecture.topology.bindings.flatMap((b) => {
         const role = roles.find((r) => r.role === b.role_id);
         return role?.bindings.length === 1 && positions.has(role.bindings[0]!.key)
@@ -553,6 +730,7 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
       construction: projected.construction,
       rejected: projected.rejected,
       links,
+      ...(charging_scopes.length ? { charging_scopes } : {}),
       members: members.map((m) => ({
         instance_id: m.instance_id,
         component_id: m.record.id,

@@ -231,6 +231,141 @@ describe('electrical functions independent of connector identification', () => {
       inputs: { connection: null },
     });
   });
+  it('keeps project agreement, receiver limits and fitted acceptance independent on a proposed charging link', async () => {
+    const { proposeElectricalDesign } = await import('../src/proposed-design.js');
+    const build = (termination?: 'unknown' | 'identified' | 'incompatible') => {
+      const {
+        handoff: { catalog },
+      } = completeSyntheticEnergyFixture(
+        8,
+        20,
+        100,
+        24,
+        { kind: 'vehicle', start_h: 0, end_h: 1, input_w: 400 },
+        undefined,
+        undefined,
+        false,
+        termination,
+      );
+      const byKind = (kind: string) =>
+        catalog.find((c) =>
+          c.engineering_profile?.functional_model?.functions.some((f) => f.kind === kind),
+        )!;
+      return [
+        { id: 'regulator', record: byKind('charge_controller') },
+        { id: 'bank', record: byKind('battery') },
+      ];
+    };
+    const run = (
+      options: {
+        voltage?: number | null;
+        amps?: number | null;
+        direction?: string;
+        sourceMode?: string;
+        sourceAmps?: number;
+        gap?: boolean;
+        enrich?: boolean;
+        physical?: 'unknown' | 'identified' | 'incompatible';
+      } = {},
+    ) => {
+      const {
+        voltage = 25,
+        amps = 20,
+        direction = 'charge',
+        gap = false,
+        enrich = false,
+        physical,
+      } = options;
+      const design = proposeElectricalDesign({
+        design: {
+          schema_version: '2.0.0',
+          assumptions: [],
+          requirements: {
+            id: 'charging',
+            fixed_house_voltage_v: 24,
+            storage: { required: true },
+            loads: [],
+            charging_sources: [
+              { id: 'alternator', kind: 'vehicle', domain: { kind: 'dc', nominal_voltage_v: 12 } },
+            ],
+          },
+        },
+        fixed: { storage: 'bank', charger: 'regulator' },
+        equipment: [
+          ...build(physical),
+          ...(gap ? [{ id: 'fuse', hold: 'No contact assignment' }] : []),
+        ],
+        supply: gap ? ['regulator', 'fuse', 'bank'] : ['regulator', 'bank'],
+        operations: {
+          regulator: {
+            conditions: [],
+            output_voltage_v: 25,
+            current_a: options.sourceAmps ?? amps ?? 20,
+            ...(options.sourceMode ? { mode: options.sourceMode } : {}),
+          },
+          bank: {
+            conditions: [],
+            mode: direction,
+            rating_basis: 'continuous',
+            ...(voltage === null ? {} : { input_voltage_v: voltage }),
+            ...(amps === null ? {} : { current_a: amps }),
+            ...(enrich
+              ? {
+                  temperature_c: 22,
+                  temperature_point: 'battery_cell' as const,
+                  series_count: 1,
+                  parallel_count: 1,
+                }
+              : {}),
+          },
+        },
+      });
+      return design.alternatives[0]!;
+    };
+    const minimum = run();
+    const states = (d: typeof minimum) => d.charging_scopes?.[0]?.decisions.map((c) => c.truth);
+    expect(minimum.assembled).toBeDefined();
+    expect(states(minimum)).toEqual(['YES', 'YES', 'YES', 'YES']);
+    expect(minimum.charging_scopes![0]!.strict_receiver.truth).toBe('UNKNOWN');
+    expect(minimum.charging_scopes![0]!.installation.truth).toBe('UNKNOWN');
+    expect(states(run({ amps: 51 }))).toEqual(['YES', 'YES', 'YES', 'NO']);
+    expect(states(run({ direction: 'discharge' }))).toEqual(['NO', 'NO', 'NO', 'NO']);
+    expect(states(run({ sourceMode: 'discharge' }))).toEqual(['NO', 'NO', 'NO', 'NO']);
+    expect(states(run({ sourceAmps: 21 }))).toEqual(['YES', 'YES', 'NO', 'NO']);
+    expect(states(run({ direction: 'unknown' }))).toEqual([
+      'UNKNOWN',
+      'UNKNOWN',
+      'UNKNOWN',
+      'UNKNOWN',
+    ]);
+    expect(states(run({ voltage: 26 }))).toEqual(['YES', 'NO', 'NO', 'NO']);
+    expect(states(run({ voltage: null }))).toEqual(['YES', 'UNKNOWN', 'UNKNOWN', 'UNKNOWN']);
+    expect(states(run({ amps: null }))).toEqual(['YES', 'YES', 'UNKNOWN', 'UNKNOWN']);
+    for (const options of [
+      { enrich: true },
+      { physical: 'identified' as const },
+      { physical: 'incompatible' as const },
+    ]) {
+      expect(run(options).charging_scopes?.[0]?.decisions).toEqual(
+        minimum.charging_scopes![0]!.decisions,
+      );
+    }
+    const gap = run({ gap: true });
+    expect(gap.assembled).toBeUndefined();
+    expect(gap.charging_scopes).toBeUndefined();
+    expect(gap.links.map((l) => l.kind)).toEqual(['unbound', 'unbound']);
+    expect(run()).toEqual(minimum);
+    captureEngineeringProof('charge-boundary-scopes', {
+      minimum,
+      withdrawn: run({ voltage: null }),
+      exceeded: run({ amps: 51 }),
+      contradiction: run({ voltage: 26 }),
+      enriched: run({ enrich: true }),
+      physical: run({ physical: 'incompatible' }),
+      gap,
+    });
+  });
+
   it('carries an exact required connection without transferring or fabricating a witness', () => {
     const f = completeSyntheticEnergyFixture();
     const binding = f.handoff.input.architecture.power_topology.bindings.find(

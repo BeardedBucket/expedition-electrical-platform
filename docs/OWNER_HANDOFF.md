@@ -120,3 +120,9 @@ For a request-led design include the original requests and project-only controls
 ## Optional interpretation evidence
 
 When affected, include the deterministic freeze, request identities, paired results, rejection reasons, control ablations, exact source locators, scoped decisions and unchanged IDs. Retain permitted responses privately with replay instructions. Distinguish scripted controls, deterministic additions, unanswered scope questions, live provider results, actual human actions, approval and independent verification. Report entitlement and excerpt checks, caps including retries, provider attempts, measured cost per useful result where available, missing measurements and the recommendation. Exclude credentials, protected originals and owner keys. Carry forward the single open gate and every outstanding retest.
+
+## Signed checkpoint and continuation evidence
+
+For each authorized publication include the exact parent, head, tree, signed commit list, local validation, remote signature verification and hosted run link and status. Compare the checkout, index and unpublished delta against the latest verified remote checkpoint. When publication was blocked identify the attempted action and keep the recoverable delta separate. Inspect relevant exact-commit hosted results both at handoff and on resume. Carry each pending or failing run with affected commit, link and next action. Correct failures as work progresses. Continue development during asynchronous CI and do not wait solely for CI before returning a development package. Successful exact-head CI, full integrated validation and owner approval remain required before merge.
+
+Use [the checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record) for minimum evidence by stage and for stable decision comparisons. Keep added conditional conclusions, resolved prior unknowns and remaining strict obligations separately auditable.

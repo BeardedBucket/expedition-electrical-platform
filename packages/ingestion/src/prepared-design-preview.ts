@@ -1,7 +1,10 @@
 import { productReviewPlan, composePreparedConsumerDraft } from './prepared-consumer-review.js';
 import { authoredSourceInventory } from './authored-source-inventory.js';
 import { validateAuthoredDraftProposal } from './source-grounded-authoring.js';
-import { projectAuthoredFunctionalComponent } from './authored-component-projection.js';
+import {
+  projectAuthoredFunctionalComponent,
+  projectAuthoredComponent,
+} from './authored-component-projection.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 
 // The only export is a read-only comparison. No operator selection, draft,
@@ -31,7 +34,10 @@ export function previewPreparedDesign(
         };
       const withdrawn = group.ratings.filter((r) => withdrawQuantities.includes(r.quantity));
       const ratings = group.ratings.filter((r) => !withdrawn.includes(r));
-      if (!ratings.length)
+      if (
+        !ratings.length &&
+        (!group.function_only || withdrawQuantities.includes('supported_function'))
+      )
         return {
           ...source,
           withdrawn,
@@ -43,6 +49,7 @@ export function previewPreparedDesign(
       const request = {
         expected_job_version: 'read-only',
         group_id: group.id,
+        ...(group.function_only ? { confirm_function_only: true as const } : {}),
         rating_ids: ratings.map((x) => x.id),
         port_ids: [],
         rationale,
@@ -57,7 +64,9 @@ export function previewPreparedDesign(
           comparison?.replay,
         );
         const { draft } = validateAuthoredDraftProposal(proposal, p);
-        const record = projectAuthoredFunctionalComponent(draft);
+        const record = group.function_only
+          ? projectAuthoredComponent(draft, 'independent-members')
+          : projectAuthoredFunctionalComponent(draft);
         if (record.verification_status !== 'unverified')
           throw Error('Unexpected authority on design preview');
         return { ...source, withdrawn, record };

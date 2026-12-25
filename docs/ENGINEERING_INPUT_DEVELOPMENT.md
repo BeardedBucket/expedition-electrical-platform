@@ -105,6 +105,14 @@ withdrawing a module's open-circuit voltage withholds the corresponding
 voltage comparison. Keep its independently supported maximum-power point
 and test conditions. A partial string cannot establish a complete array.
 
+### Development checkpoint record
+
+Optimize for a useful, supported engineering contribution. Exhaustive collection of publication fields is outside this objective. At each boundary record the specific unsound conclusion prevented by a prerequisite. Distinguish the source of a product identity from publication authority, function review from preliminary selection, logical interfaces from construction of a complete path, and operation from physical and fitted evidence. Preserve adverse evidence even when other obligations are unknown.
+
+On an explicitly authorized feature branch publish coherent locally validated signed checkpoints throughout development. Apply all signing preflights, identify the exact outgoing commits and verify the remote head, tree and signatures. Continue productive work during asynchronous hosted CI. Inspect each relevant exact commit at handoff and resume. Correct failures during development and carry links, affected commits, pending or failed jobs and next actions in continuation. Record any unpublished delta separately. CI latency alone does not justify batching unpublished work or delaying a development handoff. Require successful exact-head hosted CI and integrated local validation at final acceptance and explicit owner approval before merge.
+
+Report preselection by function, exact logical witnesses, actual constructed links, independently executed comparisons, newly added conditional comparisons, earlier unknowns resolved by ID, and complete routes separately. Compare the same requests and inventory. Label any additional inputs and tests separately. Retain unknowns when the required premise is withdrawn. Prove selective changes with optional enrichment, contradictions, restoration and physical-only changes on multiple equipment roles.
+
 ### Keep one owner for each meaning
 
 Define each engineering meaning once. Carry structured values, original

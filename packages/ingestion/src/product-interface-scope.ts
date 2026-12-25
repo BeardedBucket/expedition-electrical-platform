@@ -103,7 +103,7 @@ function namedRole(text: string): Role | undefined {
 /** Manual coverage is local to the section introducing the model list.
  * The list proves the stated function even without a table of ratings.
  * It cannot resolve a shortened variant code in another document. */
-function manualFunctions(blocks: readonly DocumentBlock[], model: string) {
+export function manualFunctions(blocks: readonly DocumentBlock[], model: string) {
   // HTML list containers retain generic collection locators. Require
   // their exact DOM parentage, not a misleading locator-kind conversion.
   const located = blocks.filter(

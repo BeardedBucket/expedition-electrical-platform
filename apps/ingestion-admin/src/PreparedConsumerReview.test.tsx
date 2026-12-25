@@ -347,3 +347,26 @@ it('binds one explicit edition decision to the exact evidence, resetting consent
   });
   expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
 });
+
+it('requires an explicit model-function selection even when there are no ratings', async () => {
+  const f = fixture();
+  const [group] = f.job.prepared_consumer_review!.groups;
+  Object.assign(group!, {
+    ratings: [],
+    ports: [],
+    function_only: { capture: 'capture', document: 'document' },
+  });
+  render(<PreparedConsumerReview job={f.job} client={f.client} onUpdated={f.onUpdated} />);
+  choose('battery');
+  expect(save()).toBeDisabled();
+  const scope = screen.getByRole('checkbox', { name: /Prepare only the declared/ });
+  expect(scope).not.toBeChecked();
+  fireEvent.click(scope);
+  fireEvent.click(save());
+  await waitFor(() =>
+    expect(f.prepareConsumerDraft).toHaveBeenCalledWith(
+      'fixture.job',
+      expect.objectContaining({ rating_ids: [], port_ids: [], confirm_function_only: true }),
+    ),
+  );
+});

@@ -1,7 +1,13 @@
+import { proposeElectricalDesign } from '@expedition/engineering-core/recommendation';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   prepareProductionIngestReview,
   productInterfaceScopes,
+  previewPreparedDesign,
+  validateAuthoredDraftProposal,
   publicationBindingReview,
   preparedConsumerGroups,
   composePreparedConsumerDraft,
@@ -306,4 +312,117 @@ it('shares the grammatical subject across conversion sides without copying polar
   expect(contrarySide([line], 'DD-13', 'output', 'dc')).toEqual([line]);
   expect(contrarySide([line], 'DD-14', 'output', 'dc')).toEqual([]);
   expect(contrarySide([line], 'DD-13', 'input', 'dc')).toEqual([]);
+});
+
+it('shortlists a manual-declared function without manufacturing a conversion topology or electronic rating', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'manual-scope-'));
+  try {
+    const prepare = (model = 'WI-922', scope = 'inverter/charger') =>
+      prepareHtmlProduct(
+        'WI-922',
+        'WI-922',
+        [],
+        'Aster Tools',
+        'metadata',
+        'engineering-ingestion-contract.v24',
+        root,
+        {
+          list: [],
+          additional:
+            '<section><p>This guide covers the following ' +
+            scope +
+            ' models:</p><ul><li>WI-923</li><li>' +
+            model +
+            '</li></ul></section>',
+        },
+      );
+    const p = await prepare();
+    const view = previewPreparedDesign(p);
+    expect(view.groups, JSON.stringify(view.evidence.publications)).toHaveLength(1);
+    const group = view.groups[0]!;
+    expect(group).toMatchObject({
+      role: 'inverter_charger',
+      ratings: [],
+      ports: [],
+      function_only: expect.anything(),
+    });
+    const request = {
+      group_id: group.id,
+      rating_ids: [],
+      port_ids: [],
+      expected_job_version: 'fictional',
+      rationale: 'Only the listed function',
+      withheld_reason: 'Retain the connected obligations',
+    };
+    const compose = (p1: typeof p, extra = {}) =>
+      composePreparedConsumerDraft(p1, { ...request, ...extra }, authoredSourceInventory([p1]));
+    expect(() => compose(p)).toThrow();
+    expect(() => compose(p, { confirm_function_only: true, rating_ids: ['unrelated'] })).toThrow();
+    const { draft } = validateAuthoredDraftProposal(compose(p, { confirm_function_only: true }), p);
+    expect(draft.facts).toHaveLength(1);
+    expect(draft.facts[0]).toMatchObject({
+      quantity: 'supported_function',
+      engineering_use: 'source_support_only',
+      locator: group.role_evidence[0]!.locator,
+    });
+    expect(draft.sources[0]!.identity_locator).toEqual(group.role_evidence[1]!.locator);
+    const alternative = view.alternatives[0]!;
+    expect(alternative).toHaveProperty('record');
+    if ('record' in alternative) {
+      expect(alternative.record.product_role).toBe('inverter_charger');
+      expect(alternative.record.verification_status).toBe('unverified');
+      expect(alternative.record.engineering_profile?.functional_model).toBeUndefined();
+      expect(alternative.record.power_paths ?? []).toEqual([]);
+      const result = proposeElectricalDesign({
+        design: {
+          schema_version: '2.0.0',
+          assumptions: [],
+          requirements: {
+            id: 'shortlist',
+            fixed_house_voltage_v: 12,
+            storage: { required: true },
+            loads: [
+              { id: 'fan', domain: { kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 } },
+            ],
+            charging_sources: [
+              {
+                id: 'shore',
+                kind: 'shore',
+                domain: { kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 },
+              },
+            ],
+          },
+        },
+        fixed: { inverter_charger: 'machine', inverter: 'machine', charger: 'machine' },
+        equipment: [{ id: 'machine', record: alternative.record }],
+        supply: ['shore', 'machine', 'fan'],
+      });
+      expect(result.alternatives.length).toBeGreaterThan(0);
+      for (const attempt of result.alternatives) {
+        expect(attempt.declarations).toMatchObject([
+          { key: 'machine', declared: 'inverter_charger', authority: 'diagnostic_only' },
+        ]);
+        expect(attempt.roles.flatMap((r) => r.bindings)).toEqual([]);
+        expect(attempt.links.map((l) => l.kind)).toEqual(['unbound', 'unbound']);
+        expect(attempt.assembled).toBeUndefined();
+      }
+    }
+    const changed = structuredClone(p);
+    const pub = changed.bridge.publications![0]!;
+    Object.assign(pub, { publisher: 'A conflicting issuer' });
+    expect(preparedConsumerGroups(changed)).toEqual([]);
+    expect(() =>
+      validateAuthoredDraftProposal(compose(p, { confirm_function_only: true }), changed),
+    ).toThrow();
+    expect(previewPreparedDesign(p, ['supported_function']).alternatives[0]).toHaveProperty('hold');
+    for (const changed of [await prepare('WI-922-A'), await prepare('WI-922', 'accessory')]) {
+      expect(preparedConsumerGroups(changed)).toEqual([]);
+      expect(() => compose(changed, { confirm_function_only: true })).toThrow();
+    }
+    expect(previewPreparedDesign(await prepare('WI-922', 'battery monitor')).groups[0]?.role).toBe(
+      'monitor',
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

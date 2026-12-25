@@ -1,6 +1,11 @@
+import { declarationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
 import { electricalRatingRole } from '@expedition/engineering-core/source-grounded-draft';
-import { productInterfaceScopes, type ProductInterfaceScope } from './product-interface-scope.js';
+import {
+  manualFunctions,
+  productInterfaceScopes,
+  type ProductInterfaceScope,
+} from './product-interface-scope.js';
 import { PUBLICATION_AUTHORITY } from './publication-resolution.js';
 import { evidenceIndex } from './product-evidence.js';
 import type {
@@ -31,6 +36,7 @@ export interface PreparedConsumerGroup {
   retention_hold?: string;
   source_only?: boolean;
   independent_interfaces?: boolean;
+  function_only?: { capture: string; document: string };
   allow_unbound_source?: boolean;
   id: string;
   model: string;
@@ -61,6 +67,7 @@ export interface PreparedConsumerGroup {
 export interface ConsumerDraftRequest {
   /** An additive edit creates a new review scope. No prior decision transfers. */
   acknowledge_rereview?: true;
+  confirm_function_only?: true;
   /** Withhold these exact ratings from engineering. A later interface does
    * not silently release them, even in an additive draft edit. */
   retain_unbound_ids?: string[];
@@ -87,6 +94,7 @@ export function isConsumerDraftRequest(input: unknown): input is ConsumerDraftRe
         'port_ids',
         'retain_unbound_ids',
         'acknowledge_rereview',
+        'confirm_function_only',
       ].includes(k),
     ) &&
     (!Object.hasOwn(item, 'acknowledge_rereview') || item.acknowledge_rereview === true) &&
@@ -99,7 +107,12 @@ export function isConsumerDraftRequest(input: unknown): input is ConsumerDraftRe
     ids(item.rating_ids) &&
     Object.hasOwn(item, 'port_ids') &&
     ids(item.port_ids) &&
-    ((item.rating_ids as string[]).length > 0 || (item.port_ids as string[]).length > 0)
+    (Object.hasOwn(item, 'confirm_function_only')
+      ? item.confirm_function_only === true &&
+        !item.retain_unbound_ids &&
+        !(item.rating_ids as string[]).length &&
+        !(item.port_ids as string[]).length
+      : (item.rating_ids as string[]).length > 0 || (item.port_ids as string[]).length > 0)
   );
 }
 
@@ -316,7 +329,7 @@ function available(
   if (p.status !== 'review_ready') return [];
   const modern = p.preparation_revision === PUBLICATION_AUTHORITY;
   if (!modern && !p.bridge.candidate) return [];
-  return [...new Set(previews.map((x) => x.source.id))].flatMap((id) => {
+  const prepared = [...new Set(previews.map((x) => x.source.id))].flatMap((id) => {
     const candidates = previews.filter((x) => x.source.id === id);
     const source = candidates[0]!.source;
     const claim = p.qualified_facts.find(
@@ -425,9 +438,63 @@ function available(
           };
         }),
       };
-      return [{ group, scope, rows }];
+      return [{ group, scope, rows, witness: rows[0]! as Pick<Rating, 'source' | 'proof'> }];
     });
   });
+  if (!modern) return prepared;
+  // Do not upgrade a family title or a disconnected list of model numbers.
+  // Re-read the function declaration and its unique local model witness on
+  // every preview and save, independently of any automatic rating selection.
+  for (const scope of interfaces) {
+    if (scope.family_review || scope.holds.length || prepared.some((row) => row.scope === scope))
+      continue;
+    const doc = p.document_extractions.find(
+      (d) =>
+        artifactDigest(d) === scope.document_digest &&
+        d.source_capture.digest === scope.capture_digest,
+    );
+    if (
+      !doc ||
+      interfaces.some((other) => other !== scope && other.document_digest === scope.document_digest)
+    )
+      continue;
+    const declarations = manualFunctions(doc.blocks, p.intake.product_model);
+    const declaration = declarations[0];
+    if (declarations.length !== 1 || !declaration || declaration.role !== scope.role) continue;
+    const [lead, model] = declaration.evidence;
+    if (!lead || !model || !scope.evidence.some((e) => e.locator === model.locator)) continue;
+    const envelope = declarationEnvelope(
+      p,
+      scope.capture_digest,
+      scope.document_digest,
+      model.locator,
+      lead.locator,
+    );
+    if (!envelope) continue;
+    const { source } = envelope;
+    const group: PreparedConsumerGroup = {
+      id: source.id,
+      role: scope.role,
+      role_evidence: declaration.evidence,
+      model: source.model,
+      publisher: source.publisher,
+      digest: source.content_digest,
+      edition: source.document_revision,
+      function_only: { capture: scope.capture_digest, document: scope.document_digest },
+      ratings: [],
+      ports: [],
+      ...(!envelope.retained
+        ? { retention_hold: 'Retain this exact publication before saving the declared function.' }
+        : {}),
+    };
+    prepared.push({
+      group,
+      scope: { ...scope, evidence: declaration.evidence, ports: [] },
+      rows: [],
+      witness: envelope,
+    });
+  }
+  return prepared;
 }
 export function preparedConsumerGroups(
   p: ProductionIngestWorkflowResult,
@@ -520,7 +587,9 @@ export function composePreparedConsumerDraft(
   ).find((x) => x.group.id === request.group_id);
   if (!selected) throw Error('Unavailable publication group');
   const { rows, scope, group } = selected;
-  if (!request.rating_ids.length && !group.independent_interfaces)
+  if (!!request.confirm_function_only !== !!group.function_only)
+    throw Error('Explicit function-only scope required');
+  if (!request.rating_ids.length && !group.independent_interfaces && !group.function_only)
     throw Error('Select a supported source statement');
   if (
     !p.bridge.candidate &&
@@ -606,7 +675,7 @@ export function composePreparedConsumerDraft(
   }
   // A terminal-only selection cites the owning publication. It copies
   // neither the unselected rating fact nor any of its application conditions.
-  const witness = bound.decisions[0] ?? rows[0]!;
+  const witness = bound.decisions[0] ?? selected.witness;
   const proofs = bound.proofs.slice();
   function descriptive(
     id: string,
@@ -642,9 +711,27 @@ export function composePreparedConsumerDraft(
   const role = group.source_only
     ? undefined
     : descriptive('prepared.function', scope.token, scope.evidence[0]!);
+  // The exact function is enough to shortlist a model. A combined device
+  // may have separate supplies, returns or outputs. Keep it outside the
+  // executable function templates until its electrical interfaces are bound.
+  if (role && group.function_only) {
+    role.scope = {
+      version: 'source-scope.v1',
+      use: 'declared',
+      explanations: [],
+      restrictions: [
+        {
+          reason: 'missing_condition',
+          detail:
+            'Declared function only. Establish the directed electrical interfaces and power paths separately.',
+        },
+      ],
+    };
+    role.engineering_use = 'source_support_only';
+  }
   // The reviewed solar charging function identifies a PV input. It does
   // not identify an MPPT channel, a physical group or any array limits.
-  if (role && group.logical && scope.role === 'solar_charge_controller') {
+  if (role && !group.function_only && group.logical && scope.role === 'solar_charge_controller') {
     role.scope = {
       version: 'source-scope.v1',
       use: 'declared',

@@ -21,3 +21,6 @@ Explain any item that does not apply.
 Give results and identify checks still pending. Keep the milestone incomplete
 while applicable proof is missing. This checklist grants no approval or
 verification authority.
+
+- [ ] Record the minimum evidence at each affected decision and distinguish new scoped comparisons from resolved previous holds.
+- [ ] List published signed checkpoints, exact-commit CI links, unpublished delta and outstanding continuation actions. Recheck the latest exact head at resume and before acceptance.

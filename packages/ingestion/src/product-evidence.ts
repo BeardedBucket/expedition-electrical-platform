@@ -260,9 +260,11 @@ export function evidenceIndex(
     stage:
       p.status === 'preparation_failed'
         ? p.reason
-        : !observations.length
-          ? 'no_qualified_observations'
-          : 'observations',
+        : groups.some((group) => group.function_only) && !observations.length
+          ? 'declared_function'
+          : !observations.length
+            ? 'no_qualified_observations'
+            : 'observations',
     publications,
     interfaces,
     observations,

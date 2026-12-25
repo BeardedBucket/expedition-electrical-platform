@@ -27,6 +27,102 @@ function publisherMatchesManufacturer(publisher: string, manufacturer: string) {
   );
 }
 
+type Ready = Extract<ProductionIngestWorkflowResult, { status: 'review_ready' }>;
+
+function publicationCapture(preparation: Ready, captureDigest: string, documentDigest?: string) {
+  const acquisition = preparation.acquisition;
+  const capture = [
+    acquisition.seed_capture,
+    ...acquisition.candidates.flatMap((row) =>
+      row.capture && row.candidate.officiality === 'official' ? [row.capture] : [],
+    ),
+  ].find(
+    (row) => row.disposition === 'authoritative' && artifactDigest(row.artifact) === captureDigest,
+  );
+  if (
+    !capture?.source ||
+    !capture.artifact.content_digest ||
+    acquisition.artifact?.officiality !== 'official' ||
+    !preparation.document_extractions.some(
+      (document) =>
+        artifactDigest(document) === documentDigest &&
+        document.source_capture.digest === captureDigest,
+    )
+  )
+    return;
+  return capture;
+}
+
+// A manual can declare a function without a single applicable numeric fact.
+// A direct manufacturer label or reviewed distribution must still bind this
+// exact acquisition. Separate issuers and site labels need their own proofs.
+export function declarationEnvelope(
+  preparation: Ready,
+  captureDigest: string,
+  documentDigest: string,
+  identity: string,
+  location: string,
+) {
+  const capture = publicationCapture(preparation, captureDigest, documentDigest);
+  if (!capture?.source || !capture.artifact.content_digest || !preparation.acquisition.artifact)
+    return;
+  const uri = capture.artifact.final_uri ?? capture.artifact.requested_uri;
+  const { manufacturer, product_model: model } = preparation.intake;
+  const matches = preparedPublicationEvidence(preparation).filter(
+    (p) =>
+      p.capture_digest === captureDigest &&
+      p.extraction_digest === documentDigest &&
+      p.acquisition_digest === artifactDigest(preparation.acquisition.artifact),
+  );
+  const pub = matches[0];
+  if (
+    !uri ||
+    matches.length !== 1 ||
+    !pub ||
+    pub.issue ||
+    pub.controlled_page ||
+    pub.basis === 'source_declared_site_name' ||
+    pub.model !== model ||
+    pub.uri !== uri ||
+    pub.content_digest !== capture.artifact.content_digest ||
+    pub.publisher !== manufacturer
+  )
+    return;
+  const distribution = distributionBinding(pub, manufacturer);
+  const source: SourceGroundedDraft['sources'][number] = {
+    id:
+      'function-source.' +
+      artifactDigest({
+        capture: captureDigest,
+        document: documentDigest,
+        identity,
+        location,
+      }).slice(7, 31),
+    publisher: manufacturer,
+    url: uri,
+    model,
+    identity_locator: identity,
+    retrieved_at: capture.artifact.retrieved_at,
+    content_digest: pub.content_digest,
+    document_revision: pub.edition ?? null,
+    rights: 'metadata_and_limited_facts_only',
+    redistribution_grant: 'not_established',
+    ...(distribution ? { distribution_binding: distribution } : {}),
+  };
+  const proof: AuthoredSourceProof = {
+    source_id: source.id,
+    locator: location,
+    context_digest: source.content_digest,
+    start_byte: 0,
+    end_byte: capture.source.body.bytes.length,
+  };
+  return {
+    source,
+    proof,
+    retained: !!capture.artifact.snapshot && capture.artifact.retention_status === 'retained',
+  };
+}
+
 // One authority boundary for automatic and independently nominated evidence.
 // This proves a publication witness. It does not give another row the
 // witness's value, meaning, role, applicability, authority or decision.
@@ -35,28 +131,12 @@ export function publicationEnvelope(
   fact: QualifiedFactArtifact,
 ) {
   const intake = preparation.intake;
-  const acquisition = preparation.acquisition;
-  const capture = [
-    acquisition.seed_capture,
-    ...acquisition.candidates.flatMap((row) =>
-      row.capture && row.candidate.officiality === 'official' ? [row.capture] : [],
-    ),
-  ].find(
-    (row) =>
-      row.disposition === 'authoritative' &&
-      artifactDigest(row.artifact) === fact.source_capture.digest,
+  const capture = publicationCapture(
+    preparation,
+    fact.source_capture.digest,
+    fact.document_extraction?.digest,
   );
-  if (
-    !capture?.source ||
-    !capture.artifact.content_digest ||
-    acquisition.artifact?.officiality !== 'official' ||
-    !preparation.document_extractions.some(
-      (document) =>
-        artifactDigest(document) === fact.document_extraction?.digest &&
-        document.source_capture.digest === fact.source_capture.digest,
-    )
-  )
-    return;
+  if (!capture?.source || !capture.artifact.content_digest) return;
   const identity = fact.evidence?.find((entry) => entry.role === 'subject')?.locator?.path;
   const location = fact.evidence?.find((entry) => entry.role === 'value')?.locator?.path;
   const uri = capture.artifact.final_uri ?? capture.artifact.requested_uri;

@@ -125,3 +125,20 @@ Follow `product-binding-evaluation.ts`, `system-option-construction.ts` and `pro
 | Loaded charging   | Retain conflicting endpoints separately from rated output                                                        | An explicit charge operating envelope request preserves the unresolved decision on withdrawal                                                   | A nameplate or unloaded ambient point cannot resolve thermal performance                                               |
 
 Apply [optional interpretation](ARCHITECTURE.md#optional-interpretation) only at discovery. Keep the same roles, logical endpoints, terminal, authority and fitted requirements in either arm. An uncertain table heading belongs in the held evidence view. Scope authorization cannot be inferred from co-occurrence.
+
+## Minimum contributions to proposed designs
+
+The model list and function declaration in one retained publication can establish a descriptive review scope. An exact capture, responsible publisher and unambiguous local model witness prevent attribution to another product. A declared function alone cannot prove shared terminals, directed paths, transfer behavior, ratings or simultaneous use.
+
+For the storage and regulated charging families, proposed design uses the following dependencies. Each row consumes existing exact functional checks or compares explicit project premises. A missing input withholds its dependent comparison. A contradiction remains visible.
+
+| Proposed conclusion                | Minimum premises and unsound inference prevented                                                                                                                                                                                        |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `logical_charge`                   | Exact adjacent interfaces, domain, direction, active regulated path and receiving charge operation. A bidirectional battery may instead be discharging.                                                                                 |
+| `charge_boundary`                  | Logical pair plus agreeing declared voltages, including consistency on a common battery port. A nominal class cannot supply an actual setpoint.                                                                                         |
+| `charge_request`                   | Boundary and independently declared equal currents. A branch, bank or intervening device can change a current.                                                                                                                          |
+| `rated_charge_request`             | Requested rated comparison at that boundary and its applicable source rating. Nameplate compliance cannot prove continuous service.                                                                                                     |
+| `receiver_limits`                  | Agreed request and applicable receiver voltage and current comparisons, including any separate ceiling, peak-duration or terminal-point check. These limits do not establish temperature, BMS state, battery configuration or delivery. |
+| Strict acceptance and installation | Preserve all receiver obligations and the independent installed edge. Neither a successful partial comparison nor an unbound fuse, switch or other position can complete a route.                                                       |
+
+The [checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record) governs change evidence. Preserve earlier passport selectors and strict decision IDs.

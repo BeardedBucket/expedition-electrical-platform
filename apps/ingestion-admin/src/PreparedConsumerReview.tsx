@@ -465,7 +465,9 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
     !group?.retention_hold &&
     scope &&
     (!prior?.requires_rereview || rereview) &&
-    (selected.length > 0 || ((!!prior || !!group?.independent_interfaces) && portIds.length > 0)) &&
+    (!!group?.function_only ||
+      selected.length > 0 ||
+      ((!!prior || !!group?.independent_interfaces) && portIds.length > 0)) &&
     (!missingPort || !!group?.allow_unbound_source);
   function selectGroup(id: string) {
     setGroupId(id);
@@ -482,11 +484,17 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
     setRereview(false);
   }
   const reason = group
-    ? 'Prepare the selected ' +
-      words(group.role) +
-      ' evidence for ' +
-      group.model +
-      ' for source review.'
+    ? group.function_only
+      ? 'Prepare only the declared ' +
+        words(group.role) +
+        ' function for ' +
+        group.model +
+        '. Ratings and connections remain unresolved.'
+      : 'Prepare the selected ' +
+        words(group.role) +
+        ' evidence for ' +
+        group.model +
+        ' for source review.'
     : '';
   const pending = 'Leave all unselected evidence pending outside this draft.';
   async function prepare() {
@@ -497,6 +505,7 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
       const updated = await client.prepareConsumerDraft(job.summary.id, {
         expected_job_version: review.job_version,
         group_id: group.id,
+        ...(group.function_only ? { confirm_function_only: true as const } : {}),
         rating_ids: selected.map((r) => r.id),
         ...(missingPort ? { retain_unbound_ids: withoutPort.map((r) => r.id) } : {}),
         port_ids: group.ports.filter((p) => portIds.includes(p.id)).map((p) => p.id),
@@ -527,7 +536,13 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
         </div>
         {group && (
           <span>
-            {group.ratings.length} proposals · {group.ports.length} physical groups
+            {group.function_only ? (
+              'Function only · No electrical path established'
+            ) : (
+              <>
+                {group.ratings.length} proposals · {group.ports.length} physical groups
+              </>
+            )}
           </span>
         )}
       </div>
@@ -562,9 +577,14 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
                 <Passages entries={group.role_evidence} />
               </div>
               <div>
-                {review.publications?.some((p) => p.capture_digest === context?.capture) ? (
+                {review.publications?.some(
+                  (p) => p.capture_digest === (context?.capture ?? group.function_only?.capture),
+                ) ? (
                   review.publications
-                    .filter((p) => p.capture_digest === context?.capture)
+                    .filter(
+                      (p) =>
+                        p.capture_digest === (context?.capture ?? group.function_only?.capture),
+                    )
                     .map((p) => <PublicationSummary key={JSON.stringify(p)} publication={p} />)
                 ) : (
                   <p>
