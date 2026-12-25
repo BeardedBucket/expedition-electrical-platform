@@ -172,7 +172,8 @@ function boundItems(
     }
     if (
       ['accept', 'correct'].includes(decision.outcome) &&
-      (corrected ?? f).unresolved_conditions.length &&
+      ((corrected ?? f).unresolved_conditions.length ||
+        (corrected ?? f).scope?.restrictions.length) &&
       decision.applicability !== 'conditional'
     )
       throw Error(
@@ -457,11 +458,16 @@ export function authoredFactRepresentation(
       !role && consumer
         ? `${consumer} bounded contract; ${assessment.typed ? 'source shape/meaning represented; applicability still requires human review' : 'HELD: ' + assessment.missing.join('; ')}; product and installation authority remain separate`
         : 'source-retained / typed storage only; no executable consumer asserted',
-    applicability: f.unresolved_conditions.length
-      ? 'ambiguous/held — unresolved source predicates'
-      : 'proposed exact-model association — human review required',
+    applicability:
+      f.unresolved_conditions.length || f.scope?.restrictions.length
+        ? 'ambiguous/held — unresolved source predicates'
+        : 'proposed exact-model association — human review required',
     conditions: f.conditions,
-    unresolved: f.unresolved_conditions,
+    unresolved: [
+      ...f.unresolved_conditions,
+      ...(f.scope?.restrictions.map((r) => r.reason + ' · ' + r.detail) ?? []),
+    ],
+    ...(f.scope ? { scope: f.scope } : {}),
     authority: 'UNREVIEWED SOURCE MEANING; NOT PRODUCT APPROVAL',
   };
 }

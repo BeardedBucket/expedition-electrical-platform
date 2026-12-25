@@ -308,3 +308,135 @@ describe('electrical functions independent of connector identification', () => {
     },
   );
 });
+
+it('keeps mission, selection and operation independent of physical and fitted readiness', () => {
+  function scenario(layout: 'unknown' | 'identified' | 'incompatible', observed = false) {
+    const f = completeSyntheticEnergyFixture(
+      8,
+      20,
+      100,
+      24,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      layout,
+    );
+    const binding = f.handoff.input.architecture.power_topology.bindings.find(
+      (b) => b.instance_id === 'storage',
+    )!;
+    expect(binding.port_id).toBe('function.battery');
+    expect(binding.connection_verification_required).toBe(true);
+    if (observed) binding.connection_verification = proof();
+    const result = evaluateInstalledSystem(f.handoff.input, f.handoff.catalog);
+    const id = 'connection:' + binding.id;
+    const connection = result.decisions.find((d) => d.id === id)!;
+    expect(result.operational_adequacy).toMatchObject({
+      ending_wh: 2240,
+      mathematical_completeness: 'complete',
+    });
+    expect(result.operational_adequacy!.goals.every((g) => g.model_attainment === 'MET')).toBe(
+      true,
+    );
+    expect(
+      result.decisions.some(
+        (d) => d.code === 'source_derived_protection' && d.status === 'unresolved',
+      ),
+    ).toBe(true);
+    expect(() => serializeEngineeringPassport(result)).not.toThrow();
+    return {
+      id,
+      connection,
+      selection: f.selection,
+      choices: f.choices,
+      handoff: f.handoff,
+      result,
+    };
+  }
+  const cases = {
+    design: scenario('unknown'),
+    identified: scenario('identified'),
+    fitted: scenario('identified', true),
+    incompatible: scenario('incompatible', true),
+    withdrawn: scenario('identified'),
+    restored: scenario('identified', true),
+  };
+  expect(Object.values(cases).map((c) => c.connection.status)).toEqual([
+    'unresolved',
+    'unresolved',
+    'satisfied',
+    'blocked',
+    'unresolved',
+    'satisfied',
+  ]);
+  // The installed plan rolls up an incompatible fitted connection. Energy
+  // remains calculable. A blocked installation cannot be reported adequate.
+  const plan = 'operational-plan:synthetic.complete';
+  expect(
+    Object.values(cases).map((run) => run.result.decisions.find((d) => d.id === plan)?.status),
+  ).toEqual(['unresolved', 'unresolved', 'unresolved', 'blocked', 'unresolved', 'unresolved']);
+  const independent = (run: typeof cases.design) =>
+    run.result.decisions
+      .filter((d) => d.id !== run.id && d.id !== plan)
+      .map((d) => [d.id, d.status])
+      .sort();
+  for (const run of Object.values(cases)) {
+    expect(run.id).toBe(cases.design.id);
+    expect(independent(run)).toEqual(independent(cases.design));
+  }
+  captureEngineeringProof('logical-mission-progressive', cases);
+});
+
+it('binds proposed battery flow to the explicit mode and withholds contradictory or missing flow without losing the bank', async () => {
+  const { proposeElectricalDesign } = await import('../src/proposed-design.js');
+  const fixture = completeSyntheticEnergyFixture();
+  const record = fixture.handoff.catalog.find((c) =>
+    c.engineering_profile?.functional_model?.functions.some((f) => f.kind === 'battery'),
+  )!;
+  const check = (mode?: string, direction?: 'forward' | 'reverse') =>
+    proposeElectricalDesign({
+      design: {
+        schema_version: '2.0.0',
+        assumptions: [],
+        requirements: {
+          id: 'flow',
+          fixed_house_voltage_v: record.electrical!.nominal_voltage_v!,
+          storage: { required: true },
+          loads: [],
+          charging_sources: [],
+        },
+      },
+      equipment: [{ id: 'bank', record }],
+      fixed: { storage: 'bank' },
+      operations: {
+        bank: {
+          conditions: [],
+          ...(mode ? { mode } : {}),
+          ...(direction ? { direction } : {}),
+          current_a: 51,
+          rating_basis: 'continuous',
+          series_count: 1,
+          temperature_c: 22,
+          temperature_point: 'battery_cell',
+        },
+      },
+    }).alternatives[0]!;
+  const value = (a: ReturnType<typeof check>, name: string) =>
+    a.checks.find((c) => c.id === 'storage.' + name);
+  const charge = check('charge'),
+    discharge = check('discharge');
+  expect(value(charge, 'current')?.truth).toBe('NO');
+  expect(value(discharge, 'current')?.truth).toBe('YES');
+  expect(value(charge, 'temperature')?.fact_ids).not.toEqual(
+    value(discharge, 'temperature')?.fact_ids,
+  );
+  expect(check('charging').checks).toEqual(check('charging', 'reverse').checks);
+  expect(check('discharging').checks).toEqual(check('discharging', 'forward').checks);
+  expect(check(undefined, 'reverse').checks).toEqual(charge.checks);
+  for (const a of [check(), check('charge', 'forward'), check('discharge', 'reverse')]) {
+    expect(a.holds.some((h) => h.id === 'storage.direction')).toBe(true);
+    for (const k of ['current', 'temperature', 'temperature_point'])
+      expect(value(a, k)).toMatchObject({ truth: 'UNKNOWN', fact_ids: [] });
+    expect(value(a, 'series')).toEqual(value(charge, 'series'));
+  }
+});

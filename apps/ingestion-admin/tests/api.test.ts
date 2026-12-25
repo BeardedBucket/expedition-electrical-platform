@@ -1,12 +1,15 @@
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HttpSourceCaptureAdapter } from '@expedition/ingestion';
+import { HttpSourceCaptureAdapter, LocalSnapshotStore } from '@expedition/ingestion';
 import { IngestionJobService, FileIngestionJobStore } from '@expedition/ingestion-runtime';
 import { verifySyntheticRecord } from '../../../packages/engineering-core/tests/fixtures/verification.js';
+import { layoutPdfSource } from '../../../packages/ingestion/tests/fixtures/layout-pdf.js';
+import { controllerLayoutPdf } from '../../../packages/ingestion/tests/fixtures/controller-layout-pdf.js';
 import { createOperatorApi, type OperatorService } from '../server/api.js';
 import { jobDetail } from '../server/operator-views.js';
 import {
@@ -68,7 +71,7 @@ async function start(
     maintenance,
   );
   servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await listenForOperatorTest(server);
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Missing listening address.');
   return `http://127.0.0.1:${address.port}/api/ingestion/jobs`;
@@ -81,6 +84,170 @@ const post = (url: string, body?: unknown) =>
   });
 
 describe('operator HTTP API and durable DTO boundary', () => {
+  it('keeps pending controller choices available and binds an expanded scope to a fresh source review', async () => {
+    const source = controllerLayoutPdf();
+    const snapshot_store = new LocalSnapshotStore(await root());
+    const service = new IngestionJobService({
+      store: new FileIngestionJobStore(await root()),
+      preparationRequest: () => ({
+        adapter: {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+        policy: { max_captured_candidates: 0, retention_status: 'retained', snapshot_store },
+      }),
+    });
+    const job = await service.createJob({
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: 'fictional.controller',
+      manufacturer: 'Project Fixture, Inc.',
+      product_model: 'CONT-412',
+      official_product_uri: source.requested_uri,
+    });
+    await service.prepareJob(job.id);
+    const url = (await start(service, undefined, maintenanceFixture())) + '/' + job.id;
+    const endpoint = url + '/prepared-consumer-draft';
+    const current: ReturnType<typeof jobDetail> = await (await fetch(url)).json();
+    const view = current.prepared_consumer_review!;
+    const group = view.groups[0]!;
+    const [first, next] = group.ratings.filter((r) => r.quantity === 'charge_power_limit');
+    const scope = {
+      expected_job_version: view.job_version,
+      group_id: group.id,
+      rating_ids: [first!.id],
+      port_ids: [first!.electrical_interface],
+      rationale: 'Examine this one printed voltage class.',
+      withheld_reason: 'Pending separate review of the other class and terminals.',
+    };
+    const scoped = await post(endpoint, scope);
+    expect(scoped.status).toBe(200);
+    const partial: ReturnType<typeof jobDetail> = await scoped.json();
+    expect(partial.prepared_consumer_review?.extension).toMatchObject({
+      rating_ids: [first!.id],
+      port_ids: [first!.electrical_interface],
+      requires_rereview: false,
+    });
+    const authored = partial.authored_review!;
+    const fact = authored.facts.find((f) => f.fact.quantity === 'charge_power_limit')!.fact;
+    const pending = await post(url + '/authored-fact-review', {
+      version: 'authored-fact-review-request.v1',
+      expected_job_version: authored.job_version,
+      expected_snapshot: authored.snapshot,
+      proposal_digest: authored.proposal_digest,
+      actor_label: 'Client label cannot grant authority',
+      decisions: [
+        {
+          fact_id: fact.id,
+          outcome: 'accept',
+          applicability: 'conditional',
+          rationale: 'Only at the printed voltage class.',
+          prior_decision_digest: null,
+        },
+      ],
+    });
+    expect(pending.status).toBe(200);
+    const reviewed: ReturnType<typeof jobDetail> = await pending.json();
+    expect(reviewed.authored_review?.history[0]?.request.actor_label).toBe(
+      'Authenticated test owner',
+    );
+    expect(reviewed.prepared_consumer_review?.extension?.requires_rereview).toBe(true);
+    const add = {
+      ...scope,
+      expected_job_version: reviewed.prepared_consumer_review!.job_version,
+      rating_ids: [next!.id],
+      port_ids: [],
+      rationale: 'Add the other voltage class for fresh review.',
+    };
+    expect((await post(endpoint, add)).status).toBe(409);
+    const response = await post(endpoint, { ...add, acknowledge_rereview: true });
+    expect(response.status).toBe(200);
+    const updated: ReturnType<typeof jobDetail> = await response.json();
+    expect(updated.authored_review!.history).toEqual(reviewed.authored_review!.history);
+    expect(updated.authored_review!.facts.every((r) => !r.review)).toBe(true);
+    expect(updated.authored_review!.facts.map((r) => r.fact)).toContainEqual(fact);
+    expect(
+      updated.authored_review!.facts.filter((r) => r.fact.quantity === 'charge_power_limit'),
+    ).toHaveLength(2);
+    expect(updated.approval).toBeUndefined();
+    expect(updated.finalization).toBeUndefined();
+  });
+
+  it('rechecks source permission and exact version before preparing an unreviewed discharge test', async () => {
+    const source = layoutPdfSource({ testedCapacity: 'complete' });
+    const snapshots = new LocalSnapshotStore(await root());
+    const service = new IngestionJobService({
+      store: new FileIngestionJobStore(await root()),
+      preparationRequest: () => ({
+        adapter: {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+        policy: {
+          max_captured_candidates: 0,
+          retention_status: 'retained',
+          snapshot_store: snapshots,
+        },
+      }),
+    });
+    const created = await service.createJob({
+      ...intake,
+      manufacturer: 'Summit',
+      product_model: 'Z4',
+      manufacturer_part_number: 'ZX-42',
+      official_product_uri: source.requested_uri,
+    });
+    await service.prepareJob(created.id);
+    const principal = vi.fn<() => string | undefined>().mockReturnValue('test-worker');
+    const url = (await start(service, undefined, maintenanceFixture(principal))) + '/' + created.id;
+    const endpoint = url + '/prepared-consumer-draft';
+    const job: ReturnType<typeof jobDetail> = await (await fetch(url)).json();
+    const review = job.prepared_consumer_review!;
+    const group = review.groups.find((g) => g.role === 'battery')!;
+    const rating = group.ratings.find((r) => r.quantity === 'tested_capacity')!;
+    expect(rating).toMatchObject({ value: 80, unit: 'Ah', mode: 'discharge' });
+    const body = {
+      expected_job_version: review.job_version,
+      group_id: group.id,
+      rating_ids: [rating.id],
+      port_ids: [],
+      rationale: 'Compare only the printed discharge test.',
+      withheld_reason: 'No operating or fitted terminal claims.',
+    };
+    const prepare = vi.spyOn(service, 'prepareConsumerDraft');
+    const publication = vi.spyOn(service, 'reviewPublication');
+    expect((await post(url + '/publication-review', { actor_label: 'test-human' })).status).toBe(
+      403,
+    );
+    expect(publication).not.toHaveBeenCalled();
+    expect((await fetch(endpoint)).status).toBe(405);
+    expect((await post(endpoint, { ...body, actor_label: 'test-human' })).status).toBe(403);
+    expect(prepare).not.toHaveBeenCalled();
+    principal.mockReturnValue('test-human');
+    expect((await post(endpoint, { ...body, value: 999 })).status).toBe(400);
+    expect((await service.getJob(created.id)).authored_draft_imports).toBeUndefined();
+    const response = await post(endpoint, body);
+    expect(response.status).toBe(200);
+    expect(prepare).toHaveBeenLastCalledWith(created.id, body);
+    const updated = await response.json();
+    expect(updated.prepared_consumer_review).toBeUndefined();
+    expect(updated.authored_review.history).toEqual([]);
+    expect(updated.authored_review.draft.facts).toContainEqual(
+      expect.objectContaining({
+        quantity: 'tested_capacity',
+        basis: 'measurement',
+        normalized: { value: 80, unit: 'Ah' },
+      }),
+    );
+    expect((await post(endpoint, body)).status).toBe(409);
+    const saved = await service.getJob(created.id);
+    expect(saved.authored_draft_imports).toHaveLength(1);
+    expect(saved.approval).toBeUndefined();
+    expect(saved.finalization_request).toBeUndefined();
+  });
+
   it('authorizes explicit batch recovery before invoking any child operation', async () => {
     const batchId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
     const principal = vi.fn<() => string | undefined>().mockReturnValue(undefined);
@@ -208,7 +375,7 @@ describe('operator HTTP API and durable DTO boundary', () => {
       products: [],
     }));
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await listenForOperatorTest(server);
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No address');
     const response = await fetch('http://127.0.0.1:' + address.port + '/api/ingestion/suggestions');
@@ -830,6 +997,8 @@ describe('operator HTTP API and durable DTO boundary', () => {
     expect(config.batchRoot).toBe(customBatchRoot);
     const service = await createProductionOperatorService(config);
     expect(service).toHaveProperty('jobService');
+    expect(service.prepareConsumerDraft).toBeTypeOf('function');
+    expect(service.reviewPublication).toBeTypeOf('function');
     const retained = vi
       .spyOn(service.jobService, 'authoredSourceBytes')
       .mockResolvedValue({ bytes: new Uint8Array([1, 2]), media_type: 'application/pdf' });
@@ -858,6 +1027,66 @@ describe('operator HTTP API and durable DTO boundary', () => {
     expect(config.canonicalRoot).toContain('reserved');
     const service = await createProductionOperatorService(config);
     expect((await service.createJob(intake)).state).toBe('created');
+  });
+
+  it('reloads reviewed distribution scopes, preserves old captures and fails closed on malformed replacements', async () => {
+    const testRoot = await root();
+    const config = operatorConfiguration({ INGESTION_REPOSITORY_ROOT: testRoot });
+    await mkdir(config.profileRoot, { recursive: true });
+    const file = join(config.profileRoot, 'distribution.json');
+    const source = layoutPdfSource({ publicationLines: ['QA-009 REV H'] });
+    const profile = {
+      schema_version: '1.2',
+      id: 'test.distribution',
+      manufacturer: 'Synthetic',
+      publisher: 'Synthetic',
+      profile_status: 'proposed',
+      official_domains: [new URL(source.final_uri).hostname],
+      strategies: [],
+      provenance: {
+        source_artifact: 'Synthetic domain review',
+        observed_source_content_hash: 'sha256:' + 'a'.repeat(64),
+      },
+    };
+    const capture = vi
+      .spyOn(HttpSourceCaptureAdapter.prototype, 'capture')
+      .mockResolvedValue({ status: 'success', source, issues: [] });
+    await writeFile(file, JSON.stringify(profile));
+    const service = await createProductionOperatorService(config);
+    const prepare = async () => {
+      const job = await service.jobService.createJob({
+        schema_version: '1.0',
+        artifact_kind: 'product_intake',
+        id: 'test.distribution',
+        manufacturer: profile.manufacturer,
+        product_model: 'EX-42',
+        official_product_uri: source.requested_uri,
+      });
+      return service.jobService.prepareJob(job.id);
+    };
+    const publication = (job: Awaited<ReturnType<typeof prepare>>) => {
+      if (job.preparation?.status !== 'review_ready')
+        throw Error('Expected an isolated fixture preparation');
+      return job.preparation.bridge.publications?.[0];
+    };
+    expect(publication(await prepare())?.distribution).toBe('submitted_source');
+    await writeFile(file, JSON.stringify({ ...profile, profile_status: 'reviewed' }));
+    const reviewed = await prepare();
+    expect(publication(reviewed)).toMatchObject({
+      distribution: 'reviewed_profile',
+      distributor: 'Synthetic',
+    });
+    expect(publication(reviewed)?.issuer).toBeUndefined();
+    const store = new FileIngestionJobStore(config.jobRoot);
+    const prior = await store.loadVersioned(reviewed.id);
+    await writeFile(file, '{}');
+    const failed = await prepare();
+    expect(failed.state).toBe('preparation_failed');
+    expect(failed.error?.message).toContain('Invalid manufacturer acquisition profile');
+    expect(capture).toHaveBeenCalledTimes(2);
+    await writeFile(file, JSON.stringify(profile));
+    expect(publication(await prepare())?.distribution).toBe('submitted_source');
+    expect(await store.loadVersioned(reviewed.id)).toEqual(prior);
   });
 
   it('reads current publisher evidence for fresh jobs from the configured local catalog', async () => {

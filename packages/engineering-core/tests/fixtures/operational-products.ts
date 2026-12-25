@@ -145,6 +145,8 @@ export function completeSyntheticEnergyFixture(
   standardsPlan?: StandardsPlan,
   projectDefault?: ProjectDefaultPolicy,
   conditionalCharge = false,
+  // Deliberately keep the logical identity stable as installation evidence changes.
+  termination?: 'unknown' | 'identified' | 'incompatible',
 ) {
   const battery = syntheticFunctionalProduct(
     'battery',
@@ -187,16 +189,18 @@ export function completeSyntheticEnergyFixture(
         basis: 'protection',
       },
     ],
-    [
-      {
-        id: 'BATT',
-        label: 'Project bidirectional terminal group',
-        domain: 'dc',
-        direction: 'bidirectional',
-        voltage_v: { min: voltage * 0.8, max: voltage * 1.2 },
-        source_fact_ids: [],
-      },
-    ],
+    termination
+      ? []
+      : [
+          {
+            id: 'BATT',
+            label: 'Project bidirectional terminal group',
+            domain: 'dc',
+            direction: 'bidirectional',
+            voltage_v: { min: voltage * 0.8, max: voltage * 1.2 },
+            source_fact_ids: [],
+          },
+        ],
   );
   battery.electrical = { nominal_voltage_v: voltage };
   battery.battery = { nominal_capacity_ah: capacity, nominal_energy_wh: voltage * capacity };
@@ -223,6 +227,43 @@ export function completeSyntheticEnergyFixture(
       max_parallel: 1,
       observations: ['Project-authored operating assumptions in this fixture.'],
     };
+  }
+  if (termination && termination !== 'unknown') {
+    const ids = battery.engineering_profile!.functional_model!.functions[0]!.source_fact_ids;
+    const reversed = termination === 'incompatible';
+    const installation: Pick<
+      ComponentLibraryRecord,
+      'connection_points' | 'physical_connection_model'
+    > = {
+      connection_points: [{ id: 'lead.a' }, { id: 'lead.b' }],
+      physical_connection_model: {
+        version: 'physical-connection-model.v1',
+        terminals: [
+          {
+            point_id: 'lead.a',
+            label: null,
+            conductor: reversed ? 'negative' : 'positive',
+            source_fact_ids: ids,
+          },
+          {
+            point_id: 'lead.b',
+            label: null,
+            conductor: reversed ? 'positive' : 'negative',
+            source_fact_ids: ids,
+          },
+        ],
+        groups: [
+          {
+            id: 'pair',
+            domain: 'dc',
+            port_id: 'function.battery',
+            terminal_ids: ['lead.a', 'lead.b'],
+            source_fact_ids: ids,
+          },
+        ],
+      },
+    };
+    Object.assign(battery, installation);
   }
   battery.verification_status = 'verified';
   const reviewedBattery = verifySyntheticRecord(
@@ -605,7 +646,7 @@ export function completeSyntheticEnergyFixture(
     )!;
     const b = c.bindings.find((b) =>
       role.role.id === 'storage'
-        ? b.witness.interfaces.dc === 'source.batt'
+        ? b.witness.interfaces.dc === (termination ? 'function.battery' : 'source.batt')
         : b.witness.interfaces.input ===
             (charging!.kind === 'vehicle' ? 'source.in' : 'source.in') &&
           b.witness.interfaces.dc === 'source.batt',
@@ -613,7 +654,12 @@ export function completeSyntheticEnergyFixture(
     if (!b) throw Error('Synthetic exact source binding missing ' + role.role.id);
     return { role_id: role.role.id, component_id: c.component_id, binding_id: b.id };
   });
-  const handoff = bindProductSelection(selection, choices, { functional_engineering: functional });
+  const handoff = bindProductSelection(selection, choices, {
+    functional_engineering: functional,
+    ...(termination
+      ? { fitted_wiring: { connection_requirement_basis: 'bound-component-ports.v1' as const } }
+      : {}),
+  });
   const input = structuredClone(handoff.input) as Mutable<WholeSystemEvaluationInput>;
   input.architecture.installation.component_instances!.push({
     id: 'fuse',

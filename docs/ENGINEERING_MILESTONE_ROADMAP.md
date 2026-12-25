@@ -28,6 +28,13 @@ governs acceptance and authority.
 
 ## Work within the milestone
 
+Apply [Architecture Regression Prevention](ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
+throughout PR #91 and every subsequent milestone. Keep the decision and
+dependency changes, minimum evidence, permanent tests and remaining proof
+with each checkpoint and continuation. Reconcile independent decisions and
+explain exclusions at the single integrated gate. Missing applicable proof
+keeps that gate open.
+
 1. Freeze expected decisions before comparing current preparation. For every
    family, name the production consumer and identify each required input, its
    owner and its published or fitted scope. Reconcile the full retained cohort
@@ -76,3 +83,27 @@ decisions, proof, downstream work and retest. Source, project and review inputs
 and test failures remain milestone obligations. Production approval, live
 verification, policy activation and installation certification retain their own
 authority boundaries.
+
+### Evidence architecture within the integrated gate
+
+Audit [all 36 families](ENGINEERING_EVIDENCE_DEPENDENCIES.md) from retained
+observations to the first comparison and independent fitted obligations.
+Carry provenance, scope and missing premises through selection and system
+construction. Track regression evidence per identity, distinguish source-only
+retention from supported electrical use, and require selective withdrawals
+without loss of unrelated checks. Exposed inputs remain regression material.
+Only a new signed freeze with fresh unseen inputs can supply blind evidence.
+The current incomplete attempt, original cases, human authority requirements
+and single acceptance decision stay in force.
+
+## Logical design and installation evidence
+
+The single acceptance gate requires distinct evidence of logical design, operational engineering, physical installation and fitted verification. Demonstrate selection and construction with unknown termination, independent mission results and selective effects of physical conflicts, fitted observations and withdrawal. Keep each unresolved required outcome open.
+
+Demonstrate ordinary construction from project requests and permitted evidence alone. Include partial role results, independent comparisons under a held aggregate, withdrawal and restoration, and the separate evidence required for actual circuit and fitted decisions. A script-selected port or assumed tracker does not prove this capability.
+
+## Reversible ingestion assistance within the integrated gate
+
+Keep deterministic offline operation and a no-provider build mandatory. For optional interpretation follow [the architecture boundary](ARCHITECTURE.md#optional-interpretation). Require paired unchanged-input evidence, dependency-specific withdrawals, genuine fallback, publication scope and independent human authority. Withhold expansion until independently demonstrated useful recovery or error detection without unsupported credit. Keep exposed regression, fresh blind qualification and owner acceptance distinct. No expenditure or approval is implied by development authorization.
+
+Require a new source-backed offer with the complete automatic baseline enabled and a trace to its dependent comparison. Report separately a new obligation, a changed outcome, a held observation and a masked restoration. Verify the fictional lifecycle across a restart without provider access. Carry the unresolved product, publication and installation premises into the single acceptance gate.

@@ -15,6 +15,7 @@ import {
   BATTERY_SYSTEM_NOMINAL_INTERPRETER,
   OPERATING_ROW_INTERPRETER,
   ENGINEERING_RATING_INTERPRETER,
+  DETAILED_RATING_INTERPRETER,
   recognizeBatteryProtectionRating,
   recognizeBatterySystemNominal,
   recognizePublicationRating,
@@ -1166,7 +1167,8 @@ export const replaySemanticAssertion = (
   stored: SemanticAssertion,
 ): SemanticAssertion | undefined => {
   const interpreter = stored.rule.interpreter;
-  if (interpreter === ENGINEERING_RATING_INTERPRETER) return recognizeEngineeringRating(fact);
+  if (interpreter === ENGINEERING_RATING_INTERPRETER || interpreter === DETAILED_RATING_INTERPRETER)
+    return recognizeEngineeringRating(fact);
   if (interpreter === OPERATING_ROW_INTERPRETER) return recognizeOperatingRow(fact);
   if (interpreter === BATTERY_NAMEPLATE_INTERPRETER) return recognizeBatteryNameplate(fact, peers);
   if (interpreter === PUBLICATION_RATING_INTERPRETER)

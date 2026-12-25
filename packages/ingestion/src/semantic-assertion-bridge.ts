@@ -21,6 +21,7 @@ import {
   BATTERY_SYSTEM_NOMINAL_INTERPRETER,
   OPERATING_ROW_INTERPRETER,
   ENGINEERING_RATING_INTERPRETER,
+  DETAILED_RATING_INTERPRETER,
   isPublicationRatingInterpreter,
   publicationRatingContext,
   recognizeBatteryProtectionRating,
@@ -123,6 +124,7 @@ export const buildSemanticAssertionProposals = (
       assertion.rule.interpreter !== BATTERY_SYSTEM_NOMINAL_INTERPRETER &&
       assertion.rule.interpreter !== OPERATING_ROW_INTERPRETER &&
       assertion.rule.interpreter !== ENGINEERING_RATING_INTERPRETER &&
+      assertion.rule.interpreter !== DETAILED_RATING_INTERPRETER &&
       !assertion.review_required_reasons.includes('qualifier_context_unresolved') &&
       !assertion.review_required_reasons.includes('battery_property_owner_required') &&
       !assertion.review_required_reasons.includes('competing_source_units') &&
@@ -198,7 +200,8 @@ export const buildSemanticAssertionProposals = (
       provenance: {
         method: 'rule' as const,
         rule_version:
-          a.rule.interpreter === ENGINEERING_RATING_INTERPRETER
+          a.rule.interpreter === ENGINEERING_RATING_INTERPRETER ||
+          a.rule.interpreter === DETAILED_RATING_INTERPRETER
             ? ENGINEERING_RATING_BRIDGE_REVISION
             : a.rule.interpreter === OPERATING_ROW_INTERPRETER
               ? OPERATING_ROW_BRIDGE_REVISION

@@ -1,3 +1,4 @@
+import { supportsPreparation } from '@expedition/ingestion';
 import {
   artifactDigest,
   artifactReference,
@@ -176,12 +177,7 @@ export function rebuildHumanPreparation(
   const structuralReview = facts.some(
     (fact) => fact.human_source?.statement.mapping?.kind === 'component_structure',
   );
-  const sourceContractV13 =
-    original.preparation_revision === 'engineering-ingestion-contract.v13' ||
-    original.preparation_revision === 'engineering-ingestion-contract.v14' ||
-    original.preparation_revision === 'engineering-ingestion-contract.v15' ||
-    original.preparation_revision === 'engineering-ingestion-contract.v16' ||
-    original.preparation_revision === 'engineering-ingestion-contract.v17';
+  const sourceContractV13 = supportsPreparation(original.preparation_revision, 13);
   const sourceContractV12 =
     sourceContractV13 || original.preparation_revision === 'engineering-ingestion-contract.v12';
   const sourceContractV11 =
@@ -221,6 +217,8 @@ export function rebuildHumanPreparation(
     sourceContractV11,
     sourceContractV12,
     sourceContractV13,
+    supportsPreparation(original.preparation_revision, 18),
+    supportsPreparation(original.preparation_revision, 18),
   );
   const inputSnapshot = reviewedSemanticInputSnapshot({
     intake: original.intake,
@@ -292,6 +290,7 @@ export function rebuildHumanPreparation(
       });
     }
   const bridge = buildProductionProductCandidate({
+    document_extractions: original.document_extractions,
     preparation_revision: original.preparation_revision,
     intake: original.intake,
     captures: original.captures,

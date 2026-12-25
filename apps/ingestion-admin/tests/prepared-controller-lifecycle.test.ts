@@ -1,0 +1,1000 @@
+// @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { it } from 'vitest';
+import {
+  LocalSnapshotStore,
+  productReviewPlan,
+  prepareInterpretationRequest,
+  type LocalInterpretation,
+  artifactReference,
+  reviewPackageSnapshot,
+  type AuthoredAdmissionRequest,
+} from '@expedition/ingestion';
+import {
+  createMaintenanceAuthority,
+  FileIngestionJobStore,
+  IngestionJobService,
+} from '@expedition/ingestion-runtime';
+import {
+  validateComponentLibraryRecord,
+  type ComponentLibraryRecord,
+} from '@expedition/engineering-core';
+import { generateArchitectures } from '@expedition/engineering-core/architecture-generation';
+import {
+  bindProductSelection,
+  evaluateProductSelection,
+} from '@expedition/engineering-core/product-selection';
+import {
+  evaluateInstalledSystem,
+  functionalCheckStatus,
+  type FunctionalEngineeringContext,
+} from '@expedition/engineering-core/engineering-passport';
+import { captureEngineeringProof } from '../../../packages/engineering-core/tests/fixtures/engineering-proof.js';
+import { syntheticFunctionalProduct } from '../../../packages/engineering-core/tests/fixtures/operational-products.js';
+import { verifySyntheticRecord } from '../../../packages/engineering-core/tests/fixtures/verification.js';
+import { controllerLayoutPdf } from '../../../packages/ingestion/tests/fixtures/controller-layout-pdf.js';
+import type { jobDetail } from '../server/operator-views.js';
+
+// Ordinary tests can run before the server build. The final-build receipt
+// requires the emitted module itself. A missing build must fail, never fall
+// back to source. Use the package exports for runtime and engineering in both.
+const built = process.env.EEP_TEST_BUILT_OPERATOR === '1';
+const moduleFile = built ? 'dist/server/api.js' : 'server/api.ts';
+const operatorURL = new URL('../' + moduleFile, import.meta.url);
+const moduleBytes = await readFile(operatorURL);
+const { createOperatorApi }: typeof import('../server/api.js') = built
+  ? await import(/* @vite-ignore */ '../' + moduleFile)
+  : await import('../server/api.js');
+const execution = {
+  mode: built ? 'built_operator' : 'source_operator',
+  file: 'apps/ingestion-admin/' + moduleFile,
+  bytes: moduleBytes.length,
+  sha256: createHash('sha256').update(moduleBytes).digest('hex'),
+};
+
+type Detail = ReturnType<typeof jobDetail>;
+type Preview = Awaited<ReturnType<IngestionJobService['previewAuthoredProductAdmission']>>;
+type Verification = Awaited<ReturnType<IngestionJobService['engineeringVerificationPreview']>>;
+const roles = [
+  'source_reviewer',
+  'product_reviewer',
+  'corpus_maintainer',
+  'engineering_verifier',
+] as const;
+type Actor = (typeof roles)[number];
+const label = (id: Actor) => 'Fictional test ' + id;
+function component(raw: unknown) {
+  const parsed = validateComponentLibraryRecord(raw);
+  if (!parsed.ok) throw Error(parsed.errors.join(', '));
+  return parsed.value;
+}
+const input = 'charge_controller.input',
+  battery = 'charge_controller.battery',
+  load = 'charge_controller.load';
+
+// Each control starts from the same fictional publication in a different store.
+// Withdrawal supersedes one review before approval. It never edits a verified record.
+async function runOperator(
+  scope:
+    | 'passage'
+    | 'withdraw-passage'
+    | 'restore-passage'
+    | 'logical'
+    | 'partial'
+    | 'expanded'
+    | 'withdraw'
+    | 'sides'
+    | 'without-input',
+) {
+  const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
+  const canonical = join(root, 'canonical');
+  const sides = scope === 'sides' || scope === 'without-input';
+  const nominate = scope.endsWith('passage');
+  const source = controllerLayoutPdf(
+    sides ? 'charger-sides' : 'equal-outputs',
+    nominate ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' } : {},
+  );
+  const service = new IngestionJobService({
+    store: new FileIngestionJobStore(join(root, 'jobs')),
+    preparationRequest: () => ({
+      adapter: {
+        async capture() {
+          return { status: 'success', source, issues: [] };
+        },
+      },
+      policy: {
+        max_captured_candidates: 0,
+        retention_status: 'retained',
+        snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
+      },
+    }),
+  });
+  let actor: Actor = 'source_reviewer';
+  const authority = createMaintenanceAuthority({
+    corpusId: 'fictional-controller-test',
+    principals: roles.map((id) => ({ id, kind: 'human', auditLabel: label(id) })),
+    grants: roles.map((role) => ({ principalId: role, role, resource: { kind: 'job' } })),
+  });
+  const server = createOperatorApi(service, undefined, undefined, canonical, undefined, {
+    authority,
+    resolvePrincipal: () => actor,
+  });
+  try {
+    await mkdir(canonical);
+    const job = await service.createJob({
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: 'fictional.controller',
+      manufacturer: 'Project Fixture, Inc.',
+      product_model: sides ? 'DD-130-A' : 'CONT-412',
+      ...(sides ? { manufacturer_part_number: 'DD-130' } : {}),
+      official_product_uri: source.requested_uri,
+    });
+    const prepared = (await service.prepareJob(job.id)).preparation;
+    assert(prepared?.status === 'review_ready');
+    let replayProof;
+    if (nominate) {
+      const store = new FileIngestionJobStore(join(root, 'jobs'));
+      const before = await store.loadVersioned(job.id);
+      const automatic = productReviewPlan(prepared);
+      assert(
+        !automatic.groups.some((g) =>
+          g.ratings.some((r) => r.quantity === 'ambient_temperature_range'),
+        ),
+      );
+      const doc = prepared.document_extractions[0]!;
+      const capture = doc.source_capture.digest;
+      const locators = doc.blocks
+        .filter((b) => b.kind === 'text_block' && b.content?.includes('Ambient operating'))
+        .map((b) => b.locator.path!);
+      const { input, digest } = prepareInterpretationRequest(prepared, capture, locators);
+      const packet: LocalInterpretation = {
+        kind: 'local-replay.v1',
+        capture,
+        locators,
+        response: JSON.stringify({
+          version: 'interpretation.v1',
+          request_digest: digest,
+          suggestions: [
+            {
+              model: input.model,
+              quantity: 'ambient_temperature_range',
+              unit: 'degC',
+              value: { max: 44, min: -12 },
+              basis: 'operating',
+              direction: 'none',
+              domain: 'none',
+              mode: 'all',
+              conditions: [],
+              citations: locators,
+            },
+          ],
+        }),
+      };
+      const augmented = productReviewPlan(prepared, { replay: packet });
+      assert.equal(
+        augmented.interpretation?.incremental.length,
+        1,
+        JSON.stringify(augmented.interpretation),
+      );
+      await assert.rejects(
+        service.stagePassageReplay(job.id, before.version, {
+          ...packet,
+          response: packet.response.replace('44', '43'),
+        }),
+      );
+      await service.stagePassageReplay(job.id, before.version, packet);
+      await assert.rejects(service.stagePassageReplay(job.id, before.version, packet));
+      const reopened = await new FileIngestionJobStore(join(root, 'jobs')).loadVersioned(job.id);
+      assert.notEqual(reopened.version, before.version);
+      assert.deepEqual(reopened.job.preparation, before.job.preparation);
+      assert.equal(reopened.job.authored_draft_imports, undefined);
+      assert(!reopened.job.approval);
+      const stored = reopened.job.passage_replays![0]!;
+      assert.deepEqual(stored.packet, packet);
+      assert.deepEqual(
+        productReviewPlan(reopened.job.preparation!, { replay: stored.packet }),
+        augmented,
+      );
+      replayProof = {
+        automatic: automatic.groups,
+        stored,
+        input,
+        report: augmented.interpretation,
+      };
+    }
+    const disputed = prepared.document_extractions.flatMap((d) =>
+      d.blocks.filter(
+        (b) => b.kind === 'text_block' && b.content?.includes('load overload at 125%'),
+      ),
+    );
+    if (!sides)
+      assert.deepEqual(
+        disputed.map((b) => b.content),
+        [
+          'CONT-412 load overload at 125%: disconnect after 60 s.',
+          'CONT-412 load overload at 125%: disconnect after 10 s.',
+        ],
+      );
+    await listenForOperatorTest(server);
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/api/ingestion/jobs/' + job.id;
+    const audit: { actor: Actor; path: string; body: unknown; status: number; error?: unknown }[] =
+      [];
+    // The role comes from this test's isolated authentication boundary, never the JSON body.
+    async function request<T = Detail>(
+      as: Actor,
+      path: string,
+      body?: unknown,
+      status = 200,
+    ): Promise<T> {
+      actor = as;
+      const response = await fetch(
+        url + path,
+        body === undefined
+          ? {}
+          : {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            },
+      );
+      const payload = await response.json();
+      assert.equal(response.status, status, path + ' ' + JSON.stringify(payload).slice(0, 500));
+      audit.push({
+        actor,
+        path,
+        body,
+        status: response.status,
+        ...(!response.ok ? { error: payload } : {}),
+      });
+      return payload as T;
+    }
+    const view = (await request('source_reviewer', '')).prepared_consumer_review!;
+    const group = view.groups[0]!;
+    assert(group, 'A supported statement group is required from this publication.');
+    assert.equal(group.model, sides ? 'DD-130-A' : 'CONT-412');
+    const charging = group.ratings.filter((r) => r.electrical_interface === battery);
+    const loadCurrent = group.ratings.find((r) => r.quantity === 'rated_discharge_current')!;
+    if (sides) {
+      assert.deepEqual(group.ratings.map((r) => r.quantity).sort(), [
+        'input_voltage_range',
+        'output_voltage_range',
+      ]);
+      assert.deepEqual(
+        group.ports.map((p) => p.id),
+        [input, battery],
+      );
+    } else {
+      assert.equal(group.ratings.length, nominate ? 5 : 4);
+      assert.equal(charging.length, 3);
+      assert.equal(charging.find((r) => r.quantity === 'rated_charge_current')!.value, 30);
+      assert.equal(loadCurrent.requires_port, load);
+      assert.equal(loadCurrent.value, 30);
+      assert.deepEqual(
+        charging
+          .filter((r) => r.quantity === 'charge_power_limit')
+          .map((r) => [r.value, r.unit, r.conditions])
+          .sort(),
+        [
+          [390, 'W', [{ key: 'battery_voltage_v', value: 12, unit: 'V' }]],
+          [780, 'W', [{ key: 'battery_voltage_v', value: 24, unit: 'V' }]],
+        ],
+      );
+    }
+    const disputedReason = sides
+      ? 'No current or power authorized by voltage evidence.'
+      : 'The 125% load disconnect times conflict (10 s and 60 s). No overload permission or timing is asserted.';
+    const first = await request('source_reviewer', '/prepared-consumer-draft', {
+      expected_job_version: view.job_version,
+      group_id: group.id,
+      port_ids: scope === 'logical' ? [] : [input, battery],
+      rating_ids: (sides
+        ? group.ratings
+        : nominate
+          ? [
+              ...charging,
+              ...group.ratings.filter((r) => r.quantity === 'ambient_temperature_range'),
+            ]
+          : charging
+      ).map((r) => r.id),
+      rationale: sides
+        ? 'Inspect both independently sourced DC operating ranges.'
+        : 'Only PV input and charging output. Review both printed nominal classes independently.',
+      withheld_reason: sides
+        ? disputedReason
+        : 'This first selection excludes the load output. A separate decision on it is required. ' +
+          disputedReason,
+    });
+    const partial = first.authored_review!;
+    const pendingScope = (await service.getJob(job.id)).authored_draft_imports!.at(-1)!.proposal
+      .source_coverage!;
+    if (!sides) assert(pendingScope.dispositions.length > 0);
+    assert(pendingScope.dispositions.every((row) => row.outcome === 'unresolved'));
+    assert(!partial.facts.some((f) => f.fact.quantity === 'rated_discharge_current' || f.review));
+    assert(
+      partial.facts.some(
+        (f) => f.fact.quantity === (sides ? 'input_voltage_range' : 'rated_charge_current'),
+      ),
+    );
+    const selected =
+      nominate || scope === 'logical' || scope === 'partial' || sides
+        ? first
+        : await request('source_reviewer', '/prepared-consumer-draft', {
+            expected_job_version: first.prepared_consumer_review!.job_version,
+            group_id: group.id,
+            port_ids: [load],
+            rating_ids: [loadCurrent.id],
+            rationale: 'Include the separate load output at the printed rated current only.',
+            withheld_reason: disputedReason,
+          });
+    const authored = selected.authored_review!;
+    const review = (row: typeof authored, decisions: unknown[]) =>
+      request('source_reviewer', '/authored-fact-review', {
+        version: 'authored-fact-review-request.v1',
+        expected_job_version: row.job_version,
+        expected_snapshot: row.snapshot,
+        proposal_digest: row.proposal_digest,
+        actor_label: label('source_reviewer'),
+        decisions,
+      });
+    const reviewed = (
+      await review(
+        authored,
+        authored.facts.map(({ fact }) => ({
+          fact_id: fact.id,
+          outcome: 'accept',
+          applicability: fact.conditions.length ? 'conditional' : 'exact_model',
+          rationale:
+            'Fictional fixture. Accept ' +
+            fact.quantity +
+            ' only at the stated interface, duty and printed conditions.',
+          prior_decision_digest: null,
+        })),
+      )
+    ).authored_review!;
+    const prepareApproval = async (row: typeof authored) => {
+      const base: AuthoredAdmissionRequest = {
+        expected_job_version: row.job_version,
+        review_snapshot: row.snapshot,
+        proposal_digest: row.proposal_digest,
+      };
+      const preview = (selection: AuthoredAdmissionRequest) =>
+        request<Preview>('product_reviewer', '/authored-admission-preview', selection);
+      const open = await preview(base);
+      const selection: AuthoredAdmissionRequest = open.unacknowledgedChecks.length
+        ? {
+            ...base,
+            engineering_scope: {
+              version: 'reviewed-engineering-scope.v1',
+              exclusions: [],
+              held_checks: open.unacknowledgedChecks.map((check) => ({
+                check,
+                rationale:
+                  'No reviewed evidence for ' +
+                  check +
+                  ' in the selected fictional scope. Keep this check held.',
+              })),
+            },
+          }
+        : base;
+      const ready = await preview(selection);
+      assert.deepEqual(
+        [...ready.pendingRoles, ...ready.pendingFacts, ...ready.unacknowledgedChecks],
+        [],
+      );
+      const { selection: fields, reviewPackage } = ready;
+      return {
+        preview: ready,
+        consent: {
+          authored_admission: selection,
+          approval: {
+            schema_version: '1.0',
+            artifact_kind: 'approval',
+            id: fields.id,
+            review_package: artifactReference('review_package', reviewPackage),
+            review_package_snapshot: reviewPackageSnapshot(reviewPackage),
+            semantic_snapshot: reviewPackage.semantic_snapshot,
+            reviewer_id: label('product_reviewer'),
+            decision: 'approved',
+            reviewed_at: new Date().toISOString(),
+            promotion_decisions: {
+              approved_fields: fields.approved_fields,
+              evidence_acknowledged: true,
+              product_role: fields.product_role,
+              category: fields.category,
+              topology_evidence: fields.topology_evidence,
+            },
+          },
+        },
+      };
+    };
+    const before = await prepareApproval(reviewed);
+    let current = before;
+    if (
+      scope === 'withdraw' ||
+      scope === 'without-input' ||
+      scope === 'withdraw-passage' ||
+      scope === 'restore-passage'
+    ) {
+      const target = reviewed.facts.find((f) =>
+        nominate
+          ? f.fact.quantity === 'ambient_temperature_range'
+          : sides
+            ? f.fact.quantity === 'input_voltage_range'
+            : f.fact.quantity === 'charge_power_limit' && f.fact.normalized.value === 390,
+      )!;
+      const after = (
+        await review(reviewed, [
+          {
+            fact_id: target.fact.id,
+            outcome: 'defer',
+            applicability: 'ambiguous',
+            rationale: nominate
+              ? 'Withdraw the operating envelope only.'
+              : sides
+                ? 'Withdraw only the input interval.'
+                : 'Withdraw only the lower voltage class for this controlled comparison.',
+            prior_decision_digest: target.review!.decision_digest,
+          },
+        ])
+      ).authored_review!;
+      const unchanged = (row: typeof authored) =>
+        row.facts
+          .filter((f) => f.fact.id !== target.fact.id)
+          .map((f) => [f.fact.id, f.review?.decision_digest]);
+      assert.deepEqual(unchanged(after), unchanged(reviewed));
+      await request('product_reviewer', '/review/approve', before.consent, 409);
+      assert(!(await service.getJob(job.id)).approval);
+      current = await prepareApproval(after);
+      assert.notEqual(
+        current.consent.approval.review_package_snapshot,
+        before.consent.approval.review_package_snapshot,
+      );
+      // Updating a version token must not let old product consent cover altered facts.
+      await request(
+        'product_reviewer',
+        '/review/approve',
+        { ...current.consent, approval: before.consent.approval },
+        409,
+      );
+      assert(!(await service.getJob(job.id)).approval);
+      if (scope === 'restore-passage') {
+        const restored = (
+          await review(after, [
+            {
+              fact_id: target.fact.id,
+              outcome: 'accept',
+              applicability: 'exact_model',
+              rationale: 'Recheck the named operating envelope on this exact version.',
+              prior_decision_digest: after.facts.find((f) => f.fact.id === target.fact.id)!.review!
+                .decision_digest,
+            },
+          ])
+        ).authored_review!;
+        assert.deepEqual(unchanged(restored), unchanged(reviewed));
+        current = await prepareApproval(restored);
+      }
+    }
+    assert.deepEqual(await readdir(canonical), []);
+    await request('product_reviewer', '/review/approve', current.consent);
+    assert.deepEqual(await readdir(canonical), []);
+    const admitted = await request('corpus_maintainer', '/finalize', { write: true });
+    assert.equal(admitted.finalization?.write_status, 'written');
+    const path = '/engineering-verification';
+    const pending = await request<Verification>('engineering_verifier', path);
+    assert.equal(pending.current, false);
+    const verification = {
+      expected_snapshot: pending.snapshot,
+      operator_label: label('engineering_verifier'),
+    };
+    await request('product_reviewer', path, verification, 403);
+    await request(
+      'engineering_verifier',
+      path,
+      { ...verification, expected_snapshot: 'sha256:' + '0'.repeat(64) },
+      409,
+    );
+    assert(!(await request<Verification>('engineering_verifier', path)).current);
+    const verified = await request<Verification>('engineering_verifier', path, verification);
+    assert.equal(verified.current, true);
+    const profile = component(verified.record).engineering_profile!.source_specification!;
+    assert(profile.holds.some((note) => note.includes(disputedReason)));
+    const facts = profile.facts;
+    if (sides) {
+      assert.equal(facts.filter((f) => f.quantity === 'output_voltage_range').length, 1);
+    } else {
+      assert.equal(
+        facts.filter((f) => f.quantity === 'rated_discharge_current').length,
+        nominate || scope === 'logical' || scope === 'partial' ? 0 : 1,
+      );
+      assert.equal(
+        facts.filter((f) => f.quantity === 'charge_power_limit').length,
+        scope === 'withdraw' ? 1 : 2,
+      );
+      assert(!facts.some((f) => /overload|timing/i.test(f.quantity)));
+    }
+    return {
+      scope,
+      ...(replayProof ? { replayProof } : {}),
+      source_digest: source.content_hash,
+      disputed,
+      group,
+      partial: partial.draft,
+      pendingScope,
+      history: admitted.authored_review!.history,
+      audit,
+      preview: current.preview,
+      finalization: admitted.finalization,
+      pending,
+      verified,
+    };
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+// Only the companion battery uses a synthetic event. The controller and its
+// PV path come intact from the operator. P/I defines this test's requested
+// DC boundary voltage. It cannot establish the nominal class by itself.
+function connect(
+  controller: ComponentLibraryRecord,
+  {
+    ambient,
+    volts = 12,
+    watts = 390,
+    current = 30,
+    vehicle = false,
+    requestedInput,
+    legacyPower,
+    efficiency,
+    omitClass = false,
+    loadCurrent,
+  }: {
+    ambient?: number | null;
+    volts?: number;
+    watts?: number;
+    current?: number;
+    vehicle?: boolean;
+    requestedInput?: number;
+    legacyPower?: boolean;
+    efficiency?: number;
+    omitClass?: boolean;
+    loadCurrent?: number;
+  } = {},
+) {
+  const fn = controller.engineering_profile!.functional_model!.functions.find(
+    (f) => f.kind === 'charge_controller',
+  )!;
+  const inlet = fn.interfaces.find((i) => i.role === 'input')!.port_id;
+  const outlet = fn.interfaces.find((i) => i.role === 'battery')!.port_id;
+  const path = controller.power_paths?.find((p) => p.from_port === inlet && p.to_port === outlet);
+  assert(path);
+  const operating = { min: volts - 2, max: volts + 4 };
+  const record = syntheticFunctionalProduct(
+    'battery',
+    [
+      {
+        quantity: 'operating_voltage_range',
+        value: operating,
+        unit: 'V',
+        direction: 'bidirectional',
+      },
+    ],
+    [
+      {
+        id: 'BATT',
+        label: 'Fictional battery terminal',
+        domain: 'dc',
+        direction: 'bidirectional',
+        voltage_v: operating,
+        source_fact_ids: [],
+      },
+    ],
+  );
+  const companion = verifySyntheticRecord({
+    ...record,
+    electrical: { nominal_voltage_v: volts },
+    verification_status: 'verified' as const,
+  });
+  const context: FunctionalEngineeringContext = {
+    version: 'functional-engineering.v2',
+    ...(legacyPower ? { decision_basis: 'functional-decision-obligations.v1' as const } : {}),
+    uses: [
+      {
+        id: 'charger',
+        instance_id: 'charging.sun',
+        function_id: 'function.charge_controller',
+        mode: 'charging',
+        direction: 'forward',
+        power_path_id: path.id,
+        conditions: [],
+        ...(typeof ambient === 'number'
+          ? { temperature_c: ambient, temperature_point: 'ambient' as const }
+          : {}),
+        current_a: current,
+        output_power_w: watts,
+        ...(efficiency !== undefined
+          ? {
+              efficiency_assumption: {
+                fraction: efficiency,
+                rationale: 'Fictional loaded operating point for the power-only calculation.',
+              },
+            }
+          : {}),
+        output_voltage_v: watts / current,
+        ...(omitClass ? {} : { battery_nominal_voltage_v: volts }),
+        ...(vehicle
+          ? { ...(requestedInput !== undefined ? { input_voltage_v: requestedInput } : {}) }
+          : {
+              required_rating_checks: [
+                'rated_charging_power',
+                'rated_charging_current',
+                ...(ambient !== undefined ? ['ambient'] : []),
+              ] as ('ambient' | 'rated_charging_power' | 'rated_charging_current')[],
+            }),
+      },
+      {
+        id: 'bank',
+        instance_id: 'storage',
+        function_id: 'function.battery',
+        mode: 'charge',
+        input_voltage_v: watts / current,
+        direction: 'reverse',
+        conditions: [],
+        current_a: current,
+      },
+    ],
+    connections: [
+      {
+        id: 'charge-link',
+        kind: 'charging',
+        from_use_id: 'charger',
+        to_use_id: 'bank',
+        from_port_id: outlet,
+        to_port_id: 'source.batt',
+      },
+    ],
+  };
+  if (loadCurrent !== undefined)
+    context.uses.push({
+      id: 'aux',
+      instance_id: 'charging.sun',
+      function_id: 'function.charge_controller',
+      mode: 'load_output',
+      direction: 'forward',
+      conditions: [],
+      current_a: loadCurrent,
+      required_rating_checks: ['rated_discharge_current'],
+    });
+  const generation = generateArchitectures({
+    schema_version: '2.0.0',
+    assumptions: [],
+    requirements: {
+      id: 'fixture.connected-controller',
+      fixed_house_voltage_v: volts,
+      loads: [],
+      storage: { required: true },
+      charging_sources: [
+        {
+          id: 'sun',
+          kind: vehicle ? 'vehicle' : 'solar',
+          domain: vehicle
+            ? { kind: 'dc', nominal_voltage_v: 12 }
+            : { kind: 'pv_dc', nominal_voltage_v: 40 },
+          required_output_power_w: watts,
+        },
+      ],
+    },
+  });
+  const fixed = [
+    { role_id: 'storage', component_id: companion.id },
+    { role_id: 'charging.sun', component_id: controller.id },
+  ];
+  const selection = evaluateProductSelection({
+    schema_version: '1.0.0',
+    generation,
+    candidate_id: generation.candidates[0]!.id,
+    corpus: [companion, controller],
+    fixed_existing: fixed,
+    assemblies: [],
+    functional_engineering: {
+      context,
+      instances: fixed.map((item) => ({ ...item, id: item.role_id })),
+    },
+  });
+  const choices = selection.roles.map(({ role, candidates }) => {
+    const product = candidates.find(
+      (c) => c.component_id === (role.id === 'storage' ? companion : controller).id,
+    )!;
+    const binding = product.bindings.find((b) =>
+      role.id === 'storage'
+        ? b.witness.interfaces.dc === 'source.batt'
+        : b.witness.interfaces.input === inlet &&
+          b.witness.interfaces.dc === outlet &&
+          Object.values(b.witness.paths).includes(path.id),
+    )!;
+    return { role_id: role.id, component_id: product.component_id, binding_id: binding.id };
+  });
+  const handoff = bindProductSelection(selection, choices, { functional_engineering: context });
+  const installed = evaluateInstalledSystem(handoff.input, handoff.catalog);
+  return { selection, choices, installed };
+}
+
+type Run = ReturnType<typeof connect>;
+const power = 'charger.rated_charging_power';
+const charge = 'charger.rated_charging_current';
+const discharge = 'aux.rated_discharge_current';
+
+function check(run: Run, id: string, status: 'satisfied' | 'blocked' | 'unresolved') {
+  const selected = run.selection.functional_engineering!,
+    installed = run.installed.functional_engineering!;
+  const row = installed.checks.find((c) => c.id === id)!;
+  assert(row, id);
+  assert.equal(functionalCheckStatus(row, installed.version), status, id);
+  assert.equal(
+    functionalCheckStatus(
+      selected.checks.find((c) => c.id === id)!,
+      selected.version,
+    ),
+    status,
+    'Selector ' + id,
+  );
+  assert.equal(
+    run.installed.decisions.find((c) => c.id === 'functional:' + id)?.status,
+    status,
+    'Passport ' + id,
+  );
+  return row;
+}
+
+function compare(before: Run, after: Run) {
+  const previous = new Map(before.installed.decisions.map((d) => [d.id, d.status]));
+  const current = new Map(after.installed.decisions.map((d) => [d.id, d.status]));
+  const ids = [...new Set([...previous.keys(), ...current.keys()])].sort();
+  return ids
+    .filter((id) => previous.get(id) !== current.get(id))
+    .map((id) => ({ id, before: previous.get(id) ?? null, after: current.get(id) ?? null }));
+}
+
+// Three independent durable review chains plus installed Passport evaluations
+// exercise disk-backed snapshots repeatedly. Allow slower Windows CI workers.
+it('keeps a partial controller interpretation through exact operator admission and a connected Passport', async () => {
+  const partial = await runOperator('partial');
+  const expanded = await runOperator('expanded');
+  const withdrawn = await runOperator('withdraw');
+  assert.equal(expanded.source_digest, partial.source_digest);
+  assert.equal(withdrawn.source_digest, partial.source_digest);
+  const low = component(partial.verified.record);
+  const full = component(expanded.verified.record);
+  const reduced = component(withdrawn.verified.record);
+  const high = { volts: 24, watts: 780 };
+  const cases = {
+    pending: connect(component(partial.pending.record)),
+    partial: connect(low),
+    partialHigh: connect(low, high),
+    exceededLow: connect(low, { watts: 391 }),
+    exceededHigh: connect(low, { ...high, watts: 781 }),
+    missingClass: connect(low, { omitClass: true }),
+    equalOutputs: connect(full, { loadCurrent: 30 }),
+    overCharge: connect(full, { current: 31, loadCurrent: 30 }),
+    overLoad: connect(full, { loadCurrent: 31 }),
+    equalOutputsHigh: connect(full, { ...high, loadCurrent: 30 }),
+    withdrawn: connect(reduced, { loadCurrent: 30 }),
+    withdrawnHigh: connect(reduced, { ...high, loadCurrent: 30 }),
+  };
+  for (const id of [charge, power]) {
+    check(cases.pending, id, 'unresolved');
+    check(cases.partial, id, 'satisfied');
+    check(cases.partialHigh, id, 'satisfied');
+  }
+  for (const id of [
+    'charge-link.domain',
+    'charge-link.direction',
+    'charge-link.voltage',
+    'charge-link.regulated_charge',
+  ]) {
+    check(cases.partial, id, 'satisfied');
+    check(cases.withdrawn, id, 'satisfied');
+  }
+  for (const id of [
+    'charge-link.acceptance',
+    'charger.pv_array',
+    'charger.real_power',
+    'charger.current',
+  ]) {
+    check(cases.partial, id, 'unresolved');
+  }
+  assert.equal(cases.partial.installed.result.status, 'unresolved');
+  assert(!cases.partial.installed.decisions.some((d) => d.id === 'functional:' + discharge));
+  const selected = (run: Run, id: string) =>
+    check(run, id, 'satisfied').rating_applicability!.selected_fact_ids;
+  function factId(quantity: string, value: number) {
+    return full.engineering_profile!.source_specification!.facts.find(
+      (f) => f.quantity === quantity && f.normalized.value === value,
+    )!.id;
+  }
+  assert.deepEqual(selected(cases.partial, power), [factId('charge_power_limit', 390)]);
+  assert.deepEqual(selected(cases.partialHigh, power), [factId('charge_power_limit', 780)]);
+  check(cases.exceededLow, power, 'blocked');
+  check(cases.exceededHigh, power, 'blocked');
+  assert.equal(check(cases.missingClass, power, 'unresolved').cause, 'MISSING_INSTALLED_INPUT');
+  check(cases.missingClass, charge, 'satisfied');
+  const chargeId = factId('rated_charge_current', 30);
+  const loadId = factId('rated_discharge_current', 30);
+  assert.notEqual(chargeId, loadId);
+  for (const run of [cases.equalOutputs, cases.withdrawn, cases.withdrawnHigh]) {
+    assert.deepEqual(selected(run, charge), [chargeId]);
+    assert.deepEqual(selected(run, discharge), [loadId]);
+    assert(check(run, charge, 'satisfied').fact_ids.includes('prepared.' + battery));
+    assert(check(run, discharge, 'satisfied').fact_ids.includes('prepared.' + load));
+    check(run, 'aux.load_delivery', 'unresolved');
+    check(run, 'charger.shared_occupancy', 'unresolved');
+  }
+  check(cases.overCharge, charge, 'blocked');
+  check(cases.overCharge, discharge, 'satisfied');
+  check(cases.overLoad, charge, 'satisfied');
+  check(cases.overLoad, discharge, 'blocked');
+  check(cases.withdrawn, power, 'unresolved');
+  assert.deepEqual(selected(cases.withdrawnHigh, power), [factId('charge_power_limit', 780)]);
+  const differences = {
+    afterVerification: compare(cases.pending, cases.partial),
+    omitClass: compare(cases.partial, cases.missingClass),
+    overCharge: compare(cases.equalOutputs, cases.overCharge),
+    overLoad: compare(cases.equalOutputs, cases.overLoad),
+    withdrawLow: compare(cases.equalOutputs, cases.withdrawn),
+    withdrawHigh: compare(cases.equalOutputsHigh, cases.withdrawnHigh),
+  };
+  assert.deepEqual(differences.withdrawLow, [
+    { id: 'functional:' + power, before: 'satisfied', after: 'unresolved' },
+  ]);
+  assert.deepEqual(differences.withdrawHigh, []);
+  // Restore through a fresh fictional job with new approval and verification.
+  // The original scope and withdrawn record stay immutable.
+  const replacement = await runOperator('expanded');
+  const restored = connect(component(replacement.verified.record), { loadCurrent: 30 });
+  const restoreChanges = compare(cases.withdrawn, restored);
+  assert.deepEqual(restoreChanges, [
+    { id: 'functional:' + power, before: 'unresolved', after: 'satisfied' },
+  ]);
+  assert.deepEqual(compare(cases.equalOutputs, restored), []);
+  captureEngineeringProof(
+    'fictional-controller-operator',
+    {
+      publication_base64: Buffer.from(controllerLayoutPdf('equal-outputs').body.bytes).toString(
+        'base64',
+      ),
+      execution,
+      restoration: { replacement, restored, restoreChanges },
+      partial,
+      expanded,
+      withdrawn,
+      cases,
+      differences,
+    },
+    'Fictional controller PDF and isolated test principals only. A synthetic battery fixture supplies the second end of the charging connection. No real admissions, fitted observations, overload timing or complete-system approval.',
+  );
+}, 90000);
+
+it('checks independent DC ranges through the operator with no sibling voltage or implied duty', async () => {
+  const full = await runOperator('sides');
+  const withdrawn = await runOperator('without-input');
+  const run = (requestedInput?: number, output = 13, admission = full) =>
+    connect(component(admission.verified.record), {
+      vehicle: true,
+      requestedInput,
+      current: 5,
+      watts: output * 5,
+    });
+  const cases = {
+    applicable: run(12),
+    exceeded: run(16),
+    outputExceeded: run(12, 17),
+    missing: run(),
+    withdrawn: run(12, 13, withdrawn),
+  };
+  for (const [key, result] of Object.entries(cases)) {
+    check(
+      result,
+      'charger.input_voltage',
+      key === 'withdrawn' || key === 'missing'
+        ? 'unresolved'
+        : key === 'exceeded'
+          ? 'blocked'
+          : 'satisfied',
+    );
+    check(result, 'charger.output_voltage', key === 'outputExceeded' ? 'blocked' : 'satisfied');
+    check(result, 'charger.efficiency', 'unresolved');
+  }
+  const withoutVoltage = { vehicle: true, current: 5, watts: 65 };
+  const budget = connect(component(full.verified.record), { ...withoutVoltage, efficiency: 0.8 });
+  const legacy = connect(component(full.verified.record), { ...withoutVoltage, legacyPower: true });
+  assert.equal(legacy.installed.evaluator_revision, 'installed-system-proof/1.40.0');
+  assert(!legacy.installed.decisions.some((row) => row.id === 'functional:charger.efficiency'));
+  assert.equal(budget.installed.evaluator_revision, 'installed-system-proof/1.41.0');
+  check(budget, 'charger.input_voltage', 'unresolved');
+  check(budget, 'charger.output_voltage', 'satisfied');
+  const calculations = budget.installed.functional_engineering!.calculations;
+  assert.equal(calculations.find((row) => row.id === 'charger.input_power')?.value, 65 / 0.8);
+  assert(!calculations.some((row) => row.id === 'charger.input_current'));
+
+  captureEngineeringProof(
+    'fictional-charger-sides',
+    {
+      execution,
+      budget,
+      legacy,
+      publication_base64: Buffer.from(controllerLayoutPdf('charger-sides').body.bytes).toString(
+        'base64',
+      ),
+      full,
+      withdrawn,
+      cases,
+      differences: compare(cases.applicable, cases.withdrawn),
+    },
+    'Isolated fictional charger, two model columns and shared output. DC voltage comparisons only.',
+  );
+}, 90000);
+
+it('binds class-specific charging without selecting physical terminals or the optional output', async () => {
+  const logical = await runOperator('logical');
+  const record = component(logical.verified.record);
+  assert(!record.engineering_profile!.source_specification!.ports);
+  const interfaces = record.engineering_profile!.functional_model!.functions[0]!.interfaces;
+  assert.deepEqual(interfaces.map((i) => i.role).sort(), ['battery', 'input']);
+  assert(interfaces.every((i) => i.physical_terminal_status === 'unknown'));
+  const cases = {
+    design: connect(record),
+    high: connect(record, { volts: 24, watts: 780 }),
+    exceeded: connect(record, { watts: 391 }),
+    missing: connect(record, { omitClass: true }),
+    optional: connect(record, { loadCurrent: 1 }),
+  };
+  for (const run of Object.values(cases)) check(run, charge, 'satisfied');
+  check(cases.design, power, 'satisfied');
+  check(cases.high, power, 'satisfied');
+  check(cases.exceeded, power, 'blocked');
+  check(cases.missing, power, 'unresolved');
+  check(cases.optional, discharge, 'unresolved');
+  captureEngineeringProof('logical-charge-path', { logical, cases });
+}, 120000);
+
+it('persists an independent passage and isolates its authority and operating comparison across a connected system', async () => {
+  const original = await runOperator('passage'),
+    removed = await runOperator('withdraw-passage'),
+    again = await runOperator('restore-passage');
+  const record = component(original.verified.record);
+  const runs = {
+    at: connect(record, { ambient: 44 }),
+    above: connect(record, { ambient: 45 }),
+    missing: connect(record, { ambient: null }),
+    withdrawn: connect(component(removed.verified.record), { ambient: 44 }),
+    restored: connect(component(again.verified.record), { ambient: 44 }),
+  };
+  for (const run of Object.values(runs)) {
+    check(run, charge, 'satisfied');
+    check(run, power, 'satisfied');
+  }
+  const id = 'charger.ambient';
+  check(runs.at, id, 'satisfied');
+  check(runs.above, id, 'blocked');
+  check(runs.missing, id, 'unresolved');
+  check(runs.withdrawn, id, 'unresolved');
+  check(runs.restored, id, 'satisfied');
+  assert.deepEqual(compare(runs.at, runs.restored), []);
+  assert.deepEqual(
+    compare(runs.at, runs.withdrawn)
+      .filter((d) => d.id.startsWith('functional:'))
+      .map((d) => d.id),
+    ['functional:' + id],
+  );
+  captureEngineeringProof('independent-passage', { original, removed, again, runs });
+}, 180000);

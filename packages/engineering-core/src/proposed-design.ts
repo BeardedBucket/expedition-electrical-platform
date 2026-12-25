@@ -1,0 +1,572 @@
+import { batteryDirectionForMode } from './engineering-functions.js';
+import { generateArchitectures } from './architecture-generation.js';
+import type {
+  ArchitectureGenerationInput,
+  RequiredProductRole,
+} from './architecture-generation-contracts.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import { evaluateProductSelection, bindProductSelection } from './product-selection.js';
+import { constructLogicalChoices } from './system-option-construction.js';
+import type { RecommendationPolicy } from './recommendation-contracts.js';
+import { evaluateInstalledSystem } from './whole-system-evaluator.js';
+import type {
+  EngineeringFunction,
+  FunctionalEngineeringContext,
+  FunctionalEngineeringUse,
+  FunctionalPvArray,
+} from './engineering-functions.js';
+import { currentFunctionalRatingContext } from './functional-engineering-evaluation.js';
+import defaultPolicy from '../../../data/rules/recommendation.json' with { type: 'json' };
+
+type Role = RequiredProductRole['function'];
+export type RequestedOperation = Omit<
+  FunctionalEngineeringUse,
+  'id' | 'instance_id' | 'function_id' | 'power_path_id'
+>;
+export interface ProposedDesignRequest {
+  design: ArchitectureGenerationInput;
+  // The inventory is an allow-list of individual project positions. An
+  // absent publication is retained as a missing position, never substituted.
+  equipment: { id: string; record?: ComponentLibraryRecord; hold?: string }[];
+  fixed: Partial<Record<Role, string>>;
+  supply?: string[];
+  role_operations?: Partial<Record<Role, RequestedOperation>>;
+  operations?: Record<string, RequestedOperation>;
+  solar?: {
+    module: string;
+    strings: number[];
+    without_power?: number[];
+    reference?: Pick<
+      FunctionalPvArray,
+      'cell_temperature_c' | 'irradiance_w_m2' | 'spectrum' | 'current_upper_factors'
+    >;
+  };
+}
+type Position = {
+  key: string;
+  record: ComponentLibraryRecord;
+  fn: EngineeringFunction;
+  use: FunctionalEngineeringUse;
+};
+type Hold = { id: string; reason: string; depends_on: string[] };
+
+// This entry owns only composition. Selection is rebuilt from the request,
+// directed paths from the selector, functional comparisons from the ordinary
+// engine. No route here certifies a wire, switch state or installation.
+export function proposeElectricalDesign(request: ProposedDesignRequest) {
+  const { design, equipment, fixed, supply = [], solar } = request;
+  // One analytical expansion cannot exceed the existing selection work
+  // budget. Check the declared count before allocating member instances.
+  if (
+    solar &&
+    (!solar.strings.length || !solar.strings.every((n) => Number.isSafeInteger(n) && n > 0))
+  )
+    throw Error('Invalid series inventory');
+  if (solar && solar.strings.reduce((n, c) => n + c, 0) > defaultPolicy.bounds.max_options)
+    throw Error('PV proposal exceeds construction budget. No strings were truncated.');
+  for (const operation of Object.values(request.operations ?? {}).concat(
+    Object.values(request.role_operations ?? {}),
+  )) {
+    if (
+      ['id', 'instance_id', 'function_id', 'power_path_id'].some((key) =>
+        Object.hasOwn(operation, key),
+      )
+    )
+      throw Error('Project operations cannot supply selection witnesses');
+  }
+  const generation = generateArchitectures(design);
+  const inventory = new Map(equipment.map((e) => [e.id, e]));
+  const corpus = equipment.flatMap((e) => (e.record ? [e.record] : []));
+  if (
+    inventory.size !== equipment.length ||
+    equipment.some((e) => !e.id) ||
+    Object.values(fixed).some((id) => !inventory.has(id)) ||
+    (solar && !inventory.has(solar.module))
+  )
+    throw Error('Invalid, duplicate or unlisted design position');
+  if (new Set(corpus.map((c) => c.id)).size !== corpus.length)
+    throw Error('Alternative publications require separate proposals');
+  const alternatives = generation.candidates.map((architecture) => {
+    const holds: Hold[] = [];
+    const hold = (id: string, reason: string, ...depends_on: string[]) => {
+      holds.push({ id, reason, depends_on });
+    };
+    for (const item of equipment)
+      if (!item.record)
+        hold('equipment.' + item.id, item.hold ?? 'No supported publication projection');
+    const fixed_existing = architecture.required_roles.flatMap((role) => {
+      const position = fixed[role.function];
+      return position
+        ? [
+            {
+              role_id: role.id,
+              component_id: inventory.get(position)?.record?.id ?? 'missing.' + position,
+            },
+          ]
+        : [];
+    });
+    if (
+      fixed_existing.some(
+        (row) =>
+          !inventory.get(
+            fixed[architecture.required_roles.find((r) => r.id === row.role_id)!.function]!,
+          )?.record && corpus.some((r) => r.id === row.component_id),
+      )
+    )
+      throw Error('Missing slot collides with a permitted record');
+    const input = {
+      schema_version: '1.0.0' as const,
+      generation,
+      candidate_id: architecture.id,
+      corpus,
+      fixed_existing,
+      assemblies: [],
+    };
+    const provisional = evaluateProductSelection(input);
+    const construction = constructLogicalChoices(
+      provisional,
+      defaultPolicy as RecommendationPolicy,
+    );
+    const positions = new Map<string, Position>();
+    const roles = construction.roles.map((row) => {
+      const role = architecture.required_roles.find((r) => r.id === row.role_id)!;
+      const intent = fixed[role.function];
+      const bindings = row.bindings.map((binding) => {
+        const witness = provisional.roles
+          .find((r) => r.role.id === role.id)!
+          .candidates.flatMap((c) => c.bindings)
+          .find((b) => b.id === binding.binding_id)!;
+        const item = equipment.find((e) => e.record?.id === binding.component_id)!;
+        return {
+          key: item.id,
+          binding,
+          witness: witness.witness,
+          status: witness.status,
+          gates: witness.gates.map((g) => ({
+            id: g.constraint.id,
+            truth: g.truth,
+            reason: g.reason,
+            requirement: g.constraint.kind,
+          })),
+        };
+      });
+      const id = 'role.' + role.id;
+      if (bindings.length !== 1)
+        hold(
+          id,
+          bindings.length
+            ? 'More than one applicable logical witness. Keep alternatives separate.'
+            : 'No complete capability, direction and path witness',
+          ...(intent ? ['equipment.' + intent] : []),
+        );
+      return {
+        role: role.id,
+        kind: role.function,
+        owner: intent ? 'project' : 'selection',
+        requested: intent,
+        bindings,
+      };
+    });
+    for (const row of roles) {
+      if (row.bindings.length !== 1) continue;
+      const { key, witness } = row.bindings[0]!;
+      if (
+        roles.some(
+          (other) => other !== row && other.bindings.length === 1 && other.bindings[0]!.key === key,
+        )
+      ) {
+        hold(
+          'role.' + row.role,
+          'A single requested instance cannot be duplicated across roles without a shared-function contract',
+          key,
+        );
+        continue;
+      }
+      const record = inventory.get(key)!.record!;
+      const model = record.engineering_profile?.functional_model;
+      const candidates =
+        model?.version === 'functional-engineering.v2'
+          ? model.functions.filter((f) =>
+              Object.values(witness.interfaces).every((port) =>
+                f.interfaces.some((i) => i.port_id === port),
+              ),
+            )
+          : [];
+      const paths = Object.values(witness.paths);
+      if (candidates.length !== 1 || paths.length > 1) {
+        hold('use.' + row.role, 'One exact function and applicable operating path required', key);
+        continue;
+      }
+      const fn = candidates[0]!;
+      const op = request.operations?.[key] ?? request.role_operations?.[row.kind];
+      // The chosen role supplies its own conversion mode, never duty, power,
+      // simultaneous operation or fitted state. Preserve explicit project modes.
+      const mode =
+        row.kind === 'inverter'
+          ? 'inversion'
+          : row.kind === 'solar_charge_control' || row.kind === 'charger'
+            ? 'charging'
+            : undefined;
+      const use: FunctionalEngineeringUse = {
+        conditions: [],
+        ...(mode ? { mode } : {}),
+        ...op,
+        id: roles.filter((r) => r.kind === row.kind).length === 1 ? row.kind : row.role,
+        instance_id: row.role,
+        function_id: fn.id,
+        ...(paths.length ? { power_path_id: paths[0]! } : {}),
+      };
+      if (fn.kind === 'battery') {
+        const direction = batteryDirectionForMode(use.mode);
+        if (
+          (direction && use.direction && direction !== use.direction) ||
+          (!direction && (!use.direction || use.mode !== undefined))
+        ) {
+          hold(
+            use.id + '.direction',
+            'Identify the requested charge or discharge operation and reconcile any contrary direction.',
+            key,
+          );
+          use.mode = 'unknown';
+          delete use.direction;
+        } else if (direction) use.direction = direction;
+        else use.mode = use.direction === 'reverse' ? 'charge' : 'discharge';
+      }
+      positions.set(key, { key, record, fn, use });
+    }
+    // Support a standalone measurement, load or switch without silently
+    // replacing a different project-fixed role. A conversion needs a selected path.
+    for (const item of equipment) {
+      const record = item.record;
+      if (
+        !record ||
+        positions.has(item.id) ||
+        Object.values(fixed).includes(item.id) ||
+        !request.operations?.[item.id]
+      )
+        continue;
+      const model = record.engineering_profile?.functional_model;
+      const fn =
+        model?.version === 'functional-engineering.v2' && model.functions.length === 1
+          ? model.functions[0]
+          : undefined;
+      if (fn && ['disconnect', 'distribution', 'monitor', 'load'].includes(fn.kind)) {
+        const id = 'auxiliary.' + item.id;
+        positions.set(item.id, {
+          key: item.id,
+          record,
+          fn,
+          use: { ...request.operations[item.id]!, id, instance_id: id, function_id: fn.id },
+        });
+      }
+    }
+    const instances = Array.from(positions.values(), (p) => ({
+      id: p.use.instance_id,
+      component_id: p.record.id,
+      ...(roles.some((r) => r.role === p.use.instance_id) ? { role_id: p.use.instance_id } : {}),
+    }));
+    const context: FunctionalEngineeringContext = {
+      version: 'functional-engineering.v2',
+      uses: Array.from(positions.values(), (p) => p.use),
+    };
+    const connections: NonNullable<FunctionalEngineeringContext['connections']> = [];
+    const links = supply.slice(1).map((to, i) => {
+      const from = supply[i]!,
+        id = 'feed.' + from + '.' + to;
+      const left = positions.get(from),
+        right = positions.get(to);
+      const edge = { from, to, id };
+      if (solar && from === solar.module) return { ...edge, kind: 'requested_series_membership' };
+      if (!left || !right) {
+        const missing = [...(!left ? [from] : []), ...(!right ? [to] : [])];
+        const cause = missing.map(
+          (k) =>
+            inventory.get(k)?.hold ??
+            (inventory.has(k)
+              ? 'No exact functional witness for ' + k
+              : 'External project boundary ' + k),
+        );
+        hold(id, cause.join(' / '), ...missing);
+        return { ...edge, kind: 'unbound', cause };
+      }
+      // A generic distribution output is not an identified branch. Two
+      // reversible contacts do not establish a specific line/load orientation.
+      const endpoints = (p: Position, side: 'input' | 'output') =>
+        p.fn.interfaces.filter((port) => {
+          const path = p.record.power_paths?.find((path) => path.id === p.use.power_path_id);
+          return (
+            (port.direction === side || port.direction === 'bidirectional') &&
+            port.role !== 'branches' &&
+            (!path || port.port_id === (side === 'input' ? path.from_port : path.to_port))
+          );
+        });
+      const a = endpoints(left, 'output'),
+        b = endpoints(right, 'input');
+      if (a.length !== 1 || b.length !== 1) {
+        hold(
+          id,
+          'A unique directed interface is required. A branch family or reversible contacts alone cannot identify the requested side.',
+          from,
+          to,
+        );
+        return { ...edge, kind: 'unbound' };
+      }
+      const connection = {
+        id,
+        from_use_id: left.use.id,
+        to_use_id: right.use.id,
+        kind:
+          left.fn.kind === 'charge_controller' && right.fn.kind === 'battery'
+            ? ('charging' as const)
+            : ('power' as const),
+        from_port_id: a[0]!.port_id,
+        to_port_id: b[0]!.port_id,
+      };
+      connections.push(connection);
+      return { ...edge, ...connection };
+    });
+    if (connections.length) context.connections = connections;
+    const members: {
+      instance_id: string;
+      record: ComponentLibraryRecord;
+      port_id: string;
+      source_endpoint_id: string;
+    }[] = [];
+    if (solar) {
+      const module = inventory.get(solar.module)?.record;
+      const pv = module?.engineering_profile?.functional_model;
+      const outputs =
+        pv?.version === 'functional-engineering.v2'
+          ? pv.functions
+              .filter((f) => f.kind === 'pv_source')
+              .flatMap((f) =>
+                f.interfaces.filter(
+                  (i) => i.role === 'output' && i.domain === 'dc' && i.direction === 'output',
+                ),
+              )
+          : [];
+      const controllers = roles.filter(
+        (r) => r.kind === 'solar_charge_control' && r.bindings.length === 1,
+      );
+      const role = controllers.length === 1 ? controllers[0] : undefined;
+      const driver = role && positions.get(role.bindings[0]!.key);
+      const inlet = driver?.fn.interfaces.filter(
+        (i) => i.role === 'input' && i.port_id === role?.bindings[0]?.witness.interfaces.input,
+      );
+      const domain = architecture.topology.bindings.find(
+        (b) => b.role_id === role?.role && b.interface_id === 'input',
+      )?.domain_id;
+      const target = supply.includes(solar.module)
+        ? supply[supply.indexOf(solar.module) + 1]
+        : undefined;
+      const owned =
+        driver &&
+        inlet?.length === 1 &&
+        domain &&
+        (!supply.includes(solar.module) || target === driver.key);
+      if (!module || outputs.length !== 1 || !owned) {
+        hold(
+          'array.members',
+          'Exact PV source, output and selected solar input in this project are required',
+          solar.module,
+          ...(target ? [target] : []),
+        );
+      }
+      if (module && outputs.length === 1) {
+        const output = outputs[0]!;
+
+        const strings = solar.strings.map((count, index) => {
+          const id = index === 0 ? 'str' : 'str' + (index + 1);
+          const module_instance_ids = Array.from({ length: count }, (_, i) => {
+            const instance_id = index === 0 && i === 0 ? 'module' : id + '.module' + (i + 1);
+            instances.push({ id: instance_id, component_id: module.id });
+            if (owned && domain)
+              members.push({
+                instance_id,
+                record: module,
+                port_id: output.port_id,
+                source_endpoint_id: domain,
+              });
+            return instance_id;
+          });
+          return {
+            id,
+            module_instance_ids,
+            terminal_id: owned ? inlet![0]!.port_id : null,
+            tracker_id: null,
+          };
+        });
+        const omitted = solar.without_power?.flatMap((i) => {
+          if (!strings[i]) throw Error('Unknown PV string for withdrawal');
+          return strings[i]!.module_instance_ids;
+        });
+        context.arrays = [
+          {
+            ...solar.reference,
+            id: 'array',
+            controller_use_id: owned ? driver!.use.id : null,
+            strings,
+            ...(omitted?.length ? { unavailable_pmax_members: omitted } : {}),
+          },
+        ];
+      }
+    }
+    const functional_engineering = { context: currentFunctionalRatingContext(context), instances };
+    const selected =
+      context.uses.length || context.arrays?.length
+        ? evaluateProductSelection({ ...input, functional_engineering })
+        : provisional;
+    const checks = selected.functional_engineering?.checks ?? [];
+    // Report unresolved predicates even when no complete architecture can
+    // be materialized. A source number can be determinate while its authority
+    // and the broader product decision remain unresolved.
+    const pending = checks
+      .filter((c) => c.truth === 'UNKNOWN')
+      .map((c) => {
+        const scope = c.rating_applicability;
+        const actual =
+          c.inputs && typeof c.inputs === 'object' && 'actual' in c.inputs
+            ? c.inputs.actual
+            : undefined;
+        const missing =
+          scope?.ratings.flatMap((r) =>
+            r.conditions
+              .filter((k) => k.status !== 'covered')
+              .map((k) => ({
+                id: r.fact_id,
+                key: k.key,
+                status: k.status,
+                expected: k.value,
+                unit: k.unit,
+                operating: k.operating,
+              })),
+          ) ?? [];
+        const reason =
+          scope && !scope.ratings.length
+            ? 'No source rating for the requested quantity, direction and function.'
+            : actual === null
+              ? 'The project operating point for this comparison is missing.'
+              : missing.length
+                ? 'No applicable rating at all required conditions.'
+                : c.reason;
+        return { id: c.id, cause: c.cause, reason, conditions: missing, facts: c.fact_ids };
+      });
+    const comparisons = checks.filter((c) => c.truth !== 'UNKNOWN' && !c.id.endsWith('.authority'));
+    const conflicts = comparisons.filter((c) => c.truth === 'NO');
+    const projected = constructLogicalChoices(selected, defaultPolicy as RecommendationPolicy);
+    // Unknown physical layout is not an instruction to omit installation
+    // obligations. Do not call the fitted circuit evaluator on invented wiring.
+    for (const array of context.arrays ?? []) {
+      const controller = positions.get(
+        roles.find((r) => r.kind === 'solar_charge_control')?.bindings[0]?.key ?? '',
+      );
+      if (controller)
+        for (const str of array.strings)
+          if (str.tracker_id === null) {
+            for (const [gate, reason] of [
+              [
+                'two_pole_topology',
+                'Provide tracker ownership and the actual module and controller pole assignments.',
+              ],
+              [
+                'voltage_drop',
+                'Provide the connected string circuit, conductor data and operating current.',
+              ],
+              [
+                'external_ocpd',
+                'Establish applicability and protective devices for the actual string and available fault sources.',
+              ],
+            ] as const)
+              hold(
+                'pv-circuit:' + controller.use.instance_id + ':' + str.id + '.' + gate,
+                reason,
+                array.id,
+                str.id,
+              );
+          }
+    }
+
+    // A full selection is insufficient to replace equipment omitted from the
+    // abstract graph (a series fuse, switch, return shunt or external source).
+    const missing = equipment.filter(
+      (e) => !positions.has(e.id) && !(e.id === solar?.module && members.length),
+    );
+    const boundaries = new Set([
+      ...design.requirements.loads.map((l) => l.id),
+      ...design.requirements.charging_sources.map((s) => s.id),
+    ]);
+    const disconnected = links.some(
+      (l) => l.kind === 'unbound' && !boundaries.has(l.from) && !boundaries.has(l.to),
+    );
+    const choice = projected.choices.length === 1 ? projected.choices[0] : undefined;
+    const materialize = () => {
+      if (
+        !choice ||
+        missing.length ||
+        disconnected ||
+        holds.some((h) => h.id.startsWith('role.') || h.id.startsWith('use.')) ||
+        Array.from(positions.values()).some((p) => !roles.some((r) => r.role === p.use.instance_id))
+      ) {
+        hold(
+          'construction',
+          !choice
+            ? 'A unique complete set of exact role witnesses is required'
+            : 'Do not bypass an unbound intermediary or duplicate a project instance',
+          ...missing.map((i) => i.id),
+          ...holds.map((h) => h.id),
+        );
+        return;
+      }
+      const binding = bindProductSelection(selected, choice.bindings, {
+        functional_engineering: selected.input.functional_engineering?.context,
+        ...(members.length ? { pv_modules: members } : {}),
+        fitted_wiring: { connection_requirement_basis: 'bound-component-ports.v1' },
+      });
+      const evaluated = evaluateInstalledSystem(binding.input, binding.catalog);
+      return {
+        input: binding.input,
+        status: evaluated.result.status,
+        decisions: evaluated.decisions,
+        checks: evaluated.functional_engineering?.checks,
+      };
+    };
+    const assembled = materialize();
+    return {
+      architecture_id: architecture.id,
+      abstract: architecture.topology,
+      selection_digest: selected.result_digest,
+      requirements: architecture.required_roles,
+      roles,
+      logical_bindings: architecture.topology.bindings.flatMap((b) => {
+        const role = roles.find((r) => r.role === b.role_id);
+        return role?.bindings.length === 1 && positions.has(role.bindings[0]!.key)
+          ? [
+              {
+                ...b,
+                key: role.bindings[0]!.key,
+                port_id: role.bindings[0]!.witness.interfaces[b.interface_id],
+              },
+            ]
+          : [];
+      }),
+      choices: projected.choices,
+      construction: projected.construction,
+      rejected: projected.rejected,
+      links,
+      members: members.map((m) => ({
+        instance_id: m.instance_id,
+        component_id: m.record.id,
+        port_id: m.port_id,
+        source_endpoint_id: m.source_endpoint_id,
+      })),
+      functional_engineering,
+      checks,
+      pending,
+      calculations: selected.functional_engineering?.calculations,
+      conflicts,
+      holds,
+      assembled,
+    };
+  });
+  return { basis: 'proposed_design' as const, authority: 'diagnostic_only' as const, alternatives };
+}

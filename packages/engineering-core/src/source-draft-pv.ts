@@ -1,3 +1,4 @@
+import { sourceEvidenceOnly } from './source-grounded-draft.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import {
@@ -269,6 +270,7 @@ export function sourceDraftPvChecks(
             (f.normalized.value as number) <= 0 ||
             f.normalized.unit !== unit ||
             f.disposition !== 'typed_consumer' ||
+            sourceEvidenceOnly(f) ||
             f.unresolved_conditions.length ||
             typeof temperature !== 'number' ||
             array.module_temperature_c === null ||
@@ -292,6 +294,7 @@ export function sourceDraftPvChecks(
               beta.direction !== 'output' ||
               beta.electrical_domain !== 'dc' ||
               beta.conditions.length !== 1 ||
+              sourceEvidenceOnly(beta) ||
               beta.unresolved_conditions.length ||
               !domain ||
               typeof domain !== 'object' ||
@@ -350,6 +353,7 @@ export function sourceDraftPvChecks(
         bound.normalized.value <= 0 ||
         bound.disposition !== 'typed_consumer' ||
         bound.normalized.unit !== unit ||
+        sourceEvidenceOnly(bound) ||
         bound.unresolved_conditions.length ||
         bound.conditions.length
       ) {
@@ -417,6 +421,7 @@ export function sourceDraftPvChecks(
       headroom.direction === 'input' &&
       headroom.electrical_domain === 'dc' &&
       headroom.disposition === 'typed_consumer' &&
+      !sourceEvidenceOnly(headroom) &&
       !headroom.unresolved_conditions.length &&
       !headroom.conditions.length
     ) {

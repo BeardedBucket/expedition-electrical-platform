@@ -1,3 +1,4 @@
+import { supportsPreparation } from './preparation-revision.js';
 import {
   artifactDigest,
   artifactReference,
@@ -41,20 +42,7 @@ import { assertSemanticTargetMeaning } from './semantic-target-meaning.js';
 export const REVIEWED_SEMANTIC_POLICY_VERSION = 'reviewed-semantic.v3';
 
 export interface ReviewedSemanticInput {
-  readonly preparation_revision?:
-    | 'engineering-ingestion-contract.v5'
-    | 'engineering-ingestion-contract.v6'
-    | 'engineering-ingestion-contract.v7'
-    | 'engineering-ingestion-contract.v8'
-    | 'engineering-ingestion-contract.v9'
-    | 'engineering-ingestion-contract.v10'
-    | 'engineering-ingestion-contract.v11'
-    | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13'
-    | 'engineering-ingestion-contract.v14'
-    | 'engineering-ingestion-contract.v15'
-    | 'engineering-ingestion-contract.v16'
-    | 'engineering-ingestion-contract.v17';
+  readonly preparation_revision?: import('./preparation-revision.js').PreparationRevision;
   readonly intake: ProductIntake;
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
   readonly facts: readonly QualifiedFactArtifact[];
@@ -674,17 +662,11 @@ export const buildReviewedSemanticInterpretation = (
 
 const buildAutomatic = (input: ReviewedSemanticInput): readonly SemanticProposal[] =>
   buildAutomaticForSemanticRevision(
-    input.preparation_revision === 'engineering-ingestion-contract.v14' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v15' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v16' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v17'
+    supportsPreparation(input.preparation_revision, 14)
       ? { ...input, preparation_revision: 'engineering-ingestion-contract.v13' }
       : input,
-    input.preparation_revision === 'engineering-ingestion-contract.v15' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v16' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v17',
-    input.preparation_revision === 'engineering-ingestion-contract.v16' ||
-      input.preparation_revision === 'engineering-ingestion-contract.v17',
+    supportsPreparation(input.preparation_revision, 15),
+    supportsPreparation(input.preparation_revision, 16),
   );
 
 // V14 adds citation-bound publication metadata. The semantic interpretation

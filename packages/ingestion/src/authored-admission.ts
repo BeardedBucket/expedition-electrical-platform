@@ -1,3 +1,4 @@
+import { projectionForPreparation, supportsPreparation } from './preparation-revision.js';
 import {
   prepareFunctionalProduct,
   isPowerTerminal,
@@ -7,7 +8,10 @@ import {
   type ComponentLibraryRecord,
   type FunctionalProductPreparation,
 } from '@expedition/engineering-core';
-import type { SourceGroundedFact } from '@expedition/engineering-core/source-grounded-draft';
+import {
+  restrictedSourceFact,
+  type SourceGroundedFact,
+} from '@expedition/engineering-core/source-grounded-draft';
 import { projectAuthoredComponent } from './authored-component-projection.js';
 import { compareProductionCandidateToCanonical } from './canonical-candidate-comparison.js';
 import { canonicalFieldMappings } from './field-mapping.js';
@@ -565,6 +569,7 @@ export function buildAuthoredAdmission({
       !!row &&
       row.review?.kind === 'source_assertion' &&
       !!exactAccepted(row) &&
+      !restrictedSourceFact(row.effective_fact) &&
       (geometryOnly || !row.effective_fact.unresolved_conditions.length) &&
       artifactDigest(row.fact) === artifactDigest(row.effective_fact)
     );
@@ -592,6 +597,7 @@ export function buildAuthoredAdmission({
     if (
       !row ||
       !exactAccepted(row) ||
+      restrictedSourceFact(row.effective_fact) ||
       row.review?.kind !== 'source_assertion' ||
       (row.review.decision.applicability === 'conditional' &&
         !row.effective_fact.conditions.length &&
@@ -679,22 +685,10 @@ export function buildAuthoredAdmission({
     ...(ports?.length ? { ports } : {}),
     ...(paths?.length ? { power_paths: paths } : {}),
   };
-  const currentProjection =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v6' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v7' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v8' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v9' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v10' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v11' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v12' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v13' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v14' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v16' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v17';
+  const currentProjection = supportsPreparation(preparation.preparation_revision, 6);
   const authored = projectAuthoredComponent(
     sourceDraft,
-    currentProjection ? 'independent-battery-members' : 'historical',
+    projectionForPreparation(preparation.preparation_revision),
   );
   const functional = protection
     ? authored
@@ -744,7 +738,8 @@ export function buildAuthoredAdmission({
         'The selected engineering function does not own the nominated publication contract',
       );
   }
-  const interfaces = functions.flatMap((f) => f.interfaces);
+  type PortOwner = (typeof functions)[number]['interfaces'][number];
+  const interfaces = functions.flatMap<PortOwner>((f) => f.interfaces);
   const connectionPoints = (ports ?? []).flatMap((port) => {
     const bindings = interfaces.filter(
       (i) =>
@@ -911,7 +906,9 @@ export function buildAuthoredAdmission({
       schema_version: '1.0',
       uri: s.url,
       source_type: 'other',
-      authority: 'manufacturer_technical',
+      // A source-meaning decision never promotes a site's display label
+      // into evidence of manufacturer distribution.
+      authority: s.site_label_binding ? 'unknown' : 'manufacturer_technical',
       publisher: s.publisher,
       retrieved_at: s.retrieved_at,
       content_hash: s.content_digest,
@@ -1246,20 +1243,17 @@ export function buildAuthoredAdmission({
   // A reviewed typed interpretation can fail the authoritative property
   // contract. Keep that reason visible and require acknowledgement on new
   // preparations instead of silently reducing the approved engineering scope.
-  const interpretationHolds =
-    preparation.preparation_revision === 'engineering-ingestion-contract.v15' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v16' ||
-    preparation.preparation_revision === 'engineering-ingestion-contract.v17'
-      ? (engineeringScope?.rows ?? []).flatMap((row) => {
-          const reviewed = byId.get(row.fact_id);
-          return exactAccepted(reviewed) &&
-            reviewed?.review?.kind === 'source_assertion' &&
-            reviewed.effective_fact.disposition === 'typed_consumer' &&
-            row.engineering_use === 'withheld'
-            ? [`reviewed source fact ${row.fact_id}: ${row.reason}`]
-            : [];
-        })
-      : [];
+  const interpretationHolds = supportsPreparation(preparation.preparation_revision, 15)
+    ? (engineeringScope?.rows ?? []).flatMap((row) => {
+        const reviewed = byId.get(row.fact_id);
+        return exactAccepted(reviewed) &&
+          reviewed?.review?.kind === 'source_assertion' &&
+          reviewed.effective_fact.disposition === 'typed_consumer' &&
+          row.engineering_use === 'withheld'
+          ? [`reviewed source fact ${row.fact_id}: ${row.reason}`]
+          : [];
+      })
+    : [];
   const openChecks = [
     ...new Set([...physicalHolds, ...engineeringHolds, ...interpretationHolds]),
   ].sort();
@@ -1371,7 +1365,10 @@ export function promoteAuthoredAdmission(
         category: b.selection.category,
       })
   )
-    throw Error('Product approval does not bind the exact authored engineering selection');
+    throw new AuthoredAdmissionError(
+      409,
+      'Product approval does not bind the exact authored engineering selection',
+    );
   const review = {
     ...b.selection,
     decision: 'approved' as const,

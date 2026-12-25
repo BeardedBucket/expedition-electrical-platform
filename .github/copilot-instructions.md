@@ -8,6 +8,7 @@ Before changing architecture or engineering behavior, read these repository file
 - `docs/RATING_AND_ADVISORY_POLICY.md`
 - `docs/LICENSE_POLICY.md`
 - `AGENTS.md`
+- [Architecture Regression Prevention](../docs/ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
 
 Core rules:
 - Never hard-code 12 V, 24 V, 48 V, Victron, Epoch, Blue Sea, Tacoma, or any manufacturer/vehicle as the platform default.
@@ -25,6 +26,8 @@ Core rules:
 - The same inputs plus the same data/rule versions must produce deterministic recommendations.
 - Prefer TypeScript for shared web/rules code unless an existing module establishes another pattern.
 - Add tests for every public calculation function and engineering-rule boundary.
+- Before proposing an engineering change, identify the decision IDs, owning definition and first stage requiring each premise. Reuse structured meaning across consumers.
+- In review, flag unexplained changes, lost independent facts, formatting dependencies, unsupported promotion and missing permanent regression coverage. Require evidence through the ordinary production path and normal CI suite.
 - UI recommendations and warnings must expose a plain-language `Why?` explanation.
 - Builder-specific embed mode preserves central engineering logic and applies inventory/preferences only after compatibility filtering.
 - Do not scrape or republish copyrighted reviews. Store citations/links and project-authored summaries where permitted.

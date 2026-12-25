@@ -1,0 +1,738 @@
+import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
+import { electricalRatingRole } from '@expedition/engineering-core/source-grounded-draft';
+import { productInterfaceScopes, type ProductInterfaceScope } from './product-interface-scope.js';
+import { PUBLICATION_AUTHORITY } from './publication-resolution.js';
+import { evidenceIndex } from './product-evidence.js';
+import type {
+  SourceGroundedDraft,
+  SourceGroundedFact,
+} from '@expedition/engineering-core/source-grounded-draft';
+import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
+import { artifactDigest } from './production-contracts.js';
+import {
+  bindPreparedEngineeringRatings,
+  preparedEngineeringRatings,
+  compileEngineeringEvidence,
+} from './production-engineering-ratings.js';
+import { canonicalIdForIdentity } from './product-canonical-identity.js';
+import { reconcileAuthoredSourceInventory } from './authored-source-inventory.js';
+import type { AuthoredDraftProposal } from './source-grounded-authoring.js';
+import {
+  legacyControllerTerminalScope as controllerTerminalScope,
+  publicationBindingReview,
+} from './publication-binding-review.js';
+import { moduleTitle } from './pdf-module-schedule.js';
+
+type Passage = { text: string; locator: string };
+type Port = NonNullable<SourceGroundedDraft['ports']>[number];
+type Role = NonNullable<SourceGroundedDraft['product']['role_proposal']>['product_role'];
+type Rating = ReturnType<typeof preparedEngineeringRatings>[number];
+export interface PreparedConsumerGroup {
+  retention_hold?: string;
+  source_only?: boolean;
+  independent_interfaces?: boolean;
+  allow_unbound_source?: boolean;
+  id: string;
+  model: string;
+  role: string;
+  role_evidence: Passage[];
+  logical?: ProductInterfaceScope['logical'];
+  publisher: string;
+  edition: string | null;
+  digest: string;
+  ports: { id: string; label: string; domain: string; direction: string; evidence: Passage[] }[];
+  ratings: {
+    id: string;
+    quantity: string;
+    use?: string;
+    basis: string;
+    mode: string;
+    direction: string;
+    domain: string;
+    value: unknown;
+    unit: string;
+    conditions: { key: string; value: unknown; unit: string }[];
+    question?: string;
+    evidence: Passage[];
+    requires_port?: string;
+    electrical_interface?: NonNullable<SourceGroundedFact['scope']>['electrical_interface'];
+  }[];
+}
+export interface ConsumerDraftRequest {
+  /** An additive edit creates a new review scope. No prior decision transfers. */
+  acknowledge_rereview?: true;
+  /** Withhold these exact ratings from engineering. A later interface does
+   * not silently release them, even in an additive draft edit. */
+  retain_unbound_ids?: string[];
+  expected_job_version: string;
+  group_id: string;
+  rating_ids: string[];
+  port_ids: string[];
+  rationale: string;
+  withheld_reason: string;
+}
+export function isConsumerDraftRequest(input: unknown): input is ConsumerDraftRequest {
+  if (!input || Array.isArray(input) || typeof input !== 'object') return false;
+  const item = input as Record<string, unknown>;
+  const text = (s: unknown) => typeof s === 'string' && s.trim().length > 0;
+  const ids = (s: unknown) => Array.isArray(s) && s.every(text) && new Set(s).size === s.length;
+  return (
+    Object.keys(item).every((k) =>
+      [
+        'expected_job_version',
+        'group_id',
+        'rationale',
+        'withheld_reason',
+        'rating_ids',
+        'port_ids',
+        'retain_unbound_ids',
+        'acknowledge_rereview',
+      ].includes(k),
+    ) &&
+    (!Object.hasOwn(item, 'acknowledge_rereview') || item.acknowledge_rereview === true) &&
+    (!Object.hasOwn(item, 'retain_unbound_ids') ||
+      (ids(item.retain_unbound_ids) && (item.retain_unbound_ids as string[]).length > 0)) &&
+    ['expected_job_version', 'group_id', 'rationale', 'withheld_reason'].every(
+      (k) => Object.hasOwn(item, k) && text(item[k]),
+    ) &&
+    Object.hasOwn(item, 'rating_ids') &&
+    ids(item.rating_ids) &&
+    Object.hasOwn(item, 'port_ids') &&
+    ids(item.port_ids) &&
+    ((item.rating_ids as string[]).length > 0 || (item.port_ids as string[]).length > 0)
+  );
+}
+
+// A role is a scope proposal, never a consequence of a number or a product
+// name. Read only the same retained extraction as the selected claim. Require
+// independent terminal wording for a physical grouping. Keep literal text and
+// ask for the common/variant scope even when a manual has one terminal figure.
+function historicalRoleScope(
+  lines: Passage[],
+  rows: Rating[],
+  prepared: ProductionIngestWorkflowResult,
+) {
+  const mentions = (pattern: RegExp) => lines.filter((l) => pattern.test(l.text.trim()));
+  const unique = (pattern: RegExp) => {
+    const hits = mentions(pattern);
+    return hits.length === 1 ? hits : undefined;
+  };
+  const pair = (left: RegExp, right: RegExp) => {
+    const hits = lines.flatMap((l, i) =>
+      left.test(l.text.trim()) && lines[i + 1] && right.test(lines[i + 1]!.text.trim())
+        ? [[l, lines[i + 1]!]]
+        : [],
+    );
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  const has = (name: string) => rows.some((x) => x.meaning.quantity === name);
+  const ports: (Omit<Port, 'source_fact_ids'> & { evidence: Passage[] })[] = [];
+  function terminal(
+    id: string,
+    label: string,
+    domain: Port['domain'],
+    direction: Port['direction'],
+    evidence: Passage[] | undefined,
+  ) {
+    if (evidence) ports.push({ id, label, domain, direction, evidence });
+  }
+  function role(role: Role, token: string, evidence: Passage[] | undefined) {
+    if (evidence) return { role, token, evidence, ports };
+  }
+  if (has('rated_charge_current') || has('charge_power_limit') || has('rated_discharge_current')) {
+    const controller = controllerTerminalScope(lines, prepared.intake.product_model);
+    if (!controller) return;
+    for (const group of controller.terminals)
+      terminal(group.id, group.label, 'dc', group.direction, group.evidence);
+    return role('solar_charge_controller', 'mppt', [
+      controller.heading,
+      ...(controller.ownership ?? []),
+    ]);
+  }
+  if (has('tested_capacity') || has('discharge_current')) {
+    const label =
+      pair(/^battery$/i, /^(?:VRLA AGM\b|Gel\b|AGM\b)/i) ??
+      pair(/rechargeable lithium$/i, /^\(LiFePO4\)$/i);
+    // A fastener size or terminal type alone cannot prove direction or grouping.
+    return role('battery', 'battery', label);
+  }
+  if (rows.some((x) => x.meaning.mode === 'pv_reference')) {
+    const measured = rows.find((x) =>
+      ['pv_nameplate', 'pv_toleranced_power', 'pv_shared_reference'].includes(
+        x.meaning.review ?? '',
+      ),
+    );
+    if (measured) {
+      const titles = measured.evidence.flatMap((e) =>
+        e.text &&
+        e.locator?.path &&
+        ((e.role === 'context' &&
+          (moduleTitle(e.text) ||
+            (measured.meaning.review !== 'pv_nameplate' &&
+              moduleTitle(e.text.replace(/s$/i, ''))))) ||
+          (e.role === 'applicability' &&
+            /\/h[12]\[\d+\]$/.test(e.locator.path) &&
+            e.text.split('|').some(moduleTitle)))
+          ? [{ text: e.text, locator: e.locator.path }]
+          : [],
+      );
+      return role('other', 'solar', titles.length === 1 ? titles : undefined);
+    }
+    return role('other', 'solar', unique(/\bPV module product datasheet\b/i));
+  }
+  if (has('supply_voltage_ceiling')) {
+    const input = pair(
+      /\bconnector is labeled DCIN\b/i,
+      /normally used to connect to the power supply/i,
+    );
+    if (input) {
+      const i = lines.indexOf(input[1]!);
+      // Include the alternate feed and fuse restriction for review. This only
+      // proposes the marked inlet. No rating is credited to an alternate.
+      terminal(
+        'distribution.input',
+        'Marked DCIN connector only',
+        'dc',
+        'input',
+        lines.slice(i - 1, i + 3),
+      );
+    }
+    return role(
+      'distribution_panel',
+      'distribution',
+      pair(/^DC$/i, /^distribution\b/i) ?? unique(/^DC distribution(?: panel)?$/i),
+    );
+  }
+  if (has('contact_current'))
+    return role('disconnect', 'switch', unique(/^load disconnect delay$/i));
+  if (
+    rows.every(
+      (x) =>
+        x.meaning.mode === 'all' &&
+        ['input_voltage_nominal', 'output_voltage_nominal'].includes(x.meaning.quantity),
+    )
+  ) {
+    const owners = publicationBindingReview(prepared).filter(
+      (b) =>
+        b.rule === 'family-owned-charger-heading.v1' &&
+        b.digest === rows[0]!.source.content_digest &&
+        b.uri === rows[0]!.source.url,
+    );
+    return role('charger', 'dccharger', owners.length === 1 ? owners[0]!.evidence : undefined);
+  }
+  if (rows.some((x) => x.meaning.mode === 'inversion')) {
+    terminal(
+      'inverter.input',
+      'DC input terminals',
+      'dc',
+      'input',
+      pair(/negative \(-\) dc input terminal$/i, /positive \(\+\) dc input terminal$/i) ??
+        unique(/^DC terminals: max\. wire size$/i),
+    );
+    terminal(
+      'inverter.ac_output',
+      'AC output terminals',
+      'ac',
+      'output',
+      unique(/^AC terminals: max\. wire size$/i) ?? unique(/^AC output connection through\b/i),
+    );
+    return role(
+      'inverter',
+      'inverter',
+      pair(/^DC[-/]AC Power$/i, /^inverter$/i) ?? unique(/^(?:\S+™ )?Inverter$/i),
+    );
+  }
+  return;
+}
+
+function requiredPort(q: string) {
+  switch (q) {
+    case 'charge_power_limit':
+    case 'rated_charge_current':
+      return 'charge_controller.battery';
+    case 'rated_discharge_current':
+      return 'charge_controller.load';
+    case 'continuous_dc_draw':
+    case 'no_load_current_less_than':
+      return 'inverter.input';
+    case 'supply_voltage_ceiling':
+      return 'distribution.input';
+    default:
+      return undefined;
+  }
+}
+// Only a function supported by the publication can own a draft. In a
+// multifunction product an unqualified quantity cannot pick the first role.
+// The same document may carry distinct functions and modes without a common
+// port, load path, physical terminal or shared rating.
+function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
+  const { quantity: q, mode } = row.meaning;
+  const role = scope.role;
+  // Existing load and monitor function tokens describe DC. Retain an
+  // unknown or AC supply in the observation index until a compatible owner exists.
+  if (
+    (role === 'load' || role === 'monitor') &&
+    !scope.logical.some((i) => i.domain === 'dc' && i.direction === 'input')
+  )
+    return false;
+  if (row.meaning.review === 'starter_logic') return role === 'charger';
+  if (row.meaning.review === 'program_alternative') return role === 'solar_charge_controller';
+  if (row.meaning.review === 'cycle_divisor' || row.meaning.review === 'cycle_voltage')
+    return role === 'battery';
+  if (row.meaning.review === 'panel_isc' || row.meaning.review === 'pv_input_voltage')
+    return role === 'solar_charge_controller';
+  if (row.meaning.review === 'temperature_voc') return role === 'solar_charge_controller';
+  if (row.meaning.review === 'restricted_charge_plate') return role === 'charger';
+  if (row.meaning.review === 'aggregate_output') return role === 'distribution_panel';
+  if (row.meaning.review === 'charger_voltage') return role === 'charger';
+  if (q === 'discharge_temperature_range') return role === 'battery';
+  if (row.meaning.review === 'monitor_variant') return role === 'monitor';
+  if (q === 'dc_load_draw') return role === 'load';
+  if (row.meaning.review === 'sided_draw') return role === 'charger' || role === 'dc_dc_converter';
+  if (row.meaning.review === 'unbound_interval') return role === 'disconnect';
+  if (
+    row.meaning.review === 'nominal_capacity_observation' ||
+    row.meaning.review === 'nominal_battery_voltage'
+  )
+    return role === 'battery';
+  if (row.meaning.review === 'input_voltage_observation') return role === 'solar_charge_controller';
+  if (q === 'nominal_current') return role === 'breaker' || role === 'fuse';
+  if (mode === 'pv_reference') return scope.token === 'solar';
+  if (mode === 'inversion') return role === 'inverter' || role === 'inverter_charger';
+  if (['charge_power_limit', 'rated_discharge_current', 'rated_charge_current'].includes(q))
+    return role === 'solar_charge_controller';
+  if (['tested_capacity', 'discharge_current'].includes(q)) return role === 'battery';
+  if (q === 'contact_current') return role === 'disconnect';
+  if (q === 'supply_voltage_ceiling') return role === 'distribution_panel';
+  if (row.meaning.review === 'nominal_dc_side')
+    return role === 'charger' || role === 'dc_dc_converter';
+  return choices === 1 && !['breaker', 'fuse'].includes(role);
+}
+function available(
+  p: ProductionIngestWorkflowResult,
+  previews: Rating[],
+  interfaces: ProductInterfaceScope[],
+) {
+  if (p.status !== 'review_ready') return [];
+  const modern = p.preparation_revision === PUBLICATION_AUTHORITY;
+  if (!modern && !p.bridge.candidate) return [];
+  return [...new Set(previews.map((x) => x.source.id))].flatMap((id) => {
+    const candidates = previews.filter((x) => x.source.id === id);
+    const source = candidates[0]!.source;
+    const claim = p.qualified_facts.find(
+      (f) => f.id === (candidates[0]!.anchor_id ?? candidates[0]!.id),
+    );
+    const doc = p.document_extractions.find(
+      (d) =>
+        d.source_capture.digest === claim?.source_capture.digest &&
+        artifactDigest(d) === claim.document_extraction?.digest,
+    );
+    if (!doc) return [];
+    const owners = interfaces.filter(
+      (s) =>
+        s.capture_digest === claim?.source_capture.digest &&
+        s.document_digest === claim.document_extraction?.digest,
+    );
+    const choices = modern
+      ? owners.map((scope) => ({
+          scope,
+          rows: candidates.filter((row) => {
+            const relevant = owners.filter((o) => owns(o, row, owners.length));
+            return (
+              relevant.length === 1 &&
+              relevant[0] === scope &&
+              p.qualified_facts.some(
+                (f) =>
+                  f.id === (row.anchor_id ?? row.id) &&
+                  f.document_extraction?.digest === scope.document_digest,
+              )
+            );
+          }),
+        }))
+      : [
+          {
+            scope: historicalRoleScope(
+              doc.blocks.flatMap((b) =>
+                b.locator.path && b.content && (b.locator.kind !== 'pdf' || b.kind === 'text_block')
+                  ? [{ text: b.content, locator: b.locator.path }]
+                  : [],
+              ),
+              candidates,
+              p,
+            ),
+            rows: candidates,
+          },
+        ];
+    return choices.flatMap(({ scope, rows }) => {
+      if (!scope || !rows.length) return [];
+      const sourceOnly = rows.every((x) => x.meaning.review === 'protection_marking');
+      const capture = [
+        p.acquisition.seed_capture,
+        ...p.acquisition.candidates.flatMap((c) => (c.capture ? [c.capture] : [])),
+      ].find((c) => artifactDigest(c.artifact) === claim?.source_capture.digest);
+      const group: PreparedConsumerGroup = {
+        ...(capture?.artifact.snapshot && capture.artifact.retention_status === 'retained'
+          ? {}
+          : {
+              retention_hold:
+                'A retained snapshot of this exact capture is required before saving an authored draft.',
+            }),
+        id:
+          choices.length > 1
+            ? id + '.' + artifactDigest({ role: scope.role, witness: scope.evidence }).slice(7, 31)
+            : id,
+        ...(sourceOnly ? { source_only: true } : {}),
+        ...(modern && !sourceOnly && rows.some((x) => requiredPort(x.meaning.quantity))
+          ? { allow_unbound_source: true }
+          : {}),
+        ...(modern && !sourceOnly && scope.ports.length ? { independent_interfaces: true } : {}),
+        role: scope.role,
+        role_evidence: scope.evidence,
+        model: source.model,
+        publisher: source.publisher,
+        digest: source.content_digest,
+        edition: source.document_revision,
+        ...(modern ? { logical: owners.find((owner) => owner === scope)!.logical } : {}),
+        ports: scope.ports,
+        ratings: rows.map((x) => {
+          const m = x.meaning,
+            required = requiredPort(m.quantity);
+          // This is a proposal attached to one selected quantity. Confirmation
+          // does not select a terminal, establish simultaneity or add a path.
+          const electrical = modern
+            ? electricalRatingRole(m.quantity, m.direction ?? '', m.domain ?? '')
+            : undefined;
+          return {
+            id: x.id,
+            quantity: m.quantity,
+            use: m.use ?? 'rating',
+            value: m.value,
+            unit: m.unit,
+            basis: m.basis,
+            mode: m.mode,
+            direction: m.direction ?? 'unknown',
+            domain: m.domain ?? 'unknown',
+            conditions: m.conditions,
+            evidence: x.evidence.flatMap((e) =>
+              e.text && e.locator?.path ? [{ text: e.text, locator: e.locator.path }] : [],
+            ),
+            ...(electrical
+              ? { electrical_interface: electrical }
+              : required
+                ? { requires_port: required }
+                : {}),
+            ...(x.question ? { question: x.question } : {}),
+          };
+        }),
+      };
+      return [{ group, scope, rows }];
+    });
+  });
+}
+export function preparedConsumerGroups(
+  p: ProductionIngestWorkflowResult,
+  replay?: LocalInterpretation,
+): PreparedConsumerGroup[] {
+  return available(p, preparedEngineeringRatings(p, replay), productInterfaceScopes(p)).map(
+    (x) => x.group,
+  );
+}
+
+/** One read model per preparation snapshot. Keep it out of the persisted
+ * authority history. At a write boundary, rederive the exact selection from
+ * the version-checked job instead of accepting client-supplied values. */
+export interface InterpretationComparison {
+  replay?: LocalInterpretation;
+  /** Read-only ablation. Suppress only the automatic nomination, never the
+   * evidence validator or the ordinary version-checked write boundary. */
+  without_automatic?: readonly string[];
+}
+export function productReviewPlan(
+  p: ProductionIngestWorkflowResult,
+  comparison?: InterpretationComparison,
+) {
+  const evidence = compileEngineeringEvidence(p);
+  const interfaces = productInterfaceScopes(p);
+  const reconciliation = comparison?.replay
+    ? reconcileInterpretation(p, evidence.ratings, comparison.replay)
+    : undefined;
+  const additional = reconciliation?.additional ?? [];
+  const report = reconciliation && {
+    request_digest: reconciliation.request_digest,
+    response_digest: reconciliation.response_digest,
+    recovered: additional.map((r) => r.id),
+    accepted: reconciliation.accepted,
+    leads: reconciliation.leads,
+    rejected: reconciliation.rejected,
+  };
+  // Both proposers share the source validator and existing group composition.
+  // No field from a response is copied into a product or treated as consent.
+  const automatic = evidence.ratings.filter(
+    (r) => !comparison?.without_automatic?.includes(r.meaning.quantity),
+  );
+  const nominated = new Set([...automatic.map((r) => r.id), ...(report?.accepted ?? [])]);
+  const groups = available(
+    p,
+    evidence.ratings.concat(additional).filter((r) => nominated.has(r.id)),
+    interfaces,
+  ).map((x) => x.group);
+  const index = evidenceIndex(p, interfaces, evidence, groups);
+  if (report) index.pending_meanings.push(...report.leads);
+  return {
+    groups,
+    evidence: index,
+    ...(report
+      ? {
+          interpretation: {
+            ...report,
+            offered: groups.flatMap((g) =>
+              g.ratings.filter((r) => report.accepted.includes(r.id)).map((r) => r.id),
+            ),
+            // A masked control can restore an existing row, but never
+            // increments recovery over the complete deterministic baseline.
+            incremental: report.recovered.filter((id) =>
+              groups.some((g) => g.ratings.some((r) => r.id === id)),
+            ),
+            restored: report.accepted.filter(
+              (id) =>
+                !report.recovered.includes(id) &&
+                !automatic.some((r) => r.id === id) &&
+                groups.some((g) => g.ratings.some((r) => r.id === id)),
+            ),
+          },
+        }
+      : {}),
+  };
+}
+
+export function composePreparedConsumerDraft(
+  p: ProductionIngestWorkflowResult,
+  request: ConsumerDraftRequest,
+  inventory: Parameters<typeof reconcileAuthoredSourceInventory>[0],
+  replay?: LocalInterpretation,
+): AuthoredDraftProposal {
+  if (!isConsumerDraftRequest(request) || p.status !== 'review_ready')
+    throw Error('Expected an explicit scoped selection and editable candidate');
+  const selected = available(
+    p,
+    preparedEngineeringRatings(p, replay),
+    productInterfaceScopes(p),
+  ).find((x) => x.group.id === request.group_id);
+  if (!selected) throw Error('Unavailable publication group');
+  const { rows, scope, group } = selected;
+  if (!request.rating_ids.length && !group.independent_interfaces)
+    throw Error('Select a supported source statement');
+  if (
+    !p.bridge.candidate &&
+    !group.source_only &&
+    !rows.every((x) =>
+      [
+        'shared_charging_current',
+        'pv_shared_reference',
+        'pv_toleranced_power',
+        'shared_model_cell',
+      ].includes(x.meaning.review ?? ''),
+    )
+  )
+    throw Error('No bound provisional evidence');
+  const ports = scope.ports.filter((x) => request.port_ids.includes(x.id));
+  if (ports.length !== request.port_ids.length) throw Error('Unknown terminal evidence');
+  const retained = new Set(request.retain_unbound_ids);
+  if (
+    retained.size &&
+    (!group.allow_unbound_source ||
+      [...retained].some(
+        (id) =>
+          !request.rating_ids.includes(id) ||
+          !group.ratings.some((r) => r.id === id && (r.requires_port || r.electrical_interface)),
+      ))
+  )
+    throw Error(
+      'Only an identified interface-dependent statement can be retained without its interface',
+    );
+  const bound = bindPreparedEngineeringRatings(
+    p,
+    request.rating_ids.map((fact_id) => {
+      const row = rows.find((x) => x.id === fact_id);
+      if (!row) throw Error('Foreign rating');
+      const required = group.ratings.find((r) => r.id === fact_id)?.requires_port;
+      if (required && !retained.has(fact_id) && !ports.some((x) => x.id === required))
+        throw Error('Select the supported terminal group separately: ' + required);
+      return {
+        fact_id,
+        ...(row.meaning.review
+          ? { interpretation: { scope: row.meaning.review, rationale: request.rationale } }
+          : {}),
+      };
+    }),
+    replay,
+  );
+  for (const decision of bound.decisions) {
+    if (!retained.has(decision.id)) {
+      const electrical_interface = group.ratings.find(
+        (r) => r.id === decision.id,
+      )?.electrical_interface;
+      if (electrical_interface)
+        for (const f of decision.facts) {
+          if (f.quantity === decision.meaning.quantity && !f.engineering_use) {
+            f.scope = {
+              ...(f.scope ?? {
+                version: 'source-scope.v1',
+                use: 'declared',
+                restrictions: [],
+                explanations: [],
+              }),
+              electrical_interface,
+            };
+          }
+        }
+      continue;
+    }
+    const required = requiredPort(decision.meaning.quantity)!;
+    for (const fact of decision.facts) {
+      fact.engineering_use = 'source_support_only';
+      fact.scope = {
+        version: 'source-scope.v1',
+        use: 'declared',
+        explanations: [],
+        restrictions: [
+          {
+            reason: 'missing_condition',
+            detail: 'No reviewed binding to ' + required + ' for this statement.',
+          },
+        ],
+      };
+    }
+  }
+  // A terminal-only selection cites the owning publication. It copies
+  // neither the unselected rating fact nor any of its application conditions.
+  const witness = bound.decisions[0] ?? rows[0]!;
+  const proofs = bound.proofs.slice();
+  function descriptive(
+    id: string,
+    value: string,
+    passage: Passage,
+    port?: (typeof ports)[number],
+  ): SourceGroundedFact {
+    if (!proofs.some((p) => p.locator === passage.locator))
+      proofs.push({ ...witness.proof, locator: passage.locator });
+    return {
+      id,
+      source_id: witness.source.id,
+      quantity: port ? 'functional_terminal_role' : 'supported_function',
+      basis: 'descriptive',
+      mode: 'all',
+      direction: port?.direction ?? 'none',
+      electrical_domain: port?.domain ?? 'none',
+      locator: passage.locator,
+      original: {
+        value: JSON.stringify(value),
+        unit: 'text',
+        presentation: 'source_value_reconstruction',
+        source_literal: passage.text,
+      },
+      normalized: { value, unit: 'text' },
+      normalization: 'identity',
+      conditions: [],
+      unresolved_conditions: [],
+      context_digest: witness.source.content_digest,
+      disposition: port ? 'typed_consumer' : 'retained_source_fact',
+    };
+  }
+  const role = group.source_only
+    ? undefined
+    : descriptive('prepared.function', scope.token, scope.evidence[0]!);
+  // The reviewed solar charging function identifies a PV input. It does
+  // not identify an MPPT channel, a physical group or any array limits.
+  if (role && group.logical && scope.role === 'solar_charge_controller') {
+    role.scope = {
+      version: 'source-scope.v1',
+      use: 'declared',
+      electrical_interface: 'charge_controller.input',
+      explanations: [],
+      restrictions: [],
+    };
+  }
+  const physical = ports.map((port) =>
+    descriptive('prepared.' + port.id, port.id, port.evidence[0]!, port),
+  );
+  const draft: SourceGroundedDraft = {
+    version: 'source-grounded-draft.v2',
+    authority: 'codex_prepared_unreviewed',
+    product: {
+      id: canonicalIdForIdentity(
+        p.bridge.candidate?.identity ?? {
+          manufacturer: p.intake.manufacturer,
+          model: p.intake.product_model,
+          ...(p.intake.manufacturer_part_number
+            ? { manufacturer_part_number: p.intake.manufacturer_part_number }
+            : {}),
+        },
+      ),
+      manufacturer: p.intake.manufacturer,
+      model: p.intake.product_model,
+      manufacturer_part_number: p.intake.manufacturer_part_number ?? null,
+      hardware_revision: null,
+      ...(group.source_only
+        ? {}
+        : {
+            role_proposal: {
+              product_role: scope.role,
+              category: 'other',
+              source_fact_ids: [role!.id],
+            },
+          }),
+    },
+    // Preserve the scope question and multi-line witnesses alongside the
+    // operator rationale. Each primary locator points into a complete capture.
+    intended_use: [
+      request.rationale,
+      ...[...scope.evidence, ...ports.flatMap((port) => port.evidence)].map(
+        (e) => e.locator + ' ' + e.text,
+      ),
+      ...bound.decisions.flatMap((d) =>
+        d.anchor_id ? d.evidence.map((e) => e.locator?.path + ' ' + e.text) : [],
+      ),
+      ...bound.decisions.flatMap((d) => (d.question ? [d.id + ' ' + d.question] : [])),
+    ].join('\n'),
+    sources: bound.sources.length ? bound.sources : [witness.source],
+    facts: role ? [role, ...physical, ...bound.facts] : bound.facts,
+    holds: [request.withheld_reason],
+    ...(ports.length
+      ? {
+          ports: ports.map(({ id, label, domain, direction }, i) => ({
+            id,
+            label,
+            domain,
+            direction,
+            source_fact_ids: [physical[i]!.id],
+          })),
+        }
+      : {}),
+  };
+  // The scoped save defers only the unrepresented inventory. These are not
+  // fact decisions. The operator must expressly explain the remaining scope.
+  const unmatched = reconcileAuthoredSourceInventory(inventory, draft).rows.filter(
+    (row) => !row.fact_ids.length || row.unrepresented_operating_choices,
+  );
+  return {
+    version: 'authored-draft-proposal.v1',
+    draft,
+    proofs,
+    source_coverage: {
+      inventory_digest: inventory.digest,
+      dispositions: unmatched.map((row) => ({
+        assertion: row.assertion,
+        outcome: 'unresolved',
+        rationale:
+          'Pending scope review. ' +
+          request.withheld_reason +
+          ' [' +
+          row.label +
+          ' at ' +
+          row.locators.join(', ') +
+          ']',
+      })),
+    },
+  };
+}

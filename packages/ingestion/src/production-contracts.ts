@@ -1,11 +1,17 @@
 import { validateCaptureUri } from './http-capture.js';
 import { qualifyPdfGrid } from './pdf-grid-qualification.js';
 import { qualifyPdfLayout } from './pdf-layout-qualification.js';
+import { serviceStatements, structuredHtmlRows, STRUCTURED_RATING } from './structured-rating.js';
 import { PDF_SOURCE_LAYOUT } from './pdf-layout-structure.js';
 import { qualifiedContext, qualifiedContextValid } from './qualified-context.js';
 import {
+  columnMassKg,
   modelColumnObservations,
   PROGRESSIVE_PRODUCT_ENTRY,
+  EXPLICIT_RATING_ROW,
+  DETAILED_RATING_ROW,
+  OWNED_TABLE_MEASUREMENT,
+  explicitModelTableObservations,
   sectionedModelObservations,
   modelHeaderPairObservations,
 } from './model-column-qualification.js';
@@ -1591,6 +1597,11 @@ const qualifyFromBlock = (
     readonly qualify_shared_pdf_rows: boolean;
     readonly qualify_engineering_ratings: boolean;
     readonly progressive_product_entry: boolean;
+    readonly explicit_rating_rows: boolean;
+    readonly detailed_publication: boolean;
+    readonly publication_review: boolean;
+    readonly structured_ratings: boolean;
+    readonly owned_specifications: boolean;
   },
 ): { readonly facts: QualifiedFactArtifact[]; readonly diagnostics: QualificationDiagnostic[] } => {
   const facts: QualifiedFactArtifact[] = [];
@@ -1610,6 +1621,11 @@ const qualifyFromBlock = (
             qualifiers.qualify_shared_pdf_rows,
             qualifiers.qualify_engineering_ratings,
             qualifiers.progressive_product_entry,
+            qualifiers.explicit_rating_rows,
+            qualifiers.detailed_publication,
+            qualifiers.owned_specifications,
+            qualifiers.publication_review,
+            qualifiers.structured_ratings,
           ),
         ],
         diagnostics,
@@ -1819,6 +1835,87 @@ const qualifyFromBlock = (
   }
 
   if (block.kind === 'table' && block.cells?.length) {
+    if (qualifiers.structured_ratings && block.locator.kind === 'html') {
+      for (const row of structuredHtmlRows(block, target)) {
+        const { identity, label, value, scope, question } = row;
+        const identifier = identity.map((cell) => cell.value).join(' ');
+        const evidence = (role: QualifiedFactEvidence['role'], cell: typeof value) =>
+          buildEvidence(role, cell.value, document, cell.source_location);
+        facts.push(
+          buildQualifiedFactArtifact({
+            source_capture: document.source_capture,
+            source_acquisition: document.source_acquisition,
+            document_extraction: artifactReference('document_extraction', document),
+            acquisition_candidate_id: document.acquisition_candidate_id,
+            metadata: {
+              source_wording: label.value,
+              source_label: label.value,
+              raw_identifier: identifier,
+              raw_value: value.value,
+              applicability: question
+                ? { kind: 'unresolved', reason: question }
+                : {
+                    kind: 'exact_product',
+                    value: identifier,
+                    reason: 'Literal table family and model column.',
+                  },
+              ...(question ? { alternative_interpretations: [question] } : {}),
+            },
+            evidence: [
+              ...identity.map((c) => evidence('subject', c)),
+              ...identity.map((c) => evidence('applicability', c)),
+              evidence('label', label),
+              evidence('value', value),
+              ...scope.map((c) => ({
+                ...evidence('qualifier', c),
+                context: qualifiedContext('source_semantic', 'document-qualification'),
+              })),
+              {
+                ...evidence('context', identity[0]),
+                note: STRUCTURED_RATING,
+                context: qualifiedContext('qualification_provenance', 'document-qualification'),
+              },
+            ],
+            qualifier: qualifiers.qualifier,
+            qualifier_version: STRUCTURED_RATING,
+            qualification_state: question ? 'ambiguous' : 'structurally_supported',
+          }),
+        );
+      }
+      if (facts.length) return { facts, diagnostics };
+    }
+    if (qualifiers.explicit_rating_rows) {
+      const observations = explicitModelTableObservations(
+        document,
+        block,
+        target,
+        qualifiers.detailed_publication,
+      );
+      if (observations.length) {
+        for (const { label, value, identity, evidence, applicability } of observations)
+          addFact(
+            label.value,
+            value.value,
+            identity.value,
+            identity.value,
+            value.source_location,
+            evidence,
+            applicability,
+            (qualifiers.structured_ratings &&
+              columnMassKg(label.value, value.value) !== undefined) ||
+              (qualifiers.owned_specifications &&
+                ((/^operating (?:ambient )?temperature range$/i.test(label.value) &&
+                  /^full load:/i.test(value.value)) ||
+                  (/^weight$/i.test(label.value) &&
+                    /kg\s+\d+(?:\.\d+)?\s*lbs?$/i.test(value.value))))
+              ? OWNED_TABLE_MEASUREMENT
+              : qualifiers.detailed_publication
+                ? DETAILED_RATING_ROW
+                : EXPLICIT_RATING_ROW,
+          );
+        return { facts, diagnostics };
+      }
+    }
     const directTarget =
       normalizeIdentityForComparison(target.target_identifier) ??
       normalizeIdentityForComparison(target.manufacturer_part_number) ??
@@ -2020,6 +2117,11 @@ export const qualifyDocumentExtraction = (
     readonly qualify_shared_pdf_rows?: boolean;
     readonly qualify_engineering_ratings?: boolean;
     readonly progressive_product_entry?: boolean;
+    readonly explicit_rating_rows?: boolean;
+    readonly detailed_publication?: boolean;
+    readonly publication_review?: boolean;
+    readonly structured_ratings?: boolean;
+    readonly owned_specifications?: boolean;
   } = {},
 ): DocumentQualificationResult => {
   const outcomeByStatus: Partial<
@@ -2149,6 +2251,11 @@ export const qualifyDocumentExtraction = (
       qualify_shared_pdf_rows: qualifiers.qualify_shared_pdf_rows ?? false,
       qualify_engineering_ratings: qualifiers.qualify_engineering_ratings ?? false,
       progressive_product_entry: qualifiers.progressive_product_entry ?? false,
+      explicit_rating_rows: qualifiers.explicit_rating_rows ?? false,
+      detailed_publication: qualifiers.detailed_publication ?? false,
+      publication_review: qualifiers.publication_review ?? false,
+      structured_ratings: qualifiers.structured_ratings ?? false,
+      owned_specifications: qualifiers.owned_specifications ?? false,
     };
     const original = qualifyFromBlock(document, block, target, options);
     const qualified = relation
@@ -2177,6 +2284,49 @@ export const qualifyDocumentExtraction = (
       ),
     );
     diagnostics.push(...original.diagnostics, ...(relation ? qualified.diagnostics : []));
+  }
+  if (qualifiers.structured_ratings && !coverageTruncated) {
+    for (const { identity, label, value, context, question } of serviceStatements(
+      document,
+      target,
+    )) {
+      const cite = (role: QualifiedFactEvidenceRole, b: DocumentBlock) =>
+        buildEvidence(role, b.content!, document, b.locator);
+      facts.push(
+        buildQualifiedFactArtifact({
+          source_capture: document.source_capture,
+          source_acquisition: document.source_acquisition,
+          document_extraction: artifactReference('document_extraction', document),
+          acquisition_candidate_id: document.acquisition_candidate_id,
+          metadata: {
+            source_wording: value.content!,
+            source_label: label.content,
+            raw_value: value.content!,
+            raw_identifier: identity.content,
+            applicability: { kind: 'unresolved', reason: question },
+            alternative_interpretations: [question],
+          },
+          evidence: [
+            cite('subject', identity),
+            cite('applicability', identity),
+            cite('label', label),
+            cite('value', value),
+            ...context.map((b) => ({
+              ...cite('qualifier', b),
+              context: qualifiedContext('source_semantic', 'document-qualification'),
+            })),
+            {
+              ...cite('context', label),
+              note: STRUCTURED_RATING,
+              context: qualifiedContext('qualification_provenance', 'document-qualification'),
+            },
+          ],
+          qualifier: qualifiers.qualifier ?? 'production-qualified-fact',
+          qualifier_version: STRUCTURED_RATING,
+          qualification_state: 'ambiguous',
+        }),
+      );
+    }
   }
   const distinctFacts = [...new Map(facts.map((f) => [artifactDigest(f), f])).values()];
   // A local table can establish source wording and model ownership while the

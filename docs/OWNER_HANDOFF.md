@@ -40,6 +40,16 @@ the results. State what each later remediation or rerun validates. Record the
 remaining evidence and authorized resume steps in `continuation/`, including
 exact checkout and draft identity and boundaries on writes or verification.
 
+For each affected milestone, include the evidence required by
+[Architecture Regression Prevention](ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
+inside this same ZIP. Link each changed meaning and its owner to the rationale,
+dependency changes, minimum evidence by stage, affected and preserved decision
+IDs, unfamiliar examples, permanent tests and validation receipts. Explain
+inapplicable checks. Flag any missing proof and carry limitations, holds and
+specific retests into `continuation/`. Verify these links and inspect the
+coverage before reporting completion. A valid archive alone cannot establish
+engineering acceptance.
+
 ## Build and independently verify
 
 From the consolidated checkout on Windows, use Python 3 and the existing Node
@@ -100,3 +110,13 @@ remaining blind hold count. The builder requires that comparison and zero
 blind holds for a newly created COMPLETE handoff. The existing single
 acceptance gate and independent authority still govern the milestone.
 Earlier sealed packages stay independently verifiable.
+
+## Logical design and installation evidence
+
+For affected products include the logical endpoint inventory by capture, first missing premise, decision IDs and continuation tests for logical design, operational engineering, physical installation and fitted verification. Preserve proposed, executed and authority-held counts separately. Show independent mission results across physical and fitted changes.
+
+For a request-led design include the original requests and project-only controls, all permitted positions and publication alternatives, generated role witnesses, auxiliary endpoints, provisional calculations, unbound obligations and the first missing premise per decision. Keep the owner-specified topology distinct from what construction actually materialized. Report apparent or real losses by ID without crediting a removed row.
+
+## Optional interpretation evidence
+
+When affected, include the deterministic freeze, request identities, paired results, rejection reasons, control ablations, exact source locators, scoped decisions and unchanged IDs. Retain permitted responses privately with replay instructions. Distinguish scripted controls, deterministic additions, unanswered scope questions, live provider results, actual human actions, approval and independent verification. Report entitlement and excerpt checks, caps including retries, provider attempts, measured cost per useful result where available, missing measurements and the recommendation. Exclude credentials, protected originals and owner keys. Carry forward the single open gate and every outstanding retest.

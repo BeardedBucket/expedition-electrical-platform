@@ -1,27 +1,161 @@
-import { canonicalEngineeringTargetDefinitions } from '@expedition/engineering-core';
+import { supplyMeaning } from './printed-supply.js';
+import { protectionNameplateMeaning } from './protection-nameplate.js';
+import {
+  qualifiedEngineeringProperties,
+  canonicalEngineeringTargetDefinitions,
+} from '@expedition/engineering-core';
 import type { JsonValue } from './contracts.js';
 import { artifactDigest, type QualifiedFactArtifact } from './production-contracts.js';
 import { isQualificationProvenance, isSourceSemanticContext } from './qualified-context.js';
 import type { SemanticAssertion, SourceRatingQualifiers } from './semantic-rules.js';
 import { parseExactUnitValue } from './units.js';
 import { engineeringRatingMeaning } from './engineering-rating-meaning.js';
-import { PDF_SHARED_RATING_REVIEW } from './pdf-layout-qualification.js';
+import {
+  PDF_OWNED_SPECIFICATION_SECTION,
+  PDF_ORDERED_VARIANT_CURRENT,
+  PDF_SHARED_RATING_REVIEW,
+  PDF_RATING_SCHEDULE,
+} from './pdf-layout-qualification.js';
+import { scheduleRating } from './schedule-rating-meaning.js';
+import { STRUCTURED_RATING } from './structured-rating.js';
+import {
+  PDF_PV_SCOPE,
+  SHARED_PANEL_REVIEW,
+  nameplateQuantity,
+  panelQuantity,
+  moduleTitle,
+} from './pdf-module-schedule.js';
+import { COMMON_CELL_REVIEW } from './pdf-common-ratings.js';
+import { columnMassKg, OWNED_TABLE_MEASUREMENT } from './model-column-qualification.js';
+import { DETAILED_RATING_ROW, EXPLICIT_RATING_ROW } from './model-column-qualification.js';
+import {
+  PUBLICATION_SPECIFICATION_LIST,
+  PUBLICATION_CONVERSION_DECLARATION,
+} from './publication-owned-specifications.js';
 
 export const PUBLICATION_RATING_INTERPRETER = 'publication-ratings.v1';
 export const BATTERY_PROTECTION_RATING_INTERPRETER = 'battery-protection-rating.v1';
 export const BATTERY_SYSTEM_NOMINAL_INTERPRETER = 'battery-system-nominal-voltage.v1';
 export const OPERATING_ROW_INTERPRETER = 'publication-operating-row.v1';
 export const ENGINEERING_RATING_INTERPRETER = 'publication-engineering-rating.v1';
+export const DETAILED_RATING_INTERPRETER = 'publication-engineering-rating.v2';
 export const isPublicationRatingInterpreter = (value: string) =>
   value === PUBLICATION_RATING_INTERPRETER ||
   value === BATTERY_PROTECTION_RATING_INTERPRETER ||
   value === BATTERY_SYSTEM_NOMINAL_INTERPRETER ||
   value === OPERATING_ROW_INTERPRETER ||
-  value === ENGINEERING_RATING_INTERPRETER;
+  value === ENGINEERING_RATING_INTERPRETER ||
+  value === DETAILED_RATING_INTERPRETER;
 
 export function recognizeEngineeringRating(
   fact: QualifiedFactArtifact,
 ): SemanticAssertion | undefined {
+  const nameplate = protectionNameplateMeaning(fact);
+  if (nameplate)
+    return assertion(
+      fact,
+      cleanLabel(fact),
+      'protection.nominal_current',
+      nameplate.value,
+      {
+        rating_basis: 'nominal',
+        source_conditions: [nameplate.kind, fact.metadata.source_wording ?? cleanLabel(fact)],
+      },
+      'qualified',
+      DETAILED_RATING_INTERPRETER,
+    );
+  const supply = supplyMeaning(fact);
+  if (supply)
+    return assertion(
+      fact,
+      cleanLabel(fact),
+      supply.target,
+      supply.value,
+      {
+        direction: 'input',
+        ...(supply.dc ? { electrical_domain: 'dc' } : {}),
+        source_conditions: [cleanLabel(fact), ...(fact.metadata.conditions ?? [])],
+      },
+      'qualified',
+      DETAILED_RATING_INTERPRETER,
+    );
+  const version = fact.qualifier_version;
+  if (
+    version === PDF_PV_SCOPE ||
+    (fact.qualifier === 'source-product-html' && version === '3.0.0')
+  ) {
+    if (
+      fact.metadata.applicability.kind === 'unresolved' &&
+      fact.metadata.alternative_interpretations?.some(
+        (r) => r === SHARED_PANEL_REVIEW || r === COMMON_CELL_REVIEW,
+      )
+    ) {
+      const rating = scheduleRating(fact);
+      if (!rating) return;
+      return {
+        ...assertion(
+          fact,
+          cleanLabel(fact),
+          rating.target,
+          rating.value,
+          rating.scope,
+          'qualified',
+          DETAILED_RATING_INTERPRETER,
+        ),
+        review_required_reasons: [
+          ...fact.metadata.alternative_interpretations,
+          ...(rating.question ? [rating.question] : []),
+        ],
+      };
+    }
+    return moduleNameplate(fact);
+  }
+  if (
+    version === STRUCTURED_RATING ||
+    (version === PDF_RATING_SCHEDULE && !engineeringRatingMeaning(fact)) ||
+    version === PDF_RATING_SCHEDULE + '+pdf-partial-context.v1'
+  ) {
+    const rating = scheduleRating(fact);
+    const row = rating
+      ? assertion(
+          fact,
+          cleanLabel(fact),
+          rating.target,
+          rating.value,
+          rating.scope,
+          'qualified',
+          DETAILED_RATING_INTERPRETER,
+        )
+      : recognizeExplicitRating(fact);
+    if (!row) return;
+    const reasons = [
+      ...new Set([
+        ...(fact.metadata.alternative_interpretations ?? []),
+        ...row.review_required_reasons,
+        ...(rating?.question ? [rating.question] : []),
+        ...(version !== PDF_RATING_SCHEDULE && version !== STRUCTURED_RATING ? [partialNote] : []),
+      ]),
+    ];
+    if (
+      !['exact_product', 'exact_mpn_or_sku'].includes(fact.metadata.applicability.kind) &&
+      !reasons.length
+    )
+      return;
+    return { ...row, review_required_reasons: reasons };
+  }
+  if (version === OWNED_TABLE_MEASUREMENT) return recognizeDetailedRow(fact);
+  if (
+    [
+      PDF_OWNED_SPECIFICATION_SECTION,
+      PDF_ORDERED_VARIANT_CURRENT,
+      PUBLICATION_SPECIFICATION_LIST,
+      PUBLICATION_CONVERSION_DECLARATION,
+    ].includes(fact.qualifier_version ?? '')
+  )
+    return recognizeOwnedSpecification(fact) ?? recognizeExplicitRating(fact);
+  if (fact.qualifier_version === DETAILED_RATING_ROW)
+    return recognizeDetailedRow(fact) ?? recognizeExplicitRating(fact);
+  if (fact.qualifier_version === EXPLICIT_RATING_ROW) return recognizeExplicitRating(fact);
   const rating = engineeringRatingMeaning(fact);
   if (!rating) return;
   const scope: SourceRatingQualifiers = {
@@ -48,6 +182,317 @@ export function recognizeEngineeringRating(
     : proposed;
 }
 
+const scopedSpecificationTargets: Record<string, { target: string; question: string }> = {
+  wattage: {
+    target: 'electrical.rated_power_w',
+    question: 'What operating point and rating basis does this wattage describe?',
+  },
+  'operating voltage': {
+    target: 'electrical.output_voltage_v',
+    question:
+      'What device terminal, electrical domain and operating point does this voltage describe?',
+  },
+  current: {
+    target: 'electrical.output_current_a',
+    question: 'What device terminal, operating point and rating basis does this current describe?',
+  },
+  'rated voltage at pmax': {
+    target: 'electrical.output_voltage_v',
+    question: 'Which printed reference conditions apply to the maximum-power point?',
+  },
+  'rated current at pmax': {
+    target: 'electrical.output_current_a',
+    question: 'Which printed reference conditions apply to the maximum-power point?',
+  },
+  'open circuit voltage': {
+    target: 'electrical.pv_open_circuit_voltage_v',
+    question:
+      'Does this open-circuit voltage apply to the generating terminals, and at which source reference conditions?',
+  },
+  'short circuit current': {
+    target: 'electrical.output_current_a',
+    question:
+      'Which generating terminals and test conditions own this short-circuit value? It cannot supply a continuous rating.',
+  },
+  'declared conversion input voltage': {
+    target: 'electrical.input_voltage_v',
+    question:
+      'Which DC input port, permitted voltage interval and mode own this stated conversion point?',
+  },
+  'declared conversion ac power': {
+    target: 'electrical.rated_power_w',
+    question:
+      'What continuous duty, temperature and voltage conditions apply to this AC power value?',
+  },
+  'declared conversion output voltage': {
+    target: 'electrical.output_voltage_v',
+    question: 'Which AC output port and permitted tolerance apply to this stated voltage?',
+  },
+  'declared conversion output frequency': {
+    target: 'electrical.frequency_hz',
+    question:
+      'Does this state a fixed frequency or an available setting, and which port and mode does it govern?',
+  },
+};
+
+function recognizeOwnedSpecification(fact: QualifiedFactArtifact): SemanticAssertion | undefined {
+  // Ordinary list items carry their original generic DOM locator. Only
+  // direct, separately model-qualified list rows may use that locator.
+  if (
+    !exactDocumentRow(fact, 'html') &&
+    !exactDocumentRow(fact) &&
+    !(
+      fact.qualifier_version === PUBLICATION_SPECIFICATION_LIST &&
+      fact.qualifier === 'source-product-html' &&
+      exactDocumentRow(fact, 'generic') &&
+      fact.evidence?.some(
+        (e) => e.role === 'value' && /\/(?:ul|ol)\[\d+\]\/li\[\d+\]$/.test(e.locator?.path ?? ''),
+      )
+    )
+  )
+    return;
+  const label = cleanLabel(fact);
+  const orderedCurrent = fact.qualifier_version === PDF_ORDERED_VARIANT_CURRENT;
+  const meaning =
+    orderedCurrent && /^rated current$/i.test(label)
+      ? {
+          target: 'electrical.continuous_current_a',
+          question:
+            'Is this the continuous current of the exact device and circuit, under the applicable test conditions?',
+        }
+      : Object.hasOwn(scopedSpecificationTargets, label.toLowerCase())
+        ? scopedSpecificationTargets[label.toLowerCase()]
+        : undefined;
+  if (!meaning || typeof fact.metadata.raw_value !== 'string') return;
+  const amount = parseExactUnitValue(fact.metadata.raw_value, fact.metadata.source_unit);
+  if (
+    !amount ||
+    amount.unit.dimension !== canonicalEngineeringTargetDefinitions[meaning.target]?.dimension
+  )
+    return;
+  const value = amount.unit.toCanonical(amount.value);
+  if (!Number.isFinite(value) || value <= 0) return;
+  const context = (fact.evidence ?? []).flatMap((ev) =>
+    ev.role === 'qualifier' && ev.text ? [ev.text] : [],
+  );
+  const typicalUnderLoad = fact.metadata.conditions?.some((condition) =>
+    /^operating voltage and current are typical values when tested under load at AM/i.test(
+      condition,
+    ),
+  );
+  const question = typicalUnderLoad
+    ? 'Which generating terminals, irradiance and cell temperature apply at this typical under-load point?'
+    : meaning.question;
+  const proseBasis =
+    fact.qualifier_version === PUBLICATION_CONVERSION_DECLARATION &&
+    label === 'Declared conversion AC power'
+      ? fact.metadata.conditions?.find(
+          (value): value is 'peak' | 'continuous' => value === 'peak' || value === 'continuous',
+        )
+      : undefined;
+  return {
+    ...assertion(
+      fact,
+      label,
+      meaning.target,
+      value,
+      {
+        ...(proseBasis ? { rating_basis: proseBasis } : {}),
+        source_conditions: [...new Set([label, ...context, ...(fact.metadata.conditions ?? [])])],
+      },
+      'qualified',
+      DETAILED_RATING_INTERPRETER,
+    ),
+    review_required_reasons: [question, ...(fact.metadata.alternative_interpretations ?? [])],
+  };
+}
+
+function recognizeDetailedRow(fact: QualifiedFactArtifact): SemanticAssertion | undefined {
+  if (!exactDocumentRow(fact, 'html') && !exactDocumentRow(fact)) return;
+  const label = cleanLabel(fact);
+  if (typeof fact.metadata.raw_value !== 'string') return;
+  const raw = [fact.metadata.raw_value, fact.metadata.source_unit].filter(Boolean).join(' ');
+  const conditions = [
+    label,
+    ...(fact.metadata.conditions ?? []),
+    ...(fact.evidence ?? []).flatMap((ev) => (ev.role === 'qualifier' && ev.text ? [ev.text] : [])),
+  ];
+  const propose = (
+    target: string,
+    value: JsonValue,
+    qualifiers: SourceRatingQualifiers,
+    question?: string,
+  ) => ({
+    ...assertion(
+      fact,
+      label,
+      target,
+      value,
+      {
+        ...qualifiers,
+        source_conditions: [...new Set(conditions)],
+      },
+      'qualified',
+      DETAILED_RATING_INTERPRETER,
+    ),
+    review_required_reasons: [
+      ...(fact.metadata.alternative_interpretations ?? []),
+      ...(question ? [question] : []),
+    ],
+  });
+
+  if (fact.qualifier_version === OWNED_TABLE_MEASUREMENT) {
+    const mass = columnMassKg(label, raw);
+    if (mass !== undefined) return propose('weight_kg', mass, {});
+  }
+  if (fact.qualifier_version === OWNED_TABLE_MEASUREMENT && /^weight$/i.test(label)) {
+    // Only a single, model-owned cell can present the same mass twice.
+    // Use the existing precision-overlap rule, retaining both literals.
+    const mass = compatiblePrintedMass(raw.replace(/kg\s+(?=\d)/i, 'kg / '), undefined);
+    if (mass) {
+      conditions.push(raw);
+      return propose('weight_kg', mass, {});
+    }
+  }
+
+  const dc = /^DC\s+V\s*\((In|Out)\)$/i.exec(label);
+  const amps = /^amps\s+(in|out)$/i.exec(label);
+  const unitHeading = /^(volts|amps)$/i.exec(label);
+  if ((dc || amps || unitHeading) && /^\d+(?:\.\d+)?$/.test(raw)) {
+    const value = Number(raw);
+    if (value <= 0 || !Number.isFinite(value)) return;
+    const direction = ((dc ?? amps)?.[1] ?? 'in').toLowerCase() === 'in' ? 'input' : 'output';
+    const dimension = amps || /^amps$/i.test(label) ? 'current' : 'voltage';
+    return propose(
+      `electrical.${direction}_${dimension}_${dimension === 'current' ? 'a' : 'v'}`,
+      value,
+      { ...(unitHeading ? {} : { direction }), ...(dc ? { electrical_domain: 'dc' } : {}) },
+      dc
+        ? 'Does this single sided voltage state a nominal setting or an operating limit?'
+        : amps
+          ? 'Does this sided current state a nominal draw, continuous rating, or maximum?'
+          : 'Which port, electrical domain and rating basis does this column describe?',
+    );
+  }
+  if (/^operating voltage range$/i.test(label)) {
+    const parsed = /^(\d+(?:\.\d+)?)\s*(?:[-–]|to)\s*(\d+(?:\.\d+)?)\s*V$/i.exec(raw);
+    if (!parsed) return;
+    const [min, max] = parsed.slice(1).map(Number);
+    if (!Number.isFinite(max) || min <= 0 || min > max) return;
+    return propose(
+      'electrical.input_voltage_v',
+      { min, max },
+      {},
+      'Which physical port and direction does the published operating voltage range govern?',
+    );
+  }
+  if (/^operating (?:ambient )?temperature range$/i.test(label)) {
+    const parsed =
+      /^Full load:\s*([+-]?\d+(?:\.\d+)?)\s*°C\s+to\s+([+-]?\d+(?:\.\d+)?)\s*°C\s*\(up to (\d+(?:\.\d+)?)% of nominal load at ([+-]?\d+(?:\.\d+)?)\s*°C\)$/i.exec(
+        raw.replace(/−/g, '-'),
+      );
+    if (!parsed) return;
+    const [min, max, partial, at] = parsed.slice(1).map(Number);
+    if (min < -273.15 || min > max || max >= at || partial <= 0 || partial >= 100) return;
+    // The printed full-load interval and explicit partial-load point do not
+    // define a continuous derating curve between them.
+    conditions.push(raw);
+    return propose(
+      'thermal.operating_temperature_range_c',
+      { min, max },
+      {},
+      fact.qualifier_version === OWNED_TABLE_MEASUREMENT
+        ? undefined
+        : 'Which installed load and temperature apply? The partial-load point does not define a derating curve.',
+    );
+  }
+}
+
+/** Specific printed quantities on explicitly owned rows can be proposed
+ * without assigning physical ports or assuming unprinted load conditions. */
+function recognizeExplicitRating(fact: QualifiedFactArtifact): SemanticAssertion | undefined {
+  if (fact.human_source || !fact.document_extraction || typeof fact.metadata.raw_value !== 'string')
+    return;
+  const label = cleanLabel(fact).replace(/:\s*$/, '');
+  const wireSide = /^nominal (input|output) voltage(?:\s*\(side [a-z0-9]+\))?$/i.exec(label);
+  const continuous =
+    /^(?:max(?:imum)?\.?\s+)?continuous (load|discharge|charge|input|output) current$/i.exec(label);
+  const nominal = /^nominal voltage$/i.test(label);
+  const maximum = /^max(?:imum)?\.? (input|output) current$/i.exec(label);
+  const pv =
+    fact.evidence?.some(
+      (ev) =>
+        ev.role === 'qualifier' && /^electrical data\s*\|\s*(?:STC|NMOT)\*?$/i.test(ev.text ?? ''),
+    ) &&
+    (/^open circuit voltage\s*\(Voc\)$/i.test(label)
+      ? 'electrical.pv_open_circuit_voltage_v'
+      : /^(?:nominal )?max(?:imum)?\.? power\s*\(Pmax\)$/i.test(label)
+        ? 'electrical.rated_power_w'
+        : undefined);
+  if (!wireSide && !continuous && !nominal && !maximum && !pv) return;
+  const direction =
+    wireSide?.[1].toLowerCase() ?? continuous?.[1].toLowerCase() ?? maximum?.[1].toLowerCase();
+  const target =
+    pv ||
+    (nominal
+      ? 'electrical.nominal_voltage_v'
+      : wireSide
+        ? direction === 'input'
+          ? 'electrical.input_voltage_v'
+          : 'electrical.output_voltage_v'
+        : direction === 'load'
+          ? 'electrical.continuous_current_a'
+          : `electrical.${direction}_current_a`);
+  const literal = [fact.metadata.raw_value, fact.metadata.source_unit].filter(Boolean).join(' ');
+  // A printed dual-temperature reference belongs to this rating. Keep the
+  // complete clause, including any control qualifier, in source conditions.
+  const atTemperature = maximum
+    ? /^(\d+(?:\.\d+)?\s*A)\s*@\s*([+-]?\d+(?:\.\d+)?)\s*°F\s*\(([+-]?\d+(?:\.\d+)?)\s*°C\)(?:\s+with adjustable current limit)?$/i.exec(
+        literal,
+      )
+    : undefined;
+  if (atTemperature && Number(atTemperature[2]) !== (Number(atTemperature[3]) * 9) / 5 + 32) return;
+  const cellVoltage =
+    nominal && fact.qualifier_version === DETAILED_RATING_ROW
+      ? /^(\d+(?:\.\d+)?)\s*V(?:olts?)?\s*,?\s*\([1-9]\d* cells?\)$/i.exec(literal)
+      : undefined;
+  const n = parseExactUnitValue(
+    cellVoltage ? cellVoltage[1] + ' V' : (atTemperature?.[1] ?? literal),
+  );
+  const contract = canonicalEngineeringTargetDefinitions[target];
+  if (!contract || !n || n.unit.dimension !== contract.dimension) return;
+  const value = n.unit.toCanonical(n.value);
+  if (!Number.isFinite(value) || value <= 0) return;
+  const conditions = [
+    label,
+    ...(atTemperature || cellVoltage ? [literal] : []),
+    ...(fact.metadata.conditions ?? []),
+    ...(fact.evidence ?? []).flatMap((ev) => (ev.role === 'qualifier' && ev.text ? [ev.text] : [])),
+  ];
+  const scope: SourceRatingQualifiers = {
+    ...(direction === 'input' || direction === 'output' ? { direction } : {}),
+    ...(pv
+      ? { electrical_domain: 'dc' as const }
+      : {
+          rating_basis: wireSide || nominal ? 'nominal' : maximum ? 'maximum' : 'continuous',
+        }),
+    source_conditions: [...new Set(conditions)],
+  };
+  const reasons = [
+    ...(!['exact_product', 'exact_mpn_or_sku'].includes(fact.metadata.applicability.kind)
+      ? [fact.metadata.applicability.reason ?? 'Which model owns this source value?']
+      : []),
+    ...(fact.metadata.alternative_interpretations ?? []),
+    ...(pv ? ['Which printed reference condition and footnote apply to this exact PV row?'] : []),
+    // The passage gives a nominal setting or a load/current rating. Its
+    // relationship to an installed port and operating point is separate.
+  ];
+  return {
+    ...assertion(fact, label, target, value, scope, 'qualified', ENGINEERING_RATING_INTERPRETER),
+    review_required_reasons: reasons,
+  };
+}
+
 const partialNote =
   'Cross-page restrictions and table scope remain unresolved for partial PDF extraction.';
 const unassignedPage = 'Unassigned source page context requires condition/section scope review.';
@@ -71,7 +516,10 @@ const batteryScalarTargets: Readonly<Record<string, string>> = {
 const cleanLabel = (fact: QualifiedFactArtifact) =>
   fact.metadata.source_label?.trim().replace(/\s+/g, ' ') ?? '';
 
-const exactDocumentRow = (fact: QualifiedFactArtifact, kind: 'html' | 'pdf' = 'pdf') => {
+const exactDocumentRow = (
+  fact: QualifiedFactArtifact,
+  kind: 'html' | 'pdf' | 'generic' = 'pdf',
+) => {
   const { metadata, document_extraction, evidence } = fact;
   return (
     document_extraction &&
@@ -92,6 +540,76 @@ const exactDocumentRow = (fact: QualifiedFactArtifact, kind: 'html' | 'pdf' = 'p
     )
   );
 };
+
+// These are nameplate statements, with their published labels. A reference
+// temperature, irradiance and spectrum still require their own source. Keep
+// Isc out of ordinary current projection even when its literal is clear.
+function moduleNameplate(fact: QualifiedFactArtifact) {
+  const html = fact.qualifier === 'source-product-html';
+  if (
+    !exactDocumentRow(fact, html ? 'html' : 'pdf') ||
+    fact.metadata.conditions?.length ||
+    fact.metadata.alternative_interpretations?.length ||
+    typeof fact.metadata.raw_value !== 'string'
+  )
+    return;
+  const label = cleanLabel(fact);
+  const passages = (fact.evidence ?? []).filter(
+    (e) => e.source_reference?.digest === fact.source_capture.digest && e.locator?.path && e.text,
+  );
+  const headers = passages.filter(
+    (e) => e.role === 'applicability' && e.locator?.path?.endsWith('/cell[1]'),
+  );
+  const conditions = passages.filter((e) => e.role === 'qualifier').map((e) => e.text!);
+  if (
+    html
+      ? conditions.length ||
+        new Set(headers.map((e) => panelQuantity(e.text!)).filter(Boolean)).size !== 5 ||
+        !headers.some((e) => /^dimensions:?$/i.test(e.text!)) ||
+        !headers.some((e) => /^weight:?$/i.test(e.text!))
+      : !passages.some((e) => e.role === 'context' && moduleTitle(e.text!)) ||
+        conditions.length !== 1 ||
+        !/^electrical (?:characteristics|specifications)$/i.test(conditions[0]!)
+  )
+    return;
+  const quantity = html ? panelQuantity(label) : nameplateQuantity(label);
+  const weight = html && /^weight:?$/i.test(label);
+  if (!quantity && !weight) return;
+  const target = weight
+    ? 'weight_kg'
+    : quantity === 'voc'
+      ? 'electrical.pv_open_circuit_voltage_v'
+      : quantity === 'vmp'
+        ? 'electrical.output_voltage_v'
+        : quantity === 'pmax'
+          ? 'electrical.rated_power_w'
+          : 'electrical.output_current_a';
+  const parsed = parseExactUnitValue(fact.metadata.raw_value, fact.metadata.source_unit);
+  if (!parsed || parsed.unit.dimension !== canonicalEngineeringTargetDefinitions[target].dimension)
+    return;
+  const value = parsed.unit.toCanonical(parsed.value);
+  if (!(value > 0) || !Number.isFinite(value)) return;
+  const measured = assertion(
+    fact,
+    label,
+    target,
+    value,
+    {
+      ...(weight ? {} : { direction: 'output' as const }),
+      source_conditions: [label, ...conditions],
+    },
+    'qualified',
+    DETAILED_RATING_INTERPRETER,
+  );
+  return quantity === 'isc'
+    ? {
+        ...measured,
+        review_required_reasons: [
+          'Which source establishes the short-circuit test conditions? Isc is not a carrying-current rating.',
+        ],
+      }
+    : measured;
+}
 
 /** An owned row can establish the printed temperature interval or the finite
  * set of settings. A reviewer still determines temperature point, duty, and
@@ -527,7 +1045,16 @@ function assertion(
   projection: SemanticAssertion['projection'],
   interpreter = PUBLICATION_RATING_INTERPRETER,
 ): SemanticAssertion {
-  const { dimension, unit } = canonicalEngineeringTargetDefinitions[target];
+  // Protection observations live in the qualified vocabulary. They cannot
+  // be introduced as scalar electrical limits just to reuse unit lookup.
+  const { dimension, unit } =
+    target === 'protection.nominal_current' ||
+    target === 'protection.voltage_rating' ||
+    target === 'protection.breaking_capacity'
+      ? qualifiedEngineeringProperties.find(
+          (row) => row.id === target && row.protection_observation,
+        )!
+      : canonicalEngineeringTargetDefinitions[target];
   const rule = {
     id: `publication-rating.${target}`,
     label_pattern: label,
@@ -537,7 +1064,7 @@ function assertion(
     unit,
     projection,
     rationale:
-      interpreter === ENGINEERING_RATING_INTERPRETER
+      interpreter === ENGINEERING_RATING_INTERPRETER || interpreter === DETAILED_RATING_INTERPRETER
         ? 'Preserve the printed rating, scope and notes for ordinary engineering review.'
         : interpreter === OPERATING_ROW_INTERPRETER
           ? 'Retain the exact operating interval or discrete settings for scoped engineering review.'

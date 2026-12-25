@@ -18,6 +18,7 @@ Create an open engineering platform that helps DIY builders, professional outfit
 10. **Open interfaces.** The configurator should be embeddable on third-party builder websites while remaining centrally maintained.
 11. **Requirements govern the architecture.** Derive generic product inputs from intended engineering decisions. Repair or replace mechanisms when demonstrated deficiencies prevent those decisions, and preserve the evidence, authority and reproducibility of prior results.
 12. **Acceptance requires integrated execution.** An authorized milestone connects ingestion, schema, review, product selection, system construction and engineering validation. Follow required inputs from real manufacturer evidence and independent project premises into the actual decisions. Use signed development checkpoints internally. Request one owner review with zero remaining holds, subject to the owner's decision on a demonstrated dependency requiring development in another system. The [engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md) governs implementation, completion and owner authority.
+13. **Protect independent engineering decisions.** Apply [Architecture Regression Prevention](docs/ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention) to PR #91 and every subsequent milestone. Require one authoritative definition per meaning, justified dependencies and permanent regression proof before acceptance. Preserve the separate authority and blind qualification requirements.
 
 ## Initial reference implementation
 
@@ -33,3 +34,7 @@ Stationary/off-grid installations are a planned future domain. The proof of conc
 - Replacing licensed standards or professional engineering review.
 - Automatically publishing unverified safety allegations.
 - Full automated CAD synthesis from arbitrary drawings.
+
+## Independent system design
+
+Keep the open-source system usable without any model provider, subscription, key, proprietary service or network interpreter. Optional ingestion assistance can nominate passages for ordinary review. Its absence must leave deterministic preparation, design, calculations and verification usable. Independent human authority and the integrated evidence gate apply regardless of how a passage was found.

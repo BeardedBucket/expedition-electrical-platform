@@ -1,0 +1,127 @@
+# Engineering evidence dependencies
+
+This index starts with a single independent comparison in each family. Each
+column adds to the preceding scope. A product can retain a literal even when
+the family, variant or physical port is still a question. Capture the document
+digest, printed wording, units as supplied, locator, observed model scope,
+edition evidence and conditions with each observation. No claimed association
+survives contradictory identity evidence without resolution.
+
+Capability means a supported function with a source witness. Preliminary
+selection here means screening a possible match. Actual selection additionally
+requires the applicable verified content and an exact witness for every
+mandatory requested role under `product-selection.ts`. A partial observation
+or an operator draft grants no such permission. Each connected predicate needs
+the exact model, applicable basis, units, binding, operating point and required
+conditions. Other predicates can remain unresolved. Fitted results require
+independent observations and preserve mandatory adverse results. An inspection
+or policy decision cannot be supplied by this table.
+
+The last column identifies a production entry or related consumer in
+`packages/engineering-core/src`. The table is an audit index, never a second
+definition of a numerical rule. The property catalog, versioned schemas and
+consumer code own executable semantics. Some evaluations require additional
+premises for a complete system result.
+
+| Family                              | Example retained fact                                   | Capability                                  | Preliminary screen                                     | Connected comparison                                                              | Additional fitted evidence                                                      | Consumer                                  |
+| ----------------------------------- | ------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------- |
+| conversion.dc-binding               | directed endpoint or isolation claim                    | conversion direction in the named domain    | requested input and output classes                     | one witnessed directed path and compatible endpoints                              | fitted paths, conductor continuity and isolation                                | `product-binding-evaluation.ts`           |
+| conversion.dc-duty                  | one V, A, W or efficiency point                         | named side and operating mode               | one applicable side and duty                           | compare that side with its own demand, conversion needs independent loss evidence | temperature, concurrent duty, actual delivery and return loss                   | `operating-power-envelope.ts`             |
+| conversion.dc-shared-capacity       | aggregate or branch ceiling with scope                  | declared shared resource                    | common converter and allowed simultaneous use          | aggregate concurrent demand once at its actual side                               | binding identity, fitted occupancy and limiter state                            | `installed-power-evaluation.ts`           |
+| conversion.vehicle-dispatch         | source output or reverse limit                          | vehicle feed and conversion mode            | supply class and charging request                      | vehicle availability, battery window and active path                              | running state, isolation, alternator budget and backfeed prevention             | `charging-control.ts`                     |
+| conversion.radial-receiving         | terminal drop or efficiency point                       | directed distribution                       | source and receiving domains                           | input, receiving demand and applicable loss law                                   | actual cable, terminations, return and measured length                          | `fitted-operating-losses.ts`              |
+| ac.source-and-continuous            | one V RMS, frequency, W, VA or A rating                 | AC source with output mode                  | matching service and phase                             | compare each dimension separately at the configured point                         | frequency setting, phase, ambient and actual AC circuit                         | `installed-ac-system.ts`                  |
+| ac.split-phase                      | leg or neutral rating                                   | opposed leg operation                       | requested service and number of legs                   | per-leg demand and witnessed relationship for combined service                    | neutral loading, phase relationship, PE and topology                            | `installed-ac-system.ts`                  |
+| ac.mode-transfer                    | switching rule, transition time or neutral statement    | two supported supplies or transfer function | bypass mode and conductor roles                        | states and transition demand for the selected pair                                | switched conductors, interlock, bond and observed transitions                   | `ac-fitted-operation.ts`                  |
+| ac.startup-and-recovery             | surge dimension with time basis                         | surge or restart capability                 | event and peak duty                                    | applicable event envelope and duration, then recovery interval                    | real upstream service, storage state and repeated events                        | `installed-ac-startup.ts`                 |
+| ac.supplementation                  | injection or bypass rating                              | assist mode                                 | source and assisted output                             | simultaneous demand, limits and independent conversion path                       | operating settings, synchronization and fault isolation                         | `ac-power-assist.ts`                      |
+| ac.coordination                     | peer designation or sharing restriction                 | supported pairing                           | model pair and link type                               | peer revision, mode and allowed sharing                                           | actual firmware, topology, state and measured link                              | `installed-interaction-evaluation.ts`     |
+| pv.reference-module-temperature     | one module measurement and declared test point          | PV generation                               | module reference for requested axis                    | same reference point or applicable coefficient for this axis                      | cell temperature, irradiance, spectrum and array assignment                     | `source-draft-pv.ts`                      |
+| pv.tracker-and-start                | one tracker threshold or window                         | controller input and tracker                | input class and rating direction                       | observed string membership, applicable string measurement and threshold           | fitted ownership, start state, sharing for multiple strings and cold conditions | `installed-pv-array.ts`                   |
+| pv.dispatch-and-clipping            | one class-specific limit or explicit clipping rule      | solar charging output                       | battery class and charging direction                   | output demand by class, array power and separate clipping permission where needed | actual tracker availability, efficiency and battery acceptance                  | `pv-controller-operating.ts`              |
+| pv.physical-and-reverse             | connector identity, reverse current or energy withstand | polarity and mating family                  | requested connection or protective duty                | exact pair or fault exposure against its own bound                                | string layout, installed disconnects and real protection                        | `installed-pv-circuit.ts`                 |
+| distribution.contact-and-ways       | one carry rating, contact or way count                  | specified switched or distribution path     | required state, domain or ways                         | per-path duty and count, shared limit separately                                  | fitted branch allocation, terminations and switching state                      | `installed-circuit.ts`                    |
+| distribution.feeder-demand          | branch limit or control relationship                    | upstream supply role                        | feeder and load set                                    | coincident branch demand under allowed states                                     | actual wiring, shared ways, upstream limits and control state                   | `distribution-upstream-protection.ts`     |
+| protection.source-inventory         | source contribution or isolation statement              | supply, storage or backfeed                 | affected source and declared fault site                | reachable contributing paths and blocking states                                  | verified topology and actual isolation                                          | `source-protection-coverage.ts`           |
+| protection.dc-interruption-clearing | nominal marking or DC interruption bound                | DC protective application and poles         | correct device class and DC voltage                    | fault current at application voltage and time constant, clearing separately       | actual fault path, withstand and validated clearing basis                       | `installed-dc-fault.ts`                   |
+| protection.ac-interruption-clearing | AC rating with RMS or peak basis                        | AC protective application                   | voltage, pole arrangement and frequency                | prospective fault and applicable interruption or clearing bound                   | line and neutral paths with real thermal and peak withstand                     | `installed-ac-faults.ts`                  |
+| protection.tested-combination       | one cited device combination                            | published tested arrangement                | exact constituent identities                           | tested range, voltage and arrangement                                             | installed order, fault contribution and application conditions                  | `tested-dc-protection-combination.ts`     |
+| protection.selectivity-residual     | curve, time band or residual device rule                | coordination or residual function           | correct pair and fault type                            | applicable curve overlap or independent residual limit                            | actual path, settings, residual characteristics and trip evidence               | `installed-dc-selectivity.ts`             |
+| physical.terminal-and-cable         | one terminal, size, mate or torque statement            | physical connection family                  | required termination and domain                        | named terminal compared with conductor or mating properties                       | actual material, conductor count, size, tooling and torque                      | `physical-connections.ts`                 |
+| physical.return-and-pe              | bond, contact or PE declaration                         | return or protective function               | required source and switch state                       | trace each required return and bond in that state                                 | installed path, jumper and continuity evidence                                  | `installed-return-path.ts`                |
+| physical.ampacity                   | conductor base rating or terminal constraint            | cable duty and insulation type              | proposed material, size and current                    | effective allowable current against known load                                    | bundle, ambient, routing, terminal limits and applicable policy                 | `conductor-ampacity.ts`                   |
+| loads.coincident                    | one state demand                                        | load and operating state                    | requested supply class                                 | concurrent state set and each independent draw                                    | actual operating overlap, control exclusions and supply path                    | `load-demand.ts`                          |
+| loads.timed-and-usage               | per-state consumption or timing                         | timed use or cycling                        | profile and duty                                       | time-weighted energy by interval, startup separate                                | actual repetition, recovery and schedule                                        | `load-state-energy.ts`                    |
+| monitor.supply-and-sense            | supply interval, transfer point or accuracy             | identified supply or sense function         | specific variant and measured quantity                 | supply voltage or calibration comparison on its own channel                       | installed shunt, sense orientation, calibration and actual range                | `engineering-functions.ts`                |
+| control.exact-peers                 | protocol, pin or peer identifier                        | control endpoint                            | compatible link type                                   | exact peers, firmware and protocol evidence                                       | intermediate hardware, addressing and tested link                               | `installed-communication-requirements.ts` |
+| control.installed-state             | command or state dependency                             | supported control action                    | intended relationship                                  | command, path and prerequisite state                                              | actual configuration, feedback and interlock state                              | `installed-interactions.ts`               |
+| fit.geometry-and-thermal            | one dimension, orientation or temperature point         | mounting or thermal application             | one proposed envelope or condition                     | each supported axis against clearance or stated thermal domain                    | as-built geometry, access, airflow and loaded dissipation                       | `thermal-rating-curve.ts`                 |
+| fit.config-and-inspection           | setting or installation instruction                     | configurable function                       | requested operating mode                               | proposed setting against allowable range                                          | readback, inspection and independently confirmed states                         | `installed-operational-adequacy.ts`       |
+| fit.procurement                     | accessory, mass or kit statement                        | compatible constituent                      | required part, option or quantity                      | exact option and count against design demand                                      | received revision, installed accessories and actual mass                        | `fitted-selection-evidence.ts`            |
+| system.mission                      | tested capacity, energy or service limit                | storage or dispatch function                | service, energy basis and reserve target               | time trajectory, applicable service limits and charge acceptance                  | actual sources, BMS, capacity basis, loss, fitted duty and reserve              | `dc-design-mission.ts`                    |
+| system.recommendation               | cited evidence for a candidate                          | requested design role                       | candidate remains provisional through technical checks | eligible complete design and mandatory evaluations                                | verified installation, active advisories and permitted ranking                  | `installation-recommendation.ts`          |
+| system.eligibility-integrity        | immutable provenance or review event                    | specific content and scope                  | current authority for proposed use                     | exact digest, release scope, selected witness and verification                    | replay current installed snapshot and recheck withdrawals                       | `evaluation-authority.ts`                 |
+
+## Conversion losses and DC input
+
+For positive delivered power, functional decision obligations v2 and installed
+proof 1.41 separate the efficiency premise from the input voltage. An applicable
+loss assumption permits a power budget. The DC input current still requires a
+positive input voltage. Withdrawing voltage leaves the efficiency question,
+the output comparison and any independently supported power budget intact.
+Explicit v1 passports keep the coupled 1.40 calculation for replay.
+
+### Terminal declarations and partial operation
+
+For charging and auxiliary DC supply, the publication owns the model, function,
+direction, named group and rating basis. The optional auxiliary output requires
+its own positive terminal witness. A generic figure and a contrary model
+exception must travel together to review. Resolve the subject of the exception
+before applying it to a group. Preserve the PV input and charging output when
+only Load is disputed. The scope reader supplies both the operator inventory
+and the composition guard. Selection still needs a verified function and
+construction needs an actual compatible connection. A request for
+`functional:aux.rated_discharge_current` additionally needs the bound load group,
+its own applicable rating and demand. The charging current and class-specific
+power checks use their separate premises. Recheck one-group removal and
+restoration, contradictory variants, stale selections and independent groups.
+The source never establishes fitted routing, conductor size or an observation.
+
+### Scoped DC draw, battery nameplate and array current
+
+A project condition named `load_draw_budget_a` in A requests
+`<use>.load_draw_budget`. It survives removal of the measured point. The
+`load.dc_draw_a` property requires an input direction, DC, positive measured
+current, a named speed and an exact supply voltage. Authoring keeps each pair
+from its own labelled model row. Qualified terms are compared by the functional
+evaluator at that speed and voltage only. No terminal, continuous current,
+startup demand, duty cycle or operating interval follows from the point.
+
+For storage, retain a printed cell count with nominal pack voltage. Neither
+nominal voltage nor nominal Ah establishes discharge current or an operating
+interval. For photovoltaic sources, a complete shared test note and the
+selected column can establish `pv_isc` for `array.whole_input_isc` independently
+of `pv_imp`. A bare nameplate stays source-only. Whole-input permission
+additionally requires complete strings, grouping, independent upper factors
+and a controller ceiling. The independent string Voc check retains its ID.
+
+In capture, a verification message in a non-executable JSON configuration can
+coexist with a complete public model table. Check the whole page within the
+existing authentication parser budget. Hold visible prompts, uncertain
+ownership and executable gates. Preserve the original classification under
+earlier preparation selectors.
+
+### Selection and proposal evidence
+
+Follow `product-binding-evaluation.ts`, `system-option-construction.ts` and `proposed-design.ts` for the shared capability, direction and path predicates. The ordinary proposal may expose a single exact witness for an unresolved role. It never changes the recorded selection truth. Test an unrelated fixed role, duplicate alternative, missing directed path, unassigned tracker, missing source current factor, withdrawal of a single series member's power, and independent series measurements with no controller. `prepared-module.test.ts` exercises those boundaries through proposed construction. The distribution total, PV open-circuit point and rated charger current use separate comparisons in `engineering-functions.ts`. Keep their branch, ambient, output identity and thermal restrictions distinct.
+
+## Charging instructions and optional nominations
+
+| Use               | Source and capability                                                                                            | Requested comparison                                                                                                                            | Independent obligations                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Cycle charging    | Exact battery, charging mode, monobloc class, temperature, voltage interval and separately stated strict divisor | Initial phase with matching reference and proposed voltage. Current additionally needs charge-specific C from the same publication and a demand | No conversion of discharge capacity, float voltage or ambient into a fitted cell condition                             |
+| Starter control   | Charger input, applicable variant or supported family, alternator class, threshold and ignition requirement      | Applied source and voltage. Start additionally needs the published dwell and proposed duration. Require the ignition state where specified      | A threshold does not establish latch state, derating or delivered power. A starter type needs its own column ownership |
+| Program selection | Exact controller and named alternative, including equalization conditions                                        | Proposed jumper state selects a published program. A requested profile may be compared independently                                            | No assumed setting, installed jumper or approval for a given chemistry                                                 |
+| Loaded charging   | Retain conflicting endpoints separately from rated output                                                        | An explicit charge operating envelope request preserves the unresolved decision on withdrawal                                                   | A nameplate or unloaded ambient point cannot resolve thermal performance                                               |
+
+Apply [optional interpretation](ARCHITECTURE.md#optional-interpretation) only at discovery. Keep the same roles, logical endpoints, terminal, authority and fitted requirements in either arm. An uncertain table heading belongs in the held evidence view. Scope authorization cannot be inferred from co-occurrence.

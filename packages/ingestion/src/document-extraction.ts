@@ -8,6 +8,7 @@ import {
 } from './pdf-positioned-specifications.js';
 import { pdfVectorStructure } from './pdf-vector-structure.js';
 import { pdfSourceLayout, type PdfLayoutItem } from './pdf-layout-structure.js';
+import { referencePageText } from './pdf-geometry-encoding.js';
 import type {
   CapturedSource,
   DiagnosticCode,
@@ -61,6 +62,9 @@ export interface PdfDocumentExtractionLimits extends DocumentExtractionLimits {
   readonly max_total_text_code_units?: number;
   /** Production replay opts in by preparation revision. */
   readonly retain_partial_structure?: boolean;
+  /** Current preparation only. Prioritize complete pages with a literal
+   * model axis, including numbered specifications chapters in long manuals. */
+  readonly prioritize_rating_tables?: boolean;
 }
 
 export const DEFAULT_DOCUMENT_EXTRACTION_LIMITS: Required<DocumentExtractionLimits> = {
@@ -107,6 +111,7 @@ function boundedPdfSupplements(
   tables: readonly ExtractedBlock[],
   raw: readonly ExtractedBlock[],
   available: { items: number; cells: number; text: number },
+  prioritizeRatings = false,
 ) {
   const pages = new Map<number, ExtractedBlock[]>();
   for (const table of tables) {
@@ -118,9 +123,25 @@ function boundedPdfSupplements(
   const specificationPages = new Set(
     raw.filter((block) => specificationHeading.test(block.text)).map((block) => block.locator.page),
   );
+  // Read order often puts the specification matrix after installation
+  // chapters. A heading only changes which whole supplements fit. It never
+  // establishes ownership and cannot clear the partial-context guard.
+  const axes = new Set(
+    prioritizeRatings
+      ? raw
+          .filter((block) =>
+            /^(?:models?(?: no\.?| number)?|versions?)\s*:?$|^(?:section|chapter)\s+\d+(?:\.\d+)*\s*[|:\u2013-]\s*(?:technical )?specifications?$/i.test(
+              block.text,
+            ),
+          )
+          .map((block) => block.locator.page)
+      : [],
+  );
   const byPriority = [...pages].sort(
     ([left], [right]) =>
-      Number(specificationPages.has(right)) - Number(specificationPages.has(left)) || left - right,
+      Number(axes.has(right)) - Number(axes.has(left)) ||
+      Number(specificationPages.has(right)) - Number(specificationPages.has(left)) ||
+      left - right,
   );
   const retained = new Set<ExtractedBlock>();
   for (const [, group] of byPriority) {
@@ -412,22 +433,36 @@ export const extractPdfDocument = async (
               'General PDF layouts remain unsupported; retained vector grids, source-layout hypotheses and positioned rows require separate ownership qualification. Unassigned text and ambiguous layouts remain unqualified.',
             );
         } else if (tables.length) {
+          const supplements = limits.prioritize_rating_tables
+            ? tables.map(referencePageText)
+            : tables;
           const retained = limits.retain_partial_structure
-            ? boundedPdfSupplements(tables, blocks, {
-                items: limits.max_items - blocks.length,
-                cells: limits.max_table_cells,
-                text: limits.max_total_text_code_units - retainedTextCodeUnits,
-              })
+            ? boundedPdfSupplements(
+                supplements,
+                blocks,
+                {
+                  items: limits.max_items - blocks.length,
+                  cells: limits.max_table_cells,
+                  text: limits.max_total_text_code_units - retainedTextCodeUnits,
+                },
+                limits.prioritize_rating_tables,
+              )
             : [];
           blocks.push(...retained);
-          diagnostics.push(
-            toDiagnostic(
-              'partial_table_extraction',
-              retained.length
-                ? `PDF structure exceeded shared output budgets. Retained ${retained.length} supplements on ${new Set(retained.map((block) => block.locator.page)).size} pages; restriction and table context across the publication requires review.`
-                : 'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
-            ),
-          );
+          if (retained.length && limits.prioritize_rating_tables)
+            diagnostics[0] = toDiagnostic(
+              'table_extraction_unsupported',
+              'Retained PDF geometry references the original text. Only independently qualified schedules may assign cells to models.',
+            );
+          if (retained.length !== tables.length)
+            diagnostics.push(
+              toDiagnostic(
+                'partial_table_extraction',
+                retained.length
+                  ? `PDF structure exceeded shared output budgets. Retained ${retained.length} supplements on ${new Set(retained.map((block) => block.locator.page)).size} pages; restriction and table context across the publication requires review.`
+                  : 'Positioned PDF specification structure exceeded shared output budgets; no supplemental tables retained.',
+              ),
+            );
         }
       }
       const status = diagnostics.some((diagnostic) =>

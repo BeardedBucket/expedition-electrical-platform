@@ -2,6 +2,7 @@ import type { SourceGroundedFact } from '@expedition/engineering-core/source-gro
 import type { QualifiedFactArtifact } from './production-contracts.js';
 import {
   PDF_ENGINEERING_RATING_MATRIX,
+  PDF_RATING_SCHEDULE,
   PDF_SHARED_RATING_REVIEW,
 } from './pdf-layout-qualification.js';
 import { parseExactUnitValue } from './units.js';
@@ -20,7 +21,12 @@ export interface EngineeringRatingMeaning {
   maximum?: true;
   nominal?: number;
   conditions: Conditions;
-  review?: 'shared_model_cell' | 'charging_output' | 'battery_terminal' | 'ambient_point';
+  review?:
+    | 'shared_model_cell'
+    | 'charging_output'
+    | 'battery_terminal'
+    | 'battery_discharge_terminal'
+    | 'ambient_point';
 }
 
 const amount = (text: string, dimension: string) => {
@@ -40,7 +46,7 @@ const dcRange = (text: string) => {
     : undefined;
 };
 
-function tolerance(text: string, unit: 'VAC' | 'Hz') {
+export function tolerance(text: string, unit: 'VAC' | 'Hz') {
   const parts = /^(\d+(?:\.\d+)?)\s*(VAC|Hz)\s*±\s*(\d+(?:\.\d+)?)\s*%$/i.exec(text);
   if (!parts || parts[2]!.toLowerCase() !== unit.toLowerCase()) return undefined;
   const nominal = Number(parts[1]),
@@ -60,9 +66,16 @@ function inverterMatrixRating(
   label: string,
   text: string,
 ): EngineeringRatingMeaning | undefined {
-  if (fact.qualifier_version !== '1.0.0') return;
+  const schedule = fact.qualifier_version === PDF_RATING_SCHEDULE;
+  if (!schedule && fact.qualifier_version !== '1.0.0') return;
   const [section, functionHeading, ...notes] = fact.metadata.conditions ?? [];
-  if (!functionHeading || !/^dc\s*(?:to|[-–/])\s*ac\s+inverter$/i.test(functionHeading)) return;
+  if (
+    !functionHeading ||
+    !(schedule ? /^dc[-–/]ac power inverter$/i : /^dc\s*(?:to|[-–/])\s*ac\s+inverter$/i).test(
+      functionHeading,
+    )
+  )
+    return;
   const domain = /^input$/i.test(section ?? '')
     ? 'dc'
     : /^output$/i.test(section ?? '')
@@ -238,6 +251,14 @@ export function engineeringRatingMeaning(
   if (fact.qualifier === PDF_ENGINEERING_RATING_MATRIX && valueLocator.kind === 'pdf')
     return inverterMatrixRating(fact, label, raw);
   if (
+    fact.qualifier_version === PDF_RATING_SCHEDULE &&
+    valueLocator.kind === 'pdf' &&
+    !metadata.alternative_interpretations?.length &&
+    metadata.applicability.kind === 'exact_product' &&
+    fact.qualification_state === 'structurally_supported'
+  )
+    return inverterMatrixRating(fact, label, raw);
+  if (
     metadata.alternative_interpretations?.length ||
     !['exact_product', 'exact_mpn_or_sku', 'exact_sku'].includes(metadata.applicability.kind) ||
     !['exact', 'structurally_supported'].includes(fact.qualification_state ?? '') ||
@@ -256,6 +277,8 @@ export function engineeringRatingMeaning(
           mode: 'all',
           basis: 'continuous',
           conditions: [],
+          domain: 'dc',
+          direction: 'output',
           review: 'charging_output',
         };
   }
@@ -271,6 +294,7 @@ export function engineeringRatingMeaning(
         mode: 'all',
         basis: 'operating',
         conditions: [],
+        direction: 'output',
         review: 'battery_terminal',
       }
     );

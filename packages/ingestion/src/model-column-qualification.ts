@@ -9,6 +9,253 @@ import type {
 
 type Cell = NonNullable<DocumentBlock['cells']>[number];
 export const PROGRESSIVE_PRODUCT_ENTRY = 'progressive-product-entry.v1';
+export const EXPLICIT_RATING_ROW = 'explicit-rating-row.v1';
+export const DETAILED_RATING_ROW = 'explicit-rating-row.v2';
+export const OWNED_TABLE_MEASUREMENT = 'owned-table-measurement.v1';
+
+// A unit belongs to the column only when the entire heading declares
+// a single mass dimension. Packed weight, accessory loads and parallel
+// unit columns need independent ownership and reconciliation.
+export function columnMassKg(heading: string, cell: string) {
+  if (
+    !/^(?:(?:net|body)\s+)?(?:mass|weight)\s*(?:\(\s*kg\s*\)|\[kg\]|kg|kilograms?)\s*:?$/i.test(
+      heading.trim(),
+    )
+  )
+    return;
+  const value = /^(\d+(?:\.\d+)?)\s*(?:kg)?$/i.exec(cell.trim());
+  if (!value) return;
+  const kg = Number(value[1]);
+  return Number.isFinite(kg) && kg > 0 ? kg : undefined;
+}
+
+/** A labelled identity pair owns a two-column specification table; a model
+ * header owns its printed interval in a matrix. Use actual declared spans
+ * and never fill missing slots from another model. */
+export function explicitModelTableObservations(
+  document: DocumentExtractionArtifact,
+  block: DocumentBlock,
+  target: DocumentQualificationTarget,
+  detailedPublication = false,
+) {
+  if (
+    document.status !== 'extracted' ||
+    block.locator.kind !== 'html' ||
+    !block.locator.path ||
+    !block.locator.table ||
+    document.diagnostics?.some(({ code }) => /limit_reached|partial|snapshot/.test(code)) ||
+    document.blocks.some(
+      (other) => other.kind === 'table' && other.locator.path?.startsWith(block.locator.path + '/'),
+    )
+  )
+    return [];
+  const rows = new Map<number, Cell[]>();
+  for (const cell of block.cells ?? []) {
+    if (
+      !Number.isSafeInteger(cell.row) ||
+      !Number.isSafeInteger(cell.column) ||
+      !Number.isSafeInteger(cell.colspan ?? 1) ||
+      (cell.colspan ?? 1) < 1 ||
+      !Number.isSafeInteger(cell.rowspan ?? 1) ||
+      (cell.rowspan ?? 1) < 1 ||
+      cell.label !== cell.value ||
+      cell.source_location.table !== block.locator.table ||
+      cell.source_location.path !== `${block.locator.path}/tr[${cell.row}]/cell[${cell.column}]`
+    )
+      return [];
+    const row = rows.get(cell.row) ?? [];
+    row.push(cell);
+    rows.set(cell.row, row);
+  }
+  const ordered = [...rows.entries()].sort(([a], [b]) => a - b);
+  for (const [index, [number, row]] of ordered.entries()) {
+    row.sort((a, b) => a.column - b.column);
+    if (number !== index + 1 || row.some((cell, i) => cell.column !== i + 1)) return [];
+  }
+  const identifierLabel =
+    /^(?:(?:manufacturer )?(?:models?|sku|mpn|part (?:number|no\.?))|model name)$/i;
+  const identifiers = target.target_identifier
+    ? [target.target_identifier.trim()]
+    : [target.manufacturer_part_number?.trim(), target.product_model?.trim()].filter(Boolean);
+  const exact = (cell: Cell) => identifiers.includes(cell.value.trim());
+  const width = (row: Cell[]) => row.reduce((sum, cell) => sum + (cell.colspan ?? 1), 0);
+  const header = ordered[0]?.[1] ?? [];
+  const identityHeaders = header.filter((cell) => identifierLabel.test(cell.value.trim()));
+  if (
+    detailedPublication &&
+    header.length >= 3 &&
+    identityHeaders.length === 1 &&
+    (identityHeaders[0].column > 1 || header.every((cell) => cell.kind === 'data')) &&
+    new Set(header.map((cell) => cell.value.trim().toLowerCase())).size === header.length &&
+    header.every((cell) => /[a-z]/i.test(cell.value)) &&
+    ordered.every(
+      ([, row]) =>
+        row.length === header.length &&
+        row.every((cell) => (cell.rowspan ?? 1) === 1 && (cell.colspan ?? 1) === 1),
+    )
+  ) {
+    const identityLabel = identityHeaders[0];
+    const index = identityLabel.column - 1;
+    const orderCode = !/^model/i.test(identityLabel.value.trim());
+    const expected = (orderCode ? target.manufacturer_part_number : target.product_model)?.trim();
+    const selected = ordered
+      .slice(1)
+      .filter(([, row]) =>
+        target.target_identifier
+          ? row[index].value.trim() === target.target_identifier.trim()
+          : expected
+            ? row[index].value.trim() === expected
+            : orderCode && row[index].value.trim() === target.product_model?.trim(),
+      );
+    if (selected.length !== 1) return [];
+    const row = selected[0][1];
+    const identity = row[index];
+    const applicability: ApplicabilityBinding = {
+      kind:
+        orderCode && (target.manufacturer_part_number || target.target_identifier)
+          ? 'exact_mpn_or_sku'
+          : 'exact_product',
+      value: identity.value.trim(),
+      reason: 'Exact printed identifier row with independent, unmerged headers.',
+    };
+    const proof = (role: QualifiedFactEvidence['role'], cell: Cell): QualifiedFactEvidence => ({
+      role,
+      text: cell.value,
+      locator: cell.source_location,
+      source_reference: document.source_capture,
+    });
+    return header.flatMap((label, i) => {
+      const value = row[i];
+      if (
+        i === index ||
+        !value.value.trim() ||
+        /[*†‡]$/.test(value.value.trim()) ||
+        /[*†‡]$/.test(label.value.trim())
+      )
+        return [];
+      return [
+        {
+          label,
+          value,
+          identity,
+          applicability,
+          evidence: [
+            proof('label', label),
+            proof('value', value),
+            proof('subject', identity),
+            proof('applicability', identityLabel),
+            ...(block.locator.section
+              ? [
+                  {
+                    role: 'qualifier' as const,
+                    text: block.locator.section,
+                    locator: block.locator,
+                    source_reference: document.source_capture,
+                    context: qualifiedContext('source_semantic', 'model-column-qualification'),
+                  },
+                ]
+              : []),
+          ],
+        },
+      ];
+    });
+  }
+  const selected = header.slice(1).filter(exact);
+  const identityRows = ordered.filter(([, row]) => identifierLabel.test(row[0].value.trim()));
+  const unambiguousMatrix =
+    header.length >= 3 &&
+    header.every(({ kind, rowspan }) => kind === 'header' && (rowspan ?? 1) === 1) &&
+    (header[0].colspan ?? 1) === 1 &&
+    (!/^(?:models?|sku|variants?)$/i.test(header[0].value.trim()) ||
+      header.some(({ colspan }) => (colspan ?? 1) > 1)) &&
+    new Set(header.map(({ value }) => value.trim())).size === header.length &&
+    selected.length === 1 &&
+    identityRows.every(([number]) => number === 1);
+  const pair =
+    identityRows.length === 1 &&
+    identityRows[0][0] < ordered.length &&
+    ordered.every(
+      ([, row]) => row.length === 2 && width(row) === 2 && row.every((c) => (c.rowspan ?? 1) === 1),
+    ) &&
+    exact(identityRows[0][1][1])
+      ? identityRows[0]
+      : undefined;
+  if (!unambiguousMatrix && !pair) return [];
+  const identity = unambiguousMatrix ? selected[0] : pair![1][1];
+  const identityLabel = unambiguousMatrix ? header[0] : pair![1][0];
+  const slots = unambiguousMatrix ? header : pair![1];
+  const start = width(slots.slice(0, slots.indexOf(identity)));
+  const end = start + (identity.colspan ?? 1);
+  const applicability: ApplicabilityBinding = {
+    kind:
+      identity.value.trim() === target.manufacturer_part_number?.trim() || target.target_identifier
+        ? 'exact_mpn_or_sku'
+        : 'exact_product',
+    value: identity.value.trim(),
+    reason: 'Exact printed identity and explicitly bounded table column or key/value block.',
+  };
+  const proof = (role: QualifiedFactEvidence['role'], cell: Cell): QualifiedFactEvidence => ({
+    role,
+    text: cell.value,
+    locator: cell.source_location,
+    source_reference: document.source_capture,
+    ...(role === 'qualifier'
+      ? { context: qualifiedContext('source_semantic', 'model-column-qualification') }
+      : {}),
+  });
+  const footnotes = ordered.flatMap(([, row]) =>
+    row.length === 1 && /^\*\s*\S/.test(row[0].value.trim()) ? row : [],
+  );
+  let section: Cell | undefined;
+  const vertical = [...rows.values()].flat().filter((cell) => (cell.rowspan ?? 1) > 1);
+  return ordered.flatMap(([number, row]) => {
+    const [label] = row;
+    if (number <= (unambiguousMatrix ? 1 : pair![0]) || !label.value.trim()) return [];
+    // Do not attach values inside a vertically merged row using the ordinary
+    // per-row geometry. An independent earlier row remains reviewable.
+    if (vertical.some((cell) => cell.row <= number && number < cell.row + cell.rowspan!)) return [];
+    if (row.length === 1) {
+      if (width(row) === width(slots) && !footnotes.includes(label)) section = label;
+      return [];
+    }
+    if ((label.colspan ?? 1) !== 1 || width(row) !== width(slots)) return [];
+    let offset = 1;
+    const value = row.slice(1).find((cell) => {
+      const from = offset;
+      offset += cell.colspan ?? 1;
+      return from <= start && end <= offset;
+    });
+    if (!value?.value.trim()) return [];
+    // A marker with unbound text is a question, never an unconditional value.
+    const marked = /\*$/.test(value.value.trim()) || /\*$/.test(label.value.trim());
+    const scope: ApplicabilityBinding =
+      marked && footnotes.length !== 1
+        ? {
+            kind: 'unresolved',
+            reason: 'Which printed footnote applies to this marked model value?',
+          }
+        : applicability;
+    return [
+      {
+        label,
+        value,
+        identity,
+        applicability: scope,
+        evidence: [
+          proof('label', label),
+          proof('value', value),
+          proof('subject', identity),
+          proof('applicability', identity),
+          proof('applicability', identityLabel),
+          ...(section ? [proof('qualifier', section)] : []),
+          ...(marked && footnotes.length === 1
+            ? footnotes.map((note) => proof('qualifier', note))
+            : []),
+        ],
+      },
+    ];
+  });
+}
 
 const comparable = (text: string) =>
   text

@@ -4,6 +4,8 @@ import type { CapturedSource } from '../../src/capture-types.js';
 /** Project-authored open/painted technical tables; no third-party PDF material. */
 export function layoutPdfSource(
   options: {
+    testedCapacity?:
+      'complete' | 'wrong_capacity' | 'missing_cutoff' | 'missing_note' | 'foreign_site';
     method?: 'aligned' | 'painted' | 'ruled';
     paintedShared?: boolean;
     sibling?: boolean;
@@ -23,8 +25,16 @@ export function layoutPdfSource(
     pvReference?: 'matched' | 'separate-block';
     pvPowerCoefficient?: boolean;
     publisherFooter?: 'matching' | 'foreign_contact' | 'competing';
+    /** Independent edition and issuer statements for publication review. */
+    publicationLines?: readonly string[];
     corporateFooter?: 'matching' | 'no_phone' | 'foreign_site' | 'competing';
+    copyrightFooter?: 'matching' | 'foreign_site' | 'competing';
+    loadTitle?: string;
+    horizontalSchedule?: 'matching' | 'wrong_model' | 'withdrawn';
     ratingMatrix?: 'complete' | 'unknown_note' | 'wrong_heading' | 'partial_row' | 'wrong_model';
+    orderedCurrent?: 'matching' | 'wrong_model' | 'wrong_count' | 'other_schedule';
+    splitMatrix?: 'complete' | 'other_cover' | 'withdraw_current' | 'shutdown';
+    sharedController?: 'center' | 'split' | 'adjacent' | 'conflicting' | 'missing-note';
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, s: string, size = 8) =>
@@ -228,7 +238,177 @@ export function layoutPdfSource(
     );
     if (options.corporateFooter === 'competing') stream += text(40, 40, 'Other Devices, Inc.');
   }
-  const hasSecondPage = options.secondPage || options.derating;
+  if (options.copyrightFooter) {
+    stream += text(40, 154, 'See our website. Copyright 2026. Example-');
+    stream += text(40, 145, 'Devices, Inc. All rights reserved.');
+    stream += text(
+      40,
+      134,
+      options.copyrightFooter === 'foreign_site' ? 'www.another.test' : 'www.example.test',
+    );
+    if (options.copyrightFooter === 'competing') {
+      stream += text(40, 122, 'See our website. Copyright 2026. Other');
+      stream += text(40, 113, 'Devices, Inc. All rights reserved.');
+    }
+  }
+  if (options.horizontalSchedule) {
+    if (options.loadTitle)
+      stream += text(40, 165, 'MODEL ' + options.loadTitle) + text(40, 145, 'WALL FAN');
+    stream += text(40, 92, 'MODEL') + text(80, 92, 'VOLTS') + text(119, 92, 'AMPS');
+    stream += text(265, 92, 'An unrelated paragraph on the same baseline.');
+    if (options.horizontalSchedule !== 'withdrawn') {
+      stream += text(43, 79, options.horizontalSchedule === 'wrong_model' ? 'EX-99' : 'EX-42');
+      stream += text(85, 79, '120') + text(123, 79, '0.9');
+    }
+  }
+  if (options.orderedCurrent) {
+    stream =
+      text(40, 730, 'Specifications', 12) +
+      text(40, 710, 'Model') +
+      text(
+        260,
+        710,
+        options.orderedCurrent === 'wrong_model' ? 'ORDER-43 / ORDER-99' : 'ORDER-42 / ORDER-99',
+      ) +
+      text(40, 690, 'Number of Poles') +
+      text(260, 690, '2P') +
+      text(40, options.orderedCurrent === 'other_schedule' ? 625 : 670, 'Rated Current') +
+      text(
+        260,
+        options.orderedCurrent === 'other_schedule' ? 625 : 670,
+        options.orderedCurrent === 'wrong_count' ? '30/40/50A' : '30/40A',
+      ) +
+      text(40, 590, 'Breaking Capacity') +
+      text(260, 590, '4000A');
+  }
+  if (options.sharedController) {
+    stream =
+      text(20, 735, 'Specifications:', 12) +
+      text(200, 735, 'EX-42') +
+      text(465, 735, 'EX-99') +
+      text(20, 710, 'Rated Battery (Output) Current:') +
+      text(335, 710, '9.5 A') +
+      text(20, 690, 'Max Input Voltage:') +
+      text(335, 690, '42 V') +
+      text(20, 670, 'Input Voltage Range:') +
+      text(325, 670, '0 - 42 V') +
+      text(20, 650, 'Maximum Input Current:') +
+      text(115, 653, '1', 5) +
+      text(335, 650, '22 A') +
+      text(20, 630, 'Recommended Max Voc at STC:') +
+      text(335, 630, '31 V');
+    if (options.sharedController !== 'missing-note')
+      stream += text(20, 580, '(1)') + text(40, 580, 'Unlimited source. Excludes solar operation.');
+    if (options.sharedController === 'split') stream += '315 640 m 315 720 l S\n';
+    if (options.sharedController === 'adjacent') stream += text(440, 710, '18 A');
+    if (options.sharedController === 'conflicting')
+      stream += text(20, 620, 'Max Input Voltage:') + text(335, 620, '56 V');
+  }
+  let matrix = '';
+  if (options.testedCapacity) {
+    // The card, performance table and footnote are independent pieces of the
+    // same fictional publication. No reviewer-authored answer enters the PDF.
+    stream =
+      text(30, 450, 'Product Z4', 14) +
+      text(39, 410, 'Model') +
+      text(75, 410, 'ZX-42') +
+      text(35, 395, 'Battery') +
+      text(75, 395, 'Gel') +
+      text(35, 380, 'Voltage') +
+      text(75, 380, '9') +
+      text(30, 365, 'Capacity') +
+      text(75, 365, '80 Ah at 12 hours') +
+      text(30, 335, 'Discharge profile', 14) +
+      text(35, 315, '2 Hr') +
+      text(75, 315, '68 Ah') +
+      text(10, 255, 'Capacity') +
+      text(48, 257, 'D', 4) +
+      text(54, 255, 'Minutes') +
+      text(100, 255, 'Capacity') +
+      text(138, 257, 'E', 4) +
+      text(146, 255, 'AMP-HOURS') +
+      text(225, 255, '(Ah)') +
+      text(158, 240, '6-Hr') +
+      text(210, 240, '12-Hr') +
+      text(265, 240, '24-Hr') +
+      text(162, 225, '75') +
+      text(214, 225, options.testedCapacity === 'wrong_capacity' ? '81' : '80') +
+      text(269, 225, '86');
+    const cutoff =
+      options.testedCapacity === 'missing_cutoff' ? '' : ' and maintain a voltage above 1.6 V/cell';
+    const site = options.testedCapacity === 'foreign_site' ? 'other.test' : 'summitcells.test';
+    matrix =
+      text(30, 720, '(c) 2024 Summit Cells Company, LLC. All rights reserved.') +
+      text(
+        30,
+        705,
+        'Terms apply. Summit Cells Company reserves the right to make adjustments to this publication.',
+      ) +
+      text(30, 690, '555.123.4567 / ' + site) +
+      text(30, 600, 'D.') +
+      text(30, 585, 'Reserve minutes.') +
+      (options.testedCapacity === 'missing_note'
+        ? ''
+        : text(30, 570, 'E.') +
+          text(
+            30,
+            555,
+            'The amount of amp-hours (Ah) a battery can deliver when discharged at a constant rate at 68°F (20°C)' +
+              cutoff +
+              '.',
+          ) +
+          text(30, 540, 'Capacities are based on peak performance.')) +
+      text(30, 525, 'F.');
+  }
+  if (options.splitMatrix) {
+    stream =
+      text(40, 720, 'DC-AC Power') +
+      text(40, 695, 'Inverter') +
+      text(40, 670, 'EX-42') +
+      text(40, 645, options.splitMatrix === 'other_cover' ? 'EX-98' : 'EX-99');
+    // Courier advances 0.6 em per glyph. Align the printed right edge
+    // independently from each of the two column starts.
+    const row = (y: number, title: string, a?: string, b?: string) =>
+      text(220 - 0.6 * 8 * title.length, y, title) +
+      (a ? text(248, y, a) : '') +
+      (b ? text(406, y, b) : '');
+    matrix =
+      text(30, 745, 'Technical Specifications') +
+      row(710, 'Model No.', 'EX-42', 'EX-99') +
+      row(690, 'Output') +
+      row(670, 'Output Voltage', '110 VAC ± 2%', '225 VAC ± 1%') +
+      row(650, 'AC Output Connections', 'Slot A', 'Slot B') +
+      row(630, 'Maximum Output Current', '3A', '7A') +
+      row(610, 'Output Frequency', '62 Hz ± 1%', '52 Hz ± 1%') +
+      row(590, 'Continuous Output Power', '290 Watts', '790 Watts') +
+      row(570, 'Input') +
+      row(550, 'DC Input Voltage Range', '11 - 15 VDC', '21 - 29 VDC') +
+      (options.splitMatrix === 'withdraw_current'
+        ? ''
+        : row(530, 'Maximum DC Input Current', '33A', '49A')) +
+      (options.splitMatrix === 'shutdown'
+        ? row(510, 'Protections') +
+          row(
+            490,
+            'High DC Input Voltage Shutdown',
+            '15V ; Auto-reset: < 15V',
+            '30V ; Auto-reset: < 30V',
+          )
+        : '') +
+      text(30, 440, 'Notes:') +
+      text(
+        30,
+        420,
+        '1. All power ratings are specified for a resistive load at Power Factor = 1.',
+      ) +
+      text(30, 400, '2. All specifications above are at an ambient temperature of 18 °C.');
+  }
+  // The test page reserves the lower half for this optional imprint.
+  // Draw in reading order so wrapping remains visible to the PDF extractor.
+  for (const [index, line] of (options.publicationLines ?? []).entries())
+    stream += text(40, 336 - index * 16, line);
+  const hasSecondPage =
+    options.secondPage || options.derating || options.splitMatrix || options.testedCapacity;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     hasSecondPage
@@ -236,7 +416,9 @@ export function layoutPdfSource(
       : '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    options.splitMatrix
+      ? '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>'
+      : '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   ];
   if (hasSecondPage) {
     const continuation = options.derating
@@ -247,7 +429,7 @@ export function layoutPdfSource(
         text(155, 465, '16.8') +
         text(218, 465, '21.6') +
         text(285, 465, options.derating === 'matched' ? '33.6' : '34')
-      : stream + text(40, 590, 'Note: All ratings require forced ventilation.');
+      : matrix || stream + text(40, 590, 'Note: All ratings require forced ventilation.');
     objects.push(
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
       `<< /Length ${continuation.length} >>\nstream\n${continuation}endstream`,

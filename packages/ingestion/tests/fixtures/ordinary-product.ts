@@ -22,6 +22,11 @@ export async function prepareHtmlProduct(
   format: 'metadata' | 'table' = 'metadata',
   revision?: Revision,
   snapshotRoot?: string,
+  publication?: {
+    heading?: string;
+    list: readonly (readonly [string, string])[];
+    additional?: string;
+  },
 ) {
   const uri = 'https://panels.example.test/specification';
   const data = {
@@ -44,7 +49,10 @@ export async function prepareHtmlProduct(
     format === 'table'
       ? `<section><h2>Specifications</h2><table>${rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('')}</table></section>`
       : '';
-  const text = `<html><body><main><h1>${model}</h1>${table}</main>
+  const specifications = publication
+    ? `<section><h2>Power ports</h2><ul>${publication.list.map(([name, value]) => `<li>${name}: ${value}</li>`).join('')}</ul></section>`
+    : '';
+  const text = `<html><body><main><h1>${publication?.heading ?? model}</h1>${table}${specifications}${publication?.additional ?? ''}</main>
     <script type="application/ld+json">${JSON.stringify(data)}</script>
     <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
   const bytes = new TextEncoder().encode(text);
@@ -93,7 +101,7 @@ export async function admitTestProduct(
   root: string,
   promotion: Pick<
     ProductionApproval['promotion_decisions'],
-    'approved_fields' | 'product_role' | 'category'
+    'approved_fields' | 'approved_qualified_value_ids' | 'product_role' | 'category'
   >,
 ) {
   const approval: ProductionApproval = {

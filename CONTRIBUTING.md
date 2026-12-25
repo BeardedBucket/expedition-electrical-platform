@@ -48,6 +48,7 @@ new freeze and fresh unseen coverage for its blind proof.
 ## Engineering-rule changes
 
 A rule PR should include:
+
 - purpose
 - assumptions
 - units
@@ -59,3 +60,34 @@ A rule PR should include:
 ## Product advisories
 
 Use `data/templates/advisory.yaml`. Do not elevate a product concern based on a single unsourced forum post.
+
+## Regression evidence for product and engineering changes
+
+Follow [Architecture Regression Prevention](docs/ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
+before implementation and during review. Map the intended decision, owning
+rule and affected IDs to each applicable permanent test. Reproduce a defect
+before correcting it. Set expected results for new behavior from requirements.
+Explain exclusions and report outstanding proof in the pull request and
+verified handoff.
+
+Check [Vitest discovery](vitest.config.ts) and the [CI workflow](.github/workflows/ci.yml).
+The normal suite discovers `packages/**/*.test.ts`, `apps/**/*.test.ts` and
+`apps/**/*.test.tsx`. CI also runs the handoff packaging tests by Python
+unittest discovery in `scripts/test_owner_review.py`. Keep required regression
+tests in the normal suite. A private replay or an opt-in suite alone leaves
+the applicable regression requirement open.
+
+Consult the [dependency index](docs/ENGINEERING_EVIDENCE_DEPENDENCIES.md)
+and identify the exact consumer before imposing an entry requirement.
+Use fictional publications with unfamiliar layouts and deliberate sibling
+variants. Vary punctuation, JSON object key order and irrelevant administrative
+prose. Preserve meaningful array order and exact evidence identities.
+Change the value, condition, mode, edition or source owner independently.
+Show held and unaffected comparisons through the operator and replay.
+Preserve original snapshots and run full validation on the integrated result.
+
+## Optional interpretation checks
+
+Keep ordinary design and automated validation offline and provider-independent. Follow [the optional interpretation boundary](docs/ARCHITECTURE.md#optional-interpretation) before introducing any assisted input. Add permanent paired tests with fictional excerpts for stale responses, wrong variants, changed conditions, absent evidence, retained conflicts and selective withdrawal. Verify disabled fallback and unchanged authority. Count an ablation as an integration control only. Never use test execution to authorize an external request or paid fallback.
+
+Include the prepared controller lifecycle, publication ownership and publication review regressions when changing the [passage replay contract](docs/HYBRID_INGESTION.md#passage-replay-and-separate-decisions). Keep all automated interpretation tests offline. Preserve the unsuppressed control and measure reviewable offers separately from executed checks.

@@ -54,6 +54,7 @@
       }
     },
     "strategies": {
+      "description": "An explicit empty list without HTML rules describes distribution domains only. Proposed profiles grant no authority. A reviewed distribution profile needs no product-specific extraction configuration.",
       "type": "array",
       "items": {
         "type": "object",
@@ -311,7 +312,11 @@
   },
   "anyOf": [
     { "properties": { "strategies": { "minItems": 1 } } },
-    { "required": ["html_fact_rules"], "properties": { "html_fact_rules": { "minItems": 1 } } }
+    { "required": ["html_fact_rules"], "properties": { "html_fact_rules": { "minItems": 1 } } },
+    {
+      "not": { "required": ["html_fact_rules"] },
+      "properties": { "strategies": { "maxItems": 0 } }
+    }
   ],
   "$defs": {
     "htmlHeading": {

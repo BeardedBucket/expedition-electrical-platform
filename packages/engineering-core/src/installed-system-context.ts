@@ -30,7 +30,7 @@ import {
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import { assertPortableValue } from './portable-json.js';
-import { functionalDecisionBasis } from './engineering-functions.js';
+import { functionalDecisionBasis, separatePowerDecisionBasis } from './engineering-functions.js';
 import {
   assertPassportSchema,
   passportDigest,
@@ -451,6 +451,8 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis)
+    return 'installed-system-proof/1.41.0';
   if (input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis)
     return 'installed-system-proof/1.40.0';
   if (input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis)
@@ -560,13 +562,21 @@ export function installedProofRuleData(
           ],
         }
       : applicableRules;
-  return input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
+  const separatePower =
+    input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis;
+  return separatePower ||
+    input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
     ? {
         ...terminalRules,
-        version: '1.40.0',
+        version: separatePower ? '1.41.0' : '1.40.0',
         assumptions: [
           ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
           'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
+          ...(separatePower
+            ? [
+                'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',
+              ]
+            : []),
         ],
       }
     : terminalRules;

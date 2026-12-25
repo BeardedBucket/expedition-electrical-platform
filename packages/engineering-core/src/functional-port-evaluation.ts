@@ -37,6 +37,11 @@ export function evaluateFunctionalPortRequirement(
       (f) => f.id === use.function_id,
     );
     const port = fn?.interfaces.find((i) => i.port_id === portId);
+    // A controller's battery regulation envelope never transfers to its
+    // separately reviewed load terminals. A rated load current cannot supply
+    // this consumer's voltage, power or input-current requirements.
+    if (fn?.kind === 'charge_controller' && (port?.role === 'load' || use.mode === 'load_output'))
+      return [];
     const path = record?.power_paths?.find((p) => p.id === use.power_path_id);
     // For a new reviewed record, a shared function does not give every port
     // access to the selected path's ratings. In particular, the bidirectional

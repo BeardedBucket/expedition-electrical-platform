@@ -69,6 +69,8 @@ it('shows the saved historical state and review limitation without approval cont
   expect(api.review).not.toHaveBeenCalled();
 });
 const client = (): OperatorApi => ({
+  reviewPublication: vi.fn(),
+  prepareConsumerDraft: vi.fn(),
   authoredFactReview: vi.fn(),
   humanEvidence: vi.fn(),
   humanProperties: vi.fn(),

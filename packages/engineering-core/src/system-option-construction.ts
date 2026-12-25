@@ -1,3 +1,5 @@
+import { evaluateProductWitness } from './product-binding-evaluation.js';
+import type { ProductSelectionResult } from './product-selection-contracts.js';
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
 import {
@@ -31,6 +33,33 @@ export const constructSystemChoices = (
   sources: readonly SelectionOptionSource[],
   request: RecommendationInput['construction'],
   policy: RecommendationPolicy,
+) => enumerateChoices(sources, request, policy);
+
+// Proposed designs retain exact structural witnesses, including those held
+// for authority. Ordinary recommendation snapshots keep their original option
+// space. Neither path mutates selection results or manufactures a witness.
+export function constructLogicalChoices(
+  selection: ProductSelectionResult,
+  policy: RecommendationPolicy,
+) {
+  const roles: { role_id: string; bindings: SelectedRoleBinding[] }[] = selection.roles.map(
+    (r) => ({ role_id: r.role.id, bindings: [] }),
+  );
+  const rejected: { binding: SelectedRoleBinding; constraints: string[] }[] = [];
+  const result = enumerateChoices([{ selection, handoff: {} }], { mode: 'automatic' }, policy, {
+    roles,
+    rejected,
+  });
+  return { ...result, roles, rejected };
+}
+const enumerateChoices = (
+  sources: readonly SelectionOptionSource[],
+  request: RecommendationInput['construction'],
+  policy: RecommendationPolicy,
+  logical?: {
+    roles: { role_id: string; bindings: SelectedRoleBinding[] }[];
+    rejected: { binding: SelectedRoleBinding; constraints: string[] }[];
+  },
 ): {
   choices: SystemOptionChoice[];
   deferred: DeferredCandidate[];
@@ -83,6 +112,39 @@ export const constructSystemChoices = (
             });
             continue;
           }
+          if (logical) {
+            const architecture = selection.input.generation.candidates.find(
+              (a) => a.id === selection.input.candidate_id,
+            )!;
+            const component = selection.input.corpus.find((c) => c.id === candidate.component_id)!;
+            const constraints: string[] = [];
+            evaluateProductWitness(
+              architecture,
+              role.role,
+              component,
+              binding.witness,
+              candidate.assembly,
+              undefined,
+              undefined,
+              selection.input.corpus,
+              true,
+              false,
+              (c, matches) => {
+                if (matches !== true) constraints.push(c.id);
+              },
+            );
+            if (constraints.length) {
+              logical.rejected.push({
+                binding: {
+                  role_id: role.role.id,
+                  component_id: component.id,
+                  binding_id: binding.id,
+                },
+                constraints,
+              });
+              continue;
+            }
+          }
           choices.push({
             role_id: role.role.id,
             component_id: candidate.component_id,
@@ -91,6 +153,7 @@ export const constructSystemChoices = (
           });
         }
       }
+      if (logical) logical.roles.find((r) => r.role_id === role.role.id)!.bindings = choices;
       return { role_id: role.role.id, choices };
     }),
   }));

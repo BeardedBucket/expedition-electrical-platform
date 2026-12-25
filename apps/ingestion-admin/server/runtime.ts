@@ -48,11 +48,19 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
 export async function createProductionOperatorService(
   config: ReturnType<typeof operatorConfiguration>,
 ) {
-  const profiles = await loadReviewedProfiles(config.profileRoot);
+  // Preserve the startup validation gate, but never retain the result as
+  // authority across jobs. A reviewed domain can change or be withdrawn
+  // while the operator is open. Reload once per acquisition, failing that
+  // operation on an invalid catalog without rewriting earlier receipts.
+  await loadReviewedProfiles(config.profileRoot);
   const adapter = new HttpSourceCaptureAdapter();
   const jobService = new IngestionJobService({
     store: new FileIngestionJobStore(config.jobRoot),
-    preparationRequest: () => ({ adapter, profiles, policy: operatorPolicy }),
+    preparationRequest: async () => ({
+      adapter,
+      profiles: await loadReviewedProfiles(config.profileRoot),
+      policy: operatorPolicy,
+    }),
     loadReviewedPublisherCatalog: async () => {
       // Read once per new preparation so the attribution uses the current local
       // verification snapshot. Source resolution does not need the catalog.
@@ -72,6 +80,10 @@ export async function createProductionOperatorService(
   });
   return Object.assign(batchService, {
     jobService,
+    reviewPublication: (...args: Parameters<IngestionJobService['reviewPublication']>) =>
+      jobService.reviewPublication(...args),
+    prepareConsumerDraft: (...args: Parameters<IngestionJobService['prepareConsumerDraft']>) =>
+      jobService.prepareConsumerDraft(...args),
     reviewAuthoredFacts: (...args: Parameters<IngestionJobService['reviewAuthoredFacts']>) =>
       jobService.reviewAuthoredFacts(...args),
     // The production API receives the batch facade. Source browsing delegates

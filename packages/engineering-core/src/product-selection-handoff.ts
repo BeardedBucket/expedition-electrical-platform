@@ -458,16 +458,47 @@ export const bindProductSelection = (
   if (selectorUsesPortRecommendations(result.selector_revision))
     input = currentPortRecommendationInput(input, catalog);
   if (options.pv_modules?.length) {
-    if (!options.installed_pv)
-      throw new Error('PV module materialization requires an explicit PV scenario');
     const modules = options.pv_modules;
+    // A submitted string can own module *membership* before anyone knows the
+    // physical tracker layout. Accept only the very selection inventory and
+    // context just evaluated. It supplies neither fitted wires nor a circuit.
+    const planned = result.input.functional_engineering;
+    const logical =
+      !options.installed_pv &&
+      planned &&
+      options.functional_engineering &&
+      planned.context.version === 'functional-engineering.v2' &&
+      serializePassportValue(planned.context) ===
+        serializePassportValue(options.functional_engineering)
+        ? planned.context.arrays?.flatMap((array) =>
+            array.strings.flatMap((string) =>
+              string.module_instance_ids.map((instance_id) => ({
+                instance_id,
+                string,
+                use: planned.context.uses.find((u) => u.id === array.controller_use_id),
+              })),
+            ),
+          )
+        : undefined;
+    if (!options.installed_pv && !logical?.length)
+      throw new Error('PV module materialization requires an explicit PV scenario');
     if (
+      logical &&
+      (logical.length !== modules.length || logical.some((m) => m.string.tracker_id !== null))
+    )
+      throw Error(
+        'Expected the exact proposed string inventory without a fitted tracker assignment',
+      );
+    if (
+      options.installed_pv &&
       !['installed-pv-scenario.v2', 'installed-pv-scenario.v3'].includes(
         options.installed_pv.version,
       )
     )
       throw new Error('Unsupported physical PV inventory version');
-    const inventory = Object.values(options.installed_pv.module_instances).flatMap((v) => v ?? []);
+    const inventory = options.installed_pv
+      ? Object.values(options.installed_pv.module_instances).flatMap((v) => v ?? [])
+      : modules;
     if (new Set(inventory.map((m) => m.instance_id)).size !== inventory.length)
       throw new Error('Duplicate physical PV module ownership');
     if (
@@ -493,6 +524,30 @@ export const bindProductSelection = (
         )
       )
         throw new Error('PV module must bind an existing solar source endpoint');
+      if (logical) {
+        const member = logical.filter((i) => i.instance_id === m.instance_id);
+        const item = member[0];
+        if (
+          member.length !== 1 ||
+          !item?.use ||
+          !planned?.instances.some(
+            (i) => i.id === m.instance_id && i.component_id === m.record.id,
+          ) ||
+          !catalog.some((c) => c.id === m.record.id) ||
+          !m.record.engineering_profile?.functional_model?.functions.some(
+            (f) =>
+              f.kind === 'pv_source' &&
+              f.interfaces.some((i) => i.port_id === m.port_id && i.role === 'output'),
+          ) ||
+          !input.architecture.power_topology.bindings.some(
+            (b) =>
+              b.instance_id === item.use!.instance_id &&
+              b.port_id === item.string.terminal_id &&
+              b.domain_id === endpoint.id,
+          )
+        )
+          throw Error('Unrelated proposed PV member, source endpoint or controller input');
+      }
       if (options.installed_pv?.version === 'installed-pv-scenario.v3') {
         const scenario = options.installed_pv;
         const string = scenario.pv.strings.find((s) =>
@@ -519,7 +574,7 @@ export const bindProductSelection = (
       if (!existing) catalog.push(m.record);
       return {
         id: `pv-module.${m.instance_id}`,
-        ...(options.installed_pv?.version === 'installed-pv-scenario.v3'
+        ...(logical || options.installed_pv?.version === 'installed-pv-scenario.v3'
           ? { binding_scope: 'pv_series_member' as const }
           : {}),
         instance_id: m.instance_id,

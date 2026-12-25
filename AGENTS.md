@@ -12,6 +12,8 @@ On Windows PowerShell, invoke npm as `npm.cmd`. Run npm validation commands sequ
 
 ## Standing development and acceptance instructions
 
+Apply [Architecture Regression Prevention](docs/ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention) before changing engineering behavior. Record the owning rule, decision IDs, families, definitions, consumers and minimum evidence at each affected stage. Reproduce defects, retain permanent tests and check that ordinary validation discovers them. Carry affected and unchanged decisions, open proof and retests into each checkpoint and continuation. Include the evidence in the existing owner handoff.
+
 Accepted requirements and intended capabilities govern the architecture. Existing implementation, prior tests and prior acceptance provide evidence about an implementation. Correct, consolidate, replace or remove it when a demonstrated deficiency warrants the change. Prefer coherent generic mechanisms over accumulating adapters, special cases and competing implementations. Preserve historical evidence, authority decisions and exact reproducibility through the recorded contracts and replay inputs.
 
 An authorized milestone includes investigation, implementation, integration testing and correction within its scope. Plan ingestion, schema, review, product selection, system construction and engineering validation as one milestone. Continue independently through correctable findings. Use signed checkpoints as internal development records when authorized. Request one owner review after the integrated requirements are demonstrated with zero remaining holds. A schema, extraction, isolated predicate, regression run or checkpoint alone does not establish completion.
@@ -98,3 +100,27 @@ scoped and reviewed.
 ## Third-party material
 
 Respect `docs/LICENSE_POLICY.md`. Link third-party CAD, drawings, datasheets, and other restricted assets rather than copying them into the repository unless redistribution rights are documented. Record the required source and license metadata for any permitted import. Do not reproduce copyrighted standards material without confirming its allowed use.
+
+## Product evidence and scoped execution
+
+Use the [engineering evidence dependencies](docs/ENGINEERING_EVIDENCE_DEPENDENCIES.md)
+when adding a source meaning or engineering gate. Preserve observations before
+deciding whether they have a supported consumer. Keep attribution, edition,
+applicability, logical roles, physical groups and fitted state independent.
+Prefer a shared production interpretation over another parser in review or
+projection. Exercise equivalent representations, competing evidence and one
+withdrawal per independently supported member. Preserve exact content hashes
+and explicit historical selectors. Run authority-dependent tests on isolated
+fictional data unless the owner expressly authorizes the real action.
+
+## Logical design and installation evidence
+
+Count logical design, operational engineering, physical installation and fitted verification separately. Require a physical premise only when it can change the specific decision. Carry the four stages into acceptance evidence and continuation.
+
+## Optional interpretation
+
+Apply [the optional interpretation boundary](docs/ARCHITECTURE.md#optional-interpretation) to any assisted ingestion. Preserve provider-free design, deterministic fallback, exact evidence, independent human authority and private paired replay. Default to disabled. Require a named consumer, approved project, permitted excerpts and a hard inclusive credit reservation before any external attempt. A missing prerequisite means zero calls. Never send an archive, expected answers, credentials or previous results.
+
+Keep provider credentials inside the [backend worker](docs/HYBRID_INGESTION.md). Check only file availability unless explicitly authorized for a live execution. Never print, copy, inspect or archive a credential. Do not change host authentication or execution policy. Test with offline providers and isolated accounting. A configured key, available credit or passing test grants no permission to send an excerpt.
+
+Require independent passage evidence for new interpretations. Measure recovery against the complete unsuppressed ordinary preparation. Prove deterministic reopening, withdrawal, restoration and unchanged decisions through the [passage replay protocol](docs/HYBRID_INGESTION.md#passage-replay-and-separate-decisions). A comparison disposition for exact bytes cannot supply a missing release, publisher or engineering authority.

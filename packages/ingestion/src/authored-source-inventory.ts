@@ -18,6 +18,7 @@ const assertionScope = (fact: SourceGroundedFact) =>
     direction: fact.direction,
     domain: fact.electrical_domain,
     normalized: fact.normalized,
+    ...(fact.scope ? { scope: fact.scope } : {}),
     conditions: [...fact.conditions].sort((a, b) => a.key.localeCompare(b.key)),
     unresolved: [...fact.unresolved_conditions].sort(),
   });

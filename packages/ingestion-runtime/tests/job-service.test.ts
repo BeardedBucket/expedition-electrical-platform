@@ -39,6 +39,7 @@ import type { IngestionJobStore } from '../src/job-store.js';
 import {
   artifactReference,
   artifactDigest,
+  distributionBinding,
   authoredReviewSnapshot,
   authoredReviewProgress,
   reconcileAuthoredEngineeringScope,
@@ -333,6 +334,19 @@ async function accountForFixtureSource(
         'The fictional fixture tests the explicitly authored scope; keep the separate prepared observation out of this approval.',
     })),
   };
+}
+
+// A reviewed acquisition profile licenses its citation label. These
+// fixtures have no printed issuer to substitute for that label.
+function fixtureCitation(prepared: ReviewReadyProductionIngest) {
+  const digest = artifactDigest(prepared.acquisition.seed_capture.artifact);
+  const source = prepared.bridge.publications?.find((row) => row.capture_digest === digest);
+  const binding = distributionBinding(source, prepared.intake.manufacturer);
+  if (!binding || !source?.publisher)
+    throw new Error('Expected the retained distribution evidence');
+  expect(source.publisher).toBe(publisher);
+  expect(source.issuer).toBeUndefined();
+  return { publisher: source.publisher, distribution_binding: binding };
 }
 
 async function admitAuthoredFixture(
@@ -2512,7 +2526,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           {
             id: 'charger.publication',
             url: capture.artifact.final_uri!,
-            publisher: intake.manufacturer,
+            ...fixtureCitation(prepared),
             model: intake.product_model,
             retrieved_at: capture.artifact.retrieved_at!,
             content_digest: digest,
@@ -3078,7 +3092,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             {
               id: 'fixture.source',
               url: capture.artifact.final_uri,
-              publisher: intake.manufacturer,
+              ...fixtureCitation(prepared),
               retrieved_at: capture.artifact.retrieved_at,
               content_digest: digest,
               document_revision: null,
@@ -3560,7 +3574,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             {
               id: 'fixture.source',
               url: capture.artifact.final_uri,
-              publisher: intake.manufacturer,
+              ...fixtureCitation(prepared),
               model: intake.product_model,
               retrieved_at: capture.artifact.retrieved_at,
               content_digest: digest,

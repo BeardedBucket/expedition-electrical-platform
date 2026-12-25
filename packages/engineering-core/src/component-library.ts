@@ -1982,8 +1982,11 @@ export const validateComponentLibraryRecord = (
   semanticErrors.push(...authoredProtectionTopologyErrors(record));
   const terminalIds = new Set<string>();
   const draft = record.engineering_profile?.source_specification;
-  const interfaces =
-    record.engineering_profile?.functional_model?.functions.flatMap((f) => f.interfaces) ?? [];
+  // Both recorded function generations declare physical groups. Read only
+  // their common ownership fields, without downcasting a current role to v1.
+  const functions = record.engineering_profile?.functional_model?.functions;
+  type PortOwner = NonNullable<typeof functions>[number]['interfaces'][number];
+  const interfaces = functions?.flatMap<PortOwner>((f) => f.interfaces) ?? [];
   for (const point of record.connection_points ?? []) {
     const a = point.terminal_assignment;
     if (!a) continue;

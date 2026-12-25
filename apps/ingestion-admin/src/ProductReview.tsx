@@ -4,6 +4,7 @@ import type { HumanReviewInput, OperatorApi, OperatorJobDetail } from './api.js'
 import { OperatorApiError } from './api.js';
 import { EngineeringVerification } from './EngineeringVerification.js';
 import { SemanticAdjudication } from './SemanticAdjudication.js';
+import { PreparedConsumerReview } from './PreparedConsumerReview.js';
 import { ReviewHelp } from './ReviewHelp.js';
 import { ReviewValue, SourceLink } from './ReviewValue.js';
 export { ReviewValue, SourceLink } from './ReviewValue.js';
@@ -217,6 +218,12 @@ export function ProductReview({
         </p>
       )}
       <fieldset disabled={!editable || busy || !!pending}>
+        {editable &&
+          !job.replay_inspection &&
+          !job.historical_review &&
+          (!job.authored_review || job.prepared_consumer_review?.extension) && (
+            <PreparedConsumerReview job={job} client={client} onUpdated={onUpdate} />
+          )}
         {editable && (
           <>
             <div className="review-identity">
@@ -242,6 +249,48 @@ export function ProductReview({
               </ReviewHelp>
             </div>
           </>
+        )}
+        {!!review?.publication_bindings?.length && (
+          <section aria-label="Role and connection evidence">
+            <h3>Role and connection evidence</h3>
+            {review.publication_bindings.map((binding) => (
+              <details key={binding.id} open={!job.prepared_consumer_review?.groups.length}>
+                <summary>
+                  {binding.kind.replaceAll('_', ' ')} · {binding.value}
+                </summary>
+                <p>{binding.question}</p>
+                <p>
+                  {binding.scope === 'exact_product'
+                    ? 'Exact product'
+                    : 'Family evidence requiring confirmation'}
+                  {binding.revision ? ` · ${binding.revision}` : ''}
+                </p>
+                <p>
+                  <SourceLink uri={binding.uri} /> <code>{binding.digest}</code>
+                </p>
+                <ul>
+                  {binding.evidence.map((passage) => (
+                    <li key={passage.locator + passage.text}>
+                      <q>{passage.text}</q> <code>{passage.locator}</code>
+                    </li>
+                  ))}
+                </ul>
+                {job.candidate?.present &&
+                  binding.scope === 'exact_product' &&
+                  binding.candidate_role && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRole(binding.candidate_role!);
+                        setAcknowledged(false);
+                      }}
+                    >
+                      Use this role in the approval form
+                    </button>
+                  )}
+              </details>
+            ))}
+          </section>
         )}
         <SemanticAdjudication
           job={job}
@@ -314,7 +363,7 @@ export function ProductReview({
             <h3>Qualified assertion: {assertion.target}</h3>
             <p>ID: {assertion.id}</p>
             <div>
-              Value: <ReviewValue value={assertion.value} />
+              Value: <ReviewValue value={assertion.value} /> {assertion.canonical_unit}
             </div>
             <div>
               Qualifiers: <ReviewValue value={assertion.qualifiers} />
@@ -323,13 +372,18 @@ export function ProductReview({
               Candidate supporting facts: <ReviewValue value={assertion.candidate_fact_ids} />
             </div>
             {assertion.proposals.map((proposal) => (
-              <details className="source-evidence" key={proposal.id}>
+              <details
+                className="source-evidence"
+                key={proposal.id}
+                open={proposal.operational_question ? true : undefined}
+              >
                 <summary>
                   Source evidence for proposal {proposal.id} · {proposal.disposition}
                 </summary>
                 <p>
                   Proposal: {proposal.id} · {proposal.disposition}
                 </p>
+                {proposal.operational_question && <p>{proposal.operational_question}</p>}
                 {proposal.evidence.map((fact) => (
                   <div key={fact.id}>
                     <SourceLink uri={fact.source_uri} />

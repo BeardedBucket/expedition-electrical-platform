@@ -9,6 +9,7 @@ import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { deserializeJob, serializeJob } from './codec.js';
 import { rebuildHumanPreparation } from './human-review.js';
+import { validatePublicationHistory, validatePublicationTransition } from './publication-review.js';
 import type { IngestionJob } from './job-service.js';
 import { publishNewRecord, replaceJobRecord } from './file-replacement.js';
 import { isPreparationRecoveryEligible } from './preparation-recovery.js';
@@ -149,6 +150,20 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
   const attempts = job.source_resolution_attempts ?? [];
   if (!Array.isArray(attempts)) return false;
   try {
+    if (
+      job.passage_replays !== undefined &&
+      (!Array.isArray(job.passage_replays) ||
+        !job.passage_replays.length ||
+        job.passage_replays.some(
+          (row) =>
+            !row ||
+            typeof row.base_version !== 'string' ||
+            typeof row.preparation_digest !== 'string' ||
+            row.packet_digest !== artifactDigest(row.packet),
+        ))
+    )
+      return false;
+    validatePublicationHistory(job as IngestionJob);
     validateAuthoredReviewHistory(
       job.id!,
       job.authored_draft_imports ?? [],
@@ -535,6 +550,29 @@ export class FileIngestionJobStore implements IngestionJobStore {
         throw new JobStoreConflictError(
           `Ingestion job ${job.id} changed since it was loaded; reload before updating.`,
         );
+      validatePublicationTransition(previous.job, job, expectedVersion);
+      const earlier = previous.job.passage_replays ?? [],
+        next = job.passage_replays ?? [];
+      if (serializeJob(earlier) !== serializeJob(next)) {
+        const entry = next.at(-1);
+        if (
+          !entry ||
+          serializeJob(earlier) !== serializeJob(next.slice(0, -1)) ||
+          !previous.job.preparation ||
+          previous.job.state !== 'review_ready' ||
+          previous.job.authored_draft_imports?.length ||
+          previous.job.approval ||
+          previous.job.finalization_request ||
+          entry.base_version !== expectedVersion ||
+          entry.preparation_digest !== artifactDigest(previous.job.preparation) ||
+          entry.preparation_digest === earlier.at(-1)?.preparation_digest ||
+          serializeJob({ ...previous.job, updated_at: job.updated_at, passage_replays: next }) !==
+            serializeJob(job)
+        )
+          throw new JobStoreConflictError(
+            'Cannot rewrite or combine passage replay history with a decision',
+          );
+      }
       if (previous.job.batch_creation_digest !== job.batch_creation_digest)
         throw new Error('Job batch creation binding is immutable.');
       // The existing archive transition is the only write allowed on a

@@ -511,3 +511,5 @@ export const replayRecommendation = (
     throw new TypeError('Recommendation replay selection/choice/profile/context/policy changed.');
   return reconstruct(result);
 };
+
+export * from './proposed-design.js';

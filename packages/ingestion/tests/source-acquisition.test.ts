@@ -90,6 +90,45 @@ it('borrows publisher metadata only from exact verified publication evidence', a
       source_evidence_ids: [sourceDocument.id],
     },
   });
+  // Distribution of a linked document must be proven about that document.
+  // The submitted parent page has no publisher to lend to a child.
+  const seed = intake().official_product_uri!;
+  const linked = async (body = original, review = true, model = 'Example Model') => {
+    const result = await acquireOfficialSources({
+      intake: intake({ product_model: model }),
+      reviewed_publisher_catalog: [canonical],
+      review_publication: review,
+      adapter: adapterFor({
+        [seed]: source(
+          seed,
+          bytes(
+            '<html><body><h1>Example Model</h1><a href="' +
+              uri +
+              '">Product datasheet</a></body></html>',
+          ),
+          'text/html',
+        ),
+        [uri]: source(uri, body, 'application/pdf'),
+      }),
+    });
+    expect(result.seed_capture.artifact.source_provenance).not.toHaveProperty('publisher');
+    expect(result.candidates[0]?.capture?.disposition).toBe('authoritative');
+    return result.candidates[0]?.capture?.artifact.source_provenance;
+  };
+  expect(await linked()).toMatchObject({
+    publisher: sourceDocument.publisher,
+    publisher_basis: 'reviewed_canonical_publication.v1',
+    publisher_observation: {
+      content_digest: hash(original),
+      linked_document: true,
+      canonical_uri: uri,
+    },
+  });
+  expect(await linked(original, false)).not.toHaveProperty('publisher');
+  expect(await linked(bytes('%PDF-1.7\nFictional changed edition.'))).not.toHaveProperty(
+    'publisher',
+  );
+  expect(await linked(original, true, 'Other model')).not.toHaveProperty('publisher');
   for (const missing of [
     await capture(bytes('%PDF-1.7\nDifferent edition.')),
     await capture(original, { manufacturer_part_number: 'EX-2' }),

@@ -5016,7 +5016,7 @@ for (const record of pinned.records) {
     if (lineage)
       for (const testCase of supplyExecution.cases) {
         const { original_input, catalog } = testCase.review.binding;
-        const sourceRecord = projectAuthoredComponent(lineage.draft);
+        const sourceRecord = projectAuthoredComponent(lineage.draft, 'historical');
         const fixtureCatalog = catalog.map((item) =>
           item.id === componentId
             ? {
