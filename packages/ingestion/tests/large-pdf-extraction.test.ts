@@ -1,3 +1,4 @@
+import { cataloguePdfLimits } from '../src/production-ingest-workflow.js';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -89,6 +90,16 @@ describe('large PDF extraction boundary', () => {
     expect(input.body.bytes).toEqual(before);
     const unsigned = { ...source(64), media_type: 'application/octet-stream' };
     expect((await extractDocumentAsync(unsigned)).status).toBe('unsupported');
+  });
+  it('uses a bounded second preparation only for explicit PDF catalogue requests', async () => {
+    expect(cataloguePdfLimits(undefined, 'application/pdf')).toEqual({});
+    expect(cataloguePdfLimits('catalogue', 'text/html')).toEqual({});
+    const limits = cataloguePdfLimits('catalogue', 'application/pdf;version=1.6');
+    expect(limits).toEqual({ max_items: 100_000 });
+    parser(1, [Array.from({ length: 50_001 }, () => ({ str: 'x' }))]);
+    const result = await extractPdfDocument(source(64), limits);
+    expect(result.blocks).toHaveLength(50_001);
+    expect(result.status).toBe('extracted');
   });
   it.each([10_100, 50_000, 50_001])(
     'bounds %i retained items with independent PDF defaults',

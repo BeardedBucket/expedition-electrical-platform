@@ -627,7 +627,7 @@ export const evaluateProductWitness = (
         const evidence = fact('conditional_engineering', conditional);
         const maximum = axis === 'series' ? conditional.max_series : conditional.max_parallel;
         const exceeds =
-          count > maximum ||
+          (maximum !== undefined && count > maximum) ||
           (series > 1 && parallel > 1 && conditional.combined_supported === false);
         // Selection has no fitted member identities or matching evidence.
         const truth: GateTruth =

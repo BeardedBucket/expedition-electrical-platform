@@ -2543,13 +2543,7 @@
             "locator",
             "model",
             "relationship_id",
-            "continuous_a",
-            "wire_awg",
-            "conductors_per_terminal",
-            "torque_nm",
-            "terminal_stack",
-            "mounting",
-            "timed_publication"
+            "continuous_a"
           ],
           "properties": {
             "kind": {
@@ -2661,20 +2655,7 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "kind",
-            "source_ref_id",
-            "locator",
-            "model",
-            "dc_class_v",
-            "continuous_discharge_a",
-            "peak_discharge_a",
-            "peak_duration_s",
-            "recommended_charge_a",
-            "max_series",
-            "max_parallel",
-            "observations"
-          ],
+          "required": ["kind", "source_ref_id", "locator", "model", "dc_class_v"],
           "properties": {
             "kind": {
               "const": "battery_bank"

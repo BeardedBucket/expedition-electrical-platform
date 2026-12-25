@@ -1364,13 +1364,40 @@ describe('independent PDF layout production mechanisms', () => {
         bms_cutoffs: [{ operation: 'charge', threshold_c: -5, recovery_c: 5 }],
       },
     });
-    for (const held of [incomplete, conflicting])
+    const recovered = incomplete.bridge.candidate?.component_data.conditional_engineering;
+    expect(recovered).toMatchObject({
+      continuous_discharge_a: 100,
+      max_series: 2,
+      max_parallel: 4,
+      combined_supported: false,
+    });
+    expect(recovered).not.toHaveProperty('peak_discharge_a');
+    const before = await prepareHtmlProduct(
+      'RB-40',
+      'RB-40',
+      specification.filter(([name]) => !name.startsWith('Peak')),
+      'Fixture',
+      'metadata',
+      'engineering-ingestion-contract.v13',
+    );
+    for (const held of [before, conflicting])
       expect(held.proposals).toContainEqual(
-        expect.objectContaining({
-          target: 'conditional_engineering',
-          disposition: 'unresolved',
-        }),
+        expect.objectContaining({ target: 'conditional_engineering', disposition: 'unresolved' }),
       );
+    const partialRoot = await mkdtemp(join(tmpdir(), 'partial-bank-source-'));
+    try {
+      const { verified } = await admitTestProduct(incomplete, partialRoot, {
+        approved_fields: Object.keys(incomplete.bridge.candidate!.field_evidence),
+        category: 'battery',
+        product_role: 'battery',
+      });
+      expect(verified.conditional_engineering).toMatchObject({
+        continuous_discharge_a: 100,
+        max_series: 2,
+      });
+    } finally {
+      await rm(partialRoot, { recursive: true });
+    }
     const root = await mkdtemp(join(tmpdir(), 'expedition-bank-'));
     try {
       const records = await admitTestProduct(prepared, root, {

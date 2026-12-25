@@ -1,3 +1,4 @@
+import { INDEPENDENT_CONDITIONAL_REVISION } from './production-component-structure.js';
 import { discoverInterfaceScopes } from './product-interface-scope.js';
 import {
   qualifyProtectionNameplate,
@@ -29,7 +30,7 @@ import {
   PDF_RATING_SCHEDULE,
 } from './pdf-layout-qualification.js';
 import type { SourceCaptureAdapter } from './capture-types.js';
-import { extractDocumentAsync } from './document-extraction.js';
+import { extractDocumentAsync, DEFAULT_PDF_EXTRACTION_MAX_ITEMS } from './document-extraction.js';
 import {
   artifactDigest,
   artifactReference,
@@ -109,7 +110,18 @@ import {
   PUBLISHED_DISCHARGE_CONDITIONS_REVISION,
 } from './production-component-structure.js';
 
+export const cataloguePdfLimits = (
+  budget: ProductionIngestWorkflowRequest['pdf_item_budget'],
+  mediaType?: string,
+) =>
+  budget === 'catalogue' && mediaType?.split(';')[0].trim().toLowerCase() === 'application/pdf'
+    ? { max_items: DEFAULT_PDF_EXTRACTION_MAX_ITEMS * 2 }
+    : {};
+
 export interface ProductionIngestWorkflowRequest {
+  /** Explicit operator/backend resource choice for a new PDF preparation.
+   * Never switch on automatically after a partial result. */
+  readonly pdf_item_budget?: 'catalogue';
   readonly intake: ProductIntake;
   readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
   readonly adapter: SourceCaptureAdapter;
@@ -297,7 +309,11 @@ export const prepareProductionIngestReview = async (
         item.candidate.capture_outcome !== 'authoritative')
     )
       continue;
+    // A dense 312-page parts catalogue exhausted 50k at page 203 but
+    // retained only 459k text units. Twice the default covers the observed
+    // density with headroom. Keep byte, page and total-text limits unchanged.
     const document = await extractDocumentAsync(item.capture.source, {
+      ...cataloguePdfLimits(request.pdf_item_budget, item.capture.source.media_type),
       retain_partial_structure: retainPartialStructure,
       prioritize_rating_tables: ownedSpecifications,
     });
@@ -520,6 +536,7 @@ export const prepareProductionIngestReview = async (
     sourceContractV13,
     sourceContractV15,
     sourceContractV16,
+    publicationAuthority,
   );
   // Record a newer rule only when it affects this package or was explicitly
   // selected for replay. Older packages retain their preparation identity.
@@ -596,7 +613,9 @@ export const prepareProductionIngestReview = async (
   const withInterfaces =
     publicationAuthority && !publicationScope && discoverInterfaceScopes(common).length > 0;
   const revision =
-    structured || withInterfaces
+    structured ||
+    withInterfaces ||
+    proposals.some((p) => p.provenance.rule_version === INDEPENDENT_CONDITIONAL_REVISION)
       ? PUBLICATION_AUTHORITY
       : publicationReview &&
           (publicationScope ||

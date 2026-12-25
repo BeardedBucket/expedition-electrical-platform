@@ -48,6 +48,7 @@ import {
   isProductionComponentStructure,
   COMPONENT_CONSTRAINTS_REVISION,
   BATTERY_BANK_COMPOSITION_REVISION,
+  INDEPENDENT_CONDITIONAL_REVISION,
   DC_OPERATING_COMPOSITION_REVISION,
   INSTALLATION_PART_IDENTITY_REVISION,
   PHYSICAL_TERMINAL_COMPOSITION_REVISION,
@@ -133,6 +134,7 @@ export const hasProductionPresentationReconciliation = (proposals: readonly Sema
         PV_PHYSICAL_COMPOSITION_REVISION,
         COMPONENT_CONSTRAINTS_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
+        INDEPENDENT_CONDITIONAL_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
         AC_RATING_ENVIRONMENT_REVISION,
@@ -165,6 +167,7 @@ export const hasProductionSourceBasis = (proposals: readonly SemanticProposal[])
         PV_POWER_COEFFICIENT_OBSERVATION_REVISION,
         PV_PHYSICAL_COMPOSITION_REVISION,
         BATTERY_BANK_COMPOSITION_REVISION,
+        INDEPENDENT_CONDITIONAL_REVISION,
         INSTALLATION_LAYOUT_REVISION,
         AC_OPERATION_COMPOSITION_REVISION,
         AC_RATING_ENVIRONMENT_REVISION,
@@ -190,6 +193,7 @@ export const buildProductionSemanticProposals = (
   sourceContractV13 = false,
   sourceContractV15 = false,
   sourceContractV16 = false,
+  independentConditions = false,
 ): readonly SemanticProposal[] => {
   const reviewedStructureIds = new Set(
     input.facts
@@ -284,6 +288,7 @@ export const buildProductionSemanticProposals = (
           sourceContractV11,
           sourceContractV12,
           sourceContractV13,
+          independentConditions,
         ),
         ...(sourceBasis ? productionNativeProfileProposals(input, sourceContractV4) : []),
       ]

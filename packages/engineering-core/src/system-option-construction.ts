@@ -61,8 +61,11 @@ export function singleStorageInterface(record: ComponentLibraryRecord) {
   const port = record.ports?.[0];
   const capability = record.capabilities?.[0];
   return record.product_role === 'battery' &&
-    record.conditional_engineering?.kind === 'battery_bank' &&
-    record.conditional_engineering.model === (record.part_number ?? record.model) &&
+    !!record.model &&
+    !!record.battery &&
+    (record.conditional_engineering === undefined ||
+      (record.conditional_engineering.kind === 'battery_bank' &&
+        record.conditional_engineering.model === (record.part_number ?? record.model))) &&
     record.ports?.length === 1 &&
     port?.domain === 'dc' &&
     port.direction === 'bidirectional' &&

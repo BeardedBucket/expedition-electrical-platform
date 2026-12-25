@@ -426,6 +426,7 @@ const kinds: Record<string, EngineeringFunctionKind> = {
   monitor: 'monitor',
   load: 'load',
   switch: 'disconnect',
+  single_circuit_dc_switch: 'disconnect',
   distribution: 'distribution',
 };
 const capability: Record<EngineeringFunctionKind, CapabilityType> = {
@@ -1221,6 +1222,22 @@ export function prepareFunctionalProduct(
     }
     return [];
   });
+  // The reviewed function names a single circuit with explicit on and
+  // off states. A generic disconnect, a duty marking or a bidirectional
+  // interface does not establish a conducting relationship on its own.
+  const contact =
+    functions.length === 1 &&
+    functions[0]!.kind === 'disconnect' &&
+    support.length === 1 &&
+    support[0]!.normalized.value === 'single_circuit_dc_switch' &&
+    sourceDraft.product.role_proposal?.product_role === 'disconnect' &&
+    sourceDraft.product.role_proposal.source_fact_ids.includes(support[0]!.id) &&
+    !record.conductive_relationships &&
+    !record.switching &&
+    !paths.length
+      ? functions[0]
+      : undefined;
+  const relationship = 'function.single_contact';
   const batteryDraft = sourceForFunction(sourceDraft, 'battery');
   const nominal = unconditioned(batteryDraft, ['nominal_voltage'], 'dc');
   const capacity = batteryDraft.facts.find(
@@ -1241,6 +1258,26 @@ export function prepareFunctionalProduct(
             ...record.battery,
             ...(numeric(capacity) ? { nominal_capacity_ah: capacity } : {}),
             ...(numeric(energy) ? { nominal_energy_wh: energy } : {}),
+          },
+        }
+      : {}),
+    ...(contact
+      ? {
+          conductive_relationships: [
+            {
+              id: relationship,
+              participants: contact.interfaces.map((i) => ({
+                kind: 'port' as const,
+                id: i.port_id,
+              })),
+            },
+          ],
+          switching: {
+            controlled_relationship_ids: [relationship],
+            configurations: [
+              { id: 'function.off', label: 'OFF', active_relationship_ids: [] },
+              { id: 'function.on', label: 'ON', active_relationship_ids: [relationship] },
+            ],
           },
         }
       : {}),

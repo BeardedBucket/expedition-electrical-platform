@@ -396,6 +396,10 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
         ...switchHeading,
         ...witness(contact[0]!, 'subject'),
       ])!;
+      // A single explicitly switched circuit supports the two logical
+      // states. A generic switch title or a contact rating alone cannot.
+      if (!scope.family_review && scope.evidence[0]?.locator === onOff[0]!.locator)
+        scope.token = 'single_circuit_dc_switch';
       for (const id of ['contact_a', 'contact_b'])
         scope.logical.push({
           id: 'disconnect.' + id,

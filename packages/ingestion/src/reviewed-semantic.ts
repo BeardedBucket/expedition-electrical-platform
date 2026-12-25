@@ -1,3 +1,4 @@
+import { INDEPENDENT_CONDITIONAL_REVISION } from './production-component-structure.js';
 import { supportsPreparation } from './preparation-revision.js';
 import {
   artifactDigest,
@@ -723,6 +724,7 @@ const buildAutomaticForSemanticRevision = (
         input.preparation_revision === 'engineering-ingestion-contract.v13',
         mapOperatingRows,
         mapEngineeringRatings,
+        input.proposals.some((p) => p.provenance.rule_version === INDEPENDENT_CONDITIONAL_REVISION),
       )
     : hasProductionPresentationReconciliation(input.proposals)
       ? buildProductionSemanticProposals(

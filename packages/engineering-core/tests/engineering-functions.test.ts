@@ -3569,3 +3569,41 @@ it('binds the fitted two-pole series circuit through Phase 5 and preserves incom
   functional.uses[0]!.output_voltage_v = 25;
   expect(() => headroom(projectPoint)).toThrow('conflicts with the functional operating point');
 });
+
+it('requires a specific single-circuit DC declaration before projecting contact states', () => {
+  function proposed(kind: string) {
+    const initial = record(kind, []);
+    const profile = initial.engineering_profile!;
+    const d = profile.source_specification!;
+    return prepareFunctionalProduct({
+      ...initial,
+      product_role: 'disconnect',
+      engineering_profile: {
+        ...profile,
+        source_specification: {
+          ...d,
+          product: {
+            ...d.product,
+            role_proposal: {
+              category: 'other',
+              product_role: 'disconnect',
+              source_fact_ids: [d.facts[0]!.id],
+            },
+          },
+        },
+      },
+    });
+  }
+  const generic = proposed('switch');
+  expect(generic.switching).toBeUndefined();
+  const single = proposed('single_circuit_dc_switch');
+  expect(single.verification_status).toBe('unverified');
+  expect(single.conductive_relationships?.[0]?.participants).toEqual(
+    single.ports!.map((p) => ({ kind: 'port', id: p.id })),
+  );
+  expect(single.switching?.configurations.map((c) => c.active_relationship_ids.length)).toEqual([
+    0, 1,
+  ]);
+  expect(single.connection_points).toBeUndefined();
+  expect(single.conductive_relationships?.[0]?.constraints).toBeUndefined();
+});
