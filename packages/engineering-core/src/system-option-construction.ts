@@ -1,4 +1,5 @@
 import { evaluateProductWitness } from './product-binding-evaluation.js';
+import type { ComponentLibraryRecord } from './component-library.js';
 import type { ProductSelectionResult } from './product-selection-contracts.js';
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
@@ -51,6 +52,27 @@ export function constructLogicalChoices(
     rejected,
   });
   return { ...result, roles, rejected };
+}
+
+// Older single-function batteries can declare the energy-storage function
+// and the one charge/discharge interface separately. That is a unique logical
+// proposal, never a retrofit to the product or a change to Phase 5 eligibility.
+export function singleStorageInterface(record: ComponentLibraryRecord) {
+  const port = record.ports?.[0];
+  const capability = record.capabilities?.[0];
+  return record.product_role === 'battery' &&
+    record.conditional_engineering?.kind === 'battery_bank' &&
+    record.conditional_engineering.model === (record.part_number ?? record.model) &&
+    record.ports?.length === 1 &&
+    port?.domain === 'dc' &&
+    port.direction === 'bidirectional' &&
+    !record.power_paths?.length &&
+    record.capabilities?.length === 1 &&
+    capability?.type === 'energy_storage' &&
+    !record.unsupported_capabilities?.includes('energy_storage') &&
+    capability.port_ids === undefined
+    ? port.id
+    : undefined;
 }
 const enumerateChoices = (
   sources: readonly SelectionOptionSource[],
@@ -130,6 +152,17 @@ const enumerateChoices = (
               true,
               false,
               (c, matches) => {
+                if (
+                  matches === undefined &&
+                  role.role.function === 'storage' &&
+                  c.kind === 'capability' &&
+                  c.capability === 'energy_storage' &&
+                  singleStorageInterface(component) &&
+                  Object.values(binding.witness.interfaces).every(
+                    (p) => p === singleStorageInterface(component),
+                  )
+                )
+                  return;
                 if (matches !== true) constraints.push(c.id);
               },
             );

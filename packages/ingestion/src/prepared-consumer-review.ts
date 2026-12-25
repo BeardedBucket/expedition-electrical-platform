@@ -280,6 +280,7 @@ function requiredPort(q: string) {
 // port, load path, physical terminal or shared rating.
 function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   const { quantity: q, mode } = row.meaning;
+  if (mode === 'dc_conversion') return scope.role === 'dc_dc_converter';
   const role = scope.role;
   // Existing load and monitor function tokens describe DC. Retain an
   // unknown or AC supply in the observation index until a compatible owner exists.
@@ -309,7 +310,8 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   )
     return role === 'battery';
   if (row.meaning.review === 'input_voltage_observation') return role === 'solar_charge_controller';
-  if (q === 'nominal_current') return role === 'breaker' || role === 'fuse';
+  if (q === 'nominal_current')
+    return role === 'breaker' || role === 'fuse' || role === 'fuse_holder';
   if (mode === 'pv_reference') return scope.token === 'solar';
   if (mode === 'inversion') return role === 'inverter' || role === 'inverter_charger';
   if (['charge_power_limit', 'rated_discharge_current', 'rated_charge_current'].includes(q))

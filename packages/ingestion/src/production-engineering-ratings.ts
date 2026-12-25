@@ -18,6 +18,7 @@ import {
 import { replaySemanticAssertion } from './semantic-rules.js';
 import {
   consumerRatingMeaning,
+  serviceRating,
   scheduleObservation,
   scopeQuestions,
   type ConsumerMeaning,
@@ -171,6 +172,12 @@ export function compileEngineeringEvidence(preparation: ProductionIngestWorkflow
               proposal.disposition === 'mapped'
             )
               meaning = scheduleObservation(fact, assertion);
+            if (
+              !meaning &&
+              preparation.preparation_revision === PUBLICATION_AUTHORITY &&
+              proposal.disposition === 'mapped'
+            )
+              meaning = serviceRating(fact, assertion);
             if (
               !meaning ||
               !preparation.qualifications.some((q) =>
@@ -509,6 +516,10 @@ export function bindPreparedEngineeringRatings(
       facts[0]!.unresolved_conditions = [row.question!];
     }
     if (
+      m.review === 'converter_plate' ||
+      m.review === 'contact_plate' ||
+      m.review === 'converter_adjustment' ||
+      m.review === 'converter_window' ||
       m.review === 'schedule_observation' ||
       m.review === 'nominal_capacity_observation' ||
       m.review === 'input_voltage_observation' ||
@@ -527,6 +538,13 @@ export function bindPreparedEngineeringRatings(
         use: 'declared',
         explanations: [],
         restrictions: [{ reason: 'unsupported_use', detail: scopeQuestions[m.review] }],
+      };
+    }
+    if (m.publication_notes?.length) {
+      const point = facts[0]!;
+      point.scope = {
+        ...(point.scope ?? { version: 'source-scope.v1', use: 'declared', restrictions: [] }),
+        explanations: m.publication_notes,
       };
     }
     if (m.review === 'protection_marking') {

@@ -341,10 +341,22 @@ function productPublication(
     record.hasVariant === undefined
   )
     return { model, sku, locator, sku_locator: locator + '/sku', scope: 'page_subject_only' };
+  // A standalone Product can have a descriptive page title. In that case
+  // require both independent identifier fields to name the requested code.
+  // Neither a variant list nor a title substring can establish ownership.
+  const ordered =
+    record['@type'] === 'Product' &&
+    record.hasVariant === undefined &&
+    typeof record.name === 'string' &&
+    /\S\s+\S/.test(record.name.trim()) &&
+    model === sku &&
+    record.sku === sku &&
+    record.mpn === sku &&
+    site === intake.manufacturer;
   if (
     !/^https?:\/\/schema\.org\/?$/i.test(String(record['@context'])) ||
     record.url !== uri ||
-    record.name !== model ||
+    (record.name !== model && !ordered) ||
     (record.model !== undefined && record.model !== model) ||
     (record.mpn !== undefined && record.mpn !== sku) ||
     (record.sku !== undefined && record.sku !== sku) ||

@@ -41,6 +41,14 @@ export const scopeQuestions = {
     'Does the stated maximum apply to the charging nameplate? The thermal endpoints conflict. Retain the restrictions and withhold operational capacity and derating.',
   schedule_observation:
     'Retain the printed schedule and its conditions for comparison only. Operational use requires a separately supported duty, measurement basis and applicable interface.',
+  converter_plate:
+    'Confirm the printed DC output marking for this column. Which loaded duty, input voltage, orientation, temperature and altitude does the derating graph support? Keep continuous use withheld.',
+  contact_plate:
+    'Confirm only the single-circuit DC contact marking. The cable basis, contact stack, thermal conditions and operating configuration require separate evidence.',
+  converter_window:
+    'Confirm the DC input interval and check the cited note against the original curves. The printed interval alone cannot establish an applicable loaded point.',
+  converter_adjustment:
+    'Confirm the adjustable interval for this model. A setting or an ability to deliver rated power throughout the interval is a separate question.',
   monitor_variant:
     'Confirm the DC supply range for the named monitor voltage variant. Require that variant separately from the working voltage. This does not identify a sensing circuit or shunt.',
   load_operating_point:
@@ -105,7 +113,203 @@ export type ConsumerMeaning = Omit<
   // Source measurements and nameplate metadata can be admitted independently,
   // without being used as operational bounds by the engineering core.
   use?: 'reference' | 'physical' | 'rating';
+  // Retain the table notes even when the only comparison is a voltage
+  // window. A window does not resolve the conditions of loaded output.
+  publication_notes?: string[];
 };
+
+// Interpret already normalized observations only. The caller replays the
+// exact semantic assertion, verifies its source digest and checks authority.
+// In particular a rated output and a cable-conditioned contact are not
+// unconditional continuous limits.
+export function serviceRating(
+  f: QualifiedFactArtifact,
+  a: SemanticAssertion,
+): ConsumerMeaning | undefined {
+  const q = a.qualifiers,
+    label = f.metadata.source_label?.trim() ?? '',
+    v = a.normalized_value;
+  if (
+    a.review_required_reasons.length ||
+    f.human_source ||
+    f.metadata.applicability.kind === 'unresolved' ||
+    (typeof v === 'number' && f.metadata.alternative_interpretations?.length) ||
+    q.duration ||
+    f.metadata.duration ||
+    f.metadata.temperature_context
+  )
+    return;
+  const publication_notes = [
+    ...new Set(
+      [
+        ...(q.source_conditions ?? []),
+        ...(f.metadata.conditions ?? []),
+        ...(f.metadata.alternative_interpretations ?? []),
+      ].filter(Boolean),
+    ),
+  ];
+  const dc = {
+    target: a.target,
+    domain: 'dc' as const,
+    conditions: [],
+    ...(publication_notes.length ? { publication_notes } : {}),
+  };
+  if (typeof v === 'number' && v > 0) {
+    if (
+      q.product_role === 'battery' &&
+      q.rating_basis === 'nominal' &&
+      a.normalized_unit === 'Ah' &&
+      a.target === 'battery.nominal_capacity_ah' &&
+      /^nominal capacity$/i.test(label)
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: 'Ah',
+        mode: 'all',
+        quantity: 'capacity',
+        basis: 'nominal',
+        direction: 'none',
+      };
+    if (
+      q.product_role === 'battery' &&
+      q.rating_basis === 'nominal' &&
+      a.normalized_unit === 'V' &&
+      a.target === 'electrical.nominal_voltage_v' &&
+      /^nominal voltage$/i.test(label)
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: 'V',
+        mode: 'all',
+        quantity: 'nominal_voltage',
+        basis: 'nominal',
+        direction: 'bidirectional',
+      };
+    if (
+      a.target === 'electrical.discharge_current_a' &&
+      a.normalized_unit === 'A' &&
+      /^max(?:imum)? continuous discharge (?:amps|current)$/i.test(label) &&
+      /^\s*\d+(?:\.\d+)?\s*A\s*$/i.test(String(f.metadata.raw_value)) &&
+      q.source_conditions?.length === 1 &&
+      q.source_conditions[0] === 'Continuous discharge' &&
+      !q.duration
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: 'A',
+        mode: 'discharge',
+        quantity: 'discharge_current',
+        basis: 'continuous',
+        direction: 'output',
+        review: 'battery_discharge_terminal',
+      };
+    if (q.electrical_domain !== 'dc') return;
+    if (
+      a.target === 'switch.contact_current_a' &&
+      a.normalized_unit === 'A' &&
+      q.rating_basis === 'continuous' &&
+      !q.duration &&
+      /^continuous rating:?$/i.test(label)
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: 'A',
+        mode: 'all',
+        quantity: 'contact_current',
+        basis: 'continuous',
+        direction: 'bidirectional',
+        review: 'contact_plate',
+        use: 'reference',
+      };
+    if (q.direction !== 'output') return;
+    if (
+      a.target === 'electrical.output_voltage_v' &&
+      a.normalized_unit === 'V' &&
+      /^dc voltage$/i.test(label)
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: 'V',
+        mode: 'dc_conversion',
+        quantity: 'output_voltage_nominal',
+        basis: 'nominal',
+        direction: 'output',
+      };
+    if (
+      q.rating_basis === 'rated' &&
+      ((a.target === 'electrical.output_power_w' &&
+        a.normalized_unit === 'W' &&
+        /^rated power$/i.test(label)) ||
+        (a.target === 'electrical.output_current_a' &&
+          a.normalized_unit === 'A' &&
+          /^rated current$/i.test(label)))
+    )
+      return {
+        ...dc,
+        value: v,
+        unit: a.normalized_unit!,
+        mode: 'dc_conversion',
+        quantity: a.normalized_unit === 'A' ? 'output_current' : 'output_power',
+        basis: 'rated',
+        direction: 'output',
+        review: 'converter_plate',
+        use: 'reference',
+      };
+  }
+  if (
+    v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    'min' in v &&
+    'max' in v &&
+    typeof v.min === 'number' &&
+    typeof v.max === 'number' &&
+    v.min > 0 &&
+    v.min < v.max &&
+    a.normalized_unit === 'V'
+  ) {
+    const value = { min: v.min, max: v.max };
+    if (
+      a.target === 'electrical.input_voltage_v' &&
+      q.direction === 'input' &&
+      q.electrical_domain === 'dc' &&
+      /^voltage range(?:\s+note[. ]*\d+)?$/i.test(label)
+    )
+      return {
+        ...dc,
+        value,
+        unit: 'V',
+        mode: 'dc_conversion',
+        quantity: 'input_voltage_range',
+        basis: 'operating',
+        direction: 'input',
+        ...(f.metadata.alternative_interpretations?.length
+          ? { review: 'converter_window' as const, use: 'reference' as const }
+          : {}),
+      };
+    if (
+      a.target === 'electrical.output_voltage_v' &&
+      q.direction === 'output' &&
+      /^voltage adj\.? range$/i.test(label)
+    )
+      return {
+        ...dc,
+        value,
+        unit: 'V',
+        mode: 'dc_conversion',
+        quantity: 'output_voltage_range',
+        basis: 'operating',
+        direction: 'output',
+        review: 'converter_adjustment',
+        use: 'reference',
+      };
+  }
+}
 
 const conditions = (...rows: [string, number | string, string][]): Fact['conditions'] =>
   rows.map(([key, value, unit]) => ({ key, value, unit }));

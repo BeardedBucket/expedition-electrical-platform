@@ -1,5 +1,10 @@
 import { discoverInterfaceScopes } from './product-interface-scope.js';
-import { qualifyProtectionNameplate, PROTECTION_NAMEPLATE } from './protection-nameplate.js';
+import {
+  qualifyProtectionNameplate,
+  qualifyOrderingMarking,
+  ORDER_MARKING,
+  PROTECTION_NAMEPLATE,
+} from './protection-nameplate.js';
 import {
   loadSchedule,
   monitorSupply,
@@ -383,14 +388,34 @@ export const prepareProductionIngestReview = async (
               : []),
           ]
         : [];
+    if (
+      publicationAuthority &&
+      !qualified.facts.length &&
+      request.intake.product_model === request.intake.manufacturer_part_number
+    ) {
+      localList.push(
+        ...(item.capture.source.media_type?.includes('html')
+          ? qualifyProtectionNameplate(
+              item.capture.source,
+              extraction,
+              request.intake.product_model,
+            )
+          : qualifyOrderingMarking(extraction, request.intake.product_model)),
+      );
+    }
     const scoped =
       localList.length &&
-      (qualified.outcome === 'qualified' || qualified.outcome === 'no_qualifiable_facts')
+      (qualified.outcome === 'qualified' ||
+        qualified.outcome === 'no_qualifiable_facts' ||
+        (qualified.outcome === 'source_incomplete' &&
+          localList.every((f) => f.qualifier_version === ORDER_MARKING)))
         ? {
             ...qualified,
             outcome: 'qualified' as const,
             completeness:
-              qualified.outcome === 'qualified' ? qualified.completeness : ('complete' as const),
+              qualified.outcome === 'no_qualifiable_facts'
+                ? ('complete' as const)
+                : qualified.completeness,
             diagnostics: qualified.diagnostics.filter(
               ({ code }) => code !== 'source_not_qualifiable',
             ),
@@ -578,6 +603,7 @@ export const prepareProductionIngestReview = async (
             qualified_facts.some(
               (f) =>
                 f.qualifier_version === PROTECTION_NAMEPLATE ||
+                f.qualifier_version === ORDER_MARKING ||
                 f.qualifier_version === SUPPLY_SCHEDULE ||
                 f.qualifier_version === 'pdf-pv-scope.v1' ||
                 // Qualifier versions are local to each producer. A model table

@@ -6,7 +6,9 @@ import type {
 } from './architecture-generation-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { evaluateProductSelection, bindProductSelection } from './product-selection.js';
-import { constructLogicalChoices } from './system-option-construction.js';
+import { constructLogicalChoices, singleStorageInterface } from './system-option-construction.js';
+import { planRadialService, radialDemand, type RadialService } from './proposed-radial.js';
+export type { RadialService } from './proposed-radial.js';
 import type { RecommendationPolicy } from './recommendation-contracts.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import type {
@@ -25,6 +27,7 @@ export type RequestedOperation = Omit<
   'id' | 'instance_id' | 'function_id' | 'power_path_id'
 >;
 export interface ProposedDesignRequest {
+  radial_service?: RadialService;
   design: ArchitectureGenerationInput;
   // The inventory is an allow-list of individual project positions. An
   // absent publication is retained as a missing position, never substituted.
@@ -210,6 +213,10 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
   if (new Set(corpus.map((c) => c.id)).size !== corpus.length)
     throw Error('Alternative publications require separate proposals');
   const alternatives = generation.candidates.map((architecture) => {
+    const demand = request.radial_service
+      ? radialDemand(request, architecture.choices.house_voltage_v)
+      : undefined;
+    const structural = new Set<string>();
     const holds: Hold[] = [];
     const hold = (id: string, reason: string, ...depends_on: string[]) => {
       holds.push({ id, reason, depends_on });
@@ -354,6 +361,15 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
       }
       const record = inventory.get(key)!.record!;
       const model = record.engineering_profile?.functional_model;
+      if (!model && row.kind === 'storage' && singleStorageInterface(record)) {
+        structural.add(key);
+        hold(
+          'storage.function',
+          'Single declared bank interface only. No directed functional rating model.',
+          key,
+        );
+        continue;
+      }
       const candidates =
         model?.version === 'functional-engineering.v2'
           ? model.functions.filter((f) =>
@@ -368,7 +384,8 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
         continue;
       }
       const fn = candidates[0]!;
-      const op = request.operations?.[key] ?? request.role_operations?.[row.kind];
+      const given = request.operations?.[key] ?? request.role_operations?.[row.kind];
+      const op = demand ? demand.condition(row.kind, given) : given;
       // The chosen role supplies its own conversion mode, never duty, power,
       // simultaneous operation or fitted state. Preserve explicit project modes.
       const mode =
@@ -664,8 +681,15 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
 
     // A full selection is insufficient to replace equipment omitted from the
     // abstract graph (a series fuse, switch, return shunt or external source).
+    const radial = demand ? planRadialService(request, selected, demand) : undefined;
+    for (const decision of radial?.preview.decisions ?? [])
+      if (decision.truth !== 'YES') hold(decision.id, decision.reason, ...decision.evidence);
     const missing = equipment.filter(
-      (e) => !positions.has(e.id) && !(e.id === solar?.module && members.length),
+      (e) =>
+        !positions.has(e.id) &&
+        !structural.has(e.id) &&
+        !radial?.used.has(e.id) &&
+        !(e.id === solar?.module && members.length),
     );
     const boundaries = new Set([
       ...design.requirements.loads.map((l) => l.id),
@@ -674,10 +698,19 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
     const disconnected = links.some(
       (l) => l.kind === 'unbound' && !boundaries.has(l.from) && !boundaries.has(l.to),
     );
-    const choice = projected.choices.length === 1 ? projected.choices[0] : undefined;
+    // An operating failure is an outcome of the generated logical option.
+    // Keep its structural witnesses for diagnostic evaluation only, with all
+    // Phase 5 conditions re-bound against the final (possibly blocked) result.
+    const choice =
+      projected.choices.length === 1
+        ? projected.choices[0]
+        : radial && construction.choices.length === 1
+          ? construction.choices[0]
+          : undefined;
     const materialize = () => {
       if (
         !choice ||
+        (radial && !radial.preview.intermediaries_resolved) ||
         missing.length ||
         disconnected ||
         holds.some((h) => h.id.startsWith('role.') || h.id.startsWith('use.')) ||
@@ -689,18 +722,36 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
             ? 'A unique complete set of exact role witnesses is required'
             : 'Do not bypass an unbound intermediary or duplicate a project instance',
           ...missing.map((i) => i.id),
-          ...holds.map((h) => h.id),
+          ...holds
+            .filter(
+              (h) =>
+                !radial ||
+                h.id.startsWith('role.') ||
+                h.id.startsWith('use.') ||
+                radial.blockers.includes(h.id),
+            )
+            .map((h) => h.id),
         );
         return;
       }
       const binding = bindProductSelection(selected, choice.bindings, {
         functional_engineering: selected.input.functional_engineering?.context,
         ...(members.length ? { pv_modules: members } : {}),
-        fitted_wiring: { connection_requirement_basis: 'bound-component-ports.v1' },
+        fitted_wiring: {
+          connection_requirement_basis: 'bound-component-ports.v1',
+          ...radial?.wiring,
+        },
       });
       const evaluated = evaluateInstalledSystem(binding.input, binding.catalog);
       return {
         input: binding.input,
+        ...(radial
+          ? {
+              calculations: evaluated.calculations,
+              safety: evaluated.result.installation_safety,
+              evidence: evaluated.examined_evidence,
+            }
+          : {}),
         status: evaluated.result.status,
         decisions: evaluated.decisions,
         checks: evaluated.functional_engineering?.checks,
@@ -709,6 +760,9 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
     const assembled = materialize();
     return {
       architecture_id: architecture.id,
+      ...(radial
+        ? { radial: { ...radial.preview, constructed: !!assembled }, eligibility: selected.roles }
+        : {}),
       abstract: architecture.topology,
       selection_digest: selected.result_digest,
       requirements: architecture.required_roles,
@@ -716,7 +770,8 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
       ...(declarations.length ? { declarations } : {}),
       logical_bindings: architecture.topology.bindings.flatMap((b) => {
         const role = roles.find((r) => r.role === b.role_id);
-        return role?.bindings.length === 1 && positions.has(role.bindings[0]!.key)
+        return role?.bindings.length === 1 &&
+          (positions.has(role.bindings[0]!.key) || structural.has(role.bindings[0]!.key))
           ? [
               {
                 ...b,

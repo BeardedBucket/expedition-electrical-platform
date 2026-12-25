@@ -156,7 +156,24 @@ export function validateAuthoredDraftProposal(
       throw Error('Missing exact distribution authority for the retained source.');
     for (const { prep, resolved } of publications) {
       if (!prep.captures.some((capture) => artifactDigest(capture) === captureDigest)) continue;
-      const row = resolved.find((item) => item.capture_digest === captureDigest);
+      // A visible page and its structured product table can have the same
+      // capture and different extraction digests. Bind the source through
+      // the cited fact, never the first extraction in array order.
+      const candidates = resolved.filter((item) => item.capture_digest === captureDigest);
+      const proof = s.issuer_binding ?? s.site_label_binding;
+      const anchor =
+        proof && prep.qualified_facts.find((f) => artifactDigest(f) === proof.fact_digest);
+      const row = anchor ? publicationFor(anchor, candidates) : candidates[0];
+      if (
+        anchor &&
+        candidates.some(
+          (c) =>
+            c.publisher !== row?.publisher ||
+            c.edition !== row?.edition ||
+            c.content_digest !== row?.content_digest,
+        )
+      )
+        throw Error('Competing publication evidence for one capture');
       const expected = distributionBinding(row, prep.intake.manufacturer);
       // Each corroborating preparation must establish its own mandate.
       // Matching an earlier receipt cannot authorize another acquisition.

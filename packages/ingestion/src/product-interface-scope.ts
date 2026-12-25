@@ -18,7 +18,7 @@ import {
 } from './structural-terminals.js';
 import { moduleTitle, PDF_PV_SCOPE, SHARED_PANEL_REVIEW } from './pdf-module-schedule.js';
 import { COMMON_CELL_REVIEW } from './pdf-common-ratings.js';
-import { protectionNameplateMeaning } from './protection-nameplate.js';
+import { protectionNameplateMeaning, ORDER_MARKING } from './protection-nameplate.js';
 
 type Port = Omit<NonNullable<SourceGroundedDraft['ports']>[number], 'source_fact_ids'> & {
   evidence: Passage[];
@@ -223,7 +223,15 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     const capture_digest = doc.source_capture.digest;
     const capture = captures.find((c) => artifactDigest(c) === capture_digest);
     if (
-      doc.status !== 'extracted' ||
+      (doc.status !== 'extracted' &&
+        !(
+          doc.status === 'partially_extracted' &&
+          qualified_facts.some(
+            (f) =>
+              f.document_extraction?.digest === artifactDigest(doc) &&
+              f.qualifier_version === ORDER_MARKING,
+          )
+        )) ||
       capture?.disposition !== 'authoritative' ||
       !capture.content_digest
     )
@@ -334,6 +342,17 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
       scope.family_review ||= family_review;
       return scope;
     }
+    // In a truncated catalogue only the complete local ordering row
+    // was qualified. Never run whole-publication scope discovery over it.
+    if (doc.status === 'partially_extracted') {
+      for (const row of rows) {
+        if (row.qualifier_version !== ORDER_MARKING) continue;
+        const mark = protectionNameplateMeaning(row);
+        if (mark && mark.kind !== 'circuit_breaker')
+          add(mark.kind, witness(row, 'subject', 'label', 'value', 'context'));
+      }
+      return scopes;
+    }
     // Exact row and family declarations share the same source proofs with
     // the operator, including the independent direction/domain table for DC.
     for (const b of bindings) {
@@ -353,6 +372,105 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
           evidence: entry.evidence,
         });
       }
+    }
+    // A shared cover identifies the function only when the exact product
+    // already owns the local electrical rows. A model list on its own cannot
+    // lend a sibling's contacts or turn a charger into a supply converter.
+    const labels = (re: RegExp) =>
+      rows.filter((r) => re.test(r.metadata.source_label?.trim() ?? ''));
+    const contact = labels(/^continuous rating:?$/i);
+    const onOff = cover.filter((l) => /\bsingle circuit on\s*\/\s*off$/i.test(l.text));
+    const switchHeading = cover.filter((l) => /^battery switch$/i.test(l.text));
+    if (
+      contact.length === 1 &&
+      onOff.length === 1 &&
+      switchHeading.length === 1 &&
+      cover.indexOf(switchHeading[0]!) === cover.indexOf(onOff[0]!) + 1 &&
+      witness(contact[0]!, 'subject').some(
+        (s) => s.locator === cover[cover.indexOf(switchHeading[0]!) + 1]?.locator,
+      ) &&
+      /\bDC$/i.test(String(contact[0]!.metadata.raw_value))
+    ) {
+      const scope = add('disconnect', [
+        ...onOff,
+        ...switchHeading,
+        ...witness(contact[0]!, 'subject'),
+      ])!;
+      for (const id of ['contact_a', 'contact_b'])
+        scope.logical.push({
+          id: 'disconnect.' + id,
+          label: 'Single circuit contact',
+          domain: 'dc',
+          direction: 'bidirectional',
+          evidence: scope.evidence,
+        });
+    }
+    const dcTitle = cover.filter((l) =>
+      /^(?:\d+(?:\.\d+)?\s*W\s+)?(?:DIN\s+Rail\s+Type\s+)?DC[\s/-]+DC\s+Converter$/i.test(l.text),
+    );
+    const inputRows = labels(/^voltage range(?:\s+note[. ]*\d+)?$/i);
+    const output = labels(/^dc voltage$/i);
+    if (
+      dcTitle.length &&
+      new Set(dcTitle.map((l) => l.text)).size === 1 &&
+      inputRows.length === 1 &&
+      output.length === 1 &&
+      [inputRows[0]!, output[0]!].every(
+        (r) =>
+          r.metadata.raw_identifier === model &&
+          witness(r, 'subject').some((s) => s.text === model),
+      ) &&
+      witness(inputRows[0]!, 'subject').some((s) =>
+        witness(output[0]!, 'subject').some((v) => s.locator === v.locator),
+      ) &&
+      /vdc$/i.test(String(inputRows[0]!.metadata.raw_value))
+    ) {
+      const scope = add('dc_dc_converter', [dcTitle[0]!, ...witness(inputRows[0]!, 'subject')])!;
+      for (const [direction, row] of [
+        ['input', inputRows[0]!],
+        ['output', output[0]!],
+      ] as const)
+        scope.logical.push({
+          id: 'dc_converter.' + direction,
+          label: 'DC ' + direction,
+          domain: 'dc',
+          direction,
+          evidence: witness(row, 'label', 'value', 'subject'),
+        });
+    }
+    // Source-owned HTML tables and the visible page are distinct extractions
+    // of one capture. Neither a different URL nor an identical model elsewhere
+    // may supply its heading. Keep the exact row as the primary witness.
+    const headings = input.document_extractions.flatMap((other) =>
+      other.source_capture.digest === capture_digest && other.status === 'extracted'
+        ? other.blocks.filter(
+            (b) =>
+              b.kind === 'heading' &&
+              b.heading_level === 1 &&
+              b.locator.kind === 'html' &&
+              b.locator.path?.includes('/main['),
+          )
+        : [],
+    );
+    const heading = headings.length === 1 ? headings[0] : undefined;
+    if (
+      heading?.content &&
+      heading.locator.path &&
+      /\b(?:LiFePO4|lithium|AGM|lead[- ]acid)\s+battery(?:\s*\([^()]+\))?$/i.test(
+        heading.content.trim(),
+      ) &&
+      labels(/^nominal capacity$/i).length === 1 &&
+      labels(/^max(?:imum)? continuous discharge (?:amps|current)$/i).length === 1 &&
+      rows.some(
+        (r) =>
+          r.metadata.applicability.kind === 'exact_mpn_or_sku' &&
+          witness(r, 'subject').some((s) => s.text === intake.manufacturer_part_number),
+      )
+    ) {
+      add('battery', [
+        ...witness(labels(/^nominal capacity$/i)[0]!, 'subject'),
+        { text: heading.content, locator: heading.locator.path },
+      ]);
     }
     if (fan) {
       const scope = add('load', fanTitle)!;
@@ -485,7 +603,7 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
       const mark = protectionNameplateMeaning(row);
       if (mark)
         add(
-          mark.kind === 'fuse' ? 'fuse' : 'breaker',
+          mark.kind === 'circuit_breaker' ? 'breaker' : mark.kind,
           witness(row, 'subject', 'label', 'value', 'context'),
         );
       const label = row.metadata.source_label?.trim() ?? '';

@@ -8,7 +8,12 @@ import {
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { prepareProductionIngestReview } from '../src/production-ingest-workflow.js';
-import { PROTECTION_NAMEPLATE, protectionNameplateMeaning } from '../src/protection-nameplate.js';
+import type { DocumentExtractionArtifact } from '../src/production-contracts.js';
+import {
+  PROTECTION_NAMEPLATE,
+  qualifyOrderingMarking,
+  protectionNameplateMeaning,
+} from '../src/protection-nameplate.js';
 
 const uri = 'https://www.summit.test/catalog/device';
 const micro =
@@ -39,9 +44,11 @@ function group(rows = variants, title = heading) {
     '</script></main>'
   );
 }
-async function prepare(body: string, model = 'XT-19', legacy = false) {
+async function prepare(body: string, model = 'XT-19', legacy = false, standalone = false) {
   const html =
-    '<!doctype html><html><head><script type="application/ld+json">{"@type":"Organization","name":"Summit","url":"https://www.summit.test/"}</script></head><body>' +
+    '<!doctype html><html><head>' +
+    (standalone ? '<link rel="canonical" href="' + uri + '">' : '') +
+    '<script type="application/ld+json">{"@type":"Organization","name":"Summit","url":"https://www.summit.test/"}</script></head><body>' +
     body +
     '</body></html>';
   const bytes = new TextEncoder().encode(html);
@@ -72,6 +79,7 @@ async function prepare(body: string, model = 'XT-19', legacy = false) {
       id: 'fixture.protection',
       manufacturer: 'Summit',
       product_model: model,
+      ...(standalone ? { manufacturer_part_number: model } : {}),
       official_product_uri: uri,
     },
     preparation_revision: legacy ? 'engineering-ingestion-contract.v22' : undefined,
@@ -208,4 +216,97 @@ it('retains a marking as an observation without inventing a protection role or p
       engineering_use: 'source_support_only',
     },
   ]);
+});
+
+it('checks the full primary breaker name, canonical location and order code', async () => {
+  const title = 'Circuit Breaker CX 90VDC 8A 1P C';
+  const source = (sku: string, name = title) =>
+    '<main><h1>' +
+    title +
+    '</h1><script type="application/ld+json">' +
+    JSON.stringify({ '@context': 'https://schema.org', '@type': 'Product', name, sku, url: uri }) +
+    '</script></main>';
+  const primary = await prepare(source('XT-19'), 'XT-19', false, true);
+  expect(primary.mapped.map((r) => r.proposed_value)).toEqual([8]);
+  expect(preparedConsumerGroups(primary.p)[0]?.source_only).toBe(true);
+  for (const body of [
+    source('XT-190'),
+    source('XT-19', title.replace('8A', '6A')),
+    source('XT-19') + source('XT-20'),
+  ]) {
+    expect((await prepare(body, 'XT-19', false, true)).mapped).toHaveLength(0);
+  }
+});
+
+it('retains only complete local table evidence before a truncation and rechecks the locator, model and marking', async () => {
+  const { p } = await prepare(micro);
+  const extract = p.document_extractions[0]!;
+  const row = (text: string, n: number, page = 1) => ({
+    kind: 'text_block',
+    content: text,
+    locator: { kind: 'pdf', page, path: '/pdf/page/' + page + '/block/' + (n + 1) },
+  });
+  function read(cells: string[], model = 'FZ09.A', next = true) {
+    const doc = {
+      ...extract,
+      status: 'partially_extracted',
+      blocks: [...cells.map((s, n) => row(s, n)), ...(next ? [row('another section', 0, 2)] : [])],
+    } as DocumentExtractionArtifact;
+    return qualifyOrderingMarking(doc, model);
+  }
+  const fuse = [
+    'Class G Fuses',
+    'Ordering Information',
+    'Ampere',
+    'Rating',
+    'Catalog',
+    'Number',
+    'Product',
+    'Marking',
+    'Pack',
+    'Quantity',
+    'Ordering',
+    'Number',
+    'UPC',
+    '9',
+    'FZ09',
+    'FZ 9A',
+    '12',
+    'FZ09.A',
+  ];
+  const [fact] = read(fuse);
+  expect(protectionNameplateMeaning(fact!)).toEqual({ kind: 'fuse', value: 9, unit: 'A' });
+  expect(
+    protectionNameplateMeaning({ ...fact!, metadata: { ...fact!.metadata, raw_value: '8' } }),
+  ).toBeUndefined();
+  expect(read(fuse, 'FZ09.A', false)).toEqual([]);
+  expect(read([...fuse, 'FZ09.A'])).toEqual([]);
+  expect(read(fuse.map((v) => (v === '9' ? '6' : v)))).toEqual([]);
+  expect(read(fuse, 'FZ09')).toEqual([]);
+  const holder = [
+    'Fuse Blocks and Holders',
+    'Ordering Information',
+    '(Class G and Midget)',
+    'Amp Rating',
+    'Poles',
+    'Class G Ordering Number',
+    'Midget Ordering Number',
+    'Non-DIN',
+    'DINR',
+    'Non-DIN',
+    'DINR',
+    '22',
+    '1',
+    'X1',
+    'X1DINR',
+    'Y1',
+    'Y1DINR',
+  ];
+  expect(protectionNameplateMeaning(read(holder, 'X1')[0]!)).toEqual({
+    kind: 'fuse_holder',
+    value: 22,
+    unit: 'A',
+  });
+  expect(read(holder, 'Y1')).toEqual([]);
+  expect(read(holder.slice(0, -1), 'X1')).toEqual([]);
 });

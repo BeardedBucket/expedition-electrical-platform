@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { parse, type DefaultTreeAdapterTypes as Html } from 'parse5';
 import type { CapturedSource } from './capture-types.js';
 import { DEFAULT_DOCUMENT_EXTRACTION_LIMITS as limits } from './document-extraction.js';
@@ -11,6 +12,7 @@ import {
 } from './production-contracts.js';
 
 export const PROTECTION_NAMEPLATE = 'protection-nameplate.v1';
+export const ORDER_MARKING = 'protection-ordering.v1';
 type Entry = { node: Html.Element; path: string; scope?: Html.Element };
 type Passage = { text: string; path: string };
 const object = (v: unknown): v is Record<string, unknown> =>
@@ -36,12 +38,19 @@ const amp = /^(\d+(?:\.\d+)?)\s*A$/;
 const fuse =
   /^(\d+(?:\.\d+)?\s*A)\s+((?:(?:micro|mini|midi|maxi|mega|blade|cartridge|anl|class [a-z])\s+)?fuse)$/i;
 const breaker = /^(?:\d+[\s-]*pole\s+)?(?:outdoor |indoor )?circuit breaker(?: box)?$/i;
+// A single marked DC breaker on a product page. Keep all fields together,
+// including the curve letter. This only interprets the nominal A token.
+const dcBreaker =
+  /^(circuit breaker)\s+[\w.-]+\s+\d+(?:\.\d+)?\s*VDC\s+(\d+(?:\.\d+)?\s*A)\s+\d+P\s+[A-Z]$/i;
 const productType = /^https?:\/\/schema\.org\/Product\/?$/;
 const groupType = /^https?:\/\/schema\.org\/ProductGroup\/?$/;
 
 // Keep a value-independent label. The exact source heading and complete
 // selected variant name stay attached alongside the literal amp token.
 function titleRating(heading: string, name: string) {
+  const single = dcBreaker.exec(heading);
+  if (single && name === heading)
+    return { kind: 'circuit_breaker' as const, raw: single[2], label: single[1] };
   const match = fuse.exec(heading);
   if (match && heading === name) return { kind: 'fuse' as const, raw: match[1], label: match[2] };
   const [label] = heading.split(/\s*\|\s*/);
@@ -95,7 +104,18 @@ function ownership(source: CapturedSource) {
       visit(node, next, local);
     }
   };
-  visit(parse(new TextDecoder().decode(source.body.bytes)), 'root');
+  // Some retained responses preserve transport gzip alongside decoded DOM
+  // text. Verify the compressed bytes first and cap the expansion at the
+  // existing parser limit. Never trust a separately supplied text body.
+  let bytes = source.body.bytes;
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    try {
+      bytes = gunzipSync(bytes, { maxOutputLength: limits.max_input_bytes });
+    } catch {
+      return;
+    }
+  }
+  visit(parse(new TextDecoder().decode(bytes)), 'root');
   if (!malformed) return { entries, products };
 }
 
@@ -148,6 +168,23 @@ function group(
   model: string,
 ) {
   const { record, path } = owner;
+  if (
+    record['@type'] === 'Product' &&
+    dcBreaker.test(heading) &&
+    record.name === heading &&
+    /^https?:\/\/schema\.org\/?$/i.test(String(record['@context'])) &&
+    record.sku === model &&
+    (record.model === undefined || record.model === model) &&
+    (record.mpn === undefined || record.mpn === model) &&
+    record.hasVariant === undefined &&
+    (record.url === undefined || record.url === uri)
+  ) {
+    return {
+      sku: { text: model, path: path + '/sku' },
+      name: { text: heading, path: path + '/name' },
+      comparison: [] as Passage[],
+    };
+  }
   if (
     record['@type'] !== 'ProductGroup' ||
     !/^https?:\/\/schema\.org\/?$/.test(String(record['@context'])) ||
@@ -245,10 +282,21 @@ export function qualifyProtectionNameplate(
   );
   if (headings.length !== 1 || !headings[0].content || !headings[0].locator.path) return [];
   const heading = clean(headings[0].content);
-  if (!fuse.test(heading) && !breaker.test(heading.split(/\s*\|\s*/)[0])) return [];
+  if (
+    !fuse.test(heading) &&
+    !breaker.test(heading.split(/\s*\|\s*/)[0]) &&
+    !dcBreaker.test(heading)
+  )
+    return [];
   const graph = ownership(source);
   if (!graph) return [];
   const { entries, products } = graph;
+  if (dcBreaker.test(heading)) {
+    const canonical = entries.filter(
+      (e) => e.node.tagName === 'link' && attr(e.node, 'rel') === 'canonical',
+    );
+    if (canonical.length !== 1 || attr(canonical[0]!.node, 'href') !== source.final_uri) return [];
+  }
   const titles = entries.filter((e) => e.node.tagName === 'h1');
   const scopes = entries.filter(
     (e) =>
@@ -312,6 +360,7 @@ export function qualifyProtectionNameplate(
 }
 
 export function protectionNameplateMeaning(f: QualifiedFactArtifact) {
+  if (f.qualifier_version === ORDER_MARKING) return orderingMeaning(f);
   const m = f.metadata;
   if (
     f.human_source ||
@@ -365,7 +414,13 @@ export function protectionNameplateMeaning(f: QualifiedFactArtifact) {
     exact('label')?.locator?.path !== heading.locator.path
   )
     return;
-  if (rating.kind === 'circuit_breaker') {
+  if (dcBreaker.test(heading.text)) {
+    if (
+      !sku.locator.path.endsWith('/sku') ||
+      sku.locator.path.slice(0, -4) + '/name' !== value.locator.path
+    )
+      return;
+  } else if (rating.kind === 'circuit_breaker') {
     const prefix = sku.locator.path.match(/^(.+)\/hasVariant\[\d+\]\/sku$/)?.[1];
     if (
       !prefix ||
@@ -386,4 +441,208 @@ export function protectionNameplateMeaning(f: QualifiedFactArtifact) {
   const amps = Number(amp.exec(rating.raw)?.[1]);
   if (Number.isFinite(amps) && amps > 0)
     return { kind: rating.kind, value: amps, unit: 'A' as const };
+}
+
+// Ordering tables can split one fuse marking over multiple packaging rows.
+// A local ampere cell must agree with the product marking and the catalog
+// stem. For blocks, accept only the first fully specified row under a pair
+// of explicitly labeled class columns. Never fill down an omitted cell.
+type Piece = { text: string; path: string };
+function lastMatching(rows: Piece[], test: (p: Piece) => boolean) {
+  for (let i = rows.length - 1; i >= 0; i--) if (test(rows[i]!)) return i;
+  return -1;
+}
+function orderRow(lines: Piece[], model: string) {
+  const exact = lines.filter((r) => r.text === model);
+  if (exact.length !== 1) return;
+  const index = lines.indexOf(exact[0]!);
+  const start = lastMatching(lines.slice(0, index), (r) => /^ordering information$/i.test(r.text));
+  if (start < 0) return;
+  const before = lines.slice(start, index);
+  const heading = before
+    .map((r) => r.text)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+  if (
+    /^ordering information ampere rating catalog number product marking pack quantity ordering number\b/i.test(
+      heading,
+    )
+  ) {
+    const title = lines.slice(0, start).filter((l) => /^class [a-z]+ fuses$/i.test(l.text));
+    if (title.length !== 1) return;
+    const stem = lastMatching(
+      before,
+      (l) =>
+        /^[A-Z0-9.-]+$/i.test(l.text) && /[A-Z]/i.test(l.text) && model.startsWith(l.text + '.'),
+    );
+    if (stem < 1) return;
+    const [value, code, mark] = before.slice(stem - 1);
+    const current = mark?.text.match(/^([a-z][a-z0-9.-]*)\s+(\d+(?:\.\d+)?)\s*A$/i);
+    if (
+      !value ||
+      !current ||
+      current[2] !== value.text ||
+      !code?.text.startsWith(current[1]!) ||
+      !/^\d+(?:\.\d+)?$/.test(value.text) ||
+      !before
+        .slice(stem + 2)
+        .every((l) => /^\d+$/.test(l.text) || l.text.startsWith(code.text + '.'))
+    )
+      return;
+    const end = before.findIndex((p) => /^UPC$/i.test(p.text));
+    if (end < 0 || end >= stem - 1) return;
+    return {
+      kind: 'fuse' as const,
+      value,
+      label: title[0]!,
+      subject: exact[0]!,
+      window: [title[0]!, ...before.slice(0, end + 1), ...before.slice(stem - 1), exact[0]!],
+    };
+  }
+  if (
+    !/^ordering information .*amp rating poles class [a-z]+ ordering number midget ordering number /i.test(
+      heading,
+    )
+  )
+    return;
+  const title = lines.slice(0, start).find((l) => /\bfuse (?:blocks|holders)\b/i.test(l.text));
+  const value = before.at(-2);
+  const options = lines.slice(index, index + 4);
+  if (
+    !title ||
+    !value ||
+    !amp.test(value.text + 'A') ||
+    !/^[1-9]\d*$/.test(before.at(-1)!.text) ||
+    !/non-din\*? dinr non-din\*? dinr \d+(?:\.\d+)? \d+$/i.test(heading) ||
+    before.filter((l) => /^poles$/i.test(l.text)).length !== 1 ||
+    options.length !== 4 ||
+    new Set(options.map((x) => x.text)).size !== 4 ||
+    options[1]!.text !== model + 'DINR' ||
+    options[3]!.text !== options[2]!.text + 'DINR'
+  )
+    return;
+  return {
+    kind: 'fuse_holder' as const,
+    value,
+    label: title,
+    subject: exact[0]!,
+    window: [title, ...before, ...options],
+  };
+}
+export function qualifyOrderingMarking(
+  d: DocumentExtractionArtifact,
+  model: string,
+): QualifiedFactArtifact[] {
+  if (!model || !d.source_acquisition || !['extracted', 'partially_extracted'].includes(d.status))
+    return [];
+  const cells = d.blocks.flatMap((b) =>
+    b.kind === 'text_block' &&
+    b.locator.kind === 'pdf' &&
+    b.locator.path &&
+    b.locator.page &&
+    b.content
+      ? [{ path: b.locator.path, page: b.locator.page, text: clean(b.content) }]
+      : [],
+  );
+  const hits = cells.filter((c) => c.text === model);
+  if (hits.length !== 1) return [];
+  const page = hits[0]!.page;
+  // Completed page only. A truncated later page remains explicitly partial.
+  if (d.status !== 'extracted' && !cells.some((c) => c.page > page)) return [];
+  const row = orderRow(
+    cells.filter((c) => c.page === page),
+    model,
+  );
+  if (!row || !(Number(row.value.text) > 0)) return [];
+  const witness = (role: QualifiedFactEvidence['role'], p: Piece): QualifiedFactEvidence => ({
+    role,
+    text: p.text,
+    locator: { kind: 'pdf', page, path: p.path },
+    source_reference: d.source_capture,
+  });
+  return [
+    buildQualifiedFactArtifact({
+      source_capture: d.source_capture,
+      source_acquisition: d.source_acquisition,
+      document_extraction: artifactReference('document_extraction', d),
+      acquisition_candidate_id: d.acquisition_candidate_id,
+      qualifier: 'pdf-ordering',
+      qualifier_version: ORDER_MARKING,
+      qualification_state: 'structurally_supported',
+      metadata: {
+        source_wording: row.label.text,
+        source_label: row.label.text,
+        raw_identifier: model,
+        raw_value: row.value.text,
+        source_unit: 'A',
+        applicability: {
+          kind: 'exact_product',
+          value: model,
+          reason:
+            'Exact local order row. Printed ampere marking only, subject to table, family and application review.',
+        },
+      },
+      evidence: [
+        witness('subject', row.subject),
+        witness('applicability', row.subject),
+        witness('label', row.label),
+        witness('value', row.value),
+        ...row.window.map((c) => witness('context', c)),
+      ],
+    }),
+  ];
+}
+
+function orderingMeaning(f: QualifiedFactArtifact) {
+  const m = f.metadata;
+  if (
+    m.conditions?.length ||
+    m.alternative_interpretations?.length ||
+    m.duration ||
+    m.temperature_context ||
+    f.human_source ||
+    f.qualifier !== 'pdf-ordering' ||
+    f.qualification_state !== 'structurally_supported' ||
+    m.applicability.kind !== 'exact_product' ||
+    !m.raw_identifier ||
+    m.raw_identifier !== m.applicability.value ||
+    m.source_unit !== 'A' ||
+    !f.evidence?.length ||
+    new Set(f.evidence.map((e) => e.locator?.page)).size !== 1 ||
+    f.evidence.some(
+      (e) =>
+        e.locator?.kind !== 'pdf' ||
+        !e.locator.path ||
+        !e.text ||
+        e.source_reference?.digest !== f.source_capture.digest,
+    )
+  )
+    return;
+  const scope = f.evidence
+    .filter((e) => e.role === 'context')
+    .map((e) => ({ text: e.text!, path: e.locator!.path! }));
+  const row = orderRow(scope, m.raw_identifier);
+  if (
+    !row ||
+    row.label.text !== m.source_wording ||
+    row.value.text !== m.raw_value ||
+    m.source_label !== m.source_wording
+  )
+    return;
+  for (const [role, piece] of [
+    ['subject', row.subject],
+    ['value', row.value],
+    ['label', row.label],
+    ['applicability', row.subject],
+  ] as const) {
+    const match = f.evidence.filter((e) => e.role === role);
+    if (
+      match.length !== 1 ||
+      match[0]!.locator?.path !== piece.path ||
+      match[0]!.text !== piece.text
+    )
+      return;
+  }
+  const value = Number(row.value.text);
+  if (Number.isFinite(value) && value > 0) return { kind: row.kind, value, unit: 'A' as const };
 }
