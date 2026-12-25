@@ -164,3 +164,11 @@ A contact profile retains the published current ceiling when installation detail
 
 An exact single-circuit DC ON/OFF declaration can propose a controlled pair and two alternative configurations. A generic disconnect function, shared contact rating or pair of endpoints cannot. Logical state selection does not assert an observed position, physical pinout or ability to interrupt under load. Withdraw the declaration to remove the configurations while preserving independently supported product evidence.
 A dense 312-page catalogue stopped at 50,000 items on page 203 with about 459,000 text code units. In a separate isolated PDF preparation the operator can request `pdf_item_budget: 'catalogue'`. This doubles the item budget to 100,000. The observed capture needed 69,881 blocks. The higher cap allows additional metadata and allocation, so it is opt-in and is independent of the unchanged byte, text, page and table limits. Preserve both runs and record the option with the request. Check the remaining extraction diagnostics and publisher evidence separately. Never retry silently or infer completeness from the larger budget.
+
+For a generated radial discharge the selected storage witness owns proposed
+series and parallel counts. Use that geometry for the functional checks and
+the bound bank. A single native battery with one bidirectional DC interface
+has one modeled terminal voltage at that instant. A contrary declaration
+still blocks terminal consistency. This establishes no installed voltage,
+charge setting, stacking permission, sensor reading or usable capacity.
+Keep independent explicit contexts and historical inputs unchanged.

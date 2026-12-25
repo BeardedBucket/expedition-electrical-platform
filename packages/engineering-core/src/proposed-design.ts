@@ -6,6 +6,7 @@ import type {
 } from './architecture-generation-contracts.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import { evaluateProductSelection, bindProductSelection } from './product-selection.js';
+import { selectedBankCounts } from './product-selection-handoff.js';
 import { constructLogicalChoices, singleStorageInterface } from './system-option-construction.js';
 import { planRadialService, radialDemand, type RadialService } from './proposed-radial.js';
 export type { RadialService } from './proposed-radial.js';
@@ -404,6 +405,30 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
         ...(paths.length ? { power_path_id: paths[0]! } : {}),
       };
       if (fn.kind === 'battery') {
+        if (demand && row.kind === 'storage') {
+          const counts = selectedBankCounts(row.bindings[0]!.binding.assembly);
+          for (const axis of ['series_count', 'parallel_count'] as const) {
+            if (use[axis] !== undefined && use[axis] !== counts[axis])
+              throw Error('Conflicting radial bank declaration ' + axis);
+            use[axis] = counts[axis];
+          }
+          // A radial discharge point on a single bidirectional DC interface
+          // is one instantaneous modeled potential. Preserve any contrary
+          // declaration for the terminal check. Never project a charger
+          // setting, separate port or bank-wide voltage onto a cell.
+          const port = fn.interfaces[0];
+          if (
+            counts.series_count === 1 &&
+            counts.parallel_count === 1 &&
+            fn.interfaces.length === 1 &&
+            port?.direction === 'bidirectional' &&
+            port.domain === 'dc' &&
+            Object.values(witness.interfaces).includes(port.port_id) &&
+            use.output_voltage_v !== undefined &&
+            use.input_voltage_v === undefined
+          )
+            use.input_voltage_v = use.output_voltage_v;
+        }
         const direction = batteryDirectionForMode(use.mode);
         if (
           (direction && use.direction && direction !== use.direction) ||

@@ -102,6 +102,16 @@ export interface SelectedRoleBinding {
   readonly assembly?: StorageAssemblyIntent;
 }
 
+/** A direct Phase 5 storage selection represents one unit. Only the selector's
+ * explicit assembly can represent additional units. This is proposed geometry,
+ * never permission to interconnect batteries or evidence of a fitted bank. */
+export function selectedBankCounts(assembly?: StorageAssemblyIntent) {
+  return {
+    series_count: assembly?.series_count ?? 1,
+    parallel_count: assembly?.parallel_count ?? 1,
+  };
+}
+
 /** Caller selects exact witnesses; this adapter neither ranks nor picks one implicitly.
  * One distinct instance per Phase 4 role prevents accidental physical reuse of a model.
  * Missing/null witnesses are rejected: an exact system cannot manufacture absent ports
@@ -436,8 +446,7 @@ export const bindProductSelection = (
             instance_id: s.role.role.id,
             domain_id: candidate.topology.bindings.find((b) => b.role_id === s.role.role.id)!
               .domain_id,
-            series_count: s.product.assembly?.series_count ?? 1,
-            parallel_count: s.product.assembly?.parallel_count ?? 1,
+            ...selectedBankCounts(s.product.assembly),
             ...(selectorUsesSeriesVoltage(result.selector_revision) &&
             (s.product.assembly?.series_count ?? 1) > 1 &&
             result.input.corpus.some(

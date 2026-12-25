@@ -79,6 +79,59 @@ async function service(): Promise<ProposedDesignRequest> {
 }
 const option = (r: ProposedDesignRequest) => proposeElectricalDesign(r).alternatives[0]!;
 describe('ordinary protected conversion request', () => {
+  it('binds the selected single bank and modeled terminal once, retaining contradictions', async () => {
+    const r = await service();
+    r.equipment = await Promise.all(
+      ['battle-born-batteries.bb10012', 'samlex-america.samlex-america-evo-2212'].map(position),
+    );
+    r.design = {
+      ...r.design,
+      requirements: {
+        ...r.design.requirements,
+        fixed_house_voltage_v: 12,
+        loads: [
+          {
+            id: 'out',
+            domain: { kind: 'ac', nominal_voltage_v: 120, frequency_hz: 60 },
+            required_power_w: 60,
+          },
+        ],
+        operating_point: {
+          version: 'engineering-operating-point.v1',
+          coincident_load_ids: ['out'],
+          external_supplies: [],
+          ac_supply: 'inversion',
+        },
+      },
+    };
+    r.radial_service = { assumption_id: 'design', operating_voltage_v: 12.5 };
+    r.role_operations = {
+      inverter: {
+        conditions: [],
+        efficiency_assumption: { fraction: 0.8, rationale: 'Sensitivity only' },
+      },
+    };
+    const x = option(r);
+    const use = x.assembled!.input.requirements.functional_engineering!.uses.find(
+      (u) => u.id === 'storage',
+    )!;
+    expect(use).toMatchObject({
+      series_count: 1,
+      parallel_count: 1,
+      input_voltage_v: 12.5,
+      output_voltage_v: 12.5,
+    });
+    expect(x.assembled!.decisions).toContainEqual(
+      expect.objectContaining({ id: 'functional:storage.terminal_point', status: 'satisfied' }),
+    );
+    expect(x.checks.find((c) => c.id === 'storage.temperature_point')?.truth).toBe('UNKNOWN');
+    r.role_operations.storage = { conditions: [], input_voltage_v: 12 };
+    expect(option(r).assembled!.decisions).toContainEqual(
+      expect.objectContaining({ id: 'functional:storage.terminal_point', status: 'blocked' }),
+    );
+    r.role_operations.storage = { conditions: [], parallel_count: 2 };
+    expect(() => option(r)).toThrow('Conflicting radial bank declaration parallel_count');
+  });
   it('places independent devices and holder on the generated conversion boundaries', async () => {
     const input = await service();
     const x = option(input);
