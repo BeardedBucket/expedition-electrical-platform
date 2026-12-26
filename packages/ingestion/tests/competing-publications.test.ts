@@ -189,3 +189,38 @@ it('binds a reviewed mandate across products and approved document redirects onl
     expect(currentPublicationMandate(capture, intake, profiles, [])).toBe(false);
   }
 });
+
+it('resolves every publisher identity by exact graph edge, regardless of node type or script order', async () => {
+  const ref = { '@id': 'https://summit.test/#owner' };
+  const store = { '@type': 'OnlineStore', ...ref, name: 'Summit', url: 'https://summit.test/' };
+  const site = { '@type': 'WebSite', url: store.url, publisher: ref };
+  const competing = { ...store, name: 'Third Press' };
+  for (const scripts of [
+    [{ '@graph': [store, site] }],
+    [site, store],
+    [store, site],
+    [site, store, { ...competing, '@id': '#elsewhere' }],
+  ]) {
+    const { row } = await prepare(scripts);
+    expect(row.review_evidence?.eligibility).toBe('supported');
+    expect(
+      row.evidence.filter((e) => e.text === 'Summit' && e.locator.startsWith('json-ld-script['))
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+  }
+  for (const scripts of [
+    [store, competing, site],
+    [site, competing, store],
+    [site, competing],
+    [{ ...site, publisher: { ...ref, name: 'Summit' } }, competing],
+  ]) {
+    expect((await prepare(scripts)).row.review_evidence?.eligibility).toBe('conflict');
+  }
+  for (const scripts of [
+    [site],
+    [site, { ...store, name: '' }],
+    [site, { ...store, '@id': '#other' }],
+  ]) {
+    expect((await prepare(scripts)).row.issue).toMatch(/incomplete organization/);
+  }
+});

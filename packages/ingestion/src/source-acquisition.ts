@@ -192,6 +192,10 @@ const sourceDeclaredPublisher = (
 
   const identifiers = new Map<string, string>();
   const references = new Map<string, string>();
+  // An explicit publisher edge identifies its subject even when the target's
+  // type is more specific than Organization. Index every local named node,
+  // but never promote a free-standing name or follow the identifier over HTTP.
+  const namedNodes: { id: string; locator: string; name?: string }[] = [];
   const products: { record: Record<string, unknown>; locator: string }[] = [];
   const siteNames: { value: string; locator: string }[] = [];
   const siteUrls: { value: string; locator: string }[] = [];
@@ -238,6 +242,15 @@ const sourceDeclaredPublisher = (
         // A seller, author or product manufacturer is not the page publisher.
         // Role references can occur in later scripts. Resolve after the walk.
         if (independent) {
+          if (typeof record['@id'] === 'string' && record['@id'].trim()) {
+            namedNodes.push({
+              id: record['@id'],
+              locator,
+              ...(typeof record.name === 'string' && record.name.trim()
+                ? { name: record.name.trim() }
+                : {}),
+            });
+          }
           for (const role of [
             'seller',
             'author',
@@ -270,11 +283,12 @@ const sourceDeclaredPublisher = (
                 '/publisher' +
                 (Array.isArray(record.publisher) ? '[' + (j + 1) + ']' : '');
               const name = isObject(item) ? item.name : item;
+              const ref = isObject(item) ? item['@id'] : undefined;
+              const link = typeof ref === 'string' && ref.trim() ? ref : undefined;
+              if (link) references.set(at, link);
               if (typeof name === 'string' && name.trim())
                 publishers.push({ name: name.trim(), locator: at, explicit: true });
-              else if (isObject(item) && typeof item['@id'] === 'string')
-                references.set(at, item['@id']);
-              else unresolved.push({ locator: at });
+              else if (!link) unresolved.push({ locator: at });
             });
           }
         }
@@ -322,9 +336,19 @@ const sourceDeclaredPublisher = (
     );
     organizations.splice(0, organizations.length, ...scoped);
     for (const [at, id] of references) {
-      const matches = scoped.filter((o) => resolve(o) === id);
-      if (!matches.length) unresolved.push({ locator: at });
-      for (const o of matches) publishers.push({ name: o.name, locator: at, explicit: true });
+      const matches = namedNodes.filter((o) => o.id === id);
+      if (!matches.length && !publishers.some((o) => o.locator === at))
+        unresolved.push({ locator: at });
+      for (const o of matches) {
+        if (!o.name) {
+          unresolved.push({ locator: o.locator });
+          continue;
+        }
+        // Keep both ends, including competing declarations for the same ID.
+        if (!scoped.some((row) => row.locator === o.locator))
+          publishers.push({ name: o.name, locator: o.locator, explicit: true });
+        publishers.push({ name: o.name, locator: at, explicit: true });
+      }
     }
     const claims = [
       ...scoped,
