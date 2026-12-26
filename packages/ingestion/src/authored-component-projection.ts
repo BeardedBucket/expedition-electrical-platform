@@ -1,4 +1,8 @@
-import { parseSourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
+import {
+  parseSourceGroundedDraft,
+  sourceEvidenceOnly,
+  heldSourceConflicts,
+} from '@expedition/engineering-core/source-grounded-draft';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import {
   prepareFunctionalProduct,
@@ -11,7 +15,7 @@ import type {
   EngineeringValue,
 } from '@expedition/engineering-core/engineering-profile';
 
-export const AUTHORED_FUNCTIONAL_PROJECTION_VERSION = 'authored-functional-projection.v3';
+export const AUTHORED_FUNCTIONAL_PROJECTION_VERSION = 'authored-functional-projection.v4';
 /** Explicit new projection entry, not a replacement for historical imports.
  * Backend-owned functions/properties enter the ordinary canonical-shaped record;
  * source/proposal/product authority stays UNREVIEWED and no store is written. */
@@ -19,7 +23,7 @@ export function projectAuthoredFunctionalComponent(
   raw: unknown,
   preparation?: import('@expedition/engineering-core').FunctionalProductPreparation,
 ): ComponentLibraryRecord {
-  const projected = projectAuthoredComponent(raw, 'independent-battery-members');
+  const projected = projectAuthoredComponent(raw, 'independent-members');
   if (projected.engineering_profile?.source_specification?.product.role_proposal?.protection) {
     if (preparation) throw Error('Power conversion preparation is outside the protection role');
     return projected;
@@ -33,9 +37,12 @@ export function projectAuthoredFunctionalComponent(
  * interpretation uses the core's bounded contact topology and remains unapproved. */
 export function projectAuthoredComponent(
   raw: unknown,
-  revision: 'historical' | 'independent-battery-members' = 'historical',
+  revision:
+    'historical' | 'independent-battery-members' | 'independent-members' = 'independent-members',
 ): ComponentLibraryRecord {
   const d = parseSourceGroundedDraft(raw);
+  const independent = revision === 'independent-members';
+  const conflicts = independent ? heldSourceConflicts(d.facts) : new Map<string, string[]>();
   // The profile owns bare SHA-256 hex; capture/authoring references own a tagged
   // sha256: digest. Remove only the already-validated protocol tag, never rehash
   // or reinterpret the publisher bytes to make these independent codecs agree.
@@ -54,6 +61,7 @@ export function projectAuthoredComponent(
       conditions: [
         ...f.conditions.map((c) => `${c.key}: ${JSON.stringify(c.value)} ${c.unit}`),
         ...f.unresolved_conditions,
+        ...(conflicts.get(f.id) ?? []).map((id) => 'Unresolved competing source assertion ' + id),
       ],
       origin: 'source_stated' as const,
       rights: 'metadata_and_limited_facts_only' as const,
@@ -66,7 +74,9 @@ export function projectAuthoredComponent(
   const portKey = (id: string) => id.toLowerCase();
   if (d.ports && new Set(d.ports.map((p) => portKey(p.id))).size !== d.ports.length)
     throw Error('Port normalization collision');
-  const engineeringFacts = d.facts.filter((f) => f.engineering_use !== 'source_support_only');
+  const engineeringFacts = d.facts.filter((f) =>
+    independent ? !sourceEvidenceOnly(f) : f.engineering_use !== 'source_support_only',
+  );
   const one = (quantity: string, unit: string) => {
     const matches = engineeringFacts.filter(
       (f) => f.quantity === quantity && f.normalized.unit === unit,
@@ -119,9 +129,13 @@ export function projectAuthoredComponent(
   // These are ordinary typed *proposals*, with original source units/qualifiers
   // retained in source_specification. No human_interpretation is synthesized;
   // historical adjudication consumers retain their existing authority checks.
+  // No member of a PV reference is a proxy for the presence of the others.
+  // Keep the exact source IDs on each value. Reference-point agreement,
+  // string completeness and installed authority belong to their consumers.
   const voc = scalar('pv_voc', 'V');
-  if (voc) {
+  if (voc || independent) {
     const spectrum = one('reference_spectrum', 'text');
+    const seriesFuse = independent ? one('series_fuse_max', 'A') : undefined;
     profile.pv = {
       voc_v: voc,
       vmp_v: scalar('pv_vmp', 'V'),
@@ -134,6 +148,12 @@ export function projectAuthoredComponent(
         ? { spectrum: { value: spectrum.normalized.value, evidence_ids: [spectrum.id] } }
         : {}),
       max_system_v: scalar('max_system_voltage', 'V'),
+      ...(seriesFuse &&
+      seriesFuse.mode === 'all' &&
+      !seriesFuse.conditions.length &&
+      qualifyEngineeringProperty(seriesFuse, 'functional-v1').typed
+        ? { max_series_fuse_a: scalar('series_fuse_max', 'A') }
+        : {}),
     };
     const coefficients: NonNullable<NonNullable<EngineeringProfile['pv']>['coefficients']> = {};
     for (const [quantity, key] of [
@@ -147,9 +167,11 @@ export function projectAuthoredComponent(
     }
     // %/K and percent/K are the same named unit; no magnitude conversion or
     // coefficient validity domain is inferred from the plotted I-V curves.
-    profile.pv.coefficients = coefficients;
+    if (!independent || Object.keys(coefficients).length) profile.pv.coefficients = coefficients;
+    if (independent && !Object.values(profile.pv).some((value) => value !== undefined))
+      delete profile.pv;
   }
-  const expanded = revision === 'independent-battery-members';
+  const expanded = revision !== 'historical';
   const charge = one('battery_cell_charge_range', 'degC');
   if (charge && typeof charge.normalized.value === 'object' && 'min' in charge.normalized.value) {
     const point = charge.conditions.find((c) => c.key === 'measurement_point')?.value;
@@ -212,15 +234,22 @@ export function projectAuthoredComponent(
   }
   const shunt = scalar('reference_shunt_current', 'A');
   const drop = scalar('reference_shunt_drop', 'mV');
-  if (shunt && drop) {
+  // The A/mV transfer is a pair. Neither member is a prerequisite for
+  // preserving a separately printed accuracy statement. Its denominator
+  // and domain remain unknown, and any required shunt stays a condition.
+  if ((shunt && drop) || independent) {
     profile.instrumentation = {
       version: 'instrumentation.v1',
-      shunt: {
-        nominal_current_a: shunt.value,
-        nominal_drop_mv: drop.value,
-        electrical_domain: 'unknown',
-        evidence_ids: [...shunt.evidence_ids, ...drop.evidence_ids],
-      },
+      ...(shunt && drop
+        ? {
+            shunt: {
+              nominal_current_a: shunt.value,
+              nominal_drop_mv: drop.value,
+              electrical_domain: 'unknown' as const,
+              evidence_ids: [...shunt.evidence_ids, ...drop.evidence_ids],
+            },
+          }
+        : {}),
       accuracy: [],
     };
     for (const [quantity, key] of [
@@ -242,17 +271,38 @@ export function projectAuthoredComponent(
         });
       }
     }
+    if (!profile.instrumentation.shunt && !profile.instrumentation.accuracy!.length)
+      delete profile.instrumentation;
   }
   const phase = one('ac_phase', 'text');
   const acNominal = scalar('output_voltage_nominal', 'V');
-  if (phase?.normalized.value === 'single_phase' && acNominal)
+  // Phase has its own source. Voltage alone is not evidence of phase or
+  // of the measured conductor relationship (line-neutral vs line-line).
+  const directPhase =
+    phase?.electrical_domain === 'ac' &&
+    phase.direction === 'output' &&
+    ['inversion', 'inverting'].includes(phase.mode) &&
+    !phase.conditions.length &&
+    qualifyEngineeringProperty(phase, 'functional-v1').typed;
+  const nominalSource = one('output_voltage_nominal', 'V');
+  const phaseVoltage =
+    independent &&
+    (nominalSource?.electrical_domain !== 'ac' ||
+      nominalSource.direction !== 'output' ||
+      nominalSource.mode !== phase?.mode ||
+      nominalSource.source_id !== phase?.source_id ||
+      nominalSource.conditions.length ||
+      !qualifyEngineeringProperty(nominalSource, 'functional-v1').typed)
+      ? undefined
+      : acNominal;
+  if (phase?.normalized.value === 'single_phase' && (independent ? directPhase : !!acNominal))
     profile.ac_modes = [
       {
         id: 'source.inverting',
         kind: 'inversion',
         relationship: 'single_phase',
-        line_neutral_v: acNominal,
-        evidence_ids: [phase.id, ...acNominal.evidence_ids],
+        ...(phaseVoltage ? { line_neutral_v: phaseVoltage } : {}),
+        evidence_ids: [phase.id, ...(phaseVoltage?.evidence_ids ?? [])],
       },
     ];
   const body = engineeringFacts.find(

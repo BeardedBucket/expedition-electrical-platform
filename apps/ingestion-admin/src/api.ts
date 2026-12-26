@@ -1,8 +1,12 @@
 import type { OperatorJobDetail, OperatorJobSummary } from '../server/operator-views.js';
 import type { IntakeSuggestions } from '../server/suggestions.js';
-import type { JsonValue, ProductionPromotionDecisions } from '@expedition/ingestion';
+import type {
+  ConsumerDraftRequest,
+  JsonValue,
+  ProductionPromotionDecisions,
+} from '@expedition/ingestion';
 import type { HumanAdjudicationIntent } from '@expedition/ingestion';
-import type { IngestionJobService } from '@expedition/ingestion-runtime';
+import type { IngestionJobService, PublicationIntent } from '@expedition/ingestion-runtime';
 export type HumanEvidencePage = Awaited<ReturnType<IngestionJobService['humanEvidence']>>;
 export type HumanPreview = Awaited<ReturnType<IngestionJobService['previewHumanAdjudication']>>;
 export interface HumanReviewRequest {
@@ -154,6 +158,17 @@ export const verificationApi = {
     ),
 };
 export const api = {
+  reviewPublication: (id: string, input: PublicationIntent) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/publication-review', 'POST', input),
+  prepareConsumerDraft: (
+    id: string,
+    input: ConsumerDraftRequest | { expected_job_version: string; protection_revision: string },
+  ) =>
+    request<OperatorJobDetail>(
+      '/' + encodeURIComponent(id) + '/prepared-consumer-draft',
+      'POST',
+      input,
+    ),
   authoredFactReview: (
     id: string,
     input: Parameters<IngestionJobService['reviewAuthoredFacts']>[1],

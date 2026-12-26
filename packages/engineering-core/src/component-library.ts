@@ -124,12 +124,14 @@ export type CanonicalQualifiedValue =
         | 'dimensions_mm.y'
         | 'dimensions_mm.z'
         | 'electrical.output_current_a'
+        | 'electrical.continuous_current_a'
         | 'electrical.input_current_a'
         | 'switch.contact_current_a'
         | 'electrical.transfer_current_a'
         | 'electrical.charge_current_a'
         | 'electrical.discharge_current_a'
         | 'electrical.output_voltage_v'
+        | 'electrical.connected_battery_voltage_range_v'
         | 'electrical.input_voltage_v'
         | 'electrical.operating_power_w'
         | 'electrical.output_power_w'
@@ -1970,6 +1972,11 @@ export const validateComponentLibraryRecord = (
 
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
+  if (
+    record.verification_status !== 'unverified' &&
+    record.engineering_profile?.source_specification?.sources.some((s) => s.publication_pending)
+  )
+    semanticErrors.push('A publication-pending preview cannot acquire engineering authority');
   semanticErrors.push(...physicalConnectionErrors(record));
   semanticErrors.push(...installationPublicationErrors(record));
   semanticErrors.push(
@@ -1980,8 +1987,11 @@ export const validateComponentLibraryRecord = (
   semanticErrors.push(...authoredProtectionTopologyErrors(record));
   const terminalIds = new Set<string>();
   const draft = record.engineering_profile?.source_specification;
-  const interfaces =
-    record.engineering_profile?.functional_model?.functions.flatMap((f) => f.interfaces) ?? [];
+  // Both recorded function generations declare physical groups. Read only
+  // their common ownership fields, without downcasting a current role to v1.
+  const functions = record.engineering_profile?.functional_model?.functions;
+  type PortOwner = NonNullable<typeof functions>[number]['interfaces'][number];
+  const interfaces = functions?.flatMap<PortOwner>((f) => f.interfaces) ?? [];
   for (const point of record.connection_points ?? []) {
     const a = point.terminal_assignment;
     if (!a) continue;

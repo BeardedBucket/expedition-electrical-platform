@@ -1,0 +1,145 @@
+# Integrated engineering milestone roadmap
+
+## Acceptance target
+
+Take the current retained publications through ordinary ingestion, governed
+review, isolated admission, separate content-bound verification, product
+selection, system construction and installed engineering. Demonstrate complete
+real 12 V and 24 V designs. Keep the original four-product assembly and the
+original A, B and C requirements and fixed equipment in the comparison. Carry
+justified rejections and missing-input trials as controls with explicit expected
+outcomes. An independent alternative must have its own case identity.
+
+The same acceptance gate includes a blind first pass over 24 products and
+six system scenarios independently chosen by the owner. Finish and verify the
+development baseline, then freeze it before receiving those inputs. Keep the
+owner's expected answers private until after the first-pass seal. The freeze
+handoff is INCOMPLETE pending the blind inputs. For later milestones, agree
+fresh unseen coverage proportional to the changed products, publication
+layouts, engineering roles and system decisions. [Blind qualification protocol](ENGINEERING_INPUT_DEVELOPMENT.md#blind-product-qualification)
+
+The starting baseline comprises 36 decision families, 47 jobs, 26 identities
+and 12 pinned preparations. The signed PR #91 ratings checkpoint preserves the
+125 prior assertions and all 78 installed decision IDs for the four-product
+assembly. Its 41 unresolved decisions are the initial diagnosis set. The
+[product contract audit](ENGINEERING_PRODUCT_CONTRACT_AUDIT.md) establishes the
+decision families and the [engineering-first directive](ENGINEERING_INPUT_DEVELOPMENT.md)
+governs acceptance and authority.
+
+## Work within the milestone
+
+Apply [Architecture Regression Prevention](ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
+throughout PR #91 and every subsequent milestone. Keep the decision and
+dependency changes, minimum evidence, permanent tests and remaining proof
+with each checkpoint and continuation. Reconcile independent decisions and
+explain exclusions at the single integrated gate. Missing applicable proof
+keeps that gate open.
+
+1. Freeze expected decisions before comparing current preparation. For every
+   family, name the production consumer and identify each required input, its
+   owner and its published or fitted scope. Reconcile the full retained cohort
+   by exact identity and edition, including evidence outside automatic output.
+2. Trace lost inputs across qualification, schema, review, admission,
+   verification and production binding. Correct defects where they first
+   occur. Prefer reusable interpretation and explicit source-grounded review.
+   Rerun a different retained publication layout and prove that newly recovered
+   evidence is consumed without a product-specific answer script.
+   Report the first loss per product identity and keep exact capture provenance.
+   Separate scoped entry, port binding and one executed comparison from fitted
+   qualification and the integrated gate. Use applicable stable decision IDs
+   to show what changes after a requirement or premise is withdrawn.
+3. Resolve decisions together across PV and charging, AC and DC conversion,
+   storage, dispatch, wiring, returns, terminals, fault protection, physical
+   fit and mission adequacy. Bind manufacturing claims to their editions and
+   project inputs to independent premises. Record exactly why each original
+   decision changes or remains open. Keep missing-input, withdrawal, conflict
+   and known-incompatible controls in the test set.
+4. Reproduce the original cases and the complete real 12 V and 24 V designs
+   through production entry points. Rebuild the evidence from current isolated
+   admissions. Check that design and installed results use the exact inputs
+   from selection, construction and verification. Verify historical replay and
+   read-only preservation against the previous immutable receipts.
+5. Run the contributor checks, schema mirrors, both builds, focused and full
+   regression, and exact-head hosted CI. Recheck the engineering and
+   preservation evidence on that signed head. Freeze and seal a private
+   readiness handoff before the owner reveals any blind input.
+6. Execute the frozen blind protocol and seal the first-pass results before
+   reading the expected answers. Preserve all outcomes and the disclosed cases
+   as regressions. Fix independently correctable defects and repeat on new
+   unseen controls after a new freeze. Request the single owner acceptance
+   review after all required decisions and controls reach their expected
+   outcomes.
+
+When returning work at any stage, prepare and independently verify the fresh
+private pair defined in the [handoff guide](OWNER_HANDOFF.md). Label a return
+with outstanding work `INCOMPLETE`, including a blocker or decision request.
+Use one acceptance gate for the milestone and continue development through
+correctable findings before returning work.
+
+Use signed corrections as internal checkpoints. The only possible owner-review
+exception is a proven dependency requiring development in another system.
+Finish independent work and give the owner the system, capability, affected
+decisions, proof, downstream work and retest. Source, project and review inputs
+and test failures remain milestone obligations. Production approval, live
+verification, policy activation and installation certification retain their own
+authority boundaries.
+
+### Evidence architecture within the integrated gate
+
+Audit [all 36 families](ENGINEERING_EVIDENCE_DEPENDENCIES.md) from retained
+observations to the first comparison and independent fitted obligations.
+Carry provenance, scope and missing premises through selection and system
+construction. Track regression evidence per identity, distinguish source-only
+retention from supported electrical use, and require selective withdrawals
+without loss of unrelated checks. Exposed inputs remain regression material.
+Only a new signed freeze with fresh unseen inputs can supply blind evidence.
+The current incomplete attempt, original cases, human authority requirements
+and single acceptance decision stay in force.
+
+## Logical design and installation evidence
+
+The single acceptance gate requires distinct evidence of logical design, operational engineering, physical installation and fitted verification. Demonstrate selection and construction with unknown termination, independent mission results and selective effects of physical conflicts, fitted observations and withdrawal. Keep each unresolved required outcome open.
+
+Demonstrate ordinary construction from project requests and permitted evidence alone. Include partial role results, independent comparisons under a held aggregate, withdrawal and restoration, and the separate evidence required for actual circuit and fitted decisions. A script-selected port or assumed tracker does not prove this capability.
+
+## Reversible ingestion assistance within the integrated gate
+
+Keep deterministic offline operation and a no-provider build mandatory. For optional interpretation follow [the architecture boundary](ARCHITECTURE.md#optional-interpretation). Require paired unchanged-input evidence, dependency-specific withdrawals, genuine fallback, publication scope and independent human authority. Withhold expansion until independently demonstrated useful recovery or error detection without unsupported credit. Keep exposed regression, fresh blind qualification and owner acceptance distinct. No expenditure or approval is implied by development authorization.
+
+Require a new source-backed offer with the complete automatic baseline enabled and a trace to its dependent comparison. Report separately a new obligation, a changed outcome, a held observation and a masked restoration. Verify the fictional lifecycle across a restart without provider access. Carry the unresolved product, publication and installation premises into the single acceptance gate.
+
+## System Alternatives and Trade-off Exploration
+
+Schedule this dedicated milestone immediately after owner acceptance of PR #91,
+merge and successful post-merge main CI, before Phase 7. It adds no work or
+acceptance criterion to PR #91.
+
+Keep all qualified matches discoverable, including ties and materially different
+solutions. Rank recommendations only against explicit user priorities. Show the
+effect of each priority and let the user inspect competing choices. Test scalable
+enumeration against exhaustive small inventories and high-cardinality cases.
+Pagination, pruning and resource ceilings must preserve access to every valid
+choice. Expose incomplete searches and support continuation.
+
+After matching results, offer expandable **± alternatives**. Separate reductions
+in requirements and potential savings from expansions in capability. Keep
+electrically incompatible options and options awaiting qualification distinct
+from both. For every change, reevaluate engineering and cost across the whole
+dependent system, including ancillary equipment, wiring, protection, energy,
+thermal effects and any missing evidence. Show differences against the original
+requirements. Require explicit adoption of each changed requirement, preserve
+the original design and demonstrate exact restoration.
+
+Acceptance includes a smaller charger that reduces purchase cost and extends
+charge time, with the effect on mission readiness, and an inverter upgrade that
+lets previously staggered loads run simultaneously, with the resulting storage,
+surge and circuit requirements. Neither change may silently replace a match.
+Use fresh blind qualification under the existing freeze protocol and independent
+regression controls for ties, completeness, unavailable evidence, rejected
+combinations, adoption and restoration.
+
+## Checkpoint progression
+
+Advance from the minimum project-relevant function through electrical connection, operation and fitted evidence. Name the unsound conclusion behind each mandatory input. Keep independent supported results visible and distinguish new conditional comparisons from closure of earlier decisions. Carry strict route, installation, verification and equipment obligations to the same gate.
+
+Where authorized, publish meaningful locally validated signed development checkpoints as work progresses. Use [the checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record). Continue work during hosted CI. Inspect exact-commit results at handoff and resume. Repair failures when possible and carry outstanding actions with links and commit IDs. CI latency alone must neither defer publication nor block development handoff. Final acceptance still requires integrated validation and successful exact-head CI. Merge requires explicit owner approval.

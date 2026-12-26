@@ -108,18 +108,47 @@ const schema = {
       sources: {
         type: 'array',
         minItems: 1,
-        items: obj({
-          id: text,
-          url: text,
-          publisher: text,
-          retrieved_at: text,
-          content_digest: hash,
-          document_revision: nullable,
-          model: text,
-          identity_locator: text,
-          rights: { const: 'metadata_and_limited_facts_only' },
-          redistribution_grant: { const: 'not_established' },
-        }),
+        items: obj(
+          {
+            id: text,
+            url: text,
+            publisher: text,
+            publication_pending: { const: true },
+            distribution_binding: obj({
+              manufacturer: text,
+              distributor: text,
+              acquisition_digest: hash,
+              publication_digest: hash,
+            }),
+            issuer_binding: obj({ manufacturer: text, fact_digest: hash, publisher_locator: text }),
+            site_label_binding: obj({
+              manufacturer: text,
+              fact_digest: hash,
+              publisher_locator: text,
+              brand_locator: text,
+              sku_locator: text,
+            }),
+            retrieved_at: text,
+            content_digest: hash,
+            document_revision: nullable,
+            model: text,
+            identity_locator: text,
+            rights: { const: 'metadata_and_limited_facts_only' },
+            redistribution_grant: { const: 'not_established' },
+          },
+          [
+            'id',
+            'url',
+            'publisher',
+            'retrieved_at',
+            'content_digest',
+            'document_revision',
+            'model',
+            'identity_locator',
+            'rights',
+            'redistribution_grant',
+          ],
+        ),
       },
       facts: {
         type: 'array',
@@ -131,6 +160,7 @@ const schema = {
             basis: {
               enum: [
                 'nominal',
+                'rated',
                 'absolute',
                 'operating',
                 'continuous',
@@ -181,6 +211,38 @@ const schema = {
             context_digest: hash,
             conditions: { type: 'array', items: obj({ key: text, value, unit: text }) },
             unresolved_conditions: strings,
+            scope: obj(
+              {
+                version: { const: 'source-scope.v1' },
+                use: { enum: ['declared', 'nominal_reference', 'nominal_clipping_power'] },
+                electrical_interface: {
+                  enum: [
+                    'charge_controller.input',
+                    'charge_controller.battery',
+                    'distribution.input',
+                    'inverter.input',
+                  ],
+                },
+                explanations: strings,
+                restrictions: {
+                  type: 'array',
+                  items: obj({
+                    reason: {
+                      enum: [
+                        'model_conflict',
+                        'source_conflict',
+                        'missing_condition',
+                        'unresolved_duty',
+                        'unsupported_use',
+                        'ambiguous_scope',
+                      ],
+                    },
+                    detail: text,
+                  }),
+                },
+              },
+              ['version', 'use', 'explanations', 'restrictions'],
+            ),
             disposition: { enum: ['typed_consumer', 'retained_source_fact', 'evidence_ambiguity'] },
             engineering_use: { const: 'source_support_only' },
           },
@@ -241,10 +303,22 @@ schema.allOf = [
     then: {
       properties: {
         product: { not: { required: ['role_proposal'] } },
+        sources: {
+          items: {
+            not: {
+              anyOf: [
+                { required: ['distribution_binding'] },
+                { required: ['publication_pending'] },
+              ],
+            },
+          },
+        },
         ports: { items: { required: ['voltage_v'] } },
         facts: {
           items: {
+            not: { required: ['scope'] },
             properties: {
+              basis: { not: { const: 'rated' } },
               original: { not: { required: ['source_literal'] } },
               normalization: {
                 not: {

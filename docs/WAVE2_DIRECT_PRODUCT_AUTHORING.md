@@ -83,6 +83,22 @@ exports, previews/imports/restarts/retries and checks zero human events/approval
 No directory/catalog discovery occurs. Hosted manufacturer-linked files remain
 proposed intake: transport officiality does not certify publisher/model/variant.
 
+`node scripts/import-authored-source.mjs ratings JOB_ID` and the `neutral-bond`
+operation return current job-version-bound evidence previews from the configured
+`INGESTION_JOB_ROOT`. The bond preview includes unreviewed draft facts and
+whole-document proofs for the exact covered model. Review the cited paragraphs
+and firmware conditions, then submit them through the existing authored preview
+and import commands. Fact review, admission and engineering verification use
+their existing permissions. Fitted configuration, observed bond state and
+firmware on the selected unit come from project evidence.
+
+The `pv-headroom` operation preserves the comparative words of a retained PV
+table note. A strict startup difference belongs to `startup_delta_exclusive_v`.
+An inclusive running minimum remains `running_delta_v`. The author establishes
+the exact model and the note references in the standard review. The actual PV
+operating point and battery terminal voltage come from the project. The
+comparison supplies neither an absolute Voc limit nor an MPPT operating window.
+
 An active attachment cannot approve an older automatic candidate as though it
 included new authored meanings. Human source/candidate integration is deliberate
 through source correction or explicitly reviewed export; unsupported mappings

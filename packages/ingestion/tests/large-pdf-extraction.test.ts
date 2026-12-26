@@ -1,3 +1,4 @@
+import { cataloguePdfLimits } from '../src/production-ingest-workflow.js';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -78,6 +79,52 @@ beforeEach(() => {
 });
 
 describe('large PDF extraction boundary', () => {
+  it('segments whole pages on an exact key without losing original locators or exceeding the scan ceiling', async () => {
+    parser(2, [[{ str: 'X-19' }, { str: 'Complete row' }]]);
+    const retained = await extractPdfDocument(source(40), { order_page_key: 'X-19' });
+    expect(retained.status).toBe('partially_extracted');
+    expect(retained.blocks.map((b) => b.locator.page)).toEqual([1, 1, 2, 2]);
+    expect(retained.diagnostics.map((d) => d.code)).toEqual(
+      expect.arrayContaining(['partial_table_extraction', 'order_pages_only']),
+    );
+    parser(3, [[{ str: 'X-190' }, { str: '8 A' }]]);
+    const omitted = await extractPdfDocument(source(40), { order_page_key: 'X-19', max_items: 2 });
+    expect(omitted.blocks).toHaveLength(0);
+    expect(omitted.diagnostics.some((d) => d.code === 'item_limit_reached')).toBe(true);
+    parser(1, [[{ str: 'X-19' }, { str: '8 A' }, { str: 'qualifier' }]]);
+    expect(
+      (await extractPdfDocument(source(40), { order_page_key: 'X-19', max_items: 2 })).blocks,
+    ).toHaveLength(0);
+  });
+  it('separates catalogue-wide publication evidence from exact page qualification and withholds truncated scans', async () => {
+    const read = () => parser(2, [[{ str: 'X-190' }, { str: 'Published by Other' }]]);
+    read();
+    const full = await extractPdfDocument(source(40), {
+      order_page_key: 'X-19',
+      retain_publication_text: true,
+    });
+    expect(full.blocks).toHaveLength(0);
+    expect(full.publication_text).toEqual([
+      [1, 1, 'X-190'],
+      [1, 2, 'Published by Other'],
+      [2, 1, 'X-190'],
+      [2, 2, 'Published by Other'],
+    ]);
+    for (const limits of [
+      { max_pages: 1 },
+      { max_items: 1 },
+      { max_text_length: 3 },
+      { max_total_text_code_units: 3 },
+    ]) {
+      read();
+      const partial = await extractPdfDocument(source(40), {
+        order_page_key: 'X-19',
+        retain_publication_text: true,
+        ...limits,
+      });
+      expect(partial.publication_text).toBeUndefined();
+    }
+  });
   it('dispatches signed generic-binary PDF bytes without changing MIME or captured bytes', async () => {
     parser();
     const input = { ...source(64), media_type: 'application/octet-stream' };
@@ -89,6 +136,16 @@ describe('large PDF extraction boundary', () => {
     expect(input.body.bytes).toEqual(before);
     const unsigned = { ...source(64), media_type: 'application/octet-stream' };
     expect((await extractDocumentAsync(unsigned)).status).toBe('unsupported');
+  });
+  it('uses a bounded second preparation only for explicit PDF catalogue requests', async () => {
+    expect(cataloguePdfLimits(undefined, 'application/pdf')).toEqual({});
+    expect(cataloguePdfLimits('catalogue', 'text/html')).toEqual({});
+    const limits = cataloguePdfLimits('catalogue', 'application/pdf;version=1.6');
+    expect(limits).toEqual({ max_items: 100_000 });
+    parser(1, [Array.from({ length: 50_001 }, () => ({ str: 'x' }))]);
+    const result = await extractPdfDocument(source(64), limits);
+    expect(result.blocks).toHaveLength(50_001);
+    expect(result.status).toBe('extracted');
   });
   it.each([10_100, 50_000, 50_001])(
     'bounds %i retained items with independent PDF defaults',

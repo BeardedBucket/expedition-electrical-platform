@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
@@ -266,7 +267,7 @@ describe('source-backed human adjudication', () => {
           undefined,
           maintenanceFixture(),
         );
-        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        await listenForOperatorTest(server);
         try {
           const address = server.address();
           if (!address || typeof address === 'string') throw new Error('No isolated profile API');
@@ -495,7 +496,7 @@ describe('source-backed human adjudication', () => {
       undefined,
       maintenanceFixture(),
     );
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    await listenForOperatorTest(server);
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No isolated HTTP port');
@@ -1355,7 +1356,7 @@ describe('source-backed human adjudication', () => {
       undefined,
       maintenanceFixture(),
     );
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    await listenForOperatorTest(server);
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No port');

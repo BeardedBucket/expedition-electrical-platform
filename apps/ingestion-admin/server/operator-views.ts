@@ -1,3 +1,4 @@
+import { activePassageReplay } from '@expedition/ingestion-runtime';
 import type { IngestionJob } from '@expedition/ingestion-runtime';
 import {
   isSourceSelectionRecoveryEligible,
@@ -5,6 +6,8 @@ import {
   isResumedPreparationRecoveryEligible,
   productReviewLifecycleSnapshot,
   ingestionJobVersion,
+  preparedConsumerExtension,
+  publicationReviewScope,
   isHistoricalIngestionReview,
 } from '@expedition/ingestion-runtime';
 import type {
@@ -17,6 +20,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  preparedProtectionRevisions,
   authoredFactRepresentation,
   projectAuthoredComponent,
   suggestEngineeringProfileSources,
@@ -24,6 +28,14 @@ import {
   canonicalizeConversionNoise,
   evaluateSemanticReviewCompletion,
   productionSemanticTargetContract,
+  previewPreparedDesign,
+  reviewAgenda,
+  projectionForPreparation,
+  consumerReviewContext,
+  preparedPublicationEvidence,
+  editionQuestions,
+  preparedEngineeringRatings,
+  publicationBindingReview,
   reviewPackageSnapshot,
   genericSemanticRules,
 } from '@expedition/ingestion';
@@ -40,6 +52,72 @@ const valueAt = (data: unknown, path: string): unknown =>
       data,
     );
 const safeUri = (uri: string | undefined) => (uri && /^https?:\/\//i.test(uri) ? uri : undefined);
+// Expose printed locators verbatim. The fallback acquisition metadata
+// field has no printed location. Don't present a store key as a passage.
+// One document can yield several extractions. Describe the transport
+// evidence once per capture, independently of candidate or fact counts.
+// This projection is never an executable profile or an approval input.
+function distributionContext(p: ReviewPreparation, digest: string) {
+  const c = p.captures.find((x) => artifactDigest(x) === digest);
+  if (!c) return {};
+  const receipt = c.source_provenance?.manufacturer_distribution;
+  const provenance = c.source_provenance?.publisher_observation;
+  const field = (o: unknown, key: string) => {
+    if (!o || typeof o !== 'object') return;
+    const v = (o as Record<string, unknown>)[key];
+    return typeof v === 'string' ? v : undefined;
+  };
+  return {
+    acquisition: {
+      manufacturer: p.intake.manufacturer,
+      order: p.intake.manufacturer_part_number,
+      requested: safeUri(c.requested_uri),
+      redirects:
+        c.redirect_chain?.map((h) => ({
+          from: safeUri(h.requested_uri),
+          to: safeUri(h.destination_uri),
+          status: h.response_status,
+        })) ?? [],
+      retained:
+        c.retention_status === 'retained' && !!c.snapshot && c.snapshot.digest === c.content_digest,
+      profile: field(receipt, 'profile_id'),
+      configuration: field(receipt, 'profile_digest'),
+      provenance: field(receipt, 'provenance_digest'),
+      review_source: field(receipt, 'observed_source_content_hash'),
+      scope: field(receipt, 'scope'),
+      component: field(provenance, 'canonical_component_id'),
+      verification: field(provenance, 'canonical_verification_snapshot'),
+    },
+  };
+}
+function publicationView(p: ReviewPreparation, job: IngestionJob) {
+  return preparedPublicationEvidence(p).map((item) => ({
+    model: item.model,
+    ...distributionContext(p, item.capture_digest),
+    review: publicationReviewScope(job, item),
+    distributor: item.distributor,
+    capture_digest: item.capture_digest,
+    content_digest: item.content_digest,
+    uri: safeUri(item.uri),
+    publisher: item.publisher,
+    issuer: item.issuer,
+    edition: item.edition,
+    basis: item.basis,
+    distribution: item.distribution,
+    ...(item.publication_authority ? { publication_authority: item.publication_authority } : {}),
+    issue: item.issue,
+    evidence: item.evidence.map(({ role, text, locator }) => ({
+      role,
+      text,
+      locator:
+        locator === '/source_provenance/publisher'
+          ? 'Acquisition record · publisher label'
+          : locator === '/source_provenance/manufacturer_distribution/profile_id'
+            ? 'Acquisition record · reviewed distribution profile'
+            : locator,
+    })),
+  }));
+}
 const humanHistoryView = (e: HumanAdjudicationEvent) => ({
   version: e.version,
   id: e.id,
@@ -103,6 +181,82 @@ type CanonicalComparisonView = {
   canonical_comparison_unavailable?: boolean;
 };
 
+type ReviewPreparation = Extract<
+  NonNullable<IngestionJob['preparation']>,
+  { status: 'review_ready' }
+>;
+
+const sourceReviewEvidence = (
+  p: ReviewPreparation,
+  fact: ReviewPreparation['qualified_facts'][number],
+) => {
+  const capture = p.captures.find(
+    (capture) => artifactDigest(capture) === fact.source_capture.digest,
+  );
+  const document = p.document_extractions.find(
+    (document) => fact.document_extraction?.digest === artifactDigest(document),
+  );
+  return {
+    id: fact.id,
+    ...(fact.human_source
+      ? {
+          human_correction: {
+            event_id: fact.human_source.event_id,
+            statement: fact.human_source.statement,
+          },
+        }
+      : {}),
+    label: fact.metadata?.source_label,
+    raw_value: fact.metadata?.raw_value,
+    unit: fact.metadata?.source_unit,
+    applicability: fact.metadata?.applicability,
+    qualification: fact.qualification_state,
+    source_uri: safeUri(capture?.final_uri ?? capture?.requested_uri),
+    document: document?.title,
+    // Capture provenance exists independently of optional fact metadata. This allowlist
+    // never exposes captured bodies, local paths, or internal provenance.
+    ...(fact.source_capture
+      ? {
+          source_context: {
+            wording: fact.metadata?.source_wording,
+            conditions: fact.metadata?.conditions,
+            duration: fact.metadata?.duration,
+            temperature: fact.metadata?.temperature_context,
+            revision: fact.metadata?.revision_context,
+            alternatives: fact.metadata?.alternative_interpretations,
+            capture: reference(fact.source_capture),
+            document_reference: fact.document_extraction
+              ? reference(fact.document_extraction)
+              : undefined,
+            capture_id: capture?.id,
+            retrieved_at: capture?.retrieved_at,
+            content_digest: capture?.content_digest,
+            content_digest_algorithm: capture?.digest_algorithm,
+          },
+        }
+      : {}),
+    locators: fact.evidence?.map(
+      ({ role, locator, block_id, cell_id, context, text, note, source_reference }) => ({
+        role,
+        locator,
+        block_id,
+        ...(cell_id !== undefined ? { cell_id } : {}),
+        ...(note !== undefined ? { note } : {}),
+        ...(source_reference ? { source_reference: reference(source_reference) } : {}),
+        ...(context ? { context } : {}),
+        ...(text !== undefined ? { text } : {}),
+      }),
+    ),
+    conflicts: p.reconciliation.group_reconciliations
+      .filter(
+        (group) =>
+          group.qualified_fact_ids.includes(fact.id) &&
+          (group.outcome === 'conflict' || group.outcome === 'unresolved'),
+      )
+      .map((group) => ({ id: group.id, outcome: group.outcome })),
+  };
+};
+
 export function productReviewView(job: IngestionJob, comparison: CanonicalComparisonView = {}) {
   const p = job.preparation;
   if (p?.status !== 'review_ready' || isHistoricalIngestionReview(job)) return undefined;
@@ -136,76 +290,25 @@ export function productReviewView(job: IngestionJob, comparison: CanonicalCompar
         evidence: p.qualified_facts
           .filter((fact) => proposal.fact_refs?.some((ref) => ref.digest === artifactDigest(fact)))
           .slice(0, 1000)
-          .map((fact) => {
-            const capture = p.captures.find(
-              (capture) => artifactDigest(capture) === fact.source_capture.digest,
-            );
-            const document = p.document_extractions.find(
-              (document) => fact.document_extraction?.digest === artifactDigest(document),
-            );
-            return {
-              id: fact.id,
-              ...(fact.human_source
-                ? {
-                    human_correction: {
-                      event_id: fact.human_source.event_id,
-                      statement: fact.human_source.statement,
-                    },
-                  }
-                : {}),
-              label: fact.metadata?.source_label,
-              raw_value: fact.metadata?.raw_value,
-              unit: fact.metadata?.source_unit,
-              applicability: fact.metadata?.applicability,
-              qualification: fact.qualification_state,
-              source_uri: safeUri(capture?.final_uri ?? capture?.requested_uri),
-              document: document?.title,
-              // Capture provenance exists independently of optional fact metadata. This allowlist
-              // never exposes captured bodies, local paths, or internal provenance.
-              ...(fact.source_capture
-                ? {
-                    source_context: {
-                      wording: fact.metadata?.source_wording,
-                      conditions: fact.metadata?.conditions,
-                      duration: fact.metadata?.duration,
-                      temperature: fact.metadata?.temperature_context,
-                      revision: fact.metadata?.revision_context,
-                      alternatives: fact.metadata?.alternative_interpretations,
-                      capture: reference(fact.source_capture),
-                      document_reference: fact.document_extraction
-                        ? reference(fact.document_extraction)
-                        : undefined,
-                      capture_id: capture?.id,
-                      retrieved_at: capture?.retrieved_at,
-                      content_digest: capture?.content_digest,
-                      content_digest_algorithm: capture?.digest_algorithm,
-                    },
-                  }
-                : {}),
-              locators: fact.evidence?.map(
-                ({ role, locator, block_id, cell_id, context, text, note, source_reference }) => ({
-                  role,
-                  locator,
-                  block_id,
-                  ...(cell_id !== undefined ? { cell_id } : {}),
-                  ...(note !== undefined ? { note } : {}),
-                  ...(source_reference ? { source_reference: reference(source_reference) } : {}),
-                  ...(context ? { context } : {}),
-                  ...(text !== undefined ? { text } : {}),
-                }),
-              ),
-              conflicts: p.reconciliation.group_reconciliations
-                .filter(
-                  (group) =>
-                    group.qualified_fact_ids.includes(fact.id) &&
-                    (group.outcome === 'conflict' || group.outcome === 'unresolved'),
-                )
-                .map((group) => ({ id: group.id, outcome: group.outcome })),
-            };
-          }),
+          .map((fact) => sourceReviewEvidence(p, fact)),
       }));
   const assertions = p.bridge.candidate?.component_data.qualified_values as
     CanonicalQualifiedValue[] | undefined;
+  const publicationBindings = publicationBindingReview(p).slice(0, 100);
+  const operationalQuestions = new Map(
+    [
+      'engineering-ingestion-contract.v19',
+      'engineering-ingestion-contract.v20',
+      'engineering-ingestion-contract.v21',
+      'engineering-ingestion-contract.v23',
+      'engineering-ingestion-contract.v24',
+      'engineering-ingestion-contract.v22',
+    ].includes(p.preparation_revision ?? '') && assertions?.length
+      ? preparedEngineeringRatings(p).flatMap((rating) =>
+          rating.question ? [[rating.proposal_id, rating.question] as const] : [],
+        )
+      : [],
+  );
   const fields = [
     ...new Set(
       p.proposals
@@ -218,6 +321,7 @@ export function productReviewView(job: IngestionJob, comparison: CanonicalCompar
   return {
     ...comparison,
     roles: productRoles,
+    ...(publicationBindings.length ? { publication_bindings: publicationBindings } : {}),
     canonical_id: p.bridge.candidate ? canonicalIdFor(p.bridge.candidate) : undefined,
     truncated:
       (assertions?.length ?? 0) > 200 ||
@@ -241,9 +345,17 @@ export function productReviewView(job: IngestionJob, comparison: CanonicalCompar
       target: assertion.target,
       value: assertion.value,
       ...(assertion.value !== undefined ? { display_value: displayValue(assertion.value) } : {}),
+      ...(canonicalUnitForTarget(assertion.target)
+        ? { canonical_unit: canonicalUnitForTarget(assertion.target) }
+        : {}),
       qualifiers: assertion.qualifiers,
       candidate_fact_ids: p.bridge.candidate?.qualified_value_evidence?.[assertion.id] ?? [],
-      proposals: proposalViews(assertion.target, assertion.id),
+      proposals: proposalViews(assertion.target, assertion.id).map((proposal) => ({
+        ...proposal,
+        ...(operationalQuestions.has(proposal.id)
+          ? { operational_question: operationalQuestions.get(proposal.id) }
+          : {}),
+      })),
     })),
     candidate_facts: p.bridge.facts
       .slice(0, 1000)
@@ -324,11 +436,26 @@ export const batchDetail = (batch: {
   job_ids: batch.jobs.map((job) => job.id),
 });
 
-export const jobDetail = (job: IngestionJob) => {
+// Local read-only evaluation may supply a replay packet. HTTP requests,
+// selection, saves and approvals cannot opt in through this read model.
+export const jobDetail = (
+  job: IngestionJob,
+  replay?: import('@expedition/ingestion').LocalInterpretation,
+) => {
   const p = job.preparation;
   const r = p?.status === 'review_ready' ? p : undefined;
   const historical = isHistoricalIngestionReview(job);
   const currentReview = historical ? undefined : r;
+  const extension =
+    currentReview && job.authored_draft_imports?.length
+      ? preparedConsumerExtension(job)
+      : undefined;
+  const showScope =
+    currentReview &&
+    job.state === 'review_ready' &&
+    !job.approval &&
+    !job.finalization_request &&
+    (!job.authored_draft_imports?.length || extension);
   const profileSuggestions = currentReview
     ? suggestEngineeringProfileSources(
         currentReview.intake,
@@ -344,6 +471,34 @@ export const jobDetail = (job: IngestionJob) => {
         currentReview.proposals,
         currentReview.bridge.reviewed_semantic_interpretation,
       )
+    : undefined;
+  const additionEvents = new Set(
+    (job.human_adjudications ?? [])
+      .filter((event) => event.intent.action === 'add')
+      .map((event) => event.id),
+  );
+  const reviewCoverage = p
+    ? {
+        state:
+          p.status === 'preparation_failed' && p.reason === 'acquisition_failed'
+            ? ('source_unavailable' as const)
+            : !p.document_extractions.some((document) =>
+                  document.blocks.some(
+                    (block) =>
+                      block.kind !== 'structured' &&
+                      (block.content?.trim() || block.cells?.length || block.rows?.length),
+                  ),
+                )
+              ? ('empty_extraction' as const)
+              : !p.qualified_facts.length
+                ? ('no_qualified_evidence' as const)
+                : ('retained_evidence' as const),
+        automatic_observations: p.qualified_facts.filter((fact) => !fact.human_source).length,
+        manually_added_observations: p.qualified_facts.filter(
+          (fact) => fact.human_source && additionEvents.has(fact.human_source.event_id),
+        ).length,
+        semantic_decisions_recorded: currentReview?.bridge.reviewed_semantic_decisions?.length ?? 0,
+      }
     : undefined;
   const semanticDecisionViews =
     currentReview?.bridge.reviewed_semantic_decisions?.map((decision) => ({
@@ -369,6 +524,40 @@ export const jobDetail = (job: IngestionJob) => {
         (reference) => reference.reference,
       ),
     })) ?? [];
+  const proposalsById = new Map(
+    currentReview?.proposals.map((proposal) => [proposal.id, proposal]),
+  );
+  const recordedEffort = currentReview
+    ? {
+        confirmations: 0,
+        mapping_corrections: 0,
+        source_corrections: (job.human_adjudications ?? []).filter(
+          (event) =>
+            event.intent.action === 'correct' ||
+            event.intent.action === 'split' ||
+            event.intent.action === 'group',
+        ).length,
+        manual_additions: additionEvents.size,
+      }
+    : undefined;
+  if (recordedEffort) {
+    for (const decision of semanticDecisionViews) {
+      if (decision.outcome !== 'map') continue;
+      const proposal = decision.proposal_id ? proposalsById.get(decision.proposal_id) : undefined;
+      const assertion =
+        proposal?.semantic_assertions?.length === 1 ? proposal.semantic_assertions[0] : undefined;
+      const offeredValue = proposal?.proposed_value ?? assertion?.normalized_value;
+      if (
+        decision.target === proposal?.target &&
+        offeredValue !== undefined &&
+        decision.normalized_value !== undefined &&
+        artifactDigest(offeredValue) === artifactDigest(decision.normalized_value) &&
+        (!assertion || decision.normalized_unit === assertion.normalized_unit)
+      )
+        recordedEffort.confirmations++;
+      else recordedEffort.mapping_corrections++;
+    }
+  }
   const semanticReview = currentReview
     ? {
         complete: semanticCompletion?.complete,
@@ -389,6 +578,7 @@ export const jobDetail = (job: IngestionJob) => {
           }),
         ),
         decisions: semanticDecisionViews,
+        ...(recordedEffort ? { recorded_effort: recordedEffort } : {}),
         work: (() => {
           const requiredIds = new Set(
             (semanticCompletion?.required_dispositions ?? []).map(
@@ -401,10 +591,15 @@ export const jobDetail = (job: IngestionJob) => {
               entry,
             ]),
           );
-          const proposalViews = [
-            ...(productReview?.fields.flatMap((field) => field.proposals) ?? []),
-            ...(productReview?.qualified_values?.flatMap((assertion) => assertion.proposals) ?? []),
-          ];
+          const factsByDigest = new Map(
+            currentReview.qualified_facts.map((fact) => [artifactDigest(fact), fact]),
+          );
+          const projectionReasons = new Map(
+            currentReview.bridge.non_projected.map(({ proposal_id, reason }) => [
+              proposal_id,
+              reason,
+            ]),
+          );
           const items = currentReview.proposals.map((proposal) => {
             const interpretation = interpretationById.get(proposal.id);
             const projectedField = productReview?.fields.find((field) =>
@@ -424,10 +619,18 @@ export const jobDetail = (job: IngestionJob) => {
               id: proposal.id,
               ...(projectedField ? { projected_field: projectedField.path } : {}),
               ...(projectedQualifiedValue
-                ? { projected_qualified_value_id: projectedQualifiedValue.id }
+                ? {
+                    projected_qualified_value_id: projectedQualifiedValue.id,
+                    operational_question: projectedQualifiedValue.proposals.find(
+                      (candidate) => candidate.id === proposal.id,
+                    )?.operational_question,
+                  }
                 : {}),
               automatic_target: proposal.target,
               automatic_disposition: proposal.disposition,
+              ...(projectionReasons.has(proposal.id) && proposal.disposition === 'mapped'
+                ? { projection_reason: projectionReasons.get(proposal.id) }
+                : {}),
               ...(proposal.evidence_classification
                 ? {
                     automatic_retained_evidence: {
@@ -471,7 +674,10 @@ export const jobDetail = (job: IngestionJob) => {
               required: requiredIds.has(proposal.id),
               active_decision: history?.find((decision) => decision.active),
               decision_history: history,
-              evidence: proposalViews.find((view) => view.id === proposal.id)?.evidence ?? [],
+              evidence: (proposal.fact_refs ?? []).flatMap((ref) => {
+                const fact = factsByDigest.get(ref.digest);
+                return fact ? [sourceReviewEvidence(currentReview, fact)] : [];
+              }),
             };
           });
           return {
@@ -550,16 +756,65 @@ export const jobDetail = (job: IngestionJob) => {
       : undefined;
   return {
     summary: jobSummary(job),
+    ...(reviewCoverage ? { review_coverage: reviewCoverage } : {}),
     ...(historical ? { historical_review: 'missing_current_interpretation' as const } : {}),
+    prepared_consumer_review:
+      showScope && currentReview
+        ? (() => {
+            const local = replay ?? activePassageReplay(job);
+            const plan = previewPreparedDesign(currentReview, [], {
+              ...(local ? { replay: local } : {}),
+              inspect_pending: !local,
+            });
+            for (const g of plan.groups) {
+              g.agenda = reviewAgenda(g);
+              if (!g.source_only) continue;
+              const preview = plan.alternatives.find((a) => a.group === g.id);
+              const suggestion = preview && 'proposal' in preview ? preview.proposal : undefined;
+              if (suggestion?.topology)
+                g.contact_preview = [
+                  suggestion.role,
+                  suggestion.domains.join(' / '),
+                  String(suggestion.poles) + ' pole(s)',
+                  ...suggestion.topology.conductive_relationships.map(
+                    (r) => r.id + ' (' + r.participants.map((p) => p.id).join(', ') + ')',
+                  ),
+                ].join(' · ');
+            }
+            const { observations, interfaces, pending_meanings, stage, authority, version } =
+              plan.evidence;
+            const groups = plan.groups.filter((g) => !extension || g.id === extension.group_id);
+            return {
+              job_version: ingestionJobVersion(job),
+              groups,
+              ...(extension ? { extension } : {}),
+              ...{
+                publications: publicationView(currentReview, job),
+                edition_questions: editionQuestions(currentReview),
+                pending_meanings,
+                product_evidence: { version, authority, stage, interfaces, observations },
+                contexts: Object.fromEntries(
+                  groups.map((g) => [g.id, consumerReviewContext(currentReview, g)]),
+                ),
+              },
+            };
+          })()
+        : undefined,
     authored_review: job.authored_draft_imports?.length
       ? (() => {
           const entry = job.authored_draft_imports.at(-1)!;
           const facts = authoredReviewProgress(entry, job.authored_fact_reviews ?? []);
           const projectedProfile = projectAuthoredComponent(
             entry.proposal.draft,
+            projectionForPreparation(r?.preparation_revision),
           ).engineering_profile;
           return {
             version: 'authored-fact-review-view.v1' as const,
+            protection_choices: preparedProtectionRevisions(
+              job.id,
+              job.authored_draft_imports,
+              job.authored_fact_reviews ?? [],
+            ).map((r) => r.choice),
             job_version: ingestionJobVersion(job),
             snapshot: authoredReviewSnapshot(job.id, entry, job.authored_fact_reviews ?? []),
             proposal_digest: entry.proposal_digest,
@@ -616,7 +871,10 @@ export const jobDetail = (job: IngestionJob) => {
       draft: entry.proposal.draft,
       // Read-only validated canonical shape stays bound to the immutable source
       // attachment. It does not replace the automatic candidate or its approval.
-      component_proposal: projectAuthoredComponent(entry.proposal.draft),
+      component_proposal: projectAuthoredComponent(
+        entry.proposal.draft,
+        projectionForPreparation(r?.preparation_revision),
+      ),
       facts: entry.proposal.draft.facts.map((f) => ({
         ...f,
         change: !job.authored_draft_imports?.[index - 1]?.proposal.draft.facts.some(
@@ -1026,6 +1284,7 @@ export type OperatorJobDetail = {
   | 'pipeline_summary'
   | 'authored_drafts'
   | 'authored_review'
+  | 'prepared_consumer_review'
 > &
   Partial<
     Pick<
@@ -1036,5 +1295,6 @@ export type OperatorJobDetail = {
       | 'pipeline_summary'
       | 'authored_drafts'
       | 'authored_review'
+      | 'prepared_consumer_review'
     >
   >;

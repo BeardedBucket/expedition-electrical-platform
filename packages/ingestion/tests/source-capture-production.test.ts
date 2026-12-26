@@ -398,6 +398,34 @@ describe('production-safe source capture classification', () => {
     },
   );
 
+  it('distinguishes translated form configuration from an active prompt on a public model table', async () => {
+    const markup =
+      '<!doctype html><html><head><meta name="robots" content="INDEX"></head><body><h1>Device sheet</h1><p>Public specifications for the identified fixture, including the rated voltages for its supported operating modes.</p><table><tr><th>Model</th><td>AA-362</td></tr></table><script type="application/json">{"captchaErrorMessage":"Prove you are not a robot"}</script>';
+    const capture = async (model?: string, extra = '') =>
+      (
+        await captureSourceForProduction(
+          adapter(async () => response(markup + extra + '</body></html>')),
+          {
+            capture_id: 'fixture.sheet',
+            uri: 'https://www.official-example.com/product',
+            retention_status: 'not_retained',
+            retrieved_at: fixedTimestamp,
+            public_table_model: model,
+          },
+        )
+      ).disposition;
+    expect(await capture('AA-362')).toBe('authoritative');
+    expect(await capture()).toBe('non_authoritative');
+    expect(await capture('AA-362S')).toBe('non_authoritative');
+    for (const text of [
+      '<form>Prove you are not a robot</form>',
+      '<h1>Human verification</h1>',
+      '<p>Verify you are human</p>',
+      '<div id="cf-browser-verification"></div>',
+    ])
+      expect(await capture('AA-362', text)).toBe('non_authoritative');
+  });
+
   it('classifies soft-404, empty body, and trivial app shells conservatively', async () => {
     const soft404 = await captureSourceForProduction(
       adapter(async () =>

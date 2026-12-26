@@ -148,6 +148,7 @@
                 "basis": {
                   "enum": [
                     "nominal",
+                    "rated",
                     "absolute",
                     "operating",
                     "continuous",

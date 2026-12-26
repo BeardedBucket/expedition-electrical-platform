@@ -30,6 +30,7 @@ import {
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import { assertPortableValue } from './portable-json.js';
+import { functionalDecisionBasis, separatePowerDecisionBasis } from './engineering-functions.js';
 import {
   assertPassportSchema,
   passportDigest,
@@ -450,6 +451,10 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis)
+    return 'installed-system-proof/1.41.0';
+  if (input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis)
+    return 'installed-system-proof/1.40.0';
   if (input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis)
     return 'installed-system-proof/1.39.0';
   if (
@@ -546,16 +551,35 @@ export function installedProofRuleData(
           ],
         }
       : protectionRules;
-  return input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis
+  const terminalRules =
+    input.architecture.power_topology.terminal_rating_basis === terminalRatingBasis
+      ? {
+          ...applicableRules,
+          version: '1.39.0',
+          assumptions: [
+            ...('assumptions' in applicableRules ? applicableRules.assumptions : []),
+            'Terminal assertions apply at the fitted point within their verified individual and shared conditions. Missing or out-of-scope duty supplies no rating credit.',
+          ],
+        }
+      : applicableRules;
+  const separatePower =
+    input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis;
+  return separatePower ||
+    input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
     ? {
-        ...applicableRules,
-        version: '1.39.0',
+        ...terminalRules,
+        version: separatePower ? '1.41.0' : '1.40.0',
         assumptions: [
-          ...('assumptions' in applicableRules ? applicableRules.assumptions : []),
-          'Terminal assertions apply at the fitted point within their verified individual and shared conditions. Missing or out-of-scope duty supplies no rating credit.',
+          ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
+          'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
+          ...(separatePower
+            ? [
+                'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',
+              ]
+            : []),
         ],
       }
-    : applicableRules;
+    : terminalRules;
 }
 
 function usesSourceAcRatingEnvironment(

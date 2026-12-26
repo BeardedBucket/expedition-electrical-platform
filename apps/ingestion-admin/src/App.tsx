@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AuthoredDraftView } from './AuthoredDraftView.js';
+import { PreparedConsumerReview } from './PreparedConsumerReview.js';
 import { AuthoredFactReview } from './AuthoredFactReview.js';
 import { ProductReview, SourceLink } from './ProductReview.js';
 import { ReviewValue } from './ReviewValue.js';
@@ -353,7 +354,9 @@ export function Review({
                   : s.state === 'review_ready'
                     ? reviewable.length || qualified.length
                       ? 'Inspect source evidence, then make an explicit human decision in Reviewable fields.'
-                      : 'Inspect retained evidence and diagnostics to identify what is missing.'
+                      : s.proposal_count
+                        ? 'Inspect the specific unresolved interpretations in Reviewable fields.'
+                        : 'Preparation produced no product claims to review. Sources and Diagnostics show the acquisition and qualification results.'
                     : s.state === 'approved'
                       ? 'A separate confirmed finalization action is available in Reviewable fields.'
                       : s.state === 'review_deferred'
@@ -803,11 +806,13 @@ function JobPage({
   client,
   authored = false,
   initialSection,
+  inspect,
 }: {
   id: string;
   client: OperatorApi;
   authored?: boolean;
   initialSection?: ReviewSection | 'reviewable';
+  inspect?: boolean;
 }) {
   const [job, setJob] = useState<OperatorJobDetail>();
   const [section, setSection] = useState<ReviewSection | 'reviewable' | 'authored'>(
@@ -875,6 +880,28 @@ function JobPage({
       setStarting(false);
     }
   }
+  // An inspection link renders the same component without mutation actions.
+  // The hosting service must independently deny writes. Navigation is never authorization.
+  if (inspect)
+    return (
+      <>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !job ? (
+          <p>Loading persisted job…</p>
+        ) : job.prepared_consumer_review && !job.historical_review && !job.replay_inspection ? (
+          <PreparedConsumerReview
+            key={job.summary.id}
+            job={job}
+            client={client}
+            onUpdated={setJob}
+            inspect
+          />
+        ) : (
+          <p>No current scope is available for inspection.</p>
+        )}
+      </>
+    );
   return (
     <>
       {error && <p role="alert">{error}</p>}
@@ -992,6 +1019,9 @@ function JobPage({
             <section>
               <h2>Reviewable fields</h2>
               <p>Candidate projection is not available; no product approval action is available.</p>
+              {job.prepared_consumer_review && (
+                <PreparedConsumerReview job={job} client={client} onUpdated={setJob} />
+              )}
             </section>
           )}
           {section === 'sources' && !replay && (
@@ -1135,7 +1165,7 @@ export default function App({ client = api }: { client?: OperatorApi }) {
       setPending(false);
     }
   }
-  const jobRoute = /^#\/jobs\/([^/]+)(?:\/(authored))?$/.exec(route);
+  const jobRoute = /^#\/jobs\/([^/]+)(?:\/(authored|inspect|reviewable))?$/.exec(route);
   const replayRoute =
     /^#\/inspection\/([a-z0-9.-]+)(?:\/(reviewable|evidence|sources|unresolved|diagnostics))?$/.exec(
       route,
@@ -1147,12 +1177,14 @@ export default function App({ client = api }: { client?: OperatorApi }) {
       <header>
         <a
           className="brand"
-          href={replayRoute ? '/replays' : '#/'}
+          href={jobRoute?.[2] === 'inspect' ? route : replayRoute ? '/replays' : '#/'}
           onClick={() => setInput(emptyIntake())}
         >
           Expedition <span>Ingestion Admin</span>
         </a>
-        {replayRoute ? (
+        {jobRoute?.[2] === 'inspect' ? (
+          <strong>Read-only evidence</strong>
+        ) : replayRoute ? (
           <nav>
             <a href="/replays">Feature replay list</a>
           </nav>
@@ -1179,7 +1211,12 @@ export default function App({ client = api }: { client?: OperatorApi }) {
             id={id}
             client={client}
             authored={jobRoute?.[2] === 'authored'}
-            initialSection={replayRoute?.[2] as ReviewSection | 'reviewable' | undefined}
+            inspect={jobRoute?.[2] === 'inspect'}
+            initialSection={
+              jobRoute?.[2] === 'reviewable'
+                ? 'reviewable'
+                : (replayRoute?.[2] as ReviewSection | 'reviewable' | undefined)
+            }
           />
         ) : route === '#/batches/new' ? (
           <BatchCreate client={client} />

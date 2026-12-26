@@ -925,6 +925,20 @@
         "title": {
           "type": "string"
         },
+        "publication_text": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "prefixItems": [
+              { "type": "integer", "minimum": 1 },
+              { "type": "integer", "minimum": 1 },
+              { "type": "string", "minLength": 1 }
+            ]
+          }
+        },
         "page_count": {
           "type": "integer",
           "minimum": 0
@@ -987,6 +1001,7 @@
                   "malformed_html_structure",
                   "table_extraction_unsupported",
                   "partial_table_extraction",
+                  "order_pages_only",
                   "unsupported_embedded_content",
                   "pdf_unsupported",
                   "source_unavailable",
@@ -2780,10 +2795,12 @@
             "target": {
               "enum": [
                 "electrical.output_current_a",
+                "electrical.continuous_current_a",
                 "electrical.input_current_a",
                 "electrical.charge_current_a",
                 "electrical.discharge_current_a",
                 "electrical.output_voltage_v",
+                "electrical.connected_battery_voltage_range_v",
                 "electrical.input_voltage_v",
                 "electrical.operating_power_w",
                 "electrical.output_power_w",
@@ -2927,6 +2944,8 @@
                       "enum": [
                         "electrical.input_voltage_v",
                         "electrical.output_voltage_v",
+                        "electrical.connected_battery_voltage_range_v",
+                        "electrical.frequency_hz",
                         "battery.charging_voltage_range_v",
                         "battery.float_voltage_range_v"
                       ]

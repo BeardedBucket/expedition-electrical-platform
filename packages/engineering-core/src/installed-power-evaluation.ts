@@ -298,6 +298,7 @@ export const evaluateInstalledPowerTopology = (
     // in Phase 5. Explicit connection witnesses are checked for every category.
     if (
       binding.connection_verification ||
+      binding.connection_verification_required ||
       (connection?.conductors.some((c) => c.physical_point_ids.length === 0) &&
         connection.observed_point_ids.length)
     ) {
@@ -346,7 +347,9 @@ export const evaluateInstalledPowerTopology = (
         result.status,
         'physical_connection_verification',
         result.reason,
-        { binding, connection },
+        // A fitted witness can outlive its source-owned port interpretation.
+        // Keep the unresolved decision portable when there is no connection view.
+        { binding, connection: connection ?? null },
         factIds,
         proof ? [proof.assumption_id] : [],
       );

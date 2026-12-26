@@ -124,6 +124,7 @@ export type DiagnosticCode =
   | 'malformed_html_structure'
   | 'table_extraction_unsupported'
   | 'partial_table_extraction'
+  | 'order_pages_only'
   | 'unsupported_embedded_content'
   | 'pdf_unsupported'
   | 'source_unavailable'
@@ -216,6 +217,8 @@ export interface ExtractedDocument {
   readonly warnings: readonly CaptureIssue[];
   readonly diagnostics?: readonly ExtractionDiagnostic[];
   readonly page_count?: number;
+  /** Page, PDF item ordinal and literal. Publication attribution only. */
+  readonly publication_text?: readonly (readonly [number, number, string])[];
   readonly extractor?: string;
   readonly extractor_version?: string;
 }

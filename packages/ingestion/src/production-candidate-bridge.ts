@@ -44,7 +44,15 @@ import { composeAdjudicatedProfile } from './engineering-profile-adjudication.js
 import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import { hasScopedHtmlSupply } from './html-supply-applicability.js';
 import { hasScopedPdfDcOutput } from './pdf-layout-qualification.js';
-import { readPdfPublisherEvidence } from './pdf-publisher-evidence.js';
+import { readPdfPublisherEvidence, readPdfEditionIssuer } from './pdf-publisher-evidence.js';
+import {
+  hasPublicationResolution,
+  publicationFor,
+  publicationRestrictionFor,
+  resolvePublications,
+  type PublicationEvidence,
+} from './publication-resolution.js';
+import type { DocumentExtractionArtifact } from './production-contracts.js';
 import { NATIVE_SUPPLY_MINIMUM_REVISION } from './native-model-review.js';
 import { isProductionPvComposition } from './production-pv-composition.js';
 import {
@@ -55,18 +63,8 @@ import {
 import { isProductionComponentStructure } from './production-component-structure.js';
 
 export interface ProductionCandidateBridgeInput {
-  readonly preparation_revision?:
-    | 'engineering-ingestion-contract.v5'
-    | 'engineering-ingestion-contract.v6'
-    | 'engineering-ingestion-contract.v7'
-    | 'engineering-ingestion-contract.v8'
-    | 'engineering-ingestion-contract.v9'
-    | 'engineering-ingestion-contract.v10'
-    | 'engineering-ingestion-contract.v11'
-    | 'engineering-ingestion-contract.v12'
-    | 'engineering-ingestion-contract.v13'
-    | 'engineering-ingestion-contract.v14'
-    | 'engineering-ingestion-contract.v15';
+  readonly preparation_revision?: import('./preparation-revision.js').PreparationRevision;
+  readonly document_extractions?: readonly DocumentExtractionArtifact[];
   readonly intake: ProductIntake;
   readonly captures: readonly SourceCaptureArtifact[];
   readonly source_acquisitions: readonly SourceAcquisitionArtifact[];
@@ -82,6 +80,7 @@ export interface ProductionProjectionDiagnostic {
 }
 
 export interface ProductionCandidateBridgeResult {
+  readonly publications?: readonly PublicationEvidence[];
   readonly candidate?: ProductCandidate;
   readonly proposals: readonly SemanticProposal[];
   readonly qualified_facts: readonly QualifiedFactArtifact[];
@@ -172,6 +171,7 @@ const acquisitionFor = (
 const projectSource = (
   fact: QualifiedFactArtifact,
   input: ProductionCandidateBridgeInput,
+  publications: readonly PublicationEvidence[] | undefined,
 ): { readonly source?: ProductSource; readonly reason?: string } => {
   const capture = captureFor(fact, input.captures);
   const acquisition = acquisitionFor(fact, input.source_acquisitions);
@@ -194,9 +194,18 @@ const projectSource = (
     (isSeed && acquisition.officiality !== 'official')
   )
     return { reason: 'capture is not an authoritative official acquisition source' };
+  const progressive =
+    hasPublicationResolution(input.preparation_revision) ||
+    input.preparation_revision === 'engineering-ingestion-contract.v17' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v18' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v19' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v21' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v20';
   const publicationBound =
+    progressive ||
     input.preparation_revision === 'engineering-ingestion-contract.v14' ||
-    input.preparation_revision === 'engineering-ingestion-contract.v15';
+    input.preparation_revision === 'engineering-ingestion-contract.v15' ||
+    input.preparation_revision === 'engineering-ingestion-contract.v16';
   const claim = applicableIdentity(
     fact,
     input.intake,
@@ -211,30 +220,75 @@ const projectSource = (
       publicationBound,
   );
   if (!claim) return { reason: 'fact does not establish exact target applicability' };
-  const publisher =
-    capture.source_provenance?.publisher ??
-    (publicationBound ? readPdfPublisherEvidence(fact, input.intake.manufacturer) : undefined);
-  if (typeof publisher !== 'string' || !publisher.trim())
-    return { reason: 'capture has no supported publisher metadata' };
   const uri = capture.final_uri ?? capture.requested_uri;
+  const publication = publications && publicationFor(fact, publications);
+  const restrictions = publication && publicationRestrictionFor(fact, publication);
+  if (restrictions?.length)
+    return {
+      reason:
+        'Resolve the applicable publication restriction before using this assertion. ' +
+        restrictions.map((w) => w.locator + ' ' + w.text).join(' '),
+    };
+  if (publications && !publication?.publisher)
+    return {
+      reason:
+        publication?.issue ??
+        'The exact model, capture, acquisition and publication scope are not bound to this fact.',
+    };
+  const publisher =
+    publication?.publisher ??
+    capture.source_provenance?.publisher ??
+    (publicationBound
+      ? readPdfPublisherEvidence(
+          fact,
+          input.intake.manufacturer,
+          progressive ? uri : undefined,
+          input.preparation_revision === 'engineering-ingestion-contract.v19' ||
+            input.preparation_revision === 'engineering-ingestion-contract.v21' ||
+            input.preparation_revision === 'engineering-ingestion-contract.v20',
+          input.preparation_revision === 'engineering-ingestion-contract.v21',
+        )
+      : undefined);
+  if (typeof publisher !== 'string' || !publisher.trim())
+    return {
+      reason: progressive
+        ? `Identify the publisher that issued this exact document for ${claim.model ?? claim.manufacturer_part_number}. Cite its printed publisher mark or an independently bound manufacturer publication reference for ${uri ?? 'this capture'} (${capture.content_digest ?? 'digest absent'}). The official acquisition alone does not identify the publisher.`
+        : 'capture has no supported publisher metadata',
+    };
   if (!uri || !capture.retrieved_at)
     return { reason: 'capture has no usable URI or retrieval timestamp' };
+  const edition =
+    input.preparation_revision === 'engineering-ingestion-contract.v21'
+      ? readPdfEditionIssuer(fact, input.intake.manufacturer, uri)
+      : undefined;
+  if (
+    edition &&
+    (edition.model !== input.intake.product_model ||
+      edition.publisher !== publisher ||
+      (capture.document_revision && capture.document_revision !== edition.edition))
+  )
+    return { reason: 'The printed issuer, edition or model conflicts with this capture.' };
+  const revision = capture.document_revision ?? publication?.edition ?? edition?.edition;
   const role = isSeed ? 'product_page' : (candidate?.role ?? 'unknown');
+  // A model-bound page label can identify the place of publication. It
+  // cannot establish manufacturer authority or verify an intake MPN.
+  const siteOnly = publication?.basis === 'source_declared_site_name';
   return {
     source: {
       schema_version: '1.0',
       id: `production-source.${artifactDigest(capture).slice(7, 31)}`,
       uri,
-      source_type: sourceType(role),
-      authority:
-        role === 'product_page'
+      source_type: siteOnly ? 'other' : sourceType(role),
+      authority: siteOnly
+        ? 'unknown'
+        : role === 'product_page'
           ? 'manufacturer_product'
           : role === 'support_article'
             ? 'manufacturer_support'
             : 'manufacturer_technical',
       publisher,
       retrieved_at: capture.retrieved_at,
-      ...(capture.document_revision ? { document_revision: capture.document_revision } : {}),
+      ...(revision ? { document_revision: revision } : {}),
       ...(capture.publication_date ? { publication_date: capture.publication_date } : {}),
       ...(capture.content_digest ? { content_hash: capture.content_digest } : {}),
       applicability: 'direct_identity',
@@ -247,6 +301,9 @@ const projectSource = (
 export const buildProductionProductCandidate = (
   input: ProductionCandidateBridgeInput,
 ): ProductionCandidateBridgeResult => {
+  const publications = hasPublicationResolution(input.preparation_revision)
+    ? resolvePublications(input)
+    : undefined;
   const interpretation = buildReviewedSemanticInterpretation({
     preparation_revision: input.preparation_revision,
     intake: input.intake,
@@ -275,6 +332,14 @@ export const buildProductionProductCandidate = (
     const reviewed = interpretationByProposal.get(proposal.id);
     const useHumanMapping = reviewed?.state === 'human_mapped';
     const effectiveTarget = useHumanMapping ? reviewed.target! : proposal.target;
+    if (effectiveTarget === 'protection.nominal_current') {
+      nonProjected.push({
+        proposal_id: proposal.id,
+        reason:
+          'Confirm the protection device and nominal marking in the protection observation review. A nominal choice cannot establish continuous duty, interruption or fitted application.',
+      });
+      continue;
+    }
     const effectiveValue = useHumanMapping ? reviewed.value : proposal.proposed_value;
     const effectiveDisposition = useHumanMapping ? 'mapped' : proposal.disposition;
     const disposition =
@@ -336,7 +401,7 @@ export const buildProductionProductCandidate = (
               : 'Conditional bank rule lacks the exact canonical part identity.';
           break;
         }
-        const sourceResult = projectSource(fact, input);
+        const sourceResult = projectSource(fact, input, publications);
         if (!sourceResult.source) {
           reason = sourceResult.reason;
           break;
@@ -430,7 +495,7 @@ export const buildProductionProductCandidate = (
           reason = 'generic semantic rule or source assertion changed';
           break;
         }
-        const sourceResult = projectSource(fact, input);
+        const sourceResult = projectSource(fact, input, publications);
         if (!sourceResult.source) {
           reason = sourceResult.reason;
           break;
@@ -460,7 +525,14 @@ export const buildProductionProductCandidate = (
                   input.preparation_revision === 'engineering-ingestion-contract.v12' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v13' ||
                   input.preparation_revision === 'engineering-ingestion-contract.v14' ||
-                  input.preparation_revision === 'engineering-ingestion-contract.v15'
+                  input.preparation_revision === 'engineering-ingestion-contract.v15' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v16' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v17' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v18' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v19' ||
+                  hasPublicationResolution(input.preparation_revision) ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v21' ||
+                  input.preparation_revision === 'engineering-ingestion-contract.v20'
                     ? ['battery type']
                     : []),
                 ].includes(p.metadata.source_label?.trim().toLowerCase() ?? ''),
@@ -505,7 +577,7 @@ export const buildProductionProductCandidate = (
       const reviewedContext = reviewedSemanticContext(fact, input.facts, input.source_acquisitions);
       if (useHumanMapping && reviewed.human_mapping) {
         const preview = previewHumanMapping(fact, reviewed.human_mapping);
-        const sourceResult = projectSource(fact, input);
+        const sourceResult = projectSource(fact, input, publications);
         if (!sourceResult.source) {
           reason = sourceResult.reason;
           break;
@@ -562,7 +634,7 @@ export const buildProductionProductCandidate = (
         reason = 'source label has no matching canonical mapping';
         break;
       }
-      const sourceResult = projectSource(fact, input);
+      const sourceResult = projectSource(fact, input, publications);
       if (!sourceResult.source) {
         reason = sourceResult.reason;
         break;
@@ -970,6 +1042,7 @@ export const buildProductionProductCandidate = (
   }
   return {
     ...(candidate ? { candidate } : {}),
+    ...(publications ? { publications } : {}),
     proposals: orderedProposals,
     qualified_facts: qualifiedFacts,
     projected_proposal_ids: projected,

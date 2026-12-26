@@ -56,6 +56,7 @@ export interface SnapshotStore {
 
 export interface ProductionSourceCaptureRequest extends CaptureRequest {
   readonly capture_id: string;
+  readonly public_table_model?: string;
   readonly retention_status: RetentionStatus;
   readonly expected_content?: readonly ExpectedContentAssertion[];
   readonly source_provenance?: JsonObject;
@@ -122,7 +123,69 @@ const looksLikePdf = (bytes: Uint8Array): boolean =>
 const looksLikeHtml = (text: string): boolean =>
   /<!doctype html|<html[\s>]|<head[\s>]|<body[\s>]|<main[\s>]|<div[\s>]/i.test(text);
 
-const challengeReason = (html: string): SourceCaptureReason | undefined => {
+// A storefront can include a translated form error in inert JSON on
+// every public page. Check already captured complete content only. Require
+// an exact public model row, and preserve the challenge when a prompt is
+// actually present or the configuration is executable or malformed.
+function publicModelTable(html: string, model: string) {
+  let exact = false,
+    prompt = false,
+    config = false;
+  const human = /\brobot\b|human verification|verify you are human/i;
+  const text = (n: HtmlNode): string =>
+    'value' in n ? n.value : 'childNodes' in n ? n.childNodes.map(text).join(' ') : '';
+  function visit(node: HtmlNode, publicArea: boolean) {
+    if ('value' in node) {
+      if (human.test(node.value) || /\bcaptcha\b/i.test(node.value)) prompt = true;
+      return;
+    }
+    if (!('tagName' in node)) return;
+    const attrs = Object.fromEntries(node.attrs.map((a) => [a.name, a.value]));
+    if (node.attrs.some((a) => human.test(a.value))) prompt = true;
+    if (node.tagName === 'script') {
+      if (human.test(text(node))) {
+        try {
+          if (!attrs.type || /(?:module|javascript|ecmascript)/i.test(attrs.type)) {
+            prompt = true;
+            return;
+          }
+          const data: unknown = JSON.parse(text(node));
+          if (data && typeof data === 'object' && /captcha/i.test(text(node))) config = true;
+          else prompt = true;
+        } catch {
+          prompt = true;
+        }
+      }
+      return;
+    }
+    if (node.tagName === 'style') return;
+    const visible =
+      publicArea &&
+      !isChromeOrAuthUi(node) &&
+      !('hidden' in attrs) &&
+      attrs['aria-hidden'] !== 'true' &&
+      !/display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs.style ?? '');
+    if (visible && node.tagName === 'tr') {
+      const row = node.childNodes.filter(
+        (n): n is HtmlElement => 'tagName' in n && ['td', 'th'].includes(n.tagName),
+      );
+      if (
+        row.length === 2 &&
+        /^(?:model|sku):?$/i.test(text(row[0]!).trim()) &&
+        text(row[1]!).trim() === model
+      )
+        exact = true;
+    }
+    for (const c of node.childNodes) visit(c, visible);
+  }
+  for (const n of parse(html).childNodes) visit(n, true);
+  return exact && config && !prompt && hasSubstantivePublicContent(html);
+}
+
+const challengeReason = (
+  html: string,
+  complete?: { html: string; model: string },
+): SourceCaptureReason | undefined => {
   if (
     hasAny(html, ['cf-browser-verification', 'cf-chl-', '/cdn-cgi/challenge-platform']) ||
     (hasAll(html, ['cloudflare', 'checking your browser']) && hasAny(html, ['ray id', 'cf-ray']))
@@ -134,7 +197,8 @@ const challengeReason = (html: string): SourceCaptureReason | undefined => {
   }
   if (
     hasAny(html, ['captcha', 'hcaptcha', 'recaptcha']) &&
-    hasAny(html, ['verify you are human', 'human verification', 'robot'])
+    hasAny(html, ['verify you are human', 'human verification', 'robot']) &&
+    !(complete && publicModelTable(complete.html, complete.model))
   ) {
     return {
       code: 'challenge_detected',
@@ -361,6 +425,7 @@ const evaluateExpectedContent = (
 const classifySuccessfulCapture = (
   source: CapturedSource,
   expectedContent: readonly ExpectedContentAssertion[],
+  model?: string,
 ): ContentClassification => {
   if (source.body.bytes.byteLength === 0) {
     return {
@@ -451,7 +516,12 @@ const classifySuccessfulCapture = (
     const plainText = stripHtml(inspectionText);
     const words = plainText.length ? plainText.split(/\s+/).length : 0;
     const htmlReason =
-      challengeReason(normalized) ??
+      challengeReason(
+        normalized,
+        model && source.body.bytes.byteLength <= AUTH_HTML_LIMIT_BYTES
+          ? { html: source.body.text ?? new TextDecoder().decode(source.body.bytes), model }
+          : undefined,
+      ) ??
       authenticationReason(
         source.body.text ?? new TextDecoder().decode(source.body.bytes),
         source.body.bytes.byteLength,
@@ -726,6 +796,7 @@ export const captureSourceForProduction = async (
   const classification = classifySuccessfulCapture(
     transport.source,
     request.expected_content ?? ([] as const),
+    request.public_table_model,
   );
   const combinedReasons = [...transportReasons, ...classification.reasons];
   let disposition = classification.disposition;

@@ -254,6 +254,7 @@ export function evaluateInstalledPv(
   scenario: InstalledPvScenario,
   evaluationContext?: EngineeringEvaluationContext,
   currentTerminalRatings = true,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission = true,
 ) {
   const binding = bindInstalledPv(input, catalog, scenario, evaluationContext);
   return {
@@ -264,6 +265,7 @@ export function evaluateInstalledPv(
       evaluationContext,
       undefined,
       currentTerminalRatings,
+      currentRatingDuty,
     ),
   };
 }
@@ -278,6 +280,7 @@ export function replayInstalledPv(
       b.scenario,
       evaluationContext,
       raw.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
+      raw.passport.input.requirements.functional_engineering?.duty_binding ?? false,
     );
   if (serializePassportValue(raw) !== serializePassportValue(replayed))
     throw new Error('Installed PV exact replay mismatch');

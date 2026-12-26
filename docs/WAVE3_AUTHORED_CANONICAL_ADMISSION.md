@@ -10,7 +10,13 @@ decisions stay in the job.
 ## Attach a source interpretation
 
 Use the operator's configured `INGESTION_JOB_ROOT` after preparing the job
-with retained source. Run `node scripts/import-authored-source.mjs preview
+with retained source. Run `node scripts/import-authored-source.mjs comparisons
+JOB_ID` to find same-product prior jobs, their distinct capture identities and
+any current capture with identical retained bytes. Review the edition, locator,
+meaning, port and conditions before choosing a comparison. Earlier prepared
+profiles can inform a fresh draft. An earlier authored candidate offers a
+versioned `selectable_comparison` for explicit inclusion in `supporting_jobs`.
+Discovery is read-only. Run `node scripts/import-authored-source.mjs preview
 JOB_ID INPUT.json` from the repository. The JSON file contains `proposal`
 in the existing `authored-draft-proposal.v1` format and, when applicable, a
 `supporting_jobs` array of retained job IDs and versions. Each proof binds

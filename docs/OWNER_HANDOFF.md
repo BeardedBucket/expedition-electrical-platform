@@ -1,0 +1,128 @@
+# Private owner handoffs
+
+Before returning work to the owner, create a fresh run under
+`review-archive/runs/<run>/`. Put exactly `OWNER_REVIEW.md` and
+`OWNER_REVIEW.zip` under that run's `handoff/`. Keep build plans, work files
+and receipts elsewhere in the run. Use a distinct run even for a blocker,
+decision request or recovery of a previous return. Keep all previous runs.
+
+Start the Markdown title with `# INCOMPLETE ` while any milestone obligation
+remains open. A handoff records the current scope and resume state. The
+[engineering-first directive](ENGINEERING_INPUT_DEVELOPMENT.md) owns the
+single acceptance gate. Continue work before returning if there is an authorized
+next step.
+
+## Prepare the inspection inputs
+
+The ZIP is the single ChatGPT upload. It includes the identical Markdown,
+`REVIEW_DATA.json`, `MANIFEST.json` and current `evidence/` and `continuation/`
+payloads. Put the evidence needed to inspect each material claim inside the ZIP.
+Use plain inline Markdown links with relative package paths and `#/<pointer>`
+for optional JSON destinations. HTTPS links can identify authoritative sources
+or hosted results. Archive locations embedded in original receipts are historical
+provenance. Give each relied-on receipt a portable locator. Keep full restricted
+source publications in the private project archive under its licensing policy.
+
+Use a JSON build plan in the new run. Set `head` and `tree` to the exact current
+checkout. List `checkpoints` with the exact `head` and `tree` of each result,
+including the current checkout. Use `status` of `INCOMPLETE` or `COMPLETE` and
+`markdown` for the project-relative Markdown input. Each `artifacts` row needs
+`path` within the ZIP, project-relative `source`, `kind`, and the producing
+`head` and `tree`. Use `recovered` for original bytes, `rerun` for a new
+execution and `derived` for an inspection projection or newly authored summary.
+Record input identity separately when deriving a projection. Use `sha256` to
+pin a known input digest. In `sections`, give each row a unique `id`, a package
+`path` and its RFC 6901 `pointer`. Use an empty pointer for the whole artifact.
+Include at least `results`, `validation`, `holds`, `resume` and `authority`.
+
+Package the actual execution, source and authority receipts required to inspect
+the results. State what each later remediation or rerun validates. Record the
+remaining evidence and authorized resume steps in `continuation/`, including
+exact checkout and draft identity and boundaries on writes or verification.
+
+For each affected milestone, include the evidence required by
+[Architecture Regression Prevention](ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention)
+inside this same ZIP. Link each changed meaning and its owner to the rationale,
+dependency changes, minimum evidence by stage, affected and preserved decision
+IDs, unfamiliar examples, permanent tests and validation receipts. Explain
+inapplicable checks. Flag any missing proof and carry limitations, holds and
+specific retests into `continuation/`. Verify these links and inspect the
+coverage before reporting completion. A valid archive alone cannot establish
+engineering acceptance.
+
+## Build and independently verify
+
+From the consolidated checkout on Windows, use Python 3 and the existing Node
+archive directory validator. Use `python3` on macOS or Linux.
+
+```powershell
+python -B scripts/owner_review.py build ../review-archive/runs/<run> ../review-archive/runs/<run>/PLAN.json
+python -B scripts/owner_review.py verify ../review-archive/runs/<run>/handoff --head <head> --tree <tree>
+```
+
+The builder checks the checkout and archive boundary and the trees of the
+recorded commits. It retains portable provenance and verifies the staged pair
+before creating the final pair. Run the distinct readback command against the
+finished pair. It verifies folder membership, byte-identical Markdown, ZIP CRCs,
+all manifest sizes and SHA-256s, and each portable evidence path and JSON Pointer.
+The manifest inventories all members except itself. The SHA-256 of the whole
+ZIP covers the manifest. Capture the verification output outside `handoff/`.
+
+Return clickable links to both files, their containing folder, byte lengths,
+SHA-256 values and verification totals. Repair failed validation in a fresh run
+before handing work back. If packaging remains blocked, report the exact blocker
+and mark the handoff incomplete.
+
+## Blind qualification handoffs
+
+Seal a separate INCOMPLETE freeze handoff before receiving blind inputs.
+Use the exact verified signed checkout and completed builds. In the private
+run write workflow settings with version `blind-workflow-settings.v1` and
+explicit `acquisition`, `review` and `configuration` descriptions. Set
+`automatic_model` and `review_model` to null for stages that use no model.
+For model-assisted stages, record the provider, exact identifier, parameters
+and SHA-256 of the pinned prompt. Keep credentials and expected answers out
+of the package.
+
+```powershell
+python -B scripts/owner_review.py freeze ../review-archive/runs/<run> ../review-archive/runs/<run>/BLIND_WORKFLOW_SETTINGS.json --products 24 --scenarios 6
+```
+
+Use the agreed population counts for the milestone. The command verifies the
+signature and clean checkout and records the tree, inventory hashes, toolchain,
+builds and workflow settings. If only handoff or documentation tooling
+changed after the runtime builds, pass the full signed producing commit as
+`--built-head`; the recorder checks for unchanged runtime inputs and stamps
+both checkpoints. Include `BLIND_FREEZE.json` as
+`evidence/BLIND_FREEZE.json` with `blind_qualification` set to version
+`blind-qualification.v1` and stage `awaiting_inputs` in the build plan.
+
+Keep the frozen receipt and evaluation setup fixed after the owner supplies
+inputs. A subsequent `first_pass_sealed` handoff points to a
+`blind-first-pass.v1` receipt at `blind_qualification.first_pass`. Bind
+the original freeze SHA-256, population counts, input manifest and its
+SHA-256, and declare `expected_answers_seen` false. Provide four different
+ZIP evidence members in `outputs` for `automatic`, `review_effort`,
+`isolated_authority`, and `connected_engineering`. Preserve the first-pass
+pair before receiving the owner comparison. A `compared` handoff also
+points to a `blind-comparison.v1` receipt with the first-pass SHA-256 and
+remaining blind hold count. The builder requires that comparison and zero
+blind holds for a newly created COMPLETE handoff. The existing single
+acceptance gate and independent authority still govern the milestone.
+Earlier sealed packages stay independently verifiable.
+
+## Logical design and installation evidence
+
+For affected products include the logical endpoint inventory by capture, first missing premise, decision IDs and continuation tests for logical design, operational engineering, physical installation and fitted verification. Preserve proposed, executed and authority-held counts separately. Show independent mission results across physical and fitted changes.
+
+For a request-led design include the original requests and project-only controls, all permitted positions and publication alternatives, generated role witnesses, auxiliary endpoints, provisional calculations, unbound obligations and the first missing premise per decision. Keep the owner-specified topology distinct from what construction actually materialized. Report apparent or real losses by ID without crediting a removed row.
+
+## Optional interpretation evidence
+
+When affected, include the deterministic freeze, request identities, paired results, rejection reasons, control ablations, exact source locators, scoped decisions and unchanged IDs. Retain permitted responses privately with replay instructions. Distinguish scripted controls, deterministic additions, unanswered scope questions, live provider results, actual human actions, approval and independent verification. Report entitlement and excerpt checks, caps including retries, provider attempts, measured cost per useful result where available, missing measurements and the recommendation. Exclude credentials, protected originals and owner keys. Carry forward the single open gate and every outstanding retest.
+
+## Signed checkpoint and continuation evidence
+
+For each authorized publication include the exact parent, head, tree, signed commit list, local validation, remote signature verification and hosted run link and status. Compare the checkout, index and unpublished delta against the latest verified remote checkpoint. When publication was blocked identify the attempted action and keep the recoverable delta separate. Inspect relevant exact-commit hosted results both at handoff and on resume. Carry each pending or failing run with affected commit, link and next action. Correct failures as work progresses. Continue development during asynchronous CI and do not wait solely for CI before returning a development package. Successful exact-head CI, full integrated validation and owner approval remain required before merge.
+
+Use [the checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record) for minimum evidence by stage and for stable decision comparisons. Keep added conditional conclusions, resolved prior unknowns and remaining strict obligations separately auditable.

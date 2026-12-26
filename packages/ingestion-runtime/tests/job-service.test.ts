@@ -39,6 +39,7 @@ import type { IngestionJobStore } from '../src/job-store.js';
 import {
   artifactReference,
   artifactDigest,
+  distributionBinding,
   authoredReviewSnapshot,
   authoredReviewProgress,
   reconcileAuthoredEngineeringScope,
@@ -250,6 +251,7 @@ const service = (storageRoot: string, prepared: ReviewReadyProductionIngest) => 
   const runtime = new IngestionJobService({
     store: new FileIngestionJobStore(storageRoot),
     preparationRequest: () => ({ adapter }),
+    loadCurrentProfiles: async () => [profile],
     prepare: prepareSpy,
     now: () => '2026-09-10T00:00:00.000Z',
   });
@@ -333,6 +335,19 @@ async function accountForFixtureSource(
         'The fictional fixture tests the explicitly authored scope; keep the separate prepared observation out of this approval.',
     })),
   };
+}
+
+// A reviewed acquisition profile licenses its citation label. These
+// fixtures have no printed issuer to substitute for that label.
+function fixtureCitation(prepared: ReviewReadyProductionIngest) {
+  const digest = artifactDigest(prepared.acquisition.seed_capture.artifact);
+  const source = prepared.bridge.publications?.find((row) => row.capture_digest === digest);
+  const binding = distributionBinding(source, prepared.intake.manufacturer);
+  if (!binding || !source?.publisher)
+    throw new Error('Expected the retained distribution evidence');
+  expect(source.publisher).toBe(publisher);
+  expect(source.issuer).toBeUndefined();
+  return { publisher: source.publisher, distribution_binding: binding };
 }
 
 async function admitAuthoredFixture(
@@ -555,6 +570,7 @@ async function admitAuthoredFixture(
   return {
     verified: product.value,
     unverified: previous.value,
+    comparisonFixture: { runtime, store, jobId: job.id, intake: prepared.intake },
     review: {
       publication: prepared.acquisition.seed_capture.source?.body.text,
       proposal,
@@ -694,6 +710,165 @@ async function admitAuthoredHtmlFixture({
 }
 
 describe('authored engineering admission using a synthetic manufacturer', () => {
+  it('requires a disposition for an omitted assertion from a versioned prior review', async () => {
+    const previous = await admitAuthoredHtmlFixture({
+      manufacturer: 'Fictional Bench Storage',
+      model: 'Bank 12',
+      code: 'BANK-12',
+      role: 'battery',
+      format: 'metadata',
+      rows: [
+        ['Battery role', 'Battery'],
+        ['Continuous discharge in the specified mode', '12 A'],
+      ],
+      fields: [
+        ['function', 'supported_function', 'battery', 'text', 'descriptive', 'none'],
+        ['nominal', 'nominal_voltage', 12, 'V', 'nominal', 'bidirectional'],
+        ['capacity', 'capacity', 24, 'Ah', 'nominal', 'bidirectional'],
+        ['service', 'discharge_current', 12, 'A', 'continuous', 'output'],
+      ],
+      ports: [
+        {
+          id: 'pair',
+          label: 'Battery terminals',
+          domain: 'dc',
+          direction: 'bidirectional',
+          source_fact_ids: ['nominal'],
+        },
+      ],
+    });
+    const { runtime, store, jobId, intake: nextIntake } = previous.comparisonFixture;
+    const prior = await store.loadVersioned(jobId);
+    const created = await runtime.createJob(nextIntake);
+    const next = await runtime.prepareJob(created.id);
+    const { version } = await store.loadVersioned(next.id);
+    const proposal = structuredClone(previous.review.proposal);
+    delete proposal.source_coverage;
+    proposal.draft.facts = proposal.draft.facts.filter(
+      (fact) => fact.quantity !== 'discharge_current',
+    );
+    const comparison = [
+      { id: jobId, version: prior.version, purpose: 'source_comparison' as const },
+    ];
+    const { source_coverage: coverage } = await runtime.previewAuthoredDraft(
+      next.id,
+      version,
+      proposal,
+      comparison,
+    );
+    const omitted = coverage.rows.find((row) => row.prior_quantity === 'discharge_current')!;
+    expect(omitted.fact_ids).toEqual([]);
+    expect(coverage.missing).toContain(omitted.assertion);
+    await expect(
+      runtime.importAuthoredDraft(next.id, version, proposal, comparison),
+    ).rejects.toThrow(/omits retained/);
+    await expect(
+      runtime.previewAuthoredSourceInventory(next.id, version, [
+        { ...comparison[0]!, version: '0'.repeat(64) },
+      ]),
+    ).rejects.toThrow(/changed/);
+    proposal.source_coverage = {
+      inventory_digest: coverage.digest,
+      dispositions: coverage.missing.map((assertion) => ({
+        assertion,
+        outcome: 'withheld',
+        rationale: 'The prior scope stays visible for a separate current review.',
+      })),
+    };
+    await runtime.importAuthoredDraft(next.id, version, proposal, comparison);
+    await expect(
+      runtime.importAuthoredDraft(next.id, version, proposal, comparison),
+    ).resolves.toBeDefined();
+    await expect(runtime.importAuthoredDraft(next.id, version, proposal, [])).rejects.toThrow(
+      /stale/,
+    );
+    const saved = (await store.loadVersioned(next.id)).job;
+    expect(saved.authored_draft_imports?.[0]?.source_comparisons?.[0]?.job_id).toBe(jobId);
+    expect(saved.authored_fact_reviews).toBeUndefined();
+    expect(saved.approval).toBeUndefined();
+
+    const oldSource = previous.review.proposal.draft.sources[0]!;
+    const captureAgain = async (suffix: string, code: string, body: string) => {
+      const official_product_uri = oldSource.url + '?capture=' + suffix;
+      const { id } = await runtime.createJob({
+        ...nextIntake,
+        official_product_uri,
+        manufacturer_part_number: code,
+      });
+      const captureRuntime = new IngestionJobService({
+        store,
+        preparationRequest: () => ({
+          adapter: {
+            async capture({ uri }) {
+              return {
+                status: 'success',
+                issues: [],
+                source: { ...source(uri, body), retrieved_at: '2026-10-10T00:00:00Z' },
+              };
+            },
+          },
+          policy: {
+            max_captured_candidates: 0,
+            retention_status: 'retained',
+            snapshot_store: new LocalSnapshotStore(awaitRoot),
+          },
+        }),
+      });
+      await captureRuntime.prepareJob(id);
+      return store.loadVersioned(id);
+    };
+    const awaitRoot = await root();
+    const html = previous.review.publication!;
+    const changed = await captureAgain('changed', 'BANK-12', html + '<!-- revised edition -->');
+    const variant = await captureAgain('variant', 'BANK-12-H', html);
+    const fresh = await captureAgain('fresh', 'BANK-12', html);
+    const discovery = await runtime.discoverSourceComparisons(fresh.job.id, fresh.version);
+    expect(discovery.authority).toBe('comparison_only');
+    const discovered = discovery.candidates.find(({ job_id }) => job_id === jobId)!;
+    expect(discovered.captures[0]).toMatchObject({
+      uri: oldSource.url,
+      same_bytes_in_current: [discovery.captures[0]!.capture],
+    });
+    expect(discovered.captures[0]!.capture).not.toBe(discovery.captures[0]!.capture);
+    expect(
+      discovery.candidates.find(({ job_id }) => job_id === changed.job.id)!.captures[0],
+    ).toMatchObject({ same_bytes_in_current: [] });
+    expect(discovery.candidates.map(({ job_id }) => job_id)).not.toContain(variant.job.id);
+    expect(
+      discovered.authored_assertions[0]!.facts.some(
+        ({ quantity }) => quantity === 'discharge_current',
+      ),
+    ).toBe(true);
+
+    const [newSource] = discovery.captures;
+    const full = structuredClone(previous.review.proposal);
+    delete full.source_coverage;
+    Object.assign(full.draft.sources[0]!, {
+      url: newSource!.uri,
+      retrieved_at: newSource!.retrieved_at,
+    });
+    const chosen = [discovered.selectable_comparison!];
+    const rows = async () =>
+      (await runtime.previewAuthoredDraft(fresh.job.id, fresh.version, full, chosen))
+        .source_coverage.rows;
+    const priorCurrent = (list: Awaited<ReturnType<typeof rows>>) =>
+      list.find(({ prior_quantity }) => prior_quantity === 'discharge_current')!;
+    expect(priorCurrent(await rows()).fact_ids).toEqual(['bank-12.service']);
+    const rating = full.draft.facts.find(({ quantity }) => quantity === 'discharge_current')!;
+    rating.conditions = [{ key: 'ambient_temperature_c', unit: 'degC', value: 25 }];
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    rating.conditions = [];
+    full.draft.sources[0]!.document_revision = 'Different edition label';
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    full.draft.sources[0]!.document_revision = oldSource.document_revision;
+    full.draft.facts = full.draft.facts.filter((fact) => fact.id !== rating.id);
+    expect(priorCurrent(await rows()).fact_ids).toEqual([]);
+    const reread = await store.loadVersioned(fresh.job.id);
+    expect(reread.version).toBe(fresh.version);
+    expect(reread.job.authored_fact_reviews).toBeUndefined();
+    expect(reread.job.approval).toBeUndefined();
+  });
+
   it('binds a published reference nameplate to selection and installed nominal storage', async () => {
     const reference = [
       { key: 'reference_temperature_c', value: 25, unit: 'degC' },
@@ -2352,7 +2527,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
           {
             id: 'charger.publication',
             url: capture.artifact.final_uri!,
-            publisher: intake.manufacturer,
+            ...fixtureCitation(prepared),
             model: intake.product_model,
             retrieved_at: capture.artifact.retrieved_at!,
             content_digest: digest,
@@ -2918,7 +3093,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             {
               id: 'fixture.source',
               url: capture.artifact.final_uri,
-              publisher: intake.manufacturer,
+              ...fixtureCitation(prepared),
               retrieved_at: capture.artifact.retrieved_at,
               content_digest: digest,
               document_revision: null,
@@ -3400,7 +3575,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
             {
               id: 'fixture.source',
               url: capture.artifact.final_uri,
-              publisher: intake.manufacturer,
+              ...fixtureCitation(prepared),
               model: intake.product_model,
               retrieved_at: capture.artifact.retrieved_at,
               content_digest: digest,
@@ -4067,6 +4242,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare,
     });
     const mpnOnly = { ...intake };
@@ -4171,6 +4347,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       finalize: finalizer,
       now: () => '2026-09-10T00:00:00.000Z',
@@ -4217,6 +4394,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       finalize: async () => {
         throw new Error('writer interrupted');
@@ -4332,6 +4510,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => failed,
     });
     const job = await runtime.createJob(intake);
@@ -4348,6 +4527,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => {
         throw new Error('capture unavailable');
       },
@@ -4429,6 +4609,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: () => pending,
     });
     const job = await runtime.createJob(intake);
@@ -4838,6 +5019,7 @@ describe('durable human semantic adjudication', () => {
     const seedRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       now: () => '2026-09-10T00:00:00.000Z',
     });
@@ -4871,6 +5053,7 @@ describe('durable human semantic adjudication', () => {
       new IngestionJobService({
         store: independentStore(),
         preparationRequest: () => ({ adapter }),
+        loadCurrentProfiles: async () => [profile],
         prepare: async () => prepared,
         now: () => '2026-09-10T00:00:00.000Z',
       });
@@ -4908,6 +5091,7 @@ describe('durable human semantic adjudication', () => {
     const seedRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
     });
     const ready = await createReviewReady(seedRuntime);
@@ -4936,10 +5120,12 @@ describe('durable human semantic adjudication', () => {
     const approvalRuntime = new IngestionJobService({
       store: pausingStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
     });
     const decisionRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
     });
     const staleApproval = approvalRuntime.submitApproval(ready.id, approvalFor(ready.preparation));
     await approvalSaveStarted;
@@ -5091,6 +5277,7 @@ describe('durable human semantic adjudication', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       now: () => '2026-09-10T00:00:00.000Z',
     });
@@ -5114,6 +5301,7 @@ describe('durable human semantic adjudication', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
     });
     const ready = await createReviewReady(runtime);

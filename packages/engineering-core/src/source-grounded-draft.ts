@@ -1,5 +1,7 @@
+import { qualifiedEngineeringProperties } from './engineering-property-definitions.js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import schema from '../../../data/schemas/source-grounded-draft.schema.json' with { type: 'json' };
+import { sameEngineeringValue } from './engineering-value.js';
 
 export type DraftValue =
   number | string | boolean | { min: number; max: number } | { x: number; y: number; z: number };
@@ -49,6 +51,33 @@ export interface SourceGroundedDraft {
     id: string;
     url: string;
     publisher: string;
+    /** A retained capture for read-only comparison, never a publication assertion. */
+    publication_pending?: true;
+    /** An independently reviewed distribution mandate carries no editorial
+     * authority. Preserve the exact publication and acquisition even when
+     * the distributor is also the named issuer or the product manufacturer. */
+    distribution_binding?: {
+      manufacturer: string;
+      distributor: string;
+      acquisition_digest: string;
+      publication_digest: string;
+    };
+    /** For an exact printed issuer distinct from the intake label. Authoring
+     * rechecks this contract against the selected retained acquisition. */
+    issuer_binding?: {
+      manufacturer: string;
+      fact_digest: string;
+      publisher_locator: string;
+    };
+    /** Exact site and product label, never a corporate issuer or a grant
+     * of verified distribution. Retain both the SKU and brand witnesses. */
+    site_label_binding?: {
+      manufacturer: string;
+      fact_digest: string;
+      publisher_locator: string;
+      brand_locator: string;
+      sku_locator: string;
+    };
     retrieved_at: string;
     content_digest: string;
     document_revision: string | null;
@@ -77,6 +106,7 @@ export interface SourceGroundedFact {
   quantity: string;
   basis:
     | 'nominal'
+    | 'rated'
     | 'absolute'
     | 'operating'
     | 'continuous'
@@ -118,10 +148,143 @@ export interface SourceGroundedFact {
   context_digest: string;
   conditions: { key: string; value: DraftValue; unit: string }[];
   unresolved_conditions: string[];
+  /** Explanations are display-only. Unresolved legacy holds remain additive. */
+  scope?: {
+    version: 'source-scope.v1';
+    use: 'declared' | 'nominal_reference' | 'nominal_clipping_power';
+    /** A reviewed electrical role on this assertion, never a pin assignment.
+     * Absent in historical releases, which retain their original grouping gate. */
+    electrical_interface?:
+      | 'charge_controller.input'
+      | 'charge_controller.battery'
+      | 'distribution.input'
+      | 'inverter.input';
+    explanations: string[];
+    restrictions: {
+      reason:
+        | 'model_conflict'
+        | 'source_conflict'
+        | 'missing_condition'
+        | 'unresolved_duty'
+        | 'unsupported_use'
+        | 'ambiguous_scope';
+      detail: string;
+    }[];
+  };
   disposition: 'typed_consumer' | 'retained_source_fact' | 'evidence_ambiguity';
   /** Admission can retain the original fact to witness a physical group or
    * other reviewed relationship without releasing its engineering value. */
   engineering_use?: 'source_support_only';
+}
+// The supported function and the direction of the selected rating must agree.
+// A generic discharge limit alone cannot prove an optional load output.
+export function electricalRatingRole(quantity: string, direction: string, domain: string) {
+  if (domain !== 'dc') return;
+  if (
+    direction === 'output' &&
+    (quantity === 'rated_charge_current' || quantity === 'charge_power_limit')
+  )
+    return 'charge_controller.battery' as const;
+  if (direction === 'input') {
+    if (quantity === 'supply_voltage_ceiling') return 'distribution.input' as const;
+    if (quantity === 'continuous_dc_draw' || quantity === 'no_load_current_less_than')
+      return 'inverter.input' as const;
+  }
+  return;
+}
+
+// Structural witnesses (e.g. a terminal drawing) may survive a narrower
+// release. An unsupported rating cannot become a numerical or topology premise
+// through a second projection that happens to recognise its quantity.
+export function restrictedSourceFact(fact: SourceGroundedFact) {
+  const scope = fact.scope;
+  if (scope?.restrictions.length) return true;
+  if (fact.basis !== 'rated' && (!scope || scope.use === 'declared')) return false;
+  return !qualifiedEngineeringProperties.some(
+    (d) =>
+      d.quantities.includes(fact.quantity) &&
+      d.unit === fact.normalized.unit &&
+      d.bases.includes(fact.basis) &&
+      (!scope || scope.use === 'declared' || scope.use === d.functional_scope_guard),
+  );
+}
+export function sourceEvidenceOnly(fact: SourceGroundedFact) {
+  return fact.engineering_use === 'source_support_only' || restrictedSourceFact(fact);
+}
+
+/** A retained restriction cannot supply a competing limit. Nor should
+ * dropping it from a numerical projection turn a genuine source conflict
+ * into permission. Compare within this product and this quantity. Proven
+ * disjoint points (e.g. 12 V vs 24 V) are independent. Never treat absent
+ * conditions as evidence of disjoint scope or pick a more favorable value.
+ * The map contains witness IDs only, never a replacement engineering value. */
+export function heldSourceConflicts(facts: readonly SourceGroundedFact[]) {
+  const result = new Map<string, string[]>();
+  const held = facts.filter((f) => sourceEvidenceOnly(f) || f.disposition === 'evidence_ambiguity');
+  if (!held.length) return result;
+  const separated = (a: DraftValue, b: DraftValue) => {
+    const bounds = (v: DraftValue) =>
+      typeof v === 'number'
+        ? { min: v, max: v }
+        : typeof v === 'object' && 'min' in v
+          ? v
+          : undefined;
+    const left = bounds(a),
+      right = bounds(b);
+    if (left && right) return left.max < right.min || right.max < left.min;
+    if (typeof a === 'boolean' && typeof b === 'boolean') return a !== b;
+    return (
+      typeof a === 'string' &&
+      typeof b === 'string' &&
+      !!a.trim() &&
+      !!b.trim() &&
+      a !== 'unknown' &&
+      b !== 'unknown' &&
+      a !== b
+    );
+  };
+  for (const selected of facts) {
+    if (sourceEvidenceOnly(selected) || selected.disposition === 'evidence_ambiguity') continue;
+    if (
+      typeof selected.normalized.value !== 'number' &&
+      selected.quantity !== 'reference_spectrum' &&
+      !(typeof selected.normalized.value === 'object' && 'min' in selected.normalized.value)
+    )
+      continue;
+    const claims = held.filter((candidate) => {
+      if (
+        candidate.quantity !== selected.quantity ||
+        candidate.normalized.unit !== selected.normalized.unit ||
+        sameEngineeringValue(candidate.normalized, selected.normalized)
+      )
+        return false;
+      if (
+        selected.mode !== candidate.mode &&
+        ![selected.mode, candidate.mode].some((m) => m === 'all' || m === 'unknown')
+      )
+        return false;
+      if (
+        selected.direction !== candidate.direction &&
+        [selected.direction, candidate.direction].every((d) => d === 'input' || d === 'output')
+      )
+        return false;
+      if (
+        selected.electrical_domain !== candidate.electrical_domain &&
+        [selected.electrical_domain, candidate.electrical_domain].every(
+          (d) => d === 'ac' || d === 'dc',
+        )
+      )
+        return false;
+      if (selected.basis !== candidate.basis && !selected.quantity.startsWith('pv_')) return false;
+      return !selected.conditions.some((a) =>
+        candidate.conditions.some(
+          (b) => a.key === b.key && a.unit === b.unit && separated(a.value, b.value),
+        ),
+      );
+    });
+    if (claims.length) result.set(selected.id, claims.map((c) => c.id).sort());
+  }
+  return result;
 }
 const Ajv = Ajv2020 as unknown as new (options: object) => {
   compile(schema: unknown): (value: unknown) => boolean;
@@ -139,6 +302,22 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
     new Set(d.facts.map((f) => f.id)).size !== d.facts.length
   )
     throw Error('Duplicate draft source/fact');
+  for (const f of d.facts) {
+    if (
+      f.scope?.electrical_interface &&
+      (d.version !== 'source-grounded-draft.v2' ||
+        f.scope.use !== 'declared' ||
+        (f.scope.electrical_interface === 'charge_controller.input'
+          ? f.quantity !== 'supported_function' ||
+            !['solarcontroller', 'mppt'].includes(String(f.normalized.value)) ||
+            f.basis !== 'descriptive' ||
+            f.direction !== 'none' ||
+            f.electrical_domain !== 'none'
+          : electricalRatingRole(f.quantity, f.direction, f.electrical_domain) !==
+            f.scope.electrical_interface))
+    )
+      throw Error('Electrical role disagrees with the source rating: ' + f.id);
+  }
   const role = d.product.role_proposal;
   if (
     role &&
@@ -190,7 +369,26 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
   for (const s of d.sources) {
     if (
       s.model !== d.product.model ||
-      s.publisher !== d.product.manufacturer ||
+      (s.publication_pending &&
+        (s.publisher !== 'unresolved' ||
+          d.version !== 'source-grounded-draft.v2' ||
+          !!s.issuer_binding ||
+          !!s.site_label_binding ||
+          !!s.distribution_binding)) ||
+      (s.issuer_binding && s.site_label_binding) ||
+      (s.distribution_binding &&
+        (d.version !== 'source-grounded-draft.v2' ||
+          s.site_label_binding !== undefined ||
+          s.distribution_binding.manufacturer !== d.product.manufacturer ||
+          (!s.issuer_binding &&
+            s.publisher !== s.distribution_binding.distributor &&
+            s.publisher !== d.product.manufacturer))) ||
+      (s.issuer_binding || s.site_label_binding
+        ? d.version !== 'source-grounded-draft.v2' ||
+          (s.issuer_binding ?? s.site_label_binding)!.manufacturer !== d.product.manufacturer
+        : !s.publication_pending &&
+          !s.distribution_binding &&
+          s.publisher !== d.product.manufacturer) ||
       !Number.isFinite(Date.parse(s.retrieved_at)) ||
       new URL(s.url).protocol !== 'https:'
     )
@@ -199,6 +397,8 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
   for (const f of d.facts) {
     if (!d.sources.some((s) => s.id === f.source_id && s.content_digest === f.context_digest))
       throw Error('Missing source ownership or whole-context digest mismatch');
+    // Basis is part of the retained observation. Only a matching engineering
+    // contract can consume it. The schema keeps v1 closed to rated observations.
     const n = f.normalized.value;
     if (typeof n === 'object' && 'min' in n && n.min > n.max) throw Error('Reversed draft range');
     if (new Set(f.conditions.map((c) => c.key)).size !== f.conditions.length)
@@ -308,16 +508,8 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
       f.original.presentation === 'source_value_reconstruction'
     ) {
       const reconstructed: unknown = JSON.parse(f.original.value);
-      if (typeof n === 'object') {
-        if (
-          !reconstructed ||
-          typeof reconstructed !== 'object' ||
-          Array.isArray(reconstructed) ||
-          Object.keys(reconstructed).sort().join(',') !== Object.keys(n).sort().join(',') ||
-          Object.entries(n).some(([k, v]) => (reconstructed as Record<string, unknown>)[k] !== v)
-        )
-          throw Error('Unreproducible reconstructed source value');
-      } else if (reconstructed !== n) throw Error('Unreproducible reconstructed source value');
+      if (!sameEngineeringValue(reconstructed, n))
+        throw Error('Unreproducible reconstructed source value');
     }
   }
   const ports = d.ports ?? [];
@@ -341,7 +533,8 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
             f.direction === port.direction &&
             f.electrical_domain === port.domain &&
             f.normalized.unit === 'V' &&
-            JSON.stringify(f.normalized.value) === JSON.stringify(port.voltage_v) &&
+            !restrictedSourceFact(f) &&
+            sameEngineeringValue(f.normalized.value, port.voltage_v) &&
             !f.unresolved_conditions.length &&
             !f.conditions.length,
         ),
@@ -361,6 +554,7 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
             (f) =>
               f.id === id &&
               f.quantity === 'internal_power_direction' &&
+              !restrictedSourceFact(f) &&
               !f.unresolved_conditions.length,
           ),
       )

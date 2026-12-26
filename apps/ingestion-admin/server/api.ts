@@ -65,6 +65,8 @@ export type OperatorService = Pick<
       | 'engineeringVerificationPreview'
       | 'verifyEngineering'
       | 'authoredSourceBytes'
+      | 'reviewPublication'
+      | 'prepareConsumerDraft'
       | 'reviewAuthoredFacts'
       | 'previewAuthoredProductAdmission'
     >
@@ -405,6 +407,39 @@ export function createOperatorApi(
           );
         }
         throw new RequestError(405, 'Method not allowed.');
+      }
+      const publicationMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/publication-review$/.exec(
+        pathname,
+      );
+      if (publicationMatch) {
+        if (req.method !== 'POST') throw new RequestError(405, 'Method not allowed.');
+        const id = publicationMatch[1]!;
+        if (!validId.test(id) || !service.reviewPublication)
+          throw new RequestError(400, 'Publication review unavailable.');
+        const principal = await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          jobDetail(await service.reviewPublication(id, await jsonBody(req), principal.auditLabel)),
+        );
+      }
+      const consumerDraftMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/prepared-consumer-draft$/.exec(
+        pathname,
+      );
+      if (consumerDraftMatch) {
+        if (req.method !== 'POST') throw new RequestError(405, 'Method not allowed.');
+        const id = consumerDraftMatch[1]!;
+        if (!validId.test(id) || !service.prepareConsumerDraft)
+          throw new RequestError(400, 'Engineering draft preparation unavailable.');
+        // Interpreting scope is reserved to an authorized source reviewer.
+        // The service rechecks the snapshot and derives facts from the job.
+        // This route creates no review decision, approval or verification.
+        await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          jobDetail(await service.prepareConsumerDraft(id, await jsonBody(req))),
+        );
       }
       const authoredReviewMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-fact-review$/.exec(
         pathname,

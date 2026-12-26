@@ -4794,6 +4794,9 @@
         },
         "connection_verification": {
           "$ref": "#/$defs/connection_verification"
+        },
+        "connection_verification_required": {
+          "const": true
         }
       }
     },

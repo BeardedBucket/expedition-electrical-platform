@@ -14,6 +14,9 @@ import { evaluateCanonicalBatteryChargeAcceptance } from '../../engineering-core
 import { batteryAssemblyBasis } from '../../engineering-core/src/conditional-engineering.js';
 import { evaluateComponentCompatibility } from '../../engineering-core/src/component-library.js';
 import { evaluateProductWitness } from '../../engineering-core/src/product-binding-evaluation.js';
+import { evaluateProductSelection } from '../../engineering-core/src/product-selection.js';
+import { constructSystemChoices } from '../../engineering-core/src/system-option-construction.js';
+import { recommendationPolicy } from '../../engineering-core/src/recommendation.js';
 import { qualifiedAcProfile } from '../../engineering-core/src/ac-design-fitting.js';
 import { bindInstalledOperating } from '../../engineering-core/src/installed-operating-bridge.js';
 import type { WholeSystemEvaluationInput } from '../../engineering-core/src/engineering-passport-contracts.js';
@@ -42,6 +45,8 @@ import { designCorrectedPvRequirements } from '../../engineering-core/tests/fixt
 import { verifiedSelectionRequest } from '../../engineering-core/tests/fixtures/selection.js';
 import {
   prepareProductionIngestReview,
+  preparedEngineeringRatings,
+  bindPreparedEngineeringRatings,
   buildProductionSemanticProposals,
   buildDocumentExtractionArtifact,
   buildProductionProductCandidate,
@@ -50,6 +55,7 @@ import {
   qualifyDocumentExtraction,
   reconcileQualifiedFactsForWholeIntake,
   replaySemanticAssertion,
+  publicationBindingReview,
   artifactReference,
   finalizeProductionIngest,
   readEngineeringVerificationPreview,
@@ -62,24 +68,28 @@ import { captureEngineeringProof } from '../../engineering-core/tests/fixtures/e
 import { admitTestProduct, prepareHtmlProduct } from './fixtures/ordinary-product.js';
 
 type Revision = Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'];
-const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?: Revision | true) =>
+const prepare = (
+  options: Parameters<typeof layoutPdfSource>[0] = {},
+  revision?: Revision | true,
+  publisher = 'Independent Example',
+  manufacturer = 'Independent Example',
+) =>
   prepareProductionIngestReview({
     preparation_revision: revision === true ? 'manufacturer-reconciliation.v1' : revision,
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',
       id: 'layout.fixture',
-      manufacturer: 'Independent Example',
+      manufacturer,
       product_model: 'EX-42',
-      manufacturer_part_number: 'ORDER-42',
+      ...(options.splitMatrix ? {} : { manufacturer_part_number: 'ORDER-42' }),
       official_product_uri: 'https://example.test/product',
     },
     adapter: {
       async capture(request) {
         if (request.uri.endsWith('.pdf'))
           return { status: 'success' as const, issues: [], source: layoutPdfSource(options) };
-        const html =
-          '<html><body><script type="application/ld+json">{"@type":"Organization","name":"Independent Example","url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>';
+        const html = `<html><body><script type="application/ld+json">{"@type":"Organization","name":${JSON.stringify(publisher)},"url":"https://example.test/"}</script><main><h1>EX-42</h1><a href="https://example.test/layout.pdf">Specifications</a></main></body></html>`;
         const bytes = new TextEncoder().encode(html);
         return {
           status: 'success' as const,
@@ -100,6 +110,391 @@ const prepare = (options: Parameters<typeof layoutPdfSource>[0] = {}, revision?:
   });
 
 describe('independent PDF layout production mechanisms', () => {
+  it('requires the complete cover axis and preserves independent checks on withdrawal and shutdown', async () => {
+    const read = async (
+      splitMatrix: NonNullable<NonNullable<Parameters<typeof layoutPdfSource>[0]>['splitMatrix']>,
+    ) => {
+      const p = await prepare({ splitMatrix });
+      if (p.status !== 'review_ready') throw Error('Expected prepared matrix');
+      const rows = preparedEngineeringRatings(p);
+      captureEngineeringProof('column-matrix-' + splitMatrix.replaceAll('_', '-'), {
+        rows,
+        proposals: p.proposals,
+        qualified: p.qualified_facts,
+        projected: p.bridge.projected_proposal_ids,
+      });
+      return { p, rows };
+    };
+    const { p, rows } = await read('complete');
+    const draft = bindPreparedEngineeringRatings(
+      p,
+      rows.map((r) => ({ fact_id: r.id })),
+    );
+    expect(draft.facts.find((f) => f.quantity === 'input_current_max')?.normalized.value).toBe(33);
+    expect(draft.facts.find((f) => f.quantity === 'output_power')?.normalized.value).toBe(290);
+    expect(rows).toHaveLength(6);
+    expect((await read('other_cover')).rows).toEqual([]);
+    for (const [shape, withdrawal] of [
+      ['withdraw_current', 'input_current_max'],
+      ['shutdown', 'input_voltage_range'],
+    ] as const) {
+      const next = await read(shape);
+      expect(next.rows.map((r) => r.meaning.quantity).sort()).toEqual(
+        rows
+          .map((r) => r.meaning.quantity)
+          .filter((q) => q !== withdrawal)
+          .sort(),
+      );
+    }
+  });
+  it('replays a wrapped issuer footer without borrowing foreign or conflicting declarations', async () => {
+    async function prepareDirect(
+      footer: 'matching' | 'foreign_site' | 'competing',
+      revision?: Revision,
+    ) {
+      const source = layoutPdfSource({ copyrightFooter: footer, pvReference: 'matched' });
+      return prepareProductionIngestReview({
+        preparation_revision: revision,
+        intake: {
+          schema_version: '1.0',
+          artifact_kind: 'product_intake',
+          id: 'layout.wrapped-copyright',
+          manufacturer: 'Example-Devices',
+          product_model: 'EX-42',
+          manufacturer_part_number: 'ORDER-42',
+          official_product_uri: source.requested_uri,
+        },
+        adapter: {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+        policy: { max_captured_candidates: 0 },
+      });
+    }
+    const accepted = await prepareDirect('matching');
+    expect(accepted.status).toBe('review_ready');
+    if (accepted.status !== 'review_ready') throw Error('Expected ordinary PDF preparation');
+    expect(accepted.preparation_revision).toBe('engineering-ingestion-contract.v19');
+    expect(accepted.bridge.sources[0]?.publisher).toBe('Example-Devices, Inc');
+    expect(
+      accepted.qualified_facts.some(
+        (fact) =>
+          fact.evidence?.filter(({ note }) => note === 'pdf-publisher-copyright.v1').length === 3,
+      ),
+    ).toBe(true);
+    for (const [footer, revision] of [
+      ['matching', 'engineering-ingestion-contract.v18'],
+      ['foreign_site', undefined],
+      ['competing', undefined],
+    ] as const) {
+      const withheld = await prepareDirect(footer, revision);
+      expect(withheld.status).toBe('review_ready');
+      if (withheld.status === 'review_ready') expect(withheld.bridge.sources).toEqual([]);
+    }
+  });
+
+  it('keeps an exact horizontal model schedule reviewable without assuming port or duty', async () => {
+    const prepareDirect = (
+      schedule: 'matching' | 'wrong_model' | 'withdrawn',
+      loadTitle?: string,
+    ) => {
+      const source = layoutPdfSource({ horizontalSchedule: schedule, loadTitle });
+      return prepareProductionIngestReview({
+        intake: {
+          schema_version: '1.0',
+          artifact_kind: 'product_intake',
+          id: 'layout.horizontal-schedule',
+          manufacturer: 'Example Devices',
+          product_model: 'EX-42',
+          official_product_uri: source.requested_uri,
+        },
+        adapter: {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+        policy: { max_captured_candidates: 0 },
+      });
+    };
+    const [exact, wrong, withdrawn] = await Promise.all(
+      (['matching', 'wrong_model', 'withdrawn'] as const).map((s) => prepareDirect(s)),
+    );
+    expect(exact.status).toBe('review_ready');
+    if (exact.status !== 'review_ready') throw Error('Expected ordinary PDF preparation');
+    const voltage = exact.proposals.find((proposal) =>
+      proposal.semantic_assertions?.some(
+        (assertion) =>
+          assertion.rule.interpreter === 'publication-engineering-rating.v2' &&
+          assertion.normalized_value === 120,
+      ),
+    );
+    expect(voltage).toMatchObject({
+      target: 'electrical.input_voltage_v',
+      disposition: 'unresolved',
+    });
+    expect(exact.bridge.projected_proposal_ids).not.toContain(voltage?.id);
+    for (const [heading, count] of [
+      ['EX-42', 2],
+      ['EX-99', 0],
+    ] as const) {
+      const titled = await prepareDirect('matching', heading);
+      if (titled.status !== 'review_ready') throw Error('Expected ordinary PDF preparation');
+      const measurements = titled.proposals
+        .filter((q) => q.disposition === 'mapped')
+        .flatMap((q) => q.semantic_assertions ?? [])
+        .filter((a) => a.normalized_value === 120 || a.normalized_value === 0.9);
+      expect(measurements).toHaveLength(count);
+      expect(
+        measurements.every(
+          (m) =>
+            m.qualifiers.direction === 'input' &&
+            !m.qualifiers.electrical_domain &&
+            !m.qualifiers.rating_basis,
+        ),
+      ).toBe(true);
+    }
+    for (const result of [wrong, withdrawn]) {
+      expect(result.status).toBe('review_ready');
+      if (result.status === 'review_ready') {
+        expect(
+          result.proposals.some((row) =>
+            row.semantic_assertions?.some(
+              (assertion) => assertion.rule.interpreter === 'publication-engineering-rating.v2',
+            ),
+          ),
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('carries exact model-owned source rows through the ordinary reviewer and guarded write without inventing topology', async () => {
+    const rows = [
+      ['SKU', 'OR-31'],
+      ['Nominal input voltage (Side A)', '24 V'],
+      ['Nominal output voltage (Side B)', '12 V'],
+    ] as const;
+    const prepare = (code: string, sourceRows = rows as readonly (readonly [string, string])[]) =>
+      prepareHtmlProduct(
+        'Fictional Converter',
+        code,
+        sourceRows,
+        'Fictional Electrical Works',
+        'table',
+      );
+    const [owned, wrong, withdrawn] = await Promise.all([
+      prepare('OR-31'),
+      prepare('OR-32'),
+      prepare('OR-31', rows.slice(0, 2)),
+    ]);
+    const target = 'electrical.output_voltage_v';
+    const proposed = owned.proposals.find((row) => row.target === target);
+    expect(owned.preparation_revision).toBe('engineering-ingestion-contract.v19');
+    expect(proposed).toMatchObject({
+      disposition: 'mapped',
+      proposed_value: 12,
+      semantic_assertions: [
+        expect.objectContaining({
+          normalized_unit: 'V',
+          qualifiers: {
+            direction: 'output',
+            rating_basis: 'nominal',
+            source_conditions: ['Nominal output voltage (Side B)'],
+          },
+        }),
+      ],
+    });
+    const exact = owned.qualified_facts.find((f) => f.id === proposed?.fact_refs?.[0]?.reference);
+    expect(exact?.evidence).toContainEqual(
+      expect.objectContaining({
+        role: 'value',
+        text: '12 V',
+        locator: expect.objectContaining({ path: expect.stringMatching(/\/tr\[3\]\/cell\[2\]$/) }),
+      }),
+    );
+    for (const input of [wrong, withdrawn])
+      expect(
+        input.proposals.some((row) => row.target === target && row.disposition === 'mapped'),
+      ).toBe(false);
+
+    const root = await mkdtemp(join(tmpdir(), 'expedition-explicit-rating-review-'));
+    try {
+      const { unverified, verified } = await admitTestProduct(owned, root, {
+        approved_fields: [],
+        approved_qualified_value_ids: [proposed!.qualified_value!.id],
+        product_role: 'dc_dc_converter',
+        category: 'dc_dc_converter',
+      });
+      expect(hasCurrentCanonicalVerification(unverified)).toBe(false);
+      expect(hasCurrentCanonicalVerification(verified)).toBe(true);
+      expect(verified.qualified_values).toEqual([expect.objectContaining({ target, value: 12 })]);
+      expect(verified.ports ?? []).toEqual([]);
+      expect(verified.electrical?.output_voltage_v).toBeUndefined();
+      const architecture = verifiedSelectionRequest().generation.candidates[0]!;
+      const role = architecture.required_roles.find(
+        ({ function: kind }) => kind === 'dc_conversion',
+      )!;
+      const scopeGate = (record: ComponentLibraryRecord) =>
+        evaluateProductWitness(architecture, role, record, {
+          interfaces: {},
+          paths: {},
+        }).gates.find((gate) => gate.constraint.kind === 'interface');
+      expect(scopeGate(unverified)?.truth).toBe('UNKNOWN');
+      expect(scopeGate(verified)?.truth).toBe('UNKNOWN');
+    } finally {
+      await rm(root, { recursive: true });
+    }
+  });
+
+  it('offers a guarded discharge draft from a projected rating without defining installed ports', async () => {
+    const rows = [
+      ['SKU', 'PACK-31'],
+      ['Max Continuous Discharge Current', '85 A'],
+      ['Nominal Voltage', '24 V'],
+    ] as const;
+    const prepare = (sourceRows: readonly (readonly [string, string])[]) =>
+      prepareHtmlProduct('Fictional Pack', 'PACK-31', sourceRows, 'Fictional Cell Works', 'table');
+    const prepared = await prepare(rows);
+    const rating = preparedEngineeringRatings(prepared).find(
+      (candidate) => candidate.meaning.quantity === 'discharge_current',
+    );
+    expect(rating?.meaning).toMatchObject({
+      value: 85,
+      basis: 'continuous',
+      review: 'battery_discharge_terminal',
+      conditions: [{ key: 'duty', value: 'continuous', unit: 'text' }],
+    });
+    expect(() => bindPreparedEngineeringRatings(prepared, [{ fact_id: rating!.id }])).toThrow(
+      /exact battery/,
+    );
+    const draft = bindPreparedEngineeringRatings(prepared, [
+      {
+        fact_id: rating!.id,
+        interpretation: {
+          scope: 'battery_discharge_terminal',
+          rationale: 'Synthetic reviewer exercising the guarded preview.',
+        },
+      },
+    ]);
+    expect(draft.facts[0]).toMatchObject({
+      quantity: 'discharge_current',
+      normalized: { value: 85, unit: 'A' },
+      basis: 'continuous',
+      direction: 'output',
+      electrical_domain: 'dc',
+    });
+    const withdrawn = await prepare([rows[0], rows[2]]);
+    expect(
+      preparedEngineeringRatings(withdrawn).some(
+        (candidate) => candidate.meaning.quantity === 'discharge_current',
+      ),
+    ).toBe(false);
+    expect(withdrawn.bridge.candidate?.component_data.qualified_values).toContainEqual(
+      expect.objectContaining({ target: 'electrical.nominal_voltage_v', value: 24 }),
+    );
+  });
+  it('retains the official publisher declaration while binding the exact authored identity', async () => {
+    const options = { ratingMatrix: 'complete' } as const;
+    const official = await prepare(options, undefined, 'Independent Example Corporation');
+    const foreign = await prepare(options, undefined, 'Independent Example Services Corporation');
+    const competing = await prepare(
+      options,
+      undefined,
+      'Independent Example Corporation',
+      'Independent Example Limited',
+    );
+    const row = preparedEngineeringRatings(official).find(
+      ({ meaning }) => meaning.quantity === 'input_current_max',
+    );
+    expect(row).toMatchObject({
+      declared_publisher: 'Independent Example Corporation',
+      source: { publisher: 'Independent Example', model: 'EX-42' },
+    });
+    if (!row) throw Error('Expected an official model-specific rating');
+    expect(bindPreparedEngineeringRatings(official, [{ fact_id: row.id }]).sources).toEqual([
+      row.source,
+    ]);
+    expect(preparedEngineeringRatings(foreign)).toEqual([]);
+    expect(preparedEngineeringRatings(competing)).toEqual([]);
+  });
+
+  it('keeps model-owned input limits and requests exact review of centered AC ratings', async () => {
+    const now = await prepare({ ratingMatrix: 'complete' });
+    const prior = await prepare({ ratingMatrix: 'complete' }, 'engineering-ingestion-contract.v15');
+    const adverse = await Promise.all([
+      prepare({ ratingMatrix: 'wrong_heading' }),
+      prepare({ ratingMatrix: 'unknown_note' }),
+      prepare({ ratingMatrix: 'partial_row' }),
+      prepare({ ratingMatrix: 'wrong_model' }),
+    ]);
+    if (now.status !== 'review_ready' || prior.status !== 'review_ready')
+      throw Error('Expected prepared rating matrix');
+    expect(now.preparation_revision).toBe('engineering-ingestion-contract.v16');
+    const rows = preparedEngineeringRatings(now);
+    const row = (quantity: string) => rows.find(({ meaning }) => meaning.quantity === quantity)!;
+    const maximumInput = row('input_current_max');
+    const voltageInput = row('input_voltage_range');
+    const output = row('output_voltage_tolerance_range');
+    const frequency = row('output_frequency_range');
+    const outputMax = row('output_current_max');
+    const power = row('output_power');
+    expect(maximumInput?.meaning).toMatchObject({ value: 51, basis: 'absolute', domain: 'dc' });
+    expect(voltageInput?.meaning.value).toEqual({ min: 23, max: 31 });
+    for (const candidate of [output, frequency, outputMax, power]) {
+      expect(candidate?.question).toContain('exact selected model');
+      expect(now.proposals.find(({ id }) => id === candidate.proposal_id)?.disposition).toBe(
+        'unresolved',
+      );
+      expect(() => bindPreparedEngineeringRatings(now, [{ fact_id: candidate.id }])).toThrow(
+        'selected model',
+      );
+    }
+    const selection = [maximumInput, voltageInput, output, frequency, outputMax, power].map(
+      (candidate) => ({
+        fact_id: candidate.id,
+        ...(candidate.question
+          ? {
+              interpretation: {
+                scope: 'shared_model_cell' as const,
+                rationale:
+                  'The synthetic source deliberately includes these rows in the same shared output group.',
+              },
+            }
+          : {}),
+      }),
+    );
+    const bound = bindPreparedEngineeringRatings(now, selection);
+    expect(
+      bound.facts.find((fact) => fact.quantity === 'output_voltage_tolerance_range')?.normalized
+        .value,
+    ).toEqual({ min: 135.24, max: 140.76 });
+    expect(
+      bound.facts.find((fact) => fact.quantity === 'output_voltage_nominal')?.normalized.value,
+    ).toBe(138);
+    expect(bound.facts.find((fact) => fact.quantity === 'output_current_max')?.conditions).toEqual([
+      { key: 'ambient_temperature_c', value: 30, unit: 'degC' },
+    ]);
+    expect(bound.facts.find((fact) => fact.quantity === 'output_power')?.conditions).toEqual([
+      { key: 'ambient_temperature_c', value: 30, unit: 'degC' },
+      { key: 'power_factor', value: 1, unit: 'fraction' },
+      { key: 'load_kind', value: 'resistive', unit: 'text' },
+      { key: 'duty', value: 'continuous', unit: 'text' },
+    ]);
+    expect(
+      power.evidence
+        .filter((item) => item.role === 'qualifier')
+        .some((item) => item.text?.includes('All power ratings')),
+    ).toBe(true);
+    expect(preparedEngineeringRatings(prior)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[0]!)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[1]!)).toEqual([]);
+    expect(preparedEngineeringRatings(adverse[3]!)).toEqual([]);
+    expect(
+      preparedEngineeringRatings(adverse[2]!).some(
+        (item) => item.meaning.quantity === 'input_current_max',
+      ),
+    ).toBe(false);
+  });
   it('uses the publisher printed in an exact authoritative PDF without borrowing from a catalog', async () => {
     const prepareDirect = (
       publisherFooter: 'matching' | 'foreign_contact' | 'competing',
@@ -126,12 +521,42 @@ describe('independent PDF layout production mechanisms', () => {
     const current = await prepareDirect('matching');
     expect(current.status).toBe('review_ready');
     if (current.status !== 'review_ready') throw new Error('Expected an exact PDF preparation');
-    expect(current.preparation_revision).toBe('engineering-ingestion-contract.v14');
+    expect(current.preparation_revision).toBe('engineering-ingestion-contract.v24');
+    const previous = await prepareDirect('matching', 'engineering-ingestion-contract.v14');
+    expect(previous.status === 'review_ready' && previous.preparation_revision).toBe(
+      'engineering-ingestion-contract.v14',
+    );
+    expect(
+      previous.status === 'review_ready' &&
+        previous.bridge.candidate?.component_data.engineering_profile,
+    ).toMatchObject({ pv: { voc_v: { value: 24.34 } } });
     expect(current.bridge.candidate?.component_data.engineering_profile).toMatchObject({
       pv: { voc_v: { value: 24.34 } },
     });
     expect(current.bridge.sources[0]?.publisher).toBe('EXAMPLE');
-    const trace = current.qualified_facts.find(
+    expect(current.bridge.publications?.[0]?.evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'imprint',
+          text: 'EXAMPLE reserves the right to revise this document.',
+          locator: '/pdf/page/1/text/32',
+        }),
+        expect.objectContaining({
+          role: 'referenced_site',
+          text: 'www.example.test',
+          locator: '/pdf/page/1/text/33',
+        }),
+        expect.objectContaining({
+          role: 'contact_email',
+          text: 'office@example.test',
+          locator: '/pdf/page/1/text/34',
+        }),
+      ]),
+    );
+    // Earlier preparations attached the contact stack to every fact.
+    if (previous.status !== 'review_ready')
+      throw new Error('Expected the historical PDF preparation');
+    const trace = previous.qualified_facts.find(
       (fact) => fact.metadata.source_label === 'Voltage Open Circuit Voc(V)',
     );
     expect(
@@ -149,6 +574,43 @@ describe('independent PDF layout production mechanisms', () => {
       await prepareDirect('matching', 'engineering-ingestion-contract.v13'),
     ]) {
       expect(comparison.status === 'review_ready' && comparison.bridge.candidate).toBeUndefined();
+    }
+  });
+  it('uses a scoped corporate contact stack on an official PDF and withholds competing evidence', async () => {
+    const direct = (corporateFooter: 'matching' | 'no_phone' | 'foreign_site' | 'competing') => {
+      const source = layoutPdfSource({ corporateFooter, pvReference: 'matched' });
+      return prepareProductionIngestReview({
+        intake: {
+          schema_version: '1.0',
+          artifact_kind: 'product_intake',
+          id: 'layout.corporate-publisher',
+          manufacturer: 'Example Devices',
+          product_model: 'EX-42',
+          official_product_uri: source.requested_uri,
+        },
+        adapter: {
+          async capture() {
+            return { status: 'success', issues: [], source };
+          },
+        },
+      });
+    };
+    const accepted = await direct('matching');
+    expect(accepted.status).toBe('review_ready');
+    if (accepted.status !== 'review_ready') throw new Error('expected source review');
+    expect(accepted.preparation_revision).toBe('engineering-ingestion-contract.v17');
+    expect(accepted.bridge.sources[0]?.publisher).toBe('Example Devices, Inc.');
+    expect(accepted.bridge.candidate).toBeDefined();
+    for (const variant of ['no_phone', 'foreign_site', 'competing'] as const) {
+      const withheld = await direct(variant);
+      expect(withheld.status).toBe('review_ready');
+      if (withheld.status !== 'review_ready') throw new Error('expected source review');
+      expect(withheld.bridge.candidate).toBeUndefined();
+      const question = withheld.bridge.non_projected.find(({ reason }) =>
+        reason.includes('Identify the publisher'),
+      );
+      expect(question?.reason).toContain('EX-42');
+      expect(question?.reason).toContain('sha256:');
     }
   });
   it('keeps a painted shared specification with its exact model and order code', async () => {
@@ -902,13 +1364,40 @@ describe('independent PDF layout production mechanisms', () => {
         bms_cutoffs: [{ operation: 'charge', threshold_c: -5, recovery_c: 5 }],
       },
     });
-    for (const held of [incomplete, conflicting])
+    const recovered = incomplete.bridge.candidate?.component_data.conditional_engineering;
+    expect(recovered).toMatchObject({
+      continuous_discharge_a: 100,
+      max_series: 2,
+      max_parallel: 4,
+      combined_supported: false,
+    });
+    expect(recovered).not.toHaveProperty('peak_discharge_a');
+    const before = await prepareHtmlProduct(
+      'RB-40',
+      'RB-40',
+      specification.filter(([name]) => !name.startsWith('Peak')),
+      'Fixture',
+      'metadata',
+      'engineering-ingestion-contract.v13',
+    );
+    for (const held of [before, conflicting])
       expect(held.proposals).toContainEqual(
-        expect.objectContaining({
-          target: 'conditional_engineering',
-          disposition: 'unresolved',
-        }),
+        expect.objectContaining({ target: 'conditional_engineering', disposition: 'unresolved' }),
       );
+    const partialRoot = await mkdtemp(join(tmpdir(), 'partial-bank-source-'));
+    try {
+      const { verified } = await admitTestProduct(incomplete, partialRoot, {
+        approved_fields: Object.keys(incomplete.bridge.candidate!.field_evidence),
+        category: 'battery',
+        product_role: 'battery',
+      });
+      expect(verified.conditional_engineering).toMatchObject({
+        continuous_discharge_a: 100,
+        max_series: 2,
+      });
+    } finally {
+      await rm(partialRoot, { recursive: true });
+    }
     const root = await mkdtemp(join(tmpdir(), 'expedition-bank-'));
     try {
       const records = await admitTestProduct(prepared, root, {
@@ -2125,23 +2614,91 @@ describe('independent PDF layout production mechanisms', () => {
     }
   });
   it('composes only published paths whose exact port domains and directions agree', async () => {
-    const prepareConverter = (output: string) =>
-      prepareHtmlProduct('Willow Converter', 'WC-11', [
-        ['DC input port supply', '18 to 34 VDC'],
-        [output, output.startsWith('DC') ? '11 to 15 VDC' : '108 to 132 VAC'],
-        ['DC conversion path regulated', 'From supply to load; isolated'],
-        ['DC conversion path regulated: operating mode', 'Charge'],
-        ['DC conversion path regulated: input DC voltage range', '18 to 34 VDC'],
-        ['DC conversion path regulated: output DC voltage range', '11 to 15 VDC'],
-        ['DC conversion path regulated: input current limit', '10 A'],
-        ['DC conversion path regulated: input power limit', '200 W'],
-        ['DC conversion path regulated: output current limit', '12 A'],
-        ['DC conversion path regulated: output power limit', '120 W'],
-        ['DC conversion path regulated: efficiency across the stated operating range', '90 %'],
-      ]);
+    const prepareConverter = (
+      output?: string,
+      heading = 'WC-11',
+      portRatings: readonly (readonly [string, string])[] = [],
+    ) =>
+      prepareHtmlProduct(
+        'WC-11',
+        'WC-11',
+        [
+          ['DC conversion path regulated', 'From supply to load; isolated'],
+          ['DC conversion path regulated: operating mode', 'Charge'],
+          ['DC conversion path regulated: input DC voltage range', '18 to 34 VDC'],
+          ['DC conversion path regulated: output DC voltage range', '11 to 15 VDC'],
+          ['DC conversion path regulated: input current limit', '10 A'],
+          ['DC conversion path regulated: input power limit', '200 W'],
+          ['DC conversion path regulated: output current limit', '12 A'],
+          ['DC conversion path regulated: output power limit', '120 W'],
+          ['DC conversion path regulated: efficiency across the stated operating range', '90 %'],
+          ...portRatings,
+        ],
+        'Fictional Willow Equipment',
+        'metadata',
+        undefined,
+        undefined,
+        {
+          heading,
+          list: [
+            ['Product type', 'DC-DC converter'],
+            ['DC input port supply', '18 to 34 VDC'],
+            ...(output
+              ? [[output, output.startsWith('DC') ? '11 to 15 VDC' : '108 to 132 VAC'] as const]
+              : []),
+          ],
+          additional:
+            '<section><h2>Accessories</h2><section><h3>Power ports</h3><ul><li>DC output port accessory: 99 VDC</li></ul></section></section>',
+        },
+      );
     const compatible = await prepareConverter('DC output port load');
     const incompatible = await prepareConverter('AC output port load');
-    expect(compatible.bridge.candidate?.component_data).toMatchObject({
+    const withdrawn = await prepareConverter();
+    const wrongModel = await prepareConverter('DC output port load', 'Willow Converter (WC-12)');
+    const accessory = await prepareConverter(
+      'DC output port load',
+      'Accessory for Willow Converter (WC-11)',
+    );
+    expect(compatible.preparation_revision).toBe('engineering-ingestion-contract.v24');
+    expect(
+      compatible.qualified_facts.some((fact) => fact.metadata.source_label?.endsWith(' accessory')),
+    ).toBe(false);
+    expect(publicationBindingReview(compatible)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'role',
+          scope: 'exact_product',
+          candidate_role: 'dc_dc_converter',
+        }),
+        expect.objectContaining({
+          kind: 'physical_port',
+          value: 'supply',
+          direction: 'input',
+          domain: 'dc',
+        }),
+        expect.objectContaining({
+          kind: 'physical_port',
+          value: 'load',
+          direction: 'output',
+          domain: 'dc',
+        }),
+      ]),
+    );
+    for (const held of [wrongModel, accessory]) {
+      expect(publicationBindingReview(held)).toEqual([]);
+      expect(held.bridge.candidate?.component_data.power_paths).toBeUndefined();
+    }
+    expect(
+      compatible.bridge.candidate?.component_data,
+      JSON.stringify({
+        proposals: compatible.proposals.map(({ target, disposition, provenance }) => ({
+          target,
+          disposition,
+          provenance,
+        })),
+        non_projected: compatible.bridge.non_projected,
+      }),
+    ).toMatchObject({
       capabilities: [
         { id: 'regulated', type: 'dc_to_dc_conversion', port_ids: ['load', 'supply'] },
       ],
@@ -2171,9 +2728,73 @@ describe('independent PDF layout production mechanisms', () => {
       const records = await admitTestProduct(compatible, root, {
         approved_fields: ['ports', 'capabilities', 'power_paths'],
         category: 'other',
-        product_role: 'other',
+        product_role: 'dc_dc_converter',
       });
+      const approvedScope = {
+        approved_fields: ['ports', 'capabilities', 'power_paths'],
+        category: 'other',
+        product_role: 'dc_dc_converter',
+      } as const;
+      const inputRating = ['DC input port supply: maximum operating current', '10 A'] as const;
+      const outputRating = ['DC output port load: maximum operating power', '110 W'] as const;
+      const positive = await admitTestProduct(
+        await prepareConverter('DC output port load', 'WC-11', [inputRating, outputRating]),
+        await mkdtemp(join(root, 'both-port-ratings-')),
+        approvedScope,
+      );
+      const withoutOutputRating = await admitTestProduct(
+        await prepareConverter('DC output port load', 'WC-11', [inputRating]),
+        await mkdtemp(join(root, 'without-output-rating-')),
+        approvedScope,
+      );
+      const selected = (record: ComponentLibraryRecord) =>
+        evaluateProductSelection({
+          ...verifiedSelectionRequest(),
+          corpus: [record],
+        });
+      const ratingGate = (result: ReturnType<typeof selected>) =>
+        result.roles
+          .flatMap(({ candidates }) => candidates)
+          .flatMap(({ bindings }) => bindings)
+          .find(({ witness }) => witness.paths.supply === 'regulated')!
+          .gates.find(({ constraint }) => constraint.kind === 'minimum_output_power');
+      expect(ratingGate(selected(records.verified))).toMatchObject({
+        truth: 'UNKNOWN',
+        reason: 'fact_missing',
+      });
+      expect(ratingGate(selected(positive.verified))).toMatchObject({
+        truth: 'YES',
+        reason: 'requirement_supported',
+      });
+      expect(ratingGate(selected(withoutOutputRating.verified))).toMatchObject({
+        truth: 'UNKNOWN',
+        reason: 'fact_missing',
+      });
+      expect(
+        constructSystemChoices(
+          [{ selection: selected(positive.verified) }],
+          { mode: 'automatic' },
+          recommendationPolicy,
+        ).choices,
+      ).toHaveLength(1);
+      expect(positive.verified.power_paths?.[0]?.dc_conversion?.maximum_output_w).toBe(120);
+      expect(positive.verified.ports?.find(({ id }) => id === 'load')?.power_w).toBe(110);
       const source = { id: 'supply', voltage_v: 24, maximum_current_a: 6 };
+      const regulated = {
+        ...source,
+        regulation: { voltage_target_v: 13, stage: 'bulk', reverse_current_blocking: 'confirmed' },
+      } as const;
+      expect(qualifyDcSource(regulated, positive.verified, 13, 'regulated')).toMatchObject({
+        operating_status: 'satisfied',
+        output_max_w: 110,
+      });
+      expect(
+        qualifyDcSource({ ...regulated, voltage_v: 35 }, positive.verified, 13, 'regulated')
+          ?.operating_status,
+      ).toBe('blocked');
+      expect(
+        qualifyDcSource(regulated, withoutOutputRating.verified, 13, 'regulated')?.operating_status,
+      ).toBe('unresolved');
       expect(qualifyDcSource(source, records.unverified, 13, 'regulated')).toBeUndefined();
       expect(qualifyDcSource(source, records.verified, 13, 'regulated')).toMatchObject({
         efficiency: 0.9,
@@ -2184,6 +2805,31 @@ describe('independent PDF layout production mechanisms', () => {
         qualifyDcSource({ ...source, voltage_v: 35 }, records.verified, 13, 'regulated')
           ?.operating_status,
       ).toBe('blocked');
+      const withdrawal = await admitTestProduct(
+        withdrawn,
+        await mkdtemp(join(root, 'withdrawal-')),
+        {
+          approved_fields: ['ports'],
+          category: 'other',
+          product_role: 'dc_dc_converter',
+        },
+      );
+      expect(withdrawal.verified.ports?.map(({ id }) => id)).toEqual(['supply']);
+      expect(qualifyDcSource(source, withdrawal.verified, 13, 'regulated')).toBeUndefined();
+      captureEngineeringProof('owned-list-conversion', {
+        review: records.review,
+        bindings: publicationBindingReview(compatible),
+        operating: qualifyDcSource(source, records.verified, 13, 'regulated'),
+        outside_limit: qualifyDcSource(
+          { ...source, voltage_v: 35 },
+          records.verified,
+          13,
+          'regulated',
+        ),
+        withdrawal: withdrawal.review,
+        unaffected_port: withdrawal.verified.ports,
+        wrong_model_claims: wrongModel.qualified_facts.map((fact) => fact.metadata.source_label),
+      });
     } finally {
       await rm(root, { recursive: true });
     }
@@ -2423,6 +3069,36 @@ describe('independent PDF layout production mechanisms', () => {
         .raw_value,
     ).toBe('48 VDC');
   });
+  it.each([
+    ['matching', 30],
+    ['wrong_model', null],
+    ['wrong_count', null],
+    ['other_schedule', null],
+  ] as const)(
+    'guards the positional match in an ordered PDF current schedule (%s)',
+    async (layout, expected) => {
+      const result = await prepare({ orderedCurrent: layout });
+      if (result.status !== 'review_ready') throw Error('not ready');
+      const fact = result.qualified_facts.find(
+        ({ qualifier_version }) => qualifier_version === 'pdf-ordered-variant-current.v1',
+      );
+      expect(fact?.metadata.raw_value ?? null).toBe(expected === null ? null : expected + ' A');
+      if (expected !== null) {
+        const suggestion = result.proposals.find(
+          (p) => p.target === 'electrical.continuous_current_a',
+        );
+        expect(suggestion).toMatchObject({ disposition: 'unresolved' });
+        expect(suggestion?.semantic_assertions?.[0].normalized_value).toBe(expected);
+        expect(fact?.evidence).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ role: 'subject', text: 'ORDER-42 / ORDER-99' }),
+            expect.objectContaining({ role: 'value', text: '30/40A' }),
+          ]),
+        );
+      }
+      expect(result.bridge.projected_proposal_ids).toEqual([]);
+    },
+  );
   it('does not let an open-table seam override a printed multivariant axis', async () => {
     const current = await prepare({ familyRules: true });
     const archived = await prepare({ familyRules: true }, true);

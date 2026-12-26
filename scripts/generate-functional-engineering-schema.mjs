@@ -213,6 +213,7 @@ const modelV2 = obj(
                     'contact_a',
                     'contact_b',
                     'branches',
+                    'load',
                   ],
                 },
                 port_id: text,
@@ -220,6 +221,7 @@ const modelV2 = obj(
                 direction: { enum: ['input', 'output', 'bidirectional'] },
                 source_fact_ids: ids,
                 source_mode: text,
+                mode_fact_ids: ids,
                 physical_terminal_group_id: text,
                 physical_terminal_status: { enum: ['source_grouped', 'unknown'] },
               },
@@ -292,7 +294,23 @@ const use = obj(
     power_factor: { ...positive, maximum: 1 },
     input_power_factor: { ...positive, maximum: 1 },
     required_rating_checks: {
-      ...array({ enum: ['ambient', 'maximum_ac_output_current'] }),
+      ...array({
+        enum: [
+          'ambient',
+          'maximum_ac_output_current',
+          'rated_charging_power',
+          'rated_charging_current',
+          'charge_operating_envelope',
+          'rated_discharge_current',
+          'continuous_dc_draw',
+          'supply_ceiling',
+          'no_load_bound',
+          'maximum_dc_input_current',
+          'battery_terminal_voltage',
+          'ac_output_voltage_tolerance',
+          'ac_frequency',
+        ],
+      }),
       minItems: 1,
       uniqueItems: true,
     },
@@ -395,6 +413,8 @@ const use = obj(
         'rationale',
       ],
     ),
+    concurrent_branch_currents_a: { ...array(nonnegative), minItems: 1 },
+    array_open_circuit_v: nonnegative,
     branch_count: count,
     branch_circuits: array(
       obj(
@@ -530,6 +550,10 @@ const context = obj(
       enum: ['functional-rating-applicability.v1', 'functional-rating-applicability.v2'],
     },
     operating_point: { const: 'electrical-operating-point.v1' },
+    duty_binding: { enum: ['functional-rating-duty.v1', 'functional-rating-duty.v2'] },
+    decision_basis: {
+      enum: ['functional-decision-obligations.v1', 'functional-decision-obligations.v2'],
+    },
     nameplate_binding: { const: 'battery-nameplate-reference.v1' },
     dc_returns: dcReturns,
     headroom_preferences: array(
@@ -547,14 +571,18 @@ const context = obj(
       obj(
         {
           id: text,
-          controller_use_id: text,
+          controller_use_id: { anyOf: [text, { type: 'null' }] },
+          unavailable_pmax_members: ids,
           strings: array(
-            obj({ id: text, module_instance_ids: ids, tracker_id: text, terminal_id: text }, [
-              'id',
-              'module_instance_ids',
-              'tracker_id',
-              'terminal_id',
-            ]),
+            obj(
+              {
+                id: text,
+                module_instance_ids: ids,
+                tracker_id: { anyOf: [text, { type: 'null' }] },
+                terminal_id: { anyOf: [text, { type: 'null' }] },
+              },
+              ['id', 'module_instance_ids', 'tracker_id', 'terminal_id'],
+            ),
           ),
           cell_temperature_c: { type: 'number' },
           cell_temperature_rationale: text,
@@ -635,6 +663,37 @@ const context = obj(
   },
   ['version', 'uses'],
 );
+// Historical functional contracts required explicit tracker labels.
+const nullValue = { type: 'null' };
+const stringShape = (properties) => ({ properties: { strings: { items: { properties } } } });
+const arrayShape = context.properties.arrays.items;
+arrayShape.allOf = [
+  {
+    if: { properties: { controller_use_id: nullValue } },
+    then: stringShape({ tracker_id: nullValue, terminal_id: nullValue }),
+    else: stringShape({ terminal_id: text }),
+  },
+];
+const proposedArray = {
+  anyOf: [
+    { required: ['unavailable_pmax_members'] },
+    { properties: { controller_use_id: nullValue } },
+    {
+      properties: {
+        strings: { contains: { properties: { tracker_id: nullValue }, required: ['tracker_id'] } },
+      },
+    },
+  ],
+};
+context.allOf = [
+  {
+    if: { properties: { arrays: { contains: proposedArray } }, required: ['arrays'] },
+    then: {
+      properties: { version: { const: 'functional-engineering.v2' } },
+      required: ['decision_basis'],
+    },
+  },
+];
 const output = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'urn:expedition:functional-engineering:v2',

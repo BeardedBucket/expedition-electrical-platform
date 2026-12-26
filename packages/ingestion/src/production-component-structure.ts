@@ -20,6 +20,7 @@ import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import {
   BATTERY_INTERFACE_COMPOSITION_REVISION,
   batteryInterfaceEvidence,
+  batteryVoltageMembers,
   composeBatteryInterface,
 } from './production-battery-interface.js';
 import {
@@ -117,6 +118,7 @@ import {
 
 export const COMPONENT_STRUCTURE_REVISION = 'production-component-structure.v1';
 export const COMPONENT_CONSTRAINTS_REVISION = 'production-component-structure.v2';
+export const INDEPENDENT_CONDITIONAL_REVISION = 'production-independent-conditions.v1';
 export const BATTERY_BANK_COMPOSITION_REVISION = 'production-battery-bank.v1';
 export const RECURRING_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v2';
 export const FITTED_DISCHARGE_COMPOSITION_REVISION = 'production-battery-discharge.v3';
@@ -138,6 +140,7 @@ export const PHYSICAL_TERMINAL_COMPOSITION_REVISION = 'production-physical-termi
 export const isProductionComponentStructure = (revision: string | undefined) =>
   revision === COMPONENT_STRUCTURE_REVISION ||
   revision === COMPONENT_CONSTRAINTS_REVISION ||
+  revision === INDEPENDENT_CONDITIONAL_REVISION ||
   revision === BATTERY_BANK_COMPOSITION_REVISION ||
   revision === RECURRING_DISCHARGE_COMPOSITION_REVISION ||
   revision === FITTED_DISCHARGE_COMPOSITION_REVISION ||
@@ -309,6 +312,46 @@ type Path = {
 type Range = { min: number; max: number };
 type DischargePart = { name: string; value: JsonValue };
 
+// The component bridge publishes this interface as structural evidence
+// with multiple source references. The rating review must validate those
+// exact owners again, independently of any assembled candidate values.
+export function storageInterfaceRange(
+  facts: readonly QualifiedFactArtifact[],
+  proposals: readonly SemanticProposal[],
+  projected: readonly string[],
+) {
+  const options = proposals.filter(
+    (p) =>
+      p.target === 'ports' &&
+      p.disposition === 'mapped' &&
+      p.provenance.rule_version === BATTERY_INTERFACE_COMPOSITION_REVISION &&
+      projected.includes(p.id),
+  );
+  if (options.length !== 1) return;
+  const proposal = options[0]!;
+  const rows = batteryInterfaceEvidence(facts, allowOwnedRow);
+  const ports = composeBatteryInterface('ports', rows, allowOwnedRow);
+  if (
+    !ports ||
+    !Array.isArray(ports) ||
+    deterministicSerialize(ports) !== deterministicSerialize(proposal.proposed_value) ||
+    rows.length !== proposal.fact_refs?.length ||
+    !rows.every((f) =>
+      proposal.fact_refs?.some((r) => r.reference === f.id && r.digest === artifactDigest(f)),
+    )
+  )
+    return;
+  const owners = batteryVoltageMembers(rows, allowOwnedRow);
+  const fact = owners[0];
+  if (
+    !fact ||
+    owners.some((f) => !f.evidence?.some((e) => e.role === 'value' && e.locator?.path && e.text))
+  )
+    return;
+  // The composer emits exactly one logical bidirectional battery interface.
+  const value = (ports[0] as { voltage_v: Range }).voltage_v;
+  return { fact, rows, owners, proposal, value };
+}
 function allowOwnedRow(fact: QualifiedFactArtifact, headings: RegExp) {
   const m = fact.metadata;
   return (
@@ -1234,7 +1277,10 @@ const bankMember = (fact: QualifiedFactArtifact) =>
   bankMembers.find(([, label]) => label.test(fact.metadata.source_label?.trim() ?? ''));
 const isBatteryBankRow = (fact: QualifiedFactArtifact) => bankMember(fact) !== undefined;
 
-function batteryBankValue(facts: readonly QualifiedFactArtifact[]): JsonValue | undefined {
+function batteryBankValue(
+  facts: readonly QualifiedFactArtifact[],
+  independent = false,
+): JsonValue | undefined {
   const parts: { id: string; value: JsonValue }[] = [];
   const models = new Set(facts.map((fact) => fact.metadata.applicability.value));
   if (models.size !== 1) return undefined;
@@ -1287,12 +1333,17 @@ function batteryBankValue(facts: readonly QualifiedFactArtifact[]): JsonValue | 
   if (!distinct) return undefined;
   const members = Object.fromEntries(distinct.map((part) => [part.id, part.value]));
   const timed = members.timed as { amperes: number; seconds: number } | undefined;
-  const anchor = facts.find((fact) => bankMember(fact)?.[0] === 'max_series');
+  const anchor =
+    facts.find((fact) => bankMember(fact)?.[0] === 'max_series') ??
+    (independent ? facts.find((f) => bankMember(f)?.[0] === 'dc_class_v') : undefined);
   const locator = anchor?.evidence?.find((item) => item.role === 'value')?.locator;
   if (
-    bankMembers.some(([id]) => id !== 'combined_supported' && !Object.hasOwn(members, id)) ||
-    !timed ||
-    timed.amperes < Number(members.continuous_discharge_a) ||
+    (!independent &&
+      bankMembers.some(([id]) => id !== 'combined_supported' && !Object.hasOwn(members, id))) ||
+    !Object.hasOwn(members, 'dc_class_v') ||
+    (timed &&
+      members.continuous_discharge_a !== undefined &&
+      timed.amperes < Number(members.continuous_discharge_a)) ||
     !anchor ||
     !locator
   )
@@ -1305,12 +1356,12 @@ function batteryBankValue(facts: readonly QualifiedFactArtifact[]): JsonValue | 
     source_ref_id: sourceRefId(anchor),
     locator: deterministicSerialize(locator),
     dc_class_v: members.dc_class_v,
-    continuous_discharge_a: members.continuous_discharge_a,
-    recommended_charge_a: members.recommended_charge_a,
-    max_series: members.max_series,
-    max_parallel: members.max_parallel,
-    peak_discharge_a: timed.amperes,
-    peak_duration_s: timed.seconds,
+    ...Object.fromEntries(
+      ['continuous_discharge_a', 'recommended_charge_a', 'max_series', 'max_parallel']
+        .filter((k) => Object.hasOwn(members, k))
+        .map((k) => [k, members[k]]),
+    ),
+    ...(timed ? { peak_discharge_a: timed.amperes, peak_duration_s: timed.seconds } : {}),
     ...(typeof members.combined_supported === 'boolean'
       ? { combined_supported: members.combined_supported }
       : {}),
@@ -1327,6 +1378,7 @@ function auxiliaryValue(
   facts: readonly QualifiedFactArtifact[],
   sourceContractV4: boolean,
   sourceContractV12: boolean,
+  independent = false,
 ): JsonValue | undefined {
   if (target === 'efficiency_fraction') {
     const paths = facts.filter((fact) => pathLabel.test(fact.metadata.source_label?.trim() ?? ''));
@@ -1361,10 +1413,17 @@ function auxiliaryValue(
   }
   if (target === 'conditional_engineering') {
     if (facts.every(isContactCarryFact))
-      return composeContactCarry(facts, sourceRefId, (fact) =>
-        allowOwnedRow(fact, /^(?:switch|contact) (?:carry ratings|installation specifications)$/i),
+      return composeContactCarry(
+        facts,
+        sourceRefId,
+        (fact) =>
+          allowOwnedRow(
+            fact,
+            /^(?:switch|contact) (?:carry ratings|installation specifications)$/i,
+          ),
+        independent,
       ) as unknown as JsonValue;
-    return batteryBankValue(facts);
+    return batteryBankValue(facts, independent);
   }
   if (target === 'tested_dc_protection_combinations')
     return composeTestedProtection(
@@ -1880,6 +1939,7 @@ export function composeComponentStructure(
   sourceContractV11 = false,
   sourceContractV12 = false,
   batteryInterfaceContract = false,
+  independentConditions = false,
 ): JsonValue | undefined {
   const facts = sourceFacts.map(reviewedStructureView);
   if (!facts.length || new Set(facts.map((fact) => fact.source_capture.digest)).size !== 1)
@@ -2051,7 +2111,13 @@ export function composeComponentStructure(
     return values.size === 1 ? [...values][0] : undefined;
   }
   if (isAuxiliaryRoot(target))
-    return auxiliaryValue(target, facts, sourceContractV4, sourceContractV12);
+    return auxiliaryValue(
+      target,
+      facts,
+      sourceContractV4,
+      sourceContractV12,
+      independentConditions,
+    );
   const isGeneration = (fact: QualifiedFactArtifact) =>
     generationLabel.test(fact.metadata.source_label?.trim() ?? '');
   const isStorage = (fact: QualifiedFactArtifact) =>
@@ -2127,6 +2193,7 @@ export function productionComponentProposals(
   sourceContractV11 = false,
   sourceContractV12 = false,
   sourceContractV13 = false,
+  independentConditions = false,
 ): SemanticProposal[] {
   const originalFacts = new Map(input.facts.map((fact) => [fact.id, fact]));
   const all = input.facts.map(reviewedStructureView).sort((a, b) => a.id.localeCompare(b.id));
@@ -3067,23 +3134,29 @@ export function productionComponentProposals(
         inferredBatteryInterface.length > 0 &&
         (target === 'ports' || target === 'capabilities') &&
         facts.every((fact) => inferredBatteryInterface.includes(fact));
-      let proposed = isComponentStructureTarget(target)
-        ? composeComponentStructure(
-            target,
-            dischargeContract || pureAssemblyContract || chemistryContract || recommendationContract
-              ? sources
-              : facts,
-            sourceContractV4,
-            dischargeContract,
-            (sourceContractV8 && target === 'battery_discharge_service') ||
-              pureAssemblyContract ||
-              chemistryContract,
-            (sourceContractV10 && dischargeContract) || recommendationContract,
-            sourceContractV11,
-            sourceContractV12,
-            batteryInterfaceContract,
-          )
-        : undefined;
+      const compose = (partial = false) =>
+        isComponentStructureTarget(target)
+          ? composeComponentStructure(
+              target,
+              dischargeContract ||
+                pureAssemblyContract ||
+                chemistryContract ||
+                recommendationContract
+                ? sources
+                : facts,
+              sourceContractV4,
+              dischargeContract,
+              (sourceContractV8 && target === 'battery_discharge_service') ||
+                pureAssemblyContract ||
+                chemistryContract,
+              (sourceContractV10 && dischargeContract) || recommendationContract,
+              sourceContractV11,
+              sourceContractV12,
+              batteryInterfaceContract,
+              partial,
+            )
+          : undefined;
+      let proposed = compose();
       if (target === 'power_paths' || target === 'capabilities') {
         const accepts = (port: string, direction: 'input' | 'output', domain: 'ac' | 'dc') =>
           portValues?.some(
@@ -3115,6 +3188,12 @@ export function productionComponentProposals(
         )
           proposed = undefined;
       }
+      // Keep the original revision and payload for complete compositions.
+      // A partial record must still pass the very same subject, contact and
+      // conflict checks. Never drop a supplied row to make the group fit.
+      const partialConditions =
+        independentConditions && target === 'conditional_engineering' && proposed === undefined;
+      if (partialConditions) proposed = compose(true);
       if (target === 'battery_discharge_service' && proposed) {
         const service = proposed as { port_id: string };
         if (
@@ -3363,9 +3442,11 @@ export function productionComponentProposals(
                                 )
                               ? AC_CONNECTION_COMPOSITION_REVISION
                               : target === 'conditional_engineering'
-                                ? facts.every(isContactCarryFact)
-                                  ? CONTACT_CARRY_COMPOSITION_REVISION
-                                  : BATTERY_BANK_COMPOSITION_REVISION
+                                ? partialConditions && proposed
+                                  ? INDEPENDENT_CONDITIONAL_REVISION
+                                  : facts.every(isContactCarryFact)
+                                    ? CONTACT_CARRY_COMPOSITION_REVISION
+                                    : BATTERY_BANK_COMPOSITION_REVISION
                                 : target === 'physical_connection_model' ||
                                     (target.startsWith('ports') &&
                                       facts.some(

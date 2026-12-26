@@ -4,10 +4,13 @@ import {
   type SourceGroundedFact,
 } from '@expedition/engineering-core/source-grounded-draft';
 import { artifactDigest } from './production-contracts.js';
+import { authoredDraftCoverage } from './source-grounded-authoring.js';
+import { authoredScopeBasis } from './authored-source-inventory.js';
 import type { AuthoredDraftImport, AuthoredDraftProposal } from './source-grounded-authoring.js';
 import {
   installedSourceDraftQuantityUnits,
   projectProtectionTopology,
+  proposedProtection,
   qualifyEngineeringProperty,
 } from '@expedition/engineering-core';
 
@@ -172,7 +175,8 @@ function boundItems(
     }
     if (
       ['accept', 'correct'].includes(decision.outcome) &&
-      (corrected ?? f).unresolved_conditions.length &&
+      ((corrected ?? f).unresolved_conditions.length ||
+        (corrected ?? f).scope?.restrictions.length) &&
       decision.applicability !== 'conditional'
     )
       throw Error(
@@ -290,6 +294,126 @@ export function validateAuthoredReviewHistory(
 /** Only this opt-in engineering amendment may retain earlier source authority.
  * Validate it against the immediately preceding import and exact source
  * snapshot. The new role itself is a distinct, initially pending decision. */
+// Prepare a separate unreviewed revision only from the exact decisions on
+// the active source-only snapshot. The browser may name a proposal digest,
+// never supply a contact, premise, or decision as part of that selection.
+export function preparedProtectionRevisions(
+  jobId: string,
+  imports: readonly AuthoredDraftImport[],
+  history: readonly AuthoredFactReviewEvent[],
+) {
+  const base = imports.at(-1);
+  if (
+    !base ||
+    base.proposal.draft.product.role_proposal ||
+    base.proposal.draft.sources.some((s) => s.publication_pending)
+  )
+    return [];
+  const progress = authoredReviewProgress(base, history);
+  const accepted = progress
+    .filter(
+      (p) =>
+        p.review?.kind === 'source_assertion' &&
+        ['accept', 'correct'].includes(p.review.decision.outcome) &&
+        p.review.decision.applicability === 'exact_model',
+    )
+    .map((p) => p.effective_fact);
+  const source = accepted.find((f) => f.quantity === 'device_function');
+  if (!source) return [];
+  const suggestion = proposedProtection({ ...base.proposal.draft, facts: accepted });
+  if (!suggestion?.topology || typeof suggestion.poles !== 'number') return [];
+  const { role, poles, domains } = suggestion;
+  const properties = accepted
+    .filter((f) => {
+      const candidate = qualifyEngineeringProperty(f, 'functional-v1');
+      return candidate.typed && candidate.contract?.protection_observation && !f.conditions.length;
+    })
+    .map((f) => f.id);
+  const premises = accepted
+    .filter(
+      (f) =>
+        properties.includes(f.id) ||
+        ['device_function', 'fuse_class', 'fuse_series'].includes(f.quantity),
+    )
+    .map((f) => f.id);
+  const options: ('primary' | 'supplemental' | 'passive')[] =
+    role === 'fuse_holder' ? ['passive'] : ['primary', 'supplemental'];
+  return options.flatMap((use) => {
+    const proposal = structuredClone(base.proposal);
+    const owner: SourceGroundedFact = {
+      id: 'proposed.contact.function',
+      quantity: 'supported_function',
+      source_id: source.source_id,
+      locator: source.locator,
+      context_digest: source.context_digest,
+      mode: 'all',
+      basis: 'descriptive',
+      direction: 'none',
+      electrical_domain: 'none',
+      disposition: 'retained_source_fact',
+      normalized: { value: role, unit: 'text' },
+      original: { value: role, unit: 'text', presentation: 'authored_summary' },
+      normalization: 'identity',
+      conditions: [],
+      unresolved_conditions: [],
+    };
+    proposal.draft.facts = [...progress.map((p) => structuredClone(p.effective_fact)), owner];
+    proposal.draft.product.role_proposal = {
+      category: 'protection',
+      product_role: role,
+      source_fact_ids: [owner.id],
+      protection: {
+        version: 'authored-protection.v1',
+        base_proposal_digest: base.proposal_digest,
+        source_review_snapshot: authoredReviewSnapshot(jobId, base, history),
+        use,
+        poles,
+        domains,
+        property_fact_ids: properties,
+        evidence_fact_ids: premises,
+      },
+    };
+    // Adding the source-only draft to history changes the inventory.
+    // Carry unresolved scope forward against the new exact digest, without
+    // reusing a decision for a newly surfaced assertion.
+    const preparation = base.supporting_preparations[0];
+    if (!preparation || artifactDigest(preparation) !== base.preparation_digest) return [];
+    delete proposal.source_coverage;
+    const coverage = authoredDraftCoverage(
+      proposal,
+      preparation,
+      base.supporting_preparations,
+      imports,
+      authoredScopeBasis,
+    );
+    proposal.source_coverage = {
+      inventory_digest: coverage.digest,
+      dispositions: coverage.missing.map((assertion) => ({
+        assertion,
+        outcome: 'unresolved',
+        rationale:
+          base.proposal.source_coverage?.dispositions.find((row) => row.assertion === assertion)
+            ?.rationale ??
+          'Outside the exact contact interpretation. Review the retained assertion independently.',
+      })),
+    };
+    // Incomplete or inconsistent source decisions cannot be offered. The
+    // import service independently revalidates the same content and history.
+    try {
+      parseSourceGroundedDraft(proposal.draft);
+      validateProtectionSourceRevision(jobId, proposal, imports, history);
+    } catch {
+      return [];
+    }
+    return [
+      {
+        proposal,
+        choice: { digest: artifactDigest(proposal), role, use, poles, domains, premises },
+      },
+    ];
+  });
+}
+
 export function validateProtectionSourceRevision(
   jobId: string,
   proposal: AuthoredDraftProposal,
@@ -457,11 +581,16 @@ export function authoredFactRepresentation(
       !role && consumer
         ? `${consumer} bounded contract; ${assessment.typed ? 'source shape/meaning represented; applicability still requires human review' : 'HELD: ' + assessment.missing.join('; ')}; product and installation authority remain separate`
         : 'source-retained / typed storage only; no executable consumer asserted',
-    applicability: f.unresolved_conditions.length
-      ? 'ambiguous/held — unresolved source predicates'
-      : 'proposed exact-model association — human review required',
+    applicability:
+      f.unresolved_conditions.length || f.scope?.restrictions.length
+        ? 'ambiguous/held — unresolved source predicates'
+        : 'proposed exact-model association — human review required',
     conditions: f.conditions,
-    unresolved: f.unresolved_conditions,
+    unresolved: [
+      ...f.unresolved_conditions,
+      ...(f.scope?.restrictions.map((r) => r.reason + ' · ' + r.detail) ?? []),
+    ],
+    ...(f.scope ? { scope: f.scope } : {}),
     authority: 'UNREVIEWED SOURCE MEANING; NOT PRODUCT APPROVAL',
   };
 }

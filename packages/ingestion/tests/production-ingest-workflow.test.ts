@@ -8,6 +8,7 @@ import {
   artifactDigest,
   auditProductionIngestCoverage,
   authoredSourceInventory,
+  authoredScopeBasis,
   prepareProductionIngestReview,
   PRODUCTION_SCHEMA_VERSION,
   reconcileAuthoredSourceInventory,
@@ -98,6 +99,62 @@ const linked = {
 };
 
 describe('production ingest review preparation', () => {
+  it('retains the scoped sections and footnote in a variant table without inferring the order code', async () => {
+    const html = `<html><body><h1>Example Series 12,8V battery manual</h1><table>
+      <tr><td colspan="3">VOLTAGE AND CAPACITY</td></tr>
+      <tr><td>Battery model</td><td>LFP 12,8 V/100 Ah</td><td>LFP 12,8 V/200 Ah</td></tr>
+      <tr><td>Nominal voltage</td><td colspan="2">12,8 V</td></tr>
+      <tr><td>Nominal capacity @ 25 °C*</td><td>100 Ah</td><td>200 Ah</td></tr>
+      <tr><td colspan="3">* Discharge current ≤ 1C</td></tr>
+      <tr><td colspan="3">DISCHARGE</td></tr>
+      <tr><td>Max continuous discharge current (C-rate)</td><td>100 A (1C)</td><td>200 A (1C)</td></tr>
+      <tr><td rowspan="2">Conformity</td><td>Statement A</td><td>Statement B</td></tr>
+      <tr><td>Alternate A</td><td>Alternate B</td></tr>
+    </table></body></html>`;
+    const prepare = (
+      product_model: string,
+      preparation_revision?: 'engineering-ingestion-contract.v16',
+    ) =>
+      prepareProductionIngestReview({
+        intake: { ...intake, product_model },
+        adapter: adapter({ [productUri]: html }),
+        policy: { now: () => '2026-09-08T00:00:00.000Z' },
+        preparation_revision,
+      });
+    const matched = await prepare('Example Series 12.8 V/100 Ah');
+    expect(matched.status).toBe('review_ready');
+    if (matched.status !== 'review_ready') throw new Error('expected reviewable source');
+    const rows = matched.qualified_facts.filter(
+      ({ qualifier_version }) => qualifier_version === 'progressive-product-entry.v1',
+    );
+    expect(rows).toHaveLength(3);
+    const capacity = rows.find((row) => row.metadata.source_label?.startsWith('Nominal capacity'));
+    expect(capacity?.metadata.applicability.kind).toBe('unresolved');
+    expect(capacity?.evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'value', text: '100 Ah' }),
+        expect.objectContaining({ role: 'qualifier', text: '* Discharge current ≤ 1C' }),
+      ]),
+    );
+    const continuous = rows.find((row) => row.metadata.source_label?.includes('continuous'));
+    expect(continuous?.evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'qualifier', text: 'DISCHARGE' }),
+        expect.objectContaining({ role: 'value', text: '100 A (1C)' }),
+      ]),
+    );
+    expect(continuous?.evidence?.some(({ text }) => text === '* Discharge current ≤ 1C')).toBe(
+      false,
+    );
+    expect(matched.bridge.candidate).toBeUndefined();
+    for (const rejected of [
+      await prepare('Different Family 12.8 V/100 Ah'),
+      await prepare('Example Series 12.8 V/300 Ah'),
+      await prepare('Example Series 12.8 V/100 Ah', 'engineering-ingestion-contract.v16'),
+    ])
+      expect(rejected.qualified_facts).toHaveLength(0);
+  });
+
   it('normalizes an owned operating range without assigning an ambient point or a full-power envelope', async () => {
     const html = `<html><body><h1>Specifications</h1><table>
       <tr><th>Model</th><th>Example Model (EX-1)</th><th>Example Next (EX-2)</th></tr>
@@ -229,6 +286,18 @@ describe('production ingest review preparation', () => {
         })),
       }).rows[0]?.fact_ids,
     ).toEqual([]);
+    const priorScope = authoredSourceInventory([], [draft], authoredScopeBasis);
+    const [earlier] = draft.facts;
+    const changed = {
+      ...earlier!,
+      conditions: [{ key: 'configured_output_frequency', value: 60, unit: 'Hz' }],
+    };
+    const narrowed = reconcileAuthoredSourceInventory(priorScope, {
+      ...draft,
+      facts: [changed, choice(60)],
+    });
+    expect(narrowed.missing).toHaveLength(1);
+    expect(reconcileAuthoredSourceInventory(priorScope, draft).missing).toEqual([]);
   });
   it('reports exact-edition extraction, ownership, mapping and missing material context independently', async () => {
     const result = await prepareProductionIngestReview({

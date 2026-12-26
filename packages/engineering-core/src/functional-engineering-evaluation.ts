@@ -9,7 +9,10 @@ import type { ComponentLibraryRecord } from './component-library.js';
 import { scopeFunctionalEvidence } from './functional-evidence-scope.js';
 import {
   evaluateFunctionalDiagnostic,
+  declaredFunctionalRatingDuty,
   functionalMeasurementApplicabilityBasis,
+  functionalDecisionBasis,
+  separatePowerDecisionBasis,
   functionalRatingApplicabilityBasis,
   functionalCheckStatus,
   type FunctionalEngineeringCheck,
@@ -17,13 +20,17 @@ import {
   type FunctionalEngineeringResult,
 } from './engineering-functions.js';
 
+export type FunctionalDutyAdmission =
+  NonNullable<FunctionalEngineeringContext['duty_binding']> | boolean;
+
 /** Keep the interpretation in the request for exact selector and Passport
  * reconstruction. Older stored functional inputs retain their existing shape. */
 export function currentFunctionalRatingContext(
   context: FunctionalEngineeringContext,
+  currentRatingDuty: FunctionalDutyAdmission = true,
 ): FunctionalEngineeringContext {
   if (context.version !== 'functional-engineering.v2') return context;
-  const rated: FunctionalEngineeringContext = !context.rating_applicability
+  let rated: FunctionalEngineeringContext = !context.rating_applicability
     ? {
         ...context,
         rating_applicability: context.uses.some(
@@ -33,6 +40,41 @@ export function currentFunctionalRatingContext(
           : functionalRatingApplicabilityBasis,
       }
     : context;
+  if (currentRatingDuty && !rated.duty_binding) {
+    const separateChargeDuty =
+      currentRatingDuty !== 'functional-rating-duty.v1' &&
+      rated.uses.some(
+        (use) =>
+          use.direction === 'reverse' &&
+          (use.rating_basis ?? declaredFunctionalRatingDuty(use)) === 'continuous',
+      );
+    if (separateChargeDuty || rated.uses.some((use) => use.rating_basis))
+      rated = {
+        ...rated,
+        duty_binding: separateChargeDuty
+          ? 'functional-rating-duty.v2'
+          : 'functional-rating-duty.v1',
+      };
+  }
+  if (
+    !rated.decision_basis &&
+    (rated.arrays?.length ||
+      rated.uses.some(
+        (use) =>
+          use.frequency_hz !== undefined ||
+          use.ac_relationship !== undefined ||
+          use.required_rating_checks?.some(
+            (check) => check === 'ac_frequency' || check === 'maximum_dc_input_current',
+          ) ||
+          (use.output_power_w ?? 0) > 0,
+      ))
+  )
+    rated = {
+      ...rated,
+      decision_basis: rated.uses.some((use) => (use.output_power_w ?? 0) > 0)
+        ? separatePowerDecisionBasis
+        : functionalDecisionBasis,
+    };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>
       use.conditions.some(

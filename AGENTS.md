@@ -12,11 +12,21 @@ On Windows PowerShell, invoke npm as `npm.cmd`. Run npm validation commands sequ
 
 ## Standing development and acceptance instructions
 
+Apply [Architecture Regression Prevention](docs/ENGINEERING_INPUT_DEVELOPMENT.md#architecture-regression-prevention) before changing engineering behavior. Record the owning rule, decision IDs, families, definitions, consumers and minimum evidence at each affected stage. Reproduce defects, retain permanent tests and check that ordinary validation discovers them. Carry affected and unchanged decisions, open proof and retests into each checkpoint and continuation. Include the evidence in the existing owner handoff.
+
 Accepted requirements and intended capabilities govern the architecture. Existing implementation, prior tests and prior acceptance provide evidence about an implementation. Correct, consolidate, replace or remove it when a demonstrated deficiency warrants the change. Prefer coherent generic mechanisms over accumulating adapters, special cases and competing implementations. Preserve historical evidence, authority decisions and exact reproducibility through the recorded contracts and replay inputs.
 
-An authorized milestone includes investigation, implementation, integration testing and correction within its scope. Continue independently through correctable findings and use signed checkpoints when authorized. Return for acceptance only after demonstrating the original requirements in integrated production behavior, using available real-world evidence and reporting distinct source, project and human-authority holds. A schema, extraction, isolated predicate, regression run or checkpoint alone does not establish completion.
+An authorized milestone includes investigation, implementation, integration testing and correction within its scope. Plan ingestion, schema, review, product selection, system construction and engineering validation as one milestone. Continue independently through correctable findings. Use signed checkpoints as internal development records when authorized. Request one owner review after the integrated requirements are demonstrated with zero remaining holds. A schema, extraction, isolated predicate, regression run or checkpoint alone does not establish completion.
 
-Interrupt for a genuine owner-authority decision, an essential unavailable dependency, irreconcilable requirements, material scope expansion or a blocking environment limitation. Finish independent authorized work where possible. Mark a forced handoff as incomplete and identify the blocker, the evidence, and the remaining work. Development authorization leaves integration or merge, real canonical approval or amendment, real engineering verification, protection-policy activation, installation safety and new milestones under their established owner-controlled authority. Follow the [engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md) for evidence and acceptance.
+Blind product qualification is part of the single milestone acceptance gate. Finish independently achievable work and seal the signed checkout, builds, data, rules, schemas, extraction, mapping, prompts, models and configuration before the owner reveals independently selected inputs. Do not select, look up or request the blind identities before the freeze. Keep expected answers private through the first-pass seal. Separate automatic output, ordinary review effort, isolated admission and verification, and connected outcomes. Keep the frozen implementation during evaluation. Move exposed cases to regression, retain first-pass failures, correct generically and use fresh unseen inputs after a new freeze. Scale future blind coverage to the milestone scope. Follow the [blind qualification protocol](docs/ENGINEERING_INPUT_DEVELOPMENT.md#blind-product-qualification).
+
+The sole possible exception at owner review is a demonstrated dependency requiring development in another system. Complete independent work first. Identify the system, missing capability, affected decisions, proof, downstream work and retest, and obtain the owner's decision on the exception. Missing source evidence, missing project inputs, pending review decisions and failing tests remain open work. When an actual constraint prevents further progress, report incomplete status with the evidence and remaining work. Development authorization leaves integration or merge, real canonical approval or amendment, real engineering verification, protection-policy activation, installation safety and new milestones under their established owner-controlled authority. Follow the [engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md) and the [integrated milestone roadmap](docs/ENGINEERING_MILESTONE_ROADMAP.md).
+
+## Validated development checkpoints
+
+When publication is authorized, publish coherent locally validated signed checkpoints throughout development. Follow the signing and branch rules below. Run hosted CI asynchronously and continue independent work. At handoff and resume inspect CI for the exact commits, recording the links, pending or failed jobs and required actions. Correct failures during development. Do not hold a development handoff solely for hosted CI or accumulate unpublished work to avoid CI latency. Final acceptance requires integrated validation and successful exact-head CI. Merge still requires explicit owner approval.
+
+Start with the smallest supported contribution to the requested design. Identify which conclusion would be unsound without each prerequisite and require it at that decision only. Keep scoped review, preliminary function evidence, logical construction, operation, physical installation and fitted verification separate. Use the decision stages and checkpoint record in the [development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md).
 
 ## Commit signing in the consolidated Windows checkout
 
@@ -40,6 +50,15 @@ and automatic UI copies are outside the project archive. Link the authoritative
 project copies in handoffs and identify the containing folder, exact filenames,
 sizes, and hashes for each portable inspection package.
 
+Every return of work to the owner, including incomplete work, blockers,
+decision requests and final reviews, requires a fresh private
+`review-archive/runs/<run>/handoff/` containing exactly `OWNER_REVIEW.md` and
+`OWNER_REVIEW.zip`. Keep work files outside that folder. Apply the
+[handoff guide](docs/OWNER_HANDOFF.md), reopen and verify the pair independently,
+and include both links, folder, sizes, SHA-256 digests and readback totals in the
+return. Keep the single milestone acceptance gate. Package when returning work
+and continue through correctable findings without pausing for checkpoints.
+
 Validate the physical checkout and archive relationship before writing private
 reports. Reject escaping paths and redirected output directories. Use exclusive
 writes for immutable artifacts. Preserve earlier reviewed packages as separate
@@ -60,9 +79,11 @@ Engineering compatibility and safety constraints precede builder inventory, vend
 
 Follow [the engineering-first development directive](docs/ENGINEERING_INPUT_DEVELOPMENT.md). Start with the intended engineering decisions and accepted capabilities. Reconcile them with the actual production consumers, then establish generic inputs and their ordinary production connection. Existing decision counts and schemas are audit baselines. Record any omissions in the established scope, and keep manufacturer coverage, ingestion effectiveness and engineering execution measurements separate.
 
-For whole-product or category reconciliation, retain applicable official publications and establish exact model, order-code, edition and revision. Give material descriptive, advisory, historical, conflicting and unresolved claims a disposition, including information without a current consumer. Whole-product discovery and interpretation proceed as separately scoped reconciliation work. Review proposals alongside richer canonical content and identify any proposed amendment explicitly. Canonical approval, guarded write confirmation and content-bound engineering verification each require their own authorized human decision.
+For whole-product or category reconciliation, retain applicable official publications and establish exact model, order-code, edition and revision. Give material descriptive, advisory, historical, conflicting and unresolved claims a disposition, including information without a current consumer. Include the discovery and interpretation required by the agreed engineering decisions in the integrated milestone. Review proposals alongside richer canonical content and identify any proposed amendment explicitly. Canonical approval, guarded write confirmation and content-bound engineering verification each require their own authorized human decision.
 
 For new and corrected contracts, account for canonical representation, source semantics, generic interpretation or guarded source-grounded composition, ordinary admission, exact authority and production binding together. Preserve material conditions and historical replay. Exercise the ordinary publication-to-consumer lifecycle in the milestone using manufacturer-neutral fictional publications where appropriate. Synthetic direct fixtures remain useful as independent engineering comparisons. Keep project premises, installed observations, engineering calculations, policy and manufacturer assertions independently owned. Use the guarded authored route when a publication format still requires an adapter.
+
+Qualify progressively for the exact requested role, direction, port and operating point. Keep reviewed product facts and the narrow decisions they can execute visible while unrelated or downstream obligations remain held. Preserve mandatory decision identities and their precise missing premises on withdrawal. Before requiring a check, establish its obligation from the intended operation or an explicit project requirement. Distinguish design assumptions and proposed settings from installed observations. A scoped result does not satisfy the integrated acceptance gate.
 
 Document non-obvious engineering and implementation decisions close enough to the implementation that a future maintainer can recover the reason without reconstructing repository history. Prefer clear names, types, and functions first; use comments for context the code cannot communicate cleanly. Comments should explain why behavior exists, the invariant being protected, the assumptions relied on, the failure or safety concern being controlled, and why an approach was selected over an obvious alternative. Avoid comments that merely restate straightforward code.
 
@@ -85,3 +106,27 @@ scoped and reviewed.
 ## Third-party material
 
 Respect `docs/LICENSE_POLICY.md`. Link third-party CAD, drawings, datasheets, and other restricted assets rather than copying them into the repository unless redistribution rights are documented. Record the required source and license metadata for any permitted import. Do not reproduce copyrighted standards material without confirming its allowed use.
+
+## Product evidence and scoped execution
+
+Use the [engineering evidence dependencies](docs/ENGINEERING_EVIDENCE_DEPENDENCIES.md)
+when adding a source meaning or engineering gate. Preserve observations before
+deciding whether they have a supported consumer. Keep attribution, edition,
+applicability, logical roles, physical groups and fitted state independent.
+Prefer a shared production interpretation over another parser in review or
+projection. Exercise equivalent representations, competing evidence and one
+withdrawal per independently supported member. Preserve exact content hashes
+and explicit historical selectors. Run authority-dependent tests on isolated
+fictional data unless the owner expressly authorizes the real action.
+
+## Logical design and installation evidence
+
+Count logical design, operational engineering, physical installation and fitted verification separately. Require a physical premise only when it can change the specific decision. Carry the four stages into acceptance evidence and continuation.
+
+## Optional interpretation
+
+Apply [the optional interpretation boundary](docs/ARCHITECTURE.md#optional-interpretation) to any assisted ingestion. Preserve provider-free design, deterministic fallback, exact evidence, independent human authority and private paired replay. Default to disabled. Require a named consumer, approved project, permitted excerpts and a hard inclusive credit reservation before any external attempt. A missing prerequisite means zero calls. Never send an archive, expected answers, credentials or previous results.
+
+Keep provider credentials inside the [backend worker](docs/HYBRID_INGESTION.md). Check only file availability unless explicitly authorized for a live execution. Never print, copy, inspect or archive a credential. Do not change host authentication or execution policy. Test with offline providers and isolated accounting. A configured key, available credit or passing test grants no permission to send an excerpt.
+
+Require independent passage evidence for new interpretations. Measure recovery against the complete unsuppressed ordinary preparation. Prove deterministic reopening, withdrawal, restoration and unchanged decisions through the [passage replay protocol](docs/HYBRID_INGESTION.md#passage-replay-and-separate-decisions). A comparison disposition for exact bytes cannot supply a missing release, publisher or engineering authority.

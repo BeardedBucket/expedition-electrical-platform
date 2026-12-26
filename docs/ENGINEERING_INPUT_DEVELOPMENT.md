@@ -16,16 +16,22 @@ and keep exact historical results reproducible with their recorded inputs,
 source evidence, authority decisions and evaluator revisions.
 
 An authorized milestone includes investigation, implementation, integrated
-validation and correction. Use internal checkpoints and signed development
-commits where authorized. Continue through every correctable in-scope finding.
-An interruption requires a genuine owner decision, an unavailable essential
-dependency, an irreconcilable requirement, material scope expansion or an
-execution limitation. Finish independent authorized work first where possible.
-A forced handoff records its incomplete status, blocker, evidence and remaining
-authorized tasks. Integration or merge, real canonical approval or amendment,
-real engineering verification, activation of a production protection policy,
-installation safety and a materially new milestone retain their separate
-owner-controlled authority.
+validation and correction across ingestion, schema, review, product selection,
+system construction and engineering. Signed development commits are internal
+checkpoints where authorized. Continue through every correctable in-scope
+finding. The [integrated milestone roadmap](ENGINEERING_MILESTONE_ROADMAP.md)
+records the original cases, decision baseline and completion evidence.
+
+Request one owner review when the milestone has zero remaining holds. A
+demonstrated dependency requiring development in another system is the sole
+possible exception. Finish the independent work and bring the owner the system,
+missing capability, affected decisions, proof of the dependency, remaining
+integration work and retest. Missing manufacturer evidence, missing project
+inputs, pending review decisions and failing tests remain open requirements.
+An interruption records incomplete status, evidence and the remaining work.
+Integration or merge, real canonical approval or amendment, real engineering
+verification, production protection-policy activation, installation safety and
+a materially new milestone retain their separate owner-controlled authority.
 
 ## Development order
 
@@ -63,7 +69,176 @@ manufacturer, project and review-authority holds distinct from correctable
 software defects. A previous canonical result is a preservation comparison.
 The current integration proof must consume the outputs of current preparation.
 
+Preserve the acceptance cases, their fixed equipment and their intended
+requirements. A justified rejection or deliberately incomplete control closes
+its control expectation when the exact adverse predicate or missing input is
+demonstrated. An alternative remains a separate design. It cannot resolve an
+original case that requires a complete design.
+
+## Architecture Regression Prevention
+
+This section governs PR #91 and every subsequent milestone. Apply it when
+planning, changing and reviewing engineering behavior. Carry the decisions,
+test obligations and open questions into project instructions, checkpoints
+and continuation records. Use the existing integrated acceptance gate.
+
+### Define the decision before changing code
+
+Identify the intended outcome, owning rule, stable decision IDs, applicable
+engineering families, shared data definitions and actual downstream consumers.
+Start from the requirements and the [dependency index](ENGINEERING_EVIDENCE_DEPENDENCIES.md).
+For each prerequisite, name its owner and the specific decision that would
+be unsound without it. Record the minimum evidence at each stage separately.
+
+| Stage                 | Question the evidence must answer                                                                                      |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Retention             | What did the source state, where, and in which capture? Preserve uncertain attribution.                                |
+| Review                | Which interpretation, product, variant, edition and conditions can a reviewer confirm? What remains ambiguous?         |
+| Preliminary selection | Which reviewed identity and supported function meet the requested role? Which comparisons are justified at this point? |
+| Construction          | Which logical interfaces, directions, paths and independently evidenced terminal groups does this connection require?  |
+| Operation             | Which applicable ratings, restrictions and project premises govern the requested duty and operating point?             |
+| Fitted evaluation     | Which installed observations, configuration and verified evidence are necessary for this particular fitted check?      |
+
+Require a premise only where its absence matters. Preserve independently
+usable facts and capabilities when another member is missing. For example,
+withdrawing a module's open-circuit voltage withholds the corresponding
+voltage comparison. Keep its independently supported maximum-power point
+and test conditions. A partial string cannot establish a complete array.
+
+### Development checkpoint record
+
+Optimize for a useful, supported engineering contribution. Exhaustive collection of publication fields is outside this objective. At each boundary record the specific unsound conclusion prevented by a prerequisite. Distinguish the source of a product identity from publication authority, function review from preliminary selection, logical interfaces from construction of a complete path, and operation from physical and fitted evidence. Preserve adverse evidence even when other obligations are unknown.
+
+On an explicitly authorized feature branch publish coherent locally validated signed checkpoints throughout development. Apply all signing preflights, identify the exact outgoing commits and verify the remote head, tree and signatures. Continue productive work during asynchronous hosted CI. Inspect each relevant exact commit at handoff and resume. Correct failures during development and carry links, affected commits, pending or failed jobs and next actions in continuation. Record any unpublished delta separately. CI latency alone does not justify batching unpublished work or delaying a development handoff. Require successful exact-head hosted CI and integrated local validation at final acceptance and explicit owner approval before merge.
+
+Report preselection by function, exact logical witnesses, actual constructed links, independently executed comparisons, newly added conditional comparisons, earlier unknowns resolved by ID, and complete routes separately. Compare the same requests and inventory. Label any additional inputs and tests separately. Retain unknowns when the required premise is withdrawn. Prove selective changes with optional enrichment, contradictions, restoration and physical-only changes on multiple equipment roles.
+
+### Keep one owner for each meaning
+
+Define each engineering meaning once. Carry structured values, original
+and normalized units, role, direction, conditions, applicability, limitations,
+authority and evidence references through schema, review, projection and
+execution. Keep logical capability, electrical interface, physical terminal
+and fitted installation evidence distinct. Once a meaning is established,
+downstream code must consume that definition. Do not reconstruct it from a
+display label, incidental wording, presentation format or explanation.
+
+Distinguish missing evidence, genuine contradiction, unsupported interpretation,
+inapplicability, withheld authority and an adverse engineering result. Keep
+evidence and reasons for each. Preserve supported adverse results when another
+premise is withdrawn. Reuse, consolidate or replace inadequate implementations.
+Avoid narrow wording exceptions, product-specific production branches and
+competing interpretations. Preserve prior results through explicit versioned
+replay with the original inputs and authority records.
+
+### Make the regression proof permanent
+
+For each affected behavior, establish the expected result independently of
+the implementation. Reproduce a demonstrated defect before correction and
+retain a permanent test of the corrected behavior. Exercise ordinary production
+entry points alongside isolated unit tests. Cover every applicable row below
+with automated tests and explain each genuine exclusion.
+
+| Test                       | Required comparison                                                                                                                                                                             |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Equivalent presentations   | Use metamorphic tests where appropriate. Vary irrelevant punctuation, formatting, document wording, JSON object key order and equivalent supported units. Assert unchanged engineering meaning. |
+| Material differences       | Change a rating, condition, identity, electrical direction or authority separately. Assert the expected change only in dependent decisions.                                                     |
+| Minimum information        | Demonstrate the first supported decision at each applicable stage. Remove a required premise and show the precise effect.                                                                       |
+| Partial evidence           | Exercise independent members and capabilities while related inputs remain unresolved. Check both usable and withheld results.                                                                   |
+| Withdrawal and restoration | Withdraw and restore each independent premise. Compare stable IDs, evidence, values and outcomes, including unaffected and adverse checks.                                                      |
+| Contract consistency       | Follow the same structured fact through schema validation, projection and the real consumer. Account for discarded, added or changed members.                                                   |
+| Generalization             | Use independently authored unfamiliar examples, including alternate document layouts where applicable.                                                                                          |
+| Misattribution             | Test wrong models, neighboring variants, duty, mode and applicability limits. Prevent borrowing a sibling's facts or permissions.                                                               |
+| Authority                  | Test missing, changed and stale approval or verification against the exact proposed content and scope.                                                                                          |
+| Historical reconstruction  | Replay pinned inputs with their recorded versions and verify the original evidence and results.                                                                                                 |
+
+Semantic equality does not authorize substitution. Preserve meaningful array
+order, exact evidence bytes, approval identity, verification snapshots and
+historical digest contracts independently. A semantically equivalent recapture
+still has its own provenance and must pass its applicable authority checks.
+
+Confirm discovery by the normal validation suite and execution through the
+[established CI workflow](../.github/workflows/ci.yml). Use focused local
+checks while developing and complete required integrated validation on the
+consolidated result. Avoid extra CI runs, milestone boundaries, owner
+interruptions and handoffs for intermediate corrections.
+
+### Show the proof at the integrated gate
+
+Include the architecture changes and rationale in the existing
+[verified owner handoff](OWNER_HANDOFF.md). For each changed meaning, name
+the authoritative owner, added, removed or modified dependencies and minimum
+evidence by stage. Compare affected stable decision IDs and independent
+decisions preserved. Link the unfamiliar examples, permanent tests and
+execution receipts to the behavior they demonstrate. Explain inapplicable
+checks and record remaining architectural limitations, holds and retests.
+
+An unexplained decision change, loss of an independent fact, unsupported
+promotion, dependence on irrelevant formatting or missing applicable
+regression proof prevents milestone acceptance. The
+[blind qualification protocol](#blind-product-qualification) remains mandatory.
+Exposed development examples count only as regressions.
+
 ## Rating applicability
+
+### Progressive qualification
+
+Ask only for the inputs applicable to the intended role, mode and direction at
+the current boundary. Selection needs exact reviewed identity, category and
+compatibility with the required role. A connectable witness needs exact owned
+ports and a directed path. A useful engineering comparison also needs the
+independently applicable published fact and its matching operating premise.
+The witness and comparison remain visible if another rating, fitting, or
+aggregate decision is held. Neither their presence nor their result upgrades
+the authority of other evidence. Capture the remaining source assertions with
+individual dispositions and review only the scope needed for the decision.
+
+Track capture, extraction, qualification, meaning, mapping, projection and
+role or connection binding independently. Count human actions only from
+recorded decisions. A mapped rating can be held by projection, and a
+projected value can still lack a port or an applicable operating premise.
+Keep a source passage and the governing rule with each recoverable loss.
+Review names, values, units and conditions beside the exact evidence. Make
+correction, rejection and a specific source question available without
+requiring the operator to re-enter a value already visible in the source.
+
+Use applicability evidence to keep required decision IDs when one premise
+disappears. A selector's bound AC use can owe a frequency check even after the
+requested frequency is withdrawn. A modeled loaded DC input comparison needs
+independent input voltage, loaded conversion loss and any source ambient
+condition. A DC role without an AC obligation acquires no AC frequency check.
+For an assigned PV tracker, use the declared strings for ownership and sharing.
+Unconfirmed sharing with multiple strings holds, and a supported prohibition
+blocks. Loss of one string's qualified data cannot create permission or a
+complete array total. Preserve independently supported adverse comparisons.
+
+The designer can state the intended voltage class and demand, coincident power
+and duty, tracker allocation, route and terminal proposals, ambient envelope,
+configured frequency target, loss assumption with rationale, and planned
+operating schedule with a usable SOC assumption. Repeat the relevant checks
+with separately owned fitted dimensions, conductor and terminal measurements,
+commissioned settings, control and BMS state, current/loss measurements and
+verified protection evidence when their requirements apply. A proposed setting
+can support an explicitly modeled comparison. It cannot satisfy a commissioning
+or installation observation. Preserve capacity, fitting, protection and mission
+holds independently until their own requirements are met.
+
+### Reviewing a proposed operating point
+
+Keep all interface and rating choices empty until the reviewer acts. Display
+the model, source passage, conditions, intended check and exact question
+together. Preserve adjacent models and competing restrictions as comparison
+evidence. Review the publication and edition once per capture. Distinguish
+issuer, distributor, display label and copyright. A supplied address cannot
+prove manufacturer distribution.
+
+An explicit draft scope may leave other observations pending without a
+transcription task. Expanding it creates a new proposal requiring its own
+decisions. Preserve the original and its reviews. Withdrawing a selected
+meaning requires an explicit superseding decision against the current
+snapshot. Never transfer authority on a changed proposal.
+
+### Applicability of individual ratings
 
 | Evidence                                                                            | Engineering treatment                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -88,27 +263,69 @@ falls inside the controller's published operating range. Retain the specific
 fact IDs used by each installed port check so a reviewer can trace either
 decision back to its condition and source.
 
+## Blind product qualification
+
+Blind product qualification is a permanent part of the single integrated
+acceptance gate. Define the decision scope, evidence rules, measures and
+population size before the independent owner chooses or releases the
+identities. For PR #91 the owner supplies 24 products and six system scenarios
+after the freeze. The implementation team does not select, research or
+request those identities in advance. The owner keeps expected results and
+their rationale private until the first pass has been sealed. Future
+milestones require fresh unseen coverage proportional to the affected roles,
+publication layouts, controls and engineering consequences.
+
+Finish independently achievable implementation, normal regression,
+reproducible builds and preservation checks. Record the verified signed head
+and tree and freeze the build artifacts, data, rules, schemas, extraction,
+mapping, reviewer instructions, prompts, models and configuration. Record
+toolchain versions, acquisition and review settings, and whether any
+model-assisted stage is enabled. When enabled, pin the exact model identifier,
+prompt bytes and inference configuration before input release. If these
+cannot be fixed, keep that aid outside the frozen evaluation. Record the
+ordinary review workflow and settings even when automation is deterministic
+and uses no model. Follow the [freeze handoff checks](OWNER_HANDOFF.md#blind-qualification-handoffs).
+
+After the freeze handoff, ingest the owner's previously unseen inputs using
+the frozen ordinary entry points and isolated stores. Keep execution settings
+and all production code, schemas, rules, prompts, models and configuration
+fixed during the pass. Seal the exact input and capture identities, automatic
+outputs, manual review actions and effort, isolated admission and separate
+content-bound verification, and actual connected engineering results
+independently. Preserve misses, adverse results and missing premises. A
+reviewed interpretation has its own measure. A connected check, a complete
+installed design and a mission result remain separately attributable.
+
+If automatic preparation leaves too little reviewable output, preserve the
+attempt as incomplete. Record human review, isolated authority and connected
+checks as untested where they did not run. An empty queue measures reviewable
+output, not human effort or completion. Show source-located proposed fields,
+values, units and conditions together. Keep document questions available even
+when no claim qualified. Measure optional manual additions separately from
+automatic recovery. Keep the answer key private when the attempt ends before
+the full first-pass seal. Exposed inputs can then be used for regression.
+
+Compare the sealed first pass against the owner's expected results only after
+the seal. Preserve that comparison and the original failures. Once disclosed,
+the cases become regression coverage. Correct reusable mechanisms and run
+the regressions. A corrected replay gives regression evidence. Blind credit
+requires a new freeze and fresh unseen inputs. Preserve the original designs,
+authority boundaries and zero-hold acceptance rules.
+
 ## Owner review delivery
 
-For a substantive review, retain one standalone `OWNER_REVIEW.md` and one
-`OWNER_REVIEW.zip` in a distinct private run under the consolidated project's
-`review-archive/runs`. The ZIP is the single ChatGPT upload. It contains the
-same Markdown, `REVIEW_DATA.json`, `MANIFEST.json`, `evidence/` and
-`continuation/`. Lead with decided engineering scope, measured outcomes,
-remaining boundaries and owner decisions. Keep architecture, manufacturer
-evidence, ingestion and engineering execution distinct.
+For each return of work, including a blocker or a decision request, use the
+[owner handoff guide](OWNER_HANDOFF.md). Create a fresh private run with exactly
+`OWNER_REVIEW.md` and `OWNER_REVIEW.zip` in its `handoff/` directory. The ZIP
+alone must support inspection. Include current evidence, resume instructions,
+and the exact head and tree of every validation or engineering result. Keep
+manufacturing claims, product ingestion, installation inputs and execution
+distinct. Identify recovered artifacts and reruns separately.
 
-Index exact receipt sections by relative path and JSON Pointer. Include
-current evidence needed to review the work independently. Reference unchanged
-reviewed evidence by location, byte length and SHA-256. Retain original
-receipt bytes, preserve earlier immutable runs in place, and keep intermediate
-files out of the ZIP unless required for review. Include the current
-continuation state and scope in the package.
-
-Validate the checkout and archive relationship before writing. Independently
-reopen the completed ZIP, verify each member and evidence reference, and report
-the package path, byte length, SHA-256 and included file count. Bind validation
-and the final review to the exact feature head and tree.
+Mark returns with outstanding work `INCOMPLETE`. An incomplete handoff records
+evidence and remaining work for the owner. The milestone still has one
+acceptance gate and one acceptance review. Continue through correctable work
+without interrupting development merely to package a commit.
 
 ## Superseded instructions
 
@@ -130,3 +347,43 @@ and the final review to the exact feature head and tree.
 Retain historical documents, test evidence and immutable review packages in
 their recorded scope. Real canonical changes and current-content engineering
 verification each retain their separate human authorization.
+
+## Isolated source decisions
+
+Review an edition once for the exact statements shown. Retaining it for
+comparison leaves publisher proof pending. Record the missing proof when
+necessary. No disposition certifies distribution or product scope. Show
+each held interpretation with its printed witnesses and case-specific
+conditions. Preserve distinct captures and require a fresh decision after
+an edition or evidence change. A partial draft requires a fresh review after
+editing, a separately confirmed exact approval, and engineering verification
+bound to the admitted content. Exercise the complete path on fictional data
+when real decisions have not been authorized.
+
+## One evidence path per supported meaning
+
+For each family, start from the [minimum comparison](ENGINEERING_EVIDENCE_DEPENDENCIES.md).
+Record the source expression even if an issuer, variant, related footnote,
+rating basis, role or consumer remains undecided. Use the versioned
+product review plan in the operator and derive release from its original
+snapshot. Keep held properties, exact unanswered questions and the applicable
+consumer together. Separate attribute equality from exact approval identity.
+Test both independent projection and selective withdrawal through a real
+consumer. Count repeated captures, distinct products, scoped source-only
+observations, prepared ratings, physical terminals and executed checks
+separately. Never present a projection or simulated authorization as a
+real connected decision.
+
+## Logical design and installation evidence
+
+For each proposed interface record the source identity, exact function, mode, domain, direction, path and conditions it establishes. Trace the first missing premise through ordinary review preparation, schema projection, selection, binding and execution. Report logical design readiness, operational engineering readiness, physical installation readiness and fitted verification separately. Count unique products, publication-specific witnesses and decisions separately. An unreviewed diagnostic cannot supply missing authority.
+
+Test a proposed system with no terminal details. Preserve independent electrical and mission results. Introduce a group, incompatible mapping and explicit fitted observations separately. Compare stable IDs through removal and restoration. Never infer optional outputs, concurrent service, common returns, independent circuits or isolation. Where physical topology affects operation, require the smallest premise for that operation alone. The source-scope electrical interface declaration binds an intrinsic rating to the selected function. Older drafts without it keep their previous interpretation.
+
+For proposed systems retain the original request and equipment allow-list. Show the origin of each choice, exact structural witnesses, unresolved positions and provisional adverse comparisons before any aggregate conclusion. Test a missing participant without inserting a bypass. Preserve independent string and electrical calculations, report unbound installation obligations, and compare restored and withdrawn decision IDs. Distinguish a requested operating mode from a source limit and a fitted observation.
+
+## Paired interpretation experiments
+
+Apply [the interpretation boundary](ARCHITECTURE.md#optional-interpretation). First prove a passage can affect a named decision without a provider. Preserve the deterministic baseline and separate nomination ablations from genuinely missed evidence. Identify source, software, review, project and installation causes independently. Compare identical inputs through ordinary review, validation, unverified preview, selection and construction. Trace stable IDs, unchanged checks and counterexamples. Require independent evidence of useful incremental recovery or real error detection without unsupported credit before expanding. Separate provider quality, reviewer activity and cost from deterministic changes. Blind qualification requires a new signed freeze and fresh unseen material.
+
+Prove independent recovery with automatic nominations fully enabled. Replay an original omission through unselected review, explicit scoped selection, persistence, reopening, exact approval and separate content verification on fictional data. Exercise a second layout, wrong ownership, omitted conditions, competing statements, exceedance, selective withdrawal, restoration and stale consent. Preserve the original request separately from probes that add a requirement. See [passage replay](HYBRID_INGESTION.md#passage-replay-and-separate-decisions).

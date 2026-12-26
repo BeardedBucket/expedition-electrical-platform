@@ -47,7 +47,7 @@ for (const id of ['p25', 'p26', 'p07', 'p22', 'p23', 'p24', 'p10', 'p15']) {
   const draft = parseSourceGroundedDraft(
     parse(await readFile(`data/ingestion/engineering-wave2/authored-drafts/${id}.json`)),
   );
-  const component = projectAuthoredComponent(draft);
+  const component = projectAuthoredComponent(draft, 'historical');
   const validation = validateComponentLibraryRecord(component);
   if (!validation.ok) throw Error('Component proposal schema: ' + JSON.stringify(validation));
   const sourceJobs = [];

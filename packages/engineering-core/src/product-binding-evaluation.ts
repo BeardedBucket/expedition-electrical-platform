@@ -137,6 +137,9 @@ export const evaluateProductWitness = (
   catalog: readonly ComponentLibraryRecord[] = [record],
   currentSeriesVoltage = true,
   separateRecommendations = false,
+  // Construction can inspect identity and direction before authority gates.
+  // Never feed these structural tests into eligibility or serialized replay.
+  structural?: (constraint: RequiredRoleConstraint, matches: boolean | undefined) => void,
 ): CandidateBindingEvaluation => {
   const calculations: SelectionCalculation[] = [];
   const accepted = !evaluationContext ? canUseEngineeringPath(record, '', evaluationContext) : true;
@@ -148,28 +151,39 @@ export const evaluateProductWitness = (
     test: boolean | undefined,
     unknownReason: SelectionReason = 'fact_missing',
     negativeReason: SelectionReason = 'engineering_mismatch',
-  ): SelectionGate => ({
-    constraint: c,
-    truth:
-      !evidence.length ||
-      !accepted ||
-      evidence.some((e) => e.engineering_use.state !== 'accepted_input') ||
-      test === undefined
-        ? 'UNKNOWN'
-        : test
-          ? 'YES'
-          : 'NO',
-    reason: !evidence.length
-      ? unknownReason
-      : !accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input')
-        ? 'evidence_not_engineering_authoritative'
-        : test === undefined
-          ? unknownReason
+  ): SelectionGate => {
+    if (
+      [
+        'capability',
+        'directed_power_path',
+        'distinct_interfaces',
+        'functional_relationship',
+      ].includes(c.kind)
+    )
+      structural?.(c, test);
+    return {
+      constraint: c,
+      truth:
+        !evidence.length ||
+        !accepted ||
+        evidence.some((e) => e.engineering_use.state !== 'accepted_input') ||
+        test === undefined
+          ? 'UNKNOWN'
           : test
-            ? 'requirement_supported'
-            : negativeReason,
-    evidence,
-  });
+            ? 'YES'
+            : 'NO',
+      reason: !evidence.length
+        ? unknownReason
+        : !accepted || evidence.some((e) => e.engineering_use.state !== 'accepted_input')
+          ? 'evidence_not_engineering_authoritative'
+          : test === undefined
+            ? unknownReason
+            : test
+              ? 'requirement_supported'
+              : negativeReason,
+      evidence,
+    };
+  };
   const functionalGate = (
     c: RequiredRoleConstraint,
     portId: string | undefined,
@@ -348,6 +362,7 @@ export const evaluateProductWitness = (
           ? undefined
           : port.domain === (domain.kind === 'ac' ? 'ac' : 'dc') &&
             (port.direction === 'bidirectional' || port.direction === c.direction);
+      structural?.(c, matches);
       // A missing design point does not eliminate its mandatory domain requirement.
       // Preserve known direction/type contradictions while withholding a domain YES.
       return result(
@@ -612,7 +627,7 @@ export const evaluateProductWitness = (
         const evidence = fact('conditional_engineering', conditional);
         const maximum = axis === 'series' ? conditional.max_series : conditional.max_parallel;
         const exceeds =
-          count > maximum ||
+          (maximum !== undefined && count > maximum) ||
           (series > 1 && parallel > 1 && conditional.combined_supported === false);
         // Selection has no fitted member identities or matching evidence.
         const truth: GateTruth =

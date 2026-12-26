@@ -110,6 +110,46 @@
           "id": { "type": "string", "minLength": 1 },
           "url": { "type": "string", "minLength": 1 },
           "publisher": { "type": "string", "minLength": 1 },
+          "publication_pending": { "const": true },
+          "distribution_binding": {
+            "type": "object",
+            "properties": {
+              "manufacturer": { "type": "string", "minLength": 1 },
+              "distributor": { "type": "string", "minLength": 1 },
+              "acquisition_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+              "publication_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+            },
+            "required": ["manufacturer", "distributor", "acquisition_digest", "publication_digest"],
+            "additionalProperties": false
+          },
+          "issuer_binding": {
+            "type": "object",
+            "properties": {
+              "manufacturer": { "type": "string", "minLength": 1 },
+              "fact_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+              "publisher_locator": { "type": "string", "minLength": 1 }
+            },
+            "required": ["manufacturer", "fact_digest", "publisher_locator"],
+            "additionalProperties": false
+          },
+          "site_label_binding": {
+            "type": "object",
+            "properties": {
+              "manufacturer": { "type": "string", "minLength": 1 },
+              "fact_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+              "publisher_locator": { "type": "string", "minLength": 1 },
+              "brand_locator": { "type": "string", "minLength": 1 },
+              "sku_locator": { "type": "string", "minLength": 1 }
+            },
+            "required": [
+              "manufacturer",
+              "fact_digest",
+              "publisher_locator",
+              "brand_locator",
+              "sku_locator"
+            ],
+            "additionalProperties": false
+          },
           "retrieved_at": { "type": "string", "minLength": 1 },
           "content_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
           "document_revision": { "type": ["string", "null"] },
@@ -144,6 +184,7 @@
           "basis": {
             "enum": [
               "nominal",
+              "rated",
               "absolute",
               "operating",
               "continuous",
@@ -263,6 +304,45 @@
             "type": "array",
             "items": { "type": "string", "minLength": 1 }
           },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "version": { "const": "source-scope.v1" },
+              "use": { "enum": ["declared", "nominal_reference", "nominal_clipping_power"] },
+              "electrical_interface": {
+                "enum": [
+                  "charge_controller.input",
+                  "charge_controller.battery",
+                  "distribution.input",
+                  "inverter.input"
+                ]
+              },
+              "explanations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "restrictions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "enum": [
+                        "model_conflict",
+                        "source_conflict",
+                        "missing_condition",
+                        "unresolved_duty",
+                        "unsupported_use",
+                        "ambiguous_scope"
+                      ]
+                    },
+                    "detail": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["reason", "detail"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["version", "use", "explanations", "restrictions"],
+            "additionalProperties": false
+          },
           "disposition": {
             "enum": ["typed_consumer", "retained_source_fact", "evidence_ambiguity"]
           },
@@ -340,10 +420,22 @@
       "then": {
         "properties": {
           "product": { "not": { "required": ["role_proposal"] } },
+          "sources": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  { "required": ["distribution_binding"] },
+                  { "required": ["publication_pending"] }
+                ]
+              }
+            }
+          },
           "ports": { "items": { "required": ["voltage_v"] } },
           "facts": {
             "items": {
+              "not": { "required": ["scope"] },
               "properties": {
+                "basis": { "not": { "const": "rated" } },
                 "original": { "not": { "required": ["source_literal"] } },
                 "normalization": {
                   "not": {

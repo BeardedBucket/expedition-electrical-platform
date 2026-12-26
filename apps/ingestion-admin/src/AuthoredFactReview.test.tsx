@@ -117,6 +117,14 @@ it('shows a stale save failure, retains non-decisions and requires reloading cur
   fireEvent.change(screen.getByLabelText('Reason / correction explanation'), {
     target: { value: 'Explicit defer' },
   });
+  expect(screen.getByLabelText('Source-meaning decision')).toHaveValue('');
+  expect(screen.getByLabelText('Applicability decision')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Source-meaning decision'), {
+    target: { value: 'defer' },
+  });
+  fireEvent.change(screen.getByLabelText('Applicability decision'), {
+    target: { value: 'ambiguous' },
+  });
   fireEvent.click(screen.getByLabelText(/I inspected the selected source meanings/));
   fireEvent.click(screen.getByRole('button', { name: 'Save selected source decisions' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Changed source review snapshot');
@@ -154,4 +162,33 @@ it('explicit product grouping excludes material exceptions, roles and prior deci
   expect(f.client.authoredFactReview).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Clear source-fact selection' }));
   expect(screen.getByLabelText('Select invented.fact')).not.toBeChecked();
+});
+
+it('narrows a fictional assertion without retyping a literal and forces a fresh acknowledgement on change', async () => {
+  const f = fixture();
+  render(<AuthoredFactReview {...f} onUpdate={vi.fn()} />);
+  fireEvent.click(screen.getByLabelText('Select invented.fact'));
+  const set = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  set('Actual reviewer label', 'Fixture');
+  set('Source-meaning decision', 'correct');
+  set('Applicability decision', 'conditional');
+  set('Reason / correction explanation', 'Further conditions needed');
+  const confirm = screen.getByLabelText(/I inspected/);
+  fireEvent.click(confirm);
+  set('Add an unresolved condition to this meaning', 'Confirm module temperature');
+  expect(confirm).not.toBeChecked();
+  fireEvent.click(confirm);
+  fireEvent.click(screen.getByRole('button', { name: 'Save selected source decisions' }));
+  await waitFor(() => expect(f.client.authoredFactReview).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(f.client.authoredFactReview).mock.calls[0][1]).toMatchObject({
+    decisions: [
+      {
+        corrected_fact: {
+          ...f.job.authored_review!.facts[0].fact,
+          unresolved_conditions: ['Confirm module temperature'],
+        },
+      },
+    ],
+  });
 });

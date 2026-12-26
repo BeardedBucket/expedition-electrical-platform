@@ -53,6 +53,7 @@ export * from './engineering-property-meaning.js';
 export {
   authoredProtectionPropertyId,
   projectProtectionTopology,
+  proposedProtection,
   protectionPublicationObservations,
 } from './authored-protection.js';
 export * from './charging-control.js';

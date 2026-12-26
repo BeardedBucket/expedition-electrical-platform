@@ -1407,3 +1407,231 @@ button:hover:not(:disabled) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.consumer-scope {
+  color: #183445;
+  padding: clamp(0.9rem, 2vw, 1.65rem);
+  overflow-wrap: anywhere;
+  line-height: 1.42;
+  max-width: 100rem;
+  margin: 0.6rem auto 1.5rem;
+}
+.consumer-scope fieldset {
+  margin: 0;
+}
+.consumer-scope p {
+  margin: 0.35rem 0;
+}
+.consumer-scope h3 {
+  margin: 1.15rem 0 0.5rem;
+  font-size: 1.06rem;
+}
+.scope-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.scope-heading h2 {
+  font-size: 1.6rem;
+  letter-spacing: -0.025em;
+  margin: 0.15rem 0;
+}
+.scope-heading h2 span {
+  font-weight: 400;
+  color: #465e70;
+}
+.scope-heading > span {
+  color: #0c595a;
+  background: #e4f4ee;
+  padding: 0.35rem 0.7rem;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.consumer-scope small {
+  font-size: 0.82rem;
+  color: #536776;
+}
+.scope-heading small,
+.scope-rating > div > small {
+  color: #126467;
+  letter-spacing: 0.045em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.scope-intro,
+.scope-rating,
+.scope-ports {
+  display: grid;
+  gap: 1rem;
+}
+.scope-intro {
+  grid-template-columns: 1fr 1fr;
+  background: #f1f6fa;
+  padding: 0.85rem;
+  margin: 0.8rem 0;
+}
+.scope-ports {
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+}
+.scope-ports > div {
+  border: 1px solid #c8d7df;
+  padding: 0.75rem 0.9rem;
+  border-radius: 5px;
+}
+.consumer-scope label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  font-size: 0.97rem;
+}
+.consumer-scope input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+  accent-color: #0f6d6b;
+  width: 1rem;
+  height: 1rem;
+  align-self: flex-start;
+  margin-top: 0.2rem;
+}
+.scope-ports > div:has(input:checked),
+.scope-rating:has(input:checked) {
+  background: #edf9f5;
+  box-shadow: inset 3px 0 #007b71;
+}
+.scope-rating {
+  grid-template-columns: 1fr 1.12fr 1fr;
+  border-top: 1px solid #cad7df;
+  padding: 0.85rem 0.8rem;
+  font-size: 0.94rem;
+}
+.scope-rating h3 {
+  margin: 0.2rem 0;
+  font-size: 1.1rem;
+}
+.scope-rating h3 strong {
+  color: #005f61;
+  font-size: 1.22rem;
+  white-space: normal;
+}
+.scope-source {
+  padding: 0 1rem;
+  border-inline: 1px solid #d7e2e7;
+}
+.scope-decision label {
+  color: #095e60;
+  margin: 0.55rem 0 0;
+}
+.scope-condition {
+  margin: 0.25rem 0;
+  color: #0c595a;
+}
+.scope-condition::first-letter {
+  text-transform: uppercase;
+}
+.scope-condition b {
+  font-size: 1.03rem;
+}
+.scope-passages > span,
+.scope-near span {
+  display: block;
+  margin: 0.22rem 0;
+}
+.scope-passages q {
+  font-weight: 550;
+}
+.scope-passages small,
+.scope-near small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.scope-near {
+  color: #465e70;
+  font-size: 0.9rem;
+  margin: 0.45rem 0 0;
+}
+.scope-near span {
+  margin: 0;
+}
+.scope-alert,
+.scope-notes {
+  background: #fff7e5;
+  color: #654417;
+  border-left: 3px solid #b77c19;
+  padding: 0.65rem 1rem;
+}
+.scope-notes h3 {
+  margin-top: 0;
+}
+.consumer-scope details {
+  margin: 0.4rem 0;
+}
+.consumer-scope summary {
+  cursor: pointer;
+  color: #125f62;
+  font-weight: 650;
+}
+.scope-notes summary {
+  color: #714707;
+}
+.scope-notes .scope-passages {
+  font-size: 0.92rem;
+}
+.scope-notes .scope-passages > span {
+  display: inline-block;
+  margin-right: 0.4rem;
+}
+.scope-audit {
+  padding: 0.7rem 0.8rem;
+  font-size: 0.93rem;
+}
+.scope-audit > div {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid #dde6eb;
+}
+.scope-audit pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scope-actions {
+  background: #edf4f7;
+  padding: 1rem;
+}
+.scope-actions label,
+.scope-actions summary {
+  margin: 0.55rem 0;
+}
+.scope-actions button:disabled {
+  cursor: default;
+}
+@media (max-width: 950px) {
+  .scope-intro,
+  .scope-rating {
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+  }
+  .scope-source {
+    padding: 0 0.8rem;
+    border-right: 0;
+    border-left: 3px solid #c5d7de;
+  }
+  .scope-rating {
+    padding: 0.9rem 0;
+  }
+  .scope-near span {
+    display: inline-block;
+    margin-right: 0.5rem;
+  }
+  .review-nav {
+    position: static;
+  }
+  header {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+  header nav {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+}

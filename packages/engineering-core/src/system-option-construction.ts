@@ -1,3 +1,6 @@
+import { evaluateProductWitness } from './product-binding-evaluation.js';
+import type { ComponentLibraryRecord } from './component-library.js';
+import type { ProductSelectionResult } from './product-selection-contracts.js';
 import { bindProductSelection } from './product-selection-handoff.js';
 import type { SelectedRoleBinding } from './product-selection-handoff.js';
 import {
@@ -31,6 +34,57 @@ export const constructSystemChoices = (
   sources: readonly SelectionOptionSource[],
   request: RecommendationInput['construction'],
   policy: RecommendationPolicy,
+) => enumerateChoices(sources, request, policy);
+
+// Proposed designs retain exact structural witnesses, including those held
+// for authority. Ordinary recommendation snapshots keep their original option
+// space. Neither path mutates selection results or manufactures a witness.
+export function constructLogicalChoices(
+  selection: ProductSelectionResult,
+  policy: RecommendationPolicy,
+) {
+  const roles: { role_id: string; bindings: SelectedRoleBinding[] }[] = selection.roles.map(
+    (r) => ({ role_id: r.role.id, bindings: [] }),
+  );
+  const rejected: { binding: SelectedRoleBinding; constraints: string[] }[] = [];
+  const result = enumerateChoices([{ selection, handoff: {} }], { mode: 'automatic' }, policy, {
+    roles,
+    rejected,
+  });
+  return { ...result, roles, rejected };
+}
+
+// Older single-function batteries can declare the energy-storage function
+// and the one charge/discharge interface separately. That is a unique logical
+// proposal, never a retrofit to the product or a change to Phase 5 eligibility.
+export function singleStorageInterface(record: ComponentLibraryRecord) {
+  const port = record.ports?.[0];
+  const capability = record.capabilities?.[0];
+  return record.product_role === 'battery' &&
+    !!record.model &&
+    !!record.battery &&
+    (record.conditional_engineering === undefined ||
+      (record.conditional_engineering.kind === 'battery_bank' &&
+        record.conditional_engineering.model === (record.part_number ?? record.model))) &&
+    record.ports?.length === 1 &&
+    port?.domain === 'dc' &&
+    port.direction === 'bidirectional' &&
+    !record.power_paths?.length &&
+    record.capabilities?.length === 1 &&
+    capability?.type === 'energy_storage' &&
+    !record.unsupported_capabilities?.includes('energy_storage') &&
+    capability.port_ids === undefined
+    ? port.id
+    : undefined;
+}
+const enumerateChoices = (
+  sources: readonly SelectionOptionSource[],
+  request: RecommendationInput['construction'],
+  policy: RecommendationPolicy,
+  logical?: {
+    roles: { role_id: string; bindings: SelectedRoleBinding[] }[];
+    rejected: { binding: SelectedRoleBinding; constraints: string[] }[];
+  },
 ): {
   choices: SystemOptionChoice[];
   deferred: DeferredCandidate[];
@@ -83,6 +137,50 @@ export const constructSystemChoices = (
             });
             continue;
           }
+          if (logical) {
+            const architecture = selection.input.generation.candidates.find(
+              (a) => a.id === selection.input.candidate_id,
+            )!;
+            const component = selection.input.corpus.find((c) => c.id === candidate.component_id)!;
+            const constraints: string[] = [];
+            evaluateProductWitness(
+              architecture,
+              role.role,
+              component,
+              binding.witness,
+              candidate.assembly,
+              undefined,
+              undefined,
+              selection.input.corpus,
+              true,
+              false,
+              (c, matches) => {
+                if (
+                  matches === undefined &&
+                  role.role.function === 'storage' &&
+                  c.kind === 'capability' &&
+                  c.capability === 'energy_storage' &&
+                  singleStorageInterface(component) &&
+                  Object.values(binding.witness.interfaces).every(
+                    (p) => p === singleStorageInterface(component),
+                  )
+                )
+                  return;
+                if (matches !== true) constraints.push(c.id);
+              },
+            );
+            if (constraints.length) {
+              logical.rejected.push({
+                binding: {
+                  role_id: role.role.id,
+                  component_id: component.id,
+                  binding_id: binding.id,
+                },
+                constraints,
+              });
+              continue;
+            }
+          }
           choices.push({
             role_id: role.role.id,
             component_id: candidate.component_id,
@@ -91,6 +189,7 @@ export const constructSystemChoices = (
           });
         }
       }
+      if (logical) logical.roles.find((r) => r.role_id === role.role.id)!.bindings = choices;
       return { role_id: role.role.id, choices };
     }),
   }));
@@ -159,6 +258,7 @@ export const materializeSystemOption = (
   currentCoincidentDc: boolean,
   currentRatingApplicability: boolean,
   currentTerminalRatings: boolean,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission,
 ) => {
   const bound = bindProductSelection(
     source.selection,
@@ -199,7 +299,7 @@ export const materializeSystemOption = (
   }
   const input = currentCoincidentDc ? currentCoincidentDcInput(bound.input) : bound.input;
   const rated = currentRatingApplicability
-    ? currentPublishedRatingInput(input, bound.catalog)
+    ? currentPublishedRatingInput(input, bound.catalog, currentRatingDuty)
     : input;
   const passport = evaluateInstalledSnapshot(
     currentTerminalRatings ? currentTerminalRatingInput(rated, bound.catalog) : rated,

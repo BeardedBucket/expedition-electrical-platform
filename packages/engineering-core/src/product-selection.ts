@@ -282,7 +282,7 @@ export const evaluateProductSelection = (
       attached?.context.uses.filter((u) => relevantInstances.includes(u.instance_id)) ?? [];
     const subjects = new Set(uses.map((u) => u.id));
     for (const a of attached?.context.arrays ?? [])
-      if (subjects.has(a.controller_use_id)) subjects.add(a.id);
+      if (a.controller_use_id !== null && subjects.has(a.controller_use_id)) subjects.add(a.id);
     for (const c of attached?.context.connections ?? [])
       if (subjects.has(c.from_use_id) || subjects.has(c.to_use_id)) subjects.add(c.id);
     const diagnostic =

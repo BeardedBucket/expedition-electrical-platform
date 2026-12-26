@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -268,7 +269,7 @@ describe('separate trusted local engineering verification', () => {
       maintenanceFixture(),
     );
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await listenForOperatorTest(server);
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No address');
     const url = `http://127.0.0.1:${address.port}/api/ingestion/jobs/${f.id}/engineering-verification`;

@@ -1,3 +1,4 @@
+import { sourceEvidenceOnly } from './source-grounded-draft.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { WholeSystemEvaluationInput } from './engineering-passport-contracts.js';
 import {
@@ -6,6 +7,7 @@ import {
   type SourceGroundedFact,
 } from './source-grounded-draft.js';
 import { parseEngineeringProfile } from './engineering-profile.js';
+import { sameEngineeringValue } from './engineering-value.js';
 import { passportDigest, serializePassportValue } from './portable-json.js';
 import { evaluateInstalledSystem } from './whole-system-evaluator.js';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -196,6 +198,7 @@ export function bindInstalledSourceDrafts(
       );
       const applicable = facts.filter(
         (f) =>
+          !sourceEvidenceOnly(f) &&
           !f.unresolved_conditions.length &&
           f.conditions.every((c) => {
             const given = req.conditions.find((k) => k.key === c.key && k.unit === c.unit);
@@ -212,7 +215,7 @@ export function bindInstalledSourceDrafts(
         );
         continue;
       }
-      if (new Set(applicable.map((f) => serializePassportValue(f.normalized.value))).size !== 1) {
+      if (!applicable.every((f) => sameEngineeringValue(f.normalized, applicable[0]!.normalized))) {
         add(
           'UNRESOLVED',
           'Competing applicable source ratings require human reconciliation',
@@ -350,6 +353,7 @@ export function evaluateInstalledSourceDrafts(
   catalog: readonly ComponentLibraryRecord[],
   scenario: InstalledSourceDraftScenario,
   currentTerminalRatings = true,
+  currentRatingDuty: import('./functional-engineering-evaluation.js').FunctionalDutyAdmission = true,
 ) {
   const binding = bindInstalledSourceDrafts(input, catalog, scenario);
   const content = {
@@ -361,6 +365,7 @@ export function evaluateInstalledSourceDrafts(
       undefined,
       undefined,
       currentTerminalRatings,
+      currentRatingDuty,
     ),
   };
   return { ...content, digest: passportDigest(content) };
@@ -374,6 +379,7 @@ export function replayInstalledSourceDrafts(raw: unknown) {
     r.binding.catalog,
     r.binding.scenario,
     r.passport.input.architecture.power_topology.terminal_rating_basis !== undefined,
+    r.passport.input.requirements.functional_engineering?.duty_binding ?? false,
   );
   if (serializePassportValue(rebuilt) !== serializePassportValue(raw))
     throw Error('Source draft replay mismatch');

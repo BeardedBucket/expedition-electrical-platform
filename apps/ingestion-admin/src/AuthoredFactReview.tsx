@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AuthoredFactDecision } from '@expedition/ingestion';
 import type { OperatorApi, OperatorJobDetail } from './api.js';
+import { intendedUse } from './ConsumerEvidence.js';
 import { OperatorApiError } from './api.js';
 
 /** Interactive source meanings, separate from automatic mappings and later
@@ -18,10 +19,10 @@ export function AuthoredFactReview({
   const [actor, setActor] = useState(''),
     [reason, setReason] = useState(''),
     [query, setQuery] = useState(''),
-    [outcome, setOutcome] = useState<AuthoredFactDecision['outcome']>('defer'),
-    [applicability, setApplicability] =
-      useState<AuthoredFactDecision['applicability']>('ambiguous');
+    [outcome, setOutcome] = useState<AuthoredFactDecision['outcome'] | ''>(''),
+    [applicability, setApplicability] = useState<AuthoredFactDecision['applicability'] | ''>('');
   const [selected, setSelected] = useState<string[]>([]),
+    [narrowing, setNarrowing] = useState<Record<string, string>>({}),
     [corrections, setCorrections] = useState<Record<string, string>>({}),
     [confirmed, setConfirmed] = useState(false),
     [busy, setBusy] = useState(false),
@@ -31,8 +32,11 @@ export function AuthoredFactReview({
   useEffect(() => {
     setSelected([]);
     setCorrections({});
+    setNarrowing({});
     setConfirmed(false);
     setReason('');
+    setOutcome('');
+    setApplicability('');
     setStale(false);
   }, [view?.snapshot]);
   if (!view)
@@ -54,6 +58,8 @@ export function AuthoredFactReview({
     view.editable &&
     !stale &&
     !busy &&
+    outcome &&
+    applicability &&
     actor.trim() &&
     reason.trim() &&
     selected.length &&
@@ -61,7 +67,7 @@ export function AuthoredFactReview({
     (!['accept', 'correct'].includes(outcome) ||
       ['exact_model', 'conditional'].includes(applicability));
   async function save() {
-    if (!canSave || !view) return;
+    if (!canSave || !view || !outcome || !applicability) return;
     setBusy(true);
     setError('');
     setSaved('');
@@ -83,9 +89,15 @@ export function AuthoredFactReview({
                 ),
               }
             : {
-                corrected_fact: JSON.parse(
-                  corrections[f.fact.id] ?? JSON.stringify(f.effective_fact),
-                ),
+                corrected_fact: narrowing[f.fact.id]?.trim()
+                  ? {
+                      ...f.effective_fact,
+                      unresolved_conditions: [
+                        ...f.effective_fact.unresolved_conditions,
+                        narrowing[f.fact.id].trim(),
+                      ],
+                    }
+                  : JSON.parse(corrections[f.fact.id] ?? JSON.stringify(f.effective_fact)),
               }
           : {}),
       }));
@@ -237,73 +249,103 @@ export function AuthoredFactReview({
               />
               Select {f.fact.id}
             </label>
-            <p>
-              Source-stated proposal ({f.fact.original.presentation}):{' '}
-              {f.fact.original.source_literal ?? f.fact.original.value} {f.fact.original.unit}
-              <br />
-              Normalized / converted: {JSON.stringify(f.fact.normalized.value)}{' '}
-              {f.fact.normalized.unit} · {f.fact.normalization}
-            </p>
-            <p>
-              {f.fact.basis} · {f.fact.electrical_domain} · {f.fact.direction} · {f.fact.mode}
-              <br />
-              Conditions: {JSON.stringify(f.fact.conditions)}
-              <br />
-              Unresolved:{' '}
-              {f.fact.unresolved_conditions.join('; ') ||
-                'none declared; human applicability review pending'}
-            </p>
-            <p>
-              Proposed representation: {f.representation.target}
-              <br />
-              {f.representation.declared_consumer}
-              <br />
-              {f.representation.typed_projection}
-              <br />
-              {f.representation.schema_classification}
-              {!!f.representation.existing_typed_proposal_paths?.length && (
-                <span>
-                  {' '}
-                  · Existing typed proposal storage:{' '}
-                  {f.representation.existing_typed_proposal_paths.join(', ')}; unreviewed
-                </span>
-              )}
-              {!!f.representation.qualification_gaps?.length && (
-                <span>
-                  {' '}
-                  · Missing typed prerequisites: {f.representation.qualification_gaps.join('; ')}
-                </span>
-              )}
-              <br />
-              {f.representation.applicability}
-            </p>
-            <p>Automatic path: {f.automatic_outcome}</p>
-            {f.representation.kind === 'role_interpretation' && (
+            <div className="scope-rating">
+              <div>
+                <small>
+                  {source.model} · {source.document_revision ?? 'Unknown edition'}
+                </small>
+                <p>
+                  Printed evidence ·{' '}
+                  <q>{f.fact.original.source_literal ?? f.fact.original.value}</q>
+                </p>
+                <small>{f.fact.locator}</small>
+              </div>
+              <div className="scope-source">
+                <p>
+                  Normalized / converted: {JSON.stringify(f.fact.normalized.value)}{' '}
+                  {f.fact.normalized.unit} · {f.fact.normalization}
+                </p>
+                <p>
+                  {f.fact.basis} · {f.fact.electrical_domain} · {f.fact.direction} · {f.fact.mode}
+                  <br />
+                  {f.fact.conditions.map((c) => (
+                    <span key={c.key}>
+                      {c.key === 'battery_voltage_v'
+                        ? 'Nominal battery class'
+                        : c.key.replaceAll('_', ' ')}{' '}
+                      <strong>
+                        {String(c.value)} {c.unit === 'text' ? '' : c.unit}
+                      </strong>
+                      <br />
+                    </span>
+                  ))}
+                  <br />
+                  Unresolved:{' '}
+                  {f.fact.unresolved_conditions.join('; ') ||
+                    'none declared; human applicability review pending'}
+                </p>
+              </div>
+              <div>
+                <small>Decision needed</small>
+                <p>{intendedUse(f.fact.quantity)}</p>
+                <p>Does this meaning apply to {source.model} under all stated conditions?</p>
+              </div>
+            </div>
+            <details>
+              <summary>Source, representation and audit trail</summary>
+              <p>Original expression · {JSON.stringify(f.fact.original)}</p>
               <p>
-                Role/category proposal:{' '}
-                {JSON.stringify(
-                  f.review?.decision.corrected_role ?? view.draft.product.role_proposal,
+                Proposed representation: {f.representation.target}
+                <br />
+                {f.representation.declared_consumer}
+                <br />
+                {f.representation.typed_projection}
+                <br />
+                {f.representation.schema_classification}
+                {!!f.representation.existing_typed_proposal_paths?.length && (
+                  <span>
+                    {' '}
+                    · Existing typed proposal storage:{' '}
+                    {f.representation.existing_typed_proposal_paths.join(', ')}; unreviewed
+                  </span>
                 )}
-                . This interpretation is not source-stated.
+                {!!f.representation.qualification_gaps?.length && (
+                  <span>
+                    {' '}
+                    · Missing typed prerequisites: {f.representation.qualification_gaps.join('; ')}
+                  </span>
+                )}
+                <br />
+                {f.representation.applicability}
               </p>
-            )}
-            <p>
-              Exact model {source.model} · document revision {source.document_revision ?? 'unknown'}{' '}
-              · {source.content_digest}
-              <br />
-              {f.fact.locator}
-            </p>
-            <p>
-              <a
-                href={`/api/ingestion/jobs/${encodeURIComponent(job.summary.id)}/authored-source/${encodeURIComponent(view.proposal_digest)}/${encodeURIComponent(source.id)}`}
-              >
-                Download retained {source.id}
-              </a>{' '}
-              ·{' '}
-              <a href={source.url} target="_blank" rel="noreferrer">
-                Publisher locator
-              </a>
-            </p>
+              <p>Automatic path: {f.automatic_outcome}</p>
+              {f.representation.kind === 'role_interpretation' && (
+                <p>
+                  Role/category proposal:{' '}
+                  {JSON.stringify(
+                    f.review?.decision.corrected_role ?? view.draft.product.role_proposal,
+                  )}
+                  . This interpretation is not source-stated.
+                </p>
+              )}
+              <p>
+                Exact model {source.model} · document revision{' '}
+                {source.document_revision ?? 'unknown'} · {source.content_digest}
+                <br />
+                {f.fact.locator}
+              </p>
+              <p>
+                <a
+                  href={`/api/ingestion/jobs/${encodeURIComponent(job.summary.id)}/authored-source/${encodeURIComponent(view.proposal_digest)}/${encodeURIComponent(source.id)}`}
+                >
+                  Download retained {source.id}
+                </a>{' '}
+                ·{' '}
+                <a href={source.url} target="_blank" rel="noreferrer">
+                  Publisher locator
+                </a>
+              </p>
+            </details>
             {f.review && (
               <p>
                 Saved rationale: {f.review.decision.rationale}. Applicability:{' '}
@@ -320,27 +362,51 @@ export function AuthoredFactReview({
                 {JSON.stringify(f.effective_fact.conditions)}. Unresolved:{' '}
                 {f.effective_fact.unresolved_conditions.join('; ') ||
                   'none declared in this explicit correction'}
-                .
               </p>
             )}
             {selected.includes(f.fact.id) && outcome === 'correct' && (
-              <label>
-                Correct this prepopulated meaning (JSON; source identity and locus stay fixed)
-                <textarea
-                  rows={12}
-                  value={
-                    corrections[f.fact.id] ??
-                    JSON.stringify(
-                      f.representation.kind === 'role_interpretation'
-                        ? (f.review?.decision.corrected_role ?? view.draft.product.role_proposal)
-                        : f.effective_fact,
-                      null,
-                      2,
-                    )
-                  }
-                  onChange={(e) => setCorrections((c) => ({ ...c, [f.fact.id]: e.target.value }))}
-                />
-              </label>
+              <>
+                {f.representation.kind !== 'role_interpretation' && (
+                  <label>
+                    Add an unresolved condition to this meaning
+                    <input
+                      disabled={
+                        corrections[f.fact.id] !== undefined && corrections[f.fact.id] !== ''
+                      }
+                      onChange={(e) => {
+                        setConfirmed(false);
+                        setNarrowing((c) => ({ ...c, [f.fact.id]: e.target.value }));
+                      }}
+                      value={narrowing[f.fact.id] ?? ''}
+                    />
+                  </label>
+                )}
+                <details>
+                  <summary>Other corrections to the proposed meaning</summary>
+                  <label>
+                    Correct this prepopulated meaning (JSON; source identity and locus stay fixed)
+                    <textarea
+                      rows={12}
+                      disabled={!!narrowing[f.fact.id]?.trim()}
+                      value={
+                        corrections[f.fact.id] ??
+                        JSON.stringify(
+                          f.representation.kind === 'role_interpretation'
+                            ? (f.review?.decision.corrected_role ??
+                                view.draft.product.role_proposal)
+                            : f.effective_fact,
+                          null,
+                          2,
+                        )
+                      }
+                      onChange={(e) => {
+                        setConfirmed(false);
+                        setCorrections((c) => ({ ...c, [f.fact.id]: e.target.value }));
+                      }}
+                    />
+                  </label>
+                </details>
+              </>
             )}
           </article>
         );
@@ -351,7 +417,14 @@ export function AuthoredFactReview({
         is no default accept-all action.
       </p>
       <label>
-        Actual reviewer label <input value={actor} onChange={(e) => setActor(e.target.value)} />
+        Actual reviewer label{' '}
+        <input
+          value={actor}
+          onChange={(e) => {
+            setConfirmed(false);
+            setActor(e.target.value);
+          }}
+        />
       </label>
       <label>
         Source-meaning decision{' '}
@@ -362,7 +435,8 @@ export function AuthoredFactReview({
             setConfirmed(false);
           }}
         >
-          <option value="defer">Defer / hold</option>
+          <option value="">Choose an outcome</option>
+          <option value="defer">Defer / withdraw previous meaning</option>
           <option value="accept">Accept proposed meaning</option>
           <option value="correct">Correct proposed meaning</option>
           <option value="reject">Reject proposed meaning</option>
@@ -377,6 +451,7 @@ export function AuthoredFactReview({
             setConfirmed(false);
           }}
         >
+          <option value="">Choose applicability</option>
           <option value="ambiguous">Ambiguous / held</option>
           <option value="conditional">
             Exact model with retained conditions / unresolved holds
@@ -385,9 +460,29 @@ export function AuthoredFactReview({
           <option value="not_applicable">Not applicable to this model</option>
         </select>
       </label>
+      {outcome === 'accept' && (
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setConfirmed(false);
+            setReason(
+              'The selected source passages support this exact model and the proposed meaning with the printed conditions retained.',
+            );
+          }}
+        >
+          Use the printed model and conditions as my reason
+        </button>
+      )}
       <label>
         Reason / correction explanation{' '}
-        <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+        <textarea
+          value={reason}
+          onChange={(e) => {
+            setConfirmed(false);
+            setReason(e.target.value);
+          }}
+        />
       </label>
       <label>
         <input

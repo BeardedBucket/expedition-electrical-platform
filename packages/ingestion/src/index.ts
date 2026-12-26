@@ -35,9 +35,17 @@ export * from './semantic-review-completion.js';
 export * from './production-candidate-bridge.js';
 export * from './production-review-package.js';
 export * from './production-ingest-workflow.js';
+export * from './publication-binding-review.js';
+export { distributionBinding } from './publication-distribution.js';
+export * from './product-interface-scope.js';
 export * from './production-coverage.js';
 export * from './production-coverage-consumer.js';
 export * from './production-supply-draft.js';
+export * from './production-engineering-ratings.js';
+export * from './prepared-consumer-review.js';
+export * from './consumer-review-context.js';
+export * from './production-ac-bond-evidence.js';
+export * from './production-pv-headroom-evidence.js';
 export * from './profile-qualified-evidence.js';
 export * from './production-ingest-finalize.js';
 export * from './production-approval-bridge.js';
@@ -63,3 +71,19 @@ export * from './legacy-provenance.js';
 export * from './legacy-verification-files.js';
 export * from './legacy-verification-evidence.js';
 export { withCanonicalRecordLock } from './canonical-record-lock.js';
+export {
+  preparedPublicationEvidence,
+  publicationFor,
+  resolvePublications,
+  type PublicationEvidence,
+} from './publication-resolution.js';
+export { editionQuestions } from './edition-questions.js';
+export * from './preparation-revision.js';
+export * from './prepared-design-preview.js';
+export {
+  prepareInterpretationRequest,
+  interpretationLimits,
+  type LocalInterpretation,
+  type InterpretationResponse,
+  type InterpretationRequest,
+} from './interpretation-replay.js';

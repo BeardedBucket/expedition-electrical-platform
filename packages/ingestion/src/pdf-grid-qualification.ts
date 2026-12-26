@@ -1,4 +1,5 @@
 import { qualifiedContext } from './qualified-context.js';
+import { readGeometry } from './pdf-geometry-encoding.js';
 import { hasCompletePdfText } from './pdf-layout-structure.js';
 import {
   PDF_VECTOR_STRUCTURE,
@@ -27,7 +28,10 @@ const keys = (v: Record<string, unknown>, expected: readonly string[]) =>
  * retained text item; malformed geometry cannot bypass qualification by claiming
  * a producer marker. The artifact's capture/acquisition digest owns provenance.
  */
-function readGrid(document: DocumentExtractionArtifact, block: DocumentBlock): PdfGrid | undefined {
+export function readGrid(
+  document: DocumentExtractionArtifact,
+  block: DocumentBlock,
+): PdfGrid | undefined {
   if (
     !hasCompletePdfText(document) ||
     block.kind !== 'structured' ||
@@ -36,7 +40,7 @@ function readGrid(document: DocumentExtractionArtifact, block: DocumentBlock): P
   )
     return undefined;
   try {
-    const data: unknown = JSON.parse(block.content ?? '');
+    const data = readGeometry(document, block);
     if (
       !object(data) ||
       !keys(data, ['version', 'items', 'rules']) ||

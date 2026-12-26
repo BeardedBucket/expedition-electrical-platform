@@ -2458,6 +2458,7 @@ function evaluateCombination(
         input.published_rating_basis !== undefined,
         input.published_rating_basis !== undefined,
         input.published_rating_basis === 'published-rating-applicability.v2',
+        input.functional_rating_duty ?? false,
       );
     if (proofId) repeatedProofs.set(proofId, recommendation);
     const passport = recommendation.options[0]!.passport;
@@ -3243,12 +3244,22 @@ function buildDcDesign(request: DcDesignInput, current = false) {
             ))
         ? { ...operatingInput, published_rating_basis: 'published-rating-applicability.v1' }
         : operatingInput;
+  // New designs with functional equipment use the current duty interpretation.
+  // Record it on the design input so archived designs replay as issued.
+  const dutyInput: DcDesignInput =
+    current &&
+    snapshot.catalog.some(
+      (record) =>
+        record.engineering_profile?.functional_model?.version === 'functional-engineering.v2',
+    )
+      ? { ...ratedInput, functional_rating_duty: 'functional-rating-duty.v2' }
+      : ratedInput;
   const input: DcDesignInput = seriesVoltage
     ? {
-        ...ratedInput,
-        storage: { ...ratedInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
+        ...dutyInput,
+        storage: { ...dutyInput.storage, port_voltage_basis: pureSeriesPortVoltageBasis },
       }
-    : ratedInput;
+    : dutyInput;
   validate(input);
   if (
     input.fitted_operation?.operating_model === currentFittedOperatingModel &&
