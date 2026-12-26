@@ -25,6 +25,8 @@ import { COMMON_CELL_REVIEW } from './pdf-common-ratings.js';
 import { STRUCTURED_RATING, panelIscNote, voltageOwner } from './structured-rating.js';
 
 export const scopeQuestions = {
+  dc_supply:
+    'Does this exact variant use the stated DC supply interval? Confirm only the supply input. Do not infer a monitoring path, auxiliary terminals or loaded power.',
   cycle_voltage:
     'Does the printed monobloc class and temperature apply to this constant-voltage cycle point? No float setting is inferred.',
   cycle_divisor:

@@ -1,3 +1,4 @@
+import { compactSpecification } from './compact-specification.js';
 import { declarationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
 import { electricalRatingRole } from '@expedition/engineering-core/source-grounded-draft';
@@ -326,6 +327,7 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   const { quantity: q, mode } = row.meaning;
   if (mode === 'dc_conversion') return scope.role === 'dc_dc_converter';
   const role = scope.role;
+  if (role === 'monitor' && row.meaning.review === 'ambient_point' && choices === 1) return true;
   // Existing load and monitor function tokens describe DC. Retain an
   // unknown or AC supply in the observation index until a compatible owner exists.
   if (
@@ -384,16 +386,14 @@ function available(
     const claim = p.qualified_facts.find(
       (f) => f.id === (candidates[0]!.anchor_id ?? candidates[0]!.id),
     );
+    const captureDigest = claim?.source_capture.digest ?? candidates[0]!.declaration?.capture;
+    const docDigest = claim?.document_extraction?.digest ?? candidates[0]!.declaration?.document;
     const doc = p.document_extractions.find(
-      (d) =>
-        d.source_capture.digest === claim?.source_capture.digest &&
-        artifactDigest(d) === claim.document_extraction?.digest,
+      (d) => d.source_capture.digest === captureDigest && artifactDigest(d) === docDigest,
     );
     if (!doc) return [];
     const owners = interfaces.filter(
-      (s) =>
-        s.capture_digest === claim?.source_capture.digest &&
-        s.document_digest === claim.document_extraction?.digest,
+      (s) => s.capture_digest === captureDigest && s.document_digest === docDigest,
     );
     const choices = modern
       ? owners.map((scope) => ({
@@ -403,11 +403,14 @@ function available(
             return (
               relevant.length === 1 &&
               relevant[0] === scope &&
-              p.qualified_facts.some(
-                (f) =>
-                  f.id === (row.anchor_id ?? row.id) &&
-                  f.document_extraction?.digest === scope.document_digest,
-              )
+              (row.declaration
+                ? row.declaration.capture === captureDigest &&
+                  row.declaration.document === docDigest
+                : p.qualified_facts.some(
+                    (f) =>
+                      f.id === (row.anchor_id ?? row.id) &&
+                      f.document_extraction?.digest === scope.document_digest,
+                  ))
             );
           }),
         }))
@@ -431,7 +434,7 @@ function available(
       const capture = [
         p.acquisition.seed_capture,
         ...p.acquisition.candidates.flatMap((c) => (c.capture ? [c.capture] : [])),
-      ].find((c) => artifactDigest(c.artifact) === claim?.source_capture.digest);
+      ].find((c) => artifactDigest(c.artifact) === captureDigest);
       const group: PreparedConsumerGroup = {
         ...(capture?.artifact.snapshot && capture.artifact.retention_status === 'retained'
           ? {}
@@ -514,7 +517,18 @@ function available(
       interfaces.some((other) => other !== scope && other.document_digest === scope.document_digest)
     )
       continue;
-    const declarations = manualFunctions(doc.blocks, p.intake.product_model);
+    const compact =
+      doc.status === 'extracted'
+        ? compactSpecification(
+            doc.blocks,
+            p.intake.product_model,
+            p.intake.manufacturer_part_number,
+          )
+        : undefined;
+    const declarations =
+      compact && !compact.statements.length
+        ? [compact]
+        : manualFunctions(doc.blocks, p.intake.product_model);
     const declaration = declarations[0];
     if (declarations.length !== 1 || !declaration || declaration.role !== scope.role) continue;
     const [lead, model] = declaration.evidence;
@@ -536,6 +550,7 @@ function available(
       publisher: source.publisher,
       digest: source.content_digest,
       edition: source.document_revision,
+      ...(compact ? { logical: scope.logical } : {}),
       function_only: { capture: scope.capture_digest, document: scope.document_digest },
       ratings: [],
       ports: [],
@@ -655,13 +670,15 @@ export function composePreparedConsumerDraft(
     !p.bridge.candidate &&
     !(inspectPending && group.publication_pending) &&
     !group.source_only &&
-    !rows.every((x) =>
-      [
-        'shared_charging_current',
-        'pv_shared_reference',
-        'pv_toleranced_power',
-        'shared_model_cell',
-      ].includes(x.meaning.review ?? ''),
+    !rows.every(
+      (x) =>
+        x.declaration ||
+        [
+          'shared_charging_current',
+          'pv_shared_reference',
+          'pv_toleranced_power',
+          'shared_model_cell',
+        ].includes(x.meaning.review ?? ''),
     )
   )
     throw Error('No bound provisional evidence');
@@ -776,7 +793,11 @@ export function composePreparedConsumerDraft(
   // The exact function is enough to shortlist a model. A combined device
   // may have separate supplies, returns or outputs. Keep it outside the
   // executable function templates until its electrical interfaces are bound.
-  if (role && group.function_only) {
+  if (
+    role &&
+    ((group.function_only && !group.logical?.length) ||
+      (scope.role === 'monitor' && group.logical && !group.logical.length && !scope.ports.length))
+  ) {
     role.scope = {
       version: 'source-scope.v1',
       use: 'declared',
@@ -840,7 +861,7 @@ export function composePreparedConsumerDraft(
         (e) => e.locator + ' ' + e.text,
       ),
       ...bound.decisions.flatMap((d) =>
-        d.anchor_id ? d.evidence.map((e) => e.locator?.path + ' ' + e.text) : [],
+        d.anchor_id || d.declaration ? d.evidence.map((e) => e.locator?.path + ' ' + e.text) : [],
       ),
       ...bound.decisions.flatMap((d) => (d.question ? [d.id + ' ' + d.question] : [])),
     ].join('\n'),

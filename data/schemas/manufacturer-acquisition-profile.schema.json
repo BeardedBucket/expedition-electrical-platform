@@ -306,7 +306,20 @@
       "required": ["source_artifact", "observed_source_content_hash"],
       "properties": {
         "source_artifact": { "type": "string", "minLength": 1 },
-        "observed_source_content_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        "observed_source_content_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "distribution_review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decision", "review_id", "reviewer", "locator", "basis", "scope_digest"],
+          "properties": {
+            "decision": { "const": "manufacturer_distribution" },
+            "review_id": { "type": "string", "pattern": "\\S" },
+            "reviewer": { "type": "string", "pattern": "\\S" },
+            "locator": { "type": "string", "pattern": "\\S" },
+            "basis": { "type": "string", "pattern": "\\S" },
+            "scope_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+          }
+        }
       }
     }
   },

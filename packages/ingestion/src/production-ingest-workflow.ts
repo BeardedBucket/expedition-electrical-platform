@@ -629,7 +629,9 @@ export const prepareProductionIngestReview = async (
   // executable numeric facts. Do not version a historical pinned input by
   // applying the current structural interpretation to it.
   const withInterfaces =
-    publicationAuthority && !publicationScope && discoverInterfaceScopes(common).length > 0;
+    publicationAuthority &&
+    !publicationScope &&
+    discoverInterfaceScopes({ ...common, preparation_revision: PUBLICATION_AUTHORITY }).length > 0;
   const revision =
     structured ||
     withInterfaces ||

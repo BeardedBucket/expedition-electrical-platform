@@ -1,3 +1,4 @@
+import { fictionalDistribution } from '../../ingestion/tests/fixtures/distribution-review.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -81,7 +82,7 @@ const responses: Readonly<Record<string, string>> = {
   [documentUri]: `<html><body><h1>Specifications</h1>${specifications('24 V', '10 A')}${specifications('24.0 V', '10.0 A')}</body></html>`,
 };
 const publisher = 'Example Manufacturer Publications';
-const profile: ManufacturerAcquisitionProfile = {
+const profile: ManufacturerAcquisitionProfile = fictionalDistribution({
   schema_version: '1.2',
   id: 'example.finalize.reviewed',
   profile_status: 'reviewed',
@@ -116,7 +117,7 @@ const profile: ManufacturerAcquisitionProfile = {
     source_artifact: 'packages/ingestion/tests/production-ingest-finalize.test.ts',
     observed_source_content_hash: `sha256:${createHash('sha256').update(new TextEncoder().encode(responses[productUri])).digest('hex')}`,
   },
-};
+});
 const source = (uri: string, html: string): CapturedSource => {
   const bytes = new TextEncoder().encode(html);
   return {

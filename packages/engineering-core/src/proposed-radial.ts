@@ -273,10 +273,119 @@ function witness(
   return { ports: ends, relationships: [rel.id] };
 }
 
+// Compare a requested point with the literal DC markings independently.
+// A numeric relation to a printed range or rating is not evidence that a
+// setting exists, that the converter regulates under load or that this
+// installation can deliver the marked output continuously.
+function compareConverterMarkings(
+  record: ComponentLibraryRecord,
+  point: ReturnType<typeof radialDemand>['point'],
+  assumption: string,
+): Decision[] {
+  const spec = record.engineering_profile?.source_specification;
+  if (!spec) return [];
+  return (
+    [
+      ['input_voltage_range', 'input', point.input_voltage_v, 'V', 'operating'],
+      ['output_voltage_range', 'output', point.output_voltage_v, 'V', 'operating'],
+      ['output_current', 'output', point.output_current_a, 'A', 'rated'],
+      ['output_power', 'output', point.output_power_w, 'W', 'rated'],
+    ] as const
+  ).map(([quantity, direction, request, unit, basis]) => {
+    const rows = spec.facts.filter(
+      (f) =>
+        f.quantity === quantity &&
+        f.direction === direction &&
+        f.mode === 'dc_conversion' &&
+        f.electrical_domain === 'dc',
+    );
+    const f = rows.length === 1 ? rows[0] : undefined;
+    const value = f?.normalized.value;
+    const evidence = [
+      record.id,
+      assumption,
+      ...rows.flatMap((x) => [x.id, x.source_id, x.locator]),
+    ];
+    const id = 'conversion.marking.' + quantity;
+    if (
+      !f ||
+      f.basis !== basis ||
+      f.normalized.unit !== unit ||
+      f.conditions.length ||
+      f.unresolved_conditions.length ||
+      f.disposition !== 'retained_source_fact' ||
+      f.engineering_use !== 'source_support_only' ||
+      f.scope?.restrictions.length !== 1 ||
+      f.scope.restrictions[0]?.reason !== 'marking_only' ||
+      request === undefined
+    )
+      return {
+        id,
+        evidence,
+        truth: 'UNKNOWN',
+        reason:
+          request === undefined
+            ? 'Missing requested ' + direction + ' point in ' + unit
+            : rows.length > 1
+              ? 'Resolve competing ' + quantity + ' markings'
+              : 'Require an independent ' +
+                direction +
+                ' ' +
+                quantity +
+                ' marking in ' +
+                unit +
+                '. Do not infer a setting or loaded duty.',
+      };
+    const range =
+      typeof value === 'object' &&
+      value !== null &&
+      'min' in value &&
+      'max' in value &&
+      typeof value.min === 'number' &&
+      typeof value.max === 'number' &&
+      value.min > 0 &&
+      value.min <= value.max
+        ? value
+        : undefined;
+    const relation =
+      basis === 'rated'
+        ? typeof value === 'number' && value > 0
+          ? request <= value
+          : undefined
+        : range
+          ? request >= range.min && request <= range.max
+          : undefined;
+    const label = range ? range.min + ' to ' + range.max : String(value);
+    return {
+      id,
+      evidence,
+      truth: relation === undefined ? 'UNKNOWN' : relation ? 'YES' : 'NO',
+      reason:
+        relation === undefined
+          ? 'Missing scalar or interval for ' + quantity
+          : request +
+            ' ' +
+            unit +
+            ' compared with ' +
+            label +
+            ' ' +
+            unit +
+            ' ' +
+            (quantity === 'output_voltage_range'
+              ? 'adjustment range'
+              : quantity === 'input_voltage_range'
+                ? 'input range'
+                : 'rating') +
+            ' only. Setting, orientation, elevation, temperature, derating and loaded duty remain independent.',
+    };
+  });
+}
+
 export function planRadialService(
   request: ProposedDesignRequest,
   selection: ProductSelectionResult,
   demand: ReturnType<typeof radialDemand>,
+  converter?: ComponentLibraryRecord,
 ) {
   const service = request.radial_service!;
   const architecture = selection.input.generation.candidates.find(
@@ -285,7 +394,12 @@ export function planRadialService(
   const { edges, bindings: anchors, domains } = architecture.topology;
   const paths = edges.filter((e) => e.kind === 'required_power_path');
   const path = paths.length === 1 ? paths[0] : undefined;
-  const decisions = [...demand.decisions];
+  const decisions = [
+    ...demand.decisions,
+    ...(converter && path
+      ? compareConverterMarkings(converter, demand.point, service.assumption_id)
+      : []),
+  ];
   const components: ComponentLibraryRecord[] = [],
     instances: { id: string; component_id: string; status: 'selected' }[] = [];
   const bindings: InstalledPowerBinding[] = [],
@@ -382,7 +496,12 @@ export function planRadialService(
         evidence: [record.id, found.configuration!, service.assumption_id],
       });
     }
-    const contact = kind === 'disconnect' && record.verification_status === 'unverified';
+    // A verified switch still has a circuit envelope. Marking comparison is
+    // independent of fitted state and survives a change in authority.
+    const contact =
+      kind === 'disconnect' &&
+      (record.verification_status === 'unverified' ||
+        !!record.engineering_profile?.source_specification);
     if (contact || tentative(record)) {
       const side = contact || id.startsWith('input-') ? service.input : service.output;
       const facts = record.engineering_profile?.source_specification?.facts ?? [];
@@ -410,6 +529,7 @@ export function planRadialService(
           (!contact ||
             (f.direction === 'bidirectional' && f.mode === 'all' && f.basis === 'absolute')) &&
           !f.conditions.length &&
+          !f.unresolved_conditions.length &&
           qualifyEngineeringProperty(f, 'functional-v1').typed;
         decisions.push({
           id: id + '.marking.' + q,

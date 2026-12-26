@@ -88,7 +88,7 @@ const namedIssuer = /^(?:document\s+)?issuer\s*:\s*(.+)$/i;
 const corporate =
   /,?\s+(?:co\.,?\s+)?(?:inc(?:orporated)?|ltd|limited|corp(?:oration)?|llc|gmbh|plc)\.?$/i;
 const equal = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const equivalent = (a: string, b: string) =>
+export const equivalent = (a: string, b: string) =>
   equal(a, b) || equal(a.replace(corporate, ''), b) || equal(a, b.replace(corporate, ''));
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -204,6 +204,8 @@ export function requiresPublicationResolution(
 ) {
   const observation = capture.source_provenance?.publisher_observation;
   return (
+    (independentPublication &&
+      Array.isArray(capture.source_provenance?.organization_declarations)) ||
     !!(independentPublication && document.publication_text?.length) ||
     (independentPublication &&
       document.blocks.some(
@@ -707,6 +709,42 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
 
     const page = p?.distribution_page_declaration;
     let competingOrganization = false;
+    // An independent mandate establishes distribution. It cannot resolve
+    // contradictory statements by the page itself. Keep each locator even
+    // when the organization names are semantically equivalent.
+    const claims = object(page) ? page : p;
+    const declarations = claims?.organization_declarations;
+    if (independentPublication && Array.isArray(declarations)) {
+      const names: string[] = [];
+      for (const entry of declarations) {
+        if (!object(entry) || typeof entry.locator !== 'string') continue;
+        if (typeof entry.name !== 'string') {
+          evidence.push({
+            role: 'unreadable_declaration',
+            locator: entry.locator,
+            text: 'Publisher identity cannot be resolved',
+          });
+          issues.push('Resolve incomplete organization evidence at ' + entry.locator + '.');
+          continue;
+        }
+        evidence.push({
+          role: entry.explicit ? 'explicit_page_publisher' : 'source_declared_organization',
+          locator: entry.locator,
+          text: entry.name,
+        });
+        if (
+          names.some((n) => !equivalent(n, entry.name as string)) ||
+          (!equivalent(entry.name, intake.manufacturer) &&
+            !(distributed && declared && equivalent(entry.name, declared)))
+        )
+          competingOrganization = true;
+        names.push(entry.name);
+      }
+      if (competingOrganization)
+        issues.push(
+          'The page declares competing publisher identities. Resolve the cited organizations before using this source.',
+        );
+    }
     if (
       independentPublication &&
       reviewed &&
@@ -721,7 +759,7 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
           locator: witness.locator,
           text: page.publisher,
         });
-      competingOrganization =
+      competingOrganization ||=
         page.publisher_basis === 'source_declared_organization' &&
         !equivalent(page.publisher, intake.manufacturer) &&
         (!declared || !equivalent(page.publisher, declared));
@@ -894,13 +932,18 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
                         : issuer
                           ? 'printed_issuer'
                           : 'source_label',
-                editorial: details?.contradictory
-                  ? 'conflict'
-                  : issuer
-                    ? 'supported'
-                    : evidence.some((w) => w.role === 'unresolved_editorial_statement')
-                      ? 'uninterpreted'
-                      : 'absent',
+                editorial:
+                  competingOrganization || details?.contradictory
+                    ? 'conflict'
+                    : issuer
+                      ? 'supported'
+                      : evidence.some(
+                            (w) =>
+                              w.role === 'unresolved_editorial_statement' ||
+                              w.role === 'unreadable_declaration',
+                          )
+                        ? 'uninterpreted'
+                        : 'absent',
                 edition:
                   details?.competingEditions || editionConflict
                     ? 'conflict'

@@ -1,3 +1,4 @@
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { createHash } from 'node:crypto';
@@ -133,11 +134,11 @@ async function fixture(
     new IngestionJobService({
       store,
       preparationRequest: () => ({
-        profile: {
+        profile: fictionalDistribution({
           ...profile,
           manufacturer: intakeFields.manufacturer,
           publisher: intakeFields.manufacturer,
-        },
+        }),
         adapter: {
           capture: async (request) => {
             const text =

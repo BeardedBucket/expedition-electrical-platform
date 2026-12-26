@@ -1,3 +1,4 @@
+import { fictionalDistribution } from './fixtures/distribution-review.js';
 import { describe, expect, it } from 'vitest';
 import {
   artifactDigest,
@@ -9,7 +10,7 @@ import {
 } from '../src/index.js';
 import { controllerLayoutPdf } from './fixtures/controller-layout-pdf.js';
 
-const mandate = {
+const mandate = fictionalDistribution({
   id: 'test.profile',
   schema_version: '1.2',
   profile_status: 'reviewed' as const,
@@ -18,7 +19,7 @@ const mandate = {
   official_domains: ['projectfixture.test'],
   strategies: [],
   provenance: { source_artifact: 'test', observed_source_content_hash: 'sha256:' + 'a'.repeat(64) },
-};
+});
 
 async function prepare(edition = 'DOC-11 REV A', withdrawn = false, foreignContact = false) {
   const source = controllerLayoutPdf(foreignContact ? 'foreign-publisher' : undefined, {

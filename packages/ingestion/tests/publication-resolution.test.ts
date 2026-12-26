@@ -1,3 +1,4 @@
+import { fictionalDistribution } from './fixtures/distribution-review.js';
 import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
@@ -437,7 +438,7 @@ describe('one publication decision per capture, independently of model ratings',
       prepareProductionIngestReview({
         intake,
         preparation_revision: historical ? 'engineering-ingestion-contract.v21' : undefined,
-        profile: {
+        profile: fictionalDistribution({
           id: 'test.profile',
           schema_version: '1.2',
           profile_status: 'reviewed',
@@ -446,7 +447,7 @@ describe('one publication decision per capture, independently of model ratings',
           official_domains: [domain],
           strategies: [],
           provenance: { source_artifact: 'test', observed_source_content_hash: hash },
-        },
+        }),
         adapter: {
           async capture({ uri }) {
             return {

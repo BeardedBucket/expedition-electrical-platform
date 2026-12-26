@@ -1,98 +1,131 @@
 import { readLayout } from './pdf-layout-qualification.js';
-import { PDF_POSITIONED_SPECIFICATIONS } from './pdf-positioned-specifications.js';
 import type { DocumentExtractionArtifact, QualifiedFactEvidence } from './production-contracts.js';
 import type { ConsumerMeaning } from './consumer-rating-meaning.js';
 import type { ProductInterfaceScope } from './product-interface-scope.js';
 
-// General table extraction deliberately drops the last pair before an
-// unpaired tail (possible label or value wrap). A complete, dimensioned
-// maximum at the same pitch and column origins can be proposed separately
-// for a single switched circuit. Show the trailing marks for interpretation.
-// Never infer contact duty, a live switching rating or a second circuit.
-export function switchVoltage(doc: DocumentExtractionArtifact, scope: ProductInterfaceScope) {
-  if (
-    scope.token !== 'single_circuit_dc_switch' ||
-    scope.family_review ||
-    scope.holds.length ||
-    doc.status !== 'extracted'
-  )
-    return [];
-  const tables = doc.blocks.filter(
-    (b) => b.kind === 'table' && b.locator.section === PDF_POSITIONED_SPECIFICATIONS,
-  );
-  if (tables.length !== 1) return [];
-  const table = tables[0]!,
-    cells = table.cells;
-  if (!cells || !scope.evidence.some((e) => e.locator === cells[0]?.source_location.path))
-    return [];
-  const labels = doc.blocks.filter(
-    (b) =>
-      b.kind === 'text_block' &&
-      /^(?:max(?:imum)?\.?\s+)?(?:contact\s+)?voltage rating\b/i.test(b.content ?? ''),
-  );
-  if (
-    labels.length !== 1 ||
-    !/^max(?:imum)?\.? (?:contact )?voltage rating:?$/i.test(labels[0]!.content!)
-  )
-    return [];
-  const page = doc.blocks.find(
-    (b) => b.locator.page === table.locator.page && b.locator.section === 'pdf-source-layout.v1',
-  );
+// The last pair may precede unpaired text. Whitespace and capitalization
+// cannot prove a break in scope. Accept a separate section or independent
+// compliance declarations only. Keep every other continuation for review.
+export function contactPlate(doc: DocumentExtractionArtifact, model: string) {
+  if (doc.status !== 'extracted') return;
+  const pages = doc.blocks.filter((b) => b.locator.section === 'pdf-source-layout.v1');
+  const page = pages.find((b) => b.locator.page === 1);
   const items = page && readLayout(doc, page)?.items;
-  if (!items) return [];
-  const index = items.findIndex((i) => i.location.path === labels[0]!.locator.path);
-  const label = items[index],
-    value = items[index + 1],
-    left = items[index - 2],
-    right = items[index - 1],
-    above = items[index - 4];
+  if (
+    !items ||
+    doc.blocks.filter(
+      (b) =>
+        b.kind === 'text_block' &&
+        /^(?:max(?:imum)?\.?\s+)?(?:contact\s+)?voltage rating\b/i.test(b.content ?? ''),
+    ).length !== 1
+  )
+    return;
+  const index = items.findIndex((i) =>
+    /^max(?:imum)?\.? (?:contact )?voltage rating:?$/i.test(i.text),
+  );
+  const spec = items.findIndex((i) => /^specifications:?$/i.test(i.text));
+  const identities = items.filter((i, n) => n < spec && i.text.split(/\s*\/\s*/).includes(model));
+  const identity = identities[0];
+  if (
+    !identity ||
+    identities.length !== 1 ||
+    !identity.location.path ||
+    spec < 1 ||
+    index <= spec ||
+    !identity.text.split(/\s*\/\s*/).every((t) => /^[\w.-]+$/.test(t))
+  )
+    return;
+  const label = items[index]!,
+    value = items[index + 1];
   const match = /^(\d+(?:\.\d+)?)\s*(?:V|Volts?)\s*DC$/i.exec(value?.text ?? '');
   if (
-    !label ||
     !value ||
-    !left ||
-    !right ||
-    !above ||
     !match ||
     !Number.isFinite(Number(match[1])) ||
     Number(match[1]) <= 0 ||
-    !cells.some(
-      (c) => c.source_location.path === right.location.path && c.column === 2 && c.kind === 'data',
-    ) ||
-    ![above, left, right, label, value].every((i) => i.upright && i.height === label.height) ||
-    left.x !== label.x ||
-    right.x !== value.x ||
-    value.x <= label.x + label.width ||
-    left.y !== right.y ||
+    !value.location.path ||
+    !label.location.path ||
+    !value.upright ||
+    !label.upright ||
+    value.height !== label.height ||
     label.y !== value.y ||
-    above.y - left.y !== left.y - label.y ||
-    left.y <= label.y ||
-    !value.location.path
+    value.x <= label.x + label.width ||
+    items[spec]!.x !== label.x
   )
-    return [];
+    return;
+  // A single aligned row is sufficient. For a longer table require the
+  // same two column origins throughout. Never skip a model subheading.
+  for (let n = spec + 1; n < index; n += 2) {
+    const key = items[n]!,
+      cell = items[n + 1]!;
+    if (
+      n + 1 >= index ||
+      key.x !== label.x ||
+      cell.x !== value.x ||
+      key.y !== cell.y ||
+      key.y <= label.y ||
+      !key.upright ||
+      !cell.upright ||
+      /^(?:model|variant|part (?:number|no))\b/i.test(key.text)
+    )
+      return;
+  }
   const rest = items.slice(index + 2);
-  const end = rest.findIndex((x) => x.height > label.height && x.x === label.x);
+  const end = rest.findIndex(
+    (x, i) =>
+      x.height > label.height &&
+      x.x === label.x &&
+      rest[i + 1] !== undefined &&
+      rest[i + 1]!.height < x.height &&
+      rest[i + 1]!.y < x.y,
+  );
   const tail = end < 0 ? rest : rest.slice(0, end);
-  if (tail.some((t) => t.y >= label.y || t.x >= value.x || t.x < label.x)) return [];
-  // An unpaired continuation is safe for a provisional question only when
-  // it starts another title at the label origin on the same row grid.
-  if (
-    tail.length &&
-    (tail[0]!.x !== label.x ||
-      label.y - tail[0]!.y !== left.y - label.y ||
-      !/^\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)+$/u.test(tail[0]!.text))
-  )
+  // Regulatory predicates describe the device, not operating points.
+  // An isolated suffix without its predicate is not a new row.
+  const after = rest.slice(end + 1);
+  const compliance =
+    tail.length > 0 &&
+    tail.every(
+      (t, i) =>
+        t.y < label.y &&
+        t.x >= label.x &&
+        t.x < value.x &&
+        ((/^[a-z]+ (?:protected|certified|listed)$/i.test(t.text) &&
+          after.some((p) =>
+            p.text.toLowerCase().includes(t.text.toLowerCase().split(' ')[0]! + ' protect'),
+          )) ||
+          (i > 0 && /^(?:[a-z]+ )?marked$/i.test(t.text) && t.x > label.x)),
+    );
+  return {
+    identity: { text: identity.text, locator: identity.location.path },
+    label,
+    value,
+    tail,
+    ambiguous: tail.length > 0 && !compliance,
+    volts: Number(match[1]),
+  };
+}
+export function switchVoltage(
+  doc: DocumentExtractionArtifact,
+  scope: ProductInterfaceScope,
+  model: string,
+) {
+  if (scope.token !== 'single_circuit_dc_switch' || scope.family_review || scope.holds.length)
     return [];
+  const plate = contactPlate(doc, model);
+  if (!plate || !scope.evidence.some((e) => e.locator === plate.identity.locator)) return [];
+  const { label, value, tail, ambiguous } = plate;
   const meaning: ConsumerMeaning = {
     quantity: 'max_contact_voltage',
     target: 'switch.maximum_contact_voltage_v',
     basis: 'absolute',
-    value: Number(match[1]),
+    value: plate.volts,
     unit: 'V',
-    mode: 'all',
+    mode: ambiguous ? 'unknown' : 'all',
     domain: 'dc',
     direction: 'bidirectional',
     conditions: [],
+    ...(ambiguous ? { use: 'reference' as const } : {}),
     review: 'switch_voltage',
     publication_notes: tail.map((i) => i.text),
   };
@@ -102,6 +135,6 @@ export function switchVoltage(doc: DocumentExtractionArtifact, scope: ProductInt
     text: v.text,
   }));
   return [
-    { meaning, literal: value.text, locator: value.location.path, evidence, conflict: false },
+    { meaning, literal: value.text, locator: value.location.path!, evidence, conflict: ambiguous },
   ];
 }

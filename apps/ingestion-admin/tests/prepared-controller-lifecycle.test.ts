@@ -1,3 +1,4 @@
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { strict as assert } from 'node:assert';
@@ -109,19 +110,21 @@ async function runOperator(
   const setProfile = async (status: string) =>
     writeFile(
       profileFile,
-      JSON.stringify({
-        schema_version: '1.2',
-        id: 'fixture.mandate',
-        manufacturer: 'Project Fixture, Inc.',
-        publisher: 'Project Fixture, Inc.',
-        profile_status: status,
-        official_domains: [new URL(source.final_uri).hostname],
-        strategies: [],
-        provenance: {
-          source_artifact: 'Independent fictional distribution review',
-          observed_source_content_hash: 'sha256:' + '4'.repeat(64),
-        },
-      }),
+      JSON.stringify(
+        fictionalDistribution({
+          schema_version: '1.2',
+          id: 'fixture.mandate',
+          manufacturer: 'Project Fixture, Inc.',
+          publisher: 'Project Fixture, Inc.',
+          profile_status: status as 'reviewed' | 'proposed',
+          official_domains: [new URL(source.final_uri).hostname],
+          strategies: [],
+          provenance: {
+            source_artifact: 'Independent fictional distribution review',
+            observed_source_content_hash: 'sha256:' + '4'.repeat(64),
+          },
+        }),
+      ),
     );
   async function firstService() {
     await mkdir(profilePath, { recursive: true });

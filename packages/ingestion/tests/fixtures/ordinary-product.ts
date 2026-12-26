@@ -1,3 +1,4 @@
+import { fictionalDistribution } from './distribution-review.js';
 import { createHash } from 'node:crypto';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import { expect } from 'vitest';
@@ -62,7 +63,7 @@ export async function prepareHtmlProduct(
     preparation_revision: revision,
     ...(publication?.distributor
       ? {
-          profile: {
+          profile: fictionalDistribution({
             schema_version: '1.2',
             id: 'fixture.profile',
             manufacturer,
@@ -74,7 +75,7 @@ export async function prepareHtmlProduct(
               source_artifact: 'Synthetic review',
               observed_source_content_hash: 'sha256:' + 'e'.repeat(64),
             },
-          },
+          }),
         }
       : {}),
     intake: {

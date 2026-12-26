@@ -62,6 +62,7 @@ export function declarationEnvelope(
   documentDigest: string,
   identity: string,
   location: string,
+  inspectPending = false,
 ) {
   const capture = publicationCapture(preparation, captureDigest, documentDigest);
   if (!capture?.source || !capture.artifact.content_digest || !preparation.acquisition.artifact)
@@ -75,17 +76,26 @@ export function declarationEnvelope(
       p.acquisition_digest === artifactDigest(preparation.acquisition.artifact),
   );
   const pub = matches[0];
+  const pending =
+    inspectPending &&
+    pub &&
+    !pub.publisher &&
+    pub.publication_authority?.editorial === 'absent' &&
+    ['absent', 'supported'].includes(pub.publication_authority.edition) &&
+    !!capture.artifact.snapshot &&
+    capture.artifact.retention_status === 'retained' &&
+    pub.review_evidence?.eligibility !== 'conflict';
   if (
     !uri ||
     matches.length !== 1 ||
     !pub ||
-    pub.issue ||
+    (pub.issue && !pending) ||
     pub.controlled_page ||
     pub.basis === 'source_declared_site_name' ||
     pub.model !== model ||
     pub.uri !== uri ||
     pub.content_digest !== capture.artifact.content_digest ||
-    pub.publisher !== manufacturer
+    (!pending && pub.publisher !== manufacturer)
   )
     return;
   const distribution = distributionBinding(pub, manufacturer);
@@ -98,7 +108,8 @@ export function declarationEnvelope(
         identity,
         location,
       }).slice(7, 31),
-    publisher: manufacturer,
+    publisher: pending ? 'unresolved' : manufacturer,
+    ...(pending ? { publication_pending: true as const } : {}),
     url: uri,
     model,
     identity_locator: identity,

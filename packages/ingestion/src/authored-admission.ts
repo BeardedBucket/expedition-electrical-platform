@@ -446,7 +446,29 @@ export function buildAuthoredAdmission({
       ? reconcileAuthoredEngineeringScope(entry, history, request.engineering_scope?.exclusions)
       : undefined;
   const engineeringIds = request.engineering_fact_ids ?? engineeringScope?.engineering_fact_ids;
-  if (!engineeringIds?.length)
+  // A reviewed logical function can own a topology without owning an
+  // operational limit. Require its own accepted role evidence and the full
+  // current scope reconciliation. An empty scalar selection alone cannot
+  // authorize it. The functional projection below must still succeed.
+  const logicalOnly =
+    wholeProduct &&
+    supportsPreparation(preparation.preparation_revision, 24) &&
+    !protection &&
+    !pendingRoles.length &&
+    !!engineeringScope &&
+    !request.engineering_fact_ids &&
+    resolvedRole.source_fact_ids.length === 1 &&
+    resolvedRole.source_fact_ids.every((id) => {
+      const f = byId.get(id)?.effective_fact;
+      return (
+        f?.quantity === 'supported_function' &&
+        !f.engineering_use &&
+        !f.unresolved_conditions.length &&
+        !f.scope?.restrictions.length &&
+        ['single_circuit_dc_switch', 'battery', 'converter'].includes(String(f.normalized.value))
+      );
+    });
+  if (!engineeringIds || (!engineeringIds.length && !logicalOnly))
     throw new AuthoredAdmissionError(400, 'No reviewed engineering facts for the approval scope');
   if (
     protection &&
@@ -1062,6 +1084,19 @@ export function buildAuthoredAdmission({
       for (const element of elements ?? []) topologyEvidence[kind + ':' + element.id] = owners;
     }
   }
+  // Preserve the function's own reviewed contact and both configurations.
+  // The two logical ports alone cannot express a closed or open circuit.
+  // Include each topology decision in the exact approval snapshot.
+  const switched =
+    supportsPreparation(preparation.preparation_revision, 24) &&
+    resolvedRole.product_role === 'disconnect' &&
+    projected.switching;
+  if (switched) {
+    for (const relationship of projected.conductive_relationships ?? [])
+      topologyEvidence['conductive_relationship:' + relationship.id] = [...role.source_fact_ids];
+    for (const config of switched.configurations)
+      topologyEvidence['switching_configuration:' + config.id] = [...role.source_fact_ids];
+  }
   const componentData = JSON.parse(
     JSON.stringify({
       engineering_profile: projected.engineering_profile,
@@ -1078,6 +1113,9 @@ export function buildAuthoredAdmission({
       capabilities: projected.capabilities,
       ports: projected.ports,
       power_paths: projected.power_paths,
+      ...(switched
+        ? { switching: switched, conductive_relationships: projected.conductive_relationships }
+        : {}),
       connection_points: projected.connection_points,
       ...(protection
         ? {

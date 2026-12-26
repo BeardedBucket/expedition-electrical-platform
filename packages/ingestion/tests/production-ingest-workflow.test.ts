@@ -1,3 +1,4 @@
+import { fictionalDistribution } from './fixtures/distribution-review.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type {
@@ -29,7 +30,7 @@ const intake: ProductIntake = {
   manufacturer_part_number: 'EX-1',
   official_product_uri: productUri,
 };
-const modelProfile: ManufacturerAcquisitionProfile = {
+const modelProfile: ManufacturerAcquisitionProfile = fictionalDistribution({
   schema_version: '1.2',
   id: 'example.model.reviewed',
   profile_status: 'reviewed',
@@ -59,7 +60,7 @@ const modelProfile: ManufacturerAcquisitionProfile = {
     source_artifact: 'offline fixture',
     observed_source_content_hash: 'sha256:' + 'a'.repeat(64),
   },
-};
+});
 const productPage = (link = '') =>
   `<html><body><h1>Example Model</h1><p>Official product information for EX-1.</p>${link}</body></html>`;
 const table = (label = 'nominal voltage', value = '24 V') =>

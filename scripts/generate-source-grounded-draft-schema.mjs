@@ -233,6 +233,7 @@ const schema = {
                         'source_conflict',
                         'missing_condition',
                         'unresolved_duty',
+                        'marking_only',
                         'unsupported_use',
                         'ambiguous_scope',
                       ],

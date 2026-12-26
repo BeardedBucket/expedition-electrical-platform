@@ -788,7 +788,21 @@ function proposePositions(request: ProposedDesignRequest) {
 
     // A full selection is insufficient to replace equipment omitted from the
     // abstract graph (a series fuse, switch, return shunt or external source).
-    const radial = demand ? planRadialService(request, selected, demand) : undefined;
+    // A marking belongs to the unique selected conversion path, not the
+    // first converter in inventory or another role of the same product.
+    const conversion = roles.filter((r) => r.kind === 'dc_conversion');
+    const binding =
+      conversion.length === 1 && conversion[0]!.bindings.length === 1
+        ? conversion[0]!.bindings[0]
+        : undefined;
+    const radial = demand
+      ? planRadialService(
+          request,
+          selected,
+          demand,
+          binding ? positions.get(binding.key)?.record : undefined,
+        )
+      : undefined;
     for (const decision of radial?.preview.decisions ?? [])
       if (decision.truth !== 'YES') hold(decision.id, decision.reason, ...decision.evidence);
     const missing = equipment.filter(

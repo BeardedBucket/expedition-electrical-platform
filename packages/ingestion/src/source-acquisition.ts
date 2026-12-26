@@ -1,3 +1,4 @@
+import { equivalent } from './publication-resolution.js';
 import { parse } from 'parse5';
 import { createHash } from 'node:crypto';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
@@ -24,6 +25,7 @@ import {
   type SourceRole,
 } from './production-contracts.js';
 import {
+  distributionScopeDigest,
   manufacturerAcquisitionProfileDigest,
   resolveManufacturerAcquisitionProfile,
   resolveManufacturerAcquisitionStrategy,
@@ -163,14 +165,15 @@ const walk = (node: ParentNode, visit: (element: Element) => void): void => {
 };
 
 /** Publisher is a source assertion, not a guessed manufacturer or hostname.
- * A unique top-level JSON-LD Organization must explicitly name this publishing
+ * Same-host JSON-LD organizations are publication evidence for the publishing
  * host. Byte-backed decoding and the shared HTML input ceiling prevent metadata
- * extraction from evading ordinary parsing bounds. Duplicate/malformed records
- * abstain; the later officiality gate still controls whether facts can project.
+ * extraction from evading ordinary parsing bounds. A unique meaning may
+ * supply a label. Keep adverse declarations even when no label can be selected.
  */
 const sourceDeclaredPublisher = (
   capture: ProductionSourceCaptureResult,
   intake?: ProductIntake,
+  independent = false,
 ): ProductionSourceCaptureResult => {
   const source = capture.source;
   if (
@@ -183,6 +186,12 @@ const sourceDeclaredPublisher = (
   )
     return capture;
   const organizations: { name: string; url: string; locator: string }[] = [];
+  const unresolved: { locator: string }[] = [];
+  const publishers: { locator: string; name: string; explicit: true }[] = [];
+  const unrelated = new Set<string>();
+
+  const identifiers = new Map<string, string>();
+  const references = new Map<string, string>();
   const products: { record: Record<string, unknown>; locator: string }[] = [];
   const siteNames: { value: string; locator: string }[] = [];
   const siteUrls: { value: string; locator: string }[] = [];
@@ -223,16 +232,72 @@ const sourceDeclaredPublisher = (
             record,
             locator: 'json-ld-script[' + ordinal + ']/record[' + (index + 1) + ']',
           });
-        if (!isObject(record) || record['@type'] !== 'Organization') return;
+        if (!isObject(record)) return;
+        const locator = 'json-ld-script[' + ordinal + ']/record[' + (index + 1) + ']';
+        const types = [record['@type']].flat();
+        // A seller, author or product manufacturer is not the page publisher.
+        // Role references can occur in later scripts. Resolve after the walk.
+        if (independent) {
+          for (const role of [
+            'seller',
+            'author',
+            'provider',
+            'manufacturer',
+            'brand',
+            'sponsor',
+            'offers',
+          ]) {
+            for (const item of [record[role]].flat()) {
+              const ref = isObject(item) ? item['@id'] : undefined;
+              if (typeof ref === 'string') unrelated.add(ref);
+            }
+          }
+          if (
+            types.some((t) =>
+              ['WebPage', 'WebSite', 'Product', 'ProductGroup', 'Article'].includes(String(t)),
+            ) &&
+            record.publisher !== undefined &&
+            (record.url === undefined ||
+              record.url === source.final_uri ||
+              (types.includes('WebSite') &&
+                typeof record.url === 'string' &&
+                URL.parse(record.url)?.hostname === URL.parse(source.final_uri)?.hostname))
+          ) {
+            const ids = [record.publisher].flat();
+            ids.forEach((item, j) => {
+              const at =
+                locator +
+                '/publisher' +
+                (Array.isArray(record.publisher) ? '[' + (j + 1) + ']' : '');
+              const name = isObject(item) ? item.name : item;
+              if (typeof name === 'string' && name.trim())
+                publishers.push({ name: name.trim(), locator: at, explicit: true });
+              else if (isObject(item) && typeof item['@id'] === 'string')
+                references.set(at, item['@id']);
+              else unresolved.push({ locator: at });
+            });
+          }
+        }
+        if (!(independent ? types.includes('Organization') : record['@type'] === 'Organization'))
+          return;
+        if (typeof record['@id'] === 'string') {
+          identifiers.set(locator, record['@id']);
+        }
         if (
           typeof record.name !== 'string' ||
           !record.name.trim() ||
           typeof record.url !== 'string'
         ) {
           malformed = true;
+          unresolved.push({ locator });
           return;
         }
-        const url = new URL(record.url);
+        const url = URL.parse(record.url);
+        if (!url) {
+          malformed = true;
+          unresolved.push({ locator });
+          return;
+        }
         if (
           !['https:', 'http:'].includes(url.protocol) ||
           url.hostname !== new URL(source.final_uri).hostname
@@ -246,8 +311,42 @@ const sourceDeclaredPublisher = (
       });
     } catch {
       malformed = true;
+      unresolved.push({ locator: 'json-ld-script[' + ordinal + ']' });
     }
   });
+  if (independent) {
+    const resolve = (o: { locator: string }) => identifiers.get(o.locator);
+    const scoped = organizations.filter(
+      (o) =>
+        !unrelated.has(resolve(o) ?? '') || [...references.values()].includes(resolve(o) ?? ''),
+    );
+    organizations.splice(0, organizations.length, ...scoped);
+    for (const [at, id] of references) {
+      const matches = scoped.filter((o) => resolve(o) === id);
+      if (!matches.length) unresolved.push({ locator: at });
+      for (const o of matches) publishers.push({ name: o.name, locator: at, explicit: true });
+    }
+    const claims = [
+      ...scoped,
+      ...publishers,
+      ...unresolved.filter((q) => !unrelated.has(resolve(q) ?? '')),
+    ];
+    // A single organization already has an exact publisher_observation.
+    // Do not alter the replay identity of that existing representation.
+    if (claims.length > 1 || publishers.length || claims.length > scoped.length)
+      capture = {
+        ...capture,
+        artifact: {
+          ...capture.artifact,
+          source_provenance: {
+            ...capture.artifact.source_provenance,
+            organization_declarations: claims,
+          },
+        },
+      };
+    if (scoped.length > 1 && scoped.every((o) => equivalent(o.name, scoped[0]!.name)))
+      organizations.length = 1;
+  }
   if (!malformed && !organizations.length && siteNames.length === 1 && siteUrls.length === 1) {
     try {
       if (new URL(siteUrls[0].value).href === new URL(source.final_uri).href) {
@@ -643,8 +742,16 @@ function hasDistributionProof(p: ManufacturerAcquisitionProfile) {
   // sentinel has no observed digest. Do not repair it from the new capture,
   // nor prevent an independent printed or page label from being resolved.
   return (
+    p.provenance?.distribution_review?.decision === 'manufacturer_distribution' &&
+    p.provenance.distribution_review.scope_digest === distributionScopeDigest(p) &&
     !!p.provenance?.source_artifact?.trim() &&
-    !!p.provenance.observed_source_content_hash &&
+    /^sha256:[0-9a-f]{64}$/.test(p.provenance.observed_source_content_hash) &&
+    [
+      p.provenance.distribution_review.reviewer,
+      p.provenance.distribution_review.review_id,
+      p.provenance.distribution_review.locator,
+      p.provenance.distribution_review.basis,
+    ].every((v) => typeof v === 'string' && v.trim()) &&
     !/^sha256:0{64}$/.test(p.provenance.observed_source_content_hash)
   );
 }
@@ -683,6 +790,7 @@ function bindReviewedDistribution(
     ? sourceDeclaredPublisher(
         { ...result, artifact: { ...c, source_provenance: {} } },
         request.intake,
+        true,
       ).artifact.source_provenance
     : undefined;
   const receipt = {
@@ -704,7 +812,9 @@ function bindReviewedDistribution(
       source_provenance: {
         ...c.source_provenance,
         manufacturer_distribution: receipt,
-        ...(declared?.publisher ? { distribution_page_declaration: declared } : {}),
+        ...(declared?.publisher || declared?.organization_declarations
+          ? { distribution_page_declaration: declared }
+          : {}),
       },
     },
   };
@@ -1269,6 +1379,7 @@ export const acquireOfficialSources = async (
       now: policy.now,
     }),
     request.resolve_publication ? request.intake : undefined,
+    request.independent_publication,
   );
   const seed = bindReviewedDistribution(
     publisherFromReviewedPublication(declaredSeed, request),
@@ -1495,6 +1606,7 @@ export const acquireOfficialSources = async (
           { snapshot_store: policy.snapshot_store, now: policy.now },
         ),
         request.resolve_publication ? request.intake : undefined,
+        request.independent_publication,
       );
       const finalOfficiality = capture.source
         ? candidateOfficiality(capture.source.final_uri, domain)
@@ -1515,6 +1627,20 @@ export const acquireOfficialSources = async (
       if (
         !capture.artifact.source_provenance?.publisher &&
         typeof seedPublisher === 'string' &&
+        (!request.independent_publication ||
+          ![seed.artifact.source_provenance?.organization_declarations].some(
+            (v) =>
+              Array.isArray(v) &&
+              v.some(
+                (o) =>
+                  !o ||
+                  typeof o !== 'object' ||
+                  Array.isArray(o) ||
+                  typeof o.name !== 'string' ||
+                  !seedPublisher ||
+                  !equivalent(o.name, seedPublisher),
+              ),
+          )) &&
         seed.artifact.source_provenance?.publisher_basis === 'source_declared_organization' &&
         depth === 0 &&
         parentCaptureId === seed.artifact.id &&

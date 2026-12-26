@@ -20,11 +20,17 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       timing = '2 min.',
       timedValue = '390 A DC',
       voltage?: string,
+      tail: string[] = [],
+      sparse = false,
     ) => {
       const rows = [
-        ['Intermittent Rating: ' + timing + ' (test point)', timedValue],
-        ...(continuous ? [['Continuous Rating:', '110 A DC']] : []),
-        ['Cable Size to Meet Ratings*', '2/0 AWG'],
+        ...(sparse
+          ? []
+          : [
+              ['Intermittent Rating: ' + timing + ' (test point)', timedValue],
+              ...(continuous ? [['Continuous Rating:', '110 A DC']] : []),
+              ['Cable Size to Meet Ratings*', '2/0 AWG'],
+            ]),
         ...(voltage ? [['Maximum Voltage Rating', voltage]] : []),
       ];
       const captured = positionedPdfSource({
@@ -41,9 +47,10 @@ it('preserves the other DC witness when a timed or continuous contact marking is
                 [300, 640 - i * 20, 8, v!],
               ] as const,
           ),
-          [40, 540, 10, 'Installation'],
-          [40, 520, 8, '*'],
-          [40, 500, 8, 'Reducing cable sizes will reduce current ratings'],
+          ...tail.map((line, i) => [40, 560 - 15 * i, 8, line] as const),
+          [40, 500, 10, 'Installation'],
+          [40, 480, 8, '*'],
+          [40, 460, 8, 'Reducing cable sizes will reduce current ratings'],
         ],
       });
       const p = await prepareProductionIngestReview({
@@ -72,6 +79,33 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       if (p.status !== 'review_ready') throw Error('unavailable');
       return (drop: string[] = []) => previewPreparedDesign(p, drop, { inspect_pending: true });
     };
+    for (const tail of [
+      ['No Load Only'],
+      ['no load only'],
+      ['WHEN OPEN', 'ONLY'],
+      ['ZS-9 only'],
+      ['At zero current'],
+    ]) {
+      const check = (
+        await prepare(true, undefined, undefined, undefined, undefined, '48 VDC', tail)
+      )();
+      const row = check.groups[0]?.ratings.find((f) => f.quantity === 'max_contact_voltage');
+      expect(row?.use).toBe('reference');
+      expect(row?.evidence.map((e) => e.text)).toEqual(expect.arrayContaining(tail));
+      expect(
+        check.alternatives[0]?.record?.engineering_profile?.source_specification?.facts.find(
+          (f) => f.quantity === 'max_contact_voltage',
+        ),
+      ).toMatchObject({
+        engineering_use: 'source_support_only',
+        disposition: 'evidence_ambiguity',
+      });
+    }
+    const sparse = (
+      await prepare(true, undefined, undefined, undefined, undefined, '48 VDC', [], true)
+    )();
+    expect(sparse.groups[0]?.ratings.map((f) => f.quantity)).toEqual(['max_contact_voltage']);
+    expect(sparse.alternatives[0]?.record?.switching?.configurations).toHaveLength(2);
     const paired = await prepare(true, undefined, undefined, undefined, undefined, '32 VDC');
     const ceiling = paired().groups[0]?.ratings.find((r) => r.quantity === 'max_contact_voltage');
     expect(ceiling).toMatchObject({ value: 32, basis: 'absolute', domain: 'dc' });

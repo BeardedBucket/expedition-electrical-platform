@@ -105,9 +105,14 @@ export function previewPreparedDesign(
               : 'Require ' + suggestion.missing.join(', '),
           };
         }
-        const record = group.function_only
-          ? projectAuthoredComponent(draft, 'independent-members')
-          : projectAuthoredFunctionalComponent(draft);
+        const record =
+          (group.function_only && !group.logical?.length) ||
+          (group.role === 'monitor' &&
+            group.logical &&
+            !group.logical.length &&
+            !group.ports.length)
+            ? projectAuthoredComponent(draft, 'independent-members')
+            : projectAuthoredFunctionalComponent(draft);
         if (record.verification_status !== 'unverified')
           throw Error('Unexpected authority on design preview');
         return {

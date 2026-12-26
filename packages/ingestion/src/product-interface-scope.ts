@@ -1,3 +1,5 @@
+import { compactSpecification } from './compact-specification.js';
+import { contactPlate } from './switch-voltage.js';
 import { loadOperatingPoint } from './printed-supply.js';
 import type { SourceGroundedDraft } from '@expedition/engineering-core/source-grounded-draft';
 import {
@@ -311,7 +313,10 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     const modelHeading = cover.filter(
       (l) => l.text.replace(/^model\s*:?\s+/i, '').replace(/:$/, '') === model,
     );
+    const plate =
+      input.preparation_revision === PUBLICATION_AUTHORITY ? contactPlate(doc, model) : undefined;
     const identity_evidence = distinct([
+      ...(plate ? [plate.identity] : []),
       ...rows.flatMap((f) => witness(f, 'subject')),
       ...exactHead,
       ...modelHeading,
@@ -353,6 +358,31 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
         if (mark && mark.kind !== 'circuit_breaker')
           add(mark.kind, witness(row, 'subject', 'label', 'value', 'context'));
       }
+      return scopes;
+    }
+    const compact =
+      input.preparation_revision === PUBLICATION_AUTHORITY && doc.status === 'extracted'
+        ? compactSpecification(doc.blocks, model, intake.manufacturer_part_number)
+        : undefined;
+    if (compact) {
+      const scope = add(compact.role, compact.evidence)!;
+      if (compact.role === 'disconnect') scope.token = 'single_circuit_dc_switch';
+      const channels =
+        compact.role === 'disconnect'
+          ? ['contact_a', 'contact_b']
+          : compact.role === 'dc_dc_converter'
+            ? ['input', 'output']
+            : compact.role === 'battery'
+              ? ['battery']
+              : [];
+      for (const side of channels)
+        scope.logical.push({
+          id: compact.role + '.' + side,
+          label: side,
+          domain: 'dc',
+          direction: side === 'input' || side === 'output' ? side : 'bidirectional',
+          evidence: compact.evidence,
+        });
       return scopes;
     }
     // Exact row and family declarations share the same source proofs with
@@ -407,7 +437,10 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     const switchHeading = cover.filter((l) => /^battery switch$/i.test(l.text));
     if (
       (input.preparation_revision === PUBLICATION_AUTHORITY
-        ? contact.length > 0
+        ? contact.length > 0 ||
+          (!!plate &&
+            !plate.ambiguous &&
+            cover[cover.indexOf(switchHeading[0]!) + 1]?.locator === plate.identity.locator)
         : contact.length === 1) &&
       onOff.length === 1 &&
       switchHeading.length === 1 &&
@@ -417,12 +450,12 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
           (s) => s.locator === cover[cover.indexOf(switchHeading[0]!) + 1]?.locator,
         ),
       ) &&
-      /\bDC$/i.test(String(contact[0]!.metadata.raw_value))
+      (!contact.length || /\bDC$/i.test(String(contact[0]!.metadata.raw_value)))
     ) {
       const scope = add('disconnect', [
         ...onOff,
         ...switchHeading,
-        ...witness(contact[0]!, 'subject'),
+        ...(contact[0] ? witness(contact[0], 'subject') : [plate!.identity]),
         ...(input.preparation_revision === PUBLICATION_AUTHORITY
           ? contact.flatMap((f) => witness(f, 'label', 'value'))
           : []),
@@ -717,6 +750,100 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
         /^(?:ceiling|wall|ceiling wall|ventilation|exhaust) fan$/.test(normalizedTitle(title.text))
       )
         add('load', [title]);
+    }
+    if (input.preparation_revision === PUBLICATION_AUTHORITY && !scopes.length) {
+      // A device that declares its own DC supply is a consuming input.
+      // Do not infer the monitor architecture, relay paths or sensor circuitry.
+      const supply = labels(/^supply voltage:?$/i).filter(
+        (f) =>
+          !f.metadata.alternative_interpretations?.length &&
+          !f.metadata.conditions?.length &&
+          /v\s*dc$/i.test(String(f.metadata.raw_value)),
+      );
+      // A separate DC output could make this a converter or source.
+      // Keep its existing supply-only property without guessing the function.
+      if (supply.length === 1 && !labels(/^(?:dc )?output voltage/i).length) {
+        const evidence = witness(supply[0]!, 'subject', 'label', 'value');
+        if (evidence.length >= 3)
+          add('load', evidence)!.logical.push({
+            id: 'load.supply',
+            label: 'Device supply only',
+            direction: 'input',
+            domain: 'dc',
+            evidence,
+          });
+      }
+      const panel = cover.filter((l) =>
+        /^(?:(?:mono|poly)crystalline |photovoltaic |solar |pv )module$/i.test(l.text),
+      );
+      const measurements = rows.filter((f) =>
+        f.qualifier_version?.includes('pdf-pv-reference-context.v1'),
+      );
+      if (
+        new Set(panel.map((p) => normalizedTitle(p.text))).size === 1 &&
+        measurements.length &&
+        modelHeading.length === 1
+      ) {
+        const evidence = [modelHeading[0]!, panel[0]!, ...witness(measurements[0]!, 'subject')];
+        add('other', evidence)!.logical.push({
+          id: 'module.output',
+          label: 'Generating output',
+          direction: 'output',
+          domain: 'dc',
+          evidence,
+        });
+      }
+      const accessory = doc.blocks.filter(
+        (b) =>
+          b.kind === 'paragraph' &&
+          b.locator.path &&
+          /^the (?:remote|display) meter[™®]? \([^)]+\) provides .*monitoring\b/i.test(
+            b.content ?? '',
+          ) &&
+          b.content?.split('(')[1]?.split(')')[0] === model,
+      );
+      if (accessory.length === 1 && labels(/^operating temperature range$/i).length === 1) {
+        const meter = accessory[0]!;
+        const evidence = [{ text: meter.content!, locator: meter.locator.path! }];
+        const scope = add('monitor', evidence)!;
+        scope.holds.push({
+          reason:
+            'The meter function is independent of the unknown supply domain and measurement connection.',
+          evidence,
+        });
+      }
+      const charging = labels(/^charge rating$/i);
+      const pv = labels(/^max\.? pv open circuit voltage \(voc\)$/i);
+      if (
+        charging.length === 1 &&
+        pv.length === 1 &&
+        [...charging, ...pv].every(
+          (f) =>
+            f.metadata.raw_identifier === model &&
+            witness(f, 'subject').some((e) => e.text === model),
+        )
+      ) {
+        const evidence = [...charging, ...pv].flatMap((f) =>
+          witness(f, 'subject', 'label', 'value'),
+        );
+        const scope = add('solar_charge_controller', evidence)!;
+        scope.logical.push(
+          {
+            id: 'charge_controller.input',
+            label: 'PV input',
+            domain: 'dc',
+            direction: 'input',
+            evidence,
+          },
+          {
+            id: 'charge_controller.battery',
+            label: 'Charge output',
+            domain: 'dc',
+            direction: 'output',
+            evidence,
+          },
+        );
+      }
     }
     for (const scope of scopes) {
       const { role } = scope;

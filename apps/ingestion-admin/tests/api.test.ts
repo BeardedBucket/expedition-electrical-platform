@@ -1,3 +1,4 @@
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1043,7 +1044,7 @@ describe('operator HTTP API and durable DTO boundary', () => {
     await mkdir(config.profileRoot, { recursive: true });
     const file = join(config.profileRoot, 'distribution.json');
     const source = layoutPdfSource({ publicationLines: ['QA-009 REV H'] });
-    const profile = {
+    const profile = fictionalDistribution({
       schema_version: '1.2',
       id: 'test.distribution',
       manufacturer: 'Synthetic',
@@ -1055,7 +1056,7 @@ describe('operator HTTP API and durable DTO boundary', () => {
         source_artifact: 'Synthetic domain review',
         observed_source_content_hash: 'sha256:' + 'a'.repeat(64),
       },
-    };
+    });
     const capture = vi
       .spyOn(HttpSourceCaptureAdapter.prototype, 'capture')
       .mockResolvedValue({ status: 'success', source, issues: [] });

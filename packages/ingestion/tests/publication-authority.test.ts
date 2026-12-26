@@ -1,3 +1,4 @@
+import { fictionalDistribution } from './fixtures/distribution-review.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { layoutPdfSource } from './fixtures/layout-pdf.js';
@@ -26,7 +27,7 @@ const intake = {
 // A reviewed distribution mandate contains no product answers, selectors
 // or mapping logic. The original domain-review observation is independent
 // from each edition subsequently acquired under the reviewed scope.
-const profile: ManufacturerAcquisitionProfile = {
+const profile: ManufacturerAcquisitionProfile = fictionalDistribution({
   id: 'test.profile',
   schema_version: '1.2',
   profile_status: 'reviewed',
@@ -35,7 +36,7 @@ const profile: ManufacturerAcquisitionProfile = {
   official_domains: ['www.summit.test'],
   strategies: [],
   provenance: { source_artifact: 'test', observed_source_content_hash: 'sha256:' + 'a'.repeat(64) },
-};
+});
 const imprint = [
   'support@summit.test',
   'Warranty',
@@ -160,7 +161,7 @@ describe('publication distribution and editorial authority through ordinary acqu
     },
   );
   it('requires no ancillary assertions, preserves unsupported wording and separates distributor, issuer and ownership', async () => {
-    const distributor = { ...profile, publisher: 'Authorized Press' };
+    const distributor = fictionalDistribution({ ...profile, publisher: 'Authorized Press' });
     for (const lines of [
       [edition],
       [edition, 'Copyright 2024 Third Party', 'Warranty service at www.example.test'],
@@ -197,10 +198,36 @@ describe('publication distribution and editorial authority through ordinary acqu
     const amended = await prepare([edition], {
       profiles: [{ ...profile, provenance: { ...profile.provenance, source_artifact: 'renewed' } }],
     });
+    expect(amended.row.distribution).toBe('submitted_source');
     expect(amended.row.content_digest).toBe(original.row.content_digest);
     expect(amended.row.capture_digest).not.toBe(original.row.capture_digest);
     for (const result of [
       await prepare([edition], { profiles: [] }),
+      await prepare([edition], {
+        profiles: [
+          {
+            ...profile,
+            provenance: {
+              source_artifact: 'test',
+              observed_source_content_hash: 'sha256:' + 'a'.repeat(64),
+            },
+          },
+        ],
+      }),
+      await prepare([edition], {
+        profiles: [
+          {
+            ...profile,
+            provenance: {
+              ...profile.provenance,
+              observed_source_content_hash: 'sha256:' + 'b'.repeat(64),
+            },
+          },
+        ],
+      }),
+      await prepare([edition], {
+        profiles: [{ ...profile, allowed_document_domains: ['different.test'] }],
+      }),
       await prepare([edition], {
         profiles: [
           {

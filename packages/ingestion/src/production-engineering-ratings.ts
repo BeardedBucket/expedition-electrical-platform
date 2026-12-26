@@ -1,7 +1,10 @@
+import { projectedMeasurements } from './projected-measurements.js';
+import { referenceCondition } from './production-pv-composition.js';
+import { compactSpecification } from './compact-specification.js';
 import { SUPPLY_SCHEDULE } from './printed-supply.js';
 import { protectionObservations } from './protection-observations.js';
 import { storageInterfaceRange } from './production-component-structure.js';
-import { publicationEnvelope } from './publication-envelope.js';
+import { publicationEnvelope, declarationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
 import { switchVoltage } from './switch-voltage.js';
 import { chargingPassages } from './charging-passages.js';
@@ -325,7 +328,11 @@ export function compileEngineeringEvidence(
             ];
           });
         });
-  type Row = (typeof ratings)[number] & { anchor_id?: string; instruction_conflict?: boolean };
+  type Row = (typeof ratings)[number] & {
+    anchor_id?: string;
+    declaration?: { capture: string; document: string };
+    instruction_conflict?: boolean;
+  };
   const result: Row[] = [...ratings];
   // Structural port proposals have no scalar semantic assertion. Preserve
   // the separate operating comparison without promoting a nominal voltage,
@@ -334,6 +341,18 @@ export function compileEngineeringEvidence(
     preparation.status === 'review_ready' &&
     preparation.preparation_revision === PUBLICATION_AUTHORITY
   ) {
+    for (const { fact, proposal, meaning } of projectedMeasurements(preparation)) {
+      const envelope = publicationEnvelope(preparation, fact, inspectPending);
+      if (!envelope) continue;
+      result.push({
+        ...envelope,
+        id: fact.id,
+        proposal_id: proposal,
+        meaning,
+        evidence: [...(fact.evidence ?? [])],
+        question: scopeQuestions[meaning.review as keyof typeof scopeQuestions],
+      });
+    }
     const bound = storageInterfaceRange(
       preparation.qualified_facts,
       preparation.proposals,
@@ -377,8 +396,7 @@ export function compileEngineeringEvidence(
   }
   if (
     preparation.status === 'review_ready' &&
-    preparation.preparation_revision === PUBLICATION_AUTHORITY &&
-    ratings.length
+    preparation.preparation_revision === PUBLICATION_AUTHORITY
   ) {
     for (const anchor of ratings) {
       if (anchor.meaning.review !== 'protection_marking') continue;
@@ -410,13 +428,51 @@ export function compileEngineeringEvidence(
     }
     for (const scope of productInterfaceScopes(preparation)) {
       const contact = scope.role === 'disconnect';
-      if (!contact && !['battery', 'solar_charge_controller', 'charger'].includes(scope.role))
-        continue;
+
       const doc = preparation.document_extractions.find(
         (d) =>
           d.source_capture.digest === scope.capture_digest &&
           artifactDigest(d) === scope.document_digest,
       );
+      if (doc?.status === 'extracted') {
+        const compact = compactSpecification(
+          doc.blocks,
+          preparation.intake.product_model,
+          preparation.intake.manufacturer_part_number,
+        );
+        if (compact && compact.role === scope.role) {
+          const envelope = declarationEnvelope(
+            preparation,
+            scope.capture_digest,
+            scope.document_digest,
+            compact.evidence[1]!.locator,
+            compact.evidence[0]!.locator,
+            inspectPending,
+          );
+          if (envelope) {
+            // One identity and function, independent of any scalar anchor.
+            // Competing interpreters must not duplicate the same publication rows.
+            const key = artifactDigest({ version: 'compact-specification.v1', scope }).slice(7, 31);
+            const declaration = { capture: scope.capture_digest, document: scope.document_digest };
+            for (const statement of compact.statements) {
+              const id = key + '.' + statement.meaning.quantity;
+              result.push({
+                id: 'statement.' + id,
+                proposal_id: 'statement-proposal.' + id,
+                anchor_id: 'declaration.' + key,
+                declaration,
+                source: envelope.source,
+                declared_publisher: envelope.source.publisher,
+                proof: { ...envelope.proof, locator: statement.locator },
+                ...statement,
+              });
+            }
+          }
+          continue;
+        }
+      }
+      if (!contact && !['battery', 'solar_charge_controller', 'charger'].includes(scope.role))
+        continue;
       // The anchor witnesses identity, publisher and edition only. Re-read
       // the instruction from its own locators in the identical extraction.
       const anchor = ratings.find(
@@ -430,21 +486,34 @@ export function compileEngineeringEvidence(
               f.document_extraction?.digest === scope.document_digest,
           ),
       );
-      if (!doc || !anchor) continue;
+      if (!doc || (!contact && !anchor)) continue;
       for (const statement of contact
-        ? switchVoltage(doc, scope)
+        ? switchVoltage(doc, scope, preparation.intake.product_model)
         : chargingPassages(
             doc.blocks,
             scope,
-            anchor.source.model,
+            anchor!.source.model,
             preparation.intake.manufacturer_part_number,
           )) {
         const { meaning, literal, locator, evidence, conflict } = statement;
+        const direct =
+          !anchor && contact && scope.evidence[2]
+            ? declarationEnvelope(
+                preparation,
+                scope.capture_digest,
+                scope.document_digest,
+                scope.evidence[2].locator,
+                locator,
+                inspectPending,
+              )
+            : undefined;
+        const origin = anchor ?? direct;
+        if (!origin) continue;
         const key = artifactDigest({
           version: 'charging-instruction.v1',
           capture: scope.capture_digest,
           document: scope.document_digest,
-          model: anchor.source.model,
+          model: origin.source.model,
           role: scope.role,
           meaning,
           evidence,
@@ -452,15 +521,19 @@ export function compileEngineeringEvidence(
         }).slice(7, 31);
         const id = 'instruction.' + key;
         const question = conflict
-          ? 'Competing instructions for the same condition. Retain the dispute without engineering credit.'
+          ? contact
+            ? 'Which model and contact state does the following passage qualify? Retain the literal voltage only. Resolve the continuation before comparing a circuit.'
+            : 'Competing instructions for the same condition. Retain the dispute without engineering credit.'
           : scopeQuestions[meaning.review as keyof typeof scopeQuestions];
         result.push({
           id,
-          anchor_id: anchor.id,
+          ...(anchor
+            ? { anchor_id: anchor.id }
+            : { declaration: { capture: scope.capture_digest, document: scope.document_digest } }),
           proposal_id: 'instruction-proposal.' + key,
-          source: anchor.source,
-          declared_publisher: anchor.declared_publisher,
-          proof: { ...anchor.proof, locator },
+          source: origin.source,
+          declared_publisher: anchor?.declared_publisher ?? origin.source.publisher,
+          proof: { ...origin.proof, locator },
           meaning,
           literal,
           evidence,
@@ -497,8 +570,10 @@ function moduleReference(
         e.source_reference.digest !== captureDigest
       )
         return [];
-      const values =
-        row.meaning.review === 'pv_shared_reference'
+      const point = referenceCondition(e.text);
+      const values = point
+        ? { irradiance: point.irradiance_w_m2, temperature: point.cell_c, spectrum: point.spectrum }
+        : row.meaning.review === 'pv_shared_reference'
           ? sharedModuleReference(e.text)
           : declaredStc(e.text);
       if (!values) return [];
@@ -643,7 +718,16 @@ export function bindPreparedEngineeringRatings(
         version: 'source-scope.v1',
         use: 'declared',
         explanations: [],
-        restrictions: [{ reason: 'unsupported_use', detail: scopeQuestions[m.review] }],
+        restrictions: [
+          {
+            reason: ['converter_plate', 'converter_adjustment', 'converter_window'].includes(
+              m.review,
+            )
+              ? 'marking_only'
+              : 'unsupported_use',
+            detail: scopeQuestions[m.review],
+          },
+        ],
       };
     }
     if (m.publication_notes?.length) {
