@@ -509,17 +509,14 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     // Source-owned HTML tables and the visible page are distinct extractions
     // of one capture. Neither a different URL nor an identical model elsewhere
     // may supply its heading. Keep the exact row as the primary witness.
-    const headings = input.document_extractions.flatMap((other) =>
+    const page = input.document_extractions.flatMap((other) =>
       other.source_capture.digest === capture_digest && other.status === 'extracted'
         ? other.blocks.filter(
-            (b) =>
-              b.kind === 'heading' &&
-              b.heading_level === 1 &&
-              b.locator.kind === 'html' &&
-              b.locator.path?.includes('/main['),
+            (b) => b.locator.kind === 'html' && b.locator.path?.includes('/main['),
           )
         : [],
     );
+    const headings = page.filter((b) => b.kind === 'heading' && b.heading_level === 1);
     const heading = headings.length === 1 ? headings[0] : undefined;
     if (
       heading?.content &&
@@ -793,7 +790,17 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
           evidence,
         });
       }
-      const accessory = doc.blocks.filter(
+      // Native table cells and the visible declaration live in different
+      // extractions. Join only inside one captured page and one main region.
+      // A meter's operating range does not identify its supply or channels.
+      const ranges = labels(/^operating temperature range$/i);
+      const owner =
+        ranges.length === 1 ? witness(ranges[0]!, 'subject').filter((p) => p.text === model) : [];
+      // Native row ownership uses a byte span for the subject and a DOM
+      // locator for the same qualified cell. Only the latter names the region.
+      const cell = ranges.length === 1 ? witness(ranges[0]!, 'value') : [];
+      const section = cell[0]?.locator.match(/^.*?\/main\[\d+\]\//)?.[0];
+      const accessory = page.filter(
         (b) =>
           b.kind === 'paragraph' &&
           b.locator.path &&
@@ -802,9 +809,15 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
           ) &&
           b.content?.split('(')[1]?.split(')')[0] === model,
       );
-      if (accessory.length === 1 && labels(/^operating temperature range$/i).length === 1) {
+      if (
+        accessory.length === 1 &&
+        owner.length === 1 &&
+        cell.length === 1 &&
+        section &&
+        accessory[0]!.locator.path!.startsWith(section)
+      ) {
         const meter = accessory[0]!;
-        const evidence = [{ text: meter.content!, locator: meter.locator.path! }];
+        const evidence = [{ text: meter.content!, locator: meter.locator.path! }, ...owner];
         const scope = add('monitor', evidence)!;
         scope.holds.push({
           reason:
