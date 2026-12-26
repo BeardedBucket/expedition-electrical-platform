@@ -222,3 +222,13 @@ Exercise the contact review, protection nameplate, large PDF, prepared
 consumer UI and proposed radial suites. Repeat permutation, contradiction,
 withdrawal and restoration checks whenever a premise changes. Record exact
 decision changes separately for proposed and verified records.
+
+A mapped storage interface contains a separate operating interval even
+when there is no scalar proposal. Rebuild the exact composition before
+showing the voltage question. Bind the type, both service directions,
+all agreeing interval witnesses and capture identity to the same proposal.
+Use the interval for `storage.voltage` only at the requested terminal point.
+Its withdrawal cannot erase independent current or energy evidence.
+Capacity, charging settings, temperature, cutoffs and fitted service remain
+independent. Keep the historical selectors and test conflicting intervals,
+changed projection, absent ownership and out-of-range operation.

@@ -20,6 +20,7 @@ import { canonicalIdForIdentity } from './product-canonical-identity.js';
 import {
   BATTERY_INTERFACE_COMPOSITION_REVISION,
   batteryInterfaceEvidence,
+  batteryVoltageMembers,
   composeBatteryInterface,
 } from './production-battery-interface.js';
 import {
@@ -311,6 +312,46 @@ type Path = {
 type Range = { min: number; max: number };
 type DischargePart = { name: string; value: JsonValue };
 
+// The component bridge publishes this interface as structural evidence
+// with multiple source references. The rating review must validate those
+// exact owners again, independently of any assembled candidate values.
+export function storageInterfaceRange(
+  facts: readonly QualifiedFactArtifact[],
+  proposals: readonly SemanticProposal[],
+  projected: readonly string[],
+) {
+  const options = proposals.filter(
+    (p) =>
+      p.target === 'ports' &&
+      p.disposition === 'mapped' &&
+      p.provenance.rule_version === BATTERY_INTERFACE_COMPOSITION_REVISION &&
+      projected.includes(p.id),
+  );
+  if (options.length !== 1) return;
+  const proposal = options[0]!;
+  const rows = batteryInterfaceEvidence(facts, allowOwnedRow);
+  const ports = composeBatteryInterface('ports', rows, allowOwnedRow);
+  if (
+    !ports ||
+    !Array.isArray(ports) ||
+    deterministicSerialize(ports) !== deterministicSerialize(proposal.proposed_value) ||
+    rows.length !== proposal.fact_refs?.length ||
+    !rows.every((f) =>
+      proposal.fact_refs?.some((r) => r.reference === f.id && r.digest === artifactDigest(f)),
+    )
+  )
+    return;
+  const owners = batteryVoltageMembers(rows, allowOwnedRow);
+  const fact = owners[0];
+  if (
+    !fact ||
+    owners.some((f) => !f.evidence?.some((e) => e.role === 'value' && e.locator?.path && e.text))
+  )
+    return;
+  // The composer emits exactly one logical bidirectional battery interface.
+  const value = (ports[0] as { voltage_v: Range }).voltage_v;
+  return { fact, rows, owners, proposal, value };
+}
 function allowOwnedRow(fact: QualifiedFactArtifact, headings: RegExp) {
   const m = fact.metadata;
   return (

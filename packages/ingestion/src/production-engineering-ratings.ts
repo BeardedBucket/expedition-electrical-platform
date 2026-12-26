@@ -1,5 +1,6 @@
 import { SUPPLY_SCHEDULE } from './printed-supply.js';
 import { protectionObservations } from './protection-observations.js';
+import { storageInterfaceRange } from './production-component-structure.js';
 import { publicationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
 import { chargingPassages } from './charging-passages.js';
@@ -316,6 +317,54 @@ export function compileEngineeringEvidence(
         });
   type Row = (typeof ratings)[number] & { anchor_id?: string; instruction_conflict?: boolean };
   const result: Row[] = [...ratings];
+  // Structural port proposals have no scalar semantic assertion. Preserve
+  // the separate operating comparison without promoting a nominal voltage,
+  // discharge cutoff or an actual installed operating point.
+  if (
+    preparation.status === 'review_ready' &&
+    preparation.preparation_revision === PUBLICATION_AUTHORITY
+  ) {
+    const bound = storageInterfaceRange(
+      preparation.qualified_facts,
+      preparation.proposals,
+      preparation.bridge.projected_proposal_ids,
+    );
+    if (bound) {
+      const envelope = publicationEnvelope(preparation, bound.fact, inspectPending);
+      if (
+        envelope &&
+        bound.rows.every(
+          (f) =>
+            f.metadata.applicability.value ===
+            (f.metadata.applicability.kind === 'exact_product'
+              ? preparation.intake.product_model
+              : preparation.intake.manufacturer_part_number),
+        )
+      ) {
+        const meaning: ConsumerMeaning = {
+          target: 'electrical.operating_voltage_range_v',
+          quantity: 'operating_voltage_range',
+          basis: 'operating',
+          mode: 'all',
+          domain: 'dc',
+          direction: 'bidirectional',
+          value: bound.value,
+          unit: 'V',
+          conditions: [],
+          review: 'battery_terminal',
+        };
+        result.push({
+          ...envelope,
+          id: bound.fact.id,
+          proposal_id: bound.proposal.id,
+          meaning,
+          evidence: bound.rows.flatMap((f) => f.evidence ?? []),
+          question:
+            'Confirm the DC operating interval for this battery interface. Charge settings, shutdown thresholds and fitted terminal observations remain separate.',
+        });
+      }
+    }
+  }
   if (
     preparation.status === 'review_ready' &&
     preparation.preparation_revision === PUBLICATION_AUTHORITY &&

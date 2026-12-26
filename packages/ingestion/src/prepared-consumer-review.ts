@@ -306,6 +306,8 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   if (q === 'dc_load_draw') return role === 'load';
   if (row.meaning.review === 'sided_draw') return role === 'charger' || role === 'dc_dc_converter';
   if (row.meaning.review === 'unbound_interval') return role === 'disconnect';
+  if (q === 'operating_voltage_range' && row.meaning.review === 'battery_terminal')
+    return role === 'battery';
   if (
     row.meaning.review === 'nominal_capacity_observation' ||
     row.meaning.review === 'nominal_battery_voltage'

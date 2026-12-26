@@ -19,6 +19,7 @@ import {
 import { moduleTitle, PDF_PV_SCOPE, SHARED_PANEL_REVIEW } from './pdf-module-schedule.js';
 import { COMMON_CELL_REVIEW } from './pdf-common-ratings.js';
 import { protectionNameplateMeaning, ORDER_MARKING } from './protection-nameplate.js';
+import { storageInterfaceRange } from './production-component-structure.js';
 
 type Port = Omit<NonNullable<SourceGroundedDraft['ports']>[number], 'source_fact_ids'> & {
   evidence: Passage[];
@@ -376,6 +377,18 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     // A shared cover identifies the function only when the exact product
     // already owns the local electrical rows. A model list on its own cannot
     // lend a sibling's contacts or turn a charger into a supply converter.
+    if (input.preparation_revision === PUBLICATION_AUTHORITY && input.proposals && input.bridge) {
+      const battery = storageInterfaceRange(
+        qualified_facts,
+        input.proposals,
+        input.bridge.projected_proposal_ids,
+      );
+      if (battery && battery.rows.every((r) => rows.includes(r)))
+        add(
+          'battery',
+          battery.rows.flatMap((r) => witness(r, 'subject', 'label', 'value')),
+        );
+    }
     const labels = (re: RegExp) =>
       rows.filter((r) => re.test(r.metadata.source_label?.trim() ?? ''));
     const contact = labels(/^continuous rating:?$/i);
