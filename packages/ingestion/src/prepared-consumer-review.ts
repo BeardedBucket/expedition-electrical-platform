@@ -40,6 +40,7 @@ export interface PreparedConsumerGroup {
   contact_preview?: string;
   publication_pending?: true;
   independent_interfaces?: boolean;
+  independent_function?: true;
   function_only?: { capture: string; document: string };
   allow_unbound_source?: boolean;
   id: string;
@@ -505,8 +506,7 @@ function available(
   // Re-read the function declaration and its unique local model witness on
   // every preview and save, independently of any automatic rating selection.
   for (const scope of interfaces) {
-    if (scope.family_review || scope.holds.length || prepared.some((row) => row.scope === scope))
-      continue;
+    if (scope.family_review || scope.holds.length) continue;
     const doc = p.document_extractions.find(
       (d) =>
         artifactDigest(d) === scope.document_digest &&
@@ -525,8 +525,10 @@ function available(
             p.intake.manufacturer_part_number,
           )
         : undefined;
+    const existing = prepared.find((row) => row.scope === scope);
+    if (existing && (!compact || compact.protection || existing.group.source_only)) continue;
     const declarations =
-      compact && !compact.statements.length
+      compact && !compact.protection
         ? [compact]
         : manualFunctions(doc.blocks, p.intake.product_model);
     const declaration = declarations[0];
@@ -542,6 +544,22 @@ function available(
     );
     if (!envelope) continue;
     const { source } = envelope;
+    // An independent declaration remains available even if no rating is
+    // selected. Bind this option to the very same reviewed publication,
+    // without using a withheld rating as the proof of function.
+    if (existing) {
+      if (
+        existing.group.id === source.id &&
+        existing.group.digest === source.content_digest &&
+        existing.group.edition === source.document_revision &&
+        envelope.retained &&
+        existing.group.logical?.length &&
+        !existing.group.retention_hold
+      ) {
+        existing.group.independent_function = true;
+      }
+      continue;
+    }
     const group: PreparedConsumerGroup = {
       id: source.id,
       role: scope.role,
@@ -655,11 +673,15 @@ export function composePreparedConsumerDraft(
 ): AuthoredDraftProposal {
   if (!isConsumerDraftRequest(request) || p.status !== 'review_ready')
     throw Error('Expected an explicit scoped selection and editable candidate');
-  const selected = available(
+  const interfaces = productInterfaceScopes(p);
+  let selected = available(
     p,
     preparedEngineeringRatings(p, replay, inspectPending),
-    productInterfaceScopes(p),
+    interfaces,
   ).find((x) => x.group.id === request.group_id);
+  if (request.confirm_function_only && selected?.group.independent_function) {
+    selected = available(p, [], interfaces).find((x) => x.group.id === request.group_id);
+  }
   if (!selected) throw Error('Unavailable publication group');
   const { rows, scope, group } = selected;
   if (!!request.confirm_function_only !== !!group.function_only)

@@ -476,13 +476,16 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
       !prior?.port_ids.includes(r.requires_port),
   );
   const missingPort = withoutPort.length > 0;
+  const functionOnly =
+    !!group?.function_only ||
+    (!!group?.independent_function && !selected.length && !portIds.length);
   const canSave =
     !inspect &&
     state === 'idle' &&
     !group?.retention_hold &&
     scope &&
     (!prior?.requires_rereview || rereview) &&
-    (!!group?.function_only ||
+    (functionOnly ||
       selected.length > 0 ||
       ((!!prior || !!group?.independent_interfaces) && portIds.length > 0)) &&
     (!missingPort || !!group?.allow_unbound_source);
@@ -501,12 +504,14 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
     setRereview(false);
   }
   const reason = group
-    ? group.function_only
+    ? functionOnly
       ? 'Prepare only the declared ' +
         words(group.role) +
         ' function for ' +
         group.model +
-        '. Ratings and connections remain unresolved.'
+        (group.logical?.length
+          ? '. Only the stated logical interfaces apply. Ratings and physical connections remain unresolved.'
+          : '. Ratings and connections remain unresolved.')
       : 'Prepare the selected ' +
         words(group.role) +
         ' evidence for ' +
@@ -522,7 +527,7 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
       const updated = await client.prepareConsumerDraft(job.summary.id, {
         expected_job_version: review.job_version,
         group_id: group.id,
-        ...(group.function_only ? { confirm_function_only: true as const } : {}),
+        ...(functionOnly ? { confirm_function_only: true as const } : {}),
         rating_ids: selected.map((r) => r.id),
         ...(missingPort ? { retain_unbound_ids: withoutPort.map((r) => r.id) } : {}),
         port_ids: group.ports.filter((p) => portIds.includes(p.id)).map((p) => p.id),
@@ -554,7 +559,11 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
         {group && (
           <span>
             {group.function_only ? (
-              'Function only · No electrical path established'
+              group.logical?.length ? (
+                'Function and logical interfaces only · No ratings or terminals'
+              ) : (
+                'Function only · No electrical path established'
+              )
             ) : (
               <>
                 {group.ratings.length} proposals · {group.ports.length} physical groups

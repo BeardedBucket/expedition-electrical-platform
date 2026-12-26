@@ -454,7 +454,7 @@ it('constructs from independent sparse publications and compares the same contac
         },
         policy: { retention_status: 'retained', snapshot_store: new LocalSnapshotStore(root) },
       });
-      return { key, v: previewPreparedDesign(p) };
+      return { key, v: previewPreparedDesign(p), p };
     }
     const trial = async (n: number) => {
       const equipment = [];
@@ -471,6 +471,27 @@ it('constructs from independent sparse publications and compares the same contac
     };
     for (const n of [0, 13, 19]) await trial(n);
     const first = await trial(21);
+    // Removing all optional rows after preparation must preserve the
+    // same explicit function as deleting those rows before acquisition.
+    const ablated = structuredClone(first);
+    for (const i of [0, 1, 2]) {
+      const { key, v, p } = await prepare(i, 21);
+      const quantities = v.groups[0]!.ratings.map((r) => r.quantity);
+      const left = previewPreparedDesign(p, quantities).alternatives[0];
+      assert(left?.record, key + ' ' + left?.hold);
+      assert(
+        !previewPreparedDesign(p, [...quantities, 'supported_function']).alternatives[0]?.record,
+      );
+      ablated.equipment.find((x) => x.id === key)!.record = left.record;
+    }
+    const reduced = proposeElectricalDesign(ablated).alternatives[0]!;
+    assert(reduced.radial?.constructed);
+    assert.equal(
+      reduced.radial.decisions.find((q) => q.id === 'disconnect.marking.max_contact_voltage')
+        ?.truth,
+      'UNKNOWN',
+    );
+    assert(!(await prepare(3, 21)).v.groups[0]?.independent_function);
     const plate = [
       'Rated output current: 5 A',
       'Rated output power: 60 W',

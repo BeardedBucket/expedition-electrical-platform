@@ -42,7 +42,8 @@ export function previewPreparedDesign(
       const ratings = group.ratings.filter((r) => !withdrawn.includes(r));
       if (
         !ratings.length &&
-        (!group.function_only || withdrawQuantities.includes('supported_function'))
+        (!(group.function_only || group.independent_function) ||
+          withdrawQuantities.includes('supported_function'))
       )
         return {
           ...source,
@@ -55,7 +56,7 @@ export function previewPreparedDesign(
       const request = {
         expected_job_version: 'read-only',
         group_id: group.id,
-        ...(group.function_only ? { confirm_function_only: true as const } : {}),
+        ...(!ratings.length ? { confirm_function_only: true as const } : {}),
         rating_ids: ratings.map((x) => x.id),
         port_ids: [],
         rationale,
