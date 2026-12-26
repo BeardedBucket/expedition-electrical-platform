@@ -38,17 +38,17 @@ const amp = /^(\d+(?:\.\d+)?)\s*A$/;
 const fuse =
   /^(\d+(?:\.\d+)?\s*A)\s+((?:(?:micro|mini|midi|maxi|mega|blade|cartridge|anl|class [a-z])\s+)?fuse)$/i;
 const breaker = /^(?:\d+[\s-]*pole\s+)?(?:outdoor |indoor )?circuit breaker(?: box)?$/i;
-// A single marked DC breaker on a product page. Keep all fields together,
+// A single marked breaker on a product page. Keep all fields together,
 // including the curve letter. This only interprets the nominal A token.
-const dcBreaker =
-  /^(circuit breaker)\s+[\w.-]+\s+\d+(?:\.\d+)?\s*VDC\s+(\d+(?:\.\d+)?\s*A)\s+\d+P\s+[A-Z]$/i;
+const ratedBreaker =
+  /^(circuit breaker)\s+[\w.-]+\s+\d+(?:\.\d+)?\s*V(?:DC|AC)\s+(\d+(?:\.\d+)?\s*A)\s+\d+P\s+[A-Z]$/i;
 const productType = /^https?:\/\/schema\.org\/Product\/?$/;
 const groupType = /^https?:\/\/schema\.org\/ProductGroup\/?$/;
 
 // Keep a value-independent label. The exact source heading and complete
 // selected variant name stay attached alongside the literal amp token.
 function titleRating(heading: string, name: string) {
-  const single = dcBreaker.exec(heading);
+  const single = ratedBreaker.exec(heading);
   if (single && name === heading)
     return { kind: 'circuit_breaker' as const, raw: single[2], label: single[1] };
   const match = fuse.exec(heading);
@@ -170,7 +170,7 @@ function group(
   const { record, path } = owner;
   if (
     record['@type'] === 'Product' &&
-    dcBreaker.test(heading) &&
+    ratedBreaker.test(heading) &&
     record.name === heading &&
     /^https?:\/\/schema\.org\/?$/i.test(String(record['@context'])) &&
     record.sku === model &&
@@ -285,13 +285,13 @@ export function qualifyProtectionNameplate(
   if (
     !fuse.test(heading) &&
     !breaker.test(heading.split(/\s*\|\s*/)[0]) &&
-    !dcBreaker.test(heading)
+    !ratedBreaker.test(heading)
   )
     return [];
   const graph = ownership(source);
   if (!graph) return [];
   const { entries, products } = graph;
-  if (dcBreaker.test(heading)) {
+  if (ratedBreaker.test(heading)) {
     const canonical = entries.filter(
       (e) => e.node.tagName === 'link' && attr(e.node, 'rel') === 'canonical',
     );
@@ -414,7 +414,7 @@ export function protectionNameplateMeaning(f: QualifiedFactArtifact) {
     exact('label')?.locator?.path !== heading.locator.path
   )
     return;
-  if (dcBreaker.test(heading.text)) {
+  if (ratedBreaker.test(heading.text)) {
     if (
       !sku.locator.path.endsWith('/sku') ||
       sku.locator.path.slice(0, -4) + '/name' !== value.locator.path
@@ -448,6 +448,117 @@ export function protectionNameplateMeaning(f: QualifiedFactArtifact) {
 // stem. For blocks, accept only the first fully specified row under a pair
 // of explicitly labeled class columns. Never fill down an omitted cell.
 type Piece = { text: string; path: string };
+// A product title and a catalogue rating cell express the same markings.
+// Keep voltage, domain, current, protected pole count and curve indivisible
+// when parsing. No suffix establishes interruption or a usable series path.
+export function breakerLegend(s: string) {
+  return /^(?:circuit breaker\s+[\w.-]+\s+)?(\d+(?:\.\d+)?)\s*V(DC|AC)\s+(\d+(?:\.\d+)?)\s*A\s+([1-4])P\s+([A-Z])$/i.exec(
+    s,
+  );
+}
+function breakerWindow(parts: Piece[], model: string) {
+  const [code, description, rating, subject, ...rest] = parts;
+  const value = rest.pop();
+  const label = rest.at(-1);
+  if (
+    !code ||
+    !description ||
+    !rating ||
+    !subject ||
+    !label ||
+    !value ||
+    !/^catalog(?:ue)? (?:no\.?|number)$/i.test(code.text) ||
+    !/^description$/i.test(description.text) ||
+    !/^ratings?$/i.test(rating.text) ||
+    subject.text !== model ||
+    !/^([\w.-]+\s+)?(?:(AC|DC)\s+)?(?:MCB|circuit breaker)$/i.test(
+      rest
+        .map((x) => x.text)
+        .join(' ')
+        .replace(/\s*-\s*/g, '-')
+        .replace(/-(DC|AC) /i, ' $1 '),
+    ) ||
+    new Set(parts.map((p) => p.path)).size !== parts.length
+  )
+    return;
+  const mark = breakerLegend(value.text);
+  if (
+    !mark ||
+    rest.some((x) =>
+      new RegExp('\\b' + (mark[2]!.toUpperCase() === 'DC' ? 'AC' : 'DC') + '\\b', 'i').test(x.text),
+    )
+  )
+    return;
+  return {
+    kind: 'circuit_breaker' as const,
+    value: { ...value, text: mark[3]! },
+    label,
+    subject,
+    window: parts,
+  };
+}
+// Column-major PDF text order is not row ownership. Require an upright
+// vector witness, exact column starts and one common data baseline. The
+// header band tolerates small font offsets only inside half a glyph height.
+// A conflicting, split or unlocated cell leaves the row unqualified.
+function positionedBreaker(
+  doc: DocumentExtractionArtifact,
+  cells: Piece[],
+  model: string,
+  page: number,
+) {
+  const grids = doc.blocks.filter(
+    (b) =>
+      b.kind === 'structured' &&
+      b.locator.page === page &&
+      b.content?.includes('"pdf-vector-grid.v1"'),
+  );
+  if (grids.length !== 1 || doc.status !== 'extracted') return;
+  let grid: import('./pdf-vector-structure.js').PdfGrid;
+  try {
+    grid = JSON.parse(grids[0]!.content!);
+  } catch {
+    return;
+  }
+  if (grid.version !== 'pdf-vector-grid.v1' || !Array.isArray(grid.items)) return;
+  const items = grid.items;
+  const find = (pattern: RegExp) => {
+    const matches = items.filter((i) => pattern.test(i.text));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const h = find(/^catalog(?:ue)? (?:no\.?|number)$/i),
+    label = find(/^description$/i),
+    rated = find(/^ratings?$/i);
+  const exact = items.filter((i) => i.text === model);
+  const key = exact[0];
+  if (
+    exact.length !== 1 ||
+    !key ||
+    !h ||
+    !label ||
+    !rated ||
+    !(h.x < label.x && label.x < rated.x && h.x === key.x && h.y > key.y) ||
+    ![label, rated].every((x) => Math.abs(x.y - h.y) < Math.min(h.height, x.height) / 2)
+  )
+    return;
+  const row = items
+    .filter((i) => Math.abs(i.y - key.y) < Math.max(i.height, key.height) / 2)
+    .sort((a, b) => a.x - b.x);
+  if (
+    row[0] !== key ||
+    row[1]?.x !== label.x ||
+    row.at(-1)?.x !== rated.x ||
+    row.some((x) => x.y !== key.y)
+  )
+    return;
+  const selected = [h, label, rated, ...row];
+  const pieces = selected.flatMap((i) =>
+    i.upright && i.location?.page === page
+      ? cells.filter((c) => c.path === i.location.path && c.text === i.text)
+      : [],
+  );
+  if (pieces.length === selected.length) return breakerWindow(pieces, model);
+}
 function lastMatching(rows: Piece[], test: (p: Piece) => boolean) {
   for (let i = rows.length - 1; i >= 0; i--) if (test(rows[i]!)) return i;
   return -1;
@@ -548,11 +659,11 @@ export function qualifyOrderingMarking(
   if (hits.length !== 1) return [];
   const page = hits[0]!.page;
   // Completed page only. A truncated later page remains explicitly partial.
-  if (d.status !== 'extracted' && !cells.some((c) => c.page > page)) return [];
-  const row = orderRow(
-    cells.filter((c) => c.page === page),
-    model,
-  );
+  const segmented = d.diagnostics?.some((x) => x.code === 'order_pages_only');
+  if (segmented && d.diagnostics?.some((x) => x.code.endsWith('limit_reached'))) return [];
+  if (d.status !== 'extracted' && !segmented && !cells.some((c) => c.page > page)) return [];
+  const local = cells.filter((c) => c.page === page);
+  const row = orderRow(local, model) ?? positionedBreaker(d, local, model, page);
   if (!row || !(Number(row.value.text) > 0)) return [];
   const witness = (role: QualifiedFactEvidence['role'], p: Piece): QualifiedFactEvidence => ({
     role,
@@ -621,7 +732,7 @@ function orderingMeaning(f: QualifiedFactArtifact) {
   const scope = f.evidence
     .filter((e) => e.role === 'context')
     .map((e) => ({ text: e.text!, path: e.locator!.path! }));
-  const row = orderRow(scope, m.raw_identifier);
+  const row = orderRow(scope, m.raw_identifier) ?? breakerWindow(scope, m.raw_identifier);
   if (
     !row ||
     row.label.text !== m.source_wording ||

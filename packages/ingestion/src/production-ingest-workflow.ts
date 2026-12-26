@@ -121,7 +121,7 @@ export const cataloguePdfLimits = (
 export interface ProductionIngestWorkflowRequest {
   /** Explicit operator/backend resource choice for a new PDF preparation.
    * Never switch on automatically after a partial result. */
-  readonly pdf_item_budget?: 'catalogue';
+  readonly pdf_item_budget?: 'catalogue' | 'order_pages';
   readonly intake: ProductIntake;
   readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
   readonly adapter: SourceCaptureAdapter;
@@ -314,6 +314,13 @@ export const prepareProductionIngestReview = async (
     // density with headroom. Keep byte, page and total-text limits unchanged.
     const document = await extractDocumentAsync(item.capture.source, {
       ...cataloguePdfLimits(request.pdf_item_budget, item.capture.source.media_type),
+      ...(request.pdf_item_budget === 'order_pages' &&
+      publicationAuthority &&
+      item.capture.source.media_type?.includes('pdf')
+        ? {
+            order_page_key: request.intake.manufacturer_part_number ?? request.intake.product_model,
+          }
+        : {}),
       retain_partial_structure: retainPartialStructure,
       prioritize_rating_tables: ownedSpecifications,
     });
@@ -354,6 +361,7 @@ export const prepareProductionIngestReview = async (
         structured_ratings: publicationAuthority,
       },
     );
+    const segmented = extraction.diagnostics?.some((d) => d.code === 'order_pages_only');
     const resolveHere =
       publicationResolution &&
       requiresPublicationResolution(
@@ -364,7 +372,10 @@ export const prepareProductionIngestReview = async (
       );
     publicationScope ||= resolveHere;
     const publisherEvidence =
-      !resolveHere && sourceContractV14 && !item.capture.artifact.source_provenance?.publisher
+      !segmented &&
+      !resolveHere &&
+      sourceContractV14 &&
+      !item.capture.artifact.source_provenance?.publisher
         ? pdfPublisherEvidence(
             extraction,
             request.intake.manufacturer,
@@ -376,18 +387,22 @@ export const prepareProductionIngestReview = async (
           )
         : [];
     const scopedOriginal = scopeSupply?.(original) ?? original;
-    const qualified = publicationReview
-      ? {
-          ...scopedOriginal,
-          facts: qualifyFanNameplate(
-            extraction,
-            request.intake.product_model,
-            publicationAuthority
-              ? loadSchedule(extraction, request.intake.product_model, scopedOriginal.facts)
-              : scopedOriginal.facts,
-          ),
-        }
-      : scopedOriginal;
+    // The targeted scan cannot adjudicate other pages or complete tables.
+    // Only the exact order-row qualifier can consume it.
+    const qualified = segmented
+      ? { ...scopedOriginal, facts: [] }
+      : publicationReview
+        ? {
+            ...scopedOriginal,
+            facts: qualifyFanNameplate(
+              extraction,
+              request.intake.product_model,
+              publicationAuthority
+                ? loadSchedule(extraction, request.intake.product_model, scopedOriginal.facts)
+                : scopedOriginal.facts,
+            ),
+          }
+        : scopedOriginal;
     const localList =
       ownedSpecifications && item.capture.source.media_type?.includes('html')
         ? [
@@ -450,6 +465,7 @@ export const prepareProductionIngestReview = async (
       : scoped;
     qualifications.push(qualification);
     qualified_facts.push(...qualification.facts);
+    if (segmented) continue;
     // Keep native correction records even when ordinary qualification produced
     // observations. Add native facts only for an otherwise empty qualification:
     // two independent producers must not double-count the same source rows.

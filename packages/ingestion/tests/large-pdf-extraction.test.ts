@@ -79,6 +79,23 @@ beforeEach(() => {
 });
 
 describe('large PDF extraction boundary', () => {
+  it('segments whole pages on an exact key without losing original locators or exceeding the scan ceiling', async () => {
+    parser(2, [[{ str: 'X-19' }, { str: 'Complete row' }]]);
+    const retained = await extractPdfDocument(source(40), { order_page_key: 'X-19' });
+    expect(retained.status).toBe('partially_extracted');
+    expect(retained.blocks.map((b) => b.locator.page)).toEqual([1, 1, 2, 2]);
+    expect(retained.diagnostics.map((d) => d.code)).toEqual(
+      expect.arrayContaining(['partial_table_extraction', 'order_pages_only']),
+    );
+    parser(3, [[{ str: 'X-190' }, { str: '8 A' }]]);
+    const omitted = await extractPdfDocument(source(40), { order_page_key: 'X-19', max_items: 2 });
+    expect(omitted.blocks).toHaveLength(0);
+    expect(omitted.diagnostics.some((d) => d.code === 'item_limit_reached')).toBe(true);
+    parser(1, [[{ str: 'X-19' }, { str: '8 A' }, { str: 'qualifier' }]]);
+    expect(
+      (await extractPdfDocument(source(40), { order_page_key: 'X-19', max_items: 2 })).blocks,
+    ).toHaveLength(0);
+  });
   it('dispatches signed generic-binary PDF bytes without changing MIME or captured bytes', async () => {
     parser();
     const input = { ...source(64), media_type: 'application/octet-stream' };

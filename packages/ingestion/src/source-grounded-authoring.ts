@@ -83,12 +83,15 @@ export function validateAuthoredDraftProposal(
   raw: unknown,
   preparation: ProductionIngestWorkflowResult,
   supporting: readonly ProductionIngestWorkflowResult[] = [],
+  purpose?: 'inspection',
 ): AuthoredDraftProposal {
   closed(raw, ['version', 'draft', 'proofs', 'source_coverage']);
   const p = raw as AuthoredDraftProposal;
   if (p.version !== 'authored-draft-proposal.v1' || !Array.isArray(p.proofs))
     throw Error('Unsupported authored proposal');
   const draft = parseSourceGroundedDraft(p.draft);
+  if (purpose !== 'inspection' && draft.sources.some((s) => s.publication_pending))
+    throw Error('Resolve publication authority before import');
   if (
     draft.product.model !== preparation.intake.product_model ||
     draft.product.manufacturer !== preparation.intake.manufacturer ||
@@ -141,6 +144,7 @@ export function validateAuthoredDraftProposal(
     // must not discard a v21 printed edition or an exact third-party issuer.
     const captureDigest = artifactDigest(c.artifact);
     let resolvedBinding = false;
+    let pendingMatched = false;
     let distributionMatched = false;
     const attested = c.artifact.source_provenance?.manufacturer_distribution !== undefined;
     if (
@@ -165,7 +169,7 @@ export function validateAuthoredDraftProposal(
         proof && prep.qualified_facts.find((f) => artifactDigest(f) === proof.fact_digest);
       const row = anchor ? publicationFor(anchor, candidates) : candidates[0];
       if (
-        anchor &&
+        (anchor || s.publication_pending) &&
         candidates.some(
           (c) =>
             c.publisher !== row?.publisher ||
@@ -186,6 +190,21 @@ export function validateAuthoredDraftProposal(
         artifactDigest(expected) === artifactDigest(s.distribution_binding)
       );
       if (current) distributionMatched = true;
+      if (
+        s.publication_pending &&
+        purpose === 'inspection' &&
+        row &&
+        !row.publisher &&
+        row.publication_authority?.editorial === 'absent' &&
+        ['absent', 'supported'].includes(row.publication_authority.edition) &&
+        row.model === s.model &&
+        row.content_digest === s.content_digest &&
+        row.uri === s.url &&
+        (row.edition ?? null) === s.document_revision
+      ) {
+        pendingMatched = true;
+        continue;
+      }
       if (
         !row?.publisher ||
         (expected && !current) ||
@@ -269,6 +288,8 @@ export function validateAuthoredDraftProposal(
     // Check the original capture even if the optional draft member and
     // publication index were both stripped or a historical selector was
     // substituted. A historical acquisition never had a v24 mandate.
+    if (s.publication_pending && !pendingMatched)
+      throw Error('Missing publication inspection binding');
     if ((attested || s.distribution_binding) && !distributionMatched)
       throw Error('Missing exact distribution authority for the retained source.');
     if (s.site_label_binding && !resolvedBinding)

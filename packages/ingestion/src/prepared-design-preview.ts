@@ -1,4 +1,5 @@
 import { productReviewPlan, composePreparedConsumerDraft } from './prepared-consumer-review.js';
+import { proposedProtection, validateComponentLibraryRecord } from '@expedition/engineering-core';
 import { authoredSourceInventory } from './authored-source-inventory.js';
 import { validateAuthoredDraftProposal } from './source-grounded-authoring.js';
 import {
@@ -27,7 +28,10 @@ export function previewPreparedDesign(
         role: group.role,
         edition: group.edition,
       };
-      if (group.source_only || group.retention_hold)
+      if (
+        (group.source_only && !group.ratings.some((r) => r.quantity === 'device_function')) ||
+        (group.retention_hold && !group.publication_pending)
+      )
         return {
           ...source,
           hold: group.retention_hold ?? 'Reference marking has no engineering role',
@@ -62,14 +66,54 @@ export function previewPreparedDesign(
           request,
           authoredSourceInventory([p]),
           comparison?.replay,
+          comparison?.inspect_pending,
         );
-        const { draft } = validateAuthoredDraftProposal(proposal, p);
+        // Pending publication is inspection-only. The same content-bound
+        // source checks run here. The ordinary import always rejects it.
+        const { draft } = validateAuthoredDraftProposal(
+          proposal,
+          p,
+          [],
+          group.publication_pending ? 'inspection' : undefined,
+        );
+        const captureHold = group.publication_pending ? group.retention_hold : undefined;
+        if (group.source_only) {
+          const suggestion = proposedProtection(draft);
+          if (!suggestion)
+            return {
+              ...source,
+              hold: 'No explicit protection function for the selected evidence.',
+            };
+          const record: ReturnType<typeof projectAuthoredComponent> = {
+            ...projectAuthoredComponent(draft),
+            category: 'protection',
+            product_role: suggestion.role,
+            ...suggestion.topology,
+          };
+          const validation = validateComponentLibraryRecord(record);
+          if (!validation.ok) throw Error(validation.errors.join(', '));
+          return {
+            ...source,
+            record,
+            withdrawn,
+            proposal: suggestion,
+            ...(captureHold ? { publication_hold: captureHold } : {}),
+            hold: suggestion.topology
+              ? 'Logical contacts only. Require independent source review, role, duty, protective performance and installation.'
+              : 'Require ' + suggestion.missing.join(', '),
+          };
+        }
         const record = group.function_only
           ? projectAuthoredComponent(draft, 'independent-members')
           : projectAuthoredFunctionalComponent(draft);
         if (record.verification_status !== 'unverified')
           throw Error('Unexpected authority on design preview');
-        return { ...source, withdrawn, record };
+        return {
+          ...source,
+          withdrawn,
+          record,
+          ...(captureHold ? { publication_hold: captureHold } : {}),
+        };
       } catch (error) {
         return { ...source, withdrawn, hold: String(error) };
       }

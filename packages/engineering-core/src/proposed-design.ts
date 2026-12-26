@@ -29,6 +29,7 @@ export type RequestedOperation = Omit<
 >;
 export interface ProposedDesignRequest {
   radial_service?: RadialService;
+  inventory_mode?: 'competing';
   design: ArchitectureGenerationInput;
   // The inventory is an allow-list of individual project positions. An
   // absent publication is retained as a missing position, never substituted.
@@ -180,7 +181,80 @@ function chargingComparisons(
 // This entry owns only composition. Selection is rebuilt from the request,
 // directed paths from the selector, functional comparisons from the ordinary
 // engine. No route here certifies a wire, switch state or installation.
+// A mandatory equipment list keeps its original semantics. In an explicit
+// competing pool only singleton service functions can vary. Run the same
+// selection, construction and installed consumers for *every* permutation,
+// including held and incompatible records. Never rank, truncate or carry
+// an ambiguous allocation of the same device across two circuit positions.
 export function proposeElectricalDesign(request: ProposedDesignRequest) {
+  if (request.inventory_mode === undefined) return proposePositions(request);
+  const { equipment, radial_service: service } = request;
+  if (request.inventory_mode !== 'competing' || !service)
+    throw Error('Competing inventory requires radial service');
+  if (new Set(equipment.map((e) => e.id)).size !== equipment.length || equipment.some((e) => !e.id))
+    throw Error('Duplicate or missing inventory identity');
+  const ids = equipment.flatMap((e) => (e.record ? [e.record.id] : []));
+  if (new Set(ids).size !== ids.length)
+    throw Error('Alternative publications require separate proposals');
+  const slots: string[] = [
+    'battery',
+    request.design.requirements.loads[0]?.domain.kind === 'ac' ? 'inverter' : 'dc_dc_converter',
+  ];
+  if (service.isolation) slots.push('disconnect');
+  for (const spec of [service.input, service.output]) {
+    if (!spec) continue;
+    slots.push(spec.device);
+    if (spec.device === 'fuse') slots.push('fuse_holder');
+  }
+  if (new Set(slots).size !== slots.length)
+    throw Error('Competing inventory requires one position per service function');
+  const fixed = new Set(Object.values(request.fixed));
+  const ordered = [...equipment].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const bySlot = new Map<string, typeof equipment>();
+  const required: typeof equipment = [];
+  for (const e of ordered) {
+    const slot =
+      e.record?.product_role === 'inverter_charger' ? 'inverter' : e.record?.product_role;
+    if (!slot || !slots.includes(slot)) {
+      required.push(e);
+      continue;
+    }
+    if (!bySlot.has(slot)) bySlot.set(slot, []);
+    bySlot.get(slot)!.push(e);
+  }
+  const groups = Array.from(bySlot.values(), (pool) => {
+    const pinned = pool.filter((e) => fixed.has(e.id));
+    if (pinned.length > 1) throw Error('Conflicting fixed positions');
+    return pinned.length ? pinned : pool;
+  });
+  // Charge each architecture against the same work ceiling as option
+  // construction before allocating any Cartesian product.
+  let count = Math.max(1, generateArchitectures(request.design).candidates.length);
+  for (const group of groups) {
+    count *= group.length;
+    if (count > defaultPolicy.bounds.max_options)
+      throw Error('Competing inventory exceeds construction budget. Narrow the declared pool.');
+  }
+  const excluded_by_fixed = ordered
+    .filter((e) => !required.includes(e) && !groups.some((g) => g.includes(e)))
+    .map((e) => e.id);
+  let sets = [required];
+  for (const pool of groups) sets = sets.flatMap((set) => pool.map((item) => [...set, item]));
+  const alternatives = sets.flatMap((items) =>
+    proposePositions({ ...request, equipment: items }).alternatives.map((a) => ({
+      ...a,
+      inventory_keys: items.map((i) => i.id),
+    })),
+  );
+  return {
+    basis: 'proposed_design' as const,
+    authority: 'diagnostic_only' as const,
+    excluded_by_fixed,
+    alternatives,
+  };
+}
+
+function proposePositions(request: ProposedDesignRequest) {
   const { design, equipment, fixed, supply = [], solar } = request;
   // One analytical expansion cannot exceed the existing selection work
   // budget. Check the declared count before allocating member instances.
@@ -222,9 +296,17 @@ export function proposeElectricalDesign(request: ProposedDesignRequest) {
     const hold = (id: string, reason: string, ...depends_on: string[]) => {
       holds.push({ id, reason, depends_on });
     };
-    for (const item of equipment)
+    for (const item of equipment) {
       if (!item.record)
         hold('equipment.' + item.id, item.hold ?? 'No supported publication projection');
+      for (const source of item.record?.engineering_profile?.source_specification?.sources ?? [])
+        if (source.publication_pending)
+          hold(
+            'equipment.' + item.id + '.publication',
+            'Resolve issuer or establish exact distribution before admission. Capture-only comparison.',
+            source.content_digest,
+          );
+    }
     // A reviewed publication can answer the project’s model-function question
     // before it can bind a directed path. Preserve the fixed position and its
     // missing witness. Never create a candidate, duplicate an instance or

@@ -10,6 +10,23 @@ import type { FittedWiringHandoff } from './product-selection-handoff.js';
 import type { ProductSelectionResult } from './product-selection-contracts.js';
 import type { ProposedDesignRequest, RequestedOperation } from './proposed-design.js';
 import { canUseEngineeringPath } from './evaluation-authority.js';
+import { proposedProtection } from './authored-protection.js';
+import { sameEngineeringValue } from './engineering-value.js';
+import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
+
+function tentative(record: ComponentLibraryRecord) {
+  const d = record.engineering_profile?.source_specification;
+  if (record.verification_status !== 'unverified' || !d || record.circuit_protection) return;
+  const inferred = proposedProtection(d);
+  const shape = inferred?.topology;
+  return inferred?.role === record.product_role &&
+    shape &&
+    sameEngineeringValue(record.ports, shape.ports) &&
+    sameEngineeringValue(record.conductive_relationships, shape.conductive_relationships) &&
+    sameEngineeringValue(record.protection ?? null, shape.protection ?? null)
+    ? inferred
+    : undefined;
+}
 
 // A protection requirement names a function on an electrical boundary.
 // The project cannot nominate a component, binding, relationship or route.
@@ -185,8 +202,9 @@ function witness(
   if (record.product_role !== kind) return;
   const ports = record.ports?.filter((p) => p.domain === domain) ?? [];
   const rels = record.conductive_relationships ?? [];
+  const proposal = tentative(record);
   const declaration =
-    record.engineering_profile?.source_specification?.product.role_proposal?.protection;
+    record.engineering_profile?.source_specification?.product.role_proposal?.protection ?? proposal;
   if (
     record.power_paths?.length ||
     record.integral_source_protection?.length ||
@@ -238,7 +256,11 @@ function witness(
     record.switching ||
     declaration?.use === 'supplemental' ||
     (declaration && (!declaration.domains.some((d) => d === domain) || declaration.poles !== 1)) ||
-    !(declaration?.use === 'primary' || record.circuit_protection?.kind === kind) ||
+    !(
+      declaration?.use === 'primary' ||
+      declaration?.use === 'proposed' ||
+      record.circuit_protection?.kind === kind
+    ) ||
     !record.protection?.instances.some(
       (p) =>
         p.application === 'external_circuit' &&
@@ -300,17 +322,31 @@ export function planRadialService(
         pool.every(
           (t) => t.record?.ports?.length && !t.record.ports.some((p) => p.domain === domain),
         );
+      const supplemental =
+        pool.length > 0 &&
+        pool.every(
+          (t) =>
+            t.record?.engineering_profile?.source_specification?.product.role_proposal?.protection
+              ?.use === 'supplemental',
+        );
+      const candidate =
+        pool.length === 1 ? pool[0]?.record?.engineering_profile?.source_specification : undefined;
+      const gaps = candidate && proposedProtection(candidate)?.missing;
       reject(
         id,
         incompatible
           ? 'Published interfaces exclude ' + domain
-          : !pool.length
-            ? 'Missing required ' + kind
-            : choices.length
-              ? 'Ambiguous or already allocated ' + kind
-              : 'Require a domain-owned ' + kind + ' relationship and applicable use',
+          : supplemental
+            ? 'Supplemental protection cannot supply the primary circuit position'
+            : gaps?.length
+              ? 'Missing or unresolved contact evidence: ' + gaps.join(', ')
+              : !pool.length
+                ? 'Missing required ' + kind
+                : choices.length
+                  ? 'Ambiguous or already allocated ' + kind
+                  : 'Require a domain-owned ' + kind + ' relationship and applicable use',
         pool.map((t) => t.id),
-        incompatible,
+        incompatible || supplemental,
       );
       return;
     }
@@ -333,6 +369,66 @@ export function planRadialService(
       reason: 'Unique logical ' + kind + ' witness on ' + domain,
       evidence: [record.id, ...found.relationships],
     });
+    if (kind === 'disconnect' && record.verification_status === 'unverified') {
+      // A project can deliberately open the proposed route even before
+      // the device and its installed switch state have authority.
+      decisions.push({
+        id: 'disconnect.requested_continuity',
+        truth: service.isolation === 'open' ? 'NO' : 'YES',
+        reason:
+          'Requested ' +
+          service.isolation +
+          ' configuration of the proposed path only. Fitted switch state remains independent.',
+        evidence: [record.id, found.configuration!, service.assumption_id],
+      });
+    }
+    if (tentative(record)) {
+      const side = id.startsWith('input-') ? service.input : service.output;
+      const facts = record.engineering_profile!.source_specification!.facts;
+      // These are two arithmetic relations to published markings. Neither
+      // proves protective operation or sizing. Keep both stable on withdrawal.
+      for (const [q, requested, unit] of [
+        ['nominal_current', side?.budget_a, 'A'],
+        ['voltage_rating', side?.working_voltage_v?.max, 'V'],
+      ] as const) {
+        const rows = facts.filter(
+          (f) =>
+            f.quantity === q && (f.electrical_domain === domain || f.electrical_domain === 'none'),
+        );
+        const f = rows.length === 1 ? rows[0] : undefined;
+        const ceiling = f?.normalized.value;
+        const compare =
+          typeof ceiling === 'number' &&
+          requested !== undefined &&
+          !!f &&
+          !f.conditions.length &&
+          qualifyEngineeringProperty(f, 'functional-v1').typed;
+        decisions.push({
+          id: id + '.marking.' + q,
+          truth: compare ? (requested <= ceiling ? 'YES' : 'NO') : 'UNKNOWN',
+          reason: compare
+            ? requested +
+              ' ' +
+              unit +
+              ' project envelope compared to ' +
+              ceiling +
+              ' ' +
+              unit +
+              ' marking only. No duty or protection credit.'
+            : 'Require one applicable ' + q + ' marking and the project circuit envelope.',
+          evidence: [record.id, ...rows.map((row) => row.id), service.assumption_id],
+        });
+      }
+      decisions.push({
+        id: id + '.application',
+        truth: 'UNKNOWN',
+        reason:
+          kind === 'fuse_holder'
+            ? 'Confirm passive application, combination rating and actual seating separately.'
+            : 'Require reviewed application, polarity and interruption or clearing evidence. A proposed contact has no protective performance authority.',
+        evidence: [record.id],
+      });
+    }
     return found;
   }
   if (!path) reject('conversion.path', 'A single generated conversion path is required');
@@ -389,7 +485,37 @@ export function planRadialService(
     const protective = side + '-protection';
     if (spec) {
       through(protective, spec.device);
-      if (spec.device === 'fuse') choose(side + '-holder', 'fuse_holder', domain);
+      if (spec.device === 'fuse') {
+        choose(side + '-holder', 'fuse_holder', domain);
+        const proposed = (position: string) => {
+          const selectedId = selected.find((s) => s.id === position)?.component_id;
+          const r = components.find((c) => c.id === selectedId);
+          return r && tentative(r);
+        };
+        const fuse = proposed(protective),
+          holder = proposed(side + '-holder');
+        if (fuse || holder) {
+          const id = side + '.holder_association';
+          const evidence = selected
+            .filter((s) => s.id === protective || s.id === side + '-holder')
+            .map((s) => s.component_id);
+          const normalize = (s: unknown) => (typeof s === 'string' ? s.toUpperCase() : undefined);
+          const series = normalize(fuse?.series);
+          if (fuse?.klass && holder?.klass && normalize(fuse.klass) !== normalize(holder.klass))
+            reject(id, 'Published fuse and holder classes disagree', evidence, true);
+          else {
+            const named = series && normalize(holder?.recommended)?.split(/,\s*/).includes(series);
+            decisions.push({
+              id,
+              evidence,
+              truth: named ? 'YES' : 'UNKNOWN',
+              reason: named
+                ? 'Matching proposed class and expressly recommended family only. No fitted or listing credit.'
+                : 'Confirm the combination. Absence from a recommended list does not establish incompatibility.',
+            });
+          }
+        }
+      }
     }
     if (isolate) through('disconnect', 'disconnect');
     chain.push({ kind: 'wire', id: side + '.feed', from: cursor, to: wire.to });

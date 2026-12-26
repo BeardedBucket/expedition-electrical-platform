@@ -6,6 +6,7 @@ import {
   validateAuthoredDraftProposal,
 } from '../src/index.js';
 import { createHash } from 'node:crypto';
+import { protectionObservations } from '../src/protection-observations.js';
 import { describe, expect, it } from 'vitest';
 import { prepareProductionIngestReview } from '../src/production-ingest-workflow.js';
 import type { DocumentExtractionArtifact } from '../src/production-contracts.js';
@@ -229,6 +230,15 @@ it('checks the full primary breaker name, canonical location and order code', as
   const primary = await prepare(source('XT-19'), 'XT-19', false, true);
   expect(primary.mapped.map((r) => r.proposed_value)).toEqual([8]);
   expect(preparedConsumerGroups(primary.p)[0]?.source_only).toBe(true);
+  const conflict = await prepare(
+    source('XT-19').replace('</main>', '<p>Rated 45VAC 2P only</p></main>'),
+    'XT-19',
+    false,
+    true,
+  );
+  expect(preparedConsumerGroups(conflict.p)[0]?.ratings.map((x) => x.quantity)).not.toContain(
+    'voltage_rating',
+  );
   for (const body of [
     source('XT-190'),
     source('XT-19', title.replace('8A', '6A')),
@@ -238,6 +248,55 @@ it('checks the full primary breaker name, canonical location and order code', as
   }
 });
 
+it('binds a column-major declaration only on the exact order baseline with intact geometry', async () => {
+  const { p } = await prepare(micro);
+  const read = (shift = 0, conflict = false, domain = 'DC') => {
+    const items = [
+      ['Catalogue No', 12, 100],
+      ['Description', 110, 100],
+      ['Ratings', 330, 100],
+      ['XC-8', 12, 78],
+      ['XC-9', 12, 66],
+      ['CB ' + domain + ' MCB', 110, 78],
+      ['CB DC MCB', 110, 66],
+      ['130Vdc 8A 1P C', 330, 78 + shift],
+      ['130Vdc 9A 2P C', 330, 66],
+      ...(conflict ? [['except on DC', 470, 78]] : []),
+    ].map(([text, x, y], i) => ({
+      text,
+      x,
+      y,
+      height: 8,
+      upright: true,
+      location: { kind: 'pdf', page: 1, path: '/pdf/page/1/text/' + (i + 1) },
+    }));
+    return {
+      ...p.document_extractions[0],
+      status: 'extracted',
+      blocks: [
+        ...items.map((i) => ({ kind: 'text_block', content: i.text, locator: i.location })),
+        {
+          kind: 'structured',
+          locator: { kind: 'pdf', page: 1 },
+          content: JSON.stringify({ version: 'pdf-vector-grid.v1', items }),
+        },
+      ],
+    } as DocumentExtractionArtifact;
+  };
+  const d = read();
+  const f = qualifyOrderingMarking(d, 'XC-8')[0]!;
+  expect(protectionNameplateMeaning(f)).toMatchObject({ kind: 'circuit_breaker', value: 8 });
+  expect(protectionObservations(d, f).map((t) => t.meaning.value)).toEqual([
+    'breaker',
+    130,
+    1,
+    'C',
+  ]);
+  expect(qualifyOrderingMarking(d, 'XC')).toEqual([]);
+  expect(protectionNameplateMeaning(qualifyOrderingMarking(d, 'XC-9')[0]!)?.value).toBe(9);
+  for (const changed of [read(1), read(0, true), read(0, false, 'AC')])
+    expect(qualifyOrderingMarking(changed, 'XC-8')).toEqual([]);
+});
 it('retains only complete local table evidence before a truncation and rechecks the locator, model and marking', async () => {
   const { p } = await prepare(micro);
   const extract = p.document_extractions[0]!;

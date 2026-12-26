@@ -113,6 +113,7 @@ const schema = {
             id: text,
             url: text,
             publisher: text,
+            publication_pending: { const: true },
             distribution_binding: obj({
               manufacturer: text,
               distributor: text,
@@ -302,7 +303,16 @@ schema.allOf = [
     then: {
       properties: {
         product: { not: { required: ['role_proposal'] } },
-        sources: { items: { not: { required: ['distribution_binding'] } } },
+        sources: {
+          items: {
+            not: {
+              anyOf: [
+                { required: ['distribution_binding'] },
+                { required: ['publication_pending'] },
+              ],
+            },
+          },
+        },
         ports: { items: { required: ['voltage_v'] } },
         facts: {
           items: {

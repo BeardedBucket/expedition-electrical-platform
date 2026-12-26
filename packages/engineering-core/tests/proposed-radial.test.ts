@@ -79,6 +79,76 @@ async function service(): Promise<ProposedDesignRequest> {
 }
 const option = (r: ProposedDesignRequest) => proposeElectricalDesign(r).alternatives[0]!;
 describe('ordinary protected conversion request', () => {
+  it('keeps alternatives, conflicts and uncertainty independent under reordering and bounds the full product', async () => {
+    const r = await service();
+    r.equipment.push(await position('schneider-electric.m9f17116'));
+    r.equipment.push({
+      id: 'fixture.switch',
+      record: {
+        id: 'fixture.switch',
+        manufacturer: 'Fictional',
+        model: 'Two state',
+        product_role: 'disconnect',
+        verification_status: 'unverified',
+        ports: ['aa', 'bb'].map((id) => ({ id, direction: 'bidirectional', domain: 'dc' })),
+        conductive_relationships: [
+          {
+            id: 'main',
+            participants: [
+              { id: 'aa', kind: 'port' },
+              { id: 'bb', kind: 'port' },
+            ],
+          },
+        ],
+        switching: {
+          controlled_relationship_ids: ['main'],
+          configurations: [
+            { id: 'off', label: 'Open', active_relationship_ids: [] },
+            { id: 'on', label: 'Closed', active_relationship_ids: ['main'] },
+          ],
+        },
+      },
+    });
+    const partial = structuredClone(r.equipment[5]!);
+    partial.id = 'fixture.partial';
+    // A fictional unresolved record carries no copied receipt or authority.
+    partial.record = {
+      id: partial.id,
+      manufacturer: 'Fictional',
+      model: 'Known type only',
+      product_role: 'breaker',
+      verification_status: 'unverified',
+    };
+    r.equipment.push(partial);
+    expect(option(r).assembled).toBeUndefined();
+    r.inventory_mode = 'competing';
+    const result = proposeElectricalDesign(r);
+    expect(result.alternatives).toHaveLength(6);
+    expect(result.alternatives.filter((a) => a.assembled)).toHaveLength(2);
+    for (const truth of ['YES', 'UNKNOWN', 'NO'])
+      expect(
+        result.alternatives.filter(
+          (a) => a.radial?.decisions.find((d) => d.id === 'output-protection')?.truth === truth,
+        ),
+      ).toHaveLength(2);
+    r.equipment.reverse();
+    expect(proposeElectricalDesign(r)).toEqual(result);
+    const opened = await service();
+    opened.equipment[3] = r.equipment.find((e) => e.id === 'fixture.switch')!;
+    opened.radial_service!.isolation = 'open';
+    expect(option(opened).radial?.decisions).toContainEqual(
+      expect.objectContaining({ id: 'disconnect.requested_continuity', truth: 'NO' }),
+    );
+    opened.equipment[1] = await position('littelfuse.klkd015-t');
+    expect(option(opened).radial?.decisions).toContainEqual(
+      expect.objectContaining({ id: 'input-protection', truth: 'NO' }),
+    );
+    for (let j = 0; j < 65; j++) {
+      const id = 'partial.' + j;
+      r.equipment.push({ ...partial, id, record: { ...partial.record, id } });
+    }
+    expect(() => proposeElectricalDesign(r)).toThrow(/budget/);
+  }, 120_000);
   it('binds the selected single bank and modeled terminal once, retaining contradictions', async () => {
     const r = await service();
     r.equipment = await Promise.all(

@@ -143,6 +143,20 @@ it('shows the exact edition, conditions, interface and source beside an unselect
   expect(save()).toBeDisabled();
 });
 
+it('presents tentative logical contacts beside evidence with no save for unresolved publication identity', () => {
+  const f = fixture();
+  Object.assign(f.job.prepared_consumer_review!.groups[0]!, {
+    source_only: true,
+    contact_preview: 'breaker · dc · 1 pole(s)',
+    retention_hold: 'Resolve the exact issuer.',
+  });
+  render(<PreparedConsumerReview job={f.job} client={f.client} onUpdated={f.onUpdated} />);
+  choose('battery');
+  expect(screen.getByText(/Proposed logical contacts/)).toHaveTextContent('breaker · dc');
+  expect(screen.getByRole('status')).toHaveTextContent('Resolve the exact issuer.');
+  expect(save()).toBeDisabled();
+  expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
+});
 it('keeps the supporting passages visible when a capture lacks its retained snapshot', () => {
   const f = fixture();
   f.job.prepared_consumer_review!.groups[0]!.retention_hold = 'Original snapshot unavailable.';

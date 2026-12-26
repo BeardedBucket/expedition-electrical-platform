@@ -8838,6 +8838,9 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "publication_pending": {
+                    "const": true
+                  },
                   "distribution_binding": {
                     "type": "object",
                     "properties": {
@@ -9375,7 +9378,14 @@
                   "sources": {
                     "items": {
                       "not": {
-                        "required": ["distribution_binding"]
+                        "anyOf": [
+                          {
+                            "required": ["distribution_binding"]
+                          },
+                          {
+                            "required": ["publication_pending"]
+                          }
+                        ]
                       }
                     }
                   },

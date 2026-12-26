@@ -224,6 +224,60 @@ export function ProductReview({
           (!job.authored_review || job.prepared_consumer_review?.extension) && (
             <PreparedConsumerReview job={job} client={client} onUpdated={onUpdate} />
           )}
+        {!job.replay_inspection &&
+          !job.historical_review &&
+          job.authored_review?.editable &&
+          !!job.authored_review.protection_choices?.length && (
+            <section>
+              <h3>Propose a contact role from reviewed source statements</h3>
+              <p>
+                Choose only a supported use. Leave these unselected if the publication does not
+                establish it. A new draft requires its own interpretation review and gives no
+                protection or installation approval.
+              </p>
+              {job.authored_review.protection_choices.map((c) => (
+                <details key={c.digest}>
+                  <summary>
+                    {c.role} · {c.domains.join(' / ')} · {c.poles} pole(s) · {c.use}
+                  </summary>
+                  <ul>
+                    {job
+                      .authored_review!.facts.filter((f) => c.premises.includes(f.fact.id))
+                      .map((f) => (
+                        <li key={f.fact.id}>
+                          {f.effective_fact.quantity} ·{' '}
+                          {JSON.stringify(f.effective_fact.normalized.value)}{' '}
+                          {f.effective_fact.normalized.unit} · {f.effective_fact.locator}
+                        </li>
+                      ))}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      try {
+                        onUpdate(
+                          await client.prepareConsumerDraft(job.summary.id, {
+                            expected_job_version: job.authored_review!.job_version,
+                            protection_revision: c.digest,
+                          }),
+                        );
+                      } catch (e) {
+                        setError(
+                          e instanceof Error ? e.message : 'Unable to prepare contact review.',
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Prepare unreviewed {c.use} role draft
+                  </button>
+                </details>
+              ))}
+            </section>
+          )}
         {editable && (
           <>
             <div className="review-identity">

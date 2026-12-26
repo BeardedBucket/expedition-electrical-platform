@@ -160,7 +160,10 @@ export const verificationApi = {
 export const api = {
   reviewPublication: (id: string, input: PublicationIntent) =>
     request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/publication-review', 'POST', input),
-  prepareConsumerDraft: (id: string, input: ConsumerDraftRequest) =>
+  prepareConsumerDraft: (
+    id: string,
+    input: ConsumerDraftRequest | { expected_job_version: string; protection_revision: string },
+  ) =>
     request<OperatorJobDetail>(
       '/' + encodeURIComponent(id) + '/prepared-consumer-draft',
       'POST',

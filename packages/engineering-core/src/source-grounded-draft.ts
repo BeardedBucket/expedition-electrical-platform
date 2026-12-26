@@ -51,6 +51,8 @@ export interface SourceGroundedDraft {
     id: string;
     url: string;
     publisher: string;
+    /** A retained capture for read-only comparison, never a publication assertion. */
+    publication_pending?: true;
     /** An independently reviewed distribution mandate carries no editorial
      * authority. Preserve the exact publication and acquisition even when
      * the distributor is also the named issuer or the product manufacturer. */
@@ -367,6 +369,12 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
   for (const s of d.sources) {
     if (
       s.model !== d.product.model ||
+      (s.publication_pending &&
+        (s.publisher !== 'unresolved' ||
+          d.version !== 'source-grounded-draft.v2' ||
+          !!s.issuer_binding ||
+          !!s.site_label_binding ||
+          !!s.distribution_binding)) ||
       (s.issuer_binding && s.site_label_binding) ||
       (s.distribution_binding &&
         (d.version !== 'source-grounded-draft.v2' ||
@@ -378,7 +386,9 @@ export function parseSourceGroundedDraft(raw: unknown): SourceGroundedDraft {
       (s.issuer_binding || s.site_label_binding
         ? d.version !== 'source-grounded-draft.v2' ||
           (s.issuer_binding ?? s.site_label_binding)!.manufacturer !== d.product.manufacturer
-        : !s.distribution_binding && s.publisher !== d.product.manufacturer) ||
+        : !s.publication_pending &&
+          !s.distribution_binding &&
+          s.publisher !== d.product.manufacturer) ||
       !Number.isFinite(Date.parse(s.retrieved_at)) ||
       new URL(s.url).protocol !== 'https:'
     )

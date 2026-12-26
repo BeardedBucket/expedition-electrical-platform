@@ -65,6 +65,9 @@ export interface PdfDocumentExtractionLimits extends DocumentExtractionLimits {
   /** Current preparation only. Prioritize complete pages with a literal
    * model axis, including numbered specifications chapters in long manuals. */
   readonly prioritize_rating_tables?: boolean;
+  /** Explicit catalogue mode. Retain only complete pages with this exact
+   * order cell. The scan has a separate work bound from retained blocks. */
+  readonly order_page_key?: string;
 }
 
 export const DEFAULT_DOCUMENT_EXTRACTION_LIMITS: Required<DocumentExtractionLimits> = {
@@ -228,7 +231,14 @@ export const extractPdfDocument = async (
       let textLimitReached = false;
       let totalTextLimitReached = false;
       let retainedTextCodeUnits = 0;
+      const target = limits.order_page_key?.trim();
+      let scanned = 0;
+      // Permit the same text scan as the opt-in dense catalogue budget, but
+      // never double retained items or decode graphics for discarded pages.
+      // Charge all scanned text (including omitted pages) to the text cap.
+      const scanLimit = Math.min(limits.max_items * 2, DEFAULT_PDF_EXTRACTION_MAX_ITEMS * 2);
       for (let pageNumber = 1; pageNumber <= pageLimit; pageNumber += 1) {
+        const start = blocks.length;
         const positionedItems: PositionedPdfItem[] = [];
         const layoutItems: PdfLayoutItem[] = [];
         const fontStyles: Record<string, { ascent: number; descent: number }> = {};
@@ -256,7 +266,7 @@ export const extractPdfDocument = async (
                 if (!('str' in item)) continue;
                 const text = clean(item.str);
                 if (!text) continue;
-                if (blocks.length >= limits.max_items) {
+                if (blocks.length >= limits.max_items || (target && ++scanned > scanLimit)) {
                   itemLimitReached = true;
                   break;
                 }
@@ -335,7 +345,10 @@ export const extractPdfDocument = async (
               reader.releaseLock();
             }
           }
-          if (
+          if (target && (!complete || !blocks.slice(start).some((b) => b.text === target))) {
+            blocks.length = start;
+            positionedItems.length = 0;
+          } else if (
             geometryComplete &&
             complete &&
             !textLimitReached &&
@@ -379,6 +392,19 @@ export const extractPdfDocument = async (
         if (!geometryComplete) positionedItems.length = 0;
         if (itemLimitReached || totalTextLimitReached) break;
       }
+      if (target)
+        diagnostics.push(
+          toDiagnostic(
+            'partial_table_extraction',
+            'Order-page scan omits tables on unselected pages.',
+          ),
+          toDiagnostic(
+            'order_pages_only',
+            'Exact order page selection. Only matching pages retained. Scanned ' +
+              scanned +
+              ' nonempty items. Other pages and their tables are outside this extraction.',
+          ),
+        );
       if (itemLimitReached)
         diagnostics.push(
           toDiagnostic(
@@ -472,6 +498,7 @@ export const extractPdfDocument = async (
           'text_limit_reached',
           'total_text_limit_reached',
           'partial_table_extraction',
+          'order_pages_only',
         ].includes(diagnostic.code),
       )
         ? 'partially_extracted'

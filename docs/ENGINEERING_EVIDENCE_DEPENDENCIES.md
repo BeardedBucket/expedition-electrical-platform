@@ -172,3 +172,53 @@ has one modeled terminal voltage at that instant. A contrary declaration
 still blocks terminal consistency. This establishes no installed voltage,
 charge setting, stacking permission, sensor reading or usable capacity.
 Keep independent explicit contexts and historical inputs unchanged.
+
+### Provisional contacts and inventory alternatives
+
+The order qualifier owns the exact SKU, ampere cell and surrounding row.
+For a column-major declaration require the positioned order, description
+and complete ratings legend on one baseline under aligned headings. An
+explicit `pdf_item_budget` of `order_pages` scans at most the existing dense
+catalogue work budget. It charges even omitted text and retains only complete
+matching pages within the ordinary item cap. Page and table omissions stay
+visible. This mode cannot establish document completeness or release unrelated
+table interpretations. Keep the default and older catalogue replays distinct.
+
+- **Recognition and review.** An ampere token is a source observation.
+  Preserve original model, capture, qualifiers and exact locators on additional
+  proposals. No adjacent order, family withstand, time-delay wording or
+  self-certified marking establishes fitted interruption. Keep repeated
+  folio revision text distinct from an authenticated publisher. Explicit
+  `inspect_pending` allows read-only comparison of retained, unconflicted
+  captures with missing attribution. The operator shows these proposals
+  disabled. The import and verification boundaries reject pending sources.
+- **Logical design.** The shared contact projector owns the shapes. An
+  independently supported single class fuse link, single-pole breaker or
+  single-position passive block and explicit applicable domain can provisionally
+  satisfy a logical witness. The two sides are structural, with no permission
+  for reverse operation, polarity or series wiring. Multiple domains describe
+  the same pole. The block never bridges the fuse. `input.holder_association`
+  compares proposed class and recommended family independently of seating,
+  tested combinations and primary duty. A class disagreement blocks that pair.
+- **Operating limits.** Compare each available voltage marking with the maximum
+  project voltage and nominal current with circuit budget in separate
+  `*.marking.*` rows. These comparisons cannot satisfy `*.application`,
+  a fault, clearing, coordination, thermal, attachment or safety decision.
+  Retain model-specific exclusions, fitted evidence and mission requirements.
+- **Authority.** After exact source reviews the operator can propose a separate
+  primary, supplemental or passive revision from accepted evidence. The service
+  rebuilds the selected revision, source inventory and review snapshot.
+  Neither viewing nor preparing that draft records an interpretation decision,
+  approval, canonical change or independent verification.
+- **Alternatives.** By default every listed position remains mandatory.
+  Explicit `inventory_mode: competing` enumerates the single-position radial
+  role pools using the ordinary selector and evaluator. Retain fixed choices,
+  partial alternatives and incompatible results. Unknown roles stay mandatory.
+  Reject duplicate identities, repeated ambiguous protection functions and
+  expansion above the existing option bound before enumeration. Never select
+  a winner by input order.
+
+Exercise the contact review, protection nameplate, large PDF, prepared
+consumer UI and proposed radial suites. Repeat permutation, contradiction,
+withdrawal and restoration checks whenever a premise changes. Record exact
+decision changes separately for proposed and verified records.

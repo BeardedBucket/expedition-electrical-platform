@@ -1972,6 +1972,11 @@ export const validateComponentLibraryRecord = (
 
   const semanticErrors = [...validateEngineeringConstraints(input)];
   const record = input as ComponentLibraryRecord;
+  if (
+    record.verification_status !== 'unverified' &&
+    record.engineering_profile?.source_specification?.sources.some((s) => s.publication_pending)
+  )
+    semanticErrors.push('A publication-pending preview cannot acquire engineering authority');
   semanticErrors.push(...physicalConnectionErrors(record));
   semanticErrors.push(...installationPublicationErrors(record));
   semanticErrors.push(

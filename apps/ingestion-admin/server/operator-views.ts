@@ -20,6 +20,7 @@ import {
   artifactDigest,
   authoredReviewSnapshot,
   authoredReviewProgress,
+  preparedProtectionRevisions,
   authoredFactRepresentation,
   projectAuthoredComponent,
   suggestEngineeringProfileSources,
@@ -27,7 +28,7 @@ import {
   canonicalizeConversionNoise,
   evaluateSemanticReviewCompletion,
   productionSemanticTargetContract,
-  productReviewPlan,
+  previewPreparedDesign,
   projectionForPreparation,
   consumerReviewContext,
   preparedPublicationEvidence,
@@ -723,7 +724,24 @@ export const jobDetail = (
       showScope && currentReview
         ? (() => {
             const local = replay ?? activePassageReplay(job);
-            const plan = productReviewPlan(currentReview, local ? { replay: local } : undefined);
+            const plan = previewPreparedDesign(currentReview, [], {
+              ...(local ? { replay: local } : {}),
+              inspect_pending: !local,
+            });
+            for (const g of plan.groups) {
+              if (!g.source_only) continue;
+              const preview = plan.alternatives.find((a) => a.group === g.id);
+              const suggestion = preview && 'proposal' in preview ? preview.proposal : undefined;
+              if (suggestion?.topology)
+                g.contact_preview = [
+                  suggestion.role,
+                  suggestion.domains.join(' / '),
+                  String(suggestion.poles) + ' pole(s)',
+                  ...suggestion.topology.conductive_relationships.map(
+                    (r) => r.id + ' (' + r.participants.map((p) => p.id).join(', ') + ')',
+                  ),
+                ].join(' · ');
+            }
             const { observations, interfaces, pending_meanings, stage, authority, version } =
               plan.evidence;
             const groups = plan.groups.filter((g) => !extension || g.id === extension.group_id);
@@ -753,6 +771,11 @@ export const jobDetail = (
           ).engineering_profile;
           return {
             version: 'authored-fact-review-view.v1' as const,
+            protection_choices: preparedProtectionRevisions(
+              job.id,
+              job.authored_draft_imports,
+              job.authored_fact_reviews ?? [],
+            ).map((r) => r.choice),
             job_version: ingestionJobVersion(job),
             snapshot: authoredReviewSnapshot(job.id, entry, job.authored_fact_reviews ?? []),
             proposal_digest: entry.proposal_digest,

@@ -35,6 +35,8 @@ type Rating = ReturnType<typeof preparedEngineeringRatings>[number];
 export interface PreparedConsumerGroup {
   retention_hold?: string;
   source_only?: boolean;
+  contact_preview?: string;
+  publication_pending?: true;
   independent_interfaces?: boolean;
   function_only?: { capture: string; document: string };
   allow_unbound_source?: boolean;
@@ -310,7 +312,7 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   )
     return role === 'battery';
   if (row.meaning.review === 'input_voltage_observation') return role === 'solar_charge_controller';
-  if (q === 'nominal_current')
+  if (row.meaning.review === 'protection_marking' || q === 'nominal_current')
     return role === 'breaker' || role === 'fuse' || role === 'fuse_holder';
   if (mode === 'pv_reference') return scope.token === 'solar';
   if (mode === 'inversion') return role === 'inverter' || role === 'inverter_charger';
@@ -397,6 +399,13 @@ function available(
             ? id + '.' + artifactDigest({ role: scope.role, witness: scope.evidence }).slice(7, 31)
             : id,
         ...(sourceOnly ? { source_only: true } : {}),
+        ...(source.publication_pending
+          ? {
+              publication_pending: true as const,
+              retention_hold:
+                'Read-only capture. Identify the issuer or bind exact manufacturer distribution before saving or authorizing any fact.',
+            }
+          : {}),
         ...(modern && !sourceOnly && rows.some((x) => requiredPort(x.meaning.quantity))
           ? { allow_unbound_source: true }
           : {}),
@@ -511,6 +520,7 @@ export function preparedConsumerGroups(
  * authority history. At a write boundary, rederive the exact selection from
  * the version-checked job instead of accepting client-supplied values. */
 export interface InterpretationComparison {
+  inspect_pending?: boolean;
   replay?: LocalInterpretation;
   /** Read-only ablation. Suppress only the automatic nomination, never the
    * evidence validator or the ordinary version-checked write boundary. */
@@ -520,7 +530,7 @@ export function productReviewPlan(
   p: ProductionIngestWorkflowResult,
   comparison?: InterpretationComparison,
 ) {
-  const evidence = compileEngineeringEvidence(p);
+  const evidence = compileEngineeringEvidence(p, comparison?.inspect_pending);
   const interfaces = productInterfaceScopes(p);
   const reconciliation = comparison?.replay
     ? reconcileInterpretation(p, evidence.ratings, comparison.replay)
@@ -579,12 +589,13 @@ export function composePreparedConsumerDraft(
   request: ConsumerDraftRequest,
   inventory: Parameters<typeof reconcileAuthoredSourceInventory>[0],
   replay?: LocalInterpretation,
+  inspectPending = false,
 ): AuthoredDraftProposal {
   if (!isConsumerDraftRequest(request) || p.status !== 'review_ready')
     throw Error('Expected an explicit scoped selection and editable candidate');
   const selected = available(
     p,
-    preparedEngineeringRatings(p, replay),
+    preparedEngineeringRatings(p, replay, inspectPending),
     productInterfaceScopes(p),
   ).find((x) => x.group.id === request.group_id);
   if (!selected) throw Error('Unavailable publication group');
@@ -595,6 +606,7 @@ export function composePreparedConsumerDraft(
     throw Error('Select a supported source statement');
   if (
     !p.bridge.candidate &&
+    !(inspectPending && group.publication_pending) &&
     !group.source_only &&
     !rows.every((x) =>
       [
@@ -637,6 +649,7 @@ export function composePreparedConsumerDraft(
       };
     }),
     replay,
+    inspectPending,
   );
   for (const decision of bound.decisions) {
     if (!retained.has(decision.id)) {

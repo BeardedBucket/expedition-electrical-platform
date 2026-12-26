@@ -22,6 +22,7 @@ import {
   isConsumerDraftRequest,
   composePreparedConsumerDraft,
   preparedConsumerGroups,
+  preparedProtectionRevisions,
   productReviewPlan,
   type LocalInterpretation,
   preparedAcNeutralBond,
@@ -674,6 +675,34 @@ export class IngestionJobService {
   }
 
   async prepareConsumerDraft(id: string, input: unknown) {
+    if (input && typeof input === 'object' && 'protection_revision' in input) {
+      if (
+        Object.keys(input).length !== 2 ||
+        !('expected_job_version' in input) ||
+        typeof input.expected_job_version !== 'string' ||
+        typeof input.protection_revision !== 'string'
+      )
+        throw new AuthoredAdmissionError(400, 'Expected an exact contact revision');
+      const { job, version } = await this.readVersionedJob(id);
+      if (
+        version !== input.expected_job_version ||
+        job.state !== 'review_ready' ||
+        job.approval ||
+        job.finalization_request
+      )
+        throw new JobStoreConflictError('Protection source review is stale or closed');
+      const current = preparedProtectionRevisions(
+        id,
+        job.authored_draft_imports ?? [],
+        job.authored_fact_reviews ?? [],
+      ).find((r) => r.choice.digest === input.protection_revision);
+      if (!current)
+        throw new AuthoredAdmissionError(
+          400,
+          'Review the exact source premises before proposing a contact role',
+        );
+      return this.importAuthoredDraft(id, version, current.proposal);
+    }
     if (!isConsumerDraftRequest(input))
       throw new AuthoredAdmissionError(
         400,

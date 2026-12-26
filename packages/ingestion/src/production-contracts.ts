@@ -332,6 +332,7 @@ export type DocumentDiagnosticCode =
   | 'malformed_html_structure'
   | 'table_extraction_unsupported'
   | 'partial_table_extraction'
+  | 'order_pages_only'
   | 'unsupported_embedded_content'
   | 'pdf_unsupported'
   | 'source_unavailable'
@@ -1223,6 +1224,7 @@ export const validateDocumentExtraction = (
     'malformed_html_structure',
     'table_extraction_unsupported',
     'partial_table_extraction',
+    'order_pages_only',
     'unsupported_embedded_content',
     'pdf_unsupported',
     'source_unavailable',

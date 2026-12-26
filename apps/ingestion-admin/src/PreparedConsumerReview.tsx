@@ -595,8 +595,13 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
             </div>
             {group.source_only && (
               <p className="scope-alert">
-                This prepares a source-only record. Protection role, transient duty, contact
-                topology and fitted application require separate review.
+                {group.contact_preview && (
+                  <>Proposed logical contacts for review · {group.contact_preview}. </>
+                )}
+                This prepares a source-only record. Review each source statement before deciding the
+                role. A holder has two separate contact paths per pole. Direction, polarity,
+                protective duty, interruption, coordination and fitted connections remain
+                independent.
               </p>
             )}
             {group.retention_hold && (

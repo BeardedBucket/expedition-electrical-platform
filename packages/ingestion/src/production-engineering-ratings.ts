@@ -1,4 +1,5 @@
 import { SUPPLY_SCHEDULE } from './printed-supply.js';
+import { protectionObservations } from './protection-observations.js';
 import { publicationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
 import { chargingPassages } from './charging-passages.js';
@@ -51,8 +52,9 @@ const reviewQuestions: Record<ReviewScope, string> = {
 export function preparedEngineeringRatings(
   preparation: ProductionIngestWorkflowResult,
   replay?: LocalInterpretation,
+  inspectPending = false,
 ) {
-  const { ratings } = compileEngineeringEvidence(preparation);
+  const { ratings } = compileEngineeringEvidence(preparation, inspectPending);
   return replay
     ? ratings.concat(reconcileInterpretation(preparation, ratings, replay).additional)
     : ratings;
@@ -61,7 +63,10 @@ export function preparedEngineeringRatings(
 // The provisional interpretation has its own trust boundary. It can survive
 // missing publication proof or ports. A typed suggestion never grants approval.
 // Recompile on each new snapshot, including after withdrawal or human editing.
-export function compileEngineeringEvidence(preparation: ProductionIngestWorkflowResult) {
+export function compileEngineeringEvidence(
+  preparation: ProductionIngestWorkflowResult,
+  inspectPending = false,
+) {
   type Interpretation = {
     proposal_id: string;
     fact_id: string;
@@ -253,6 +258,8 @@ export function compileEngineeringEvidence(preparation: ProductionIngestWorkflow
               roleReview ||
               family ||
               meaning.review === 'shared_model_cell';
+            const envelope = publicationEnvelope(preparation, fact, inspectPending);
+            if (!envelope) return [];
             if (
               guarded
                 ? proposal.disposition !== 'unresolved' ||
@@ -265,7 +272,15 @@ export function compileEngineeringEvidence(preparation: ProductionIngestWorkflow
                   )
                 : proposal.disposition !== 'mapped' ||
                   (!nameplate &&
-                    !preparation.bridge.projected_proposal_ids.includes(proposal.id)) ||
+                    !preparation.bridge.projected_proposal_ids.includes(proposal.id) &&
+                    !(
+                      envelope.source.publication_pending &&
+                      preparation.preparation_revision === PUBLICATION_AUTHORITY &&
+                      !assertion.review_required_reasons.length &&
+                      preparation.bridge.reviewed_semantic_interpretation.entries.some(
+                        (row) => row.proposal_id === proposal.id && row.state === 'automatic',
+                      )
+                    )) ||
                   (nameplate &&
                     preparation.bridge.reviewed_semantic_interpretation.entries.some(
                       (row) => row.proposal_id === proposal.id && row.state !== 'automatic',
@@ -285,8 +300,7 @@ export function compileEngineeringEvidence(preparation: ProductionIngestWorkflow
                     applicable.value !== intake.manufacturer_part_number
             )
               return [];
-            const envelope = publicationEnvelope(preparation, fact);
-            if (!envelope) return [];
+            // Exact identity and publisher resolution are checked independently above.
             return [
               {
                 id: fact.id,
@@ -307,6 +321,34 @@ export function compileEngineeringEvidence(preparation: ProductionIngestWorkflow
     preparation.preparation_revision === PUBLICATION_AUTHORITY &&
     ratings.length
   ) {
+    for (const anchor of ratings) {
+      if (anchor.meaning.review !== 'protection_marking') continue;
+      const claim = preparation.qualified_facts.find((f) => f.id === anchor.id);
+      const doc = preparation.document_extractions.find(
+        (d) => artifactDigest(d) === claim?.document_extraction?.digest,
+      );
+      if (!doc || !claim) continue;
+      for (const row of protectionObservations(doc, claim)) {
+        const { meaning, locator, evidence, literal, question } = row;
+        const key = artifactDigest({
+          version: 'protection-observation.v1',
+          anchor: anchor.id,
+          meaning,
+          evidence,
+        }).slice(7, 31);
+        result.push({
+          ...anchor,
+          id: 'observation.' + key,
+          anchor_id: anchor.id,
+          proposal_id: 'observation-proposal.' + key,
+          meaning,
+          proof: { ...anchor.proof, locator },
+          evidence,
+          literal,
+          question,
+        });
+      }
+    }
     for (const scope of productInterfaceScopes(preparation)) {
       if (!['battery', 'solar_charge_controller', 'charger'].includes(scope.role)) continue;
       const doc = preparation.document_extractions.find(
@@ -462,10 +504,11 @@ export function bindPreparedEngineeringRatings(
   preparation: ProductionIngestWorkflowResult,
   selected: readonly PreparedRatingSelection[],
   replay?: LocalInterpretation,
+  inspectPending = false,
 ) {
   if (new Set(selected.map((row) => row.fact_id)).size !== selected.length)
     throw Error('Duplicate prepared engineering rating');
-  const previews = preparedEngineeringRatings(preparation, replay);
+  const previews = preparedEngineeringRatings(preparation, replay, inspectPending);
   const references = new Map<string, ReturnType<typeof moduleReference>>();
   const decisions = selected.map(({ fact_id, interpretation }) => {
     const matches = previews.filter((item) => item.id === fact_id);
@@ -549,20 +592,50 @@ export function bindPreparedEngineeringRatings(
     }
     if (m.review === 'protection_marking') {
       facts[0]!.disposition = 'retained_source_fact';
-      facts[0]!.engineering_use = 'source_support_only';
-      facts[0]!.scope = {
-        version: 'source-scope.v1',
-        use: 'declared',
-        explanations: [
-          'Device marking only. Contact topology and interruption require independent evidence.',
-        ],
-        restrictions: [
-          {
-            reason: 'unsupported_use',
-            detail: 'No typed protection role or physical contact assignment has been reviewed.',
-          },
-        ],
-      };
+      // Reviewed publication properties are individually scoped by the later
+      // source snapshot and explicit protection role. A standalone marking
+      // without separate device evidence remains support only.
+      const companion = previews.some(
+        (t) =>
+          t.anchor_id === (row.anchor_id ?? row.id) &&
+          t.meaning.quantity === 'device_function' &&
+          selected.some((s) => s.fact_id === t.id),
+      );
+      if (
+        !companion ||
+        ![
+          'nominal_current',
+          'voltage_rating',
+          'protected_poles',
+          'occupied_poles',
+          'holder_geometry',
+          'fuse_class',
+          'trip_characteristic',
+        ].includes(m.quantity)
+      ) {
+        facts[0]!.engineering_use = 'source_support_only';
+        facts[0]!.scope = {
+          version: 'source-scope.v1',
+          use: 'declared',
+          explanations: [
+            'Device marking only. Contact topology and interruption require independent evidence.',
+          ],
+          // Absence of role approval is not a source condition on a device
+          // description. Keep these descriptive premises support-only even
+          // after a reviewer confirms the literal marking.
+          restrictions:
+            companion &&
+            ['device_function', 'fuse_series', 'recommended_fuse_series'].includes(m.quantity)
+              ? []
+              : [
+                  {
+                    reason: 'unsupported_use',
+                    detail:
+                      'No typed protection role or physical contact assignment has been reviewed.',
+                  },
+                ],
+        };
+      }
     }
     if (m.review === 'pv_nameplate' || m.review === 'pv_toleranced_power') {
       // These citations may be confirmed independently. They must never

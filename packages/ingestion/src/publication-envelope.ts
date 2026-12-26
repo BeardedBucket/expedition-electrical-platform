@@ -129,6 +129,7 @@ export function declarationEnvelope(
 export function publicationEnvelope(
   preparation: Extract<ProductionIngestWorkflowResult, { status: 'review_ready' }>,
   fact: QualifiedFactArtifact,
+  inspectPending = false,
 ) {
   const intake = preparation.intake;
   const capture = publicationCapture(
@@ -146,9 +147,23 @@ export function publicationEnvelope(
   const publication = hasPublicationResolution(preparation.preparation_revision)
     ? publicationFor(fact, preparedPublicationEvidence(preparation))
     : undefined;
+  // A separate, read-only capture envelope may describe an exact technical
+  // statement before distribution is established. Never assign the submitted
+  // brand, host or rights holder as publisher. Contradictions still stop.
+  const pending =
+    inspectPending &&
+    publication &&
+    !publication.publisher &&
+    publication.publication_authority?.editorial === 'absent' &&
+    ['absent', 'supported'].includes(publication.publication_authority.edition) &&
+    !!capture.artifact.snapshot &&
+    capture.artifact.retention_status === 'retained' &&
+    publication.capture_digest === fact.source_capture.digest &&
+    publication.extraction_digest === fact.document_extraction?.digest;
   if (
     hasPublicationResolution(preparation.preparation_revision) &&
-    (!publication?.publisher ||
+    ((!publication?.publisher && !pending) ||
+      !publication ||
       publicationRestrictionFor(fact, publication).length > 0 ||
       publication.model !== intake.product_model ||
       publication.content_digest !== capture.artifact.content_digest ||
@@ -156,7 +171,7 @@ export function publicationEnvelope(
   )
     return;
   const publisher =
-    publication?.publisher ??
+    (pending ? 'unresolved' : publication?.publisher) ??
     capture.artifact.source_provenance?.publisher ??
     readPdfPublisherEvidence(
       fact,
@@ -207,14 +222,19 @@ export function publicationEnvelope(
     !location ||
     !uri ||
     typeof publisher !== 'string' ||
-    (!printed && !distribution && !publisherMatchesManufacturer(publisher, intake.manufacturer)) ||
+    (!pending &&
+      !printed &&
+      !distribution &&
+      !publisherMatchesManufacturer(publisher, intake.manufacturer)) ||
     typeof fact.metadata.raw_value !== 'string'
   )
     return;
   const source: SourceGroundedDraft['sources'][number] = {
     id: 'rating-source.' + artifactDigest({ capture: fact.source_capture.digest }).slice(7, 31),
     url: uri,
-    publisher: siteLabel || separateIssuer || distribution ? publisher : intake.manufacturer,
+    publisher:
+      pending || siteLabel || separateIssuer || distribution ? publisher : intake.manufacturer,
+    ...(pending ? { publication_pending: true as const } : {}),
     ...(distribution ? { distribution_binding: distribution } : {}),
     ...(siteLabel
       ? {
