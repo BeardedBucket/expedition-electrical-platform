@@ -20,6 +20,7 @@ import { moduleTitle, PDF_PV_SCOPE, SHARED_PANEL_REVIEW } from './pdf-module-sch
 import { COMMON_CELL_REVIEW } from './pdf-common-ratings.js';
 import { protectionNameplateMeaning, ORDER_MARKING } from './protection-nameplate.js';
 import { storageInterfaceRange } from './production-component-structure.js';
+import { positionedContactService } from './publication-ratings.js';
 
 type Port = Omit<NonNullable<SourceGroundedDraft['ports']>[number], 'source_fact_ids'> & {
   evidence: Passage[];
@@ -391,16 +392,30 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     }
     const labels = (re: RegExp) =>
       rows.filter((r) => re.test(r.metadata.source_label?.trim() ?? ''));
-    const contact = labels(/^continuous rating:?$/i);
+    // Independent DC service witnesses allow one contact rating to be
+    // withdrawn without withdrawing all the other supported duties.
+    const contact =
+      input.preparation_revision === PUBLICATION_AUTHORITY
+        ? rows.filter(
+            (r) =>
+              positionedContactService(r, r.metadata.source_label?.trim() ?? '') &&
+              !r.metadata.alternative_interpretations?.length &&
+              /^\d+(?:\.\d+)?\s*A\s*DC$/i.test(String(r.metadata.raw_value)),
+          )
+        : labels(/^continuous rating:?$/i);
     const onOff = cover.filter((l) => /\bsingle circuit on\s*\/\s*off$/i.test(l.text));
     const switchHeading = cover.filter((l) => /^battery switch$/i.test(l.text));
     if (
-      contact.length === 1 &&
+      (input.preparation_revision === PUBLICATION_AUTHORITY
+        ? contact.length > 0
+        : contact.length === 1) &&
       onOff.length === 1 &&
       switchHeading.length === 1 &&
       cover.indexOf(switchHeading[0]!) === cover.indexOf(onOff[0]!) + 1 &&
-      witness(contact[0]!, 'subject').some(
-        (s) => s.locator === cover[cover.indexOf(switchHeading[0]!) + 1]?.locator,
+      contact.every((f) =>
+        witness(f, 'subject').some(
+          (s) => s.locator === cover[cover.indexOf(switchHeading[0]!) + 1]?.locator,
+        ),
       ) &&
       /\bDC$/i.test(String(contact[0]!.metadata.raw_value))
     ) {
@@ -408,6 +423,9 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
         ...onOff,
         ...switchHeading,
         ...witness(contact[0]!, 'subject'),
+        ...(input.preparation_revision === PUBLICATION_AUTHORITY
+          ? contact.flatMap((f) => witness(f, 'label', 'value'))
+          : []),
       ])!;
       // A single explicitly switched circuit supports the two logical
       // states. A generic switch title or a contact rating alone cannot.

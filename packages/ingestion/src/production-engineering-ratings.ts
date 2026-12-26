@@ -16,6 +16,7 @@ import { artifactDigest, deterministicSerialize } from './production-contracts.j
 import {
   ENGINEERING_RATING_INTERPRETER,
   OPERATING_ROW_INTERPRETER,
+  publicationRatingContext,
 } from './publication-ratings.js';
 import { replaySemanticAssertion } from './semantic-rules.js';
 import {
@@ -309,7 +310,15 @@ export function compileEngineeringEvidence(
                 ...envelope,
                 meaning,
                 ...(dcSide && meaning.review === 'nominal_dc_side' ? { dcSide } : {}),
-                evidence: [...(fact.evidence ?? []), ...(dcSide?.evidence ?? [])],
+                evidence: [
+                  ...(fact.evidence ?? []),
+                  ...(dcSide?.evidence ?? []),
+                  ...(meaning.review === 'contact_plate'
+                    ? publicationRatingContext(fact, preparation.qualified_facts).flatMap(
+                        (f) => f.evidence ?? [],
+                      )
+                    : []),
+                ],
                 ...(meaning.review ? { question: reviewQuestions[meaning.review] } : {}),
               },
             ];

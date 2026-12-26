@@ -321,7 +321,7 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   if (['charge_power_limit', 'rated_discharge_current', 'rated_charge_current'].includes(q))
     return role === 'solar_charge_controller';
   if (['tested_capacity', 'discharge_current'].includes(q)) return role === 'battery';
-  if (q === 'contact_current') return role === 'disconnect';
+  if (q === 'contact_current' || q === 'timed_contact_current') return role === 'disconnect';
   if (q === 'supply_voltage_ceiling') return role === 'distribution_panel';
   if (row.meaning.review === 'nominal_dc_side')
     return role === 'charger' || role === 'dc_dc_converter';

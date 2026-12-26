@@ -232,3 +232,12 @@ Its withdrawal cannot erase independent current or energy evidence.
 Capacity, charging settings, temperature, cutoffs and fitted service remain
 independent. Keep the historical selectors and test conflicting intervals,
 changed projection, absent ownership and out-of-range operation.
+
+For a single-circuit switch, retain each owned DC contact service separately.
+Only a scoped switch function plus an explicit DC service witness can propose
+the switched pair. Use the same duration parser in mapping and review.
+Timed carry and cranking retain duty, seconds, the printed qualifier and
+the cable basis. Neither establishes continuous use, interruption, recovery
+time, switching under load or actual position. Withdraw one use without
+dropping another, and withdraw the DC route when all owned services go.
+Repeat the positioned PDF, contact review and radial regressions.

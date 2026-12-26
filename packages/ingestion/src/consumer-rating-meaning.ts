@@ -10,6 +10,7 @@ import {
 import { PDF_RATING_SCHEDULE } from './pdf-layout-qualification.js';
 import { DETAILED_RATING_ROW, OWNED_TABLE_MEASUREMENT } from './model-column-qualification.js';
 import {
+  contactScheduleLabel,
   DETAILED_RATING_INTERPRETER,
   ENGINEERING_RATING_INTERPRETER,
 } from './publication-ratings.js';
@@ -134,7 +135,6 @@ export function serviceRating(
     f.human_source ||
     f.metadata.applicability.kind === 'unresolved' ||
     (typeof v === 'number' && f.metadata.alternative_interpretations?.length) ||
-    q.duration ||
     f.metadata.duration ||
     f.metadata.temperature_context
   )
@@ -148,6 +148,42 @@ export function serviceRating(
       ].filter(Boolean),
     ),
   ];
+  if (q.duration !== undefined) {
+    const schedule = contactScheduleLabel(label);
+    // Preserve the printed point and the cable restriction as source
+    // support. Neither recovery time nor load-breaking duty follows.
+    if (
+      a.target !== 'switch.contact_current_a' ||
+      a.normalized_unit !== 'A' ||
+      q.electrical_domain !== 'dc' ||
+      q.rating_basis !== undefined ||
+      !schedule?.duration_s ||
+      schedule.duration_s <= 0 ||
+      !Number.isFinite(schedule.duration_s) ||
+      q.duration !== schedule.duration_s + ' s' ||
+      typeof v !== 'number' ||
+      !Number.isFinite(v) ||
+      v <= 0
+    )
+      return;
+    return {
+      target: a.target,
+      value: v,
+      unit: 'A',
+      domain: 'dc',
+      mode: 'all',
+      quantity: 'timed_contact_current',
+      direction: 'bidirectional',
+      basis: 'rated',
+      conditions: conditions(
+        ['duty', schedule.duty, 'text'],
+        ['duration', schedule.duration_s, 's'],
+      ),
+      review: 'contact_plate',
+      use: 'reference',
+      publication_notes,
+    };
+  }
   const dc = {
     target: a.target,
     domain: 'dc' as const,

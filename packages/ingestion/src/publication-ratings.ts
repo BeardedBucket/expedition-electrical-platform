@@ -1,3 +1,4 @@
+import { PDF_POSITIONED_SPECIFICATIONS } from './pdf-positioned-specifications.js';
 import { supplyMeaning } from './printed-supply.js';
 import { protectionNameplateMeaning } from './protection-nameplate.js';
 import {
@@ -499,6 +500,30 @@ const unassignedPage = 'Unassigned source page context requires condition/sectio
 const noteScope = 'Source note scope is unresolved.';
 
 const cableLabel = /^cable size to meet ratings\*?$/i;
+
+// One source grammar owns the named service and duration for mapping,
+// interface witnesses and review. A duration is never continuous duty.
+export function positionedContactService(fact: QualifiedFactArtifact, label: string) {
+  // This revision tag is supplied by the owned, positioned PDF qualifier.
+  // Never compare the explanatory wording that follows the tag.
+  if (
+    fact.qualifier === 'production-qualified-fact' &&
+    fact.metadata.applicability.reason?.startsWith(PDF_POSITIONED_SPECIFICATIONS + ':')
+  )
+    return contactScheduleLabel(label);
+}
+export function contactScheduleLabel(label: string) {
+  const contact =
+    /^(?:continuous(?: contact carry)? rating:?|(intermittent|cranking)(?: contact carry)? rating:\s*(\d+(?:\.\d+)?)\s*(min\.?|sec\.?|s)(?:\s*\([^()]+\))?)$/i.exec(
+      label,
+    );
+  if (!contact) return;
+  if (!contact[1]) return { duty: 'continuous' };
+  return {
+    duty: contact[1].toLowerCase(),
+    duration_s: Number(contact[2]) * (/^min/i.test(contact[3]) ? 60 : 1),
+  };
+}
 const batteryRoleLabel = /^product (?:type|role)$/i;
 const descriptiveBatteryLabel = /^(?:continuous charge current|nominal voltage)$/i;
 const batteryTypeLabel = /^battery type$/i;
@@ -908,10 +933,7 @@ export function recognizePublicationRating(
   let target: string;
   let value: number | { min: number; max: number } | undefined;
   let scope: SourceRatingQualifiers = {};
-  const contact =
-    /^(?:continuous(?: contact carry)? rating:?|(intermittent|cranking)(?: contact carry)? rating:\s*(\d+(?:\.\d+)?)\s*(min\.?|sec\.?|s)(?:\s*\([^()]+\))?)$/i.exec(
-      label,
-    );
+  const contact = positionedContactService(fact, label);
   const partial =
     /^(?:pdf-source-layout|pdf-vector-grid)\.v1$/.test(fact.qualifier ?? '') &&
     /^(?:1\.0\.0|1\.1\.0|2\.0\.0)\+pdf-partial-context\.v1$/.test(fact.qualifier_version ?? '') &&
@@ -925,8 +947,6 @@ export function recognizePublicationRating(
     );
   if (
     contact &&
-    fact.qualifier === 'production-qualified-fact' &&
-    metadata.applicability.reason?.startsWith('pdf-positioned-label-value.v1:') &&
     !alternatives.length &&
     ownDocumentContext &&
     context.every(isSourceSemanticContext) &&
@@ -941,12 +961,13 @@ export function recognizePublicationRating(
     sourceConditions.push(`${cleanLabel(cable[0])} ${cable[0].metadata.raw_value}`);
     target = 'switch.contact_current_a';
     value = Number(current[1]);
-    scope = contact[1]
-      ? {
-          electrical_domain: 'dc',
-          duration: `${Number(contact[2]) * (/^min/i.test(contact[3]) ? 60 : 1)} s`,
-        }
-      : { electrical_domain: 'dc', rating_basis: 'continuous' };
+    scope =
+      contact.duration_s !== undefined
+        ? {
+            electrical_domain: 'dc',
+            duration: `${contact.duration_s} s`,
+          }
+        : { electrical_domain: 'dc', rating_basis: 'continuous' };
   } else if (partial) {
     sourceConditions.push(valueText, partialNote, ...alternatives);
     if (alternatives.length) sourceConditions.push('Adjacent page text has unassigned scope.');
