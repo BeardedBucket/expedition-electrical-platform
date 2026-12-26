@@ -638,6 +638,16 @@ const candidateOfficiality = (uri: string, policy: DomainPolicy): SourceOfficial
 // domain-only profile can have no extraction strategies. Unlike the
 // executable profile digest, this receipt binds provenance too. The
 // observation that supported domain review need not be this new edition.
+function hasDistributionProof(p: ManufacturerAcquisitionProfile) {
+  // A legacy review may record only discovery configuration. The all-zero
+  // sentinel has no observed digest. Do not repair it from the new capture,
+  // nor prevent an independent printed or page label from being resolved.
+  return (
+    !!p.provenance?.source_artifact?.trim() &&
+    !!p.provenance.observed_source_content_hash &&
+    !/^sha256:0{64}$/.test(p.provenance.observed_source_content_hash)
+  );
+}
 function bindReviewedDistribution(
   result: ProductionSourceCaptureResult,
   profile: ManufacturerAcquisitionProfile | undefined,
@@ -652,7 +662,7 @@ function bindReviewedDistribution(
     !c.content_digest ||
     !c.final_uri ||
     !validateManufacturerAcquisitionProfile(profile).ok ||
-    !profile.provenance.source_artifact.trim() ||
+    !hasDistributionProof(profile) ||
     !profile.publisher.trim() ||
     resolveManufacturerAcquisitionProfile([profile], request.intake).status !== 'resolved'
   )
@@ -711,6 +721,20 @@ export function currentPublicationMandate(
 ) {
   const p = capture.artifact.source_provenance;
   if (!p) return true;
+  if (
+    p.manufacturer_distribution ||
+    String(p.publisher_basis).startsWith('reviewed_canonical_publication.')
+  ) {
+    const source = capture.source;
+    if (
+      !source ||
+      source.final_uri !== capture.artifact.final_uri ||
+      source.requested_uri !== capture.artifact.requested_uri ||
+      'sha256:' + createHash('sha256').update(source.body.bytes).digest('hex') !==
+        capture.artifact.content_digest
+    )
+      return false;
+  }
   if (p.manufacturer_distribution) {
     const resolved = resolveManufacturerAcquisitionProfile(profiles, intake);
     if (resolved.status !== 'resolved') return false;
@@ -1173,6 +1197,10 @@ export const acquireOfficialSources = async (
       ? undefined
       : reviewedProfile;
   const domain = profilePolicy(request.intake, profile, effectiveSeed);
+  const publisherProfile =
+    profile && (!request.independent_publication || hasDistributionProof(profile))
+      ? profile
+      : undefined;
   const seedUri = validateCaptureUri(effectiveSeed);
   if (!(seedUri instanceof URL)) {
     const seed = emptySeedResult(
@@ -1232,7 +1260,7 @@ export const acquireOfficialSources = async (
     source_provenance: {
       acquisition_stage: 'source_acquisition',
       source_role: 'product_page',
-      ...(profile ? { publisher: profile.publisher } : {}),
+      ...(publisherProfile ? { publisher: publisherProfile.publisher } : {}),
     },
   };
   const declaredSeed = sourceDeclaredPublisher(
@@ -1461,7 +1489,7 @@ export const acquireOfficialSources = async (
               acquisition_stage: 'source_acquisition',
               candidate_id: id,
               source_role: classified.role,
-              ...(profile ? { publisher: profile.publisher } : {}),
+              ...(publisherProfile ? { publisher: publisherProfile.publisher } : {}),
             },
           },
           { snapshot_store: policy.snapshot_store, now: policy.now },

@@ -72,7 +72,7 @@ export async function prepareHtmlProduct(
             strategies: [],
             provenance: {
               source_artifact: 'Synthetic review',
-              observed_source_content_hash: 'sha256:' + '0'.repeat(64),
+              observed_source_content_hash: 'sha256:' + 'e'.repeat(64),
             },
           },
         }

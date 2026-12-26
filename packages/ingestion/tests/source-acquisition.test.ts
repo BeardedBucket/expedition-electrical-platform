@@ -6,6 +6,7 @@ import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import { verifySyntheticRecord } from '../../engineering-core/tests/fixtures/verification.js';
 import {
   acquireOfficialSources,
+  currentPublicationMandate,
   HttpSourceCaptureAdapter,
   manufacturerAcquisitionProfileDigest,
   PRODUCTION_SCHEMA_VERSION,
@@ -81,6 +82,16 @@ it('borrows publisher metadata only from exact verified publication evidence', a
       policy: { max_captured_candidates: 0, now: () => '2026-10-02T00:00:00Z' },
     });
   const admitted = await capture();
+  const mandate = (product: ProductIntake, records: ComponentLibraryRecord[]) =>
+    currentPublicationMandate(admitted.seed_capture, product, [], records);
+  expect(mandate(intake(), [canonical])).toBe(true);
+  expect(mandate(intake(), [])).toBe(false);
+  expect(mandate(intake({ manufacturer: 'Foreign' }), [canonical])).toBe(false);
+  expect(mandate(intake({ manufacturer_part_number: 'EX-2' }), [canonical])).toBe(false);
+  expect(mandate(intake(), [{ ...canonical, model: 'Updated' }])).toBe(false);
+  const altered = structuredClone(admitted.seed_capture);
+  altered.source!.body.bytes[0] ^= 1;
+  expect(currentPublicationMandate(altered, intake(), [], [canonical])).toBe(false);
   expect(admitted.seed_capture.artifact.source_provenance).toMatchObject({
     publisher: sourceDocument.publisher,
     publisher_basis: 'reviewed_canonical_publication.v1',

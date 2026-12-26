@@ -14,7 +14,7 @@ import {
 import { createOperatorApi } from '../server/api.js';
 import { constructApproval } from '../server/product-review.js';
 import { jobDetail, productReviewView } from '../server/operator-views.js';
-import { fixtureService, input, maintenanceFixture } from './fixtures.js';
+import { fixtureService, input, maintenanceFixture, profile } from './fixtures.js';
 import {
   FileIngestionBatchStore,
   FileIngestionJobStore,
@@ -1442,6 +1442,7 @@ describe('human review and guarded finalization API', () => {
     const f = await fixture();
     await post(`${f.url}/review/approve`, f.human);
     const failing = new IngestionJobService({
+      loadCurrentProfiles: async () => [profile],
       store: new FileIngestionJobStore(join(f.root, 'jobs')),
       preparationRequest: () => {
         throw new Error('Not called');

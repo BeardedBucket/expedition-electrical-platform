@@ -1572,7 +1572,10 @@ Administrative text cannot silently decide electrical scope.
 For a first acquisition the trusted configuration owner can review a
 manufacturer distribution profile with no extraction strategies. Record
 independent proof of control and its digest. Limit the mandate to evidenced
-domains and document hosts. Keep unreviewed profiles proposed. Never derive
+domains and document hosts. Keep unreviewed profiles proposed. A legacy
+all-zero observation digest can preserve discovery rules but supplies no
+distribution proof for new preparations. Keep independent labels eligible.
+Only the profile owner can replace a missing witness with reviewed evidence. Never derive
 that mandate from a submitted host. A currently verified record can instead
 supply an exact publication citation under its model or order and URL and byte
 constraints. Neither path supplies technical values or product consent.

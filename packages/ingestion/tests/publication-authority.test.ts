@@ -201,6 +201,17 @@ describe('publication distribution and editorial authority through ordinary acqu
     expect(amended.row.capture_digest).not.toBe(original.row.capture_digest);
     for (const result of [
       await prepare([edition], { profiles: [] }),
+      await prepare([edition], {
+        profiles: [
+          {
+            ...profile,
+            provenance: {
+              ...profile.provenance,
+              observed_source_content_hash: 'sha256:' + '0'.repeat(64),
+            },
+          },
+        ],
+      }),
       await prepare([edition], { profiles: [{ ...profile, profile_status: 'proposed' }] }),
       await prepare([edition], { profiles: [profile, { ...profile, id: 'conflicting.profile' }] }),
       await prepare([edition], { profiles: [{ ...profile, manufacturer: 'Other' }] }),

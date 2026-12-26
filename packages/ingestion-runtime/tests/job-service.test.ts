@@ -251,6 +251,7 @@ const service = (storageRoot: string, prepared: ReviewReadyProductionIngest) => 
   const runtime = new IngestionJobService({
     store: new FileIngestionJobStore(storageRoot),
     preparationRequest: () => ({ adapter }),
+    loadCurrentProfiles: async () => [profile],
     prepare: prepareSpy,
     now: () => '2026-09-10T00:00:00.000Z',
   });
@@ -4241,6 +4242,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare,
     });
     const mpnOnly = { ...intake };
@@ -4345,6 +4347,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       finalize: finalizer,
       now: () => '2026-09-10T00:00:00.000Z',
@@ -4391,6 +4394,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       finalize: async () => {
         throw new Error('writer interrupted');
@@ -4506,6 +4510,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => failed,
     });
     const job = await runtime.createJob(intake);
@@ -4522,6 +4527,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => {
         throw new Error('capture unavailable');
       },
@@ -4603,6 +4609,7 @@ describe('persistent ingestion job runtime', () => {
     const runtime = new IngestionJobService({
       store: new FileIngestionJobStore(storageRoot),
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: () => pending,
     });
     const job = await runtime.createJob(intake);
@@ -5012,6 +5019,7 @@ describe('durable human semantic adjudication', () => {
     const seedRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       now: () => '2026-09-10T00:00:00.000Z',
     });
@@ -5045,6 +5053,7 @@ describe('durable human semantic adjudication', () => {
       new IngestionJobService({
         store: independentStore(),
         preparationRequest: () => ({ adapter }),
+        loadCurrentProfiles: async () => [profile],
         prepare: async () => prepared,
         now: () => '2026-09-10T00:00:00.000Z',
       });
@@ -5082,6 +5091,7 @@ describe('durable human semantic adjudication', () => {
     const seedRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
     });
     const ready = await createReviewReady(seedRuntime);
@@ -5110,10 +5120,12 @@ describe('durable human semantic adjudication', () => {
     const approvalRuntime = new IngestionJobService({
       store: pausingStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
     });
     const decisionRuntime = new IngestionJobService({
       store: durableStore,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
     });
     const staleApproval = approvalRuntime.submitApproval(ready.id, approvalFor(ready.preparation));
     await approvalSaveStarted;
@@ -5265,6 +5277,7 @@ describe('durable human semantic adjudication', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
       now: () => '2026-09-10T00:00:00.000Z',
     });
@@ -5288,6 +5301,7 @@ describe('durable human semantic adjudication', () => {
     const runtime = new IngestionJobService({
       store,
       preparationRequest: () => ({ adapter }),
+      loadCurrentProfiles: async () => [profile],
       prepare: async () => prepared,
     });
     const ready = await createReviewReady(runtime);
