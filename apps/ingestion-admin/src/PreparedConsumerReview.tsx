@@ -16,6 +16,14 @@ type Props = {
   inspect?: boolean;
 };
 type Review = NonNullable<OperatorJobDetail['prepared_consumer_review']>;
+const agendaLabel = {
+  function: 'Logical function and contact evidence',
+  electrical: 'Electrical assertions',
+  association: 'Proposed device association',
+  conditional: 'Conditional assertions and interfaces',
+  installation: 'Installation details',
+  reference: 'Reference and application limits',
+};
 const toggle = (ids: string[], id: string) =>
   ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];
 
@@ -449,6 +457,15 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
         }),
       }
     : undefined;
+  const sections = display?.agenda?.length
+    ? display.agenda
+    : [
+        {
+          kind: 'electrical' as const,
+          domain: 'none',
+          ids: display?.ratings.map((r) => r.id) ?? [],
+        },
+      ];
   const context = group ? review.contexts?.[group.id] : undefined;
   const prior = review.extension;
   const selected = group?.ratings.filter((r) => ratingIds.includes(r.id)) ?? [];
@@ -569,6 +586,12 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
         )}
         {group && (
           <>
+            {group.publication_pending && (
+              <p role="status">
+                One attribution question covers {group.ratings.length} proposals for {group.model}.
+                No selection can settle publication authority.
+              </p>
+            )}
             <div className="scope-intro">
               <div>
                 <b>
@@ -577,13 +600,16 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
                 <Passages entries={group.role_evidence} />
               </div>
               <div>
-                {review.publications?.some(
-                  (p) => p.capture_digest === (context?.capture ?? group.function_only?.capture),
+                {review.publications?.some((p) =>
+                  (context?.capture ?? group.function_only?.capture)
+                    ? p.capture_digest === (context?.capture ?? group.function_only?.capture)
+                    : p.content_digest === group.digest,
                 ) ? (
                   review.publications
-                    .filter(
-                      (p) =>
-                        p.capture_digest === (context?.capture ?? group.function_only?.capture),
+                    .filter((p) =>
+                      (context?.capture ?? group.function_only?.capture)
+                        ? p.capture_digest === (context?.capture ?? group.function_only?.capture)
+                        : p.content_digest === group.digest,
                     )
                     .map((p) => <PublicationSummary key={JSON.stringify(p)} publication={p} />)
                 ) : (
@@ -598,7 +624,7 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
                 {group.contact_preview && (
                   <>Proposed logical contacts for review · {group.contact_preview}. </>
                 )}
-                This prepares a source-only record. Review each source statement before deciding the
+                This prepares a source-only record. Review each selected premise before deciding the
                 role. A holder has two separate contact paths per pole. Direction, polarity,
                 protective duty, interruption, coordination and fitted connections remain
                 independent.
@@ -607,6 +633,9 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
             {group.retention_hold && (
               <p className="scope-alert" role="status">
                 Evidence only. {group.retention_hold}
+                {!group.publication_pending && (
+                  <> Configure a private INGESTION_SNAPSHOT_ROOT and prepare a fresh capture.</>
+                )}
               </p>
             )}
             <fieldset disabled={!!group.retention_hold}>
@@ -649,33 +678,96 @@ function DraftScope({ job, client, onUpdated, review, inspect }: Props & { revie
                 ))}
               </div>
               <h3>Which proposals should enter source review?</h3>
-              {display?.ratings.map((rating, i) => (
-                <RatingRow
-                  key={rating.id}
-                  group={group}
-                  index={i}
-                  rating={rating}
-                  context={context}
-                  choice={
-                    prior?.rating_ids.includes(rating.id) ? (
-                      <b>Retained in draft</b>
-                    ) : (
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={ratingIds.includes(rating.id)}
-                          disabled={
-                            !!rating.requires_port &&
-                            !group.ports.some((p) => p.id === rating.requires_port)
+              {sections.map((section) => {
+                const rows = display?.ratings.filter((r) => section.ids.includes(r.id)) ?? [];
+                const selectable = rows.filter(
+                  (r) =>
+                    !prior?.rating_ids.includes(r.id) &&
+                    (!r.requires_port || group.ports.some((p) => p.id === r.requires_port)),
+                );
+                const label =
+                  agendaLabel[section.kind] +
+                  (['ac', 'dc'].includes(section.domain)
+                    ? ' · ' + section.domain.toUpperCase()
+                    : '');
+                const included = selectable.every((r) => ratingIds.includes(r.id));
+                const content = (
+                  <>
+                    {rows.map((rating) => {
+                      const i = display!.ratings.indexOf(rating);
+                      return (
+                        <RatingRow
+                          key={rating.id}
+                          group={group}
+                          index={i}
+                          rating={rating}
+                          context={context}
+                          choice={
+                            prior?.rating_ids.includes(rating.id) ? (
+                              <b>Retained in draft</b>
+                            ) : (
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  checked={ratingIds.includes(rating.id)}
+                                  disabled={
+                                    !!rating.requires_port &&
+                                    !group.ports.some((p) => p.id === rating.requires_port)
+                                  }
+                                  onChange={() => choose(ratingIds, setRatingIds, rating.id)}
+                                />
+                                Include R{i + 1} in draft
+                              </label>
+                            )
                           }
-                          onChange={() => choose(ratingIds, setRatingIds, rating.id)}
                         />
-                        Include R{i + 1} in draft
-                      </label>
-                    )
-                  }
-                />
-              ))}
+                      );
+                    })}
+                    {!inspect &&
+                      !!display?.agenda &&
+                      selectable.length > 1 &&
+                      section.kind !== 'conditional' &&
+                      section.kind !== 'reference' &&
+                      section.kind !== 'installation' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ids = selectable.map((r) => r.id);
+                            setRatingIds(
+                              included
+                                ? ratingIds.filter((id) => !ids.includes(id))
+                                : [...new Set([...ratingIds, ...ids])],
+                            );
+                            setScope(false);
+                            setRereview(false);
+                          }}
+                        >
+                          {included ? 'Remove' : 'Include'} {selectable.length} shown{' '}
+                          {label.toLowerCase()} {included ? 'from' : 'in'} draft only
+                        </button>
+                      )}
+                  </>
+                );
+                const key = section.kind + section.domain;
+                return section.kind === 'reference' || section.kind === 'installation' ? (
+                  <details key={key} className="scope-audit">
+                    <summary>
+                      {label} · {rows.length} ·{' '}
+                      {rows.filter((r) => ratingIds.includes(r.id)).length} selected
+                    </summary>
+                    <p>
+                      Keep visible for applicability and restrictions. Include only relevant
+                      evidence. Omitting a statement cannot lift a restriction.
+                    </p>
+                    {content}
+                  </details>
+                ) : (
+                  <section key={key}>
+                    <h4>{label}</h4>
+                    {content}
+                  </section>
+                );
+              })}
               {!!context?.notes.length && (
                 <div className="scope-notes">
                   <h3>Check these notes before deciding</h3>

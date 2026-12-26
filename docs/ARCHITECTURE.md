@@ -1569,6 +1569,35 @@ Restriction witnesses travel separately from the distributor proof. Exact
 edition, technical applicability and product approval are independent.
 Administrative text cannot silently decide electrical scope.
 
+For a first acquisition the trusted configuration owner can review a
+manufacturer distribution profile with no extraction strategies. Record
+independent proof of control and its digest. Limit the mandate to evidenced
+domains and document hosts. Keep unreviewed profiles proposed. Never derive
+that mandate from a submitted host. A currently verified record can instead
+supply an exact publication citation under its model or order and URL and byte
+constraints. Neither path supplies technical values or product consent.
+The operator reloads active mandates for new drafts, affirmative reviews,
+admission, approval and finalization. Re-resolve cited companions too. A
+withdrawal blocks a new dependent action. Historical receipts stay immutable.
+External configuration changes and job persistence use separate stores. The
+decision uses one loaded authority snapshot per operation, with job CAS and
+a fresh check before consuming finalization.
+
+An HTML capture can have several extractions. Bind the distribution proof
+to the exact publication digest, while still checking competing identities
+and editions across that capture. For dense catalogues, explicit
+`catalogue_review` stores only page, ordinal and literal from the bounded
+complete text scan for publication checks. Geometry and product qualification
+remain restricted to complete order pages. A clipped scan has no complete
+publication stream. Historical `order_pages` remains partial.
+
+The review agenda arranges selected statements by purpose and domain. It
+cannot grant engineering eligibility. A single-circuit switch maximum requires
+the exact shared order, an independent DC service witness, a complete aligned
+voltage pair and review of adjacent text. Compare only the source-side voltage
+envelope. Cable-dependent current, load breaking, polarity and fitted state
+remain independent. A missing ceiling keeps the voltage comparison open.
+
 The structured reader uses column geometry or HTML spans, printed headings,
 repeated labels, reference notes and explicit identity. A table member must
 own its cell or have a demonstrated shared span. Nearby family names can

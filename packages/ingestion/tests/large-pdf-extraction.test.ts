@@ -96,6 +96,35 @@ describe('large PDF extraction boundary', () => {
       (await extractPdfDocument(source(40), { order_page_key: 'X-19', max_items: 2 })).blocks,
     ).toHaveLength(0);
   });
+  it('separates catalogue-wide publication evidence from exact page qualification and withholds truncated scans', async () => {
+    const read = () => parser(2, [[{ str: 'X-190' }, { str: 'Published by Other' }]]);
+    read();
+    const full = await extractPdfDocument(source(40), {
+      order_page_key: 'X-19',
+      retain_publication_text: true,
+    });
+    expect(full.blocks).toHaveLength(0);
+    expect(full.publication_text).toEqual([
+      [1, 1, 'X-190'],
+      [1, 2, 'Published by Other'],
+      [2, 1, 'X-190'],
+      [2, 2, 'Published by Other'],
+    ]);
+    for (const limits of [
+      { max_pages: 1 },
+      { max_items: 1 },
+      { max_text_length: 3 },
+      { max_total_text_code_units: 3 },
+    ]) {
+      read();
+      const partial = await extractPdfDocument(source(40), {
+        order_page_key: 'X-19',
+        retain_publication_text: true,
+        ...limits,
+      });
+      expect(partial.publication_text).toBeUndefined();
+    }
+  });
   it('dispatches signed generic-binary PDF bytes without changing MIME or captured bytes', async () => {
     parser();
     const input = { ...source(64), media_type: 'application/octet-stream' };

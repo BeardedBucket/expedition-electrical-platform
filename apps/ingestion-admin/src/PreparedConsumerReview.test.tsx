@@ -222,6 +222,24 @@ it('shows the sole publication with no choices made, a grouped audit and no save
   expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
 });
 
+it('groups draft intent without selecting physical connections or carrying forward scope consent', () => {
+  const f = fixture();
+  const review = f.job.prepared_consumer_review!;
+  review.groups.pop();
+  const group = review.groups[0]!;
+  group.agenda = [{ kind: 'electrical', domain: 'dc', ids: group.ratings.map((r) => r.id) }];
+  render(<PreparedConsumerReview {...f} />);
+  const boxes = screen.getAllByRole('checkbox');
+  boxes.forEach((box) => expect(box).not.toBeChecked());
+  fireEvent.click(screen.getByRole('button', { name: /Include 2 shown electrical/ }));
+  for (const num of [1, 2])
+    expect(screen.getByRole('checkbox', { name: new RegExp('Include R' + num) })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: /Terminals/ })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: /Remove 2 shown electrical/ }));
+  boxes.forEach((box) => expect(box).not.toBeChecked());
+  expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
+});
+
 it('retains already proposed terminals, submits only added ratings and requires fresh review after an earlier decision', async () => {
   const f = fixture();
   const review = f.job.prepared_consumer_review!;

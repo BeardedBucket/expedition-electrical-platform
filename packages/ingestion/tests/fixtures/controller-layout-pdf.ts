@@ -22,6 +22,7 @@ export function controllerLayoutPdf(
     load?: string;
     extra?: string;
     footer?: string[];
+    withoutImprint?: boolean;
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, value: string) =>
@@ -113,16 +114,17 @@ export function controllerLayoutPdf(
         : []),
     );
   }
-  stream.push(
-    text(
-      40,
-      92,
-      change === 'foreign-publisher' ? 'Another Company, Inc.' : 'Project Fixture, Inc.',
-    ),
-    text(40, 76, '1 Fictional Way'),
-    text(40, 60, 'p 234.555.0101'),
-    text(40, 44, 'projectfixture.test'),
-  );
+  if (!labels.withoutImprint)
+    stream.push(
+      text(
+        40,
+        92,
+        change === 'foreign-publisher' ? 'Another Company, Inc.' : 'Project Fixture, Inc.',
+      ),
+      text(40, 76, '1 Fictional Way'),
+      text(40, 60, 'p 234.555.0101'),
+      text(40, 44, 'projectfixture.test'),
+    );
   labels.footer?.forEach((part, i) => stream.push(text(40 + i * 70, 24, part)));
   const content = stream.join('');
   const objects = [

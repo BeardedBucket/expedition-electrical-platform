@@ -3,6 +3,7 @@ import { protectionObservations } from './protection-observations.js';
 import { storageInterfaceRange } from './production-component-structure.js';
 import { publicationEnvelope } from './publication-envelope.js';
 import { reconcileInterpretation, type LocalInterpretation } from './interpretation-replay.js';
+import { switchVoltage } from './switch-voltage.js';
 import { chargingPassages } from './charging-passages.js';
 import { productInterfaceScopes } from './product-interface-scope.js';
 import { protectionNameplateMeaning } from './protection-nameplate.js';
@@ -408,7 +409,9 @@ export function compileEngineeringEvidence(
       }
     }
     for (const scope of productInterfaceScopes(preparation)) {
-      if (!['battery', 'solar_charge_controller', 'charger'].includes(scope.role)) continue;
+      const contact = scope.role === 'disconnect';
+      if (!contact && !['battery', 'solar_charge_controller', 'charger'].includes(scope.role))
+        continue;
       const doc = preparation.document_extractions.find(
         (d) =>
           d.source_capture.digest === scope.capture_digest &&
@@ -419,7 +422,7 @@ export function compileEngineeringEvidence(
       const anchor = ratings.find(
         (x) =>
           x.source.content_digest === scope.digest &&
-          x.source.document_revision &&
+          (contact ? x.meaning.review === 'contact_plate' : x.source.document_revision) &&
           preparation.qualified_facts.some(
             (f) =>
               f.id === x.id &&
@@ -428,12 +431,14 @@ export function compileEngineeringEvidence(
           ),
       );
       if (!doc || !anchor) continue;
-      for (const statement of chargingPassages(
-        doc.blocks,
-        scope,
-        anchor.source.model,
-        preparation.intake.manufacturer_part_number,
-      )) {
+      for (const statement of contact
+        ? switchVoltage(doc, scope)
+        : chargingPassages(
+            doc.blocks,
+            scope,
+            anchor.source.model,
+            preparation.intake.manufacturer_part_number,
+          )) {
         const { meaning, literal, locator, evidence, conflict } = statement;
         const key = artifactDigest({
           version: 'charging-instruction.v1',

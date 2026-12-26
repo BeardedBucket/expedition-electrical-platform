@@ -68,6 +68,7 @@ export interface PdfDocumentExtractionLimits extends DocumentExtractionLimits {
   /** Explicit catalogue mode. Retain only complete pages with this exact
    * order cell. The scan has a separate work bound from retained blocks. */
   readonly order_page_key?: string;
+  readonly retain_publication_text?: boolean;
 }
 
 export const DEFAULT_DOCUMENT_EXTRACTION_LIMITS: Required<DocumentExtractionLimits> = {
@@ -232,6 +233,10 @@ export const extractPdfDocument = async (
       let totalTextLimitReached = false;
       let retainedTextCodeUnits = 0;
       const target = limits.order_page_key?.trim();
+      // Reuse the bounded scan. Keep just the locator tuple and text for
+      // attribution. Other pages never enter order or layout qualification.
+      const imprint: [number, number, string][] | undefined =
+        target && limits.retain_publication_text ? [] : undefined;
       let scanned = 0;
       // Permit the same text scan as the opt-in dense catalogue budget, but
       // never double retained items or decode graphics for discarded pages.
@@ -280,6 +285,7 @@ export const extractPdfDocument = async (
                 }
                 if (boundedText.length !== text.length) textLimitReached = true;
                 retainedTextCodeUnits += boundedText.length;
+                imprint?.push([pageNumber, ordinal, boundedText]);
                 const locator = {
                   kind: 'pdf' as const,
                   fragment: `pdf-page-${pageNumber}-item-${ordinal}`,
@@ -400,9 +406,13 @@ export const extractPdfDocument = async (
           ),
           toDiagnostic(
             'order_pages_only',
-            'Exact order page selection. Only matching pages retained. Scanned ' +
+            (imprint
+              ? 'Technical rows limited to matching pages. Publication text scan: '
+              : 'Exact order page selection. Only matching pages retained. Scanned ') +
               scanned +
-              ' nonempty items. Other pages and their tables are outside this extraction.',
+              (imprint
+                ? ' nonempty items.'
+                : ' nonempty items. Other pages and their tables are outside this extraction.'),
           ),
         );
       if (itemLimitReached)
@@ -520,6 +530,14 @@ export const extractPdfDocument = async (
         remediation_state: deriveRemediationState(status, diagnostics),
         blocks,
         page_count: pdf.numPages,
+        ...(imprint?.length &&
+        pageLimit === pdf.numPages &&
+        scanned === imprint.length &&
+        !textLimitReached &&
+        !totalTextLimitReached &&
+        !itemLimitReached
+          ? { publication_text: imprint }
+          : {}),
         warnings: diagnostics.map(toWarning),
         diagnostics,
         extractor: 'pdfjs',

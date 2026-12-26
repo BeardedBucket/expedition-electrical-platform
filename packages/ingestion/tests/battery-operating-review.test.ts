@@ -27,6 +27,27 @@ it('reuses exactly the composed battery interval without borrowing charge limits
         PUBLICATION_AUTHORITY,
         root,
       );
+    const distributed = (organization?: string) =>
+      prepareHtmlProduct(
+        'Marsh Storage',
+        'MS-47',
+        rows,
+        'Fictional Marsh Works',
+        'metadata',
+        PUBLICATION_AUTHORITY,
+        root,
+        { list: [], distributor: 'Distribution Press', organization },
+      );
+    const first = await distributed();
+    expect(first.document_extractions.length).toBeGreaterThan(1);
+    const bound = previewPreparedDesign(first);
+    expect(bound.evidence.publications.every((p) => p.distributor === 'Distribution Press')).toBe(
+      true,
+    );
+    expect(bound.alternatives[0]?.record?.verification_status).toBe('unverified');
+    const conflict = previewPreparedDesign(await distributed('Different Publisher'));
+    expect(conflict.evidence.publications[0]?.publication_authority?.basis).toBe('conflict');
+    expect(conflict.alternatives.some((a) => a.record)).toBe(false);
     const p = await prepare(rows);
     const current = previewPreparedDesign(p);
     const ratings = current.groups

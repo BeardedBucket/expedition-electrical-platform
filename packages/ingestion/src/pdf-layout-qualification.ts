@@ -191,7 +191,7 @@ const closed = (v: Record<string, unknown>, keys: readonly string[]) =>
  * authority. Geometry/font data belongs to the extraction artifact's digest;
  * every literal still refers to the ordinary source text item and capture.
  */
-function readLayout(
+export function readLayout(
   document: DocumentExtractionArtifact,
   block: DocumentBlock,
   tolerateMissingMetrics = false,

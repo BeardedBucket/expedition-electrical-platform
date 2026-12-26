@@ -2,7 +2,7 @@
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'vitest';
@@ -90,6 +90,7 @@ async function runOperator(
     | 'withdraw'
     | 'sides'
     | 'without-input',
+  firstAcquisition = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
@@ -97,23 +98,74 @@ async function runOperator(
   const nominate = scope.endsWith('passage');
   const source = controllerLayoutPdf(
     sides ? 'charger-sides' : 'equal-outputs',
-    nominate ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' } : {},
+    nominate
+      ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
+      : firstAcquisition
+        ? { withoutImprint: true }
+        : {},
   );
-  const service = new IngestionJobService({
-    store: new FileIngestionJobStore(join(root, 'jobs')),
-    preparationRequest: () => ({
-      adapter: {
-        async capture() {
-          return { status: 'success', source, issues: [] };
+  const profilePath = join(root, 'data/ingestion/manufacturer-acquisition-profiles');
+  const profileFile = join(profilePath, 'distribution.json');
+  const setProfile = async (status: string) =>
+    writeFile(
+      profileFile,
+      JSON.stringify({
+        schema_version: '1.2',
+        id: 'fixture.mandate',
+        manufacturer: 'Project Fixture, Inc.',
+        publisher: 'Project Fixture, Inc.',
+        profile_status: status,
+        official_domains: [new URL(source.final_uri).hostname],
+        strategies: [],
+        provenance: {
+          source_artifact: 'Independent fictional distribution review',
+          observed_source_content_hash: 'sha256:' + '4'.repeat(64),
         },
-      },
-      policy: {
-        max_captured_candidates: 0,
-        retention_status: 'retained',
-        snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
-      },
-    }),
-  });
+      }),
+    );
+  async function firstService() {
+    await mkdir(profilePath, { recursive: true });
+    await setProfile('reviewed');
+    const {
+      operatorConfiguration,
+      createProductionOperatorService,
+    }: typeof import('../server/runtime.js') = built
+      ? await import(/* @vite-ignore */ '../' + 'dist/server/runtime.js')
+      : await import('../server/runtime.js');
+    return (
+      await createProductionOperatorService(
+        operatorConfiguration({
+          INGESTION_REPOSITORY_ROOT: root,
+          INGESTION_SNAPSHOT_ROOT: join(root, 'snapshots'),
+          INGESTION_CANONICAL_ROOT: canonical,
+          INGESTION_JOB_ROOT: join(root, 'jobs'),
+          INGESTION_BATCH_ROOT: join(root, 'batches'),
+        }),
+        {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+      )
+    ).jobService;
+  }
+  const service = firstAcquisition
+    ? await firstService()
+    : new IngestionJobService({
+        store: new FileIngestionJobStore(join(root, 'jobs')),
+        preparationRequest: () => ({
+          adapter: {
+            async capture() {
+              return { status: 'success', source, issues: [] };
+            },
+          },
+          policy: {
+            max_captured_candidates: 0,
+            retention_status: 'retained',
+            snapshot_store: new LocalSnapshotStore(join(root, 'snapshots')),
+          },
+        }),
+      });
   let actor: Actor = 'source_reviewer';
   const authority = createMaintenanceAuthority({
     corpusId: 'fictional-controller-test',
@@ -137,6 +189,10 @@ async function runOperator(
     });
     const prepared = (await service.prepareJob(job.id)).preparation;
     assert(prepared?.status === 'review_ready');
+    if (firstAcquisition) {
+      assert.equal(prepared.bridge.publications?.[0]?.distribution, 'reviewed_profile');
+      assert.equal(prepared.bridge.publications?.[0]?.issuer, undefined);
+    }
     let replayProof;
     if (nominate) {
       const store = new FileIngestionJobStore(join(root, 'jobs'));
@@ -483,7 +539,19 @@ async function runOperator(
       }
     }
     assert.deepEqual(await readdir(canonical), []);
+    if (firstAcquisition) {
+      await setProfile('proposed');
+      await request('product_reviewer', '/review/approve', current.consent, 409);
+      assert(!(await service.getJob(job.id)).approval);
+      await setProfile('reviewed');
+    }
     await request('product_reviewer', '/review/approve', current.consent);
+    if (firstAcquisition) {
+      await setProfile('proposed');
+      await request('corpus_maintainer', '/finalize', { write: true }, 409);
+      assert(!(await service.getJob(job.id)).finalization_request);
+      await setProfile('reviewed');
+    }
     assert.deepEqual(await readdir(canonical), []);
     const admitted = await request('corpus_maintainer', '/finalize', { write: true });
     assert.equal(admitted.finalization?.write_status, 'written');
@@ -943,6 +1011,19 @@ it('checks independent DC ranges through the operator with no sibling voltage or
     'Isolated fictional charger, two model columns and shared output. DC voltage comparisons only.',
   );
 }, 90000);
+
+it('admits a first publication through a live profile with no earlier product or imprint and detects withdrawal at both write boundaries', async () => {
+  const first = await runOperator('logical', true);
+  const record = component(first.verified.record);
+  const design = connect(record),
+    exceeded = connect(record, { watts: 391 }),
+    missing = connect(record, { omitClass: true });
+  check(design, power, 'satisfied');
+  check(exceeded, power, 'blocked');
+  check(missing, power, 'unresolved');
+  for (const result of [design, exceeded, missing]) check(result, charge, 'satisfied');
+  captureEngineeringProof('first-acquisition', { first, design, exceeded, missing });
+}, 120000);
 
 it('binds class-specific charging without selecting physical terminals or the optional output', async () => {
   const logical = await runOperator('logical');

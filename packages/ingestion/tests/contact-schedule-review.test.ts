@@ -19,11 +19,13 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       title = 'Single Circuit ON/OFF',
       timing = '2 min.',
       timedValue = '390 A DC',
+      voltage?: string,
     ) => {
       const rows = [
         ['Intermittent Rating: ' + timing + ' (test point)', timedValue],
         ...(continuous ? [['Continuous Rating:', '110 A DC']] : []),
         ['Cable Size to Meet Ratings*', '2/0 AWG'],
+        ...(voltage ? [['Maximum Voltage Rating', voltage]] : []),
       ];
       const captured = positionedPdfSource({
         sheet: [
@@ -70,6 +72,18 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       if (p.status !== 'review_ready') throw Error('unavailable');
       return (drop: string[] = []) => previewPreparedDesign(p, drop, { inspect_pending: true });
     };
+    const paired = await prepare(true, undefined, undefined, undefined, undefined, '32 VDC');
+    const ceiling = paired().groups[0]?.ratings.find((r) => r.quantity === 'max_contact_voltage');
+    expect(ceiling).toMatchObject({ value: 32, basis: 'absolute', domain: 'dc' });
+    expect(paired(['max_contact_voltage']).alternatives[0]?.record?.switching).toBeDefined();
+    for (const v of ['32 VAC', '32 VDC at idle', '32 VDC/48 VDC', '32 A DC']) {
+      const changed = await prepare(true, undefined, undefined, undefined, undefined, v);
+      expect(
+        changed()
+          .groups.flatMap((g) => g.ratings)
+          .some((r) => r.quantity === 'max_contact_voltage'),
+      ).toBe(false);
+    }
     const both = await prepare();
     const entire = both();
     const ratings = entire.groups.flatMap((g) => g.ratings);

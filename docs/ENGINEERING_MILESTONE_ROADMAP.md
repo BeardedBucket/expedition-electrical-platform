@@ -108,6 +108,36 @@ Keep deterministic offline operation and a no-provider build mandatory. For opti
 
 Require a new source-backed offer with the complete automatic baseline enabled and a trace to its dependent comparison. Report separately a new obligation, a changed outcome, a held observation and a masked restoration. Verify the fictional lifecycle across a restart without provider access. Carry the unresolved product, publication and installation premises into the single acceptance gate.
 
+## System Alternatives and Trade-off Exploration
+
+Schedule this dedicated milestone immediately after owner acceptance of PR #91,
+merge and successful post-merge main CI, before Phase 7. It adds no work or
+acceptance criterion to PR #91.
+
+Keep all qualified matches discoverable, including ties and materially different
+solutions. Rank recommendations only against explicit user priorities. Show the
+effect of each priority and let the user inspect competing choices. Test scalable
+enumeration against exhaustive small inventories and high-cardinality cases.
+Pagination, pruning and resource ceilings must preserve access to every valid
+choice. Expose incomplete searches and support continuation.
+
+After matching results, offer expandable **± alternatives**. Separate reductions
+in requirements and potential savings from expansions in capability. Keep
+electrically incompatible options and options awaiting qualification distinct
+from both. For every change, reevaluate engineering and cost across the whole
+dependent system, including ancillary equipment, wiring, protection, energy,
+thermal effects and any missing evidence. Show differences against the original
+requirements. Require explicit adoption of each changed requirement, preserve
+the original design and demonstrate exact restoration.
+
+Acceptance includes a smaller charger that reduces purchase cost and extends
+charge time, with the effect on mission readiness, and an inverter upgrade that
+lets previously staggered loads run simultaneously, with the resulting storage,
+surge and circuit requirements. Neither change may silently replace a match.
+Use fresh blind qualification under the existing freeze protocol and independent
+regression controls for ties, completeness, unavailable evidence, rejected
+combinations, adoption and restoration.
+
 ## Checkpoint progression
 
 Advance from the minimum project-relevant function through electrical connection, operation and fitted evidence. Name the unsound conclusion behind each mandatory input. Keep independent supported results visible and distinguish new conditional comparisons from closure of earlier decisions. Carry strict route, installation, verification and equipment obligations to the same gate.

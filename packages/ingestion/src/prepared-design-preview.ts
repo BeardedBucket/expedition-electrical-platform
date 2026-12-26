@@ -36,7 +36,9 @@ export function previewPreparedDesign(
           ...source,
           hold: group.retention_hold ?? 'Reference marking has no engineering role',
         };
-      const withdrawn = group.ratings.filter((r) => withdrawQuantities.includes(r.quantity));
+      const withdrawn = group.ratings.filter(
+        (r) => withdrawQuantities.includes(r.quantity) || comparison?.withdraw_ids?.includes(r.id),
+      );
       const ratings = group.ratings.filter((r) => !withdrawn.includes(r));
       if (
         !ratings.length &&

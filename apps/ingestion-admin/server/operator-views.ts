@@ -29,6 +29,7 @@ import {
   evaluateSemanticReviewCompletion,
   productionSemanticTargetContract,
   previewPreparedDesign,
+  reviewAgenda,
   projectionForPreparation,
   consumerReviewContext,
   preparedPublicationEvidence,
@@ -53,9 +54,46 @@ const valueAt = (data: unknown, path: string): unknown =>
 const safeUri = (uri: string | undefined) => (uri && /^https?:\/\//i.test(uri) ? uri : undefined);
 // Expose printed locators verbatim. The fallback acquisition metadata
 // field has no printed location. Don't present a store key as a passage.
+// One document can yield several extractions. Describe the transport
+// evidence once per capture, independently of candidate or fact counts.
+// This projection is never an executable profile or an approval input.
+function distributionContext(p: ReviewPreparation, digest: string) {
+  const c = p.captures.find((x) => artifactDigest(x) === digest);
+  if (!c) return {};
+  const receipt = c.source_provenance?.manufacturer_distribution;
+  const provenance = c.source_provenance?.publisher_observation;
+  const field = (o: unknown, key: string) => {
+    if (!o || typeof o !== 'object') return;
+    const v = (o as Record<string, unknown>)[key];
+    return typeof v === 'string' ? v : undefined;
+  };
+  return {
+    acquisition: {
+      manufacturer: p.intake.manufacturer,
+      order: p.intake.manufacturer_part_number,
+      requested: safeUri(c.requested_uri),
+      redirects:
+        c.redirect_chain?.map((h) => ({
+          from: safeUri(h.requested_uri),
+          to: safeUri(h.destination_uri),
+          status: h.response_status,
+        })) ?? [],
+      retained:
+        c.retention_status === 'retained' && !!c.snapshot && c.snapshot.digest === c.content_digest,
+      profile: field(receipt, 'profile_id'),
+      configuration: field(receipt, 'profile_digest'),
+      provenance: field(receipt, 'provenance_digest'),
+      review_source: field(receipt, 'observed_source_content_hash'),
+      scope: field(receipt, 'scope'),
+      component: field(provenance, 'canonical_component_id'),
+      verification: field(provenance, 'canonical_verification_snapshot'),
+    },
+  };
+}
 function publicationView(p: ReviewPreparation, job: IngestionJob) {
   return preparedPublicationEvidence(p).map((item) => ({
     model: item.model,
+    ...distributionContext(p, item.capture_digest),
     review: publicationReviewScope(job, item),
     distributor: item.distributor,
     capture_digest: item.capture_digest,
@@ -729,6 +767,7 @@ export const jobDetail = (
               inspect_pending: !local,
             });
             for (const g of plan.groups) {
+              g.agenda = reviewAgenda(g);
               if (!g.source_only) continue;
               const preview = plan.alternatives.find((a) => a.group === g.id);
               const suggestion = preview && 'proposal' in preview ? preview.proposal : undefined;

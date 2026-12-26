@@ -1029,6 +1029,14 @@ describe('operator HTTP API and durable DTO boundary', () => {
     expect((await service.createJob(intake)).state).toBe('created');
   });
 
+  it('requires an explicit absolute store for private retention and an explicit catalogue mode', () => {
+    expect(operatorConfiguration({})).not.toHaveProperty('snapshotRoot');
+    expect(() => operatorConfiguration({ INGESTION_SNAPSHOT_ROOT: 'relative' })).toThrow(
+      /absolute/,
+    );
+    expect(() => operatorConfiguration({ INGESTION_PDF_SCOPE: 'auto' })).toThrow(/Unsupported/);
+  });
+
   it('reloads reviewed distribution scopes, preserves old captures and fails closed on malformed replacements', async () => {
     const testRoot = await root();
     const config = operatorConfiguration({ INGESTION_REPOSITORY_ROOT: testRoot });

@@ -241,3 +241,19 @@ the cable basis. Neither establishes continuous use, interruption, recovery
 time, switching under load or actual position. Withdraw one use without
 dropping another, and withdraw the DC route when all owned services go.
 Repeat the positioned PDF, contact review and radial regressions.
+
+For `disconnect.marking.max_contact_voltage`, the isolator belongs to the
+input circuit. Compare its explicit working maximum against one applicable
+absolute, bidirectional DC marking on the proposed switch. Use the ordinary
+qualified-property contract. Keep the result provisional. Without that
+marking, retain requested continuity and withhold just this comparison.
+Test equal, exceeded and withdrawn ceilings, a different output voltage,
+AC labels, sibling models, adjacent continuation text and restoration.
+
+At product entry test the same bytes without catalogue support, pending
+inspection, eligible catalogue, excluded matching answers and independent
+reviewed profiles. Check each capture and exact extraction, profile
+withdrawal before writes, conflicting labels and complete publication text
+independently from local table ownership. Retest the fictional first admission
+and separate verification with an empty catalogue. Record the required
+human decisions separately from draft controls and elapsed test time.

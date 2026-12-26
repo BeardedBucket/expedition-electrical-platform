@@ -1,5 +1,31 @@
 # Local ingestion admin
 
+## Preparing a first publication
+
+Choose separate private job, batch, snapshot and canonical roots before
+starting the server. Only retain authorized publications. Without a snapshot
+root the operator can inspect captures. Start a fresh preparation after
+enabling retention. For a large order catalogue use the explicit PDF scope
+below, then restore the normal scope for general manuals.
+
+1. Check model, order, displayed publisher, issuer and printed edition against
+   the acquisition evidence. An unnumbered edition stays bound to these bytes.
+   Without an eligible citation or imprint, send the exact manufacturer,
+   domain and redirect evidence to the acquisition profile maintainer.
+2. The maintainer needs independent proof of control. Record the source and
+   observation hash under `provenance`, restrict domains and subdomains
+   to the reviewed scope and leave `strategies` empty for distribution alone.
+   Use the existing reviewed profile process. A proposed file, intake host or
+   comparison decision confers no authority. Prepare a new job after review.
+3. Open the applicable domain and function. Include the relevant assertions
+   individually or as a displayed set. Review conditions and competing
+   statements. Draft inclusion records no acceptance. Optional references
+   can remain outside the draft. Never discard restrictions.
+4. Review the exact facts and role. For protective equipment first review
+   markings, then decide the proposed application and review the new scope.
+   Product approval, write confirmation and independent engineering
+   verification each use their own content-bound step.
+
 Codex-prepared authored drafts also appear in the ordinary job overview, with
 field changes, original units and exact registered private source downloads.
 They remain unreviewed attachments, separate from the pending automatic candidate.
@@ -91,6 +117,8 @@ Environment variables are explicit; no secrets are required. Set them in the ter
 
 | Variable                    | Default                                                   | Purpose                                                             |
 | --------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
+| `INGESTION_SNAPSHOT_ROOT` | Unset | Absolute private path for explicit source retention. An unretained capture cannot be saved as an authored source. |
+| `INGESTION_PDF_SCOPE` | Unset | Use `catalogue_review` only for a fresh exact-order catalogue scan with publication checks. |
 | `INGESTION_REPOSITORY_ROOT` | Repository root relative to npm's workspace cwd (`../..`) | Locate versioned manufacturer profiles                              |
 | `INGESTION_JOB_ROOT`        | `<repository>/.local-ingestion/jobs`                      | Durable local jobs, ignored by Git                                  |
 | `INGESTION_BATCH_ROOT`      | `<repository>/.local-ingestion/batches`                   | Durable batch membership; must be separate from the job root        |

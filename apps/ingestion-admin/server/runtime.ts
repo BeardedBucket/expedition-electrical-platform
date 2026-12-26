@@ -1,8 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { isAbsolute, resolve, join } from 'node:path';
 import type { ComponentLibraryRecord } from '@expedition/engineering-core';
 import {
   HttpSourceCaptureAdapter,
+  LocalSnapshotStore,
+  type SourceCaptureAdapter,
   loadCanonicalCatalog,
   validateManufacturerAcquisitionProfile,
   type ManufacturerAcquisitionProfile,
@@ -26,6 +28,14 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
   const port = Number(env.INGESTION_API_PORT ?? 4318);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Invalid INGESTION_API_PORT.');
+  // Retaining third-party content requires an explicit private destination.
+  // Reject relative paths so changing the server cwd cannot redirect it.
+  const snapshotRoot = env.INGESTION_SNAPSHOT_ROOT;
+  if (snapshotRoot && !isAbsolute(snapshotRoot))
+    throw Error('INGESTION_SNAPSHOT_ROOT must be absolute.');
+  const catalogue = env.INGESTION_PDF_SCOPE;
+  if (catalogue && catalogue !== 'catalogue_review')
+    throw Error('Unsupported INGESTION_PDF_SCOPE.');
   const defaultJobRoot = join(repositoryRoot, '.local-ingestion', 'jobs');
   const defaultBatchRoot = join(repositoryRoot, '.local-ingestion', 'batches');
   return {
@@ -33,6 +43,8 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
     browserOrigin: env.INGESTION_ADMIN_ORIGIN ?? 'http://127.0.0.1:5174',
     port,
     repositoryRoot,
+    ...(snapshotRoot ? { snapshotRoot: resolve(snapshotRoot) } : {}),
+    ...(catalogue ? { pdfItemBudget: 'catalogue_review' as const } : {}),
     jobRoot: resolve(env.INGESTION_JOB_ROOT ?? defaultJobRoot),
     batchRoot: resolve(env.INGESTION_BATCH_ROOT ?? defaultBatchRoot),
     canonicalRoot: resolve(env.INGESTION_CANONICAL_ROOT ?? join(repositoryRoot, 'data/components')),
@@ -47,19 +59,29 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
 
 export async function createProductionOperatorService(
   config: ReturnType<typeof operatorConfiguration>,
+  transport?: SourceCaptureAdapter,
 ) {
   // Preserve the startup validation gate, but never retain the result as
   // authority across jobs. A reviewed domain can change or be withdrawn
   // while the operator is open. Reload once per acquisition, failing that
   // operation on an invalid catalog without rewriting earlier receipts.
   await loadReviewedProfiles(config.profileRoot);
-  const adapter = new HttpSourceCaptureAdapter();
+  const adapter = transport ?? new HttpSourceCaptureAdapter();
+  const loadProfiles = () => loadReviewedProfiles(config.profileRoot);
   const jobService = new IngestionJobService({
     store: new FileIngestionJobStore(config.jobRoot),
+    loadCurrentProfiles: loadProfiles,
     preparationRequest: async () => ({
+      pdf_item_budget: config.pdfItemBudget,
       adapter,
-      profiles: await loadReviewedProfiles(config.profileRoot),
-      policy: operatorPolicy,
+      profiles: await loadProfiles(),
+      policy: config.snapshotRoot
+        ? {
+            ...operatorPolicy,
+            retention_status: 'retained',
+            snapshot_store: new LocalSnapshotStore(config.snapshotRoot),
+          }
+        : operatorPolicy,
     }),
     loadReviewedPublisherCatalog: async () => {
       // Read once per new preparation so the attribution uses the current local

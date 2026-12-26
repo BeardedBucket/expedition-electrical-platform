@@ -204,6 +204,7 @@ export function requiresPublicationResolution(
 ) {
   const observation = capture.source_provenance?.publisher_observation;
   return (
+    !!(independentPublication && document.publication_text?.length) ||
     (independentPublication &&
       document.blocks.some(
         (b) =>
@@ -240,11 +241,35 @@ function issueEvidence(
   publicationReview: boolean,
   independentPublication: boolean,
 ) {
-  const lines = document.blocks.flatMap(({ kind, locator, content }) =>
-    kind === 'text_block' && locator.kind === 'pdf' && locator.path && content?.trim()
-      ? [{ locator, text: content.trim() }]
-      : [],
-  );
+  // An order-page scan can keep the complete text stream under the
+  // existing scan budget. It is deliberately invisible to technical
+  // qualifiers. Historical segmented runs have no such stream.
+  const stream =
+    independentPublication &&
+    document.publication_text?.length &&
+    document.diagnostics?.some((d) => d.code === 'order_pages_only') &&
+    document.diagnostics.every((d) =>
+      ['order_pages_only', 'partial_table_extraction', 'table_extraction_unsupported'].includes(
+        d.code,
+      ),
+    )
+      ? document.publication_text
+      : undefined;
+  const lines = stream
+    ? stream.map(([page, ordinal, text]) => ({
+        text,
+        locator: {
+          kind: 'pdf' as const,
+          page,
+          ordinal,
+          path: '/pdf/page/' + page + '/text/' + ordinal,
+        },
+      }))
+    : document.blocks.flatMap(({ kind, locator, content }) =>
+        kind === 'text_block' && locator.kind === 'pdf' && locator.path && content?.trim()
+          ? [{ locator, text: content.trim() }]
+          : [],
+      );
   const evidence: Witness[] = [];
   const witness = (role: string, line: (typeof lines)[number]) => {
     evidence.push({ role, locator: line.locator.path!, text: line.text });
@@ -493,7 +518,7 @@ function issueEvidence(
   const editionUnclear = issues.length > 0;
   if (editions.size > 1)
     issues.push('Competing edition declarations require a scoped publication review.');
-  const complete = hasCompletePdfText(document);
+  const complete = !!stream || hasCompletePdfText(document);
   if (!complete) issues.push('Incomplete PDF text cannot exclude another issuer or edition.');
   const match =
     complete && controlled
@@ -680,6 +705,39 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
         text: String(receipt.profile_id),
       });
 
+    const page = p?.distribution_page_declaration;
+    let competingOrganization = false;
+    if (
+      independentPublication &&
+      reviewed &&
+      object(page) &&
+      typeof page.publisher === 'string' &&
+      object(page.publisher_observation)
+    ) {
+      const witness = page.publisher_observation;
+      if (typeof witness.locator === 'string')
+        evidence.push({
+          role: String(page.publisher_basis),
+          locator: witness.locator,
+          text: page.publisher,
+        });
+      competingOrganization =
+        page.publisher_basis === 'source_declared_organization' &&
+        !equivalent(page.publisher, intake.manufacturer) &&
+        (!declared || !equivalent(page.publisher, declared));
+      if (competingOrganization)
+        issues.push(
+          'The page declares a different organization from the manufacturer and reviewed distributor.',
+        );
+      if (typeof witness.product_binding_issue === 'string') {
+        issues.push(witness.product_binding_issue);
+        evidence.push({
+          role: 'product_binding_issue',
+          locator: String(witness.product_binding_locator),
+          text: witness.product_binding_issue,
+        });
+      }
+    }
     let label: string | undefined;
     if (declared) {
       const locator = typeof o?.locator === 'string' ? o.locator : '/source_provenance/publisher';
@@ -771,6 +829,7 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
       issues.push('Bind this issuer statement to an unambiguous printed edition.');
     const conflicting = independentPublication
       ? !!(
+          competingOrganization ||
           details?.contradictory ||
           details?.competingEditions ||
           editionConflict ||

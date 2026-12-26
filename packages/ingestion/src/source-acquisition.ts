@@ -403,7 +403,7 @@ function productPublication(
  * only. Existing source officiality, fact qualification and review still run. */
 function publisherFromReviewedPublication(
   capture: ProductionSourceCaptureResult,
-  request: SourceAcquisitionRequest,
+  request: Omit<SourceAcquisitionRequest, 'adapter'>,
 ): ProductionSourceCaptureResult {
   const { artifact } = capture;
   const catalog = request.reviewed_publisher_catalog;
@@ -416,6 +416,19 @@ function publisherFromReviewedPublication(
     !/^sha256:[a-f0-9]{64}$/.test(artifact.content_digest)
   )
     return capture;
+  // An exact publication reference attests the final URL, never an
+  // arbitrary redirector. Cross-origin delivery needs reviewed domains.
+  if (request.independent_publication) {
+    let current = artifact.requested_uri;
+    const origin = URL.parse(artifact.final_uri);
+    if (origin?.protocol !== 'https:') return capture;
+    for (const hop of artifact.redirect_chain ?? []) {
+      if (hop.requested_uri !== current || URL.parse(current)?.origin !== origin.origin)
+        return capture;
+      current = hop.destination_uri;
+    }
+    if (current !== artifact.final_uri) return capture;
+  }
   const { intake } = request;
   const key = (value: string | null | undefined) => value?.trim().toLowerCase() || undefined;
   const manufacturerRecords = catalog.filter(
@@ -628,7 +641,7 @@ const candidateOfficiality = (uri: string, policy: DomainPolicy): SourceOfficial
 function bindReviewedDistribution(
   result: ProductionSourceCaptureResult,
   profile: ManufacturerAcquisitionProfile | undefined,
-  request: SourceAcquisitionRequest,
+  request: Omit<SourceAcquisitionRequest, 'adapter'>,
   policy: DomainPolicy,
 ): ProductionSourceCaptureResult {
   const c = result.artifact;
@@ -654,6 +667,14 @@ function bindReviewedDistribution(
     target = hop.destination_uri;
   }
   if (!allowed(target) || target !== c.final_uri) return result;
+  // The transport label was populated before reading HTML. Inspect the
+  // original page as well. Distribution cannot erase a competing identity.
+  const declared = result.source?.media_type?.includes('html')
+    ? sourceDeclaredPublisher(
+        { ...result, artifact: { ...c, source_provenance: {} } },
+        request.intake,
+      ).artifact.source_provenance
+    : undefined;
   const receipt = {
     profile_id: profile.id,
     profile_digest: manufacturerAcquisitionProfileDigest(profile),
@@ -670,9 +691,60 @@ function bindReviewedDistribution(
     ...result,
     artifact: {
       ...c,
-      source_provenance: { ...c.source_provenance, manufacturer_distribution: receipt },
+      source_provenance: {
+        ...c.source_provenance,
+        manufacturer_distribution: receipt,
+        ...(declared?.publisher ? { distribution_page_declaration: declared } : {}),
+      },
     },
   };
+}
+
+/** Recheck a new action without touching historical jobs or re-fetching
+ * sources. Only the same resolver can renew its receipt. A different kind
+ * of authority requires new preparation even when labels are identical. */
+export function currentPublicationMandate(
+  capture: ProductionSourceCaptureResult,
+  intake: ProductIntake,
+  profiles: readonly ManufacturerAcquisitionProfile[],
+  catalog: SourceAcquisitionRequest['reviewed_publisher_catalog'],
+) {
+  const p = capture.artifact.source_provenance;
+  if (!p) return true;
+  if (p.manufacturer_distribution) {
+    const resolved = resolveManufacturerAcquisitionProfile(profiles, intake);
+    if (resolved.status !== 'resolved') return false;
+    const { manufacturer_distribution, ...rest } = p;
+    const renewed = bindReviewedDistribution(
+      { ...capture, artifact: { ...capture.artifact, source_provenance: rest } },
+      resolved.profile,
+      { intake, independent_publication: true },
+      profilePolicy(intake, resolved.profile),
+    );
+    const mandate = renewed.artifact.source_provenance?.manufacturer_distribution;
+    return !!mandate && artifactDigest(mandate) === artifactDigest(manufacturer_distribution);
+  }
+  if (String(p.publisher_basis).startsWith('reviewed_canonical_publication.')) {
+    const { publisher, publisher_observation, publisher_basis, ...rest } = p;
+    const renewed = publisherFromReviewedPublication(
+      { ...capture, artifact: { ...capture.artifact, source_provenance: rest } },
+      {
+        intake,
+        independent_publication: true,
+        reviewed_publisher_catalog: catalog,
+        reviewed_publisher_exact_model: true,
+        reviewed_publisher_source_lineage: true,
+        review_publication: true,
+      },
+    ).artifact.source_provenance;
+    return (
+      !!renewed?.publisher_observation &&
+      renewed.publisher === publisher &&
+      renewed.publisher_basis === publisher_basis &&
+      artifactDigest(renewed.publisher_observation) === artifactDigest(publisher_observation)
+    );
+  }
+  return true;
 }
 
 const roleFromText = (

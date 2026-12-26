@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   validateAuthoredReviewRequest,
+  currentPublicationMandate,
+  type ManufacturerAcquisitionProfile,
   validateProtectionSourceRevision,
   makeAuthoredReviewEvent,
   authoredReviewSnapshot,
@@ -308,6 +310,7 @@ export interface IngestionRuntimeDependencies {
   readonly preparationRequest: (
     intake: ProductIntake,
   ) => PreparationRequest | Promise<PreparationRequest>;
+  readonly loadCurrentProfiles?: () => Promise<readonly ManufacturerAcquisitionProfile[]>;
   readonly loadReviewedPublisherCatalog?: () => Promise<
     ProductionIngestWorkflowRequest['reviewed_publisher_catalog']
   >;
@@ -501,6 +504,64 @@ export class IngestionJobService {
       return updated;
     });
   }
+  // The canonical and profile directories are mutable outside the store CAS.
+  // Snapshot each once per decision. Retractions and historical reads do
+  // not require renewed authority. Scope this check to cited publications
+  // so changes to unrelated companions do not defeat an independent draft.
+  private async requireCurrentAttribution(
+    preparations: readonly ProductionIngestWorkflowResult[],
+    proposal?: AuthoredDraftProposal,
+  ) {
+    const captures = preparations.flatMap((preparation) => {
+      const a = preparation.acquisition;
+      if (!a) return [];
+      return [a.seed_capture, ...a.candidates.flatMap((c) => (c.capture ? [c.capture] : []))]
+        .filter(
+          (c) =>
+            !proposal ||
+            proposal.draft.sources.some(
+              (s) =>
+                s.content_digest === c.artifact.content_digest &&
+                s.url === c.artifact.final_uri &&
+                s.retrieved_at === c.artifact.retrieved_at,
+            ),
+        )
+        .map((c) => ({ c, intake: preparation.intake }));
+    });
+    const { loadCurrentProfiles, loadReviewedPublisherCatalog } = this.dependencies;
+    const checkProfiles = captures.some(
+      ({ c }) => !!c.artifact.source_provenance?.manufacturer_distribution,
+    );
+    const checkCatalog = captures.some(({ c }) =>
+      String(c.artifact.source_provenance?.publisher_basis).startsWith(
+        'reviewed_canonical_publication.',
+      ),
+    );
+    if (!checkCatalog && !checkProfiles) return;
+    const request =
+      (checkProfiles && !loadCurrentProfiles) || (checkCatalog && !loadReviewedPublisherCatalog)
+        ? await this.dependencies.preparationRequest(captures[0]!.intake)
+        : undefined;
+    const profiles = checkProfiles
+      ? loadCurrentProfiles
+        ? await loadCurrentProfiles()
+        : request?.profile
+          ? [request.profile]
+          : request?.profiles
+      : undefined;
+    const catalog = checkCatalog
+      ? loadReviewedPublisherCatalog
+        ? await loadReviewedPublisherCatalog()
+        : request?.reviewed_publisher_catalog
+      : undefined;
+    for (const { c, intake } of captures) {
+      if (!currentPublicationMandate(c, intake, profiles ?? [], catalog))
+        throw new JobStoreConflictError(
+          'Publication authority changed or cannot be re-established. Prepare the source again before continuing.',
+        );
+    }
+  }
+
   async reviewAuthoredFacts(id: string, raw: unknown): Promise<IngestionJob> {
     // Own JSON intent before awaiting locks/reads. This is the ordinary store's
     // CAS transaction, not a second worksheet or a mutation of the author import.
@@ -534,6 +595,8 @@ export class IngestionJobService {
           409,
           'This authored source preparation is no longer the active editable review.',
         );
+      if (request.decisions.some((d) => d.outcome === 'accept' || d.outcome === 'correct'))
+        await this.requireCurrentAttribution(entry.supporting_preparations, entry.proposal);
       let event: AuthoredFactReviewEvent;
       try {
         // The human may correct the interpretation of a retained passage.
@@ -832,6 +895,7 @@ export class IngestionJobService {
       supporting.push(...active.supporting_preparations);
     }
     const validated = validateAuthoredDraftProposal(proposal, job.preparation, supporting);
+    await this.requireCurrentAttribution([job.preparation, ...supporting], validated);
     if (
       comparisons.some(
         ({ draft }) =>
@@ -1483,6 +1547,9 @@ export class IngestionJobService {
       throw new JobStoreConflictError('Authored admission job version is stale');
     if (job.state !== 'review_ready' || job.approval || job.finalization_request)
       throw Error('Authored admission preview requires an unapproved review-ready job');
+    const current = job.authored_draft_imports?.at(-1);
+    if (current)
+      await this.requireCurrentAttribution(current.supporting_preparations, current.proposal);
     return previewAuthoredAdmission(
       this.authoredAdmissionInput(job, {
         ...request,
@@ -1508,6 +1575,13 @@ export class IngestionJobService {
         throw new Error(`Cannot approve job in state ${job.state}.`);
       const issues = validateProductionApproval(approval);
       if (issues.length) throw new Error(`Invalid production approval: ${issues.join('; ')}`);
+      if (approval.decision === 'approved') {
+        const entry = authored ? job.authored_draft_imports?.at(-1) : undefined;
+        await this.requireCurrentAttribution(
+          entry?.supporting_preparations ?? [job.preparation],
+          entry?.proposal,
+        );
+      }
       if (authored) {
         assertAuthoredAdmissionRequest(authored);
         authored.fact_usage_basis = 'selected-engineering-facts.v1';
@@ -2115,6 +2189,11 @@ export class IngestionJobService {
       // Reconstruct and validate before consuming the one-shot finalization. The
       // approval's old CAS was checked when it was saved. The new CAS below
       // protects finalization and the proposal/history snapshots still bind replay.
+      const entry = job.authored_admission ? job.authored_draft_imports?.at(-1) : undefined;
+      await this.requireCurrentAttribution(
+        entry?.supporting_preparations ?? [job.preparation],
+        entry?.proposal,
+      );
       const authored = job.authored_admission
         ? promoteAuthoredAdmission(
             this.authoredAdmissionInput(job, job.authored_admission),

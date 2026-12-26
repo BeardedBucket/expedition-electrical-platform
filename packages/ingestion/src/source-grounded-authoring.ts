@@ -167,9 +167,18 @@ export function validateAuthoredDraftProposal(
       const proof = s.issuer_binding ?? s.site_label_binding;
       const anchor =
         proof && prep.qualified_facts.find((f) => artifactDigest(f) === proof.fact_digest);
-      const row = anchor ? publicationFor(anchor, candidates) : candidates[0];
+      // A reviewed distributor may support a structured HTML extraction
+      // alongside the visible page. Bind the exact extraction already named
+      // in the source receipt. Never accept the first matching URL alone.
+      const row = anchor
+        ? publicationFor(anchor, candidates)
+        : s.distribution_binding
+          ? candidates.find(
+              (item) => artifactDigest(item) === s.distribution_binding?.publication_digest,
+            )
+          : candidates[0];
       if (
-        (anchor || s.publication_pending) &&
+        (anchor || s.distribution_binding || s.publication_pending) &&
         candidates.some(
           (c) =>
             c.publisher !== row?.publisher ||

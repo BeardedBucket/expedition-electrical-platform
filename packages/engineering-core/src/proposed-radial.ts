@@ -382,18 +382,23 @@ export function planRadialService(
         evidence: [record.id, found.configuration!, service.assumption_id],
       });
     }
-    if (tentative(record)) {
-      const side = id.startsWith('input-') ? service.input : service.output;
-      const facts = record.engineering_profile!.source_specification!.facts;
-      // These are two arithmetic relations to published markings. Neither
-      // proves protective operation or sizing. Keep both stable on withdrawal.
-      for (const [q, requested, unit] of [
-        ['nominal_current', side?.budget_a, 'A'],
-        ['voltage_rating', side?.working_voltage_v?.max, 'V'],
-      ] as const) {
+    const contact = kind === 'disconnect' && record.verification_status === 'unverified';
+    if (contact || tentative(record)) {
+      const side = contact || id.startsWith('input-') ? service.input : service.output;
+      const facts = record.engineering_profile?.source_specification?.facts ?? [];
+      // Compare the proposed input isolator to the input circuit, never the
+      // converted output. These relations to published markings do not
+      // prove protective operation or sizing. Keep them stable on withdrawal.
+      for (const [q, requested, unit] of contact
+        ? ([['max_contact_voltage', side?.working_voltage_v?.max, 'V']] as const)
+        : ([
+            ['nominal_current', side?.budget_a, 'A'],
+            ['voltage_rating', side?.working_voltage_v?.max, 'V'],
+          ] as const)) {
         const rows = facts.filter(
           (f) =>
-            f.quantity === q && (f.electrical_domain === domain || f.electrical_domain === 'none'),
+            f.quantity === q &&
+            (f.electrical_domain === domain || (!contact && f.electrical_domain === 'none')),
         );
         const f = rows.length === 1 ? rows[0] : undefined;
         const ceiling = f?.normalized.value;
@@ -401,6 +406,9 @@ export function planRadialService(
           typeof ceiling === 'number' &&
           requested !== undefined &&
           !!f &&
+          f.normalized.unit === unit &&
+          (!contact ||
+            (f.direction === 'bidirectional' && f.mode === 'all' && f.basis === 'absolute')) &&
           !f.conditions.length &&
           qualifyEngineeringProperty(f, 'functional-v1').typed;
         decisions.push({
@@ -419,15 +427,16 @@ export function planRadialService(
           evidence: [record.id, ...rows.map((row) => row.id), service.assumption_id],
         });
       }
-      decisions.push({
-        id: id + '.application',
-        truth: 'UNKNOWN',
-        reason:
-          kind === 'fuse_holder'
-            ? 'Confirm passive application, combination rating and actual seating separately.'
-            : 'Require reviewed application, polarity and interruption or clearing evidence. A proposed contact has no protective performance authority.',
-        evidence: [record.id],
-      });
+      if (!contact)
+        decisions.push({
+          id: id + '.application',
+          truth: 'UNKNOWN',
+          reason:
+            kind === 'fuse_holder'
+              ? 'Confirm passive application, combination rating and actual seating separately.'
+              : 'Require reviewed application, polarity and interruption or clearing evidence. A proposed contact has no protective performance authority.',
+          evidence: [record.id],
+        });
     }
     return found;
   }

@@ -121,7 +121,7 @@ export const cataloguePdfLimits = (
 export interface ProductionIngestWorkflowRequest {
   /** Explicit operator/backend resource choice for a new PDF preparation.
    * Never switch on automatically after a partial result. */
-  readonly pdf_item_budget?: 'catalogue' | 'order_pages';
+  readonly pdf_item_budget?: 'catalogue' | 'order_pages' | 'catalogue_review';
   readonly intake: ProductIntake;
   readonly source_resolution?: SourceAcquisitionRequest['source_resolution'];
   readonly adapter: SourceCaptureAdapter;
@@ -314,10 +314,12 @@ export const prepareProductionIngestReview = async (
     // density with headroom. Keep byte, page and total-text limits unchanged.
     const document = await extractDocumentAsync(item.capture.source, {
       ...cataloguePdfLimits(request.pdf_item_budget, item.capture.source.media_type),
-      ...(request.pdf_item_budget === 'order_pages' &&
+      ...((request.pdf_item_budget === 'order_pages' ||
+        request.pdf_item_budget === 'catalogue_review') &&
       publicationAuthority &&
       item.capture.source.media_type?.includes('pdf')
         ? {
+            retain_publication_text: request.pdf_item_budget === 'catalogue_review',
             order_page_key: request.intake.manufacturer_part_number ?? request.intake.product_model,
           }
         : {}),

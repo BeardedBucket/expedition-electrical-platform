@@ -2,6 +2,7 @@ import { it, expect, describe } from 'vitest';
 import { resolve } from 'node:path';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
 import { proposeElectricalDesign, type ProposedDesignRequest } from '../src/proposed-design.js';
+import { syntheticFunctionalProduct } from './fixtures/operational-products.js';
 import { singleStorageInterface } from '../src/system-option-construction.js';
 
 // Product allow-list only. No selected IDs, port names, path, route or instance
@@ -139,6 +140,48 @@ describe('ordinary protected conversion request', () => {
     expect(option(opened).radial?.decisions).toContainEqual(
       expect.objectContaining({ id: 'disconnect.requested_continuity', truth: 'NO' }),
     );
+    // Independent synthetic switch voltage. The load side is only 12 V.
+    // Carry and live switching remain unsupported at every voltage.
+    const sw = opened.equipment[3]!;
+    for (const [ceiling, expected] of [
+      [29.2, 'YES'],
+      [29, 'NO'],
+      [undefined, 'UNKNOWN'],
+      [29.2, 'YES'],
+    ] as const) {
+      const facts =
+        ceiling === undefined
+          ? []
+          : [
+              {
+                quantity: 'max_contact_voltage',
+                unit: 'V',
+                value: ceiling,
+                basis: 'absolute' as const,
+                direction: 'bidirectional' as const,
+              },
+            ];
+      const product = syntheticFunctionalProduct('disconnect', facts);
+      opened.equipment[3] = {
+        ...sw,
+        record: {
+          ...sw.record!,
+          id: product.id,
+          model: product.model,
+          manufacturer: product.manufacturer,
+          source_refs: product.source_refs,
+          engineering_profile: product.engineering_profile,
+        },
+      };
+      const checks = option(opened).radial!.decisions;
+      expect(checks).toContainEqual(
+        expect.objectContaining({ id: 'disconnect.marking.max_contact_voltage', truth: expected }),
+      );
+      expect(checks).toContainEqual(
+        expect.objectContaining({ id: 'disconnect.requested_continuity', truth: 'NO' }),
+      );
+    }
+    opened.equipment[3] = sw;
     opened.equipment[1] = await position('littelfuse.klkd015-t');
     expect(option(opened).radial?.decisions).toContainEqual(
       expect.objectContaining({ id: 'input-protection', truth: 'NO' }),

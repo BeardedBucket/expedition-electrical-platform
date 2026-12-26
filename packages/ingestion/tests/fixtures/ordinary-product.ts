@@ -26,6 +26,8 @@ export async function prepareHtmlProduct(
     heading?: string;
     list: readonly (readonly [string, string])[];
     additional?: string;
+    distributor?: string;
+    organization?: string;
   },
 ) {
   const uri = 'https://panels.example.test/specification';
@@ -54,10 +56,27 @@ export async function prepareHtmlProduct(
     : '';
   const text = `<html><body><main><h1>${publication?.heading ?? model}</h1>${table}${specifications}${publication?.additional ?? ''}</main>
     <script type="application/ld+json">${JSON.stringify(data)}</script>
-    <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
+    <script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: publication?.organization ?? manufacturer, url: 'https://panels.example.test/' })}</script></body></html>`;
   const bytes = new TextEncoder().encode(text);
   const prepared = await prepareProductionIngestReview({
     preparation_revision: revision,
+    ...(publication?.distributor
+      ? {
+          profile: {
+            schema_version: '1.2',
+            id: 'fixture.profile',
+            manufacturer,
+            publisher: publication.distributor,
+            profile_status: 'reviewed' as const,
+            official_domains: ['panels.example.test'],
+            strategies: [],
+            provenance: {
+              source_artifact: 'Synthetic review',
+              observed_source_content_hash: 'sha256:' + '0'.repeat(64),
+            },
+          },
+        }
+      : {}),
     intake: {
       schema_version: '1.0',
       artifact_kind: 'product_intake',

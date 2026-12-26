@@ -401,6 +401,8 @@ export interface DocumentExtractionArtifact {
   readonly observed_media_type?: string;
   readonly title?: string;
   readonly page_count?: number;
+  /** Page, PDF item ordinal and literal. Publication attribution only. */
+  readonly publication_text?: readonly (readonly [number, number, string])[];
   readonly status: DocumentExtractionStatus;
   readonly capability_state: DocumentCapabilityState;
   readonly remediation_state: DocumentRemediationState;
@@ -534,6 +536,7 @@ export const buildDocumentExtractionArtifact = (
     observed_media_type: document.source.media_type,
     title: document.title,
     page_count: document.page_count,
+    ...(document.publication_text ? { publication_text: document.publication_text } : {}),
     diagnostics: document.diagnostics,
     blocks: document.blocks,
   });
@@ -548,6 +551,7 @@ export const buildDocumentExtractionArtifact = (
       : {}),
     ...(document.source.media_type ? { observed_media_type: document.source.media_type } : {}),
     ...(document.title ? { title: document.title } : {}),
+    ...(document.publication_text ? { publication_text: document.publication_text } : {}),
     ...(document.page_count !== undefined ? { page_count: document.page_count } : {}),
     status,
     capability_state,
@@ -1278,6 +1282,32 @@ export const validateDocumentExtraction = (
         issues.push(`${path}.${name} must be a positive integer`);
     }
   };
+  if (artifact.publication_text) {
+    const stream = artifact.publication_text;
+    if (
+      !Array.isArray(stream) ||
+      !stream.length ||
+      !artifact.diagnostics?.some((d) => d.code === 'order_pages_only') ||
+      stream.some(
+        (row, i) =>
+          !Array.isArray(row) ||
+          row.length !== 3 ||
+          !Number.isSafeInteger(row[0]) ||
+          row[0] < 1 ||
+          row[0] > (artifact.page_count ?? 0) ||
+          !Number.isSafeInteger(row[1]) ||
+          row[1] < 1 ||
+          typeof row[2] !== 'string' ||
+          !row[2].trim() ||
+          (i > 0 &&
+            (row[0] < stream[i - 1]?.[0] ||
+              (row[0] === stream[i - 1]?.[0] && row[1] <= stream[i - 1]?.[1]))),
+      )
+    )
+      issues.push(
+        'Expected an ordered catalogue publication stream with exact PDF page and ordinal.',
+      );
+  }
   if (artifact.artifact_kind !== 'document_extraction') {
     issues.push('document extraction artifact_kind must be document_extraction');
   }

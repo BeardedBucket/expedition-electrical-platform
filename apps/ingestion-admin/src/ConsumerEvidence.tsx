@@ -177,12 +177,54 @@ export function PublicationSummary({
         <br />
         {p.content_digest}
       </p>
-      {p.evidence.map((entry, i) => (
-        <div key={i}>
-          <small>{words(entry.role)}</small>
-          <Passages entries={[entry]} />
-        </div>
-      ))}
+      {p.issue &&
+        p.distribution === 'submitted_source' &&
+        p.publication_authority?.basis === 'unresolved' && (
+          <p>
+            Can an independent reviewer establish the issuer for these bytes, or document
+            manufacturer control of the acquisition and each redirect? Record domain proof in the
+            reviewed acquisition profile, then prepare again. A comparison disposition cannot grant
+            distribution or technical authority.
+          </p>
+        )}
+      {p.acquisition && (
+        <details>
+          <summary>
+            Acquisition evidence · {p.acquisition.manufacturer} · {p.acquisition.order ?? p.model} ·{' '}
+            {p.acquisition.retained ? 'snapshot retained' : 'retention missing'}
+          </summary>
+          <p>Requested {p.acquisition.requested}</p>
+          {p.acquisition.redirects.map((r, i) => (
+            <p key={i}>
+              {r.status} · {r.from} → {r.to}
+            </p>
+          ))}
+          <p>
+            Received {p.uri} · {p.capture_digest}
+          </p>
+          {p.acquisition.profile && (
+            <p>
+              Reviewed profile {p.acquisition.profile} · {words(p.acquisition.scope ?? '')} ·
+              Configuration {p.acquisition.configuration} · Provenance {p.acquisition.provenance} ·
+              Original domain witness {p.acquisition.review_source}
+            </p>
+          )}
+          {p.acquisition.component && (
+            <p>
+              Publisher reference only · {p.acquisition.component} · {p.acquisition.verification}
+            </p>
+          )}
+        </details>
+      )}
+      <details>
+        <summary>Publication evidence · {p.evidence.length} witnesses</summary>
+        {p.evidence.map((entry, i) => (
+          <div key={i}>
+            <small>{words(entry.role)}</small>
+            <Passages entries={[entry]} />
+          </div>
+        ))}
+      </details>
     </details>
   );
 }

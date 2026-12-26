@@ -217,6 +217,8 @@ export interface ExtractedDocument {
   readonly warnings: readonly CaptureIssue[];
   readonly diagnostics?: readonly ExtractionDiagnostic[];
   readonly page_count?: number;
+  /** Page, PDF item ordinal and literal. Publication attribution only. */
+  readonly publication_text?: readonly (readonly [number, number, string])[];
   readonly extractor?: string;
   readonly extractor_version?: string;
 }

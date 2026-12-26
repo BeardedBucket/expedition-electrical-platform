@@ -33,6 +33,7 @@ type Port = NonNullable<SourceGroundedDraft['ports']>[number];
 type Role = NonNullable<SourceGroundedDraft['product']['role_proposal']>['product_role'];
 type Rating = ReturnType<typeof preparedEngineeringRatings>[number];
 export interface PreparedConsumerGroup {
+  agenda?: ReturnType<typeof reviewAgenda>;
   retention_hold?: string;
   source_only?: boolean;
   contact_preview?: string;
@@ -66,6 +67,47 @@ export interface PreparedConsumerGroup {
     electrical_interface?: NonNullable<SourceGroundedFact['scope']>['electrical_interface'];
   }[];
 }
+/** Presentation groups only. They select exact statements for a draft.
+ * Neither project applicability nor approval can be inferred from a group.
+ * Contact evidence is source-only until its separate interpretation. */
+export function reviewAgenda(group: PreparedConsumerGroup) {
+  type Kind =
+    'function' | 'electrical' | 'association' | 'conditional' | 'installation' | 'reference';
+  const sections = new Map<string, { kind: Kind; domain: string; ids: string[] }>();
+  for (const row of group.ratings) {
+    const q = row.quantity;
+    const kind: Kind =
+      row.basis === 'installation'
+        ? 'installation'
+        : group.source_only &&
+            [
+              'device_function',
+              'fuse_class',
+              'holder_geometry',
+              'occupied_poles',
+              'protected_poles',
+              'voltage_rating',
+            ].includes(q)
+          ? 'function'
+          : group.source_only && ['recommended_fuse_series', 'fuse_series'].includes(q)
+            ? 'association'
+            : group.source_only && q === 'nominal_current'
+              ? 'electrical'
+              : group.source_only
+                ? 'reference'
+                : row.conditions.length || row.requires_port
+                  ? 'conditional'
+                  : row.use === 'reference'
+                    ? 'reference'
+                    : 'electrical';
+    const key = kind + ':' + row.domain;
+    const section = sections.get(key) ?? { kind, domain: row.domain, ids: [] as string[] };
+    section.ids.push(row.id);
+    sections.set(key, section);
+  }
+  return [...sections.values()];
+}
+
 export interface ConsumerDraftRequest {
   /** An additive edit creates a new review scope. No prior decision transfers. */
   acknowledge_rereview?: true;
@@ -321,7 +363,8 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
   if (['charge_power_limit', 'rated_discharge_current', 'rated_charge_current'].includes(q))
     return role === 'solar_charge_controller';
   if (['tested_capacity', 'discharge_current'].includes(q)) return role === 'battery';
-  if (q === 'contact_current' || q === 'timed_contact_current') return role === 'disconnect';
+  if (q === 'contact_current' || q === 'max_contact_voltage' || q === 'timed_contact_current')
+    return role === 'disconnect';
   if (q === 'supply_voltage_ceiling') return role === 'distribution_panel';
   if (row.meaning.review === 'nominal_dc_side')
     return role === 'charger' || role === 'dc_dc_converter';
@@ -523,6 +566,8 @@ export function preparedConsumerGroups(
  * the version-checked job instead of accepting client-supplied values. */
 export interface InterpretationComparison {
   inspect_pending?: boolean;
+  /** Withhold one exact row in read-only comparisons, never its siblings. */
+  withdraw_ids?: readonly string[];
   replay?: LocalInterpretation;
   /** Read-only ablation. Suppress only the automatic nomination, never the
    * evidence validator or the ordinary version-checked write boundary. */

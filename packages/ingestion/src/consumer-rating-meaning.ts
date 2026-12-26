@@ -44,6 +44,8 @@ export const scopeQuestions = {
     'Retain the printed schedule and its conditions for comparison only. Operational use requires a separately supported duty, measurement basis and applicable interface.',
   converter_plate:
     'Confirm the printed DC output marking for this column. Which loaded duty, input voltage, orientation, temperature and altitude does the derating graph support? Keep continuous use withheld.',
+  switch_voltage:
+    'Does this maximum apply to the single DC contact for this exact switch? Check the following text for restrictions. No carry, breaking or installation rating follows.',
   contact_plate:
     'Confirm only the single-circuit DC contact marking. The cable basis, contact stack, thermal conditions and operating configuration require separate evidence.',
   converter_window:
