@@ -439,6 +439,7 @@ export function compileEngineeringEvidence(
           doc.blocks,
           preparation.intake.product_model,
           preparation.intake.manufacturer_part_number,
+          doc,
         );
         if (compact && compact.role === scope.role) {
           const envelope = declarationEnvelope(

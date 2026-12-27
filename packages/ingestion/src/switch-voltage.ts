@@ -71,18 +71,33 @@ export function contactPlate(doc: DocumentExtractionArtifact, model: string) {
       return;
   }
   const rest = items.slice(index + 2);
-  const end = rest.findIndex(
-    (x, i) =>
-      x.height > label.height &&
-      x.x === label.x &&
-      rest[i + 1] !== undefined &&
-      rest[i + 1]!.height < x.height &&
-      rest[i + 1]!.y < x.y,
-  );
+  // Positive evidence of another subject must accompany the heading.
+  // Font metrics locate a row. They cannot detach an operating condition.
+  const end = rest.findIndex((x, i) => {
+    const next = rest[i + 1];
+    if (!next || x.x !== label.x || next.y >= x.y) return false;
+    const section = rest.slice(i + 1);
+    // A detached voltage note remains material even beyond an otherwise
+    // valid section break. Never consume a following model's limit as ours.
+    if (
+      section.some((t) =>
+        /\b(?:voltage|vdc|open|closed|only|no load|operating limits?)\b/i.test(t.text),
+      )
+    )
+      return false;
+    if (/^(?:agency specifications|certifications|approvals):?$/i.test(x.text))
+      return section.some((t) => /\b(?:listed|certified|requirements)\b/i.test(t.text));
+    if (/^dimensions:?$/i.test(x.text))
+      return /(?:\b(?:width|height|depth)\b|\d\s*(?:mm|inches)\b)/i.test(next.text);
+    return (
+      /^installation(?: instructions)?:?$/i.test(x.text) &&
+      section.some((t) => /\b(?:cables?|wires?|mounting|terminals?)\b/i.test(t.text))
+    );
+  });
   const tail = end < 0 ? rest : rest.slice(0, end);
   // Regulatory predicates describe the device, not operating points.
   // An isolated suffix without its predicate is not a new row.
-  const after = rest.slice(end + 1);
+  const after = end < 0 ? [] : rest.slice(end + 1);
   const compliance =
     tail.length > 0 &&
     tail.every(

@@ -22,6 +22,7 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       voltage?: string,
       tail: string[] = [],
       sparse = false,
+      heading = 8,
     ) => {
       const rows = [
         ...(sparse
@@ -47,7 +48,7 @@ it('preserves the other DC witness when a timed or continuous contact marking is
                 [300, 640 - i * 20, 8, v!],
               ] as const,
           ),
-          ...tail.map((line, i) => [40, 560 - 15 * i, 8, line] as const),
+          ...tail.map((line, i) => [40, 560 - 15 * i, i === 0 ? heading : 8, line] as const),
           [40, 500, 10, 'Installation'],
           [40, 480, 8, '*'],
           [40, 460, 8, 'Reducing cable sizes will reduce current ratings'],
@@ -79,6 +80,47 @@ it('preserves the other DC witness when a timed or continuous contact marking is
       if (p.status !== 'review_ready') throw Error('unavailable');
       return (drop: string[] = []) => previewPreparedDesign(p, drop, { inspect_pending: true });
     };
+    for (const heading of [8, 10, 12]) {
+      for (const tail of [
+        ['When Open', 'Only'],
+        ['Operating Limit', 'Only when open'],
+        ['ZS-9 only', 'When open'],
+        ['Installation', 'When open', 'Only'],
+      ]) {
+        const result = (
+          await prepare(
+            true,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            '48 VDC',
+            tail,
+            false,
+            heading,
+          )
+        )();
+        const value = result.groups[0]?.ratings.find((x) => x.quantity === 'max_contact_voltage');
+        expect(value).toMatchObject({ use: 'reference', mode: 'unknown' });
+        expect(value?.evidence.map((e) => e.text)).toEqual(expect.arrayContaining(tail));
+      }
+      const separate = (
+        await prepare(
+          true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          '48 VDC',
+          ['Dimensions', 'Width: 38 mm'],
+          false,
+          heading,
+        )
+      )();
+      expect(
+        separate.groups[0]?.ratings.find((x) => x.quantity === 'max_contact_voltage')?.mode,
+      ).toBe('all');
+    }
     for (const tail of [
       ['No Load Only'],
       ['no load only'],

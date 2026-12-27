@@ -130,3 +130,10 @@ Apply [the optional interpretation boundary](docs/ARCHITECTURE.md#optional-inter
 Keep provider credentials inside the [backend worker](docs/HYBRID_INGESTION.md). Check only file availability unless explicitly authorized for a live execution. Never print, copy, inspect or archive a credential. Do not change host authentication or execution policy. Test with offline providers and isolated accounting. A configured key, available credit or passing test grants no permission to send an excerpt.
 
 Require independent passage evidence for new interpretations. Measure recovery against the complete unsuppressed ordinary preparation. Prove deterministic reopening, withdrawal, restoration and unchanged decisions through the [passage replay protocol](docs/HYBRID_INGESTION.md#passage-replay-and-separate-decisions). A comparison disposition for exact bytes cannot supply a missing release, publisher or engineering authority.
+
+For every new publication reader prove transfer from bytes with independently
+authored layouts and identifiers. Vary one presentational or administrative
+detail at a time. Compare exact statement owners, locators, holds and dependent
+decisions through the ordinary operator before and after admission. Require
+positive scope evidence for a section break. Preserve unrelated facts on
+withdrawal and account for any change in the evidence retained after review.

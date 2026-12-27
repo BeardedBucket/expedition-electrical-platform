@@ -1,3 +1,4 @@
+import type { FunctionalEngineeringCheck } from './engineering-functions.js';
 import { conversionPowerToCurrent, directPowerToCurrent } from './calculations.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { InstalledCircuitWitness } from './installed-circuit.js';
@@ -50,7 +51,13 @@ export interface RadialService {
   operating_voltage_v?: number;
   duration_h?: number;
 }
-type Decision = { id: string; truth: 'YES' | 'NO' | 'UNKNOWN'; reason: string; evidence: string[] };
+type Decision = {
+  covered_by?: { id: string; truth: 'YES' | 'NO' };
+  id: string;
+  truth: 'YES' | 'NO' | 'UNKNOWN';
+  reason: string;
+  evidence: string[];
+};
 type Equipment = ProposedDesignRequest['equipment'];
 type Segment = FittedRouteRefinement['segments'][number];
 
@@ -281,17 +288,25 @@ function compareConverterMarkings(
   record: ComponentLibraryRecord,
   point: ReturnType<typeof radialDemand>['point'],
   assumption: string,
+  checks: readonly FunctionalEngineeringCheck[],
 ): Decision[] {
   const spec = record.engineering_profile?.source_specification;
   if (!spec) return [];
   return (
     [
-      ['input_voltage_range', 'input', point.input_voltage_v, 'V', 'operating'],
-      ['output_voltage_range', 'output', point.output_voltage_v, 'V', 'operating'],
-      ['output_current', 'output', point.output_current_a, 'A', 'rated'],
-      ['output_power', 'output', point.output_power_w, 'W', 'rated'],
+      ['input_voltage_range', 'input', point.input_voltage_v, 'V', 'operating', 'input_voltage'],
+      [
+        'output_voltage_range',
+        'output',
+        point.output_voltage_v,
+        'V',
+        'operating',
+        'output_voltage',
+      ],
+      ['output_current', 'output', point.output_current_a, 'A', 'rated', 'current'],
+      ['output_power', 'output', point.output_power_w, 'W', 'rated', 'real_power'],
     ] as const
-  ).map(([quantity, direction, request, unit, basis]) => {
+  ).map(([quantity, direction, request, unit, basis, predicate]) => {
     const rows = spec.facts.filter(
       (f) =>
         f.quantity === quantity &&
@@ -307,6 +322,73 @@ function compareConverterMarkings(
       ...rows.flatMap((x) => [x.id, x.source_id, x.locator]),
     ];
     const id = 'conversion.marking.' + quantity;
+
+    // A plate is an independent diagnostic when it exists. It is not a
+    // second mandatory source for a point already tested using stronger
+    // admitted evidence. Leave the literal plate result unknown, link the
+    // actual comparison (including adverse outcomes), and never synthesize
+    // markings from conditioned operation. A named plate still stands on
+    // its own even if the two comparisons disagree.
+    const operating = spec.facts.filter(
+      (x) =>
+        x.quantity === quantity &&
+        x.direction === direction &&
+        x.electrical_domain === 'dc' &&
+        (x.mode === 'all' || x.mode === 'dc_conversion'),
+    );
+    const candidate = operating.length === 1 ? operating[0] : undefined;
+    if (
+      request !== undefined &&
+      candidate &&
+      candidate.basis === (basis === 'rated' ? 'continuous' : 'operating') &&
+      candidate.normalized.unit === unit &&
+      !candidate.unresolved_conditions.length &&
+      candidate.engineering_use !== 'source_support_only'
+    ) {
+      const witness = checks.filter(
+        (c) => c.subject === 'dc_conversion' && c.id === 'dc_conversion.' + predicate,
+      );
+      const actual = witness.length === 1 ? witness[0] : undefined;
+      if (!rows.length) evidence.push(candidate.id, candidate.source_id, candidate.locator);
+      const applicable = actual?.rating_applicability;
+      const source = applicable?.ratings.find((x) => x.fact_id === candidate.id);
+      if (
+        actual &&
+        actual.authority?.kind === 'admitted_source' &&
+        actual.authority.component_ids.includes(record.id) &&
+        actual.authority.source_fact_ids.includes(candidate.id) &&
+        actual.inputs &&
+        typeof actual.inputs === 'object' &&
+        'actual' in actual.inputs &&
+        actual.inputs.actual === request &&
+        applicable?.selected_fact_ids.length === 1 &&
+        applicable.selected_fact_ids[0] === candidate.id &&
+        source?.state === 'applied' &&
+        source.basis === candidate.basis &&
+        sameEngineeringValue(source.publication, candidate.normalized) &&
+        actual.truth !== 'UNKNOWN'
+      ) {
+        return {
+          id,
+          truth: 'UNKNOWN',
+          covered_by: { id: actual.id, truth: actual.truth },
+          evidence: [record.id, assumption, candidate.id, candidate.source_id, candidate.locator],
+          reason:
+            'No independent ' +
+            quantity +
+            ' marking asserted. Requested ' +
+            request +
+            ' ' +
+            unit +
+            ' already evaluated by ' +
+            actual.id +
+            ' (' +
+            actual.truth +
+            ') under its own conditions. No separate marking required.',
+        };
+      }
+    }
+
     if (
       !f ||
       f.basis !== basis ||
@@ -328,13 +410,15 @@ function compareConverterMarkings(
             ? 'Missing requested ' + direction + ' point in ' + unit
             : rows.length > 1
               ? 'Resolve competing ' + quantity + ' markings'
-              : 'Require an independent ' +
+              : 'No independent ' +
                 direction +
                 ' ' +
                 quantity +
                 ' marking in ' +
                 unit +
-                '. Do not infer a setting or loaded duty.',
+                '. Check dc_conversion.' +
+                predicate +
+                ' for applicable operating evidence and authority. Do not infer a setting or loaded duty.',
       };
     const range =
       typeof value === 'object' &&
@@ -397,7 +481,12 @@ export function planRadialService(
   const decisions = [
     ...demand.decisions,
     ...(converter && path
-      ? compareConverterMarkings(converter, demand.point, service.assumption_id)
+      ? compareConverterMarkings(
+          converter,
+          demand.point,
+          service.assumption_id,
+          selection.functional_engineering?.checks ?? [],
+        )
       : []),
   ];
   const components: ComponentLibraryRecord[] = [],

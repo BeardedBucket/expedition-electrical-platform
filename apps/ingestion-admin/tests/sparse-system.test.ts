@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { positionedPdfSource } from '../../../packages/ingestion/tests/fixtures/positioned-pdf.js';
+import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
@@ -223,13 +225,98 @@ function design(equipment: ProposedDesignRequest['equipment']): ProposedDesignRe
   };
 }
 
-async function runSwitch(include: boolean) {
-  const { source, input } = publication(1, 21);
+// Each run gets a new canonical root, isolated operator and synthetic reviewers.
+// Approval is content-specific even when the same publication is replayed.
+function schedule(restricted: boolean) {
+  const source = positionedPdfSource({
+    sheet: [
+      [40, 763, 16, 'Example Electrical'],
+      [40, 738, 12, 'Single Circuit ON/OFF'],
+      [40, 714, 12, 'Battery Switch'],
+      [40, 692, 12, 'ZS-7 / ZS-9'],
+      [40, 660, 10, 'Specifications'],
+      [40, 640, 8, 'Continuous Rating:'],
+      [300, 640, 8, '110 A DC'],
+      [40, 620, 8, 'Maximum Voltage Rating'],
+      [300, 620, 8, '48 VDC'],
+      [40, 600, 11, restricted ? 'Operating Limit' : 'Dimensions'],
+      [40, 580, 8, restricted ? 'Only when open' : 'Width: 33 mm'],
+      [40, 560, 10, 'Installation'],
+      [40, 540, 8, 'Reducing cable sizes will reduce current ratings'],
+    ],
+  });
+  const input = {
+    ...publication(1, 21).input,
+    product_model: 'ZS-7',
+    manufacturer_part_number: 'ZS-7',
+    official_product_uri: source.requested_uri,
+  };
+  const profiles = [
+    fictionalDistribution({
+      schema_version: '1.2',
+      id: 'fixture.switch',
+      profile_status: 'reviewed',
+      manufacturer: 'Summit',
+      publisher: 'Summit',
+      official_domains: ['manufacturer.example'],
+      strategies: [],
+      provenance: {
+        source_artifact: 'fixture',
+        observed_source_content_hash: 'sha256:' + 'a'.repeat(64),
+      },
+    }),
+  ];
+  return { source, input, profiles };
+}
+function converterSupply(operating = false) {
+  const { source, input } = publication(2, 21);
+  const bytes = Buffer.from(
+    source.body.bytes
+      .toString()
+      .replace('<main>', '<main><section>')
+      .replace(
+        '</main>',
+        '<p>Finish: Grey</p><table>' +
+          [
+            [operating ? 'Input operating voltage range' : 'Input voltage range', '20 to 30 VDC'],
+            [operating ? 'Continuous output power at 24 VDC input' : 'Output power, rated', '60 W'],
+            [
+              operating ? 'Continuous output current at 24 VDC input' : 'Output current, rated',
+              '5 A',
+            ],
+            [
+              operating ? 'Output operating voltage range' : 'Adjustable output range',
+              '10 to 14 VDC',
+            ],
+          ]
+            .map(([k, v]) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>')
+            .join('') +
+          '</table></section></main>',
+      ),
+  );
+  return {
+    source: {
+      ...source,
+      body: { bytes },
+      content_hash: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+    },
+    input,
+  };
+}
+async function admitFixture(
+  publicationData:
+    | ReturnType<typeof schedule>
+    | ReturnType<typeof publication>
+    | ReturnType<typeof converterSupply>,
+  withdraw?: string,
+) {
+  const { source, input } = publicationData;
   const root = await mkdtemp(join(tmpdir(), 'fictional-switch-'));
   const canonical = join(root, 'canonical');
   const service = new IngestionJobService({
     store: new FileIngestionJobStore(join(root, 'jobs')),
     preparationRequest: () => ({
+      ...('profiles' in publicationData ? { profiles: publicationData.profiles } : {}),
       adapter: {
         async capture() {
           return { status: 'success', source, issues: [] };
@@ -301,7 +388,8 @@ async function runSwitch(include: boolean) {
       group_id: group.id,
       port_ids: [],
       rating_ids: group.ratings.map((r) => r.id),
-      rationale: 'Single switched circuit in a fictional publication.',
+      rationale:
+        'Use the exact fictional publication and keep each marking within its printed scope.',
       withheld_reason: 'Exclude every other marking.',
     });
     const authored = selected.authored_review!;
@@ -320,7 +408,12 @@ async function runSwitch(include: boolean) {
         authored.facts.map(({ fact }) => ({
           fact_id: fact.id,
           outcome: 'accept',
-          applicability: fact.conditions.length ? 'conditional' : 'exact_model',
+          applicability:
+            fact.conditions.length ||
+            fact.unresolved_conditions.length ||
+            fact.scope?.restrictions.length
+              ? 'conditional'
+              : 'exact_model',
           rationale:
             'Fictional fixture. Accept ' +
             fact.quantity +
@@ -386,16 +479,16 @@ async function runSwitch(include: boolean) {
       };
     };
     let before = await prepareApproval(reviewed);
-    if (!include) {
+    if (withdraw) {
       const prior = before;
-      const row = reviewed.facts.find((f) => f.fact.quantity === 'max_contact_voltage')!;
+      const row = reviewed.facts.find((f) => f.fact.quantity === withdraw)!;
       const revised = (
         await review(reviewed, [
           {
             fact_id: row.fact.id,
             outcome: 'defer',
             applicability: 'ambiguous',
-            rationale: 'Withdraw only the contact maximum.',
+            rationale: 'Withdraw only the selected ' + withdraw + '.',
             prior_decision_digest: row.review!.decision_digest,
           },
         ])
@@ -529,7 +622,7 @@ it('constructs from independent sparse publications and compares the same contac
     assert.equal(measure(49), 'NO');
     for (const extra of [['Maximum contact voltage: 60 VDC'], ['No load only'], ['SW-99 only']])
       assert(!(await prepare(1, 21, extra)).v.alternatives[0]?.record);
-    const approved = await runSwitch(true);
+    const approved = await admitFixture(publication(1, 21));
     assert.equal(
       measure(48, approved.record),
       'YES',
@@ -541,9 +634,9 @@ it('constructs from independent sparse publications and compares the same contac
       ]),
     );
     assert.equal(measure(49, approved.record), 'NO');
-    const withdrawn = await runSwitch(false);
+    const withdrawn = await admitFixture(publication(1, 21), 'max_contact_voltage');
     assert.equal(measure(49, withdrawn.record), 'UNKNOWN');
-    const restored = await runSwitch(true);
+    const restored = await admitFixture(publication(1, 21));
     assert.equal(measure(49, restored.record), 'NO');
     assert.equal(measure(48, restored.record), 'YES');
     if (process.env.WAVE3_ENGINEERING_PROOFS) {
@@ -555,6 +648,105 @@ it('constructs from independent sparse publications and compares the same contac
         { flag: 'wx' },
       );
     }
+
+    const plain = await admitFixture(schedule(false));
+    const ambiguous = await admitFixture(schedule(true));
+    assert.equal(measure(48, plain.record), 'YES');
+    assert.equal(measure(49, plain.record), 'NO');
+    assert.equal(measure(48, ambiguous.record), 'UNKNOWN');
+    const disputed = ambiguous.group.ratings.find((x) => x.quantity === 'max_contact_voltage');
+    assert.equal(disputed?.mode, 'unknown');
+    assert(disputed.evidence.some((e) => e.text === 'Only when open'));
+    assert(
+      ambiguous.profile.facts.some(
+        (x) => x.quantity === 'max_contact_voltage' && x.disposition === 'evidence_ambiguity',
+      ),
+    );
+    // The functional comparison binds both active components. Verification
+    // of a converter alone cannot authorize a design with a provisional bank.
+    const bank = await admitFixture(publication(0, 21));
+    const loaded = await admitFixture(converterSupply(true));
+    const loadedLess = await admitFixture(converterSupply(true), 'output_power');
+    const loadedAgain = await admitFixture(converterSupply(true));
+    const applied = (record: ComponentLibraryRecord, watts = 60, volts = 24, withBank = true) => {
+      const request = structuredClone(first);
+      request.equipment.find((x) => x.id === specs[2][0])!.record = record;
+      if (withBank) request.equipment.find((x) => x.id === specs[0][0])!.record = bank.record;
+      request.design.requirements.loads[0]!.required_power_w = watts;
+      request.radial_service!.operating_voltage_v = volts;
+      const result = proposeElectricalDesign(request).alternatives[0]!;
+      const plate = result.radial!.decisions.filter((d) => d.id.startsWith('conversion.marking.'));
+      assert(plate.every((x) => x.truth === 'UNKNOWN'));
+      const scope = plate.map((d) => d.covered_by?.truth ?? 'UNKNOWN');
+      return { request, result, scope };
+    };
+    const operations = {
+      unverified: applied(loaded.record, 60, 24, false),
+      nominal: applied(loaded.record),
+      low: applied(loaded.record, 60, 20),
+      over: applied(loaded.record, 61),
+      removed: applied(loadedLess.record),
+      back: applied(loadedAgain.record),
+    };
+    assert.deepEqual(
+      operations.nominal.scope,
+      ['YES', 'YES', 'YES', 'YES'],
+      JSON.stringify(operations.nominal.result.checks?.slice(3, 9)),
+    );
+    assert.deepEqual(operations.unverified.scope, Array(4).fill('UNKNOWN'));
+    assert.deepEqual(operations.low.scope, ['YES', 'YES', 'UNKNOWN', 'UNKNOWN']);
+    assert.deepEqual(operations.over.scope, ['YES', 'YES', 'NO', 'NO']);
+    assert.deepEqual(operations.removed.scope, ['YES', 'YES', 'YES', 'UNKNOWN']);
+    assert.deepEqual(operations.back.scope, operations.nominal.scope);
+    const converter = await admitFixture(converterSupply());
+    const less = await admitFixture(converterSupply(), 'output_power');
+    const again = await admitFixture(converterSupply());
+    const run = (record: ComponentLibraryRecord, demand: number) => {
+      const request = structuredClone(first);
+      request.equipment.find((x) => x.id === specs[2][0])!.record = record;
+      request.design.requirements.loads[0]!.required_power_w = demand;
+      const result = proposeElectricalDesign(request).alternatives[0]!;
+      assert(result.radial?.constructed);
+      assert.equal(
+        result.checks?.find((d) => d.id === 'dc_conversion.real_power')?.truth,
+        'UNKNOWN',
+      );
+      return { request, result };
+    };
+    const atLimit = run(converter.record, 60),
+      over = run(converter.record, 61),
+      removed = run(less.record, 60),
+      back = run(again.record, 60);
+    const compare = (trial: typeof atLimit) =>
+      trial.result
+        .radial!.decisions.filter((d) => d.id.startsWith('conversion.marking.'))
+        .map((d) => d.truth);
+    assert.deepEqual(compare(atLimit), ['YES', 'YES', 'YES', 'YES']);
+    assert.deepEqual(compare(over), ['YES', 'YES', 'NO', 'NO']);
+    assert.deepEqual(compare(removed), ['YES', 'YES', 'YES', 'UNKNOWN']);
+    assert.deepEqual(compare(back), compare(atLimit));
+    if (process.env.WAVE3_ENGINEERING_PROOFS)
+      await writeFile(
+        join(process.env.WAVE3_ENGINEERING_PROOFS, 'transfer-lifecycle.json'),
+        JSON.stringify({
+          execution,
+          bank,
+          loaded,
+          loadedLess,
+          loadedAgain,
+          operations,
+          plain,
+          ambiguous,
+          converter,
+          less,
+          again,
+          atLimit,
+          over,
+          removed,
+          back,
+        }),
+        { flag: 'wx' },
+      );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

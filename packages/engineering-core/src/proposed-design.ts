@@ -804,7 +804,8 @@ function proposePositions(request: ProposedDesignRequest) {
         )
       : undefined;
     for (const decision of radial?.preview.decisions ?? [])
-      if (decision.truth !== 'YES') hold(decision.id, decision.reason, ...decision.evidence);
+      if (decision.truth !== 'YES' && !decision.covered_by)
+        hold(decision.id, decision.reason, ...decision.evidence);
     const missing = equipment.filter(
       (e) =>
         !positions.has(e.id) &&

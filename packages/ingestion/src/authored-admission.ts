@@ -584,6 +584,25 @@ export function buildAuthoredAdmission({
       )
         sourceFacts.push(row.effective_fact);
   }
+  // Whole-product consent covers the reviewed source snapshot as well
+  // as the smaller engineering selection. Losing a plate at this boundary
+  // made the same diagnostic disappear after verification. Retain accepted
+  // reference-only declarations in the consent digest, never in engineeringIds.
+  // Deferred, rejected and unreviewed statements remain in review history.
+  if (wholeProduct && !protection && supportsPreparation(preparation.preparation_revision, 24)) {
+    for (const row of progress) {
+      const fact = row.effective_fact;
+      if (
+        row.review?.kind === 'source_assertion' &&
+        exactAccepted(row) &&
+        fact.engineering_use === 'source_support_only' &&
+        (fact.disposition === 'evidence_ambiguity' ||
+          fact.scope?.restrictions.some((x) => x.reason === 'marking_only')) &&
+        !sourceFacts.some((x) => x.id === fact.id)
+      )
+        sourceFacts.push(fact);
+    }
+  }
   const available = new Set(sourceFacts.map((f) => f.id));
   const reviewedSource = (id: string, geometryOnly = false) => {
     const row = byId.get(id);

@@ -523,6 +523,7 @@ function available(
             doc.blocks,
             p.intake.product_model,
             p.intake.manufacturer_part_number,
+            doc,
           )
         : undefined;
     const existing = prepared.find((row) => row.scope === scope);

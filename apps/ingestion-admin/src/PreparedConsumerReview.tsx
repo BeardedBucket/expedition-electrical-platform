@@ -290,6 +290,12 @@ function ScopeInventory({ review }: { review: Review }) {
             {words(s.role)} · {s.token}
           </h4>
           <Passages entries={s.evidence} />
+          {s.publication_context?.length ? (
+            <details>
+              <summary>Other publication text</summary>
+              <Passages entries={s.publication_context} />
+            </details>
+          ) : null}
           <p>
             Logical interfaces ·{' '}
             {s.logical.map((l) => l.label + ' (' + l.domain + ' ' + l.direction + ')').join(', ') ||

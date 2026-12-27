@@ -40,6 +40,7 @@ export interface ProductInterfaceScope {
   token: string;
   evidence: Passage[];
   identity_evidence: Passage[];
+  publication_context?: Passage[];
   ports: Port[];
   logical: Logical[];
   holds: InterfaceHold[];
@@ -315,7 +316,12 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
     );
     const plate =
       input.preparation_revision === PUBLICATION_AUTHORITY ? contactPlate(doc, model) : undefined;
+    const compact =
+      input.preparation_revision === PUBLICATION_AUTHORITY && doc.status === 'extracted'
+        ? compactSpecification(doc.blocks, model, intake.manufacturer_part_number, doc)
+        : undefined;
     const identity_evidence = distinct([
+      ...(compact ? [compact.evidence[1]!] : []),
       ...(plate ? [plate.identity] : []),
       ...rows.flatMap((f) => witness(f, 'subject')),
       ...exactHead,
@@ -360,12 +366,10 @@ export function discoverInterfaceScopes(input: InterfaceInputs): ProductInterfac
       }
       return scopes;
     }
-    const compact =
-      input.preparation_revision === PUBLICATION_AUTHORITY && doc.status === 'extracted'
-        ? compactSpecification(doc.blocks, model, intake.manufacturer_part_number)
-        : undefined;
     if (compact) {
       const scope = add(compact.role, compact.evidence)!;
+      scope.holds.push(...compact.issues);
+      if (compact.context.length) scope.publication_context = compact.context;
       if (compact.role === 'disconnect') scope.token = 'single_circuit_dc_switch';
       const channels =
         compact.role === 'disconnect'
