@@ -330,6 +330,7 @@ export function createOperatorApi(
       request: IncomingMessage,
     ) => string | undefined | Promise<string | undefined>;
   },
+  accounting?: () => Promise<import('@expedition/ingestion-runtime').AccountingReport>,
 ) {
   return createServer((req, res) => {
     const requestId = randomUUID();
@@ -479,6 +480,14 @@ export function createOperatorApi(
           200,
           await service.previewAuthoredProductAdmission(id, input, { components }),
         );
+      }
+      if (pathname === '/api/ingestion/accounting') {
+        if (req.method !== 'GET')
+          return send(res, 405, { error: { message: 'Read-only accounting.' } });
+        if (!accounting)
+          return send(res, 503, { error: { message: 'Local accounting unavailable.' } });
+        res.setHeader('Cache-Control', 'no-store');
+        return send(res, 200, await accounting());
       }
       if (pathname === '/api/ingestion/suggestions' && req.method === 'GET') {
         try {

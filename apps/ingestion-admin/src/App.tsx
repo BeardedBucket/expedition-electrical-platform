@@ -1,3 +1,4 @@
+import { PilotAccounting } from './PilotAccounting.js';
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AuthoredDraftView } from './AuthoredDraftView.js';
 import { PreparedConsumerReview } from './PreparedConsumerReview.js';
@@ -1196,12 +1197,15 @@ export default function App({ client = api }: { client?: OperatorApi }) {
             <a href="#/jobs">Recent jobs</a>
             <a href="#/batches">Batches</a>
             <a href="#/engineering-preparation">Engineering profiles</a>
+            {client.accounting && <a href="#/accounting">API accounting</a>}
           </nav>
         )}
       </header>
       <main>
         {error && <p role="alert">{error}</p>}
-        {route === '#/engineering-preparation' ? (
+        {route === '#/accounting' ? (
+          <PilotAccounting read={client.accounting} />
+        ) : route === '#/engineering-preparation' ? (
           <Suspense fallback={<p role="status">Loading engineering preparation…</p>}>
             <EngineeringPreparation />
           </Suspense>

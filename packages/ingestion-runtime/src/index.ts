@@ -17,6 +17,7 @@ export { publicationReviewScope, type PublicationIntent } from './publication-re
 export {
   openAICredentialStatus,
   openAIPilotBudgetStatus,
+  pilotAccounting,
   planOpenAIInterpretation,
   proposeOpenAIInterpretation,
 } from './openai-interpretation.js';
@@ -28,3 +29,5 @@ export type {
   ProviderPlan,
   ProviderReply,
 } from './interpretation-provider.js';
+
+export type { AccountingReport } from './accounting-journal.js';

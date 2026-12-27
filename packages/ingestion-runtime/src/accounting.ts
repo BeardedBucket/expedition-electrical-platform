@@ -1,0 +1,446 @@
+import { createHash } from 'node:crypto';
+import type { PilotGrant, ProviderPlan } from './interpretation-provider.js';
+
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const hash = (value: unknown) => sha(JSON.stringify(value));
+const digest = (s: unknown) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
+const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
+// One USD across the installation, not per credential, month or batch.
+// Reconciliation of unused money never replenishes a one-shot permission.
+export const pilotMaximum = 1_000_000;
+export type Meter = {
+  // A trusted transport can enforce a smaller ALL-IN input ceiling only
+  // if its meter covers every billed unit including hidden framing.
+  wire_sha256: string;
+  input_tokens: number;
+  overhead_tokens: number;
+  enforcement: 'provider_hard_limit';
+  contract: string;
+};
+type Rates = { input_rate: number; output_rate: number };
+export function charge(r: Rates, input: number, output: number) {
+  if (![input, output].every(valid) || ![r.input_rate, r.output_rate].every(positive))
+    throw Error('Invalid meter');
+  // Round once per receipt, upwards from integer nano-USD to micro-USD.
+  const amount = Number(
+    (BigInt(input) * BigInt(r.input_rate) + BigInt(output) * BigInt(r.output_rate) + 999n) / 1000n,
+  );
+  if (!valid(amount)) throw Error('Unrepresentable exposure');
+  return amount;
+}
+export function exposure(plan: ProviderPlan) {
+  const { context, input_bound, output_limit, input_rate, output_rate, meter } = plan;
+  const payload_sha256 = sha(plan.payload);
+  if (
+    !plan.provider ||
+    !plan.model ||
+    !plan.payload ||
+    ![input_bound, context, output_limit, input_rate, output_rate].every(positive) ||
+    input_bound > context - output_limit
+  )
+    throw Error('Unsupported provider limits');
+  if (
+    meter &&
+    (!positive(meter.input_tokens) ||
+      !valid(meter.overhead_tokens) ||
+      meter.wire_sha256 !== payload_sha256 ||
+      !meter.contract?.trim() ||
+      meter.enforcement !== 'provider_hard_limit' ||
+      meter.input_tokens + meter.overhead_tokens !== input_bound)
+  )
+    throw Error('Unbound input meter');
+  const input_limit = meter ? input_bound : context;
+  const pricing = hash([
+    plan.provider,
+    plan.model,
+    plan.destination ?? null,
+    input_rate,
+    output_rate,
+  ]);
+  return {
+    payload_sha256,
+    pricing,
+    input_rate,
+    output_rate,
+    input_limit,
+    output_limit,
+    basis: meter ? ('enforced_request' as const) : ('context_fallback' as const),
+    // An advisory wire allowance plus the complete output limit is a
+    // planning scenario. It cannot substitute for the enforced exposure.
+    estimate_micro_usd: charge(plan, input_bound, output_limit),
+    amount: charge(plan, input_limit, output_limit),
+  };
+}
+type Quote = ReturnType<typeof exposure>;
+type Limits = {
+  request: number;
+  product: number;
+  batch: number;
+  period: number;
+  lifetime: number;
+  credits: number;
+};
+export type Reservation = Quote & {
+  key: string;
+  plan: string;
+  permission: string;
+  run: string;
+  product: string;
+  expires: number;
+  period: string;
+  limits: Limits;
+  input_budget: number;
+  policy: string;
+  attempt: 0;
+};
+export const month = (time: number) => new Date(time).toISOString().slice(0, 7);
+export function makeReservation(
+  plan: ProviderPlan,
+  key: string,
+  product: string,
+  g: PilotGrant,
+  now: number,
+): Reservation {
+  const q = exposure(plan);
+  const period = month(now);
+  const limits = {
+    request: g.request_micro_usd ?? q.amount,
+    product: g.product_micro_usd,
+    batch: g.run_micro_usd,
+    period: g.period_micro_usd ?? pilotMaximum,
+    lifetime: g.lifetime_micro_usd ?? pilotMaximum,
+    credits: g.credits_micro_usd,
+  };
+  const time = new Date(now);
+  // Do not send under one period's reservation in a later UTC month.
+  // A late receipt always settles against the original admission period.
+  const expires = Math.min(
+    Date.parse(g.expires_utc),
+    Date.UTC(time.getUTCFullYear(), time.getUTCMonth() + 1, 1),
+  );
+  return {
+    ...q,
+    key,
+    product,
+    plan: g.plan_sha256,
+    run: sha(g.run.trim()),
+    attempt: 0,
+    permission: g.permission_receipt_sha256,
+    policy: hash([g.project, limits.batch, limits.product, limits.credits, g.expires_utc]),
+    expires,
+    period,
+    limits,
+    input_budget: g.input_token_budget,
+  };
+}
+export const binding = (r: Reservation) => ({
+  transaction: hash(r),
+  key: r.key,
+  plan: r.plan,
+  payload_sha256: r.payload_sha256,
+  attempt: r.attempt,
+  pricing: r.pricing,
+});
+type Match = ReturnType<typeof binding>;
+export type UsageProof = { response_sha256: string; provider_id_sha256: string };
+export type Settlement = Match &
+  UsageProof & { kind: 'usage'; input_tokens: number; output_tokens: number };
+export type Billing = Match & {
+  kind: 'bill';
+  invoice_sha256: string;
+  previous: string | null;
+  amount: number;
+};
+export type Event =
+  | { kind: 'reserve'; entry: Reservation; time: number }
+  | (Match & { kind: 'dispatch'; time: number; nonce_sha256: string })
+  | (Match & { kind: 'cancel' | 'uncertain' })
+  | Settlement
+  | Billing;
+export type Decision =
+  | 'ok'
+  | 'duplicate'
+  | 'budget'
+  | 'ledger_unavailable'
+  | 'expired'
+  | 'invalid_receipt'
+  | 'conflict'
+  | 'overrun';
+type Account = {
+  entry: Reservation;
+  dispatch?: string;
+  uncertain?: boolean;
+  cancelled?: boolean;
+  usage?: Settlement;
+  bill?: Billing;
+  dispute?: boolean;
+  overrun?: number;
+  conflict?: boolean;
+};
+const same = (a: Settlement, b: Settlement) =>
+  a.input_tokens === b.input_tokens &&
+  a.output_tokens === b.output_tokens &&
+  a.provider_id_sha256 === b.provider_id_sha256 &&
+  a.response_sha256 === b.response_sha256;
+const check = (r: Reservation) => {
+  if (
+    ![r.key, r.product, r.plan, r.run, r.permission, r.policy, r.payload_sha256, r.pricing].every(
+      digest,
+    ) ||
+    r.attempt !== 0 ||
+    !positive(r.expires) ||
+    !positive(r.input_budget) ||
+    !positive(r.input_limit) ||
+    !positive(r.output_limit) ||
+    ![
+      r.limits.request,
+      r.limits.product,
+      r.limits.batch,
+      r.limits.period,
+      r.limits.lifetime,
+      r.limits.credits,
+    ].every(positive) ||
+    !['context_fallback', 'enforced_request'].includes(r.basis) ||
+    r.amount !== charge(r, r.input_limit, r.output_limit) ||
+    !positive(r.estimate_micro_usd) ||
+    r.estimate_micro_usd > r.amount ||
+    !/^\d{4}-\d{2}$/.test(r.period)
+  )
+    throw Error('Invalid reservation');
+};
+function measure(a: Account) {
+  const r = a.entry;
+  const recognized = a.usage ? charge(r, a.usage.input_tokens, a.usage.output_tokens) : null;
+  const billed = a.bill?.amount ?? null;
+  const paid = billed ?? recognized;
+  const hold = a.cancelled
+    ? 0
+    : a.dispute || paid === null
+      ? Math.max(r.amount, a.overrun ?? 0, paid ?? 0)
+      : 0;
+  const net = a.cancelled ? 0 : hold || paid || 0;
+  const state = a.cancelled
+    ? 'cancelled'
+    : a.dispute
+      ? 'disputed'
+      : billed !== null
+        ? 'billed'
+        : recognized !== null
+          ? 'usage'
+          : a.uncertain
+            ? 'uncertain'
+            : a.dispatch
+              ? 'in_flight'
+              : 'reserved';
+  return { state, net, hold, recognized, billed, released: Math.max(0, r.amount - net) };
+}
+export function totals(accounts: Account[], lifetime: number) {
+  let original = 0,
+    estimate = 0,
+    held = 0,
+    recognized = 0,
+    confirmed = 0,
+    released = 0,
+    net = 0,
+    bills = 0;
+  const transactions = accounts.map((a) => {
+    const f = measure(a);
+    original += a.entry.amount;
+    estimate += a.entry.estimate_micro_usd;
+    held += f.hold;
+    recognized += f.recognized ?? 0;
+    confirmed += f.billed ?? 0;
+    released += f.released;
+    net += f.net;
+    if (f.billed !== null) bills++;
+    return { id: a.entry.key, period: a.entry.period, reservation: a.entry.amount, ...f };
+  });
+  if (![original, estimate, held, recognized, confirmed, released, net].every(valid))
+    throw Error('Invalid totals');
+  const pending = transactions.filter((t) => t.hold > 0).length;
+  return {
+    status: pending || net > lifetime ? ('reconcile' as const) : ('available' as const),
+    reservations: transactions.length,
+    reserved_micro_usd: original,
+    estimate_micro_usd: estimate,
+    held_micro_usd: held,
+    recognized_micro_usd: recognized,
+    billed_micro_usd: bills ? confirmed : null,
+    billed_transactions: bills,
+    released_micro_usd: released,
+    committed_micro_usd: net,
+    available_micro_usd: Math.max(0, lifetime - net),
+    lifetime_micro_usd: lifetime,
+    authorized_micro_usd: 0,
+    unresolved: pending,
+    transactions,
+  };
+}
+export type Statement = ReturnType<typeof totals>;
+// Pure replay reducer. Only the backend transport or an authenticated
+// reconciliation adapter owns receipt creation. Never expose these mutation
+// methods on an operator endpoint. The unique payment ID is installation-wide.
+export class AccountingBook {
+  private readonly accounts = new Map<string, Account>();
+  private readonly receipts = new Map<string, string>();
+  private lifetime = pilotMaximum;
+  private lastTime = 0;
+  report() {
+    return totals([...this.accounts.values()], this.lifetime);
+  }
+  apply(event: Event): Decision {
+    if (event.kind === 'reserve') {
+      const r = event.entry;
+      check(r);
+      if (this.accounts.has(r.key)) return 'duplicate';
+      if (
+        !positive(event.time) ||
+        event.time < this.lastTime ||
+        event.time >= r.expires ||
+        month(event.time) !== r.period
+      )
+        return 'expired';
+      const limits = r.limits;
+      let product = 0,
+        batch = 0,
+        total = 0,
+        period = 0,
+        pending = false;
+      for (const a of this.accounts.values()) {
+        const prev = a.entry;
+        if (prev.plan === r.plan || prev.permission === r.permission) return 'duplicate';
+        if (
+          (prev.product === r.product && prev.limits.product !== limits.product) ||
+          (prev.run === r.run && prev.policy !== r.policy) ||
+          prev.limits.lifetime !== limits.lifetime ||
+          (prev.period === r.period && prev.limits.period !== limits.period)
+        )
+          return 'budget';
+        const { net } = measure(a);
+        total += net;
+        if (prev.product === r.product) product += net;
+        if (prev.run === r.run) batch += net;
+        if (prev.period === r.period) period += net;
+        if (a.dispute || a.uncertain) pending = true;
+      }
+      const ceiling = Math.min(pilotMaximum, limits.lifetime);
+      if (
+        r.amount > limits.request ||
+        total + r.amount > Math.min(ceiling, limits.credits) ||
+        period + r.amount > limits.period ||
+        batch + r.amount > limits.batch ||
+        product + r.amount > limits.product
+      )
+        return 'budget';
+      if (pending) return 'ledger_unavailable';
+      this.accounts.set(r.key, { entry: structuredClone(r) });
+      this.lifetime = ceiling;
+      this.lastTime = event.time;
+      return 'ok';
+    }
+    const a = this.accounts.get(event.key);
+    if (!a) return 'invalid_receipt';
+    const r = a.entry;
+    const expected = binding(r);
+    if (!Object.entries(expected).every(([k, v]) => event[k as keyof Match] === v))
+      return 'invalid_receipt';
+    if (event.kind === 'cancel') {
+      if (a.dispatch || a.cancelled) return 'duplicate';
+      a.cancelled = true;
+      return 'ok';
+    }
+    if (a.cancelled) return 'duplicate';
+    if (event.kind === 'dispatch') {
+      if (a.dispatch) return 'duplicate';
+      if (
+        !positive(event.time) ||
+        event.time < this.lastTime ||
+        event.time >= r.expires ||
+        month(event.time) !== r.period
+      )
+        return 'expired';
+      if (!digest(event.nonce_sha256)) throw Error('Missing worker claim');
+      // An invoice correction can land between reservation and claim.
+      let total = 0,
+        product = 0,
+        batch = 0,
+        period = 0;
+      for (const t of this.accounts.values()) {
+        if (t.dispute || t.uncertain) return 'ledger_unavailable';
+        const { net } = measure(t);
+        total += net;
+        if (t.entry.period === r.period) period += net;
+        if (t.entry.run === r.run) batch += net;
+        if (t.entry.product === r.product) product += net;
+      }
+      if (
+        total > Math.min(this.lifetime, r.limits.credits) ||
+        product > r.limits.product ||
+        batch > r.limits.batch ||
+        period > r.limits.period
+      )
+        return 'budget';
+      a.dispatch = event.nonce_sha256;
+      this.lastTime = event.time;
+      return 'ok';
+    }
+    if (!a.dispatch) return 'invalid_receipt';
+    if (event.kind === 'uncertain') {
+      if (a.uncertain || a.usage || a.bill) return 'duplicate';
+      a.uncertain = true;
+      return 'ok';
+    }
+    if (event.kind === 'usage') {
+      if (
+        !digest(event.provider_id_sha256) ||
+        !digest(event.response_sha256) ||
+        !positive(event.input_tokens) ||
+        !valid(event.output_tokens)
+      )
+        return 'invalid_receipt';
+      const ids = [event.provider_id_sha256, event.response_sha256];
+      if (ids.some((id) => this.receipts.has(id) && this.receipts.get(id) !== event.transaction))
+        return 'invalid_receipt';
+      if (a.usage) {
+        if (same(a.usage, event) || a.bill) return 'duplicate';
+        const adverse = charge(r, event.input_tokens, event.output_tokens);
+        // The first contradiction quarantines settlement. Subsequent
+        // evidence can increase exposure, never silently reduce it.
+        if (a.conflict && adverse <= (a.overrun ?? 0)) return 'duplicate';
+        for (const id of ids) this.receipts.set(id, event.transaction);
+        a.conflict = true;
+        a.dispute = true;
+        a.overrun = Math.max(a.overrun ?? 0, adverse);
+        return 'conflict';
+      }
+      const cost = charge(r, event.input_tokens, event.output_tokens);
+      if (
+        event.input_tokens > Math.min(r.input_budget, r.input_limit) ||
+        event.output_tokens > r.output_limit ||
+        cost > r.amount
+      ) {
+        if (a.bill || (a.dispute && cost <= (a.overrun ?? 0))) return 'duplicate';
+        for (const id of ids) this.receipts.set(id, event.transaction);
+        a.overrun = cost;
+        a.dispute = true;
+        return 'overrun';
+      }
+      a.usage = structuredClone(event);
+      a.uncertain = false;
+      for (const id of ids) this.receipts.set(id, event.transaction);
+      return 'ok';
+    }
+    if (event.kind !== 'bill' || !digest(event.invoice_sha256) || !valid(event.amount))
+      return 'invalid_receipt';
+    // Corrections replace one cumulative bill, never add the same invoice
+    // twice. The prior digest prevents out-of-order or forked adjustments.
+    if (this.receipts.has(event.invoice_sha256)) return 'duplicate';
+    if (event.previous !== (a.bill?.invoice_sha256 ?? null)) return 'conflict';
+    a.bill = structuredClone(event);
+    a.dispute = event.amount > r.amount;
+    a.uncertain = false;
+    this.receipts.set(event.invoice_sha256, event.transaction);
+    return 'ok';
+  }
+}

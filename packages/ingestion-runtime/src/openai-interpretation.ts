@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { ProductionIngestWorkflowResult, InterpretationRequest } from '@expedition/ingestion';
 import {
   filePilotLedger,
+  uniqueResponse,
   interpretWithProvider,
   planInterpretation,
   sha,
@@ -173,7 +174,7 @@ export function responsesProvider(
     async dispatch(plan, expires, ticket): Promise<ProviderReply> {
       const raw = await worker(
         'Execute',
-        JSON.stringify({ intent: 'reserved.responses.v1', expires, ticket, payload: plan.payload }),
+        JSON.stringify({ intent: 'reserved.responses.v2', expires, ticket, payload: plan.payload }),
       );
       if (
         raw === 'unavailable' ||
@@ -188,22 +189,51 @@ export function responsesProvider(
         // text privately before interpretation, never headers or error bodies.
         // Receipt failure consumes the reservation and prevents reuse.
         await preserve?.({ key: ticket.key, payload: plan.payload, response: raw });
-        const body = JSON.parse(raw);
-        if (body.model === model && body.status === 'incomplete')
-          return {
-            status: 'incomplete',
-            input_tokens: body.usage?.input_tokens,
-            output_tokens: body.usage?.output_tokens,
-          };
+        const body = uniqueResponse(raw);
+        const usage = body.usage;
+        // Only the pinned worker's successful response can attest usage.
+        // Meter validation precedes interpretation and is independent of
+        // any suggestion. Unknown pricing tiers and tools fail closed.
+        const zero = (v: unknown): boolean =>
+          v === 0 || (!!v && typeof v === 'object' && Object.values(v).every(zero));
         if (
+          !['completed', 'incomplete'].includes(body.status) ||
           body.model !== model ||
-          body.status !== 'completed' ||
           body.error ||
-          !Array.isArray(body.output) ||
-          !body.usage ||
-          body.output.some((m: { type: string }) => m.type !== 'message' && m.type !== 'reasoning')
+          body.object !== 'response' ||
+          typeof body.id !== 'string' ||
+          !/^resp_[a-zA-Z0-9_-]+$/.test(body.id) ||
+          body.service_tier !== 'default' ||
+          body.max_output_tokens !== plan.output_limit ||
+          !Array.isArray(body.tools) ||
+          body.tools.length ||
+          (body.tool_usage !== undefined && !zero(body.tool_usage)) ||
+          !usage ||
+          !Number.isSafeInteger(usage.input_tokens) ||
+          usage.input_tokens <= 0 ||
+          !Number.isSafeInteger(usage.output_tokens) ||
+          usage.output_tokens < 0 ||
+          usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
+          !Number.isSafeInteger(usage.total_tokens)
         )
           return { status: 'incomplete' };
+        const metered = {
+          input_tokens: usage.input_tokens,
+          output_tokens: usage.output_tokens,
+          receipt: {
+            transaction: ticket.transaction,
+            attempt: ticket.attempt,
+            payload_sha256: sha(plan.payload),
+            provider_id_sha256: sha(body.id),
+            response_sha256: sha(raw),
+          },
+        };
+        if (
+          body.status === 'incomplete' ||
+          !Array.isArray(body.output) ||
+          body.output.some((m: { type: string }) => m.type !== 'message' && m.type !== 'reasoning')
+        )
+          return { status: 'incomplete', ...metered };
         const messages = body.output.filter((m: { type: string }) => m.type === 'message');
         const message = messages[0];
         if (
@@ -214,12 +244,11 @@ export function responsesProvider(
           message.content[0].type !== 'output_text' ||
           typeof message.content[0].text !== 'string'
         )
-          return { status: 'incomplete' };
+          return { status: 'incomplete', ...metered };
         return {
           status: 'complete',
           text: message.content[0].text,
-          input_tokens: body.usage.input_tokens,
-          output_tokens: body.usage.output_tokens,
+          ...metered,
         };
       } catch {
         return { status: 'transport_failed' };
@@ -233,7 +262,7 @@ export function planOpenAIInterpretation(
   target: Excerpt,
   outputLimit: number,
 ) {
-  const { plan, request, plan_sha256, worst_micro_usd, key } = planInterpretation(
+  const { plan, request, plan_sha256, worst_micro_usd, key, quote } = planInterpretation(
     p,
     target,
     provider,
@@ -250,6 +279,7 @@ export function planOpenAIInterpretation(
     output_nano_usd: plan.output_rate,
     plan_sha256,
     worst_micro_usd,
+    exposure: quote,
     prompt_sha256: sha(instructions),
     wire_sha256: sha(plan.payload),
     input_bound: plan.input_bound,
@@ -269,6 +299,11 @@ function localLedger() {
 export async function openAIPilotBudgetStatus() {
   return localLedger()?.status() ?? { status: 'ledger_unavailable' as const };
 }
+// No worker or credential lookup is involved. This is a read-only
+// accounting projection, not a grant or a subscription balance.
+export async function pilotAccounting() {
+  return localLedger()?.accounting() ?? { status: 'ledger_unavailable' as const };
+}
 export function proposeOpenAIInterpretation(
   p: ProductionIngestWorkflowResult,
   target: Excerpt,
@@ -281,7 +316,8 @@ export function proposeOpenAIInterpretation(
   if (!ledger)
     return interpretWithProvider(p, target, provider, {
       reserve: async () => 'ledger_unavailable',
-      finish: async () => {},
+      begin: async () => 'ledger_unavailable',
+      append: async () => 'ledger_unavailable',
     });
   return interpretWithProvider(p, target, responsesProvider(windows, preserve), ledger, grant);
 }

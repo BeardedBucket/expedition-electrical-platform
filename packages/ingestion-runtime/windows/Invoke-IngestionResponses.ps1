@@ -9,6 +9,40 @@ $DebugPreference='SilentlyContinue'
 $InformationPreference='SilentlyContinue'
 [Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+# Only consumes a previously claimed one-shot ticket. The backend supplies
+# the ledger location, never the packet. This guard has no credential access.
+function Confirm-AccountingTicket($ledger,$packet){
+ $wire=ConvertFrom-Json -InputObject $packet.payload
+ $key=[string]$packet.ticket.key
+ $attempt=[int]$packet.ticket.attempt
+ if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0 -or
+     $packet.intent -cne 'reserved.responses.v2' -or
+     [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return $false}
+ $ticket=$packet.ticket
+ if ($ticket.reservation -notmatch '^[1-9][0-9]*$' -or $ticket.dispatch -notmatch '^[1-9][0-9]*$' -or
+     [long]$ticket.dispatch -le [long]$ticket.reservation -or $ticket.nonce -cnotmatch '^[a-f0-9]{64}$') {return $false}
+ function Read-AccountingEvent([long]$sequence){
+   $file=Join-Path $ledger ($sequence.ToString()+'.event')
+   if (((Get-Item -LiteralPath $file -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Unsafe reservation'}
+   return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))).event
+ }
+ $reservation=Read-AccountingEvent $ticket.reservation
+ $entry=$reservation.entry
+ $claim=Read-AccountingEvent $ticket.dispatch
+ $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($packet.payload))).ToLowerInvariant()
+ $nonceHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($ticket.nonce))).ToLowerInvariant()
+ if ($reservation.kind -cne 'reserve' -or $claim.kind -cne 'dispatch' -or $entry.key -cne $key -or
+     $claim.key -cne $key -or $claim.transaction -cne $ticket.transaction -or $claim.nonce_sha256 -cne $nonceHash -or
+     $claim.plan -cne $entry.plan -or $claim.pricing -cne $entry.pricing -or $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or
+     $entry.payload_sha256 -cne $hash -or $claim.payload_sha256 -cne $hash -or $claim.attempt -ne 0 -or $entry.attempt -ne 0 -or
+     $entry.expires -ne $packet.expires -or $entry.output_limit -ne $wire.max_output_tokens -or
+     $entry.basis -cne 'context_fallback' -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)) {return $false}
+ $sent=Join-Path $ledger ($key+'.'+$attempt+'.sent')
+ try {
+  [IO.File]::Open($sent,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose()
+ } catch [IO.IOException] {return $false}
+ return $true
+}
 function Invoke-IngestionWorker {
  $local=[Environment]::GetFolderPath('LocalApplicationData')
  if (-not $local) {return 'unavailable'}
@@ -24,7 +58,7 @@ function Invoke-IngestionWorker {
 
  # Only the explicitly authorized backend path can reach Import-Clixml.
  $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
- if ($packet.intent -cne 'reserved.responses.v1' -or
+ if ($packet.intent -cne 'reserved.responses.v2' -or
      [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return 'unavailable'}
  $wire=ConvertFrom-Json -InputObject $packet.payload
  if ($wire.model -cne 'gpt-5.4-mini-2026-03-17' -or $wire.store -ne $false -or
@@ -39,15 +73,7 @@ function Invoke-IngestionWorker {
   $ledger=Join-Path $ledger $name
   if (((Get-Item -LiteralPath $ledger -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {return 'unavailable'}
  }
- $reservation=Join-Path $ledger ($key+'.reserve')
- if (((Get-Item -LiteralPath $reservation -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {return 'unavailable'}
- $entry=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($reservation))
- $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($packet.payload))).ToLowerInvariant()
- if ($entry.key -cne $key -or $entry.payload_sha256 -cne $hash -or
-     $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or $entry.expires -ne $packet.expires -or
-     $entry.attempts -ne 1 -or (Test-Path -LiteralPath (Join-Path $ledger ($key+'.usage')))) {return 'unavailable'}
- $sent=Join-Path $ledger ($key+'.'+$attempt+'.sent')
- [IO.File]::Open($sent,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose()
+ if (-not (Confirm-AccountingTicket $ledger $packet)) {return 'unavailable'}
  Add-Type -AssemblyName System.Net.Http
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.AllowAutoRedirect=$false

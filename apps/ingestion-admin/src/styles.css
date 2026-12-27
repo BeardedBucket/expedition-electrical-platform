@@ -19,6 +19,29 @@ header {
   gap: 2rem;
   padding: 1.2rem 4vw;
 }
+.accounting-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.85rem;
+}
+.accounting-grid div {
+  border-left: 3px solid #23746e;
+  padding: 0.5rem 0.9rem;
+  background: #edf5f6;
+}
+.accounting-grid dd {
+  font-size: 1.35rem;
+  font-weight: 650;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.accounting-rows {
+  overflow-x: auto;
+}
+.accounting-rows td {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 header a {
   color: white;
   text-decoration: none;

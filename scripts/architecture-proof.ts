@@ -255,7 +255,21 @@ const contract: Expectations = {
     scope: 0,
   },
 };
+const accounting: Expectations = {
+  rejected: {
+    disposition: 'review_with_rejections',
+    recognized: 2700,
+    released: 301908,
+    exposure: 0,
+    authority: 0,
+    billed: null,
+    workers: 1,
+    duplicate: 'duplicate',
+    incremental: 0,
+  },
+};
 export const obligations = {
+  accounting,
   contract,
   pilot,
   transfer,
@@ -288,6 +302,9 @@ export function verifyObservations(key: Proof, rows: Observation[], origins?: Tr
     assert.deepEqual(result, required[scenario]![id], key + ' wrong result ' + path);
   }
   assert.equal(remaining.size, 0, key + ' missing ' + [...remaining].slice(0, 3).join(', '));
+  if (key === 'accounting')
+    for (const row of rows)
+      assert.deepEqual(row.evidence, ['review_with_rejections', 'duplicate', 'usage']);
   if (key === 'contract') {
     const offered = rows.find((r) => r.id === 'offered')!;
     assert.deepEqual(offered.evidence, [

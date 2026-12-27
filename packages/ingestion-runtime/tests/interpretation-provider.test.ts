@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { recordProof } from '../../../scripts/architecture-proof.js';
 import { it, expect, afterEach } from 'vitest';
 import { mkdtemp, realpath, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,8 @@ import {
   filePilotLedger,
   interpretWithProvider,
   planInterpretation,
+  sha,
+  type InterpretationProvider,
   type PilotGrant,
 } from '../src/interpretation-provider.js';
 import {
@@ -117,8 +120,13 @@ async function scenario() {
   const response = (text = JSON.stringify({ suggestions: [offer] }), changes: object = {}) =>
     JSON.stringify({
       model: plan.model,
+      object: 'response',
+      id: 'resp_test',
+      max_output_tokens: 1024,
+      service_tier: 'default',
+      tools: [],
       status: 'completed',
-      usage: { input_tokens: 1200, output_tokens: 400 },
+      usage: { input_tokens: 1200, output_tokens: 400, total_tokens: 1600 },
       output: [
         {
           type: 'message',
@@ -205,7 +213,7 @@ it('replays the Responses contract against the ordinary source validator, with a
     status: 'available',
     reservations: 1,
     reserved_micro_usd: 304608,
-    remaining_micro_usd: 695392,
+    remaining_micro_usd: 997300,
   });
   const body = JSON.parse(JSON.parse(packets[0]!).payload);
   expect(body).toMatchObject({
@@ -258,6 +266,7 @@ it('reserves once across racing requests, preserves uncertain spend, and stops a
       interpretWithProvider(p, t, mock, filePilotLedger(path), {
         ...grant,
         ...limits,
+        permission_receipt_sha256: (t === target ? 'a' : 'b').repeat(64),
         plan_sha256: planInterpretation(p, t, mock, 1024).plan_sha256,
       });
     const runs = await Promise.all([execute(), execute()]);
@@ -303,8 +312,14 @@ it('rejects wrong variant, missing conditions and duplicate keys, limits retries
     ['timeout', 'transport_failed'],
     [response('{}', { status: 'incomplete' }), 'incomplete'],
     [response('{}', { model: 'another' }), 'incomplete'],
-    [response('{}', { usage: { input_tokens: 15000, output_tokens: 20 } }), 'input_overrun'],
-    [response('{}', { usage: { input_tokens: 100, output_tokens: 1025 } }), 'invalid_usage'],
+    [
+      response('{}', { usage: { input_tokens: 15000, output_tokens: 20, total_tokens: 15020 } }),
+      'input_overrun',
+    ],
+    [
+      response('{}', { usage: { input_tokens: 100, output_tokens: 1025, total_tokens: 1125 } }),
+      'invalid_usage',
+    ],
     [response('{"suggestions":[],"suggestions":[]}'), 'invalid_response'],
     [
       response(
@@ -393,9 +408,156 @@ it('binds destination and private receipts to one dispatch, stops after lost rec
     (
       await interpretWithProvider(p, next, mock, ledger, {
         ...grant,
+        permission_receipt_sha256: 'b'.repeat(64),
         plan_sha256: planInterpretation(p, next, mock, 1024).plan_sha256,
       })
     ).status,
   ).toBe('ledger_unavailable');
   expect(calls).toBe(1);
+});
+
+it('settles a rejected interpretation without creating an engineering or spending permission [accounting]', async ({
+  task,
+}) => {
+  const { p, target, grant, response, offer } = await scenario();
+  const { path, ledger } = await storage();
+  const raw = response(JSON.stringify({ suggestions: [{ ...offer, model: 'UNRELATED' }] }));
+  let workers = 0;
+  const provider = responsesProvider(async (action) => {
+    if (action === 'Status') return 'present_unchecked';
+    workers++;
+    return raw;
+  });
+  const attempt = () => interpretWithProvider(p, target, provider, filePilotLedger(path), grant);
+  const first = await attempt();
+  const second = await attempt();
+  const book = await ledger.accounting();
+  if (!('transactions' in book)) throw Error('Missing accounting statement');
+  expect(first.review.groups).toEqual(productReviewPlan(p).groups);
+  const evidence = [first.status, second.status, book.transactions[0]!.state];
+  const results = {
+    disposition: first.status,
+    recognized: book.recognized_micro_usd,
+    released: book.released_micro_usd,
+    exposure: book.held_micro_usd,
+    authority: book.authorized_micro_usd,
+    billed: book.billed_micro_usd,
+    workers,
+    duplicate: second.status,
+    incremental: first.review.interpretation?.incremental.length,
+  };
+  recordProof(
+    task,
+    'accounting',
+    Object.entries(results).map(([id, result]) => ({ scenario: 'rejected', id, result, evidence })),
+  );
+});
+
+it('withholds stale prices, mismatched transport evidence and ambiguous usage and respects exact capped framing', async () => {
+  const { p, target, grant, response } = await scenario();
+  const original = responsesProvider(async (action) =>
+    action === 'Status' ? 'present_unchecked' : response(),
+  );
+  const changed: InterpretationProvider = {
+    ...original,
+    plan: (...a) => ({ ...original.plan(...a), output_rate: 4501 }),
+  };
+  const { ledger } = await storage();
+  expect((await interpretWithProvider(p, target, changed, ledger, grant)).status).toBe(
+    'authorization_required',
+  );
+  const mismatched: InterpretationProvider = {
+    ...original,
+    async dispatch(...args) {
+      const reply = await original.dispatch(...args);
+      return { ...reply, receipt: { ...reply.receipt!, transaction: '0'.repeat(64) } };
+    },
+  };
+  expect((await interpretWithProvider(p, target, mismatched, ledger, grant)).status).toBe(
+    'unconfirmed_usage',
+  );
+  expect(await ledger.accounting()).toMatchObject({
+    held_micro_usd: 304608,
+    recognized_micro_usd: 0,
+  });
+  for (const body of [
+    response().replace('"input_tokens":1200', '"input_tokens":99,"input_tokens":1200'),
+    response('{}', { service_tier: 'unknown' }),
+    response('{}', { id: null }),
+    response('{}', { usage: { input_tokens: 5, output_tokens: 6, total_tokens: 12 } }),
+  ]) {
+    const store = await storage();
+    const provider = responsesProvider(async (action) =>
+      action === 'Status' ? 'present_unchecked' : body,
+    );
+    await interpretWithProvider(p, target, provider, store.ledger, grant);
+    expect(await store.ledger.accounting()).toMatchObject({
+      held_micro_usd: 304608,
+      recognized_micro_usd: 0,
+    });
+  }
+  // A fictional byte-metered transport counts every UTF-8 byte and
+  // exactly 20 framing units. Its dispatch gate checks the complete bound.
+  const hard: InterpretationProvider = {
+    available: async () => true,
+    plan(input, output_limit) {
+      const payload = JSON.stringify(input);
+      const input_tokens = Buffer.byteLength(payload);
+      return {
+        provider: 'capped',
+        model: 'fixture',
+        payload,
+        input_bound: input_tokens + 20,
+        context: 100000,
+        input_rate: 1000,
+        output_rate: 2000,
+        output_limit,
+        meter: {
+          wire_sha256: sha(payload),
+          input_tokens,
+          overhead_tokens: 20,
+          enforcement: 'provider_hard_limit',
+          contract: 'fixture.1',
+        },
+      };
+    },
+    async dispatch(plan, expires, ticket) {
+      const input_tokens = Buffer.byteLength(plan.payload) + 20;
+      if (expires <= Date.now() || input_tokens > plan.input_bound || plan.output_limit < 10)
+        return { status: 'unsupported' };
+      return {
+        status: 'incomplete',
+        input_tokens,
+        output_tokens: 10,
+        receipt: {
+          transaction: ticket.transaction,
+          attempt: 0,
+          payload_sha256: sha(plan.payload),
+          response_sha256: sha('truncated'),
+          provider_id_sha256: sha('one'),
+        },
+      };
+    },
+  };
+  const q = planInterpretation(p, target, hard, 1024);
+  expect(q.worst_micro_usd).toBe(q.plan.input_bound + 2048);
+  const other = await storage();
+  const allowed = { ...grant, plan_sha256: q.plan_sha256, request_micro_usd: q.worst_micro_usd };
+  expect(
+    (
+      await interpretWithProvider(p, target, hard, other.ledger, {
+        ...allowed,
+        request_micro_usd: q.worst_micro_usd - 1,
+      })
+    ).status,
+  ).toBe('budget');
+  expect((await interpretWithProvider(p, target, hard, other.ledger, allowed)).status).toBe(
+    'incomplete',
+  );
+  expect(await other.ledger.accounting()).toMatchObject({
+    held_micro_usd: 0,
+    released_micro_usd: 2028,
+    authorized_micro_usd: 0,
+    billed_micro_usd: null,
+  });
 });

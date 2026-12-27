@@ -158,6 +158,11 @@ export const verificationApi = {
     ),
 };
 export const api = {
+  accounting: async (): Promise<import('@expedition/ingestion-runtime').AccountingReport> => {
+    const response = await fetch('/api/ingestion/accounting', { cache: 'no-store' });
+    if (!response.ok) throw Error('Local accounting unavailable.');
+    return response.json();
+  },
   reviewPublication: (id: string, input: PublicationIntent) =>
     request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/publication-review', 'POST', input),
   prepareConsumerDraft: (
@@ -279,4 +284,4 @@ export const api = {
   get: (id: string) => request<OperatorJobDetail>(`/${encodeURIComponent(id)}`),
   list: () => request<{ jobs: OperatorJobSummary[] }>(''),
 };
-export type OperatorApi = typeof api;
+export type OperatorApi = Omit<typeof api, 'accounting'> & Partial<Pick<typeof api, 'accounting'>>;
