@@ -1,6 +1,6 @@
 import { productInterfaceScopes } from './product-interface-scope.js';
 import { publicationEnvelope } from './publication-envelope.js';
-import { nominatedPassage } from './nominated-passage.js';
+import { nominatedPassage, nominatedRowKey } from './nominated-passage.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
 import type { PreparedConsumerGroup } from './prepared-consumer-review.js';
 import { artifactDigest, deterministicSerialize } from './production-contracts.js';
@@ -376,6 +376,7 @@ export function reconcileInterpretation(
     const pending = new Map<string, { row: Pending; indexes: number[] }>();
     const leads: Pending[] = [];
     const proposals = new Map<string, number[]>();
+    const firstByRow = new Map<string, string>();
     for (const [index, raw] of body.suggestions.entries()) {
       const reject = (reason: string) => rejected.push({ index, reason });
       if (
@@ -534,9 +535,14 @@ export function reconcileInterpretation(
           evidence: passage.evidence,
           question: passage.question,
         });
-        const indexes = proposals.get(id) ?? [];
+        // Reject every occurrence of a duplicated row. Never choose
+        // whichever citation set was nominated first or grant partial credit.
+        const row = nominatedRowKey(replay.capture, input.model, passage);
+        const first = firstByRow.get(row) ?? id;
+        firstByRow.set(row, first);
+        const indexes = proposals.get(first) ?? [];
         indexes.push(index);
-        proposals.set(id, indexes);
+        proposals.set(first, indexes);
         continue;
       }
       if (!available.length) {

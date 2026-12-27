@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { nominatedPassage } from '../src/nominated-passage.js';
+import { nominatedPassage, nominatedRowKey } from '../src/nominated-passage.js';
 import { editionQuestions } from '../src/edition-questions.js';
 import { it, expect } from 'vitest';
 import { controllerLayoutPdf } from './fixtures/controller-layout-pdf.js';
@@ -420,6 +420,23 @@ it('binds paired scales and shared environmental sections without borrowing anot
   expect(probe(['Model Name:', ...schedule], labelled, [2])?.evidence.map((e) => e.text)).toContain(
     'Model Name:',
   );
+  const same = ['Model Name:', ...schedule];
+  const full = probe(same, labelled, [2])!;
+  const short = probe(same, labelled.slice(1), [2])!;
+  expect(full.evidence).not.toEqual(short.evidence);
+  const key = nominatedRowKey('capture', 'BQ-8', full);
+  expect(nominatedRowKey('capture', 'BQ-8', short)).toBe(key);
+  expect(nominatedRowKey('other', 'BQ-8', short)).not.toBe(key);
+  expect(nominatedRowKey('capture', 'BQ-9', short)).not.toBe(key);
+  expect(nominatedRowKey('capture', 'BQ-8', { ...short, locator: '/pdf/page/9/text/99' })).not.toBe(
+    key,
+  );
+  expect(
+    nominatedRowKey('capture', 'BQ-8', {
+      ...short,
+      meaning: { ...short.meaning, mode: 'charging' },
+    }),
+  ).not.toBe(key);
   for (const label of ['For other models:', 'Model BQ-9:', 'Use only below 30°C'])
     expect(probe([label, ...schedule], labelled, [2])).toBeUndefined();
   for (const lost of ids)

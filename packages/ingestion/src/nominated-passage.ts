@@ -1,3 +1,4 @@
+import { artifactDigest } from './production-contracts.js';
 import type { ConsumerMeaning } from './consumer-rating-meaning.js';
 import type { DocumentBlock, QualifiedFactEvidence } from './production-contracts.js';
 
@@ -238,4 +239,17 @@ export function nominatedPassage(
     true,
     'Confirm discharge only. The neighbouring charge range is distinct. No sensor location, heating permission or ambient equivalence is specified.',
   );
+}
+
+// This key is only for duplicate detection inside one reply. A second
+// citation of a printed identity label changes the evidence and therefore
+// the exact proposal digest, but cannot create another engineering fact.
+// Keep different owners, source rows, restrictions and quantities distinct.
+export function nominatedRowKey(
+  capture: string,
+  model: string,
+  passage: NonNullable<ReturnType<typeof nominatedPassage>>,
+) {
+  const { locator, literal, meaning } = passage;
+  return artifactDigest({ capture, model, locator, literal, meaning });
 }
