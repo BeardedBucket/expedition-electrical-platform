@@ -162,7 +162,9 @@ it('keeps exact identity, function and individual claims across document present
           },
         });
         if (p.status !== 'review_ready') throw Error('Unavailable');
-        return previewPreparedDesign(p);
+        const result = previewPreparedDesign(p);
+        for (const group of result.groups) expect(group.digest).toBe(source.content_hash);
+        return result;
       };
       const prose = rows.map(([k, v]) => '<p>' + k + ': ' + v + '</p>').join('');
       const baseline = await read(prose);
@@ -211,7 +213,8 @@ it('keeps exact identity, function and individual claims across document present
             scenario: model + '/' + layout,
             id: r.quantity,
             result: [r.value, r.unit, r.basis, r.domain, r.direction, r.mode, r.use, r.conditions],
-            evidence: r.evidence.map((e) => e.locator),
+            review: { model: group.model, role: group.role, digest: group.digest, rating: r },
+            evidence: [group.digest, group.role, group.model, ...r.evidence.map((e) => e.locator)],
           });
         }
         // Retain layout equivalence as a secondary check only.
@@ -220,6 +223,9 @@ it('keeps exact identity, function and individual claims across document present
       if (role === 'battery') {
         for (const [text, held] of [
           ['110Ah only at 25 V nominal voltage.', ['capacity']],
+          ['110 Ah capacity requires 25 V input.', ['capacity']],
+          ['25 V is necessary for 110 Ah capacity.', ['capacity']],
+          ['For 140 A discharge current, 25 V is required.', ['discharge_current']],
           ['140000 mA only above 25 V.', ['discharge_current']],
           ['Nominal voltage only at 25 °C.', ['nominal_voltage']],
           ['140 A and 110 Ah only above 25 V.', ['discharge_current', 'capacity']],
@@ -238,6 +244,39 @@ it('keeps exact identity, function and individual claims across document present
       if (role === 'dc_dc_converter') {
         for (const [note, held] of [
           ['60W only at 20 V input voltage.', ['output_power']],
+          ['To deliver 60 W output power, the input must be 20 V.', ['output_power']],
+          ['For 60W output the required input voltage is 20 V.', ['output_power']],
+          ['An input of 20 V is required to operate at 60 W.', ['output_power']],
+          [
+            '20V input is required for 60 W output and 22V input is required for 5A output current.',
+            ['output_power', 'output_current'],
+          ],
+          ['60 W output power requires a 20 V input.', ['output_power']],
+          ['The input must be 20 V for 60 W output power.', ['output_power']],
+          ['A 20 V input is a prerequisite for 60 W output power.', ['output_power']],
+          ['An input of 20 V is required at 60 W output power.', ['output_power']],
+          ['The input is 20 V for a 60 W output.', ['output_power']],
+          ['Only with a 20 V input can 60 W output power be delivered.', ['output_power']],
+          ['20 V input is required in order to deliver 60 W output power.', ['output_power']],
+          ['20 V input is required only for the 60 W output.', ['output_power']],
+          ['60 W output power can only be delivered with 20 V input.', ['output_power']],
+          [
+            'An input voltage range of 18-35 V is required for this configuration.',
+            ['input_voltage_range'],
+          ],
+          [
+            'The 20 V input that is required for 60 W output power applies at 25 °C.',
+            ['output_power'],
+          ],
+          ['A 20 V input is required for 60 W output power.', ['output_power']],
+          ['An input of 20V is needed to deliver 60W output power.', ['output_power']],
+          ['20 V input is essential for 5 A output current.', ['output_current']],
+          ['A 5 A output is required for the input voltage range.', ['input_voltage_range']],
+          ['Input voltage range requires 5 A output current.', ['input_voltage_range']],
+          [
+            '20 V input is required for 60 W output power and 5 A output current.',
+            ['output_power', 'output_current'],
+          ],
           [
             '60W only at 20 V input voltage and 5 A only at 25 V.',
             ['output_power', 'output_current'],
@@ -300,6 +339,11 @@ it('keeps exact identity, function and individual claims across document present
         );
         expect(adjacent.groups[0]?.ratings).toHaveLength(5);
         expect((await read(table + '<h3>DC to DC power converter</h3>')).groups).toEqual([]);
+        const ambiguous = await read(table + '<p>A 20 V input is required for this rating.</p>');
+        expect(ambiguous.groups.flatMap((g) => g.ratings)).toEqual([]);
+        expect(ambiguous.evidence.interfaces[0]?.holds).toHaveLength(5);
+        expect(ambiguous.evidence.interfaces[0]!.holds[0]!.reason).toMatch(/\?/);
+        expect(await read(prose)).toEqual(baseline);
         const unclear = await read(table + '<p>Only at 20 V input voltage.</p>');
         expect(unclear.groups.flatMap((g) => g.ratings)).toEqual([]);
         expect(
@@ -334,6 +378,9 @@ it('keeps exact identity, function and individual claims across document present
     );
     expect(wrong.filter((row) => row.id === 'output_power')).toHaveLength(7);
     expect(() => verifyObservations('transfer', wrong)).toThrow(/wrong result.*output_power/);
+    const swapped = structuredClone(observations);
+    swapped[0]!.evidence = swapped[1]!.evidence;
+    expect(() => verifyObservations('transfer', swapped)).toThrow();
     recordProof(task, 'transfer', observations);
   } finally {
     await rm(root, { recursive: true, force: true });

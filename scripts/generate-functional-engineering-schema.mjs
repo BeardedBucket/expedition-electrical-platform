@@ -552,7 +552,11 @@ const context = obj(
     operating_point: { const: 'electrical-operating-point.v1' },
     duty_binding: { enum: ['functional-rating-duty.v1', 'functional-rating-duty.v2'] },
     decision_basis: {
-      enum: ['functional-decision-obligations.v1', 'functional-decision-obligations.v2'],
+      enum: [
+        'functional-decision-obligations.v1',
+        'functional-decision-obligations.v2',
+        'functional-decision-obligations.v3',
+      ],
     },
     nameplate_binding: { const: 'battery-nameplate-reference.v1' },
     dc_returns: dcReturns,

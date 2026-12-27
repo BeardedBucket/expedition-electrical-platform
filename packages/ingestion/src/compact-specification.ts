@@ -57,13 +57,76 @@ function nameOf(s: string) {
 // condition must still reach review even if it contains a recognizable unit.
 type Applies = (meaning: ConsumerMeaning) => boolean;
 const condition =
-  /\b(?:at|when|if|unless|with(?:out)?|for|during|above|below|under|over|between|requires?|limited to|except|while|provided)\b|[<>≤≥@]/i;
+  /\b(?:at|when|if|unless|with(?:out)?|for|during|above|below|under|over|between|limited to|except|while|provided)\b|[<>≤≥@]/i;
+// A prerequisite has two operands. In active voice the constrained
+// property governs the verb. In passive voice the prerequisite itself
+// can be the grammatical subject. Only bind the other operand when the
+// construction identifies it. Neither operand establishes a new rating.
+const active = /\b(?:requires?|needs?|depends?\s+on)\b/i;
+const prerequisite = /\b(?:required|needed|necessary|essential|mandatory|prerequisite)\b/i;
+const complement = /^(?:only\s+)?(?:for|by|(?:in\s+order\s+)?to|at)\s+(.+)$/i;
+// Recognize a point on the supply side independently of the predicate.
+// A declared range, limit or threshold is itself a candidate restriction.
+function inputPoint(text: string) {
+  return (
+    /\binput\b/i.test(text) &&
+    /\d\s*(?:m|k)?v(?:dc)?\b/i.test(text) &&
+    !/\b(?:range|limit|maximum|minimum|to|below|above|between)\b|\d\s*-\s*\d|[<>=]/i.test(text)
+  );
+}
+function constrainedClaim(text: string): string | undefined {
+  // A fronted purpose is separated from a modal or passive requirement.
+  // Without an independent predicate a leading "for" may instead be
+  // an operating-point qualifier, so let inverted-clause parsing handle it.
+  const purpose =
+    /^(?:for|to)\s+(.+?)(?:[,:]\s+|\s+the\s+(?=required|necessary|needed))(.+)$/i.exec(text);
+  if (purpose && (prerequisite.test(purpose[2]!) || /\bmust\b/i.test(purpose[2]!)))
+    return purpose[1]!;
+  const front = /^(?:only\s+)?(?:with|at)\s+(.+?)\s+(?:can|may|will)\s+(.+)$/i.exec(text);
+  if (front && inputPoint(front[1]!)) return front[2]!;
+  const relation = /^(.+?)\s+for\s+(.+)$/i.exec(text);
+  if (
+    relation &&
+    inputPoint(relation[1]!) &&
+    !active.test(relation[1]!) &&
+    !/\boutput\b/i.test(relation[1]!) &&
+    subjects(relation[2]!)
+  )
+    return relation[2]!.split(condition)[0]!;
+  const verb = prerequisite.exec(text);
+  if (!verb) return;
+  const right = text.slice(verb.index + verb[0].length).trim();
+  const left = text.slice(0, verb.index).trim();
+  const target = complement.exec(right)?.[1];
+  if (target) {
+    // A reference such as "this rating" has no recoverable owner here.
+    // Returning an empty subject keeps the note unresolved for review.
+    if (/^at\s/i.test(right) && !inputPoint(left)) return '';
+    const [object, point] = target.split(condition);
+    if (!subjects(object ?? '') && /\brange\b/i.test(left) && subjects(left)) return left;
+    if (object && subjects(object)) return object;
+    // An infinitive can govern a point ("to operate at 60 W").
+    // Never promote a predicate of an unresolved noun ("this rating").
+    return /^(?:in\s+order\s+)?to\s/i.test(right) && /^\w+\s+at\b/i.test(target)
+      ? (point ?? '')
+      : '';
+  }
+  if (!right.replace(/[.!?]/g, '') && /\bfor\b/i.test(left)) {
+    const parts = left.split(/\bfor\b/i);
+    if (parts.length === 2) return parts[1]!;
+  }
+  return;
+}
 function subjectOf(clause: string) {
   const text = clause
     .trim()
     .replace(/^[*†‡\s]+/, '')
     .replace(/^(?:note|restriction)\s*:\s*/i, '');
+  const governed = constrainedClaim(text);
+  if (governed !== undefined) return governed;
+  const verb = active.exec(text);
   const split = text.search(condition);
+  if (verb && (split < 0 || verb.index < split)) return text.slice(0, verb.index);
   const boundary = /:|,(?!\d)/.exec(text);
   // An operating point can be a heading before a colon. Require an
   // explicitly dimensioned input and an independently named restricted
@@ -95,7 +158,7 @@ function scopedClause(clause: string): Applies | undefined {
   let predicate = false;
   for (let i = 0; i < clauses.length; i += 2) {
     const segment = clauses[i]!;
-    const qualified = condition.test(segment);
+    const qualified = condition.test(segment) || active.test(segment) || prerequisite.test(segment);
     if (predicate && (qualified || /\bonly\b/i.test(segment)) && subjects(subjectOf(segment))) {
       const current = subjects(subjectOf(clauses.slice(first, i - 1).join('')));
       if (current) {
@@ -499,7 +562,7 @@ export function compactSpecification(
         continue;
       }
       const applies = scopeOf(text);
-      if (!applies && independent(line, text)) {
+      if (!applies && !active.test(text) && !prerequisite.test(text) && independent(line, text)) {
         context.push(...(label ? [label, b] : [b]).map(passage));
         continue;
       }
@@ -522,7 +585,10 @@ export function compactSpecification(
           (conflicts ? ' competing values' : ' applicability') +
           ' for ' +
           model +
-          ' before use.',
+          ' before use.' +
+          (contexts.some((n) => !n.applies)
+            ? ' Does the unassigned restriction apply to this property, and under what operating conditions?'
+            : ''),
         evidence: [
           ...siblings.flatMap((s) =>
             s.evidence.flatMap((e) =>

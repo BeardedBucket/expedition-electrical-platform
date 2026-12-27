@@ -286,6 +286,7 @@ other regression tests exercise them.
 | @equality | conversion.dc-binding | packages/engineering-core/src/source-grounded-draft.ts#parseSourceGroundedDraft | packages/engineering-core/src/qualified-engineering-properties.ts#compareEngineeringProperty | packages/engineering-core/tests/engineering-value-equivalence.test.ts |
 | @restrictions | conversion.dc-duty | packages/ingestion/src/compact-specification.ts#compactSpecification | packages/engineering-core/src/engineering-functions.ts#evaluateFunctionalDiagnostic | apps/ingestion-admin/tests/sparse-system.test.ts |
 | @lifecycle | conversion.dc-binding, conversion.dc-duty | packages/engineering-core/src/proposed-radial.ts#planRadialService | packages/engineering-core/src/proposed-design.ts#proposeElectricalDesign | apps/ingestion-admin/tests/sparse-system.test.ts |
+| @reference | pv.reference-module-temperature, pv.dispatch-and-clipping | packages/engineering-core/src/functional-engineering-evaluation.ts#currentFunctionalRatingContext | packages/engineering-core/src/engineering-functions.ts#evaluateFunctionalDiagnostic | packages/engineering-core/tests/engineering-functions.test.ts |
 | @witness | distribution.contact-and-ways | packages/ingestion/src/prepared-design-preview.ts#previewPreparedDesign | packages/engineering-core/src/proposed-design.ts#proposeElectricalDesign | apps/ingestion-admin/tests/sparse-system.test.ts |
 
 The transfer contract covers exact model and order ownership, per-property
@@ -298,3 +299,30 @@ losses or fitted wiring. A missing or disputed rating does not remove a
 separately witnessed conversion function. The switch schedule needs a DC
 witness for logical construction. When its last support is removed, identify
 lost predicates explicitly. No fixture statement count is a selection rule.
+
+### Scope of the operating proofs
+
+Read prerequisites as a relation between a constrained quantity and an
+operating point. The order of the nouns alone cannot establish ownership.
+Preserve the literal note and ask which property it constrains when the
+relation cannot be scoped. A supply point required for output watts does
+not replace a published input interval.
+
+The single-string reference proof checks two independent budgets on an
+explicit solar charging path. Every member needs bound Pmax at the same
+reference conditions. Series members also need common Imp. A nominal
+limit needs its own applicable battery class. Modeled input demand needs
+the requested watts and stated conversion efficiency. Neither arithmetic
+result establishes tracker permission, current bounds, a clipping decision,
+field production or fitted delivery. Historical v1 and v2 obligations keep
+the recorded grouping behavior. Fresh controller arrays use v3, recorded
+as installed proof 1.42.0. Multiple strings still require the complete
+grouping and sharing proof.
+
+The switch witness distinguishes the continuous DC marking from timed
+contact duty. The input budget compares only to a separately retained
+marking with explicit comparison scope. Cable reduction, contact stack
+and installation remain open. Earlier unsupported-use dispositions remain
+excluded. Confirming a new marking changes the content under review.
+Radial demand uses loaded efficiency for watts and duration for watt-hours.
+Only current needs voltage. None of these quantities establishes endurance.

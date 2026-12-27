@@ -184,6 +184,16 @@ alone cannot establish the behavior. Retain a negative control that corrupts
 the expected meaning across presentations and exercise the reporting failure
 paths. Check the code again with independent examples after implementation.
 
+Bind citations independently of the expected result. For a connected rating
+keep the reviewed passage and locator, publication identity, source fact,
+role and interface, active point, applicable conditions, and actual consumer
+trace together. Resolve the emitted references against those inputs. Check a
+legitimate shared premise, an absent check and missing evidence separately.
+Substitute valid evidence from a neighboring property while preserving an
+adverse result, reject it, then prove restoration. A reason sentence or the
+presence of an identifier alone cannot establish that relationship. Keep
+the fixture's independent expectation separate from the calculation.
+
 The normal unfiltered Vitest run reconciles the dependency rows and
 execution receipts in the same process using `scripts/architecture-reporter.ts`.
 It checks the rule and consumer references, required test discovery,

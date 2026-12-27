@@ -1,4 +1,9 @@
-import { recordProof, type Observation } from '../../../scripts/architecture-proof.js';
+import { traceDesign, type Traces } from '../../../scripts/architecture-evidence.js';
+import {
+  verifyObservations,
+  recordProof,
+  type Observation,
+} from '../../../scripts/architecture-proof.js';
 // @vitest-environment node
 import { positionedPdfSource } from '../../../packages/ingestion/tests/fixtures/positioned-pdf.js';
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
@@ -609,6 +614,9 @@ it('constructs from independent sparse publications and compares the same contac
     assert(!(await prepare(3, 21)).v.groups[0]?.independent_function);
     // DC in the schedule is a witness to the switch function. The same
     // contact rating is never a substitute for a voltage limit or fitted state.
+    const supports: Traces = {},
+      relations: Traces = {},
+      operating: Traces = {};
     const switchProof: Observation[] = [];
     const switches: Record<string, unknown> = {};
     for (const [scenario, extra, withdraw] of [
@@ -655,6 +663,24 @@ it('constructs from independent sparse publications and compares the same contac
       const radial = result.radial!;
       const id = 'disconnect.marking.max_contact_voltage';
       const check = radial.decisions.find((q) => q.id === id);
+      const amps = 'disconnect.marking.contact_current';
+      const current = radial.decisions.find((q) => q.id === amps);
+      if (scenario === 'redundant') {
+        for (const [budget, expected] of [
+          [110, 'YES'],
+          [111, 'NO'],
+          [undefined, 'UNKNOWN'],
+        ] as const) {
+          const trial = structuredClone(request);
+          trial.radial_service!.input!.budget_a = budget;
+          const changed = proposeElectricalDesign(trial).alternatives[0]!.radial!;
+          assert.equal(changed.decisions.find((q) => q.id === amps)?.truth, expected);
+          assert.deepEqual(
+            changed.decisions.find((q) => q.id === id),
+            check,
+          );
+        }
+      }
       const binding = radial.decisions.find((q) => q.id === 'disconnect')!;
       const missing = proposeElectricalDesign(first)
         .alternatives[0]!.radial!.decisions.filter(
@@ -663,7 +689,7 @@ it('constructs from independent sparse publications and compares the same contac
         .map((q) => q.id);
       assert.deepEqual(
         missing,
-        scenario === 'removed' ? ['disconnect.requested_continuity', id] : [],
+        scenario === 'removed' ? ['disconnect.requested_continuity', id, amps] : [],
       );
       assert.equal(binding.truth, scenario === 'removed' ? 'UNKNOWN' : 'YES');
       assert.equal(!!result.assembled, radial.constructed);
@@ -672,18 +698,25 @@ it('constructs from independent sparse publications and compares the same contac
           scenario,
           id: 'construction',
           result: radial.constructed,
-          evidence: [binding.reason, source.content_hash],
+          evidence: [binding.id, source.content_hash],
+        },
+        {
+          scenario,
+          id: amps,
+          result: current?.truth ?? 'ABSENT',
+          evidence: current?.evidence ?? [binding.id, source.content_hash],
         },
         {
           scenario,
           id: check?.id ?? id,
           result: check?.truth ?? 'ABSENT',
-          evidence: check?.evidence ?? [binding.reason],
+          evidence: check?.evidence ?? [binding.id, source.content_hash],
         },
       );
+      supports[scenario] = traceDesign(request, result, preview.groups[0]!);
       switches[scenario] = { preview, request, result, missing };
     }
-    recordProof(task, 'witness', switchProof);
+    recordProof(task, 'witness', switchProof, supports);
     const restricted: Record<string, unknown> = {};
     const limits: Observation[] = [];
     for (const [scenario, note] of [
@@ -692,6 +725,9 @@ it('constructs from independent sparse publications and compares the same contac
       ['temperature', '60 W only at 25 °C.'],
       ['temperature-joined', '60W only at 25 °C.'],
       ['inverted', 'At 20 V input voltage only: 60 W.'],
+      ['active', '60 W output power requires a 20 V input.'],
+      ['passive', 'A 20 V input is required for 60 W output power.'],
+      ['needed', 'An input of 20V is needed to deliver 60W output power.'],
       ['scaled', '0.06 kW only at 20 V input voltage.'],
     ] as const) {
       const power = scenario.startsWith('temperature')
@@ -732,11 +768,12 @@ it('constructs from independent sparse publications and compares the same contac
         ),
       )) {
         assert.equal(q.authority?.kind, 'provisional_source');
-        limits.push({ scenario, id: q.id, result: q.truth, evidence: [q.reason, ...q.fact_ids] });
+        limits.push({ scenario, id: q.id, result: q.truth, evidence: [q.cause, ...q.fact_ids] });
       }
+      relations[scenario] = traceDesign(request, result, v.groups[0]!);
       restricted[scenario] = { v, request, result };
     }
-    recordProof(task, 'restrictions', limits);
+    recordProof(task, 'restrictions', limits, relations);
     const plate = [
       'Rated output current: 5 A',
       'Rated output power: 60 W',
@@ -907,6 +944,19 @@ it('constructs from independent sparse publications and compares the same contac
     for (const [scenario, { result, request }] of Object.entries(matched)) {
       const radial = result.radial!;
       assert.equal(!!result.assembled, radial.constructed);
+      const prepared =
+        scenario === 'plate-removed'
+          ? less
+          : scenario === 'plate-back'
+            ? again
+            : scenario.startsWith('plate')
+              ? converter
+              : scenario === 'removed'
+                ? loadedLess
+                : scenario === 'back'
+                  ? loadedAgain
+                  : loaded;
+      operating[scenario] = traceDesign(request, result, prepared.group);
       if (scenario === 'wrong-bank') assert(result.holds.some((x) => x.id === 'role.storage'));
       rows.push({
         scenario,
@@ -934,7 +984,7 @@ it('constructs from independent sparse publications and compares the same contac
           assert.equal(q.inputs?.actual, scenario === 'over' ? 61 : 60);
           assert.equal(q.rating_applicability?.ratings[0]?.conditions[0]?.operating, 24);
         }
-        rows.push({ scenario, id: q.id, result: q.truth, evidence: [q.reason, ...q.fact_ids] });
+        rows.push({ scenario, id: q.id, result: q.truth, evidence: [q.cause, ...q.fact_ids] });
       }
       for (const mark of radial.decisions.filter((x) => x.id.startsWith('conversion.marking.'))) {
         rows.push({
@@ -945,7 +995,61 @@ it('constructs from independent sparse publications and compares the same contac
         });
       }
     }
-    recordProof(task, 'lifecycle', rows);
+    // Keep the correct NO and substitute citations, then perturb the
+    // referenced source or trace independently of the observed verdict.
+    const target = rows.find((x) => x.scenario === 'over' && x.id === 'dc_conversion.real_power')!;
+    const amps = rows.find((x) => x.scenario === 'over' && x.id === 'dc_conversion.current')!;
+    assert.equal(target.result, 'NO');
+    for (const evidence of [
+      amps.evidence,
+      ['unrelated nonempty citation'],
+      [target.evidence[0]!, amps.evidence[1]!],
+    ]) {
+      assert.throws(
+        () =>
+          verifyObservations(
+            'lifecycle',
+            rows.map((r) => (r === target ? { ...r, evidence } : r)),
+            operating,
+          ),
+        /consumer citations/,
+      );
+    }
+    for (const edit of [
+      'condition',
+      'direction',
+      'digest',
+      'locator',
+      'property',
+      'model',
+      'use',
+      'link',
+    ]) {
+      const clone = JSON.parse(JSON.stringify(operating.over));
+      const fact = clone.record.spec.facts.find(
+        (f: { quantity: string }) => f.quantity === 'output_power',
+      );
+      if (edit === 'condition') fact.conditions[0].value = 20;
+      if (edit === 'direction') fact.direction = 'input';
+      if (edit === 'digest') fact.context_digest = operating.plate!.group.digest;
+      if (edit === 'locator')
+        fact.locator = clone.record.spec.facts.find(
+          (f: { quantity: string }) => f.quantity === 'output_current',
+        ).locator;
+      if (edit === 'property') fact.quantity = 'output_current';
+      if (edit === 'model') clone.group.model += 'B';
+      if (edit === 'use') clone.uses[0].input_voltage_v = 20;
+      if (edit === 'link')
+        clone.decisions.find(
+          (d: { id: string }) => d.id === 'conversion.marking.output_power',
+        ).covered_by.id = amps.id;
+      assert.throws(
+        () => verifyObservations('lifecycle', rows, { ...operating, over: clone }),
+        undefined,
+        edit,
+      );
+    }
+    recordProof(task, 'lifecycle', rows, operating);
 
     if (process.env.WAVE3_ENGINEERING_PROOFS)
       await writeFile(
@@ -959,6 +1063,7 @@ it('constructs from independent sparse publications and compares the same contac
           operations,
           matched,
           matchedBank,
+          origins: { lifecycle: operating, restrictions: relations, witness: supports },
           proof: { lifecycle: rows, restrictions: limits, witness: switchProof },
           restricted,
           switches,

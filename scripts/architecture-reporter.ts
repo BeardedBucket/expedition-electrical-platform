@@ -1,3 +1,4 @@
+import type { Traces } from './architecture-evidence.js';
 import { readFileSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 import assert from 'node:assert/strict';
@@ -75,7 +76,7 @@ export function auditExecution(anchors: Map<Proof, string>, executed: Executed[]
     assert.equal(found.length, 1, 'undiscovered or duplicate required test ' + key);
     assert(found[0]!.passed, 'skipped or unsuccessful required test ' + key);
     const rows = (found[0]!.meta as Record<string, Observation[]>)[key]!;
-    verifyObservations(key, rows);
+    verifyObservations(key, rows, (found[0]!.meta as Record<string, Traces>)[key + 'Origins']);
     count += rows.length;
     tests++;
   }

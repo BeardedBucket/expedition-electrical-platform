@@ -12,6 +12,7 @@ import {
   declaredFunctionalRatingDuty,
   functionalMeasurementApplicabilityBasis,
   functionalDecisionBasis,
+  referencePowerDecisionBasis,
   separatePowerDecisionBasis,
   functionalRatingApplicabilityBasis,
   functionalCheckStatus,
@@ -71,9 +72,11 @@ export function currentFunctionalRatingContext(
   )
     rated = {
       ...rated,
-      decision_basis: rated.uses.some((use) => (use.output_power_w ?? 0) > 0)
-        ? separatePowerDecisionBasis
-        : functionalDecisionBasis,
+      decision_basis: rated.arrays?.some((array) => array.controller_use_id !== null)
+        ? referencePowerDecisionBasis
+        : rated.uses.some((use) => (use.output_power_w ?? 0) > 0)
+          ? separatePowerDecisionBasis
+          : functionalDecisionBasis,
     };
   return !rated.nameplate_binding &&
     rated.uses.some((use) =>

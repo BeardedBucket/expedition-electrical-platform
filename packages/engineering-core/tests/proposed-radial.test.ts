@@ -1,3 +1,4 @@
+import { radialDemand } from '../src/proposed-radial.js';
 import { it, expect, describe } from 'vitest';
 import { resolve } from 'node:path';
 import { loadComponentLibraryFile } from '../src/component-library-loader.js';
@@ -340,4 +341,22 @@ describe('ordinary protected conversion request', () => {
     expect(high.assembled?.status).toBe('blocked');
     expect(high.checks.find((c) => c.id === 'dc_conversion.real_power')?.truth).toBe('NO');
   });
+});
+
+it('retains modeled watts and energy without establishing input amps or endurance', async () => {
+  const request = await service();
+  const initial = radialDemand(request, 24);
+  const open = radialDemand(request, undefined);
+  expect(open.point.input_current_a).toBeUndefined();
+  expect(open.point.input_power_w).toBe(75);
+  expect(open.point.modeled_conversion_input_wh).toBe(75);
+  expect(open.decisions.map((q) => [q.id, q.truth])).toEqual([
+    ['input.budget', 'UNKNOWN'],
+    ['output.budget', 'YES'],
+    ['mission.endurance', 'UNKNOWN'],
+  ]);
+  expect(radialDemand(request, 24).point).toEqual(initial.point);
+  delete request.role_operations!.dc_conversion!.efficiency_assumption;
+  expect(radialDemand(request, undefined).point.input_power_w).toBeUndefined();
+  expect(radialDemand(request, undefined).point.modeled_conversion_input_wh).toBeUndefined();
 });

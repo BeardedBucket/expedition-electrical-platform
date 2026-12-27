@@ -290,7 +290,10 @@ export interface FunctionalEngineeringContext {
   operating_point?: 'electrical-operating-point.v1';
   nameplate_binding?: 'battery-nameplate-reference.v1';
   duty_binding?: 'functional-rating-duty.v1' | 'functional-rating-duty.v2';
-  decision_basis?: typeof functionalDecisionBasis | typeof separatePowerDecisionBasis;
+  decision_basis?:
+    | typeof functionalDecisionBasis
+    | typeof separatePowerDecisionBasis
+    | typeof referencePowerDecisionBasis;
   version: 'functional-engineering.v1' | typeof FUNCTIONAL_ENGINEERING_VERSION;
   rating_applicability?:
     typeof functionalRatingApplicabilityBasis | typeof functionalMeasurementApplicabilityBasis;
@@ -317,6 +320,8 @@ export interface FunctionalEngineeringContext {
 }
 export const functionalDecisionBasis = 'functional-decision-obligations.v1';
 export const separatePowerDecisionBasis = 'functional-decision-obligations.v2';
+// v3 preserves a complete single-string MPP reference separately from tracker permission.
+export const referencePowerDecisionBasis = 'functional-decision-obligations.v3';
 export interface FunctionalCheckAuthority {
   version: 'functional-authority.v2';
   kind: 'independent_rule' | 'admitted_source' | 'provisional_source' | 'simulation_source';
@@ -814,9 +819,9 @@ function ratedTerminalGroup(
 // of how it regulates the supply (e.g. PWM or MPPT). A scoped solar
 // function establishes a logical path independent of connector identity. Neither statement supplies Voc,
 // tracker limits, array topology or a permission for a vehicle input.
-function ratedSolarInput(draft: SourceGroundedDraft, fn: EngineeringFunction) {
+function declaredSolarFunction(draft: SourceGroundedDraft, fn: EngineeringFunction) {
   if (fn.kind !== 'charge_controller') return;
-  const support = draft.facts.find(
+  return draft.facts.find(
     (f) =>
       fn.source_fact_ids.includes(f.id) &&
       f.quantity === 'supported_function' &&
@@ -828,6 +833,10 @@ function ratedSolarInput(draft: SourceGroundedDraft, fn: EngineeringFunction) {
       f.disposition !== 'evidence_ambiguity' &&
       !f.engineering_use,
   );
+}
+
+function ratedSolarInput(draft: SourceGroundedDraft, fn: EngineeringFunction) {
+  const support = declaredSolarFunction(draft, fn);
   if (!support) return;
   const group = ratedTerminalGroup(draft, fn.kind, 'input');
   const solarRole =
@@ -3101,6 +3110,7 @@ export function evaluateFunctionalDiagnostic(
       use.output_power_w !== undefined &&
       use.output_power_w > 0 &&
       (context.decision_basis === separatePowerDecisionBasis ||
+        context.decision_basis === referencePowerDecisionBasis ||
         (inputVoltage !== undefined && inputVoltage > 0))
     ) {
       const e = use.efficiency_assumption;
@@ -5411,6 +5421,8 @@ function evaluateFunctionalArrays(
         string,
         { voc: number; vmp: number; isc: number; imp: number; power: number; ids: string[] }[]
       >();
+    const referenceBasis = context.decision_basis === referencePowerDecisionBasis;
+    let singleMpp: { value: number; ids: string[] } | undefined;
     const independentVoc = new Map<
       FunctionalPvArray['strings'][number],
       { value: number; ids: string[] }
@@ -5574,16 +5586,37 @@ function evaluateFunctionalArrays(
       });
       if (context.decision_basis && vocComplete)
         independentVoc.set(string, { value: referenceVoc, ids: vocIds });
+      const series = string.module_instance_ids.length;
+      const common = (key: string) => {
+        const points = measurements.get(key);
+        return points?.length === series && points.every((p) => p.value === points[0]!.value);
+      };
+      // Pmax adds in series at a common MPP current and published environment.
+      // Do not require Isc, Voc or field multipliers to compare these reference
+      // watts. They remain mandatory for their own operating/safety decisions.
+      const powerPoints = measurements.get('pmax_w');
+      if (
+        referenceBasis &&
+        array.strings.length === 1 &&
+        powerPoints?.length === series &&
+        (series === 1 || common('imp_a'))
+      ) {
+        singleMpp = {
+          value: powerPoints.reduce((total, p) => total + p.value, 0),
+          ids: [
+            ...new Set(
+              [...powerPoints, ...(series === 1 ? [] : measurements.get('imp_a')!)].flatMap(
+                (p) => p.ids,
+              ),
+            ),
+          ],
+        };
+      }
       if (!complete || isc === undefined || imp === undefined) {
         if (context.decision_basis) {
           // Open-circuit voltage adds without a current premise. Power and
           // MPP voltage require a shared MPP current for a series chain, but
           // one panel's own published point needs no additional module.
-          const series = string.module_instance_ids.length;
-          const common = (key: string) => {
-            const points = measurements.get(key);
-            return points?.length === series && points.every((p) => p.value === points[0]!.value);
-          };
           for (const [key, name, unit] of [
             ['voc_v', 'voc', 'V'],
             ['vmp_v', 'vmp', 'V'],
@@ -6043,18 +6076,74 @@ function evaluateFunctionalArrays(
         source_limit: inputLimit?.value ?? null,
       },
     );
+    // An explicitly selected solar charging path binds the proposed reference
+    // point. It cannot establish MPPT topology, field output or simultaneous
+    // operation. Never route around a declared tracker contract or infer a
+    // solar inlet from the nominal power figure or from a generated port ID.
+    const solar = controller && declaredSolarFunction(controller.draft, controller.fn);
+    const input = inlet?.length === 1 ? inlet[0] : undefined;
+    const referencePath =
+      singleMpp &&
+      !completeArray &&
+      !record.engineering_profile?.trackers?.length &&
+      solar &&
+      !restrictedSourceFact(solar) &&
+      (!solar.scope?.electrical_interface ||
+        solar.scope.electrical_interface === 'charge_controller.input') &&
+      input?.source_fact_ids.includes(solar.id) &&
+      input.domain === 'dc' &&
+      input.direction === 'input' &&
+      input.port_id === array.strings[0]!.terminal_id &&
+      record.ports?.some(
+        (p) => p.id === input.port_id && p.domain === 'dc' && p.direction === 'input',
+      ) &&
+      controllerUse.direction === 'forward' &&
+      ['charge', 'charging', 'solar_charging'].includes(controllerUse.mode ?? '') &&
+      (!input.source_mode || input.source_mode === controllerUse.mode) &&
+      path &&
+      path.from_port === input.port_id &&
+      record.capabilities?.some(
+        (c) =>
+          c.id === path.capability_id &&
+          c.type === 'solar_energy_conversion' &&
+          c.port_ids?.includes(path.from_port) &&
+          c.port_ids.includes(path.to_port),
+      ) &&
+      controller!.fn.interfaces.some(
+        (i) =>
+          i.role === 'battery' &&
+          i.port_id === path.to_port &&
+          i.domain === 'dc' &&
+          i.direction === 'output',
+      ) &&
+      functionalUsesForPath([controllerUse], record, path.id).length === 1
+        ? { value: singleMpp.value, ids: [solar.id, ...singleMpp.ids] }
+        : undefined;
+    const referencePower = completeArray ? totalPower : referencePath?.value;
+    const powerFacts = referencePath?.ids ?? allStrings.flatMap((s) => s.ids);
+    const scope = referencePath
+      ? {
+          single_logical_input: input!.port_id,
+          reference_path: path!.id,
+          members: array.strings[0]!.module_instance_ids,
+        }
+      : {};
     const nominal = controllerRating(['nominal_pv_power']);
     add(
       array.id + '.power_budget',
       array.id,
-      completeArray && nominal && numeric(nominal.value) && totalPower <= nominal.value
+      referencePower !== undefined &&
+        nominal &&
+        numeric(nominal.value) &&
+        referencePower <= nominal.value
         ? true
         : undefined,
       'Nominal/clipping power is not an absolute prohibition; source qualifiers and battery-voltage-specific controller policy govern',
-      [...(nominal?.ids ?? []), ...allStrings.flatMap((s) => s.ids)],
+      [...(nominal?.ids ?? []), ...powerFacts],
       {
         complete_array: completeArray,
-        nominal_reference_power_w: completeArray ? totalPower : null,
+        ...scope,
+        nominal_reference_power_w: referencePower ?? null,
         source_nominal_power_w: nominal?.value ?? null,
       },
     );
@@ -6082,10 +6171,16 @@ function evaluateFunctionalArrays(
         add(
           array.id + '.regulated_power_balance',
           array.id,
-          completeArray ? inputPower <= totalPower : undefined,
-          'Regulated output demand must fit the explicit nominal-reference source budget under the named efficiency assumption; incomplete array inventory cannot supply YES',
-          allStrings.flatMap((s) => s.ids),
-          { required_input_power_w: inputPower, nominal_reference_array_power_w: totalPower },
+          referencePower !== undefined ? inputPower <= referencePower : undefined,
+          referenceBasis
+            ? 'Compare the modeled input demand to a complete published MPP budget. This does not prove tracker permission, available irradiance or regulated delivery.'
+            : 'Regulated output demand must fit the explicit nominal-reference source budget under the named efficiency assumption; incomplete array inventory cannot supply YES',
+          powerFacts,
+          {
+            ...scope,
+            required_input_power_w: inputPower,
+            nominal_reference_array_power_w: referenceBasis ? (referencePower ?? null) : totalPower,
+          },
         );
       } else
         add(

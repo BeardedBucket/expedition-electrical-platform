@@ -30,7 +30,11 @@ import {
 import { validateReferenceSystem } from './reference-system.js';
 import baselineRuleData from '../../../data/rules/installed-system-proof.json' with { type: 'json' };
 import { assertPortableValue } from './portable-json.js';
-import { functionalDecisionBasis, separatePowerDecisionBasis } from './engineering-functions.js';
+import {
+  functionalDecisionBasis,
+  referencePowerDecisionBasis,
+  separatePowerDecisionBasis,
+} from './engineering-functions.js';
 import {
   assertPassportSchema,
   passportDigest,
@@ -451,6 +455,8 @@ export function installedProofRevision(
   // Callers use Map.values(). Revision selection and the fallback protection
   // rule must both see the complete record set.
   const snapshot = Array.from(records);
+  if (input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis)
+    return 'installed-system-proof/1.42.0';
   if (input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis)
     return 'installed-system-proof/1.41.0';
   if (input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis)
@@ -562,16 +568,24 @@ export function installedProofRuleData(
           ],
         }
       : applicableRules;
+  const referencePower =
+    input.requirements.functional_engineering?.decision_basis === referencePowerDecisionBasis;
   const separatePower =
+    referencePower ||
     input.requirements.functional_engineering?.decision_basis === separatePowerDecisionBasis;
   return separatePower ||
     input.requirements.functional_engineering?.decision_basis === functionalDecisionBasis
     ? {
         ...terminalRules,
-        version: separatePower ? '1.41.0' : '1.40.0',
+        version: referencePower ? '1.42.0' : separatePower ? '1.41.0' : '1.40.0',
         assumptions: [
           ...('assumptions' in terminalRules ? terminalRules.assumptions : []),
           'Declared tracker membership and selected operating roles retain exact obligations when individual comparison premises are missing.',
+          ...(referencePower
+            ? [
+                'A complete series MPP on a single solar charging path is a reference power budget only. Tracker, cold, current and fitted conditions remain independent.',
+              ]
+            : []),
           ...(separatePower
             ? [
                 'Delivered DC conversion demand requires a loss premise independently of the voltage needed to derive input current.',

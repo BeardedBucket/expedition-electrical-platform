@@ -721,11 +721,13 @@ export function bindPreparedEngineeringRatings(
         explanations: [],
         restrictions: [
           {
-            reason: ['converter_plate', 'converter_adjustment', 'converter_window'].includes(
-              m.review,
-            )
-              ? 'marking_only'
-              : 'unsupported_use',
+            // The continuous single DC contact declaration supports a literal
+            // screen only. Timed contact rows still require a duty model.
+            reason:
+              (m.review === 'contact_plate' && m.quantity === 'contact_current') ||
+              ['converter_plate', 'converter_adjustment', 'converter_window'].includes(m.review)
+                ? 'marking_only'
+                : 'unsupported_use',
             detail: scopeQuestions[m.review],
           },
         ],

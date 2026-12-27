@@ -1,5 +1,6 @@
+import type { SourceGroundedFact } from './source-grounded-draft.js';
 import type { FunctionalEngineeringCheck } from './engineering-functions.js';
-import { conversionPowerToCurrent, directPowerToCurrent } from './calculations.js';
+import { conversionInputPower, directPowerToCurrent } from './calculations.js';
 import type { ComponentLibraryRecord } from './component-library.js';
 import type { InstalledCircuitWitness } from './installed-circuit.js';
 import {
@@ -106,9 +107,15 @@ export function radialDemand(request: ProposedDesignRequest, house: number | und
       throw Error('Expected a positive finite operating point');
   // No fallback from a typical or unloaded figure. Feed the same demand to the
   // ordinary port evaluator and to the project budget, even if one is unknown.
+  const supply =
+    eta?.rationale.trim() && power !== undefined
+      ? conversionInputPower(power, eta.fraction)
+      : undefined;
+  if (supply && !supply.ok) throw Error('Invalid conversion assumption');
+  const inputPower = supply?.value;
   const draw =
-    eta?.rationale.trim() && inputV !== undefined && power !== undefined
-      ? conversionPowerToCurrent({ powerW: power, voltageV: inputV, efficiency: eta.fraction })
+    inputPower !== undefined && inputV !== undefined
+      ? directPowerToCurrent({ powerW: inputPower, voltageV: inputV })
       : undefined;
   if (draw && !draw.ok) throw Error('Invalid conversion assumption');
   const input = draw?.ok ? draw.value : undefined;
@@ -188,11 +195,13 @@ export function radialDemand(request: ProposedDesignRequest, house: number | und
       output_power_w: power,
       output_current_a: current,
       modeled_efficiency: eta,
-      input_power_w: input?.inputPowerW,
+      input_power_w: inputPower,
       input_current_a: input?.currentA,
       duration_h: service.duration_h,
       modeled_conversion_input_wh:
-        service.duration_h && input ? service.duration_h * input.inputPowerW : undefined,
+        service.duration_h && inputPower !== undefined
+          ? service.duration_h * inputPower
+          : undefined,
     },
   };
 }
@@ -280,6 +289,16 @@ function witness(
   return { ports: ends, relationships: [rel.id] };
 }
 
+// Establish permission to compare the face marking only. Earlier, unspecified
+// exclusions and competing restrictions are never reinterpreted as permission.
+function referenceMarking(f: SourceGroundedFact) {
+  return (
+    f.disposition === 'retained_source_fact' &&
+    f.engineering_use === 'source_support_only' &&
+    f.scope?.restrictions.length === 1 &&
+    f.scope.restrictions[0]?.reason === 'marking_only'
+  );
+}
 // Compare a requested point with the literal DC markings independently.
 // A numeric relation to a printed range or rating is not evidence that a
 // setting exists, that the converter regulates under load or that this
@@ -395,10 +414,7 @@ function compareConverterMarkings(
       f.normalized.unit !== unit ||
       f.conditions.length ||
       f.unresolved_conditions.length ||
-      f.disposition !== 'retained_source_fact' ||
-      f.engineering_use !== 'source_support_only' ||
-      f.scope?.restrictions.length !== 1 ||
-      f.scope.restrictions[0]?.reason !== 'marking_only' ||
+      !referenceMarking(f) ||
       request === undefined
     )
       return {
@@ -598,7 +614,10 @@ export function planRadialService(
       // converted output. These relations to published markings do not
       // prove protective operation or sizing. Keep them stable on withdrawal.
       for (const [q, requested, unit] of contact
-        ? ([['max_contact_voltage', side?.working_voltage_v?.max, 'V']] as const)
+        ? ([
+            ['max_contact_voltage', side?.working_voltage_v?.max, 'V'],
+            ['contact_current', side?.budget_a, 'A'],
+          ] as const)
         : ([
             ['nominal_current', side?.budget_a, 'A'],
             ['voltage_rating', side?.working_voltage_v?.max, 'V'],
@@ -616,10 +635,14 @@ export function planRadialService(
           !!f &&
           f.normalized.unit === unit &&
           (!contact ||
-            (f.direction === 'bidirectional' && f.mode === 'all' && f.basis === 'absolute')) &&
+            (f.direction === 'bidirectional' &&
+              f.mode === 'all' &&
+              f.basis === (q === 'contact_current' ? 'continuous' : 'absolute'))) &&
           !f.conditions.length &&
           !f.unresolved_conditions.length &&
-          qualifyEngineeringProperty(f, 'functional-v1').typed;
+          (q === 'contact_current'
+            ? domain === 'dc' && referenceMarking(f)
+            : qualifyEngineeringProperty(f, 'functional-v1').typed);
         decisions.push({
           id: id + '.marking.' + q,
           truth: compare ? (requested <= ceiling ? 'YES' : 'NO') : 'UNKNOWN',
@@ -631,7 +654,10 @@ export function planRadialService(
               ceiling +
               ' ' +
               unit +
-              ' marking only. No duty or protection credit.'
+              ' marking only. No duty or protection credit.' +
+              (q === 'contact_current'
+                ? ' Confirm cable basis, contact configuration and thermal conditions separately.'
+                : '')
             : 'Require one applicable ' + q + ' marking and the project circuit envelope.',
           evidence: [record.id, ...rows.map((row) => row.id), service.assumption_id],
         });

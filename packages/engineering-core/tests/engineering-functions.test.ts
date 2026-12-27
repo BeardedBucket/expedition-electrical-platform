@@ -1,3 +1,4 @@
+import { recordProof, type Observation } from '../../../scripts/architecture-proof.js';
 import { verifySyntheticRecord } from './fixtures/verification.js';
 import { evaluateEngineeringEnvelope } from '../src/engineering-envelope.js';
 import { solarFixture as envelopeFixture } from './fixtures/engineering-envelope.js';
@@ -3606,4 +3607,84 @@ it('requires a specific single-circuit DC declaration before projecting contact 
   ]);
   expect(single.connection_points).toBeUndefined();
   expect(single.conductive_relationships?.[0]?.constraints).toBeUndefined();
+});
+
+it('compares single solar path watts independently of tracker permission [reference]', ({
+  task,
+}) => {
+  const rows: Observation[] = [];
+  const runPoint = (scenario: string) => {
+    const f = pvFixture(2, 1);
+    const controller = f.catalog[1]!;
+    const p = controller.engineering_profile!;
+    delete p.trackers;
+    p.source_specification!.facts.push(
+      fact('nominal_pv_power', 200, 'W', {
+        basis: 'nominal',
+        mode: 'charging',
+        conditions: [{ key: 'battery_voltage_v', value: 24, unit: 'V' }],
+      }),
+    );
+    const path = controller.power_paths![0]!;
+    const u = f.context.uses[0]!;
+    Object.assign(u, {
+      power_path_id: path.id,
+      mode: 'charging',
+      direction: 'forward',
+      battery_nominal_voltage_v: 24,
+      output_power_w: 160,
+      efficiency_assumption: { fraction: 0.8, rationale: 'Fictional operating point' },
+    });
+    const a = f.context.arrays![0]!;
+    if (scenario === 'lost') a.unavailable_pmax_members = ['m0.1'];
+    if (scenario === 'wrong') a.strings[0]!.terminal_id = 'other';
+    if (scenario === 'above') u.output_power_w = 161;
+    if (scenario === 'series') delete f.solar.engineering_profile!.pv!.imp_a;
+    if (scenario === 'voc') delete f.solar.engineering_profile!.pv!.voc_v;
+    if (scenario === 'environment') a.cell_temperature_c = 30;
+    if (scenario === 'class') delete u.battery_nominal_voltage_v;
+    if (scenario === 'loss') delete u.efficiency_assumption;
+    const current = currentFunctionalRatingContext(f.context);
+    const result = evaluateFunctionalEngineering(current, f.instances, f.catalog);
+    const checks = result.checks.filter(
+      (q) => q.id === 'array.power_budget' || q.id === 'array.regulated_power_balance',
+    );
+    expect(result.checks.find((q) => q.id === 'array.tracker.grouping')?.truth).toBe('UNKNOWN');
+    for (const q of checks)
+      rows.push({
+        scenario,
+        id: q.id,
+        result: q.truth,
+        evidence: [q.cause, ...q.fact_ids],
+        pv: {
+          check: q,
+          facts: f.catalog.flatMap((x) => x.engineering_profile!.source_specification!.facts),
+        },
+      });
+    if (scenario === 'boundary') {
+      expect(checks[0]?.inputs).toMatchObject({
+        nominal_reference_power_w: 200,
+        source_nominal_power_w: 200,
+      });
+      const old = evaluateFunctionalEngineering(
+        { ...current, decision_basis: 'functional-decision-obligations.v2' },
+        f.instances,
+        f.catalog,
+      );
+      expect(old.checks.find((q) => q.id === 'array.power_budget')?.truth).toBe('UNKNOWN');
+      delete u.output_power_w;
+      const reduced = evaluateFunctionalEngineering(
+        currentFunctionalRatingContext(f.context),
+        f.instances,
+        f.catalog,
+      );
+      expect(reduced.checks.find((q) => q.id === 'array.power_budget')?.truth).toBe('YES');
+    }
+    return checks;
+  };
+  const first = runPoint('boundary');
+  for (const k of ['above', 'lost', 'class', 'series', 'loss', 'environment', 'wrong', 'voc'])
+    runPoint(k);
+  expect(runPoint('restored')).toEqual(first);
+  recordProof(task, 'reference', rows);
 });

@@ -1,8 +1,24 @@
+import type { PreparedConsumerGroup } from '@expedition/ingestion';
+import type { SourceGroundedDraft } from '../packages/engineering-core/src/source-grounded-draft.js';
+import { verifyTrace, type Traces } from './architecture-evidence.js';
 // Independent fixture contracts. These are expected observations under
 // named inputs, not an implementation of eligibility or calculation rules.
 // A case is closed over the enumerated decisions, not every system output.
 import assert from 'node:assert/strict';
-export type Observation = { scenario: string; id: string; result: unknown; evidence: string[] };
+export type Observation = {
+  scenario: string;
+  id: string;
+  result: unknown;
+  evidence: string[];
+  review?: Pick<PreparedConsumerGroup, 'model' | 'role' | 'digest'> & {
+    rating: PreparedConsumerGroup['ratings'][number];
+  };
+  draft?: SourceGroundedDraft;
+  pv?: {
+    facts: SourceGroundedDraft['facts'];
+    check: import('../packages/engineering-core/src/engineering-functions.js').FunctionalEngineeringCheck;
+  };
+};
 type Expectations = Record<string, Record<string, unknown>>;
 
 // [value, unit, basis, domain, direction, mode, use, conditions]
@@ -156,6 +172,9 @@ for (const context of [
   'temperature-joined',
   'inverted',
   'scaled',
+  'active',
+  'passive',
+  'needed',
 ]) {
   restrictions[context] = {
     'dc_conversion.real_power': U,
@@ -166,14 +185,44 @@ for (const context of [
   };
 }
 const witness: Expectations = {
-  sole: { construction: true, 'disconnect.marking.max_contact_voltage': Y },
-  redundant: { construction: true, 'disconnect.marking.max_contact_voltage': Y },
-  remaining: { construction: true, 'disconnect.marking.max_contact_voltage': U },
-  removed: { construction: false, 'disconnect.marking.max_contact_voltage': 'ABSENT' },
+  sole: {
+    construction: true,
+    'disconnect.marking.max_contact_voltage': Y,
+    'disconnect.marking.contact_current': U,
+  },
+  redundant: {
+    construction: true,
+    'disconnect.marking.max_contact_voltage': Y,
+    'disconnect.marking.contact_current': Y,
+  },
+  remaining: {
+    construction: true,
+    'disconnect.marking.max_contact_voltage': U,
+    'disconnect.marking.contact_current': Y,
+  },
+  removed: {
+    construction: false,
+    'disconnect.marking.max_contact_voltage': 'ABSENT',
+    'disconnect.marking.contact_current': 'ABSENT',
+  },
 };
-export const obligations = { transfer, equality, lifecycle, restrictions, witness };
+const reference: Expectations = {};
+for (const [scenario, limit, balance] of [
+  ['boundary', Y, Y],
+  ['above', Y, N],
+  ['lost', U, U],
+  ['series', U, U],
+  ['class', U, Y],
+  ['loss', Y, U],
+  ['wrong', U, U],
+  ['environment', U, U],
+  ['voc', Y, Y],
+  ['restored', Y, Y],
+] as const)
+  reference[scenario] = { 'array.power_budget': limit, 'array.regulated_power_balance': balance };
+export const obligations = { transfer, equality, lifecycle, restrictions, witness, reference };
 export type Proof = keyof typeof obligations;
-export function verifyObservations(key: Proof, rows: Observation[]) {
+export function verifyObservations(key: Proof, rows: Observation[], origins?: Traces) {
   const required = obligations[key];
   const remaining = new Set(
     Object.entries(required).flatMap(([scenario, m]) => {
@@ -182,7 +231,8 @@ export function verifyObservations(key: Proof, rows: Observation[]) {
     }),
   );
   assert(remaining.size && rows?.length, key + ' missing consumer execution');
-  for (const { scenario, id, result, evidence } of rows) {
+  for (const row of rows) {
+    const { scenario, id, result, evidence } = row;
     const path = scenario + '#' + id;
     assert(remaining.delete(path), key + ' unexpected or duplicate ' + path);
     assert(
@@ -194,9 +244,94 @@ export function verifyObservations(key: Proof, rows: Observation[]) {
     assert.deepEqual(result, required[scenario]![id], key + ' wrong result ' + path);
   }
   assert.equal(remaining.size, 0, key + ' missing ' + [...remaining].slice(0, 3).join(', '));
+  if (key === 'reference')
+    for (const row of rows) {
+      const { facts, check } = row.pv!;
+      assert.equal(check.subject, 'array');
+      assert.equal(check.id, row.id);
+      assert.equal(check.truth, row.result);
+      assert.deepEqual(row.evidence, [check.cause, ...check.fact_ids]);
+      const quantities = check.fact_ids.map((id) => {
+        const found = facts.filter((f) => f.id === id);
+        assert.equal(found.length, 1);
+        const f = found[0]!;
+        assert(f.source_id && f.locator && f.context_digest);
+        if (f.quantity === 'nominal_pv_power')
+          assert.deepEqual(f.conditions, [{ key: 'battery_voltage_v', value: 24, unit: 'V' }]);
+        return f.quantity;
+      });
+      if (row.result !== U) {
+        const required = [
+          'supported_function',
+          'pv_pmax',
+          'pv_imp',
+          'reference_irradiance',
+          'reference_module_temperature',
+          'reference_spectrum',
+        ];
+        if (row.id === 'array.power_budget') required.push('nominal_pv_power');
+        assert.deepEqual(quantities.sort(), required.sort());
+      }
+    }
+  if (key === 'transfer')
+    for (const row of rows) {
+      const source = row.review!;
+      assert.equal(source.model, row.scenario.split('/')[0]);
+      assert.match(source.digest, /^sha256:[a-f0-9]{64}$/);
+      const r = source.rating;
+      assert.equal(row.id, r.quantity);
+      assert.deepEqual(row.result, [
+        r.value,
+        r.unit,
+        r.basis,
+        r.domain,
+        r.direction,
+        r.mode,
+        r.use,
+        r.conditions,
+      ]);
+      assert(r.evidence.length && r.evidence.every((e) => e.text.trim() && e.locator.trim()));
+      assert.deepEqual(row.evidence, [
+        source.digest,
+        source.role,
+        source.model,
+        ...r.evidence.map((e) => e.locator),
+      ]);
+    }
+  if (key === 'equality')
+    for (const row of rows) {
+      const draft = row.draft!;
+      assert.equal(draft.facts.length, 2);
+      assert.deepEqual(
+        row.evidence,
+        draft.facts.map((f) => f.id),
+      );
+      for (const f of draft.facts) {
+        assert.equal(f.quantity, 'mode_source_voltage_range');
+        assert.equal(f.direction, 'output');
+        assert.equal(f.mode, 'supply');
+        assert.deepEqual(f.normalized, { unit: 'V', value: { min: 10, max: 15 } });
+        assert(
+          f.locator &&
+            draft.sources.some(
+              (s) => s.id === f.source_id && s.content_digest === f.context_digest,
+            ),
+        );
+      }
+    }
+  if (['lifecycle', 'witness', 'restrictions'].includes(key)) {
+    assert(origins, 'missing execution origins ' + key);
+    assert.deepEqual(Object.keys(origins).sort(), Object.keys(required).sort());
+    for (const row of rows) verifyTrace(key, row, origins[row.scenario]!);
+  }
 }
 
-export function recordProof(task: { meta: object }, key: Proof, rows: Observation[]) {
-  verifyObservations(key, rows);
-  Object.assign(task.meta, { [key]: rows });
+export function recordProof(
+  task: { meta: object },
+  key: Proof,
+  rows: Observation[],
+  origins?: Traces,
+) {
+  verifyObservations(key, rows, origins);
+  Object.assign(task.meta, { [key]: rows, ...(origins ? { [key + 'Origins']: origins } : {}) });
 }

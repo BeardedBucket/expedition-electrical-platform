@@ -142,6 +142,7 @@ describe('semantic engineering values and independent source boundaries', () => 
           scenario: (second === range ? 'forward' : 'reversed') + '/' + v,
           id: requirement(v).property_id,
           result: [r.comparison, r.status],
+          draft: parsed,
           evidence: [...r.fact_ids],
         });
       }
