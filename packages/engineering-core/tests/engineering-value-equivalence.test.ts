@@ -1,3 +1,4 @@
+import { recordProof, type Observation } from '../../../scripts/architecture-proof.js';
 import { describe, expect, it } from 'vitest';
 import { sameEngineeringValue } from '../src/engineering-value.js';
 import {
@@ -124,19 +125,33 @@ describe('semantic engineering values and independent source boundaries', () => 
     expect(sameEngineeringValue({ x: 1, y: 2, z: 3 }, { z: 3, x: 2, y: 1 })).toBe(false);
     expect(sameEngineeringValue(null, Number.NaN)).toBe(false);
   });
-  it('reproduces the 12 V and 16 V controls without rewriting source text or erasing competing values', () => {
+  it('reproduces the 12 V and 16 V controls without rewriting source text or erasing competing values [equality]', ({
+    task,
+  }) => {
+    const proof: Observation[] = [];
     for (const second of [range, reordered]) {
       const raw = draft(second);
       const snapshot = JSON.stringify(raw);
       const parsed = parseSourceGroundedDraft(raw);
+      expect(parsed.facts).toHaveLength(2);
       expect(parsed.facts.every((f) => qualifyEngineeringProperty(f).typed)).toBe(true);
       const results = [12, 16].map((v) => compareEngineeringProperty(parsed, requirement(v)));
+      for (const [i, r] of results.entries()) {
+        const v = [12, 16][i]!;
+        proof.push({
+          scenario: (second === range ? 'forward' : 'reversed') + '/' + v,
+          id: requirement(v).property_id,
+          result: [r.comparison, r.status],
+          evidence: [...r.fact_ids],
+        });
+      }
       expect(results.map((r) => r.comparison)).toEqual(['SATISFIED', 'BLOCKED']);
       expect(results.map((r) => r.status)).toEqual(['UNRESOLVED', 'BLOCKED']);
       expect(results.every((r) => r.fact_ids.join(',') === 'row.a,row.b')).toBe(true);
       expect(JSON.stringify(parsed)).toBe(snapshot);
       expect(JSON.stringify(raw)).toBe(snapshot);
     }
+    recordProof(task, 'equality', proof);
     const changed = draft({ min: 10, max: 14 });
     expect(() => parseSourceGroundedDraft(changed)).toThrow(
       'Unproven source port voltage/direction',

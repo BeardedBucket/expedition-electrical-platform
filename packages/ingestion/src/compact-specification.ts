@@ -2,6 +2,7 @@ import type { ConsumerMeaning } from './consumer-rating-meaning.js';
 import type { DocumentBlock, QualifiedFactEvidence } from './production-contracts.js';
 import type { ProductInterfaceScope } from './product-interface-scope.js';
 
+import { resolveUnit } from './units.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { DocumentExtractionArtifact } from './production-contracts.js';
 import { specificationLines, type SpecificationLine } from './specification-lines.js';
@@ -49,14 +50,129 @@ function nameOf(s: string) {
     .replace(/^number of (.+ poles)$/, '$1')
     .replace(/^series of (recommended )?fuse$/, '$1fuse series');
 }
-function scopeOf(text: string): RegExp | undefined {
-  const terms: string[] = [];
-  if (/\b(?:current|amps?)\b|\d\s*a\b/i.test(text)) terms.push('current');
-  if (/\b(?:power|watts?|w)\b/i.test(text)) terms.push('power');
-  if (/\b(?:voltage|volts?|vdc)\b/i.test(text)) terms.push('voltage');
-  if (/\bcapacity\b/i.test(text)) terms.push('capacity');
-  if (/\b(?:class|geometry|series|poles?)\b/i.test(text)) terms.push('class|geometry|series|poles');
-  if (terms.length) return new RegExp(terms.join('|'));
+// A note is a restriction, never a source of a new usable rating. Identify
+// the subject before matching dimensions. An electrical value in the
+// operating predicate (e.g. Vin for continuous watts) is not another subject.
+// Parse only unambiguous forward and delimited inverted clauses. An orphan
+// condition must still reach review even if it contains a recognizable unit.
+type Applies = (meaning: ConsumerMeaning) => boolean;
+const condition =
+  /\b(?:at|when|if|unless|with(?:out)?|for|during|above|below|under|over|between|requires?|limited to|except|while|provided)\b|[<>≤≥@]/i;
+function subjectOf(clause: string) {
+  const text = clause
+    .trim()
+    .replace(/^[*†‡\s]+/, '')
+    .replace(/^(?:note|restriction)\s*:\s*/i, '');
+  const split = text.search(condition);
+  const boundary = /:|,(?!\d)/.exec(text);
+  // An operating point can be a heading before a colon. Require an
+  // explicitly dimensioned input and an independently named restricted
+  // result, not merely a label/value separator.
+  if (boundary && boundary[0] === ':' && (split < 0 || boundary.index < split)) {
+    const point = text.slice(0, boundary.index);
+    const tail = text.slice(boundary.index + 1);
+    if (
+      /\binput\b/i.test(point) &&
+      /\d\s*(?:m|k)?v(?:dc)?\b/i.test(point) &&
+      /\bonly\b/i.test(tail) &&
+      subjects(tail)
+    )
+      return tail.split(condition)[0]!;
+  }
+  if (split < 0) return text;
+  const head = text.slice(0, split).trim();
+  if (head && !/^(?:only|valid|valid only|applicable only)$/i.test(head)) return head;
+  return boundary ? text.slice(boundary.index + 1).split(condition)[0]! : '';
+}
+
+function scopedClause(clause: string): Applies | undefined {
+  // Only split a coordinated restriction after a predicate and before
+  // another subject with its own qualifier. Preserve the original commas
+  // in an inverted clause. A list of subjects can share one predicate.
+  const clauses = clause.split(/(,(?!\d)|\b(?:and|but|or)\b)/i);
+  const scopes: Applies[] = [];
+  let first = 0;
+  let predicate = false;
+  for (let i = 0; i < clauses.length; i += 2) {
+    const segment = clauses[i]!;
+    const qualified = condition.test(segment);
+    if (predicate && (qualified || /\bonly\b/i.test(segment)) && subjects(subjectOf(segment))) {
+      const current = subjects(subjectOf(clauses.slice(first, i - 1).join('')));
+      if (current) {
+        scopes.push(current);
+        first = i;
+        predicate = false;
+      }
+    }
+    predicate ||= qualified;
+  }
+  const last = subjects(subjectOf(clauses.slice(first).join('')));
+  if (!last) return;
+  scopes.push(last);
+  return (meaning) => scopes.some((match) => match(meaning));
+}
+
+// Axis symbols in a dimensioned mechanical tuple belong to its length
+// value. A free W outside this complete layout still means possible watts.
+function dimensions(line: SpecificationLine) {
+  const pair = fields(line);
+  return (
+    !!pair &&
+    /\bdimensions?$/i.test(pair[0]) &&
+    /^(?:\d+(?:\.\d+)?\s*[whld]\s*[x×]\s*){1,2}\d+(?:\.\d+)?\s*[whld]\s*(?:mm|cm|in)\.?$/i.test(
+      pair[1],
+    )
+  );
+}
+
+function subjects(text: string) {
+  const dimensions = new Set<string>();
+  for (const term of text.matchAll(
+    /\b(current|power|voltage|capacity|poles?|class|geometry|series)\b/gi,
+  ))
+    dimensions.add(term[0].toLowerCase().replace(/^poles?$/, 'poles'));
+  // Labels and numeric units share the catalog. A standalone article "a"
+  // isn't amperes. Keep the original Unicode and spacing in the evidence.
+  for (const token of text.matchAll(/(?:\d\s*-?\s*|\b)([a-z]+(?:-hours?)?)\b/gi)) {
+    const unit = token[1]!;
+    if (unit.length === 1 && token[0] === unit && unit !== 'W' && unit !== 'V') continue;
+    const dimension = resolveUnit(unit)?.dimension;
+    if (dimension && ['voltage', 'current', 'power', 'capacity'].includes(dimension))
+      dimensions.add(dimension);
+  }
+  if (/\badjustable\s+output\s+range\b/i.test(text)) dimensions.add('voltage');
+  if (!dimensions.size) return;
+  const direction =
+    dimensions.size === 1 && /\binput\b/i.test(text) !== /\boutput\b/i.test(text)
+      ? /\binput\b/i.test(text)
+        ? 'input'
+        : 'output'
+      : undefined;
+  return (meaning: ConsumerMeaning) => {
+    if (
+      direction &&
+      (meaning.direction === 'input' || meaning.direction === 'output') &&
+      meaning.direction !== direction
+    )
+      return false;
+    if (dimensions.has('voltage') && meaning.unit === 'V') {
+      if (/\bnominal\b/i.test(text) && !/\brange\b/i.test(text)) return meaning.basis === 'nominal';
+      if (/\brange\b/i.test(text) && !/\bnominal\b/i.test(text))
+        return meaning.quantity.endsWith('_range');
+    }
+    const dimension = resolveUnit(meaning.unit)?.dimension;
+    return (
+      (!!dimension && dimensions.has(dimension)) ||
+      meaning.quantity.split('_').some((k) => dimensions.has(k))
+    );
+  };
+}
+function scopeOf(raw: string): Applies | undefined {
+  const text = raw.normalize('NFKC').replace(/[‐‑‒–—−]/g, '-');
+  const clauses = text.split(/(?:;|[.!?](?=\s)|\n)+/).filter((s) => s.trim());
+  const scopes = clauses.map(scopedClause);
+  if (!scopes.length || scopes.some((s) => !s)) return;
+  return (meaning) => scopes.some((match) => match!(meaning));
 }
 
 // A new labelled property and a complete independent sentence may coexist
@@ -94,7 +210,7 @@ export function compactSpecification(
   const titles = lines.filter((l) => l.heading && !l.label && functionRole(l.value.content!));
   const id = identities[0]?.value,
     title = titles[0]?.value;
-  if (!id || !title || identities.length !== 1 || titles.length !== 1) return;
+  if (!id || !title || identities.length !== 1) return;
   const role = functionRole(title.content!)!;
   const protection = ['breaker', 'fuse', 'fuse_holder'].includes(role);
   const body: SpecificationLine[] = [];
@@ -108,6 +224,9 @@ export function compactSpecification(
     const b = line.value;
     if (sibling && b.locator.path!.startsWith(sibling + '/')) continue;
     sibling = undefined;
+    // A repeated title under an excluded model belongs to that sibling.
+    // A second local title is still an ambiguous role, including in PDFs.
+    if (b !== title && line.heading && !line.label && functionRole(b.content!)) return;
     if (b === id) {
       identitySeen = true;
       continue;
@@ -149,7 +268,7 @@ export function compactSpecification(
   const evidence = [title, id, ...codes].map(passage);
   const context: ReturnType<typeof passage>[] = [];
   const issues: { reason: string; evidence: ReturnType<typeof passage>[] }[] = [];
-  const notes: { applies?: RegExp; blocks: DocumentBlock[] }[] = [];
+  const notes: { applies?: Applies; blocks: DocumentBlock[] }[] = [];
   let label: DocumentBlock | undefined;
   type Statement = {
     literal: string;
@@ -220,7 +339,10 @@ export function compactSpecification(
   }
   if (protection) add(title, 'device_function', role, 'text', 'descriptive');
 
+  let fragment: DocumentBlock | undefined;
   for (const line of body) {
+    const prior = fragment;
+    fragment = undefined;
     label = line.label;
     const b = line.value;
     const parts = fields(line);
@@ -348,6 +470,34 @@ export function compactSpecification(
       add(b, k.replaceAll(' ', '_'), v, 'text', 'descriptive');
     else {
       const text = [label?.content, b.content].filter(Boolean).join(' ');
+      if (dimensions(line)) {
+        context.push(...(label ? [label, b] : [b]).map(passage));
+        continue;
+      }
+      // A standalone literal followed immediately by its condition in
+      // the same paragraph sequence is one restriction. Neither part
+      // supplies a new rating. Do not bind across table or section edges.
+      if (
+        !label &&
+        !line.heading &&
+        !parts &&
+        /^\d+(?:\.\d+)?\s*[a-z]+$/i.test(text) &&
+        scopeOf(text)
+      )
+        fragment = b;
+      if (
+        prior &&
+        !label &&
+        !line.heading &&
+        !parts &&
+        !subjectOf(text) &&
+        condition.test(text) &&
+        prior.locator.path!.replace(/\/p\[\d+\]$/, '') ===
+          b.locator.path!.replace(/\/p\[\d+\]$/, '')
+      ) {
+        notes.at(-1)!.blocks.push(b);
+        continue;
+      }
       const applies = scopeOf(text);
       if (!applies && independent(line, text)) {
         context.push(...(label ? [label, b] : [b]).map(passage));
@@ -361,7 +511,7 @@ export function compactSpecification(
     const siblings = statements.filter((s) => s.meaning.quantity === quantity);
     const first = siblings[0]!;
     const contexts = notes.filter(
-      (x) => quantity !== 'device_function' && (!x.applies || x.applies.test(quantity)),
+      (x) => quantity !== 'device_function' && (!x.applies || x.applies(first.meaning)),
     );
     const conflicts = siblings.some((s) => !isDeepStrictEqual(s.meaning, first.meaning));
     if (conflicts || contexts.length) {

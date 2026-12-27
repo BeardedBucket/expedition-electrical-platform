@@ -128,3 +128,14 @@ For each authorized publication include the exact parent, head, tree, signed com
 Use [the checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record) for minimum evidence by stage and for stable decision comparisons. Keep added conditional conclusions, resolved prior unknowns and remaining strict obligations separately auditable.
 
 Include paired document-transfer controls in each affected checkpoint. Report locators, attribution, withheld statements, conflicting notes, reviewed and separately verified scope, and any difference between diagnostic observations and mandatory holds. When an existing result addresses another comparison, include its exact stable ID, authority, adverse point and withdrawal proof. Carry missed or misassigned evidence into continuation instructions.
+
+## Architecture proof continuity
+
+For affected behavior include the [registered proof scope](ENGINEERING_EVIDENCE_DEPENDENCIES.md#required-architecture-proofs),
+independent expectations, actual result IDs, evidence and changed, missing
+and unchanged decisions. Distinguish inherited coverage, new proof,
+deliberate failures, restored executions, adversarial corrections and
+outstanding work. Record the full suite verification receipt, measured
+overhead, exclusions and first retest for each open obligation. Carry forward
+the exact rule and consumer references. Keep the integrated gate open
+while proof is missing.

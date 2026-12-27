@@ -143,3 +143,13 @@ combinations, adoption and restoration.
 Advance from the minimum project-relevant function through electrical connection, operation and fitted evidence. Name the unsound conclusion behind each mandatory input. Keep independent supported results visible and distinguish new conditional comparisons from closure of earlier decisions. Carry strict route, installation, verification and equipment obligations to the same gate.
 
 Where authorized, publish meaningful locally validated signed development checkpoints as work progresses. Use [the checkpoint record](ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record). Continue work during hosted CI. Inspect exact-commit results at handoff and resume. Repair failures when possible and carry outstanding actions with links and commit IDs. CI latency alone must neither defer publication nor block development handoff. Final acceptance still requires integrated validation and successful exact-head CI. Merge requires explicit owner approval.
+
+## Continuing architecture coverage
+
+For PR #91 and future milestones, reconcile changed decisions with
+[registered proofs](ENGINEERING_EVIDENCE_DEPENDENCIES.md#required-architecture-proofs)
+before implementation and again after adversarial review. Require positive,
+negative, withdrawal and restored consumer evidence wherever applicable.
+Continue open proof on the same integrated gate. System Alternatives and
+Trade-off Exploration remains a separate milestone after PR #91 completion,
+authorized integration and verified successful main CI.

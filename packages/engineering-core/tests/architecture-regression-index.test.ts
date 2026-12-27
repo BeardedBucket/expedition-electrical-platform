@@ -1,4 +1,9 @@
-import { readFileSync, statSync } from 'node:fs';
+import {
+  architectureIndex,
+  auditExecution,
+  dependencyPath,
+} from '../../../scripts/architecture-reporter.js';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -28,28 +33,46 @@ describe('architecture regression guidance', () => {
     }
   });
 
-  it('indexes each family once with populated stages and an existing production consumer', () => {
-    const rows = text('docs/ENGINEERING_EVIDENCE_DEPENDENCIES.md')
-      .split(/\r?\n/)
-      .filter((r) => /^\| [a-z]+\./.test(r))
-      .map((r) =>
-        r
-          .split('|')
-          .slice(1, -1)
-          .map((s) => s.trim()),
-      );
-    // PR #91 starts with the 36 requirement families in the integrated audit.
-    // Add future families without dropping any of these scopes silently.
-    expect(rows.length).toBeGreaterThanOrEqual(36);
-    expect(new Set(rows.map((r) => r[0])).size).toBe(rows.length);
-    for (const row of rows) {
-      expect(row.every(Boolean), row[0]).toBe(true);
-      const consumer = row.at(-1)!.replaceAll('`', '');
-      expect(consumer, row[0]).toMatch(/^[\w-]+\.ts$/);
-      expect(statSync(resolve(root, 'packages/engineering-core/src', consumer)).isFile()).toBe(
-        true,
-      );
+  it('rejects missing obligations, stale production symbols, family or test references', () => {
+    expect(text('vitest.config.ts')).toMatch(/reporters:\s*\[[^\]]*architectureReporter\(/);
+    const doc = text(dependencyPath);
+    const { anchors, families } = architectureIndex(doc);
+    expect(families.size).toBeGreaterThanOrEqual(36);
+    expect(anchors.size).toBeGreaterThan(0);
+    for (const mutation of [
+      doc.replace(/^\| @witness .+$/m, ''),
+      doc.replace('#compareEngineeringProperty', '#absentConsumer'),
+      doc.replace('@transfer | conversion.dc-duty', '@transfer | other.family'),
+      doc.replace('sparse-system.test.ts', 'missing.test.ts'),
+      doc.replace('sparse-system.test.ts', 'prepared-controller-lifecycle.test.ts'),
+      doc.replace(/^(\| conversion\.dc-duty +\|)[^|]*/m, '$1 '),
+    ]) {
+      expect(mutation).not.toBe(doc);
+      expect(() => architectureIndex(mutation)).toThrow();
     }
+  });
+
+  it('rejects undiscovered or skipped tests, empty executions and partial proof even after a green test', () => {
+    const { anchors } = architectureIndex();
+    const one = new Map([['equality' as const, anchors.get('equality')!]]);
+    const test = { name: 'voltage [equality]', file: one.get('equality')!, meta: {}, passed: true };
+    expect(() => auditExecution(one, [])).toThrow(/undiscovered/);
+    expect(() => auditExecution(one, [{ ...test, passed: false }])).toThrow(/skipped/);
+    expect(() => auditExecution(one, [test])).toThrow(/missing consumer/);
+    const observation = {
+      scenario: 'forward/12',
+      id: 'mode.source_voltage_range_v',
+      result: ['SATISFIED', 'UNRESOLVED'],
+      evidence: ['row.a', 'row.b'],
+    };
+    for (const [rows, error] of [
+      [[observation], /missing/],
+      [[observation, observation], /duplicate/],
+      [[{ ...observation, evidence: [] }], /empty evidence/],
+      [[{ ...observation, result: ['SATISFIED', 'SATISFIED'] }], /wrong result/],
+      [[{ ...observation, id: 'other' }], /unexpected/],
+    ] as const)
+      expect(() => auditExecution(one, [{ ...test, meta: { equality: rows } }])).toThrow(error);
   });
 });
 

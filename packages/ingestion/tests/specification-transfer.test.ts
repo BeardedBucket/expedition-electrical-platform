@@ -1,3 +1,8 @@
+import {
+  recordProof,
+  verifyObservations,
+  type Observation,
+} from '../../../scripts/architecture-proof.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -77,7 +82,10 @@ const books: [string, string, string, [string, string][]][] = [
   ],
 ];
 
-it('keeps exact identity, function and individual claims across document presentations', async () => {
+it('keeps exact identity, function and individual claims across document presentations [transfer]', async ({
+  task,
+}) => {
+  const observations: Observation[] = [];
   const root = await mkdtemp(join(tmpdir(), 'specification-'));
   try {
     for (const [role, model, title, rows] of books) {
@@ -86,7 +94,7 @@ it('keeps exact identity, function and individual claims across document present
         '<table><tr><th>Property</th><th>Value</th></tr>' +
         rows.map(([k, v]) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>').join('') +
         '</table>';
-      const read = async (body: string, pdf = false, code = order) => {
+      const read = async (body: string, pdf = false, code = order, note = 'Finish: Silver') => {
         const bytes = Buffer.from(
           '<html><body><main><article><h1>Model: ' +
             model +
@@ -109,7 +117,7 @@ it('keeps exact identity, function and individual claims across document present
                   [40, 640 - i * 20, 8, k] as const,
                   [310, 640 - i * 20, 9, v] as const,
                 ]),
-                [40, 490, 8, 'Finish: Silver'],
+                [40, 490, 8, note],
               ],
             })
           : {
@@ -164,13 +172,14 @@ it('keeps exact identity, function and individual claims across document present
       );
       const values = (v: typeof expected) =>
         v.map(({ quantity, value, unit, basis }) => ({ quantity, value, unit, basis }));
-      for (const v of [
-        await read(table),
-        await read('<section>' + prose + '</section>'),
-        await read(prose + '<p>Colour: Black</p>'),
-        await read(prose + '<p>This product carries a five-year limited warranty.</p>'),
-        await read('', true),
-        await read(
+      const presentations = {
+        prose: baseline,
+        table: await read(table),
+        nested: await read('<section>' + prose + '</section>'),
+        cosmetic: await read(prose + '<p>Colour: Black</p>'),
+        warranty: await read(prose + '<p>This product carries a five-year limited warranty.</p>'),
+        pdf: await read('', true),
+        sibling: await read(
           table +
             '<section><h3>Model: ' +
             model +
@@ -178,15 +187,129 @@ it('keeps exact identity, function and individual claims across document present
             rows[0]![0] +
             ': 999 A</p></section>',
         ),
-      ]) {
-        expect(v.groups[0]?.role).toBe(role);
-        expect(values(v.groups[0]!.ratings)).toEqual(values(expected));
+      };
+      for (const [layout, v] of Object.entries(presentations)) {
+        expect(v.groups).toHaveLength(1);
+        const group = v.groups[0]!;
+        expect([group.role, group.model]).toEqual([role, model]);
         expect(v.alternatives[0]?.record?.verification_status).toBe('unverified');
+        for (const r of group.ratings) {
+          const words = r.evidence.map((e) => e.text);
+          expect(words).toContain('Model: ' + model);
+          expect(words).toContain(title);
+          expect(words).toContain((layout === 'pdf' ? 'Order code: ' : 'Part number: ') + order);
+          const row =
+            rows[
+              group.ratings.indexOf(r) - Number(['fuse', 'fuse_holder', 'breaker'].includes(role))
+            ];
+          if (row) {
+            if (['table', 'pdf', 'sibling'].includes(layout))
+              expect(words).toEqual(expect.arrayContaining(row));
+            else expect(words).toContain(row.join(': '));
+          } else expect(r.quantity).toBe('device_function');
+          observations.push({
+            scenario: model + '/' + layout,
+            id: r.quantity,
+            result: [r.value, r.unit, r.basis, r.domain, r.direction, r.mode, r.use, r.conditions],
+            evidence: r.evidence.map((e) => e.locator),
+          });
+        }
+        // Retain layout equivalence as a secondary check only.
+        expect(values(group.ratings)).toEqual(values(baseline.groups[0]!.ratings));
+      }
+      if (role === 'battery') {
+        for (const [text, held] of [
+          ['110Ah only at 25 V nominal voltage.', ['capacity']],
+          ['140000 mA only above 25 V.', ['discharge_current']],
+          ['Nominal voltage only at 25 °C.', ['nominal_voltage']],
+          ['140 A and 110 Ah only above 25 V.', ['discharge_current', 'capacity']],
+        ] as const) {
+          const v = await read(table + '<p>' + text + '</p>');
+          expect(
+            v.groups[0]!.ratings.map((r) => r.quantity),
+            text,
+          ).toEqual(
+            ['discharge_current', 'capacity', 'operating_voltage_range', 'nominal_voltage'].filter(
+              (k) => !(held as readonly string[]).includes(k),
+            ),
+          );
+        }
+      }
+      if (role === 'dc_dc_converter') {
+        for (const [note, held] of [
+          ['60W only at 20 V input voltage.', ['output_power']],
+          [
+            '60W only at 20 V input voltage and 5 A only at 25 V.',
+            ['output_power', 'output_current'],
+          ],
+          ['Current only below 20 V, power only below 21 V.', ['output_current', 'output_power']],
+          ['Input voltage 20 V: 60W only.', ['output_power']],
+          ['Power limited to 20 V input voltage.', ['output_power']],
+          ['0.06 kW only at 25 °C.', ['output_power']],
+          ['5A only at 60 W output power.', ['output_current']],
+          ['Output voltage range only at 20 V input.', ['output_voltage_range']],
+          ['60-W and 5 A only above 18 V.', ['output_power', 'output_current']],
+          ['Input voltage range only below 5 A.', ['input_voltage_range']],
+          ['When input voltage is 20 V, 60 watts only.', ['output_power']],
+          ['60W @ 20V. 5A only above 24V.', ['output_power', 'output_current']],
+        ] as const) {
+          for (const v of [
+            await read('<section>' + prose + '<p>' + note + '</p></section>'),
+            await read(table + '<p>' + note + '</p>'),
+            await read('', true, order, note.replace('°', '')),
+          ]) {
+            const group = v.groups[0]!;
+            expect(
+              group.ratings.map((r) => r.quantity),
+              note,
+            ).toEqual(
+              [
+                'output_power',
+                'input_voltage_range',
+                'output_voltage_range',
+                'output_current',
+                'output_voltage_nominal',
+              ].filter((k) => !(held as readonly string[]).includes(k)),
+            );
+            expect(v.evidence.interfaces[0]!.holds).toHaveLength(held.length);
+            for (const hold of v.evidence.interfaces[0]!.holds)
+              expect(
+                hold.evidence.some(
+                  (e) => e.locator && [note, note.replace('°', '')].includes(e.text),
+                ),
+              ).toBe(true);
+          }
+        }
+        const split = await read(table + '<p>60W</p><p>Only at 20 V input voltage.</p>');
+        expect(split.groups[0]?.ratings.map((r) => r.quantity)).toEqual([
+          'input_voltage_range',
+          'output_voltage_range',
+          'output_current',
+          'output_voltage_nominal',
+        ]);
+        expect(split.evidence.interfaces[0]?.holds[0]?.evidence.map((e) => e.text)).toEqual(
+          expect.arrayContaining(['60W', 'Only at 20 V input voltage.']),
+        );
+        const mechanical = await read(table + '<p>Package dimensions: 60 W x 20 H mm.</p>');
+        expect(values(mechanical.groups[0]!.ratings)).toEqual(
+          values(presentations.table.groups[0]!.ratings),
+        );
+        const adjacent = await read(
+          table +
+            '<section><h3>Model: PL-23B</h3><h4>DC to DC power converter</h4><p>Power only below 10 V.</p></section>',
+        );
+        expect(adjacent.groups[0]?.ratings).toHaveLength(5);
+        expect((await read(table + '<h3>DC to DC power converter</h3>')).groups).toEqual([]);
+        const unclear = await read(table + '<p>Only at 20 V input voltage.</p>');
+        expect(unclear.groups.flatMap((g) => g.ratings)).toEqual([]);
         expect(
-          v.groups[0]?.ratings.every((r) =>
-            r.evidence.some((e) => e.text.endsWith(order) && e.locator),
-          ),
-        ).toBe(true);
+          (
+            await read(
+              table +
+                '<section><h3>Model: PL-23B</h3><p>60W only at 20 V input voltage.</p></section>',
+            )
+          ).groups[0]?.ratings,
+        ).toHaveLength(5);
       }
       expect((await read(table, false, order + 'B')).groups).toEqual([]);
       if (role === 'dc_dc_converter') {
@@ -202,6 +325,16 @@ it('keeps exact identity, function and individual claims across document present
         }
       }
     }
+    // Uniformly misreading 60 W as 600 W agrees across all presentations.
+    // The printed plate contract must reject it, even with complete evidence.
+    const wrong = observations.map((row) =>
+      row.id === 'output_power'
+        ? { ...row, result: [600, ...(row.result as unknown[]).slice(1)] }
+        : row,
+    );
+    expect(wrong.filter((row) => row.id === 'output_power')).toHaveLength(7);
+    expect(() => verifyObservations('transfer', wrong)).toThrow(/wrong result.*output_power/);
+    recordProof(task, 'transfer', observations);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

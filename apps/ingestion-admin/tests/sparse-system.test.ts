@@ -1,3 +1,4 @@
+import { recordProof, type Observation } from '../../../scripts/architecture-proof.js';
 // @vitest-environment node
 import { positionedPdfSource } from '../../../packages/ingestion/tests/fixtures/positioned-pdf.js';
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
@@ -126,13 +127,16 @@ const set = (i: number, n: number) =>
     n === 13 || !n ? [0, 1] : [0, 1, 2],
   ][i];
 
-function publication(i: number, n: number, extra: string[] = []) {
+function publication(i: number, n: number, extra: string[] = [], matched = false) {
   const intake = {
     schema_version: '1.0',
     artifact_kind: 'product_intake',
     manufacturer: 'Summit',
   } as const;
-  const [key, model, name, lines] = specs[i]!;
+  const [key, baseModel, name, baseLines] = specs[i]!;
+  if (matched) assert.equal(i, 0);
+  const model = matched ? 'AR-23' : baseModel;
+  const lines = matched ? ['Nominal voltage: 24 VDC', ...baseLines.slice(1)] : baseLines;
   const text =
     '<html><head><script type="application/ld+json">' +
     JSON.stringify({ '@type': 'Organization', name: 'Summit', url: 'https://www.summit.test/' }) +
@@ -227,7 +231,7 @@ function design(equipment: ProposedDesignRequest['equipment']): ProposedDesignRe
 
 // Each run gets a new canonical root, isolated operator and synthetic reviewers.
 // Approval is content-specific even when the same publication is replayed.
-function schedule(restricted: boolean) {
+function schedule(restricted: boolean, redundant = false) {
   const source = positionedPdfSource({
     sheet: [
       [40, 763, 16, 'Example Electrical'],
@@ -235,14 +239,30 @@ function schedule(restricted: boolean) {
       [40, 714, 12, 'Battery Switch'],
       [40, 692, 12, 'ZS-7 / ZS-9'],
       [40, 660, 10, 'Specifications'],
-      [40, 640, 8, 'Continuous Rating:'],
-      [300, 640, 8, '110 A DC'],
-      [40, 620, 8, 'Maximum Voltage Rating'],
-      [300, 620, 8, '48 VDC'],
-      [40, 600, 11, restricted ? 'Operating Limit' : 'Dimensions'],
-      [40, 580, 8, restricted ? 'Only when open' : 'Width: 33 mm'],
-      [40, 560, 10, 'Installation'],
-      [40, 540, 8, 'Reducing cable sizes will reduce current ratings'],
+      ...(redundant
+        ? ([
+            [40, 640, 8, 'Intermittent Rating: 2 min. (test point)'],
+            [300, 640, 8, '390 A DC'],
+            [40, 620, 8, 'Continuous Rating:'],
+            [300, 620, 8, '110 A DC'],
+            [40, 600, 8, 'Cable Size to Meet Ratings*'],
+            [300, 600, 8, '2/0 AWG'],
+            [40, 580, 8, 'Maximum Voltage Rating'],
+            [300, 580, 8, '48 VDC'],
+            [40, 500, 10, 'Installation'],
+            [40, 480, 8, '*'],
+            [40, 460, 8, 'Reducing cable sizes will reduce current ratings'],
+          ] as const)
+        : ([
+            [40, 640, 8, 'Continuous Rating:'],
+            [300, 640, 8, '110 A DC'],
+            [40, 620, 8, 'Maximum Voltage Rating'],
+            [300, 620, 8, '48 VDC'],
+            [40, 600, 11, restricted ? 'Operating Limit' : 'Dimensions'],
+            [40, 580, 8, restricted ? 'Only when open' : 'Width: 33 mm'],
+            [40, 560, 10, 'Installation'],
+            [40, 540, 8, 'Reducing cable sizes will reduce current ratings'],
+          ] as const)),
     ],
   });
   const input = {
@@ -533,7 +553,9 @@ async function admitFixture(
   }
 }
 
-it('constructs from independent sparse publications and compares the same contact before and after admission', async () => {
+it('constructs from independent sparse publications and compares the same contact before and after admission [witness] [restrictions] [lifecycle]', async ({
+  task,
+}) => {
   const root = await mkdtemp(join(tmpdir(), 'fictional-design-'));
   try {
     async function prepare(i: number, n: number, extra: string[] = []) {
@@ -585,6 +607,136 @@ it('constructs from independent sparse publications and compares the same contac
       'UNKNOWN',
     );
     assert(!(await prepare(3, 21)).v.groups[0]?.independent_function);
+    // DC in the schedule is a witness to the switch function. The same
+    // contact rating is never a substitute for a voltage limit or fitted state.
+    const switchProof: Observation[] = [];
+    const switches: Record<string, unknown> = {};
+    for (const [scenario, extra, withdraw] of [
+      ['sole', false, []],
+      ['removed', false, ['max_contact_voltage']],
+      ['redundant', true, []],
+      ['remaining', true, ['max_contact_voltage']],
+    ] as const) {
+      const { input, profiles, source } = schedule(false, extra);
+      const prepared = await prepareProductionIngestReview({
+        intake: input,
+        profiles,
+        adapter: {
+          async capture() {
+            return { status: 'success', source, issues: [] };
+          },
+        },
+        policy: { retention_status: 'retained', snapshot_store: new LocalSnapshotStore(root) },
+      });
+      const preview = previewPreparedDesign(prepared, withdraw);
+      assert.deepEqual(
+        preview.groups.flatMap((g) => g.ratings.map((r) => r.quantity)).sort(),
+        extra
+          ? ['contact_current', 'max_contact_voltage', 'timed_contact_current']
+          : ['max_contact_voltage'],
+      );
+      const candidate = preview.alternatives[0]!;
+      const request = structuredClone(first);
+      const selected = request.equipment.find((e) => e.id === specs[1][0])!;
+      if (candidate.record) selected.record = candidate.record;
+      else {
+        assert.equal(
+          scenario,
+          'removed',
+          JSON.stringify([
+            candidate.hold,
+            preview.groups.map((g) => g.ratings.map((r) => r.quantity)),
+          ]),
+        );
+        assert.equal(candidate.hold, 'No remaining supporting statement in this publication group');
+        request.equipment = request.equipment.filter((e) => e !== selected);
+      }
+      const result = proposeElectricalDesign(request).alternatives[0]!;
+      const radial = result.radial!;
+      const id = 'disconnect.marking.max_contact_voltage';
+      const check = radial.decisions.find((q) => q.id === id);
+      const binding = radial.decisions.find((q) => q.id === 'disconnect')!;
+      const missing = proposeElectricalDesign(first)
+        .alternatives[0]!.radial!.decisions.filter(
+          (q) => !radial.decisions.some((r) => r.id === q.id),
+        )
+        .map((q) => q.id);
+      assert.deepEqual(
+        missing,
+        scenario === 'removed' ? ['disconnect.requested_continuity', id] : [],
+      );
+      assert.equal(binding.truth, scenario === 'removed' ? 'UNKNOWN' : 'YES');
+      assert.equal(!!result.assembled, radial.constructed);
+      switchProof.push(
+        {
+          scenario,
+          id: 'construction',
+          result: radial.constructed,
+          evidence: [binding.reason, source.content_hash],
+        },
+        {
+          scenario,
+          id: check?.id ?? id,
+          result: check?.truth ?? 'ABSENT',
+          evidence: check?.evidence ?? [binding.reason],
+        },
+      );
+      switches[scenario] = { preview, request, result, missing };
+    }
+    recordProof(task, 'witness', switchProof);
+    const restricted: Record<string, unknown> = {};
+    const limits: Observation[] = [];
+    for (const [scenario, note] of [
+      ['spaced', '60 W only at 20 V input voltage.'],
+      ['joined', '60W only at 20 V input voltage.'],
+      ['temperature', '60 W only at 25 °C.'],
+      ['temperature-joined', '60W only at 25 °C.'],
+      ['inverted', 'At 20 V input voltage only: 60 W.'],
+      ['scaled', '0.06 kW only at 20 V input voltage.'],
+    ] as const) {
+      const power = scenario.startsWith('temperature')
+        ? 'Rated output power: 60 W'
+        : 'Continuous output power at 24 VDC input: 60 W';
+      const { key, v } = await prepare(2, 21, [
+        power,
+        'Continuous output current at 24 VDC input: 5 A',
+        'Input operating voltage range: 20 to 30 VDC',
+        'Output operating voltage range: 10 to 14 VDC',
+        note,
+      ]);
+      const record = v.alternatives[0]?.record;
+      assert(record && record.verification_status === 'unverified');
+      const holds = v.evidence.interfaces[0]!.holds;
+      assert.equal(holds.length, 1);
+      for (const literal of [note, power])
+        assert(holds[0]!.evidence.some((e) => e.text === literal && e.locator));
+      assert.deepEqual(
+        v.groups[0]!.ratings.map((r) => r.quantity),
+        ['output_voltage_nominal', 'output_current', 'input_voltage_range', 'output_voltage_range'],
+      );
+      const request = structuredClone(first);
+      request.radial_service!.operating_voltage_v = 24;
+      request.equipment.find((e) => e.id === key)!.record = record;
+      const result = proposeElectricalDesign(request).alternatives[0]!;
+      const radial = result.radial!;
+      assert.equal(!!result.assembled, radial.constructed);
+      const literal = radial.decisions.find((x) => x.id === 'conversion.marking.output_power')!;
+      assert(!literal.covered_by);
+      limits.push(
+        { scenario, id: 'construction', result: radial.constructed, evidence: [record.id] },
+        { scenario, id: literal.id, result: literal.truth, evidence: literal.evidence },
+      );
+      for (const q of result.checks!.filter((q) =>
+        ['dc_conversion.real_power', 'dc_conversion.current', 'dc_conversion.authority'].includes(
+          q.id,
+        ),
+      )) {
+        assert.equal(q.authority?.kind, 'provisional_source');
+        limits.push({ scenario, id: q.id, result: q.truth, evidence: [q.reason, ...q.fact_ids] });
+      }
+      restricted[scenario] = { v, request, result };
+    }
+    recordProof(task, 'restrictions', limits);
     const plate = [
       'Rated output current: 5 A',
       'Rated output power: 60 W',
@@ -668,10 +820,15 @@ it('constructs from independent sparse publications and compares the same contac
     const loaded = await admitFixture(converterSupply(true));
     const loadedLess = await admitFixture(converterSupply(true), 'output_power');
     const loadedAgain = await admitFixture(converterSupply(true));
-    const applied = (record: ComponentLibraryRecord, watts = 60, volts = 24, withBank = true) => {
+    const applied = (
+      record: ComponentLibraryRecord,
+      watts = 60,
+      volts = 24,
+      withBank: ComponentLibraryRecord | false = bank.record,
+    ) => {
       const request = structuredClone(first);
       request.equipment.find((x) => x.id === specs[2][0])!.record = record;
-      if (withBank) request.equipment.find((x) => x.id === specs[0][0])!.record = bank.record;
+      if (withBank) request.equipment.find((x) => x.id === specs[0][0])!.record = withBank;
       request.design.requirements.loads[0]!.required_power_w = watts;
       request.radial_service!.operating_voltage_v = volts;
       const result = proposeElectricalDesign(request).alternatives[0]!;
@@ -701,8 +858,13 @@ it('constructs from independent sparse publications and compares the same contac
     const converter = await admitFixture(converterSupply());
     const less = await admitFixture(converterSupply(), 'output_power');
     const again = await admitFixture(converterSupply());
-    const run = (record: ComponentLibraryRecord, demand: number) => {
+    const run = (
+      record: ComponentLibraryRecord,
+      demand: number,
+      storage?: ComponentLibraryRecord,
+    ) => {
       const request = structuredClone(first);
+      if (storage) request.equipment.find((x) => x.id === specs[0][0])!.record = storage;
       request.equipment.find((x) => x.id === specs[2][0])!.record = record;
       request.design.requirements.loads[0]!.required_power_w = demand;
       const result = proposeElectricalDesign(request).alternatives[0]!;
@@ -725,6 +887,66 @@ it('constructs from independent sparse publications and compares the same contac
     assert.deepEqual(compare(over), ['YES', 'YES', 'NO', 'NO']);
     assert.deepEqual(compare(removed), ['YES', 'YES', 'YES', 'UNKNOWN']);
     assert.deepEqual(compare(back), compare(atLimit));
+    // Preserve the incompatible publication and its original outcomes.
+    // Independently admit the matching bank through the same operator.
+    const matchedBank = await admitFixture(publication(0, 21, [], true));
+    const matched = {
+      nominal: applied(loaded.record, 60, 24, matchedBank.record),
+      low: applied(loaded.record, 60, 20, matchedBank.record),
+      over: applied(loaded.record, 61, 24, matchedBank.record),
+      removed: applied(loadedLess.record, 60, 24, matchedBank.record),
+      back: applied(loadedAgain.record, 60, 24, matchedBank.record),
+      plate: run(converter.record, 60, matchedBank.record),
+      'plate-over': run(converter.record, 61, matchedBank.record),
+      'plate-removed': run(less.record, 60, matchedBank.record),
+      'plate-back': run(again.record, 60, matchedBank.record),
+      'wrong-bank': operations.nominal,
+      provisional: operations.unverified,
+    };
+    const rows: Observation[] = [];
+    for (const [scenario, { result, request }] of Object.entries(matched)) {
+      const radial = result.radial!;
+      assert.equal(!!result.assembled, radial.constructed);
+      if (scenario === 'wrong-bank') assert(result.holds.some((x) => x.id === 'role.storage'));
+      rows.push({
+        scenario,
+        id: 'construction',
+        result: radial.constructed,
+        evidence: request.equipment.map((x) => x.record.id),
+      });
+      for (const q of result.checks!.filter((q) =>
+        [
+          'dc_conversion.authority',
+          'dc_conversion.terminals',
+          'dc_conversion.input_voltage',
+          'dc_conversion.output_voltage',
+          'dc_conversion.current',
+          'dc_conversion.real_power',
+        ].includes(q.id),
+      )) {
+        assert.equal(
+          q.authority?.kind,
+          scenario === 'provisional' ? 'provisional_source' : 'admitted_source',
+        );
+        if (q.truth !== 'UNKNOWN') assert(q.fact_ids.length);
+        if (q.id === 'dc_conversion.real_power' && q.truth !== 'UNKNOWN') {
+          assert.equal(q.inputs?.source, 60);
+          assert.equal(q.inputs?.actual, scenario === 'over' ? 61 : 60);
+          assert.equal(q.rating_applicability?.ratings[0]?.conditions[0]?.operating, 24);
+        }
+        rows.push({ scenario, id: q.id, result: q.truth, evidence: [q.reason, ...q.fact_ids] });
+      }
+      for (const mark of radial.decisions.filter((x) => x.id.startsWith('conversion.marking.'))) {
+        rows.push({
+          scenario,
+          id: mark.id,
+          result: [mark.truth, mark.covered_by ?? null],
+          evidence: mark.evidence,
+        });
+      }
+    }
+    recordProof(task, 'lifecycle', rows);
+
     if (process.env.WAVE3_ENGINEERING_PROOFS)
       await writeFile(
         join(process.env.WAVE3_ENGINEERING_PROOFS, 'transfer-lifecycle.json'),
@@ -735,6 +957,11 @@ it('constructs from independent sparse publications and compares the same contac
           loadedLess,
           loadedAgain,
           operations,
+          matched,
+          matchedBank,
+          proof: { lifecycle: rows, restrictions: limits, witness: switchProof },
+          restricted,
+          switches,
           plain,
           ambiguous,
           converter,

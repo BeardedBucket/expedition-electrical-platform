@@ -163,6 +163,36 @@ checks while developing and complete required integrated validation on the
 consolidated result. Avoid extra CI runs, milestone boundaries, owner
 interruptions and handoffs for intermediate corrections.
 
+### Register the decision proof
+
+Extend the [dependency index](ENGINEERING_EVIDENCE_DEPENDENCIES.md#required-architecture-proofs)
+for every changed engineering behavior. Reuse the applicable staged family
+requirements. Add an @ row for each independently executable proof with the
+owning rule, consuming export and ordinary test path. Add the corresponding
+[tag] to the test title. The fixture contract in
+`scripts/architecture-proof.ts` specifies scenarios and stable result IDs.
+Review these expectations against the requirement and printed evidence
+before using them. Do not generate them from a successful run. Keep rule
+parameters and eligibility in their single production definitions.
+
+Call `recordProof` with actual consumer IDs, results and their witnesses.
+Keep successful dispositions, unresolved results, adverse outcomes and
+authority distinct. For absence, assert the failed prerequisite and compare
+the missing IDs against an explicit list. Check the remaining decisions and
+restoration. A generated fixture, a nonempty collection or equal layouts
+alone cannot establish the behavior. Retain a negative control that corrupts
+the expected meaning across presentations and exercise the reporting failure
+paths. Check the code again with independent examples after implementation.
+
+The normal unfiltered Vitest run reconciles the dependency rows and
+execution receipts in the same process using `scripts/architecture-reporter.ts`.
+It checks the rule and consumer references, required test discovery,
+execution and the complete set of scenario outcomes. Filtered file runs
+cover participating proofs only. Include the full verification line and
+runtime in the handoff. An unregistered behavior is an open coverage
+obligation. A family reference identifies scope and never implies that
+all decisions in that family have run.
+
 ### Show the proof at the integrated gate
 
 Include the architecture changes and rationale in the existing

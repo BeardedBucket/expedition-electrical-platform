@@ -137,3 +137,9 @@ detail at a time. Compare exact statement owners, locators, holds and dependent
 decisions through the ordinary operator before and after admission. Require
 positive scope evidence for a section break. Preserve unrelated facts on
 withdrawal and account for any change in the evidence retained after review.
+
+For every behavior changed in this and subsequent milestones, update the
+[required architecture proofs](docs/ENGINEERING_EVIDENCE_DEPENDENCIES.md#required-architecture-proofs).
+Use independent fixture expectations and actual consumer evidence in the
+ordinary test. Verify failure on missing or incorrect proof and restoration
+on the unfiltered run. Carry uncovered obligations through continuation.

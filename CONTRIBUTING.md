@@ -97,3 +97,14 @@ Include the prepared controller lifecycle, publication ownership and publication
 Within explicit branch and publication authorization, publish meaningful locally validated signed checkpoints as work progresses. Screen each outgoing diff, follow the signing preflights and verify the remote commit, tree and signature. Keep working while hosted CI runs. Inspect exact-commit results at handoff and resume, fix failures when possible and carry unresolved jobs with commit, link and next action. Avoid accumulating unpublished changes or delaying a development handoff solely for CI. Final acceptance still needs complete integrated validation and successful exact-head CI, with explicit owner approval before merge.
 
 In each checkpoint name the minimum facts that support an actual design decision. Explain what becomes unsound when each required fact is withdrawn. Keep a missing physical or fitted premise local to the decisions that depend on it. Follow the [checkpoint record](docs/ENGINEERING_INPUT_DEVELOPMENT.md#development-checkpoint-record).
+
+### Register and run architecture proofs
+
+Follow the [registration procedure](docs/ENGINEERING_INPUT_DEVELOPMENT.md#register-the-decision-proof).
+Extend a fixture contract when the same test already owns the behavior.
+Use the standard unfiltered test command above. Check for the
+`[architecture] full` receipt and a successful exit, including in hosted CI.
+A missing line, skipped proof or omitted decision requires investigation.
+Focused file runs are for iteration. Include all proof cases for the files
+you select. Avoid reporter overrides or test-name filters for validation.
+Measure the extra work in this same suite and record any excluded scope.

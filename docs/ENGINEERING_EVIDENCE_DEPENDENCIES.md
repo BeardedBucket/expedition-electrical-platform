@@ -269,3 +269,32 @@ A DC storage role, DC conversion role and explicit single-circuit DC ON/OFF func
 For the radial converter, compare the four published markings separately. If there is no separate marking, a single admitted and applied operating predicate for the same component, value, unit, basis and requested point can address that design question. Keep the literal marking unknown. The optional `covered_by` field names the operative result and retains its truth, including NO. The four pairs are input range with `dc_conversion.input_voltage`, output interval with `dc_conversion.output_voltage`, output amperes with `dc_conversion.current` and watts with `dc_conversion.real_power`. A provisional bank, an ambiguous source, a missing setting or an uncovered condition cannot supply that authority. An explicit marking remains independently comparable. Preserve logical construction, installation obligations and fitted state separately.
 
 The transfer fixtures exercise storage discharge and energy, DC conversion, switching, protection and fuse association. Check identity, function, domain, direction and printed property at review. Check loading and the stated Vin separately in operation. Retain distribution, publisher and role decisions with the exact publication. For installation require applicable wiring, terminal identity and protection evidence. Fitted state needs its own observations. Run `specification-transfer`, `contact-schedule-review` and `sparse-system` in ordinary regression and repeat the operator lifecycle on the built server.
+
+## Required architecture proofs
+
+Each @ row extends the named family rows above. They own the staged
+prerequisites. The two symbols are the production rule entry and downstream
+consumer. The test title carries the corresponding [tag]. Each tag names
+one independent fixture contract in `scripts/architecture-proof.ts`.
+The coverage claim is limited to those scenarios and IDs. Unlinked families
+and additional predicates remain outside this automated proof, even when
+other regression tests exercise them.
+
+| Proof | Families | Rule | Consumer | Ordinary test |
+| --- | --- | --- | --- | --- |
+| @transfer | conversion.dc-duty, distribution.contact-and-ways, protection.dc-interruption-clearing, system.mission | packages/ingestion/src/compact-specification.ts#compactSpecification | packages/ingestion/src/prepared-design-preview.ts#previewPreparedDesign | packages/ingestion/tests/specification-transfer.test.ts |
+| @equality | conversion.dc-binding | packages/engineering-core/src/source-grounded-draft.ts#parseSourceGroundedDraft | packages/engineering-core/src/qualified-engineering-properties.ts#compareEngineeringProperty | packages/engineering-core/tests/engineering-value-equivalence.test.ts |
+| @restrictions | conversion.dc-duty | packages/ingestion/src/compact-specification.ts#compactSpecification | packages/engineering-core/src/engineering-functions.ts#evaluateFunctionalDiagnostic | apps/ingestion-admin/tests/sparse-system.test.ts |
+| @lifecycle | conversion.dc-binding, conversion.dc-duty | packages/engineering-core/src/proposed-radial.ts#planRadialService | packages/engineering-core/src/proposed-design.ts#proposeElectricalDesign | apps/ingestion-admin/tests/sparse-system.test.ts |
+| @witness | distribution.contact-and-ways | packages/ingestion/src/prepared-design-preview.ts#previewPreparedDesign | packages/engineering-core/src/proposed-design.ts#proposeElectricalDesign | apps/ingestion-admin/tests/sparse-system.test.ts |
+
+The transfer contract covers exact model and order ownership, per-property
+source evidence, typed review and unverified preview only. The voltage
+comparison tests schema grounding and independent truth versus permission.
+The converter requires separate witnesses for input range, output range,
+current and power. Continuous points bind the stated input voltage. Requested
+watts at the regulated voltage determine demand, without inferring input
+losses or fitted wiring. A missing or disputed rating does not remove a
+separately witnessed conversion function. The switch schedule needs a DC
+witness for logical construction. When its last support is removed, identify
+lost predicates explicitly. No fixture statement count is a selection rule.
