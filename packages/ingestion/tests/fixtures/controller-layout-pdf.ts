@@ -23,6 +23,7 @@ export function controllerLayoutPdf(
     extra?: string;
     footer?: string[];
     additionalPages?: string[];
+    raster?: { stream: string; rotate: number }[];
     withoutImprint?: boolean;
     publication?: { issuer: string; host: string; models: [string, string] };
   } = {},
@@ -160,6 +161,24 @@ export function controllerLayoutPdf(
       '] /Count ' +
       (labels.additionalPages.length + 1) +
       ' >>';
+  if (labels.raster) {
+    if (labels.additionalPages) throw Error('Mixed fixture page sequences');
+    const children = ['3 0 R'];
+    for (const { stream: data, rotate } of labels.raster) {
+      const index = objects.length + 1;
+      children.push(index + ' 0 R');
+      objects.push(
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] /Rotate ' +
+          rotate +
+          ' /Contents ' +
+          (index + 1) +
+          ' 0 R /Resources << >> >>',
+        '<< /Length ' + data.length + ' >>\nstream\n' + data + 'endstream',
+      );
+    }
+    objects[1] =
+      '<< /Type /Pages /Kids [' + children.join(' ') + '] /Count ' + children.length + ' >>';
+  }
   let pdf = '%PDF-1.4\n';
   const offsets = ['0000000000 65535 f \n'];
   objects.forEach((object, index) => {

@@ -108,6 +108,19 @@ const readPreviewAt = async (path: string, origin: VerificationOrigin) => {
   };
 };
 
+// Visual source locators include the exact decision digest. A content-only
+// acknowledgment must never stand in for inspecting the source pages.
+export function visualFactLocators(record: Record<string, unknown>) {
+  const profile = record.engineering_profile as
+    { source_specification?: { facts?: { locator: string }[] } } | undefined;
+  return [
+    ...new Set(
+      (profile?.source_specification?.facts ?? [])
+        .map((x) => x.locator)
+        .filter((x) => x?.startsWith('visual.v1/')),
+    ),
+  ];
+}
 export const readEngineeringVerificationPreview = async (
   root: string,
   origin: VerificationOrigin,
@@ -118,6 +131,7 @@ export const readEngineeringVerificationPreview = async (
  * is unchanged. Server owns origin and time; the caller supplies only the label
  * and snapshot they reviewed. No claim of authenticated identity is made. */
 export const verifyCanonicalEngineering = async (request: {
+  readonly inspected_visual_locators?: readonly string[];
   readonly root: string;
   readonly origin: VerificationOrigin;
   readonly expected_snapshot: string;
@@ -134,6 +148,12 @@ export const verifyCanonicalEngineering = async (request: {
     if (relative(path, await pathFor(request.root, request.origin)) !== '')
       throw new Error('Durable canonical write destination changed during verification.');
     const preview = await readPreviewAt(path, request.origin);
+    const locators = visualFactLocators(preview.record);
+    if (
+      locators.length &&
+      JSON.stringify(locators) !== JSON.stringify(request.inspected_visual_locators)
+    )
+      throw Error('Visual evidence inspection is missing or stale');
     if (preview.snapshot !== request.expected_snapshot)
       throw new Error('Canonical verification snapshot is stale.');
     const record = preview.record;

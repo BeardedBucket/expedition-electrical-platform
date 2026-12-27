@@ -143,3 +143,7 @@ For every behavior changed in this and subsequent milestones, update the
 Use independent fixture expectations and actual consumer evidence in the
 ordinary test. Verify failure on missing or incorrect proof and restoration
 on the unfiltered run. Carry uncovered obligations through continuation.
+
+## Visual source evidence
+
+Maintain an ordinary human path from a retained publication to an independently verified engineering fact even when text extraction cannot reproduce the reading. Treat pixels, location, source authority, technical interpretation, applicability and installation as separate claims. Keep the complete original, all revisions and corrections. Require an attributable inspection and distinct content-bound verification. No coordinate, transcription, confidence or model result establishes authority. Follow the visual controls in the architecture, review guide and dependency register.

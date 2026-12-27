@@ -275,3 +275,11 @@ Three correction passes addressed test fixture assumptions/typing, blocked-resul
 setup and compiled-server schema access. No shared ingestion/runtime authority, extraction,
 qualification, canonical schema or source-resolution behavior was changed. Protected local
 archive and Ekrano YAML were preserved; the protected YAML was not read or used.
+
+## Reviewing a visual proposal
+
+Open the original pages in the prepared review. Inspect the indicated model and row, adjacent alternatives, axis units, curve legend, measurement point and all related restrictions. Use Hide regions to see unobstructed pixels. With focus on the page, use Page Up and Page Down, plus and minus, and zero to fit. Check the full document even when the highlighted box seems convincing. A page-open indicator alone does not establish inspection.
+
+Choose an action explicitly. Confirm the original reading, correct value, unit or conditions with a reason, reject the assignment, or hold it with a specific question. A wrong region or subject requires a new nomination. Record fully reviewed corrections before preparing the draft. Preserve previous readings. If the source changes after drafting, withhold the affected fact and prepare a new review under the current evidence. Never convert an illustration to an installation, an optional fuse to mandatory protection, or an interpolation into an exact rating.
+
+Select only supported uses in the ordinary draft. Product approval and admission remain separate. A different verifier must open the original pages again and check the final scope and meaning before recording content-bound verification. Leave verification pending when the evidence or its resolution is insufficient.

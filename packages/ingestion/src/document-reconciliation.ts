@@ -12,7 +12,15 @@ import type { evidenceIndex } from './product-evidence.js';
 
 type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
 type Pending = ReturnType<typeof evidenceIndex>['pending_meanings'][number];
+import { declarationEnvelope } from './publication-envelope.js';
+import {
+  resolveVisual,
+  validateVisualHistory,
+  type VisualCase,
+  type VisualProposal,
+} from './visual-evidence.js';
 export interface DiscoveryFinding {
+  visual?: VisualProposal;
   subject: string;
   concept: string;
   literal: string;
@@ -176,6 +184,7 @@ export function electricalOperand(text: string, model: string) {
 const operand = (m: ConsumerMeaning) => key([m.quantity, m.mode, m.conditions]);
 type Evidence = { locator: string; text: string };
 type Row = {
+  visual?: VisualCase;
   finding: DiscoveryFinding;
   capture: string;
   lines: Evidence[];
@@ -195,6 +204,9 @@ type Diagnosis = {
 };
 
 export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalInterpretation) {
+  const history = replay.visual_reviews ?? [];
+  validateVisualHistory(history);
+  const packetKey = key({ capture: replay.capture, response: replay.response });
   const input: Bundle = JSON.parse(replay.response);
   if (
     !only(input, ['packets', 'views']) ||
@@ -239,7 +251,16 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     const doc = p.document_extractions.find((d) => key(d) === plan.binding.extraction);
     for (const f of last?.findings ?? []) {
       if (
-        !only(f, ['subject', 'concept', 'literal', 'unit', 'conditions', 'kind', 'citations']) ||
+        !only(f, [
+          'subject',
+          'concept',
+          'literal',
+          'unit',
+          'conditions',
+          'kind',
+          'citations',
+          ...(f.visual ? ['visual'] : []),
+        ]) ||
         ![f.subject, f.concept, f.literal].every(required) ||
         typeof f.unit !== 'string' ||
         !strings(f.conditions) ||
@@ -279,6 +300,41 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         });
       }
       const id = key([capture, f]);
+      if (f.visual) {
+        const visual = resolveVisual(p, capture, f, section.start, section.end, packetKey, history);
+        const action = visual.history.at(-1);
+        const { locator, meaning } = visual;
+        const evidence =
+          locator && action
+            ? [
+                {
+                  locator,
+                  text: JSON.stringify({
+                    interpretation: action.correction ?? {
+                      literal: f.literal,
+                      unit: f.unit,
+                      conditions: f.conditions,
+                    },
+                    source: f.visual,
+                    review: action.digest,
+                  }),
+                },
+              ]
+            : lines;
+        rows.set(id, {
+          id,
+          capture,
+          visual,
+          lines: evidence,
+          blocks: [],
+          finding: f,
+          reason: meaning
+            ? 'confirmed_visual'
+            : (visual.problem ?? action?.action ?? 'visual_review_required'),
+          meaning,
+        });
+        continue;
+      }
       const verified = blocks.length === lines.length;
       const local =
         verified &&
@@ -340,19 +396,34 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         : [];
     }),
   );
+  for (const row of ordered) {
+    if (row.visual?.meaning && row.visual.meaning.quantity !== 'visual_observation')
+      independent.push({
+        meaning: row.visual.meaning,
+        text: row.lines[0]!.text,
+        locator: row.lines[0]!.locator,
+      });
+  }
   const held = new Set<string>(),
     scoped = new Set<string>();
   const affected = (m: ConsumerMeaning) => held.has(m.quantity) || scoped.has(operand(m));
   for (const row of ordered) {
     const f = row.finding;
     if (row.reason === 'unverified_locator' || row.reason === 'subject_mismatch') continue;
+    if (
+      row.visual &&
+      (f.kind === 'assertion' ||
+        f.subject !== p.intake.product_model ||
+        row.visual.history.at(-1)?.action === 'reject')
+    )
+      continue;
     if (row.reason !== 'confirmed_literal') {
-      if (row.meaning) scoped.add(operand(row.meaning));
+      if (row.meaning && !row.visual) scoped.add(operand(row.meaning));
       else {
         const condition = f.conditions.length === 1 ? f.conditions[0] : undefined;
         const nominal =
           condition &&
-          row.lines.some((x) => x.text.includes(condition)) &&
+          (!!row.visual || row.lines.some((x) => x.text.includes(condition))) &&
           /^nominal battery (\d+) V$/.exec(condition);
         if (nominal && f.concept === 'charge_power_limit')
           scoped.add(
@@ -386,13 +457,13 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
       changes: [],
     };
     diagnostics.push(diagnostic);
-    if (row.reason === 'confirmed_literal' && m) {
+    if ((row.reason === 'confirmed_literal' || row.reason === 'confirmed_visual') && m) {
       const pub = plans.find((x) => x.binding.source === capture)!;
       const edition =
         p.status === 'review_ready'
           ? p.bridge.publications?.find((b) => b.capture_digest === capture)?.edition
           : undefined;
-      const { anchor, publication } = interpretationWitness(
+      const { anchor: witness, publication } = interpretationWitness(
         p,
         {
           version: 'source-excerpt.v1',
@@ -404,6 +475,29 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
         },
         capture,
       );
+      // A qualified scalar is not an identity prerequisite. The same
+      // publication mandate used by function-only declarations is sufficient
+      // when the reviewer has identified the product in the retained figure.
+      const identity = row.visual?.finding.visual.regions.find(
+        (r) => r.capture === capture && ['variant', 'heading'].includes(r.role),
+      );
+      const envelope =
+        !witness && identity && p.status === 'review_ready' && pub.binding.extraction
+          ? declarationEnvelope(
+              p,
+              capture,
+              pub.binding.extraction,
+              'page:' + identity.page + ' ' + identity.figure,
+              lines[0]!.locator,
+            )
+          : undefined;
+      const anchor =
+        witness ??
+        (envelope && {
+          ...envelope,
+          id: 'declaration.' + row.id.slice(7, 31),
+          declared_publisher: envelope.source.publisher,
+        });
       const matches = source.filter((x) => operand(x.meaning) === operand(m));
       const competitors = independent.filter(
         (i) => operand(i.meaning) === operand(m) && !same(i.meaning.value, m.value),
@@ -424,7 +518,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
       } else if (
         !anchor ||
         publication?.review_evidence?.eligibility !== 'supported' ||
-        pub.extraction_status !== 'extracted' ||
+        (!row.visual && pub.extraction_status !== 'extracted') ||
         (p.intake.manufacturer_part_number &&
           p.intake.manufacturer_part_number !== p.intake.product_model)
       )
@@ -442,27 +536,45 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
           additional.push({
             id,
             anchor_id: anchor.id,
+            ...(envelope && pub.binding.extraction
+              ? { declaration: { capture, document: pub.binding.extraction } }
+              : {}),
             proposal_id: 'nominated-proposal.' + suffix,
             source: anchor.source,
             declared_publisher: anchor.declared_publisher,
             proof: { ...anchor.proof, locator: lines[0]!.locator },
             meaning: m,
             literal: lines[0]!.text,
-            evidence: row.blocks.map((b) => ({
-              role: 'value' as const,
-              text: b.content!,
-              locator: b.locator,
-            })),
-            question:
-              'Confirm ' +
-              m.quantity +
-              ' on the printed DC ' +
-              m.direction +
-              ' for ' +
-              p.intake.product_model +
-              ' with ' +
-              m.basis +
-              ' basis. Do any notes restrict this use?',
+            evidence: row.visual
+              ? [
+                  {
+                    role: 'value' as const,
+                    text: lines[0]!.text,
+                    locator: {
+                      kind: 'pdf' as const,
+                      path: lines[0]!.locator,
+                      page: row.visual.finding.visual.regions[0]!.page,
+                    },
+                  },
+                ]
+              : row.blocks.map((b) => ({
+                  role: 'value' as const,
+                  text: b.content!,
+                  locator: b.locator,
+                })),
+            question: row.visual
+              ? 'Check the original visual, adjacent variants and all restrictions. Confirm ' +
+                m.quantity +
+                ' for this scope only.'
+              : 'Confirm ' +
+                m.quantity +
+                ' on the printed DC ' +
+                m.direction +
+                ' for ' +
+                p.intake.product_model +
+                ' with ' +
+                m.basis +
+                ' basis. Do any notes restrict this use?',
           });
           accepted.push(id);
         }
@@ -500,6 +612,7 @@ export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalI
     leads,
     diagnostics,
     rejected: [] as { index: number; reason: string }[],
+    visuals: ordered.flatMap((x) => (x.visual ? [x.visual] : [])),
     coverage: progress,
     withheld: [...blocked],
   };

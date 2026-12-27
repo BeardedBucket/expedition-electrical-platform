@@ -65,6 +65,8 @@ export type OperatorService = Pick<
       | 'engineeringVerificationPreview'
       | 'verifyEngineering'
       | 'authoredSourceBytes'
+      | 'visualEvidencePage'
+      | 'reviewVisual'
       | 'reviewPublication'
       | 'prepareConsumerDraft'
       | 'reviewAuthoredFacts'
@@ -409,6 +411,38 @@ export function createOperatorApi(
         }
         throw new RequestError(405, 'Method not allowed.');
       }
+      const page =
+        /^\/api\/ingestion\/jobs\/([^/]+)\/visual-page\/(review|verify)\/(sha256:[a-f0-9]{64})\/([1-9]\d*)$/.exec(
+          pathname,
+        );
+      if (page && req.method === 'GET') {
+        const id = page[1]!;
+        if (!validId.test(id) || !service.visualEvidencePage)
+          throw new RequestError(400, 'Page unavailable');
+        await requirePermission(
+          page[2] === 'review' ? 'source.review' : 'canonical.verify',
+          'job',
+          id,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          return send(res, 200, await service.visualEvidencePage(id, page[3]!, Number(page[4])));
+        } catch {
+          throw new RequestError(409, 'Cannot render the exact retained page. Do not confirm it.');
+        }
+      }
+      const visual = /^\/api\/ingestion\/jobs\/([^/]+)\/visual-review$/.exec(pathname);
+      if (visual && req.method === 'POST') {
+        const id = visual[1]!;
+        if (!validId.test(id) || !service.reviewVisual)
+          throw new RequestError(400, 'Review unavailable');
+        const principal = await requirePermission('source.review', 'job', id);
+        return send(
+          res,
+          200,
+          jobDetail(await service.reviewVisual(id, await jsonBody(req), principal.auditLabel)),
+        );
+      }
       const publicationMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/publication-review$/.exec(
         pathname,
       );
@@ -628,12 +662,18 @@ export function createOperatorApi(
         if (!['GET', 'POST'].includes(req.method ?? ''))
           throw new RequestError(405, 'Method not allowed.');
         // Intent only: the runtime owns the canonical path, durable promotion and time.
-        let intent: { expected_snapshot: string; operator_label: string } | undefined;
+        let intent:
+          { expected_snapshot: string; operator_label: string; inspected?: string[] } | undefined;
         if (req.method === 'POST') {
           const principal = await requirePermission('canonical.verify', 'job', jobMatch[1]);
           const body = await jsonBody(req);
           if (
-            Object.keys(body).some((k) => !['expected_snapshot', 'operator_label'].includes(k)) ||
+            Object.keys(body).some(
+              (k) => !['expected_snapshot', 'operator_label', 'inspected'].includes(k),
+            ) ||
+            (body.inspected !== undefined &&
+              (!Array.isArray(body.inspected) ||
+                !body.inspected.every((x) => typeof x === 'string'))) ||
             typeof body.expected_snapshot !== 'string' ||
             !/^sha256:[a-f0-9]{64}$/.test(body.expected_snapshot) ||
             typeof body.operator_label !== 'string' ||
@@ -645,6 +685,7 @@ export function createOperatorApi(
             );
           intent = {
             expected_snapshot: body.expected_snapshot,
+            ...(Array.isArray(body.inspected) ? { inspected: body.inspected as string[] } : {}),
             operator_label: principal.auditLabel,
           };
         }
@@ -658,6 +699,7 @@ export function createOperatorApi(
                   canonicalRoot,
                   intent.expected_snapshot,
                   intent.operator_label,
+                  ...(intent.inspected ? ([intent.inspected] as const) : ([] as const)),
                 )
               : await service.engineeringVerificationPreview(jobMatch[1], canonicalRoot),
           );

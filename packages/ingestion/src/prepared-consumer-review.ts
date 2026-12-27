@@ -623,7 +623,11 @@ export function productReviewPlan(
     request_digest: reconciliation.request_digest,
     response_digest: reconciliation.response_digest,
     ...('coverage' in reconciliation
-      ? { coverage: reconciliation.coverage, withheld: reconciliation.withheld }
+      ? {
+          coverage: reconciliation.coverage,
+          withheld: reconciliation.withheld,
+          ...(reconciliation.visuals?.length ? { visuals: reconciliation.visuals } : {}),
+        }
       : {}),
     recovered: additional.map((r) => r.id),
     accepted: reconciliation.accepted,

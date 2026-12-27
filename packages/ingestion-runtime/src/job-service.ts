@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   extendsDiscovery,
+  visualPage,
+  validateVisualDecision,
+  visualFactLocators,
+  type VisualCase,
+  type VisualDecision,
+  type VisualEvent,
   validateAuthoredReviewRequest,
   currentPublicationMandate,
   type ManufacturerAcquisitionProfile,
@@ -248,6 +254,7 @@ function sameAuthoredComparisonSelection(
 }
 
 export interface IngestionJob {
+  readonly visual_reviews?: readonly VisualEvent[];
   /** Local, non-authoritative proposal inputs. Never a replacement preparation. */
   readonly passage_replays?: readonly {
     base_version: string;
@@ -439,14 +446,123 @@ export function activePassageReplay(job: IngestionJob) {
     job.preparation &&
     entry.preparation_digest === artifactDigest(job.preparation) &&
     entry.packet_digest === artifactDigest(entry.packet)
-    ? entry.packet
+    ? job.visual_reviews?.length && entry.packet.kind === 'document-replay.v1'
+      ? { ...entry.packet, visual_reviews: job.visual_reviews }
+      : entry.packet
     : undefined;
 }
+// Bind consent to complete rendered pages, not to client-provided crops.
+// Re-render at each authority boundary. A missing page or changed renderer
+// invalidates the observation and requires a fresh inspection.
+async function checkVisualPages(
+  p: ProductionIngestWorkflowResult,
+  items: VisualCase[],
+  inspected?: string[],
+) {
+  const stamps = new Set<string>();
+  // Rendering is shared. Consent must be checked for each fact separately.
+  const visited = new Map<string, string>();
+  for (const item of items)
+    for (const r of item.finding.visual.regions) {
+      const key = r.capture + '/' + r.page;
+      const stamp = visited.get(key) ?? (await visualPage(p, r.capture, r.page)).stamp;
+      visited.set(key, stamp);
+      if (item.locator && !item.history.at(-1)?.inspected?.includes(stamp))
+        throw Error('Visual page has changed');
+      stamps.add(stamp);
+    }
+  if (
+    !inspected ||
+    inspected.length !== stamps.size ||
+    [...stamps].some((s) => !inspected.includes(s))
+  )
+    throw Error('Inspect the original pages and verify the highlighted evidence');
+}
+function visualScope(job: IngestionJob, record: Record<string, unknown>) {
+  const locators = visualFactLocators(record);
+  if (!locators.length) return [];
+  const replay = activePassageReplay(job);
+  if (!job.preparation || !replay) throw Error('Missing original visual evidence');
+  const items = productReviewPlan(job.preparation, { replay }).interpretation?.visuals ?? [];
+  return locators.map((loc) => {
+    const item = items.find((v) => v.locator === loc);
+    if (!item || item.problem || !item.meaning)
+      throw Error('Visual fact has no current source interpretation');
+    return item;
+  });
+}
 export class IngestionJobService {
+  async visualEvidencePage(id: string, capture: string, page: number) {
+    const job = await this.dependencies.store.load(id);
+    if (!job.preparation) throw Error('Missing preparation');
+    return visualPage(job.preparation, capture, page);
+  }
+  async reviewVisual(id: string, raw: unknown, actor: string) {
+    const intent = structuredClone(raw) as VisualDecision;
+    return this.exclusiveSemanticDecision(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      const replay = activePassageReplay(job);
+      if (
+        !intent ||
+        intent.expected_job_version !== version ||
+        job.state !== 'review_ready' ||
+        job.preparation?.status !== 'review_ready' ||
+        job.authored_draft_imports?.length ||
+        job.approval ||
+        job.finalization_request ||
+        replay?.kind !== 'document-replay.v1'
+      )
+        throw new JobStoreConflictError(
+          'Visual review is stale or closed. Reopen the current publication.',
+        );
+      try {
+        validateVisualDecision(intent);
+        const item = productReviewPlan(job.preparation, { replay }).interpretation?.visuals?.find(
+          (v) => v.id === intent.id,
+        );
+        if (!item || !actor.trim()) throw Error('Missing bound visual finding or reviewer');
+        if (['confirm', 'correct'].includes(intent.action)) {
+          if (item.problem) throw Error(item.problem);
+          if (
+            intent.correction &&
+            artifactDigest(intent.correction) ===
+              artifactDigest({
+                literal: item.finding.literal,
+                unit: item.finding.unit,
+                conditions: item.finding.conditions,
+              })
+          )
+            throw Error('Describe the actual correction');
+          await this.requireCurrentAttribution([job.preparation]);
+          await checkVisualPages(job.preparation, [item], intent.inspected);
+        }
+      } catch (e) {
+        throw new SemanticDecisionError(400, (e as Error).message);
+      }
+      const history = job.visual_reviews ?? [];
+      const event = {
+        ...intent,
+        actor,
+        time: this.timestamp(),
+        previous: history.at(-1)?.digest ?? artifactDigest([]),
+        packet: artifactDigest({ capture: replay.capture, response: replay.response }),
+      };
+      const updated = {
+        ...job,
+        visual_reviews: [...history, { ...event, digest: artifactDigest(event) }],
+        updated_at: event.time,
+      };
+      await this.dependencies.store.save(updated, version);
+      return updated;
+    });
+  }
+
   // Backend only. Serialize against edits, bind the unreviewed input by value
   // before awaiting anything, and re-run the ordinary validator on each use.
   async stagePassageReplay(id: string, expected: string, input: LocalInterpretation) {
     const packet = structuredClone(input);
+    if (Object.hasOwn(packet, 'visual_reviews'))
+      throw new JobStoreConflictError('A nomination cannot contain human decisions');
     return this.exclusiveSemanticDecision(id, async () => {
       const { job, version } = await this.readVersionedJob(id);
       if (
@@ -612,6 +728,13 @@ export class IngestionJobService {
         for (const { fact_id, corrected_fact } of request.decisions) {
           if (!corrected_fact) continue;
           const original = entry.proposal.draft.facts.find((fact) => fact.id === fact_id);
+          if (
+            original?.locator.startsWith('visual.v1/') ||
+            corrected_fact.locator?.startsWith('visual.v1/')
+          )
+            throw Error(
+              'Review a new visual reading against the original pages before preparing a replacement draft',
+            );
           if (
             original?.original.source_literal !== undefined &&
             corrected_fact.original?.source_literal !== original.original.source_literal
@@ -1037,17 +1160,35 @@ export class IngestionJobService {
   }
   async engineeringVerificationPreview(id: string, canonicalRoot: string) {
     const job = await this.dependencies.store.load(id);
-    return readEngineeringVerificationPreview(canonicalRoot, this.verificationOrigin(job));
+    const preview = await readEngineeringVerificationPreview(
+      canonicalRoot,
+      this.verificationOrigin(job),
+    );
+    const visuals = visualScope(job, preview.record);
+    return { ...preview, ...(visuals.length ? { visuals } : {}) };
   }
   async verifyEngineering(
     id: string,
     canonicalRoot: string,
     expectedSnapshot: string,
     operatorLabel: string,
+    inspected?: string[],
   ) {
+    const stamps = inspected?.slice();
     return this.exclusive(id, async () => {
       const job = await this.dependencies.store.load(id);
+      const preview = await readEngineeringVerificationPreview(
+        canonicalRoot,
+        this.verificationOrigin(job),
+      );
+      const items = visualScope(job, preview.record);
+      if (items.length) {
+        if (items.some((i) => i.history.some((h) => h.actor === operatorLabel)))
+          throw Error('Independent visual verification required');
+        await checkVisualPages(job.preparation!, items, stamps);
+      }
       await verifyCanonicalEngineering({
+        ...(items.length ? { inspected_visual_locators: items.map((v) => v.locator!) } : {}),
         root: canonicalRoot,
         origin: this.verificationOrigin(job),
         expected_snapshot: expectedSnapshot,

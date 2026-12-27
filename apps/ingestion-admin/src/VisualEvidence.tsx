@@ -1,0 +1,415 @@
+import { useEffect, useState } from 'react';
+import type { VisualPage, VisualCase, VisualDecision } from '@expedition/ingestion';
+import { visualApi, type OperatorJobDetail } from './api.js';
+type Props = {
+  job: string;
+  items: VisualCase[];
+  version?: string;
+  onSaved?: (updated: OperatorJobDetail) => void;
+  onInspection?: (stamps: string[]) => void;
+};
+const pageKey = (capture: string, page: number) => capture + '/' + page;
+
+// Full pages remain the coordinate space at every magnification. Never use
+// an isolated crop as the review surface or reuse a stamp across job versions.
+export function VisualEvidence({ job, items, version, onSaved, onInspection }: Props) {
+  const [index, setIndex] = useState(() =>
+      Math.max(
+        0,
+        items.findIndex((r) => r.finding.visual.medium === 'table'),
+      ),
+    ),
+    item = items[index]!,
+    f = item.finding,
+    v = f.visual;
+  const regions = Array.isArray(v.regions)
+    ? v.regions.filter((r) => r && Array.isArray(r.box) && r.box.length === 4)
+    : [];
+  const [target, setTarget] = useState({ capture: item.capture, page: regions[0]?.page ?? 1 });
+  const [page, setPage] = useState<VisualPage>(),
+    [error, setError] = useState('');
+  const [zoom, setZoom] = useState(100),
+    [clean, setClean] = useState(false);
+  const [seen, setSeen] = useState<Record<string, string>>({});
+  const [ack, setAck] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [action, setAction] = useState<VisualDecision['action'] | ''>('');
+  const [reason, setReason] = useState(''),
+    [busy, setBusy] = useState(false);
+  const original = item.history.at(-1)?.correction ?? f;
+  const [literal, setLiteral] = useState(original.literal),
+    [unit, setUnit] = useState(original.unit),
+    [conditions, setConditions] = useState(original.conditions.join('\n'));
+  const verify = !!onInspection;
+  const editable = !verify && !!onSaved && !!version;
+  const required = [
+    ...new Set(
+      (verify ? items.flatMap((t) => t.finding.visual.regions) : regions).map((r) =>
+        pageKey(r.capture, r.page),
+      ),
+    ),
+  ];
+  const all = required.length > 0 && required.every((k) => !!seen[k]);
+  const inspecting = action === 'confirm' || action === 'correct';
+  const visible = page?.capture === target.capture && page.page === target.page ? page : undefined;
+  const reset = () => {
+    setAck(false);
+    onInspection?.([]);
+  };
+  const go = (capture: string, n: number) => {
+    setTarget({ capture, page: n });
+    setPage(undefined);
+    setLoaded(false);
+    reset();
+  };
+  useEffect(() => {
+    let active = true;
+    setError('');
+    void visualApi
+      .page(job, target.capture, target.page, verify)
+      .then((x) => {
+        if (active && x.capture === target.capture && x.page === target.page) setPage(x);
+      })
+      .catch(() => {
+        if (active) setError('The exact page is unavailable. Reload the job or hold the finding.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [target, job, verify]);
+  function choose(i: number) {
+    const row = items[i]!;
+    const a = row.finding;
+    setIndex(i);
+    setAction('');
+    setReason('');
+    const prior = row.history.at(-1)?.correction ?? a;
+    setLiteral(prior.literal);
+    setUnit(prior.unit);
+    setConditions(prior.conditions.join('\n'));
+    setClean(false);
+    setZoom(100);
+    go(row.capture, a.visual.regions?.[0]?.page ?? 1);
+  }
+  async function submit() {
+    if (!action || !version || !onSaved || busy) return;
+    setBusy(true);
+    try {
+      onSaved(
+        await visualApi.decide(job, {
+          action,
+          id: item.id,
+          expected_job_version: version,
+          rationale: reason,
+          ...(inspecting ? { inspected: required.map((k) => seen[k]!) } : {}),
+          ...(action === 'correct'
+            ? {
+                correction: {
+                  literal,
+                  unit,
+                  conditions: conditions
+                    .split('\n')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                },
+              }
+            : {}),
+        }),
+      );
+    } catch (e) {
+      reset();
+      setError(e instanceof Error ? e.message : 'Review changed. Reload.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="visual-review" aria-label="Visual source review">
+      <header>
+        <div>
+          <small>ORIGINAL PUBLICATION · {item.model}</small>
+          <h3>{verify ? 'Verify visual evidence' : 'Review visual evidence'}</h3>
+        </div>
+        <label>
+          Finding
+          <select disabled={busy} value={index} onChange={(e) => choose(Number(e.target.value))}>
+            {items.map((row, i) => (
+              <option key={row.id} value={i}>
+                {row.finding.concept.replaceAll('_', ' ')} · {row.history.at(-1)?.action ?? 'open'}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
+      <div className="visual-grid">
+        <div className="visual-source">
+          <div className="visual-tools">
+            <button
+              type="button"
+              disabled={!visible || target.page <= 1}
+              onClick={() => go(target.capture, target.page - 1)}
+            >
+              Previous page
+            </button>
+            <span aria-live="polite">
+              Page {target.page} of {visible?.pages ?? '…'}
+            </span>
+            <button
+              type="button"
+              disabled={!visible || target.page >= visible.pages}
+              onClick={() => go(target.capture, target.page + 1)}
+            >
+              Next page
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom out"
+              disabled={zoom <= 50}
+              onClick={() => setZoom(zoom - 25)}
+            >
+              −
+            </button>
+            <output>{zoom}%</output>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              disabled={zoom >= 300}
+              onClick={() => setZoom(zoom + 25)}
+            >
+              +
+            </button>
+            <button type="button" onClick={() => setZoom(100)}>
+              Fit width
+            </button>
+            <button type="button" aria-pressed={clean} onClick={() => setClean(!clean)}>
+              {clean ? 'Show regions' : 'Hide regions'}
+            </button>
+          </div>
+          <small>
+            Focus the page and use Page Up or Page Down to navigate. Use + or − to zoom and 0 to
+            fit.
+          </small>
+          <div
+            className="visual-window"
+            role="region"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (!visible || e.ctrlKey || e.altKey || e.metaKey) return;
+              if (e.key === 'PageDown' && target.page < visible.pages)
+                go(target.capture, target.page + 1);
+              else if (e.key === 'PageUp' && target.page > 1) go(target.capture, target.page - 1);
+              else if (e.key === '+' || e.key === '=') setZoom(Math.min(300, zoom + 25));
+              else if (e.key === '-') setZoom(Math.max(50, zoom - 25));
+              else if (e.key === '0') setZoom(100);
+              else return;
+              e.preventDefault();
+            }}
+            aria-label="Complete page, scroll to inspect"
+          >
+            {visible ? (
+              <div className="visual-sheet" style={{ width: zoom + '%' }}>
+                <img
+                  key={visible.stamp}
+                  src={visible.image}
+                  alt={
+                    'Original ' +
+                    item.model +
+                    ' publication, page ' +
+                    visible.page +
+                    '. Compare ' +
+                    f.concept +
+                    ' with the adjacent evidence descriptions.'
+                  }
+                  onLoad={() => {
+                    setLoaded(true);
+                    setSeen((prev) => ({
+                      ...prev,
+                      [pageKey(visible.capture, visible.page)]: visible.stamp,
+                    }));
+                  }}
+                  onError={() => {
+                    setLoaded(false);
+                    reset();
+                    setError('Page image failed to load.');
+                  }}
+                />
+                {loaded &&
+                  !clean &&
+                  regions.map(
+                    (r, i) =>
+                      r.page === visible.page &&
+                      r.capture === visible.capture && (
+                        <span
+                          key={i}
+                          className={'visual-box ' + r.role}
+                          aria-hidden="true"
+                          style={{
+                            left: r.box[0]! * 100 + '%',
+                            top: r.box[1]! * 100 + '%',
+                            width: r.box[2]! * 100 + '%',
+                            height: r.box[3]! * 100 + '%',
+                          }}
+                        >
+                          <b>{i + 1}</b>
+                        </span>
+                      ),
+                  )}
+              </div>
+            ) : (
+              <p role="status">{error || 'Rendering the original page…'}</p>
+            )}
+          </div>
+          <nav aria-label="Related visual evidence">
+            {regions.map((r, i) => (
+              <button type="button" key={i} onClick={() => go(r.capture, r.page)}>
+                {i + 1}. {r.figure} · {r.role} · p{r.page}
+                {seen[pageKey(r.capture, r.page)] ? ' ✓' : ''}
+              </button>
+            ))}
+          </nav>
+          <small>
+            Displayed {visible?.rotation ?? 0}° · {visible?.content ?? item.digest} ·{' '}
+            {item.edition ?? 'Edition unresolved'}
+          </small>
+        </div>
+        <aside>
+          <small>
+            {v.medium} · {v.nature} · {f.kind}
+          </small>
+          <h4>
+            {f.subject} · {f.concept.replaceAll('_', ' ')}
+          </h4>
+          <p>
+            Original nomination{' '}
+            <strong>
+              {f.literal} {f.unit}
+            </strong>
+          </p>
+          <p>{f.conditions.join(' · ') || 'No conditions proposed'}</p>
+          <p>
+            {v.basis} · {v.mode} · {v.direction} · {v.domain} · {v.measurement}
+          </p>
+          <p>
+            {v.medium === 'table'
+              ? 'Check the row, column and units against each variant.'
+              : v.medium === 'diagram'
+                ? 'Trace both ends. Is there a junction or just a crossing?'
+                : v.medium === 'graph'
+                  ? 'Check curve, axis units and interpolation. Graph readings stay reference only.'
+                  : 'Check scale, identification and applicable markings.'}
+          </p>
+          <p>
+            {v.uncertainty ||
+              'Check the complete source, model column, legends and later restrictions.'}
+          </p>
+          {item.problem && <p role="alert">{item.problem}</p>}
+          {item.history.map((e, i) => (
+            <p key={e.digest}>
+              <strong>
+                {i + 1}. {e.action}{' '}
+                {e.correction &&
+                  [e.correction.literal, e.correction.unit, ...e.correction.conditions].join(' ')}
+              </strong>{' '}
+              · {e.actor} · {e.time}
+              <br />
+              {e.rationale}
+            </p>
+          ))}
+          {item.meaning && (
+            <p>
+              {item.meaning.use === 'reference'
+                ? 'Reference only'
+                : 'Proposed use · ' +
+                  item.meaning.quantity +
+                  ' · ' +
+                  String(item.meaning.value) +
+                  ' ' +
+                  item.meaning.unit}
+            </p>
+          )}
+          {editable && (
+            <>
+              <label>
+                Source decision
+                <select
+                  value={action}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setAction(e.target.value as typeof action);
+                    reset();
+                  }}
+                >
+                  <option value="">Choose a decision</option>
+                  <option value="confirm">Confirm original nomination</option>
+                  <option value="correct">Correct interpretation</option>
+                  <option value="reject">Reject assignment</option>
+                  <option value="hold">Hold for clarification</option>
+                </select>
+              </label>
+              {action === 'correct' && (
+                <fieldset onChange={reset}>
+                  <legend>Corrected reading</legend>
+                  <label>
+                    Value
+                    <input value={literal} onChange={(e) => setLiteral(e.target.value)} />
+                  </label>
+                  <label>
+                    Unit
+                    <input value={unit} onChange={(e) => setUnit(e.target.value)} />
+                  </label>
+                  <label>
+                    Conditions, one per line
+                    <textarea value={conditions} onChange={(e) => setConditions(e.target.value)} />
+                  </label>
+                </fieldset>
+              )}
+              {action && (
+                <label>
+                  {action === 'hold' ? 'Specific question' : 'Reason and supporting detail'}
+                  <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+                </label>
+              )}
+            </>
+          )}
+          {(verify || inspecting) && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={!all || !visible || !loaded || !!item.problem}
+                checked={ack}
+                onChange={(e) => {
+                  setAck(e.target.checked);
+                  onInspection?.(e.target.checked ? required.map((k) => seen[k]!) : []);
+                }}
+              />{' '}
+              I inspected the original pages, variants, conditions and restrictions and checked the
+              stated meaning independently. ({required.filter((k) => seen[k]).length}/
+              {required.length} pages opened)
+            </label>
+          )}
+          {editable && (
+            <button
+              type="button"
+              disabled={
+                !version ||
+                !action ||
+                !reason.trim() ||
+                busy ||
+                (inspecting && (!ack || !all || !!item.problem))
+              }
+              onClick={() => void submit()}
+            >
+              Record source decision
+            </button>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <p>
+            When the indicated model, region or figure is wrong, reject or hold it for a new
+            nomination. A correction changes the reading only.
+          </p>
+          <p>Evidence review alone grants no product approval or engineering verification.</p>
+        </aside>
+      </div>
+    </section>
+  );
+}

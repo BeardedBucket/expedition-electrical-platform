@@ -153,3 +153,7 @@ negative, withdrawal and restored consumer evidence wherever applicable.
 Continue open proof on the same integrated gate. System Alternatives and
 Trade-off Exploration remains a separate milestone after PR #91 completion,
 authorized integration and verified successful main CI.
+
+## Visual evidence gate within the integrated milestone
+
+Require original-source inspection, attributable versioned human interpretation and independent verification for visual-only facts. Prove a connected consumer and selective withdrawal on isolated fictional evidence, plus actual built-browser rendering and operator controls. Carry limitations by medium and decision into every continuation. Do not award engineering credit for a highlighted region or close the milestone on a fictional demonstration.

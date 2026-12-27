@@ -139,7 +139,23 @@ const intakeRecord = (input: IntakeInput) => ({
     ? { official_product_uri: input.official_product_uri }
     : {}),
 });
+export const visualApi = {
+  page: (id: string, capture: string, page: number, verify: boolean) =>
+    request<import('@expedition/ingestion').VisualPage>(
+      '/' +
+        encodeURIComponent(id) +
+        '/visual-page/' +
+        (verify ? 'verify' : 'review') +
+        '/' +
+        capture +
+        '/' +
+        page,
+    ),
+  decide: (id: string, intent: import('@expedition/ingestion').VisualDecision) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/visual-review', 'POST', intent),
+};
 export interface EngineeringVerificationPreview {
+  visuals?: import('@expedition/ingestion').VisualCase[];
   record: Record<string, unknown>;
   snapshot: string;
   content_digest: string;
@@ -150,11 +166,11 @@ export interface EngineeringVerificationPreview {
 export const verificationApi = {
   preview: (id: string) =>
     request<EngineeringVerificationPreview>(`/${encodeURIComponent(id)}/engineering-verification`),
-  verify: (id: string, expected_snapshot: string, operator_label: string) =>
+  verify: (id: string, expected_snapshot: string, operator_label: string, inspected?: string[]) =>
     request<EngineeringVerificationPreview>(
       `/${encodeURIComponent(id)}/engineering-verification`,
       'POST',
-      { expected_snapshot, operator_label },
+      { expected_snapshot, operator_label, ...(inspected ? { inspected } : {}) },
     ),
 };
 export const api = {

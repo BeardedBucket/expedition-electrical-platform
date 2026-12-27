@@ -1,0 +1,258 @@
+// @vitest-environment node
+import { beforeAll, it, expect } from 'vitest';
+import { visualManual, visualNominations } from './fixtures/visual-publication.js';
+import {
+  artifactDigest,
+  prepareProductionIngestReview,
+  expectedPublications,
+  documentReplay,
+  productReviewPlan,
+  visualPage,
+  validateVisualHistory,
+  type VisualEvent,
+  type DiscoveryFinding,
+  type DiscoveryPacket,
+  type ProductionIngestWorkflowResult,
+} from '../src/index.js';
+
+async function prepare(rotate = 0) {
+  const source = visualManual(rotate);
+  const p = await prepareProductionIngestReview({
+    preparation_revision: 'engineering-ingestion-contract.v24',
+    intake: {
+      schema_version: '1.0',
+      artifact_kind: 'product_intake',
+      id: 'fixture.visual',
+      manufacturer: 'Project Fixture, Inc.',
+      product_model: 'CONT-412',
+      official_product_uri: source.requested_uri,
+    },
+    adapter: {
+      async capture() {
+        return { status: 'success', issues: [], source };
+      },
+    },
+    policy: {
+      max_captured_candidates: 0,
+      retention_status: 'retained',
+      snapshot_store: {
+        async writeSnapshot(_, digest) {
+          return { reference: 'snapshot://sha256/' + digest.slice(7), digest };
+        },
+        async readSnapshot() {
+          return source.body.bytes.slice();
+        },
+      },
+    },
+  });
+  if (p.status !== 'review_ready') throw Error('Missing fixture');
+  return p;
+}
+let p: Awaited<ReturnType<typeof prepare>>;
+let cap: string;
+beforeAll(async () => {
+  p = await prepare();
+  cap = expectedPublications(p)[0]!.binding.source;
+});
+function testView(rows: DiscoveryFinding[], prep: ProductionIngestWorkflowResult = p) {
+  const plan = expectedPublications(prep).find((x) => x.binding.source === cap)!;
+  const reply: DiscoveryPacket = {
+    id: plan.sections[0]!.id,
+    coverage: 'complete',
+    omissions: [],
+    revision: 0,
+    previous: null,
+    findings: rows,
+  };
+  const input = documentReplay(prep, [reply]);
+  const result = productReviewPlan(prep, { replay: input });
+  return { input, reply, result, items: result.interpretation!.visuals! };
+}
+it('rejects unverifiable geometry, hidden context, sibling and missing publication bytes', async () => {
+  for (const mutate of [
+    (f: DiscoveryFinding) => {
+      f.visual!.regions = [];
+    },
+    (f: DiscoveryFinding) => {
+      f.visual!.regions = f.visual!.regions.slice(0, 1);
+    },
+    (f: DiscoveryFinding) => {
+      f.visual!.regions[0]!.page = 88;
+    },
+    (f: DiscoveryFinding) => {
+      f.visual!.regions[1]!.box = [0, 0, 0, 1];
+    },
+    (f: DiscoveryFinding) => {
+      f.visual!.regions[1]!.box = [0.99, 0, 0.1, 0.1];
+    },
+    (f: DiscoveryFinding) => {
+      f.visual!.regions[1]!.capture = 'missing';
+    },
+    (f: DiscoveryFinding) => {
+      f.subject = 'CONT-413';
+    },
+    (f: DiscoveryFinding) => {
+      f.citations[0]!.region = 'cropped';
+    },
+  ]) {
+    const f = visualNominations(cap)[0]!;
+    mutate(f);
+    const { items, result } = testView([f]);
+    expect(items[0]!.problem).toBeTruthy();
+    expect(result.interpretation!.incremental).toEqual([]);
+  }
+  const broken = structuredClone(p);
+  broken.acquisition.seed_capture.source!.body.bytes[0] = 0;
+  await expect(visualPage(broken, cap, 2)).rejects.toThrow(/source/);
+  await expect(visualPage(p, cap, 55)).rejects.toThrow(/Outside/);
+});
+it('renders the full rotated page, with no extracted substitute or alias of the original', async () => {
+  const other = await prepare(90),
+    key = expectedPublications(other)[0]!.binding.source;
+  const a = await visualPage(p, cap, 2),
+    b = await visualPage(other, key, 2);
+  expect([a.width, a.height, a.rotation]).toEqual([1600, 1200, 0]);
+  expect([b.width, b.height, b.rotation]).toEqual([1200, 1600, 90]);
+  expect(a.stamp).not.toBe(b.stamp);
+  expect((await visualPage(p, cap, 2)).stamp).toBe(a.stamp);
+  await expect(visualPage(other, cap, 2)).rejects.toThrow();
+});
+it('retains visual interpretations without upgrading examples, axis errors, interpolations, recommendations, drawings or uncertain wiring', () => {
+  for (const f of visualNominations(cap)) {
+    const { result } = testView([f]);
+    expect(result.interpretation!.incremental).toEqual([]);
+  }
+  const cases: DiscoveryFinding[] = [];
+  for (const nature of [
+    'example',
+    'alternative',
+    'requirement',
+    'recommendation',
+    'unknown',
+    'approximate',
+  ] as const) {
+    const f = visualNominations(cap)[0]!;
+    f.visual!.nature = nature;
+    cases.push(f);
+  }
+  for (const medium of ['graph', 'diagram', 'drawing', 'photograph', 'scan'] as const) {
+    const f = visualNominations(cap)[0]!;
+    f.visual!.medium = medium;
+    f.visual!.uncertainty = 'Unknown axis, scale, curve, terminal junction or location';
+    cases.push(f);
+  }
+  const wrong = visualNominations(cap)[0]!;
+  wrong.unit = 'kWh';
+  cases.push(wrong);
+  for (const f of cases) {
+    const { input, items } = testView([f]);
+    const event = fictionalEvent(input, items[0]!.id);
+    const view = productReviewPlan(p, { replay: { ...input, visual_reviews: [event] } });
+    const fact = view.interpretation!.visuals![0]!.meaning!;
+    expect(fact.quantity).toBe('visual_observation');
+    expect(fact.use).toBe('reference');
+    expect(
+      view.groups
+        .flatMap((g) => g.ratings)
+        .some((r) => r.quantity === 'charge_power_limit' && r.value === 1190),
+    ).toBe(false);
+  }
+});
+// Isolated source interpretation fixtures only. The permission boundary,
+// per-page stamp comparison and independent actor are tested through HTTP.
+function fictionalEvent(input: ReturnType<typeof documentReplay>, id: string): VisualEvent {
+  const e = {
+    expected_job_version: 'test-only',
+    previous: artifactDigest([]),
+    id,
+    actor: 'fictional',
+    time: 'test',
+    packet: artifactDigest({ capture: input.capture, response: input.response }),
+    action: 'confirm' as const,
+    rationale: 'Test isolated projection only',
+    inspected: ['fictional'],
+  };
+  return { ...e, digest: artifactDigest(e) };
+}
+it('withholds a late conflict and invalidates consent for a changed nomination', () => {
+  const f = visualNominations(cap)[0]!;
+  f.literal = '960';
+  const { input, items, reply } = testView([f]);
+  const event = fictionalEvent(input, items[0]!.id);
+  expect(() => validateVisualHistory([{ ...event, actor: 'changed' }])).toThrow();
+  const active = productReviewPlan(p, { replay: { ...input, visual_reviews: [event] } });
+  expect(active.interpretation!.incremental).toHaveLength(1);
+  const conflict = structuredClone(f);
+  conflict.kind = 'restriction';
+  conflict.literal = 'Withdrawn';
+  const revised = documentReplay(p, [
+    reply,
+    { ...reply, revision: 1, previous: artifactDigest(reply), findings: [f, conflict] },
+  ]);
+  const after = productReviewPlan(p, { replay: { ...revised, visual_reviews: [event] } });
+  expect(after.interpretation!.incremental).toHaveLength(0);
+  expect(after.groups.flatMap((g) => g.ratings).map((v) => v.value)).toEqual(
+    expect.arrayContaining([390, 780, 30]),
+  );
+  const amended = fictionalEvent(
+    revised,
+    after.interpretation!.visuals!.find((v) => v.finding.kind === 'assertion')!.id,
+  );
+  const contested = productReviewPlan(p, { replay: { ...revised, visual_reviews: [amended] } });
+  expect(contested.interpretation!.incremental).toEqual([]);
+  expect(
+    contested.interpretation!.diagnostics!.some((r) => r.reason === 'applicability_contested'),
+  ).toBe(true);
+});
+it('rejects a restriction context borrowed from another edition', async () => {
+  const other = await prepare(180);
+  const prep = {
+    ...p,
+    captures: [...p.captures, ...other.captures],
+    document_extractions: [...p.document_extractions, ...other.document_extractions],
+    bridge: {
+      ...p.bridge,
+      publications: [
+        ...p.bridge.publications!.map((x) => ({ ...x, edition: 'A' })),
+        ...other.bridge.publications!.map((x) => ({ ...x, edition: 'B' })),
+      ],
+    },
+  };
+  const f = visualNominations(cap)[0]!;
+  f.visual!.regions.at(-1)!.capture = expectedPublications(other)[0]!.binding.source;
+  expect(testView([f], prep).items[0]!.problem).toMatch(/edition/);
+  // Independently captured companion with matching edition can supply
+  // context, but it remains a separate page and needs its own inspection.
+  prep.bridge.publications.at(-1)!.edition = 'A';
+  const uri = 'https://fixture.invalid/context.pdf';
+  const combined = {
+    ...prep,
+    acquisition: {
+      ...prep.acquisition,
+      candidates: [
+        ...prep.acquisition.candidates,
+        {
+          candidate: {
+            id: 'fixture-context',
+            raw_discovered_uri: uri,
+            normalized_uri: uri,
+            discovery: {
+              parent_capture_id: p.acquisition.seed_capture.artifact.id,
+              parent_uri: p.intake.official_product_uri!,
+              raw_discovered_uri: uri,
+              normalized_uri: uri,
+              method: 'maintainer_hint',
+            },
+            officiality: 'official',
+            role: 'manual',
+            selection_status: 'selected',
+            capture_outcome: 'authoritative',
+            content_equivalence: 'unique',
+          } as const,
+          capture: other.acquisition.seed_capture,
+        },
+      ],
+    },
+  };
+  expect(testView([f], combined).items[0]!.problem).toBeUndefined();
+});

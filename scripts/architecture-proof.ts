@@ -280,7 +280,21 @@ const documents: Expectations = {
     class_missing: 'UNKNOWN',
   },
 };
+const visual: Expectations = {
+  pixels: {
+    unconfirmed: false,
+    corrected: 960,
+    at: 'YES',
+    above: 'NO',
+    missing: 'UNKNOWN',
+    withdrawn: 'UNKNOWN',
+    restored: 'YES',
+    other: 'YES',
+    independent: 'YES',
+  },
+};
 export const obligations = {
+  visual,
   documents,
   accounting,
   contract,

@@ -106,3 +106,6 @@ export {
   type DiscoveryFinding,
   type DiscoveryPacket,
 } from './document-reconciliation.js';
+
+export * from './visual-evidence.js';
+export { visualFactLocators } from './engineering-verification.js';

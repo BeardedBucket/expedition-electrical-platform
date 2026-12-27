@@ -1,3 +1,8 @@
+import {
+  visualManual,
+  visualNominations,
+} from '../../../packages/ingestion/tests/fixtures/visual-publication.js';
+import type { VisualPage, VisualDecision } from '@expedition/ingestion';
 import { recordProof } from '../../../scripts/architecture-proof.js';
 import { proposeElectricalDesign } from '@expedition/engineering-core/recommendation';
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
@@ -91,6 +96,9 @@ const input = 'charge_controller.input',
 // Withdrawal supersedes one review before approval. It never edits a verified record.
 async function runOperator(
   scope:
+    | 'visual'
+    | 'withdraw-visual'
+    | 'restore-visual'
     | 'document'
     | 'withdraw-document'
     | 'restore-document'
@@ -109,19 +117,22 @@ async function runOperator(
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
   const sides = scope === 'sides' || scope === 'without-input';
-  const whole = scope.endsWith('document');
+  const visual = scope.endsWith('visual');
+  const whole = scope.endsWith('document') || visual;
   const nominate = scope.endsWith('passage') || whole;
   const printed = 'CONT-412 DC output rated charge power = 975 W; nominal battery 48 V';
-  const source = controllerLayoutPdf(
-    sides ? 'charger-sides' : 'equal-outputs',
-    whole
-      ? { extra: printed }
-      : nominate
-        ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
-        : firstAcquisition
-          ? { withoutImprint: true }
-          : {},
-  );
+  const source = visual
+    ? visualManual()
+    : controllerLayoutPdf(
+        sides ? 'charger-sides' : 'equal-outputs',
+        whole
+          ? { extra: printed }
+          : nominate
+            ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
+            : firstAcquisition
+              ? { withoutImprint: true }
+              : {},
+      );
   const profilePath = join(root, 'data/ingestion/manufacturer-acquisition-profiles');
   const profileFile = join(profilePath, 'distribution.json');
   const setProfile = async (status: string) =>
@@ -214,7 +225,33 @@ async function runOperator(
       assert.equal(prepared.bridge.publications?.[0]?.issuer, undefined);
     }
     let replayProof;
-    if (whole) {
+    if (visual) {
+      const { version } = await new FileIngestionJobStore(join(root, 'jobs')).loadVersioned(job.id);
+      const plan = expectedPublications(prepared)[0]!;
+      const rows = visualNominations(plan.binding.source);
+      const raw = prepared.document_extractions[0]!;
+      assert(
+        !raw.blocks.some(
+          (b) => b.locator.page! > 1 && b.kind !== 'structured' && b.content?.trim(),
+        ),
+      );
+      assert(!JSON.stringify(raw).includes('960 W'));
+      const packet = documentReplay(prepared, [
+        {
+          id: plan.sections[0]!.id,
+          revision: 0,
+          previous: null,
+          coverage: 'complete',
+          omissions: [],
+          findings: rows,
+        },
+      ]);
+      await service.stagePassageReplay(job.id, version, packet);
+      assert(!productReviewPlan(prepared, { replay: packet }).interpretation?.incremental.length);
+      await assert.rejects(
+        service.stagePassageReplay(job.id, version, { ...packet, visual_reviews: [] }),
+      );
+    } else if (whole) {
       const store = new FileIngestionJobStore(join(root, 'jobs'));
       const before = await store.loadVersioned(job.id);
       const automatic = productReviewPlan(prepared);
@@ -475,6 +512,90 @@ async function runOperator(
       });
       return payload as T;
     }
+    let visualReceipt;
+    if (visual) {
+      const original = await request('source_reviewer', '');
+      let current = original.prepared_consumer_review!;
+      assert.equal(current.visuals?.length, 4);
+      assert(
+        !current.groups
+          .flatMap((g) => g.ratings)
+          .some((r) => [960, 1190].includes(Number(r.value))),
+      );
+      const items = current.visuals!,
+        cap = items[0]!.capture;
+      const pages = [];
+      for (const n of [2, 3, 4])
+        pages.push(
+          await request<VisualPage>('source_reviewer', '/visual-page/review/' + cap + '/' + n),
+        );
+      assert(
+        pages.every(
+          (x) =>
+            x.width === 1600 && x.height === 1200 && x.image.startsWith('data:image/png;base64,'),
+        ),
+      );
+      const stamps = (...indices: number[]) => indices.map((i) => pages[i - 2]!.stamp);
+      const originalVersion = current.job_version;
+      const decide = async (
+        concept: string,
+        decision: Omit<VisualDecision, 'id' | 'expected_job_version'>,
+        status = 200,
+      ) => {
+        const row = items.find((t) => t.finding.concept === concept)!;
+        const body = { id: row.id, expected_job_version: current.job_version, ...decision };
+        const result = await request('source_reviewer', '/visual-review', body, status);
+        if (status === 200) current = result.prepared_consumer_review!;
+      };
+      await decide(
+        'charge_power_limit',
+        { action: 'confirm', inspected: stamps(2), rationale: 'Missing the final notes' },
+        400,
+      );
+      await decide('thermal ceiling', {
+        action: 'hold',
+        rationale:
+          'Does the green curve give a guaranteed ceiling or an illustrative value at 45 degrees C?',
+      });
+      await decide('signal relationship', {
+        action: 'reject',
+        rationale: 'Crossing is not a node. J2 goes to return.',
+      });
+      await decide('fuse example', {
+        action: 'confirm',
+        inspected: stamps(3),
+        rationale: 'Illustration only. No mandatory fuse requirement.',
+      });
+      const corrected = {
+        action: 'correct' as const,
+        correction: { literal: '960', unit: 'W', conditions: ['nominal battery 48 V'] },
+        inspected: stamps(2, 3, 4),
+        rationale:
+          'Read CONT-412 column in Table A, not adjacent CONT-413. Separate graph check required.',
+      };
+      await request(
+        'product_reviewer',
+        '/visual-review',
+        { ...corrected, expected_job_version: current.job_version, id: items[0]!.id },
+        403,
+      );
+      await decide('charge_power_limit', corrected);
+      await request(
+        'source_reviewer',
+        '/visual-review',
+        { ...corrected, id: items[0]!.id, expected_job_version: originalVersion },
+        409,
+      );
+      const reopened = await new FileIngestionJobStore(join(root, 'jobs')).loadVersioned(job.id);
+      assert.equal(reopened.job.visual_reviews?.length, 4);
+      assert.equal(reopened.version, current.job_version);
+      assert(
+        current.groups
+          .flatMap((g) => g.ratings)
+          .some((r) => r.quantity === 'visual_observation' && r.use === 'reference'),
+      );
+      visualReceipt = { original, pages, history: reopened.job.visual_reviews, current };
+    }
     const detail = await request('source_reviewer', '');
     if (scope === 'document') captureEngineeringProof('document-operator', detail);
     const view = detail.prepared_consumer_review!;
@@ -502,7 +623,7 @@ async function runOperator(
         [input, battery],
       );
     } else {
-      assert.equal(group.ratings.length, nominate ? 5 : 4);
+      assert.equal(group.ratings.length, visual ? 6 : nominate ? 5 : 4);
       assert.equal(charging.length, whole ? 4 : 3);
       assert.equal(charging.find((r) => r.quantity === 'rated_charge_current')!.value, 30);
       assert.equal(loadCurrent.requires_port, load);
@@ -515,7 +636,9 @@ async function runOperator(
         [
           [390, 'W', [{ key: 'battery_voltage_v', value: 12, unit: 'V' }]],
           [780, 'W', [{ key: 'battery_voltage_v', value: 24, unit: 'V' }]],
-          ...(whole ? [[975, 'W', [{ key: 'battery_voltage_v', value: 48, unit: 'V' }]]] : []),
+          ...(whole
+            ? [[visual ? 960 : 975, 'W', [{ key: 'battery_voltage_v', value: 48, unit: 'V' }]]]
+            : []),
         ],
       );
     }
@@ -651,6 +774,8 @@ async function runOperator(
     if (
       scope === 'withdraw' ||
       scope === 'without-input' ||
+      scope === 'withdraw-visual' ||
+      scope === 'restore-visual' ||
       scope === 'withdraw-document' ||
       scope === 'restore-document' ||
       scope === 'withdraw-passage' ||
@@ -659,7 +784,8 @@ async function runOperator(
       const target = reviewed.facts.find((f) =>
         nominate
           ? whole
-            ? f.fact.quantity === 'charge_power_limit' && f.fact.normalized.value === 975
+            ? f.fact.quantity === 'charge_power_limit' &&
+              f.fact.normalized.value === (visual ? 960 : 975)
             : f.fact.quantity === 'ambient_temperature_range'
           : sides
             ? f.fact.quantity === 'input_voltage_range'
@@ -700,7 +826,11 @@ async function runOperator(
         409,
       );
       assert(!(await service.getJob(job.id)).approval);
-      if (scope === 'restore-passage' || scope === 'restore-document') {
+      if (
+        scope === 'restore-passage' ||
+        scope === 'restore-document' ||
+        scope === 'restore-visual'
+      ) {
         const restored = (
           await review(after, [
             {
@@ -737,7 +867,37 @@ async function runOperator(
     const path = '/engineering-verification';
     const pending = await request<Verification>('engineering_verifier', path);
     assert.equal(pending.current, false);
+    if (visual && scope !== 'withdraw-visual') {
+      assert.equal(pending.visuals?.length, 1);
+      assert.equal(pending.visuals![0]!.history.at(-1)?.correction?.literal, '960');
+      await request(
+        'engineering_verifier',
+        path,
+        { expected_snapshot: pending.snapshot, operator_label: 'missing inspection' },
+        409,
+      );
+      await request(
+        'engineering_verifier',
+        path,
+        {
+          expected_snapshot: pending.snapshot,
+          operator_label: 'wrong inspection',
+          inspected: ['stale'],
+        },
+        409,
+      );
+    }
+    const checkedPages = new Set<string>();
+    for (const item of pending.visuals ?? [])
+      for (const region of item.finding.visual.regions) {
+        const page = await request<VisualPage>(
+          'engineering_verifier',
+          '/visual-page/verify/' + region.capture + '/' + region.page,
+        );
+        checkedPages.add(page.stamp);
+      }
     const verification = {
+      ...(pending.visuals?.length ? { inspected: [...checkedPages] } : {}),
       expected_snapshot: pending.snapshot,
       operator_label: label('engineering_verifier'),
     };
@@ -763,12 +923,19 @@ async function runOperator(
       );
       assert.equal(
         facts.filter((f) => f.quantity === 'charge_power_limit').length,
-        whole ? (scope === 'withdraw-document' ? 2 : 3) : scope === 'withdraw' ? 1 : 2,
+        whole
+          ? scope === 'withdraw-document' || scope === 'withdraw-visual'
+            ? 2
+            : 3
+          : scope === 'withdraw'
+            ? 1
+            : 2,
       );
       assert(!facts.some((f) => /overload|timing/i.test(f.quantity)));
     }
     return {
       scope,
+      ...(visualReceipt ? { visualReceipt } : {}),
       ...(replayProof ? { replayProof } : {}),
       source_digest: source.content_hash,
       disputed,
@@ -1323,4 +1490,70 @@ it('reconciles a new rated power class from a complete publication and isolates 
       .map((d) => d.id),
     ['functional:' + power],
   );
+}, 180000);
+
+it('requires inspected original pixels before independent visual admission and use [visual]', async ({
+  task,
+}) => {
+  const original = await runOperator('visual'),
+    removed = await runOperator('withdraw-visual'),
+    again = await runOperator('restore-visual');
+  const device = component(original.verified.record);
+  const point = { volts: 48, watts: 960 };
+  const runs = {
+    at: connect(device, point),
+    above: connect(device, { ...point, watts: 961 }),
+    missing: connect(device, { ...point, omitClass: true }),
+    withdrawn: connect(component(removed.verified.record), point),
+    restored: connect(component(again.verified.record), point),
+    other: connect(device, { volts: 24, watts: 780 }),
+  };
+  for (const x of Object.values(runs)) check(x, charge, 'satisfied');
+  const id = (x: Run, key = power) =>
+    x.installed.functional_engineering!.checks.find((c) => c.id === key)!.truth;
+  const proof = original.visualReceipt!;
+  assert.deepEqual(
+    compare(runs.at, runs.restored).filter((x) => x.id.startsWith('functional:')),
+    [],
+  );
+  assert.deepEqual(
+    compare(runs.at, runs.withdrawn)
+      .filter((x) => x.id.startsWith('functional:'))
+      .map((x) => x.id),
+    ['functional:' + power],
+  );
+  const rating = proof.current.groups
+    .flatMap((g) => g.ratings)
+    .find((r) => r.quantity === 'charge_power_limit' && r.value === 960)!;
+  const observed = {
+    unconfirmed: proof.original
+      .prepared_consumer_review!.groups.flatMap((g) => g.ratings)
+      .some((x) => x.value === 960),
+    corrected: rating.value,
+    at: id(runs.at),
+    above: id(runs.above),
+    missing: id(runs.missing),
+    withdrawn: id(runs.withdrawn),
+    restored: id(runs.restored),
+    other: id(runs.other),
+    independent: id(runs.withdrawn, charge),
+  };
+  recordProof(
+    task,
+    'visual',
+    Object.entries(observed).map(([id, result]) => ({
+      scenario: 'pixels',
+      id,
+      result,
+      evidence: rating.evidence.map((x) => x.locator),
+    })),
+  );
+  captureEngineeringProof('visual-only', {
+    original,
+    removed,
+    again,
+    runs,
+    observed,
+    publication_base64: Buffer.from(visualManual().body.bytes).toString('base64'),
+  });
 }, 180000);

@@ -1,3 +1,4 @@
+import { VisualEvidence } from './VisualEvidence.js';
 import { useEffect, useRef, useState } from 'react';
 import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
 import {
@@ -394,6 +395,15 @@ export function PreparedConsumerReview(props: Props) {
         key={JSON.stringify([review.job_version, p])}
       />
     ));
+  const visuals = review.visuals?.length ? (
+    <VisualEvidence
+      key={review.job_version}
+      job={props.job.summary.id}
+      items={review.visuals}
+      version={props.inspect || review.extension ? undefined : review.job_version}
+      onSaved={props.onUpdated}
+    />
+  ) : null;
   const trace =
     review.passage_audit?.length || review.document_coverage?.length ? (
       <details className="scope-audit">
@@ -436,6 +446,7 @@ export function PreparedConsumerReview(props: Props) {
   if (!review.groups.length)
     return (
       <>
+        {visuals}
         {publications}
         {trace}
         <ScopeInventory review={review} />
@@ -460,6 +471,7 @@ export function PreparedConsumerReview(props: Props) {
     );
   return (
     <>
+      {visuals}
       <DraftScope
         key={JSON.stringify([props.job.summary.id, review.job_version])}
         {...props}

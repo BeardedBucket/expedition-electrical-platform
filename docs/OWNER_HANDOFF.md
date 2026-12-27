@@ -139,3 +139,7 @@ outstanding work. Record the full suite verification receipt, measured
 overhead, exclusions and first retest for each open obligation. Carry forward
 the exact rule and consumer references. Keep the integrated gate open
 while proof is missing.
+
+## Visual work in the same two-file return
+
+Include the original fictional publication, page and region bindings, nomination, corrections, reviewer and independent verifier evidence, comparison IDs, adverse controls and native browser captures. Identify renderer, build, geometry, inspection limits and untested authority. Carry the affected and unchanged decisions and remaining retests into continuation. Keep real restricted material private and separate from public fixtures.

@@ -24,3 +24,5 @@ verification authority.
 
 - [ ] Record the minimum evidence at each affected decision and distinguish new scoped comparisons from resolved previous holds.
 - [ ] List published signed checkpoints, exact-commit CI links, unpublished delta and outstanding continuation actions. Recheck the latest exact head at resume and before acceptance.
+
+- [ ] For visual evidence, link the original-source review, correction history, separate verification, native built-browser captures, affected and unaffected decision IDs and adverse regression proof. Record untested media and remaining holds.

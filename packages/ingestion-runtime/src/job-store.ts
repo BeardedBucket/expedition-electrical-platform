@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   extendsDiscovery,
+  validateVisualHistory,
   promoteAuthoredAdmission,
   validateAuthoredImports,
   validateAuthoredReviewHistory,
@@ -164,6 +165,11 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
         ))
     )
       return false;
+    if (job.passage_replays?.some((r) => Object.hasOwn(r.packet, 'visual_reviews'))) return false;
+    if (job.visual_reviews !== undefined) {
+      if (!Array.isArray(job.visual_reviews) || !job.visual_reviews.length) return false;
+      validateVisualHistory(job.visual_reviews);
+    }
     validatePublicationHistory(job as IngestionJob);
     validateAuthoredReviewHistory(
       job.id!,
@@ -552,6 +558,29 @@ export class FileIngestionJobStore implements IngestionJobStore {
           `Ingestion job ${job.id} changed since it was loaded; reload before updating.`,
         );
       validatePublicationTransition(previous.job, job, expectedVersion);
+      const past = previous.job.visual_reviews ?? [],
+        current = job.visual_reviews ?? [];
+      if (serializeJob(past) !== serializeJob(current)) {
+        const last = current.at(-1),
+          replay = previous.job.passage_replays?.at(-1);
+        if (
+          !last ||
+          replay?.packet.kind !== 'document-replay.v1' ||
+          !previous.job.preparation ||
+          replay.preparation_digest !== artifactDigest(previous.job.preparation) ||
+          last.packet !==
+            artifactDigest({ capture: replay.packet.capture, response: replay.packet.response }) ||
+          last.expected_job_version !== expectedVersion ||
+          previous.job.state !== 'review_ready' ||
+          previous.job.authored_draft_imports?.length ||
+          previous.job.approval ||
+          previous.job.finalization_request ||
+          serializeJob(past) !== serializeJob(current.slice(0, -1)) ||
+          serializeJob({ ...previous.job, updated_at: job.updated_at, visual_reviews: current }) !==
+            serializeJob(job)
+        )
+          throw new JobStoreConflictError('Cannot rewrite or combine visual review history');
+      }
       const earlier = previous.job.passage_replays ?? [],
         next = job.passage_replays ?? [];
       if (serializeJob(earlier) !== serializeJob(next)) {

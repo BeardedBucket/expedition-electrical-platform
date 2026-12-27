@@ -693,6 +693,10 @@ export function bindPreparedEngineeringRatings(
           : 'typed_consumer',
     });
     const facts = [make(m.quantity, m.value, m.basis)];
+    if (m.quantity === 'visual_observation') {
+      facts[0]!.engineering_use = 'source_support_only';
+      facts[0]!.disposition = 'retained_source_fact';
+    }
     if (row.instruction_conflict) {
       facts[0]!.disposition = 'evidence_ambiguity';
       facts[0]!.engineering_use = 'source_support_only';

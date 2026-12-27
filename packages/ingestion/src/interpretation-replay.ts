@@ -24,6 +24,8 @@ export const interpretationLimits = Object.freeze({
   spend: 0,
 });
 export interface LocalInterpretation {
+  /** Local overlay added only after authorization by the source reviewer. */
+  visual_reviews?: readonly import('./visual-evidence.js').VisualEvent[];
   kind: 'local-replay.v1' | 'local-replay.v2' | 'document-replay.v1';
   capture: string;
   locators: readonly string[];
@@ -404,7 +406,8 @@ export function prepareInterpretationContract(
 type DocumentReport = ReturnType<typeof reconcileDocuments>;
 export function reconcileInterpretation(
   ...args: Parameters<typeof reconcilePacket>
-): ReturnType<typeof reconcilePacket> & Partial<Pick<DocumentReport, 'coverage' | 'withheld'>> {
+): ReturnType<typeof reconcilePacket> &
+  Partial<Pick<DocumentReport, 'coverage' | 'withheld' | 'visuals'>> {
   return reconcilePacket(...args);
 }
 function reconcilePacket(
@@ -419,7 +422,13 @@ function reconcilePacket(
   try {
     if (replay.kind === 'document-replay.v1') {
       if (
-        !closed(replay, ['kind', 'capture', 'locators', 'response']) ||
+        !closed(replay, [
+          'kind',
+          'capture',
+          'locators',
+          'response',
+          ...(replay.visual_reviews ? ['visual_reviews'] : []),
+        ]) ||
         typeof replay.response !== 'string'
       )
         throw Error('Invalid document replay');
