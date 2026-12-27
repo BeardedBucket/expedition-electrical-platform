@@ -33,7 +33,7 @@ function Invoke-IngestionWorker {
  # invocation, replay or stale worker cannot decrypt just by supplying a body.
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
- if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -notin 0,1) {return 'unavailable'}
+ if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0) {return 'unavailable'}
  $ledger=$folder
  foreach($name in 'review-archive','runs','ingestion-usage-v1'){
   $ledger=Join-Path $ledger $name
@@ -45,7 +45,7 @@ function Invoke-IngestionWorker {
  $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($packet.payload))).ToLowerInvariant()
  if ($entry.key -cne $key -or $entry.payload_sha256 -cne $hash -or
      $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or $entry.expires -ne $packet.expires -or
-     $attempt -ge $entry.attempts -or (Test-Path -LiteralPath (Join-Path $ledger ($key+'.usage')))) {return 'unavailable'}
+     $entry.attempts -ne 1 -or (Test-Path -LiteralPath (Join-Path $ledger ($key+'.usage')))) {return 'unavailable'}
  $sent=Join-Path $ledger ($key+'.'+$attempt+'.sent')
  [IO.File]::Open($sent,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose()
  Add-Type -AssemblyName System.Net.Http

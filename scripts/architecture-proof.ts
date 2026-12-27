@@ -220,7 +220,31 @@ for (const [scenario, limit, balance] of [
   ['restored', Y, Y],
 ] as const)
   reference[scenario] = { 'array.power_budget': limit, 'array.regulated_power_balance': balance };
-export const obligations = { transfer, equality, lifecycle, restrictions, witness, reference };
+const pilot: Expectations = {
+  'HX-34': {
+    source_relationship: [
+      'Possible scope',
+      false,
+      'Additional limits apply wherever endpoint D is supplied through the shared feed.',
+    ],
+    withdrawn: 0,
+    restored: 1,
+    unversioned: 0,
+    foreign_model: 0,
+    crossed_section: 0,
+    competing_editions: 0,
+    missing_operand: 0,
+  },
+};
+export const obligations = {
+  pilot,
+  transfer,
+  equality,
+  lifecycle,
+  restrictions,
+  witness,
+  reference,
+};
 export type Proof = keyof typeof obligations;
 export function verifyObservations(key: Proof, rows: Observation[], origins?: Traces) {
   const required = obligations[key];
@@ -244,6 +268,16 @@ export function verifyObservations(key: Proof, rows: Observation[], origins?: Tr
     assert.deepEqual(result, required[scenario]![id], key + ' wrong result ' + path);
   }
   assert.equal(remaining.size, 0, key + ' missing ' + [...remaining].slice(0, 3).join(', '));
+  if (key === 'pilot') {
+    const row = rows.find((r) => r.id === 'source_relationship')!;
+    assert.deepEqual(row.evidence, [
+      'Continuous output power at 24 VDC input: 60 W',
+      'Additional limits apply wherever endpoint D is supplied through the shared feed.',
+      'Model: HX-34',
+      'Order code: ZZ-HX-34',
+    ]);
+    assert.deepEqual(rows.find((r) => r.id === 'restored')!.evidence, row.evidence);
+  }
   if (key === 'reference')
     for (const row of rows) {
       const { facts, check } = row.pv!;

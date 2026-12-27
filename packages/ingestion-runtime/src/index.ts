@@ -16,6 +16,7 @@ export { publicationReviewScope, type PublicationIntent } from './publication-re
 
 export {
   openAICredentialStatus,
+  openAIPilotBudgetStatus,
   planOpenAIInterpretation,
   proposeOpenAIInterpretation,
 } from './openai-interpretation.js';

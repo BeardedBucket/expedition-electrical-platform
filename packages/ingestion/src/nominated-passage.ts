@@ -54,6 +54,20 @@ export function nominatedPassage(
   const page = pageOf(picked[0]!.path);
   if (!page || picked.some((l) => !l.path.startsWith(page))) return;
   const onPage = lines.filter((l) => l.path.startsWith(page));
+  // A cited label immediately attached to the independently witnessed
+  // identity is context, never an extra operand. Keep it as evidence. Do
+  // not trim arbitrary citations (which could hide a competing condition).
+  const identityLabels = picked.filter((l) => {
+    const next = onPage[onPage.indexOf(l) + 1];
+    if (!next || !picked.includes(next)) return false;
+    if (next === owner) return /^model(?: name)?\s*:?$/i.test(l.text);
+    return (
+      !!part &&
+      next.text === part &&
+      /^(?:sku(?: name)?|part number|order code)\s*:?$/i.test(l.text) &&
+      scope.some((e) => e.role === 'subject' && e.locator?.path === next.path)
+    );
+  });
   const distinct = (test: RegExp) => lines.filter((l) => test.test(l.text)).length === 1;
   const emit = (
     list: typeof lines,
@@ -77,6 +91,7 @@ export function nominatedPassage(
       if (part && !code) return;
       list = [...new Set([...list, owner, ...(code ? [code] : [])])];
     }
+    if (discharge) list = [...list, ...identityLabels];
     if (!last || !value || list.length !== picked.length || !list.every((l) => picked.includes(l)))
       return;
     const meaning: ConsumerMeaning = {
@@ -105,7 +120,7 @@ export function nominatedPassage(
   // Inspect the uncropped extraction too. A competing envelope or restriction
   // elsewhere in the source cannot be removed by shortening the excerpt.
   const ambientLabel = /\b(?:ambient\s+operating|operating\s+ambient)\b/i;
-  const first = picked.find((l) => l !== owner && l.text !== part);
+  const first = picked.find((l) => l !== owner && l.text !== part && !identityLabels.includes(l));
   if (!first) return;
   const competing = lines.filter(
     (l) =>

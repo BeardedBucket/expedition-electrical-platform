@@ -153,6 +153,7 @@ it('has no default provider action, even when a credential is available, or on m
     { included_only: false },
     { pricing_confirmed: false },
     { excerpt_permitted: false },
+    { retries: 1 },
     { retries: 2 },
     { input_token_budget: 1 },
     { output_token_limit: 4096 },
@@ -182,20 +183,30 @@ it('has no default provider action, even when a credential is available, or on m
   ).toBe('unavailable');
   expect(await readdir(path)).toEqual([]);
 });
-it('replays the Responses contract against the ordinary source validator, with a durable retry-inclusive charge and no implicit review', async () => {
+it('replays the Responses contract against the ordinary source validator, with a durable single reservation and no implicit review', async () => {
   const { p, target, grant, response, plan } = await scenario();
   const { path, ledger } = await storage();
   const packets: string[] = [];
   const mock = responsesProvider(async (action, message) => {
     if (action === 'Status') return 'present_unchecked';
     packets.push(message!);
-    return packets.length === 1 ? 'rate_limited' : response();
+    return response();
   });
-  const result = await interpretWithProvider(p, target, mock, ledger, { ...grant, retries: 1 });
+  const result = await interpretWithProvider(p, target, mock, ledger, grant);
   expect(result.status).toBe('review_only');
-  expect(packets).toHaveLength(2);
-  expect(packets.map((p) => JSON.parse(p).ticket.attempt)).toEqual([0, 1]);
-  expect(JSON.parse(packets[0]!).payload).toBe(JSON.parse(packets[1]!).payload);
+  expect(packets).toHaveLength(1);
+  expect(packets.map((p) => JSON.parse(p).ticket.attempt)).toEqual([0]);
+  expect(JSON.parse(packets[0]!).payload).toBe(plan.payload);
+  expect(plan.destination).toBe('https://api.openai.com/v1/responses');
+  expect(JSON.parse(plan.payload).instructions).not.toMatch(
+    /ambient|temperature|discharge|starter_battery/i,
+  );
+  expect(await ledger.status()).toEqual({
+    status: 'available',
+    reservations: 1,
+    reserved_micro_usd: 304608,
+    remaining_micro_usd: 695392,
+  });
   const body = JSON.parse(JSON.parse(packets[0]!).payload);
   expect(body).toMatchObject({
     model: plan.model,
@@ -207,9 +218,8 @@ it('replays the Responses contract against the ordinary source validator, with a
     text: { format: { type: 'json_schema', strict: true } },
   });
   expect(JSON.parse(body.input)).toEqual(plan.request.input);
-  expect(result.reserved_micro_usd).toBe(609216);
+  expect(result.reserved_micro_usd).toBe(304608);
   expect(result.usage).toEqual([
-    { status: 'rate_limited' },
     { status: 'review_only', input_tokens: 1200, output_tokens: 400, estimated_micro_usd: 2700 },
   ]);
   expect(result.review.interpretation?.accepted).toHaveLength(1);
@@ -228,7 +238,7 @@ it('replays the Responses contract against the ordinary source validator, with a
     { ...grant, run: 'second-run' },
   );
   expect(repeat.status).toBe('duplicate');
-  expect(packets).toHaveLength(2);
+  expect(packets).toHaveLength(1);
   for (const f of await readdir(path)) {
     const record = await readFile(join(path, f), 'utf8');
     expect(record).not.toMatch(/CONT-412|excerpts|credential|instructions|suggestions/i);
@@ -253,6 +263,10 @@ it('reserves once across racing requests, preserves uncertain spend, and stops a
     const runs = await Promise.all([execute(), execute()]);
     expect(calls).toBe(1);
     expect(runs.filter((r) => r.status === 'transport_failed')).toHaveLength(1);
+    expect(await filePilotLedger(path).status()).toMatchObject({
+      status: 'reconcile',
+      remaining_micro_usd: 0,
+    });
     expect(JSON.stringify(runs)).not.toContain('discarded transport detail');
     expect((await execute({ ...target, locators: target.locators.slice(1) })).status).toBe(
       'budget',
@@ -260,6 +274,13 @@ it('reserves once across racing requests, preserves uncertain spend, and stops a
     expect(calls).toBe(1);
   }
   const { path, ledger } = await storage();
+  expect(await filePilotLedger(join(path, 'unused')).status()).toMatchObject({
+    reservations: 0,
+    remaining_micro_usd: 1000000,
+  });
+  expect(await readdir(path)).toEqual([]);
+  await writeFile(join(path, 'a'.repeat(64) + '.usage'), '{}');
+  expect(await ledger.status()).toEqual({ status: 'ledger_unavailable' });
   await writeFile(join(path, 'partial.reserve'), '');
   expect(
     (
@@ -306,13 +327,13 @@ it('rejects wrong variant, missing conditions and duplicate keys, limits retries
       return raw!;
     });
     const { ledger } = await storage();
-    const out = await interpretWithProvider(p, target, mock, ledger, { ...grant, retries: 1 });
+    const out = await interpretWithProvider(p, target, mock, ledger, grant);
     expect(out.status).toBe(status);
     if (status === 'incomplete' && raw!.includes('incomplete'))
       expect(out.usage[0]?.estimated_micro_usd).toBe(2700);
     expect(out.review.groups).toEqual(productReviewPlan(p).groups);
     expect(out.review.interpretation?.accepted ?? []).toEqual([]);
-    expect(calls).toBe(status === 'rate_limited' ? 2 : 1);
+    expect(calls).toBe(1);
   }
 });
 
@@ -332,4 +353,49 @@ it('rechecks availability after replacement without releasing a rejected or unce
   expect((await run()).status).toBe('review_only');
   expect((await run()).status).toBe('duplicate');
   expect(attempts).toBe(1);
+});
+
+it('binds destination and private receipts to one dispatch, stops after lost receipts and does not contact another project', async () => {
+  const { p, target, grant, plan, response } = await scenario();
+  const { ledger } = await storage();
+  let calls = 0;
+  const received: unknown[] = [];
+  const receipt = response();
+  const mock = responsesProvider(
+    async (action) => {
+      if (action === 'Status') return 'present_unchecked';
+      calls++;
+      return receipt;
+    },
+    async (r) => {
+      received.push(r);
+      throw Error('Mock archive unavailable');
+    },
+  );
+  const redirected = {
+    ...mock,
+    plan: (...args: Parameters<typeof mock.plan>) => ({
+      ...mock.plan(...args),
+      destination: 'https://invalid.test/',
+    }),
+  };
+  expect((await interpretWithProvider(p, target, redirected, ledger, grant)).status).toBe(
+    'authorization_required',
+  );
+  expect(calls).toBe(0);
+  const lost = await interpretWithProvider(p, target, mock, ledger, grant);
+  expect(received).toEqual([{ payload: plan.payload, response: receipt, key: plan.duplicate_key }]);
+  expect(lost.status).toBe('transport_failed');
+  expect(lost.review.groups).toEqual(productReviewPlan(p).groups);
+  expect(await ledger.status()).toMatchObject({ status: 'reconcile', reservations: 1 });
+  const next = { ...target, locators: target.locators.slice(1) };
+  expect(
+    (
+      await interpretWithProvider(p, next, mock, ledger, {
+        ...grant,
+        plan_sha256: planInterpretation(p, next, mock, 1024).plan_sha256,
+      })
+    ).status,
+  ).toBe('ledger_unavailable');
+  expect(calls).toBe(1);
 });

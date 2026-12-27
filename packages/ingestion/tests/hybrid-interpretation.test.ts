@@ -416,6 +416,12 @@ it('binds paired scales and shared environmental sections without borrowing anot
     value: { min: -30, max: 50 },
     conditions: [],
   });
+  const labelled = [0, ...ids.map((i) => i + 1)];
+  expect(probe(['Model Name:', ...schedule], labelled, [2])?.evidence.map((e) => e.text)).toContain(
+    'Model Name:',
+  );
+  for (const label of ['For other models:', 'Model BQ-9:', 'Use only below 30°C'])
+    expect(probe([label, ...schedule], labelled, [2])).toBeUndefined();
   for (const lost of ids)
     expect(
       probe(

@@ -677,7 +677,13 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
     const details = pdf
       ? issueEvidence(document, uri, intake, publicationReview, independentPublication)
       : undefined;
-    const { issuer, edition, evidence, issues, controlled_page } = details ?? {
+    const {
+      issuer,
+      edition: pdfEdition,
+      evidence,
+      issues,
+      controlled_page,
+    } = details ?? {
       issuer: undefined,
       edition: undefined,
       evidence: [] as Witness[],
@@ -685,11 +691,24 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
       controlled_page: undefined,
     };
     const restrictions = details?.technical_restrictions ?? [];
+    // A dedicated document-level imprint is distinct from a product or
+    // firmware revision, URL, copyright or retrieval time. Keep competing
+    // declarations as evidence without choosing the more convenient one.
+    const revisions = new Set<string>();
+    let unclear = false;
     if (independentPublication && !pdf) {
       for (const block of document.blocks) {
         if (block.kind !== 'paragraph' && block.kind !== 'list_item') continue;
         const text = block.content?.trim();
         const locator = block.locator.path ?? block.source_location?.path;
+        if (text && locator && /^document\s+(?:revision|edition)\s*:/i.test(text)) {
+          evidence.push({ role: 'edition', locator, text });
+          const code = /^document\s+(?:revision|edition)\s*:\s*([A-Za-z0-9][\w.-]*)$/i.exec(
+            text,
+          )?.[1];
+          if (code && /\d/.test(code)) revisions.add(code);
+          else unclear = true;
+        }
         if (!text || !locator || !technicalRestriction(text)) continue;
         const statement = { role: 'technical_restriction', locator, text };
         const limit = directedLimit(text);
@@ -697,6 +716,11 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
         restrictions.push({ ...statement, ...(limit ? { limit } : {}) });
       }
     }
+    const competingEditions = details?.competingEditions || revisions.size > 1;
+    if (revisions.size > 1 || unclear)
+      issues.push('Resolve the document revision declarations before use.');
+    const edition =
+      pdfEdition ?? (!unclear && revisions.size === 1 ? [...revisions][0] : undefined);
     const editionConflict = !!(edition && c.document_revision && c.document_revision !== edition);
     if (editionConflict) issues.push('The printed edition conflicts with the captured revision.');
     const distributed = !!(reviewed || verified);
@@ -869,7 +893,7 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
       ? !!(
           competingOrganization ||
           details?.contradictory ||
-          details?.competingEditions ||
+          competingEditions ||
           editionConflict ||
           // An incomplete site product binding is a gap, not evidence of
           // contradictory issuers. Competing positive declarations are adverse.
@@ -945,9 +969,9 @@ export function resolvePublications(input: Inputs): PublicationEvidence[] {
                         ? 'uninterpreted'
                         : 'absent',
                 edition:
-                  details?.competingEditions || editionConflict
+                  competingEditions || editionConflict
                     ? 'conflict'
-                    : details?.editionUnclear
+                    : unclear || details?.editionUnclear
                       ? 'uninterpreted'
                       : edition || c.document_revision
                         ? 'supported'

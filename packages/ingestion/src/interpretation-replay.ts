@@ -1,3 +1,4 @@
+import { productInterfaceScopes } from './product-interface-scope.js';
 import { publicationEnvelope } from './publication-envelope.js';
 import { nominatedPassage } from './nominated-passage.js';
 import type { ProductionIngestWorkflowResult } from './production-ingest-workflow.js';
@@ -77,9 +78,14 @@ export function prepareInterpretationRequest(
   );
   if (!doc) throw Error('Missing exact capture');
   const excerpts = locators.map((locator) => {
-    const blocks = doc.blocks.filter((b) => b.kind === 'text_block' && b.locator.path === locator);
+    const blocks = doc.blocks.filter((b) => b.locator.path === locator);
     const line = blocks[0]?.content;
-    if (!line || blocks.length !== 1) throw Error('Missing or ambiguous text locator');
+    if (
+      !line ||
+      blocks.length !== 1 ||
+      !['text_block', 'heading', 'paragraph', 'list_item'].includes(blocks[0]!.kind)
+    )
+      throw Error('Missing or ambiguous text locator');
     return { locator, text: line };
   });
   if (excerpts.reduce((n, t) => n + t.text.length, 0) > limits.characters)
@@ -201,6 +207,141 @@ function starterQuestion(
   };
 }
 
+// Two independently located passages can warrant a question even when
+// neither the ordinary parser nor a reviewer has settled their relation.
+// Build the question from the original publication. The provider cannot
+// supply question text, a normalized rating or authority to project one.
+function relationshipQuestion(
+  p: ProductionIngestWorkflowResult,
+  input: InterpretationRequest,
+  capture: string,
+  citations: string[],
+  assertion: Record<string, unknown>,
+): Pending | undefined {
+  const relation = assertion.value;
+  if (
+    !['conflict', 'restriction', 'scope'].includes(String(relation)) ||
+    typeof relation !== 'string' ||
+    deterministicSerialize(assertion) !==
+      deterministicSerialize({
+        quantity: 'source_relationship',
+        value: relation,
+        unit: 'text',
+        mode: 'all',
+        direction: 'none',
+        domain: 'none',
+        basis: 'descriptive',
+        conditions: [],
+      }) ||
+    !input.edition ||
+    p.status !== 'review_ready' ||
+    new Set(citations).size !== citations.length ||
+    artifactDigest(resolvePublications(p)) !== artifactDigest(preparedPublicationEvidence(p))
+  )
+    return;
+  const pub = preparedPublicationEvidence(p).find((e) => e.capture_digest === capture);
+  if (
+    pub?.review_evidence?.eligibility !== 'supported' ||
+    pub.publication_authority?.edition !== 'supported'
+  )
+    return;
+  const doc = p.document_extractions.find(
+    (d) => d.source_capture.digest === capture && artifactDigest(d) === pub.extraction_digest,
+  );
+  if (!doc) return;
+  const cited = citations.map((l) => input.excerpts.find((e) => e.locator === l));
+  const [a, b, ...identity] = cited;
+  if (
+    !a ||
+    !b ||
+    a.text === b.text ||
+    !/\d/.test(a.text) ||
+    !/[a-z]/i.test(b.text) ||
+    a.locator.slice(0, a.locator.lastIndexOf('/')) !==
+      b.locator.slice(0, b.locator.lastIndexOf('/'))
+  )
+    return;
+  const role = productInterfaceScopes(p).find(
+    (s) =>
+      s.capture_digest === capture &&
+      s.document_digest === pub.extraction_digest &&
+      !s.family_review &&
+      s.identity_evidence.some((e) =>
+        identity.some((i) => i && e.locator === i.locator && i.text === e.text),
+      ),
+  );
+  if (
+    !role ||
+    [a, b].some((e) =>
+      /^(?:document (?:revision|edition)|model|order code|part number|sku)\s*:/i.test(e.text),
+    )
+  )
+    return;
+  const labels = doc.blocks.filter((t) => t.kind === 'heading' || t.kind === 'paragraph');
+  const names = labels.filter((t) => /^(?:product\s+)?model\s*:/i.test(t.content?.trim() ?? ''));
+  const codes = labels.filter((t) =>
+    /^(?:order code|part number|sku)\s*:/i.test(t.content?.trim() ?? ''),
+  );
+  const exact = (blocks: typeof labels, v: string) =>
+    blocks.length === 1 &&
+    blocks[0]!.content?.replace(/^[^:]+:/, '').trim() === v &&
+    identity.some((i) => i?.locator === blocks[0]!.locator.path);
+  if (
+    !exact(names, input.model) ||
+    (input.part && !exact(codes, input.part)) ||
+    identity.length !== (input.part ? 2 : 1)
+  )
+    return;
+  const indices = [a, b]
+    .map((e) =>
+      doc.blocks.findIndex(
+        (t) => t.locator.path === e.locator && ['paragraph', 'list_item'].includes(t.kind),
+      ),
+    )
+    .sort((x, y) => x - y);
+  const start = indices[0]!,
+    end = indices[1]!;
+  if (
+    start <= doc.blocks.indexOf(names[0]!) ||
+    doc.blocks.slice(start, end).some((t) => t.kind === 'heading')
+  )
+    return;
+  const id =
+    'held.' +
+    artifactDigest({
+      capture,
+      model: input.model,
+      pair: [a, b].sort((x, y) => (x.locator < y.locator ? -1 : 1)),
+    }).slice(7, 31);
+  return {
+    id,
+    fact: id,
+    capture,
+    model: input.model,
+    label: 'Possible ' + relation,
+    literal: a.text,
+    qualifiers: { source_conditions: [input.edition, b.text] },
+    target: 'source_relationship',
+    value: a.text,
+    unit: 'text',
+    rule: 'local-replay.v1',
+    projected: false,
+    question:
+      'For ' +
+      input.model +
+      ', does “' +
+      b.text +
+      '” qualify or contradict “' +
+      a.text +
+      '”? Establish applicability and the operating point before use.',
+    reason: 'Unconfirmed source relationship. No engineering value is inferred.',
+    evidence: [a, b, ...identity.flatMap((i) => (i ? [i] : []))].map((e) => ({
+      ...e,
+      role: e === a ? 'value' : 'qualifier',
+    })),
+  };
+}
+
 export function reconcileInterpretation(
   p: ProductionIngestWorkflowResult,
   source: Rating[],
@@ -270,12 +411,14 @@ export function reconcileInterpretation(
             'rating-source.' + artifactDigest({ capture: replay.capture }).slice(7, 31) &&
           !r.instruction_conflict,
       );
-      if (raw.quantity === 'starter_battery_type') {
+      if (raw.quantity === 'starter_battery_type' || raw.quantity === 'source_relationship') {
         const anchor = scoped.find((r) =>
           ['restricted_charge_plate', 'charger_voltage'].includes(r.meaning.review ?? ''),
         );
         const row =
-          anchor && starterQuestion(p, input, replay.capture, anchor, citations, assertion);
+          raw.quantity === 'source_relationship'
+            ? relationshipQuestion(p, input, replay.capture, citations, assertion)
+            : anchor && starterQuestion(p, input, replay.capture, anchor, citations, assertion);
         if (!row) {
           reject('unproved_source_or_scope');
           continue;

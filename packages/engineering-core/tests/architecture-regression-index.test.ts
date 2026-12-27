@@ -42,7 +42,9 @@ describe('architecture regression guidance', () => {
     for (const mutation of [
       doc.replace(/^\| @witness .+$/m, ''),
       doc.replace('#compareEngineeringProperty', '#absentConsumer'),
-      doc.replace('@transfer | conversion.dc-duty', '@transfer | other.family'),
+      doc.replace(/@transfer +\| +conversion\.dc-duty/, '@transfer | other.family'),
+      doc.replace(/^\| @pilot .+$/m, ''),
+      doc.replace('#reconcileInterpretation', '#absentPilotConsumer'),
       doc.replace('sparse-system.test.ts', 'missing.test.ts'),
       doc.replace('sparse-system.test.ts', 'prepared-controller-lifecycle.test.ts'),
       doc.replace(/^(\| conversion\.dc-duty +\|)[^|]*/m, '$1 '),

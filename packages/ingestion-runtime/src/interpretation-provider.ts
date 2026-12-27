@@ -38,6 +38,7 @@ export type ProviderReply =
     };
 export type ProviderPlan = {
   provider: string;
+  destination?: string;
   model: string;
   payload: string;
   input_bound: number;
@@ -72,9 +73,22 @@ export function planInterpretation(
   provider: InterpretationProvider,
   outputLimit: number,
 ) {
-  const locators = [...target.locators].sort();
+  // The wire must preserve printed order (text/10 follows text/9).
+  // Do not reorder archived local packets or change their digest contract.
+  if (p.status !== 'review_ready') throw Error('Unavailable excerpt');
+  const doc = p.document_extractions.find((d) => d.source_capture.digest === target.capture);
+  const positions = new Map(doc?.blocks.map((b, i) => [b.locator.path, i]));
+  const locators = [...target.locators].sort(
+    (a, b) => (positions.get(a) ?? -1) - (positions.get(b) ?? -1),
+  );
   const request = prepareInterpretationRequest(p, target.capture, locators);
-  if (!request.input.edition || !positive(outputLimit))
+  const publication = p.bridge.publications?.find((pub) => pub.capture_digest === target.capture);
+  if (
+    !request.input.edition ||
+    publication?.publication_authority?.edition !== 'supported' ||
+    publication.review_evidence?.eligibility === 'conflict' ||
+    !positive(outputLimit)
+  )
     throw Error('Unavailable edition or token limit');
   const plan = provider.plan(request.input, outputLimit);
   if (
@@ -89,7 +103,15 @@ export function planInterpretation(
   // Duplicate identity deliberately excludes capture time, grant and retry
   // policy. Re-capture, a new run name or a larger budget cannot buy a repeat.
   const key = sha(
-    JSON.stringify([input.publication, input.model, input.part, input.edition, input.excerpts]),
+    JSON.stringify([
+      input.publication,
+      input.model,
+      input.part,
+      input.edition,
+      [...input.excerpts].sort((a, b) =>
+        a.locator < b.locator ? -1 : a.locator > b.locator ? 1 : 0,
+      ),
+    ]),
   );
   const product = sha(
     JSON.stringify([
@@ -129,9 +151,16 @@ export type Ledger = {
 // One persistent, local backend ledger across invocations. The caller supplies
 // a trusted, private directory, never a request parameter or a browser path.
 // Refuse a redirected component before creating any missing directory.
-export function filePilotLedger(path: string): Ledger {
+export function filePilotLedger(path: string): Ledger & {
+  status(): Promise<{
+    status: 'available' | 'reconcile' | 'ledger_unavailable';
+    reserved_micro_usd?: number;
+    remaining_micro_usd?: number;
+    reservations?: number;
+  }>;
+} {
   const root = resolve(path);
-  async function directory() {
+  async function directory(create = true) {
     let d = root;
     const chain = [];
     while (true) {
@@ -141,11 +170,15 @@ export function filePilotLedger(path: string): Ledger {
       d = parent;
     }
     for (const [i, component] of chain.entries()) {
-      if (i >= chain.length - 2)
+      if (create && i >= chain.length - 2)
         await mkdir(component).catch((e) => {
           if (e.code !== 'EEXIST') throw e;
         });
-      const stat = await lstat(component);
+      const stat = await lstat(component).catch((e) => {
+        if (!create && component === root && e.code === 'ENOENT') return undefined;
+        throw e;
+      });
+      if (!stat) return false;
       if (
         stat.isSymbolicLink() ||
         !stat.isDirectory() ||
@@ -153,6 +186,7 @@ export function filePilotLedger(path: string): Ledger {
       )
         throw Error('Unsafe ledger path');
     }
+    return true;
   }
   async function exclusive(file: string, data: unknown) {
     const stream = await open(join(root, file), 'wx', 0o600);
@@ -163,7 +197,79 @@ export function filePilotLedger(path: string): Ledger {
       await stream.close();
     }
   }
+  // Reservations survive failures. A missing or ambiguous receipt stops
+  // the next plan, even if there would be room to pay for both attempts.
+  async function inventory(locked: boolean) {
+    const names = new Set(await readdir(root));
+    if (locked) names.delete('.reserving');
+    const entries: Reservation[] = [];
+    let pending = false;
+    for (const name of names) {
+      const key = name.split('.')[0]!;
+      if (
+        !digestPattern.test(key) ||
+        !names.has(key + '.reserve') ||
+        !/^[a-f0-9]{64}\.(?:reserve|usage|[01]\.sent)$/.test(name) ||
+        !(await lstat(join(root, name))).isFile()
+      )
+        throw Error('Invalid ledger member');
+    }
+    for (const name of names) {
+      if (!name.endsWith('.reserve')) continue;
+      const old: Reservation = JSON.parse(await readFile(join(root, name), 'utf8'));
+      if (
+        old.key + '.reserve' !== name ||
+        !positive(old.amount) ||
+        ![1, 2].includes(old.attempts) ||
+        ![old.run, old.product, old.policy, old.plan, old.permission, old.payload_sha256].every(
+          (d) => typeof d === 'string' && digestPattern.test(d),
+        ) ||
+        !positive(old.expires)
+      )
+        throw Error('Invalid reservation');
+      entries.push(old);
+      const receipt = old.key + '.usage';
+      if (!names.has(receipt)) {
+        pending = true;
+        continue;
+      }
+      const usage = JSON.parse(await readFile(join(root, receipt), 'utf8'));
+      const [event] = usage.events;
+      if (
+        usage.plan !== old.plan ||
+        !Array.isArray(usage.events) ||
+        usage.events.length !== 1 ||
+        old.attempts !== 1 ||
+        names.has(old.key + '.1.sent') ||
+        !['review_only', 'review_with_rejections'].includes(event?.status) ||
+        !positive(event.input_tokens) ||
+        !validUsage(event.output_tokens) ||
+        !positive(event.estimated_micro_usd) ||
+        event.estimated_micro_usd > old.amount
+      )
+        pending = true;
+    }
+    return { entries, pending };
+  }
   return {
+    async status() {
+      try {
+        const { entries, pending } = (await directory(false))
+          ? await inventory(false)
+          : { entries: [], pending: false };
+        const reserved = entries.reduce((n, e) => n + e.amount, 0);
+        if (!Number.isSafeInteger(reserved) || reserved > pilotMaximum)
+          throw Error('Invalid total');
+        return {
+          status: pending ? 'reconcile' : 'available',
+          reserved_micro_usd: reserved,
+          remaining_micro_usd: pending ? 0 : pilotMaximum - reserved,
+          reservations: entries.length,
+        };
+      } catch {
+        return { status: 'ledger_unavailable' };
+      }
+    },
     async reserve(entry, grant) {
       const lock = join(root, '.reserving');
       try {
@@ -174,21 +280,8 @@ export function filePilotLedger(path: string): Ledger {
           let run = 0,
             product = 0,
             total = 0;
-          for (const name of await readdir(root)) {
-            if (name === '.reserving' || /^[a-f0-9]{64}\.(?:usage|[01]\.sent)$/.test(name))
-              continue;
-            if (!/^[a-f0-9]{64}\.reserve$/.test(name)) return 'ledger_unavailable';
-            const file = join(root, name);
-            if (!(await lstat(file)).isFile()) return 'ledger_unavailable';
-            const old: Reservation = JSON.parse(await readFile(file, 'utf8'));
-            if (
-              old.key + '.reserve' !== name ||
-              !positive(old.amount) ||
-              !digestPattern.test(old.run) ||
-              !digestPattern.test(old.product) ||
-              !digestPattern.test(old.policy)
-            )
-              return 'ledger_unavailable';
+          const { entries, pending } = await inventory(true);
+          for (const old of entries) {
             if (old.key === entry.key) return 'duplicate';
             total += old.amount;
             if (old.run !== entry.run) continue;
@@ -202,6 +295,7 @@ export function filePilotLedger(path: string): Ledger {
             product + entry.amount > grant.product_micro_usd
           )
             return 'budget';
+          if (pending) return 'ledger_unavailable';
           await exclusive(entry.key + '.reserve', entry);
           return 'ok';
         } finally {
@@ -265,10 +359,11 @@ export async function interpretWithProvider(
       ![g.run_micro_usd, g.credits_micro_usd, g.product_micro_usd, g.input_token_budget].every(
         positive,
       ) ||
-      ![0, 1].includes(g.retries)
+      !g.expires_utc.endsWith('Z') ||
+      g.retries !== 0
     )
       return result('authorization_required');
-    const attempts = 1 + g.retries;
+    const attempts = 1;
     const amount = attempts * worst_micro_usd;
     if (
       plan.input_bound > g.input_token_budget ||
@@ -301,14 +396,14 @@ export async function interpretWithProvider(
     reserved_micro_usd = amount;
     let status = 'expired',
       replay: LocalInterpretation | undefined;
-    for (let i = 0; i < attempts; i++) {
+    dispatchOnce: {
       if (Date.now() >= expires) {
         status = 'expired';
-        break;
+        break dispatchOnce;
       }
       let reply: ProviderReply;
       try {
-        reply = await provider.dispatch(plan, expires, { key, attempt: i });
+        reply = await provider.dispatch(plan, expires, { key, attempt: 0 });
       } catch {
         reply = { status: 'transport_failed' };
       }
@@ -329,7 +424,7 @@ export async function interpretWithProvider(
             output_tokens: reply.output_tokens,
             estimated_micro_usd: charge(plan, reply.input_tokens!, reply.output_tokens!),
           });
-          break;
+          break dispatchOnce;
         }
         status = [
           'unavailable',
@@ -342,10 +437,7 @@ export async function interpretWithProvider(
           ? reply.status
           : 'transport_failed';
         usage.push({ status });
-        // Only an explicit refusal can be retried. Never retry a timeout or
-        // unknown outcome. The second attempt is already fully reserved.
-        if (status === 'rate_limited' && i + 1 < attempts) continue;
-        break;
+        break dispatchOnce;
       }
       const { input_tokens, output_tokens } = reply;
       if (
@@ -356,7 +448,7 @@ export async function interpretWithProvider(
       ) {
         status = 'invalid_usage';
         usage.push({ status });
-        break;
+        break dispatchOnce;
       }
       const event = {
         input_tokens,
@@ -399,7 +491,6 @@ export async function interpretWithProvider(
         }
       }
       usage.push({ ...event, status });
-      break;
     }
     await ledger.finish(entry, usage);
     return result(status, replay);
