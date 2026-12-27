@@ -792,6 +792,7 @@ export const jobDetail = (
                 publications: publicationView(currentReview, job),
                 edition_questions: editionQuestions(currentReview),
                 pending_meanings,
+                passage_audit: plan.interpretation?.diagnostics,
                 product_evidence: { version, authority, stage, interfaces, observations },
                 contexts: Object.fromEntries(
                   groups.map((g) => [g.id, consumerReviewContext(currentReview, g)]),

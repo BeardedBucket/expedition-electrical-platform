@@ -462,11 +462,15 @@ export class IngestionJobService {
         );
       const report = productReviewPlan(job.preparation, { replay: packet }).interpretation;
       if (
-        !report?.recovered.length ||
+        !report ||
+        (!report.recovered.length && !(packet.kind === 'local-replay.v2' && report.leads.length)) ||
         report.rejected.length ||
         !report.recovered.every((id) => report.offered.includes(id))
       )
-        throw new AuthoredAdmissionError(400, 'No complete, independently grounded new offer');
+        throw new AuthoredAdmissionError(
+          400,
+          'No complete, independently grounded offer or question',
+        );
       const entry = {
         base_version: version,
         preparation_digest: artifactDigest(job.preparation),

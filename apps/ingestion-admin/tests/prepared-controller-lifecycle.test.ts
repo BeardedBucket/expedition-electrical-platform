@@ -10,6 +10,8 @@ import { it } from 'vitest';
 import {
   LocalSnapshotStore,
   productReviewPlan,
+  prepareInterpretationContract,
+  bindInterpretationReply,
   prepareInterpretationRequest,
   type LocalInterpretation,
   artifactReference,
@@ -92,6 +94,7 @@ async function runOperator(
     | 'sides'
     | 'without-input',
   firstAcquisition = false,
+  native = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
@@ -212,29 +215,49 @@ async function runOperator(
         .filter((b) => b.kind === 'text_block' && b.content?.includes('Ambient operating'))
         .map((b) => b.locator.path!);
       const { input, digest } = prepareInterpretationRequest(prepared, capture, locators);
-      const packet: LocalInterpretation = {
-        kind: 'local-replay.v1',
-        capture,
-        locators,
-        response: JSON.stringify({
-          version: 'interpretation.v1',
-          request_digest: digest,
-          suggestions: [
-            {
-              model: input.model,
-              quantity: 'ambient_temperature_range',
-              unit: 'degC',
-              value: { max: 44, min: -12 },
-              basis: 'operating',
-              direction: 'none',
-              domain: 'none',
-              mode: 'all',
-              conditions: [],
-              citations: locators,
-            },
-          ],
-        }),
-      };
+      const v2 = prepareInterpretationContract(prepared, capture, locators);
+      const packet: LocalInterpretation = native
+        ? {
+            kind: 'local-replay.v2',
+            capture,
+            locators,
+            response: bindInterpretationReply(v2, {
+              suggestions: [
+                {
+                  property: 'unclassified',
+                  label: 'operating ambient thermal band',
+                  value: { min: -12, max: 44 },
+                  unit: 'degC',
+                  conditions: [{ key: 'measurement_point', value: 'ambient', unit: 'text' }],
+                  scope: 'asserted',
+                  evidence: v2.input.evidence.map((e) => e.id),
+                },
+              ],
+            }),
+          }
+        : {
+            kind: 'local-replay.v1',
+            capture,
+            locators,
+            response: JSON.stringify({
+              version: 'interpretation.v1',
+              request_digest: digest,
+              suggestions: [
+                {
+                  model: input.model,
+                  quantity: 'ambient_temperature_range',
+                  unit: 'degC',
+                  value: { max: 44, min: -12 },
+                  basis: 'operating',
+                  direction: 'none',
+                  domain: 'none',
+                  mode: 'all',
+                  conditions: [],
+                  citations: locators,
+                },
+              ],
+            }),
+          };
       const augmented = productReviewPlan(prepared, { replay: packet });
       assert.equal(
         augmented.interpretation?.incremental.length,
@@ -244,7 +267,7 @@ async function runOperator(
       await assert.rejects(
         service.stagePassageReplay(job.id, before.version, {
           ...packet,
-          response: packet.response.replace('44', '43'),
+          response: packet.response.replace('"max":44', '"max":43'),
         }),
       );
       await service.stagePassageReplay(job.id, before.version, packet);
@@ -316,6 +339,15 @@ async function runOperator(
       return payload as T;
     }
     const view = (await request('source_reviewer', '')).prepared_consumer_review!;
+    if (native) {
+      const audit = view.passage_audit?.[0];
+      assert.equal(audit?.decision, 'offered');
+      assert.equal(
+        audit.provider[0]?.text,
+        'CONT-412 Ambient operating temperature: -12 degC to +44 degC',
+      );
+      assert(audit.local.some((e) => e.text === 'CONT-412'));
+    }
     const group = view.groups[0]!;
     assert(group, 'A supported statement group is required from this publication.');
     assert.equal(group.model, sides ? 'DD-130-A' : 'CONT-412');
@@ -1051,34 +1083,43 @@ it('binds class-specific charging without selecting physical terminals or the op
   captureEngineeringProof('logical-charge-path', { logical, cases });
 }, 120000);
 
-it('persists an independent passage and isolates its authority and operating comparison across a connected system', async () => {
-  const original = await runOperator('passage'),
-    removed = await runOperator('withdraw-passage'),
-    again = await runOperator('restore-passage');
-  const record = component(original.verified.record);
-  const runs = {
-    at: connect(record, { ambient: 44 }),
-    above: connect(record, { ambient: 45 }),
-    missing: connect(record, { ambient: null }),
-    withdrawn: connect(component(removed.verified.record), { ambient: 44 }),
-    restored: connect(component(again.verified.record), { ambient: 44 }),
-  };
-  for (const run of Object.values(runs)) {
-    check(run, charge, 'satisfied');
-    check(run, power, 'satisfied');
-  }
-  const id = 'charger.ambient';
-  check(runs.at, id, 'satisfied');
-  check(runs.above, id, 'blocked');
-  check(runs.missing, id, 'unresolved');
-  check(runs.withdrawn, id, 'unresolved');
-  check(runs.restored, id, 'satisfied');
-  assert.deepEqual(compare(runs.at, runs.restored), []);
-  assert.deepEqual(
-    compare(runs.at, runs.withdrawn)
-      .filter((d) => d.id.startsWith('functional:'))
-      .map((d) => d.id),
-    ['functional:' + id],
-  );
-  captureEngineeringProof('independent-passage', { original, removed, again, runs });
-}, 180000);
+it.each([false, true])(
+  'persists an independent passage and isolates its authority and operating comparison across a connected system (native v2 %s)',
+  async (native) => {
+    const original = await runOperator('passage', false, native),
+      removed = await runOperator('withdraw-passage', false, native),
+      again = await runOperator('restore-passage', false, native);
+    const record = component(original.verified.record);
+    const runs = {
+      at: connect(record, { ambient: 44 }),
+      above: connect(record, { ambient: 45 }),
+      missing: connect(record, { ambient: null }),
+      withdrawn: connect(component(removed.verified.record), { ambient: 44 }),
+      restored: connect(component(again.verified.record), { ambient: 44 }),
+    };
+    for (const run of Object.values(runs)) {
+      check(run, charge, 'satisfied');
+      check(run, power, 'satisfied');
+    }
+    const id = 'charger.ambient';
+    check(runs.at, id, 'satisfied');
+    check(runs.above, id, 'blocked');
+    check(runs.missing, id, 'unresolved');
+    check(runs.withdrawn, id, 'unresolved');
+    check(runs.restored, id, 'satisfied');
+    assert.deepEqual(compare(runs.at, runs.restored), []);
+    assert.deepEqual(
+      compare(runs.at, runs.withdrawn)
+        .filter((d) => d.id.startsWith('functional:'))
+        .map((d) => d.id),
+      ['functional:' + id],
+    );
+    captureEngineeringProof(native ? 'evidence-packet' : 'independent-passage', {
+      original,
+      removed,
+      again,
+      runs,
+    });
+  },
+  180000,
+);

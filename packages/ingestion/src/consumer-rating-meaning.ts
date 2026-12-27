@@ -64,6 +64,8 @@ export const scopeQuestions = {
     'Which circuit, direction and side own this operating interval? Retain the device statement without assigning it to any port.',
   sided_draw:
     'Which operating mode and duty define this input current? Retain the printed value without treating it as a limit or continuous demand.',
+  temperature_observation:
+    'Keep this printed interval as reference only. It does not grant operating, battery cell or full-load permission.',
   nominal_capacity_observation:
     'Does the battery declaration own this nominal Ah value at the printed conditions? Keep this as a reference. A discharge limit, usable capacity and a complete test protocol require separate statements.',
   input_voltage_observation:

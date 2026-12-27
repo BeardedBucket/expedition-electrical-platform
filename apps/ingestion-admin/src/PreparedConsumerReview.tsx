@@ -394,10 +394,43 @@ export function PreparedConsumerReview(props: Props) {
         key={JSON.stringify([review.job_version, p])}
       />
     ));
+  const trace = review.passage_audit?.length ? (
+    <details className="scope-audit">
+      <summary>Interpretation evidence and local checks</summary>
+      <p>These suggestions carry no approval or verification.</p>
+      {review.passage_audit.map((row) => (
+        <section key={row.index}>
+          <strong>
+            {words(row.decision)} · {words(row.reason)}
+          </strong>
+          {row.binding && <p>{row.binding}</p>}
+          {row.changes.length > 0 && <p>{row.changes.map(words).join(' · ')}</p>}
+          {(['provider', 'local'] as const).map(
+            (origin) =>
+              row[origin].length > 0 && (
+                <div key={origin}>
+                  <h4>
+                    {origin === 'provider'
+                      ? 'Cited by the interpreter'
+                      : 'Independently located in the publication'}
+                  </h4>
+                  {row[origin].map((line, i) => (
+                    <p key={i}>
+                      <small>{line.locator}</small> {line.text}
+                    </p>
+                  ))}
+                </div>
+              ),
+          )}
+        </section>
+      ))}
+    </details>
+  ) : null;
   if (!review.groups.length)
     return (
       <>
         {publications}
+        {trace}
         <ScopeInventory review={review} />
         {review.edition_questions?.map((q, index) => (
           <section className="scope-audit" key={index}>
@@ -426,6 +459,7 @@ export function PreparedConsumerReview(props: Props) {
         review={review}
       />
       <PendingMeanings {...props} review={review} />
+      {trace}
       <ScopeInventory review={review} />
     </>
   );

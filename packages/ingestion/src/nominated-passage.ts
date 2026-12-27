@@ -36,6 +36,7 @@ export function nominatedPassage(
   citations: readonly string[],
   identity: string,
   scope: readonly QualifiedFactEvidence[],
+  version: 1 | 2 = 1,
 ) {
   const lines = blocks.flatMap((b) =>
     b.kind === 'text_block' && b.locator.path && b.content
@@ -120,7 +121,10 @@ export function nominatedPassage(
     'Confirm the ambient operating envelope for this exact variant. This does not establish full-load power, a heatsink limit or a fitted reading.';
   // Inspect the uncropped extraction too. A competing envelope or restriction
   // elsewhere in the source cannot be removed by shortening the excerpt.
-  const ambientLabel = /\b(?:ambient\s+operating|operating\s+ambient)\b/i;
+  const ambientLabel =
+    version === 2
+      ? /\bambient\b.*\b(?:operating|operation)\b|\boperating\b.*\bambient\b/i
+      : /\b(?:ambient\s+operating|operating\s+ambient)\b/i;
   const first = picked.find((l) => l !== owner && l.text !== part && !identityLabels.includes(l));
   if (!first) return;
   const competing = lines.filter(
@@ -151,9 +155,13 @@ export function nominatedPassage(
     const prefix = model + ' ';
     if (first.text.startsWith(prefix)) {
       const match =
-        /^(?:ambient operating|operating ambient) temp(?:erature)?(?: range)?:\s*(.+)$/i.exec(
-          first.text.slice(prefix.length),
-        );
+        version === 2
+          ? /^(?:(?:ambient operating|operating ambient) (?:air )?temp(?:erature)?(?: range)?|ambient (?:air )?temperature (?:range|window|band) during operation):\s*(.+)$/i.exec(
+              first.text.slice(prefix.length),
+            )
+          : /^(?:ambient operating|operating ambient) temp(?:erature)?(?: range)?:\s*(.+)$/i.exec(
+              first.text.slice(prefix.length),
+            );
       if (match) return emit([first], interval(match[1]!), false, ambient);
     }
     // A common environmental section is reviewable only with an explicit
@@ -252,4 +260,132 @@ export function nominatedRowKey(
 ) {
   const { locator, literal, meaning } = passage;
   return artifactDigest({ capture, model, locator, literal, meaning });
+}
+
+// A nomination can omit context, but only the retained document may
+// restore it. Reuse the strict passage verifier with independently located
+// parent rows. Never complete a value, a missing unit or an ambiguous model
+// from a response. v1 still requires the caller to cite the whole unit.
+export function verifiedIntervals(
+  blocks: readonly DocumentBlock[],
+  model: string,
+  part: string | null,
+  identity: string,
+  scope: readonly QualifiedFactEvidence[],
+) {
+  type Reading = NonNullable<ReturnType<typeof nominatedPassage>>;
+  const found: Reading[] = [];
+  const page = pageOf(identity);
+  if (!page) return found;
+  const lines = blocks.flatMap((b) =>
+    b.kind === 'text_block' && b.locator.path?.startsWith(page) && b.content
+      ? [{ text: b.content, path: b.locator.path, locator: b.locator }]
+      : [],
+  );
+  const paths = (ls: typeof lines) => ls.map((l) => l.path);
+  const verify = (refs: string[]) =>
+    nominatedPassage(blocks, model, part, [...new Set(refs)], identity, scope, 2);
+  const owner = lines.find((l) => l.path === identity);
+  if (!owner) return found;
+  for (const [i, line] of lines.entries()) {
+    if (line.text.startsWith(model + ' ')) {
+      const result = verify([line.path]);
+      if (result) found.push(result);
+    }
+    if (/^versions$/i.test(line.text)) {
+      const end = lines.findIndex(
+        (l, j) => j > i && /^electrical(?: specifications)?$/i.test(l.text),
+      );
+      const section = lines.findIndex(
+        (l, j) => j > end && /^environmental specifications$/i.test(l.text),
+      );
+      if (end <= i || section <= end) continue;
+      const rows = lines.slice(section + 1).filter((l) => !bullet.test(l.text));
+      const result = verify(paths([...lines.slice(i, end), lines[section]!, ...rows.slice(0, 2)]));
+      if (!result) continue;
+      found.push(result);
+      const storage = rows[2],
+        value = rows[3];
+      const range = value && interval(/^temperature:\s*(.+)$/i.exec(value.text)?.[1] ?? '');
+      if (
+        !storage ||
+        !value ||
+        !range ||
+        !/^storage$/i.test(storage.text) ||
+        lines.filter((l) => /^storage$/i.test(l.text)).length !== 1
+      )
+        continue;
+      // Storage is independent of powered operation. Retain it for source
+      // review without granting ambient or operating permission.
+      found.push({
+        ...result,
+        meaning: {
+          ...result.meaning,
+          target: 'thermal.storage_range_c',
+          quantity: 'storage_temperature_range',
+          basis: 'descriptive',
+          mode: 'storage',
+          use: 'reference',
+          review: 'temperature_observation',
+          value: range,
+        },
+        locator: value.path,
+        literal: value.text,
+        evidence: [
+          ...result.evidence.filter((e) => e.role !== 'value' && e.locator?.path !== rows[0]?.path),
+          { role: 'label', text: storage.text, locator: storage.locator },
+          { role: 'value', text: value.text, locator: value.locator },
+        ],
+        question:
+          'Does the storage interval cover this exact version? Retain it separately from operating and loaded limits.',
+      });
+    }
+    if (/^operating temperature(?: range)?$/i.test(line.text)) {
+      const count = / range$/i.test(line.text) ? 1 : 2;
+      const rows = lines.slice(i, i + count + 4);
+      const code = part && lines.find((l) => l.text === part);
+      const headers = lines.filter(
+        (l, j) =>
+          (lines[j + 1] === owner && /^model(?: name)?\s*:?$/i.test(l.text)) ||
+          (code &&
+            lines[j + 1] === code &&
+            /^(?:sku(?: name)?|part number|order code)\s*:?$/i.test(l.text)),
+      );
+      const discharge = verify([
+        ...paths(rows),
+        identity,
+        ...paths(headers),
+        ...(code ? [code.path] : []),
+      ]);
+      if (!discharge) continue;
+      found.push(discharge);
+      const charge = rows[count + 1]!;
+      const value = interval(charge.text);
+      if (!value) continue;
+      // A printed charge interval is not necessarily a *cell* interval.
+      // Keep a mode-specific reference until a measurement point is proven.
+      found.push({
+        ...discharge,
+        meaning: {
+          ...discharge.meaning,
+          target: 'thermal.component_operating_range_c',
+          quantity: 'operating_temperature_range',
+          mode: 'charge',
+          value,
+          use: 'reference',
+          review: 'temperature_observation',
+        },
+        literal: charge.text,
+        locator: charge.path,
+        evidence: discharge.evidence.map((e) => ({
+          ...e,
+          role:
+            e.locator?.path === charge.path ? 'value' : e.role === 'value' ? 'qualifier' : e.role,
+        })),
+        question:
+          'Where is temperature measured during charging? Retain this charge-only reference without inferring cell temperature, heating or permission to charge.',
+      });
+    }
+  }
+  return found;
 }

@@ -1,3 +1,5 @@
+import { evidenceContract } from './interpretation-contract.js';
+import { reconcileEvidencePacket } from './reconcile-evidence-packet.js';
 import { productInterfaceScopes } from './product-interface-scope.js';
 import { publicationEnvelope } from './publication-envelope.js';
 import { nominatedPassage, nominatedRowKey } from './nominated-passage.js';
@@ -21,7 +23,7 @@ export const interpretationLimits = Object.freeze({
   spend: 0,
 });
 export interface LocalInterpretation {
-  kind: 'local-replay.v1';
+  kind: 'local-replay.v1' | 'local-replay.v2';
   capture: string;
   locators: readonly string[];
   response: string;
@@ -342,6 +344,62 @@ function relationshipQuestion(
   };
 }
 
+export function interpretationWitness(
+  p: ProductionIngestWorkflowResult,
+  input: InterpretationRequest,
+  capture: string,
+) {
+  const publication = preparedPublicationEvidence(p).find((x) => x.capture_digest === capture);
+  const doc =
+    p.status === 'review_ready' &&
+    p.document_extractions.find((d) => d.source_capture.digest === capture);
+  // Exact identity and publication binding may exist even when none of
+  // this document's ordinary qualifiers supplied an engineering rating.
+  const witnesses =
+    p.status === 'review_ready' &&
+    doc &&
+    publication &&
+    artifactDigest(resolvePublications(p)) === artifactDigest(preparedPublicationEvidence(p))
+      ? p.qualified_facts.filter((f) => {
+          const identity = f.metadata.applicability;
+          return (
+            !f.human_source &&
+            f.source_capture.digest === capture &&
+            f.document_extraction?.digest === publication.extraction_digest &&
+            f.source_acquisition?.digest === publication.acquisition_digest &&
+            (identity.kind === 'exact_product'
+              ? identity.value === input.model
+              : !!input.part &&
+                ['exact_mpn_or_sku', 'exact_sku'].includes(identity.kind) &&
+                identity.value === input.part) &&
+            p.qualifications.some((q) =>
+              q.facts.some((row) => row.id === f.id && artifactDigest(row) === artifactDigest(f)),
+            )
+          );
+        })
+      : [];
+  const anchor =
+    p.status === 'review_ready'
+      ? witnesses.flatMap((f) => {
+          const binding = publicationEnvelope(p, f);
+          return binding &&
+            binding.source.content_digest === input.publication &&
+            binding.source.document_revision === input.edition
+            ? [{ ...binding, id: f.id }]
+            : [];
+        })[0]
+      : undefined;
+  return { doc, publication, witnesses, anchor };
+}
+
+export function prepareInterpretationContract(
+  p: ProductionIngestWorkflowResult,
+  capture: string,
+  locators: readonly string[],
+) {
+  const { input, digest } = prepareInterpretationRequest(p, capture, locators);
+  return evidenceContract(input, digest);
+}
 export function reconcileInterpretation(
   p: ProductionIngestWorkflowResult,
   source: Rating[],
@@ -354,12 +412,23 @@ export function reconcileInterpretation(
   try {
     if (
       !closed(replay, ['kind', 'capture', 'locators', 'response']) ||
-      replay.kind !== 'local-replay.v1' ||
+      !['local-replay.v1', 'local-replay.v2'].includes(replay.kind) ||
       typeof replay.response !== 'string' ||
       replay.response.length > limits.response
     )
       throw Error();
     const { input, digest } = prepareInterpretationRequest(p, replay.capture, replay.locators);
+    // Reprocessing old replies is explicit. Stored v1 packets always
+    // follow the historical path, including their original rejection.
+    if (replay.kind === 'local-replay.v2')
+      return reconcileEvidencePacket(
+        source,
+        replay,
+        input,
+        digest,
+        interpretationWitness(p, input, replay.capture),
+        limits.assertions,
+      );
     const body: unknown = JSON.parse(replay.response);
     // Compact JSON is part of this replay contract. Reject duplicate keys
     // (silently collapsed by JSON.parse) and lossy numeric encodings.
@@ -438,50 +507,11 @@ export function reconcileInterpretation(
         // Versioned evidence witnesses supply the publication and printed
         // identity only. No matching rating, normalized value or response
         // locator can stand in for proof of this independent assertion.
-        const publication = preparedPublicationEvidence(p).find(
-          (x) => x.capture_digest === replay.capture,
+        const { doc, publication, witnesses, anchor } = interpretationWitness(
+          p,
+          input,
+          replay.capture,
         );
-        const doc =
-          p.status === 'review_ready' &&
-          p.document_extractions.find((d) => d.source_capture.digest === replay.capture);
-        // Exact identity and publication binding may exist even when none of
-        // this document's ordinary qualifiers supplied an engineering rating.
-        const witnesses =
-          p.status === 'review_ready' &&
-          doc &&
-          publication &&
-          artifactDigest(resolvePublications(p)) === artifactDigest(preparedPublicationEvidence(p))
-            ? p.qualified_facts.filter((f) => {
-                const identity = f.metadata.applicability;
-                return (
-                  !f.human_source &&
-                  f.source_capture.digest === replay.capture &&
-                  f.document_extraction?.digest === publication.extraction_digest &&
-                  f.source_acquisition?.digest === publication.acquisition_digest &&
-                  (identity.kind === 'exact_product'
-                    ? identity.value === input.model
-                    : !!input.part &&
-                      ['exact_mpn_or_sku', 'exact_sku'].includes(identity.kind) &&
-                      identity.value === input.part) &&
-                  p.qualifications.some((q) =>
-                    q.facts.some(
-                      (row) => row.id === f.id && artifactDigest(row) === artifactDigest(f),
-                    ),
-                  )
-                );
-              })
-            : [];
-        const anchor =
-          p.status === 'review_ready'
-            ? witnesses.flatMap((f) => {
-                const binding = publicationEnvelope(p, f);
-                return binding &&
-                  binding.source.content_digest === input.publication &&
-                  binding.source.document_revision === input.edition
-                  ? [{ ...binding, id: f.id }]
-                  : [];
-              })[0]
-            : undefined;
         const passage =
           doc &&
           doc.status === 'extracted' &&
@@ -614,10 +644,12 @@ export function reconcileInterpretation(
       leads,
       accepted,
       rejected,
+      diagnostics: undefined,
     };
   } catch {
     // Malformed or stale packets cannot suppress unrelated ordinary offers.
     return {
+      diagnostics: undefined,
       additional: [] as Rating[],
       leads: [] as Pending[],
       accepted: [] as string[],

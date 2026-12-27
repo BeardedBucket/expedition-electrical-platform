@@ -269,6 +269,27 @@ it('retains already proposed terminals, submits only added ratings and requires 
   );
 });
 
+it('keeps interpreter evidence distinct from independent context even before a selection', () => {
+  const f = fixture();
+  const view = f.job.prepared_consumer_review!;
+  view.passage_audit = [
+    {
+      index: 0,
+      decision: 'offered',
+      reason: 'source_supported_proposal',
+      changes: ['source_bound_catalogue_property'],
+      provider: [{ text: 'At 21 °C or below, continuous discharge is 8 A.', locator: '/p2/row/6' }],
+      local: [{ text: 'TX-8 version label', locator: '/p2/row/1' }],
+    },
+  ];
+  render(<PreparedConsumerReview {...f} inspect />);
+  fireEvent.click(screen.getByText('Interpretation evidence and local checks'));
+  expect(screen.getByText('Cited by the interpreter')).toBeVisible();
+  expect(screen.getByText('Independently located in the publication')).toBeVisible();
+  expect(screen.getByText(/TX-8 version label/)).toBeVisible();
+  expect(f.prepareConsumerDraft).not.toHaveBeenCalled();
+});
+
 it('keeps a publisher hold inspectable and outside selectable proposals', () => {
   const f = fixture();
   const review = f.job.prepared_consumer_review!;

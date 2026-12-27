@@ -236,7 +236,27 @@ const pilot: Expectations = {
     missing_operand: 0,
   },
 };
+const contract: Expectations = {
+  'NOVA-704': {
+    offered: [{ min: -18, max: 49 }, 'degC', 'operating', 'all'],
+    automatic: 0,
+    withdrawn: 0,
+    restored: 1,
+    sibling: 0,
+    missing_owner: 0,
+    wrong_reference: 0,
+    wrong_edition: 0,
+    duplicate: 0,
+    conflicting: 0,
+    restriction: 0,
+    unsupported: ['declared_unsupported', false],
+    mode: 0,
+    location: 0,
+    scope: 0,
+  },
+};
 export const obligations = {
+  contract,
   pilot,
   transfer,
   equality,
@@ -268,6 +288,23 @@ export function verifyObservations(key: Proof, rows: Observation[], origins?: Tr
     assert.deepEqual(result, required[scenario]![id], key + ' wrong result ' + path);
   }
   assert.equal(remaining.size, 0, key + ' missing ' + [...remaining].slice(0, 3).join(', '));
+  if (key === 'contract') {
+    const offered = rows.find((r) => r.id === 'offered')!;
+    assert.deepEqual(offered.evidence, [
+      'NOVA-704 Ambient air temperature window during operation: -18 degC to +49 degC',
+      'NOVA-704',
+    ]);
+    assert(
+      rows
+        .find((r) => r.id === 'restriction')!
+        .evidence.includes('Operating range restricted above 30 degC.'),
+    );
+    assert(
+      rows
+        .find((r) => r.id === 'unsupported')!
+        .evidence.includes('NOVA-704 echo recovery index: 77 spu'),
+    );
+  }
   if (key === 'pilot') {
     const row = rows.find((r) => r.id === 'source_relationship')!;
     assert.deepEqual(row.evidence, [

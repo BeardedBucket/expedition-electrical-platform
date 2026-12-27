@@ -703,6 +703,7 @@ export function bindPreparedEngineeringRatings(
       m.review === 'converter_adjustment' ||
       m.review === 'converter_window' ||
       m.review === 'schedule_observation' ||
+      m.review === 'temperature_observation' ||
       m.review === 'nominal_capacity_observation' ||
       m.review === 'input_voltage_observation' ||
       m.review === 'unbound_interval' ||

@@ -82,8 +82,12 @@ export * from './preparation-revision.js';
 export * from './prepared-design-preview.js';
 export {
   prepareInterpretationRequest,
+  prepareInterpretationContract,
   interpretationLimits,
   type LocalInterpretation,
   type InterpretationResponse,
   type InterpretationRequest,
 } from './interpretation-replay.js';
+
+export { planDiscoveryWindows } from './discovery-windows.js';
+export { bindInterpretationReply } from './interpretation-contract.js';

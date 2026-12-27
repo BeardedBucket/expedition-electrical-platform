@@ -23,6 +23,7 @@ export function controllerLayoutPdf(
     extra?: string;
     footer?: string[];
     withoutImprint?: boolean;
+    publication?: { issuer: string; host: string; models: [string, string] };
   } = {},
 ): CapturedSource {
   const text = (x: number, y: number, value: string) =>
@@ -126,7 +127,15 @@ export function controllerLayoutPdf(
       text(40, 44, 'projectfixture.test'),
     );
   labels.footer?.forEach((part, i) => stream.push(text(40 + i * 70, 24, part)));
-  const content = stream.join('');
+  const pub = labels.publication;
+  const content = pub
+    ? stream
+        .join('')
+        .replaceAll('Project Fixture, Inc.', pub.issuer)
+        .replaceAll('projectfixture.test', pub.host)
+        .replaceAll('CONT-412', pub.models[0])
+        .replaceAll('CONT-413', pub.models[1])
+    : stream.join('');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -149,8 +158,8 @@ export function controllerLayoutPdf(
     '\n%%EOF\n';
   const bytes = new TextEncoder().encode(pdf);
   return {
-    requested_uri: 'https://projectfixture.test/controller.pdf',
-    final_uri: 'https://projectfixture.test/controller.pdf',
+    requested_uri: 'https://' + (pub?.host ?? 'projectfixture.test') + '/controller.pdf',
+    final_uri: 'https://' + (pub?.host ?? 'projectfixture.test') + '/controller.pdf',
     media_type: 'application/pdf',
     response_status: 200,
     retrieved_at: '2026-10-11T00:00:00.000Z',

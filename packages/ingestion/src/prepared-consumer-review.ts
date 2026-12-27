@@ -358,6 +358,8 @@ function owns(scope: ProductInterfaceScope, row: Rating, choices: number) {
     row.meaning.review === 'nominal_battery_voltage'
   )
     return role === 'battery';
+  if (row.meaning.review === 'temperature_observation' && mode === 'charge')
+    return role === 'battery';
   if (row.meaning.review === 'input_voltage_observation') return role === 'solar_charge_controller';
   if (row.meaning.review === 'protection_marking' || q === 'nominal_current')
     return role === 'breaker' || role === 'fuse' || role === 'fuse_holder';
@@ -623,6 +625,7 @@ export function productReviewPlan(
     recovered: additional.map((r) => r.id),
     accepted: reconciliation.accepted,
     leads: reconciliation.leads,
+    ...(reconciliation.diagnostics ? { diagnostics: reconciliation.diagnostics } : {}),
     rejected: reconciliation.rejected,
   };
   // Both proposers share the source validator and existing group composition.
