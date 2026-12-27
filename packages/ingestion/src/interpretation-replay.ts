@@ -1,3 +1,4 @@
+import { reconcileDocuments } from './document-reconciliation.js';
 import { evidenceContract } from './interpretation-contract.js';
 import { reconcileEvidencePacket } from './reconcile-evidence-packet.js';
 import { productInterfaceScopes } from './product-interface-scope.js';
@@ -23,7 +24,7 @@ export const interpretationLimits = Object.freeze({
   spend: 0,
 });
 export interface LocalInterpretation {
-  kind: 'local-replay.v1' | 'local-replay.v2';
+  kind: 'local-replay.v1' | 'local-replay.v2' | 'document-replay.v1';
   capture: string;
   locators: readonly string[];
   response: string;
@@ -400,7 +401,13 @@ export function prepareInterpretationContract(
   const { input, digest } = prepareInterpretationRequest(p, capture, locators);
   return evidenceContract(input, digest);
 }
+type DocumentReport = ReturnType<typeof reconcileDocuments>;
 export function reconcileInterpretation(
+  ...args: Parameters<typeof reconcilePacket>
+): ReturnType<typeof reconcilePacket> & Partial<Pick<DocumentReport, 'coverage' | 'withheld'>> {
+  return reconcilePacket(...args);
+}
+function reconcilePacket(
   p: ProductionIngestWorkflowResult,
   source: Rating[],
   replay: LocalInterpretation,
@@ -410,6 +417,14 @@ export function reconcileInterpretation(
   const additional: Rating[] = [];
   const rejected: { index: number; reason: string }[] = [];
   try {
+    if (replay.kind === 'document-replay.v1') {
+      if (
+        !closed(replay, ['kind', 'capture', 'locators', 'response']) ||
+        typeof replay.response !== 'string'
+      )
+        throw Error('Invalid document replay');
+      return reconcileDocuments(p, source, replay);
+    }
     if (
       !closed(replay, ['kind', 'capture', 'locators', 'response']) ||
       !['local-replay.v1', 'local-replay.v2'].includes(replay.kind) ||

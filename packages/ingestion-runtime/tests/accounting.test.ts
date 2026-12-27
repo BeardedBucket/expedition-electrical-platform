@@ -1,3 +1,5 @@
+import { rehearseTransition } from '../src/accounting-transition.js';
+import { mkdir as makeDirectory, cp } from 'node:fs/promises';
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -360,3 +362,51 @@ it('exercises the one-use Windows ticket guard in isolation without loading the 
   expect(invoke(packet)).toBe('False');
   expect(await ledger.accounting()).toMatchObject({ held_micro_usd: 10200, unresolved: 1 });
 }, 60000);
+
+it('resumes one path-bound historical cutover and denies copied history and the previous writer', async () => {
+  const root = join(await directory(), 'isolated-transition');
+  await makeDirectory(root);
+  const time = Date.now();
+  const { p, r } = setup(18, {}, time);
+  const raw = JSON.stringify({ id: 'fictional', usage: { input_tokens: 50, output_tokens: 10 } });
+  const usage = { ...receipt(r), response_sha256: sha(raw), provider_id_sha256: sha('fictional') };
+  const snapshot = {
+    time,
+    reservation: r,
+    usage,
+    raw,
+    wire: p.payload,
+    original: JSON.stringify({ ...r, attempts: 1 }),
+    receipt: JSON.stringify({
+      plan: r.plan,
+      events: [{ input_tokens: 50, output_tokens: 10, estimated_micro_usd: 70 }],
+    }),
+  };
+  for (const stop of ['preserved', 'prepared'] as const)
+    await expect(rehearseTransition(root, [snapshot], stop)).rejects.toThrow('Interrupted');
+  const path = join(root, 'legacy'),
+    old = filePilotLedger(path);
+  expect((await old.accounting()).status).toBe('legacy');
+  const a = await rehearseTransition(root, [snapshot]);
+  expect((await rehearseTransition(root, [snapshot])).seal).toBe(a.seal);
+  expect(a.current).toMatchObject({
+    available_micro_usd: 999930,
+    recognized_micro_usd: 70,
+    authorized_micro_usd: 0,
+  });
+  const next = filePilotLedger(path, a.seal);
+  expect(await next.reserve(r)).toBe('duplicate');
+  const second = setup(19).r;
+  expect(await old.reserve(second)).toBe('ledger_unavailable');
+  expect(await next.reserve(second)).toBe('ok');
+  expect(await next.reserve(second)).toBe('duplicate');
+  expect((await rehearseTransition(root, [snapshot])).current).toMatchObject({
+    held_micro_usd: 300,
+  });
+  const target = join(await directory(), 'legacy');
+  await cp(path, target, { recursive: true });
+  expect(await filePilotLedger(target, a.seal).reserve(setup(20).r)).toBe('ledger_unavailable');
+  await expect(rehearseTransition(root, [{ ...snapshot, wire: 'changed' }])).rejects.toThrow(
+    'Unmatched',
+  );
+});

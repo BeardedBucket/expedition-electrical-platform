@@ -22,6 +22,7 @@ export function controllerLayoutPdf(
     load?: string;
     extra?: string;
     footer?: string[];
+    additionalPages?: string[];
     withoutImprint?: boolean;
     publication?: { issuer: string; host: string; models: [string, string] };
   } = {},
@@ -143,6 +144,22 @@ export function controllerLayoutPdf(
     '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
   ];
+  for (const [i, passage] of (labels.additionalPages ?? []).entries()) {
+    const data = text(40, 700, passage);
+    objects.push(
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ' +
+        (7 + i * 2) +
+        ' 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Length ' + data.length + ' >>\nstream\n' + data + 'endstream',
+    );
+  }
+  if (labels.additionalPages?.length)
+    objects[1] =
+      '<< /Type /Pages /Kids [3 0 R ' +
+      labels.additionalPages.map((_, i) => 6 + i * 2 + ' 0 R').join(' ') +
+      '] /Count ' +
+      (labels.additionalPages.length + 1) +
+      ' >>';
   let pdf = '%PDF-1.4\n';
   const offsets = ['0000000000 65535 f \n'];
   objects.forEach((object, index) => {
@@ -151,9 +168,13 @@ export function controllerLayoutPdf(
   });
   const xref = pdf.length;
   pdf +=
-    'xref\n0 6\n' +
+    'xref\n0 ' +
+    offsets.length +
+    '\n' +
     offsets.join('') +
-    'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' +
+    'trailer\n<< /Size ' +
+    offsets.length +
+    ' /Root 1 0 R >>\nstartxref\n' +
     xref +
     '\n%%EOF\n';
   const bytes = new TextEncoder().encode(pdf);

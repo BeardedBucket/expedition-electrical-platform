@@ -1,0 +1,533 @@
+import {
+  artifactDigest,
+  deterministicSerialize,
+  type DocumentBlock,
+} from './production-contracts.js';
+import { publicationRequest, type Representation } from './publication-request.js';
+import { controllerRating, type ConsumerMeaning } from './consumer-rating-meaning.js';
+import type { ProductionIngestWorkflowResult as Prepared } from './production-ingest-workflow.js';
+import type { compileEngineeringEvidence } from './production-engineering-ratings.js';
+import { interpretationWitness, type LocalInterpretation } from './interpretation-replay.js';
+import type { evidenceIndex } from './product-evidence.js';
+
+type Rating = ReturnType<typeof compileEngineeringEvidence>['ratings'][number];
+type Pending = ReturnType<typeof evidenceIndex>['pending_meanings'][number];
+export interface DiscoveryFinding {
+  subject: string;
+  concept: string;
+  literal: string;
+  unit: string;
+  conditions: string[];
+  kind: 'assertion' | 'restriction' | 'uncertain' | 'unsupported' | 'conflict';
+  citations: { location: string; quote: string; region?: string }[];
+}
+export interface DiscoveryPacket {
+  id: string;
+  revision: number;
+  previous: string | null;
+  coverage: 'complete' | 'incomplete' | 'failed';
+  omissions: string[];
+  findings: DiscoveryFinding[];
+}
+export type DiscoveryView = { capture: string; form: Representation; cuts: number[] };
+type Bundle = { views: DiscoveryView[]; packets: DiscoveryPacket[] };
+const key = (x: unknown) => artifactDigest(x);
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const only = (v: object, list: string[]) =>
+  Object.keys(v).every((k) => list.includes(k)) && list.every((k) => Object.hasOwn(v, k));
+const same = (a: unknown, b: unknown) => deterministicSerialize(a) === deterministicSerialize(b);
+const required = (x: unknown): x is string => typeof x === 'string' && !!x.trim();
+const strings = (v: unknown) => Array.isArray(v) && v.every(required);
+export function expectedPublications(p: Prepared, views: DiscoveryView[] = []) {
+  const retained = p.captures.filter(
+    (c) =>
+      c.snapshot &&
+      c.retention_status === 'retained' &&
+      ['text/html', 'application/pdf'].includes(c.media_type ?? ''),
+  );
+  const ids = new Set(retained.map((c) => key(c)));
+  if (
+    !ids.size ||
+    ids.size !== retained.length ||
+    views.some(
+      (v) => !only(v, ['capture', 'form', 'cuts']) || !ids.has(v.capture) || !Array.isArray(v.cuts),
+    ) ||
+    new Set(views.map((v) => v.capture)).size !== views.length
+  )
+    throw Error('Unexpected or ambiguous publication');
+  return retained
+    .map((c) => {
+      const d = p.document_extractions.filter((x) => x.source_capture.digest === key(c));
+      if (d.length > 1) throw Error('Ambiguous extraction');
+      const view = views.find((v) => v.capture === key(c));
+      return publicationRequest(p.intake, c, d[0], view?.form, view?.cuts);
+    })
+    .sort((a, b) => order(a.binding.source, b.binding.source));
+}
+export function documentReplay(
+  p: Prepared,
+  packets: DiscoveryPacket[],
+  views: DiscoveryView[] = [],
+): LocalInterpretation {
+  const plans = expectedPublications(p, views);
+  return {
+    kind: 'document-replay.v1',
+    capture: key(plans.map((x) => x.binding)),
+    locators: plans.flatMap((x) => x.sections.map((s) => s.id)),
+    response: JSON.stringify({ views, packets }),
+  };
+}
+
+// A nomination directs a second look. Only a complete local operand can
+// produce a rating. Parse dimensions and operating axes independently of
+// clause order. Unknown modifiers, missing duty and inequalities stay open.
+export function electricalOperand(text: string, model: string) {
+  if (!text.startsWith(model) || !/^\s/.test(text.slice(model.length))) return;
+  const clauses = text
+    .slice(model.length)
+    .trim()
+    .replace(/\.$/, '')
+    .split(/\s*[;|]\s*/);
+  if (clauses.length === 1) {
+    const scalar =
+      /^([a-zA-Z -]+?)\s*[:=]\s*((\d+(?:\.\d+)?)(?:\s*(?:to|–|-)\s*(\d+(?:\.\d+)?))?\s*([AV]))$/.exec(
+        clauses[0]!,
+      );
+    if (scalar) {
+      const [, label, reading, low, high, unit] = scalar,
+        terms = label!.trim().toLowerCase().split(/[ -]+/).sort().join(' ');
+      const min = Number(low),
+        max = Number(high);
+      let meaning: ConsumerMeaning | undefined;
+      if (
+        terms === 'dc input operating pv voltage' &&
+        unit === 'V' &&
+        min > 0 &&
+        min < max &&
+        Number.isFinite(max)
+      )
+        meaning = {
+          target: 'electrical.input_voltage_v',
+          quantity: 'input_voltage_range',
+          value: { min, max },
+          unit,
+          mode: 'charging',
+          direction: 'input',
+          domain: 'dc',
+          basis: 'operating',
+          review: 'pv_input_voltage',
+          conditions: [],
+        };
+      if (
+        terms === 'charge continuous current dc output' &&
+        unit === 'A' &&
+        !high &&
+        min > 0 &&
+        Number.isFinite(min)
+      )
+        meaning = {
+          target: 'electrical.continuous_current_a',
+          quantity: 'charge_current',
+          value: min,
+          unit,
+          mode: 'all',
+          basis: 'continuous',
+          direction: 'output',
+          domain: 'dc',
+          review: 'charging_output',
+          conditions: [],
+        };
+      if (meaning) return { meaning, reading, unit, conditions: [] as string[] };
+    }
+  }
+  let voltage: number | undefined,
+    condition = '',
+    reading = '',
+    unit = '',
+    value = 0,
+    quantity: 'charge_power_limit' | 'rated_charge_current' | 'rated_discharge_current' | undefined;
+  for (const clause of clauses) {
+    const nominal = /^nominal battery\s*[:=]?\s*(\d+(?:\.\d+)?)\s*V$/.exec(clause);
+    if (nominal) {
+      if (condition) return;
+      condition = clause;
+      voltage = Number(nominal[1]);
+      continue;
+    }
+    const m = /^([A-Za-z -]+?)\s*[:=]\s*((\d+(?:\.\d+)?)\s*([AW]))$/.exec(clause);
+    if (!m || reading) return;
+    const tokens = m[1]!.trim().toLowerCase().split(/[ -]+/).sort().join(' ');
+    // Closed sets prevent a rating for another port, an optional accessory,
+    // peak duty or an extra scope word from disappearing in normalization.
+    if (tokens === 'charge dc output power rated' && m[4] === 'W') quantity = 'charge_power_limit';
+    else if (tokens === 'charge current dc output rated' && m[4] === 'A')
+      quantity = 'rated_charge_current';
+    else if (tokens === 'current dc discharge load output rated' && m[4] === 'A')
+      quantity = 'rated_discharge_current';
+    else return;
+    reading = m[2]!;
+    unit = m[4]!;
+    value = Number(m[3]);
+  }
+  if (!quantity) return;
+  const meaning = controllerRating(quantity, value, voltage);
+  if (meaning) return { meaning, reading, unit, conditions: condition ? [condition] : [] };
+}
+const operand = (m: ConsumerMeaning) => key([m.quantity, m.mode, m.conditions]);
+type Evidence = { locator: string; text: string };
+type Row = {
+  finding: DiscoveryFinding;
+  capture: string;
+  lines: Evidence[];
+  blocks: DocumentBlock[];
+  reason: string;
+  meaning?: ConsumerMeaning;
+  id: string;
+};
+type Diagnosis = {
+  index: number;
+  decision: 'offered' | 'existing' | 'held' | 'rejected';
+  reason: string;
+  provider: Evidence[];
+  local: Evidence[];
+  changes: string[];
+  binding?: string;
+};
+
+export function reconcileDocuments(p: Prepared, source: Rating[], replay: LocalInterpretation) {
+  const input: Bundle = JSON.parse(replay.response);
+  if (
+    !only(input, ['packets', 'views']) ||
+    JSON.stringify(input) !== replay.response ||
+    !Array.isArray(input.packets) ||
+    !Array.isArray(input.views)
+  )
+    throw Error('Invalid packet set');
+  const plans = expectedPublications(p, input.views);
+  const expected = plans.flatMap((plan) => plan.sections.map((section) => ({ plan, section })));
+  if (
+    replay.capture !== key(plans.map((x) => x.binding)) ||
+    !same(
+      replay.locators,
+      expected.map((e) => e.section.id),
+    )
+  )
+    throw Error('Stale publication set');
+  const rows = new Map<string, Row>();
+  const progress = expected.map(({ plan, section }) => {
+    const capture = plan.binding.source;
+    const packets = input.packets.filter((x) => x.id === section.id);
+    const chain = [...new Map(packets.map((x) => [key(x), x])).values()].sort(
+      (a, b) => a.revision - b.revision,
+    );
+    let previous: string | null = null;
+    for (const [i, x] of chain.entries()) {
+      if (
+        !only(x, ['id', 'revision', 'previous', 'coverage', 'omissions', 'findings']) ||
+        x.revision !== i ||
+        x.previous !== previous ||
+        !['complete', 'incomplete', 'failed'].includes(x.coverage) ||
+        !strings(x.omissions) ||
+        !Array.isArray(x.findings) ||
+        (x.coverage === 'complete' && x.omissions.length) ||
+        (x.coverage === 'failed' && x.findings.length)
+      )
+        throw Error('Incomplete or forked packet history');
+      previous = key(x);
+    }
+    const last = chain.at(-1);
+    const doc = p.document_extractions.find((d) => key(d) === plan.binding.extraction);
+    for (const f of last?.findings ?? []) {
+      if (
+        !only(f, ['subject', 'concept', 'literal', 'unit', 'conditions', 'kind', 'citations']) ||
+        ![f.subject, f.concept, f.literal].every(required) ||
+        typeof f.unit !== 'string' ||
+        !strings(f.conditions) ||
+        !['assertion', 'restriction', 'uncertain', 'unsupported', 'conflict'].includes(f.kind) ||
+        !Array.isArray(f.citations) ||
+        !f.citations.length
+      )
+        throw Error('Malformed finding');
+      const blocks: DocumentBlock[] = [],
+        lines: Evidence[] = [];
+      for (const c of f.citations) {
+        if (
+          !only(
+            c,
+            c.region === undefined ? ['location', 'quote'] : ['location', 'quote', 'region'],
+          ) ||
+          !required(c.location) ||
+          !required(c.quote) ||
+          (c.region !== undefined && !required(c.region))
+        )
+          throw Error('Missing source location');
+        const matches =
+          doc?.blocks.filter(
+            (b) =>
+              (b.locator.path === c.location ||
+                (b.locator.page !== undefined && c.location === 'page:' + b.locator.page) ||
+                (c.location === 'html' && plan.binding.media === 'text/html')) &&
+              (b.content === c.quote || b.cells?.some((cell) => cell.value === c.quote)) &&
+              b.kind !== 'structured' &&
+              (!b.locator.page ||
+                (b.locator.page >= section.start && b.locator.page <= section.end)),
+          ) ?? [];
+        if (matches.length === 1) blocks.push(matches[0]!);
+        lines.push({
+          locator: matches.length === 1 ? (matches[0]!.locator.path ?? c.location) : c.location,
+          text: c.quote,
+        });
+      }
+      const id = key([capture, f]);
+      const verified = blocks.length === lines.length;
+      const local =
+        verified &&
+        blocks.length === 1 &&
+        ['paragraph', 'text_block', 'list_item'].includes(blocks[0]!.kind) &&
+        !f.citations[0]!.region
+          ? electricalOperand(lines[0]!.text, p.intake.product_model)
+          : undefined;
+      const label = lines[0]?.text.slice(p.intake.product_model.length).split(/[:=]/)[0]?.trim();
+      const reason = !verified
+        ? 'unverified_locator'
+        : f.subject !== p.intake.product_model
+          ? 'subject_mismatch'
+          : f.kind !== 'assertion'
+            ? f.kind
+            : !local
+              ? 'unsupported_or_missing_scope'
+              : local.reading !== f.literal ||
+                  local.unit !== f.unit ||
+                  !same(f.conditions, local.conditions) ||
+                  (f.concept !== local.meaning.quantity && label !== f.concept)
+                ? 'inconsistent_operand'
+                : 'confirmed_literal';
+      rows.set(id, { id, capture, finding: f, lines, blocks, reason, meaning: local?.meaning });
+    }
+    return {
+      id: section.id,
+      capture,
+      start: section.start,
+      end: section.end,
+      status: last?.coverage ?? 'missing',
+      received: chain.length,
+      omissions: last?.omissions ?? [],
+      superseded: chain.slice(0, -1).map(key),
+      active: previous,
+      duplicates: packets.length - chain.length,
+    };
+  });
+  if (input.packets.some((x) => !progress.some((y) => y.id === x.id)))
+    throw Error('Unknown packet');
+
+  const leads: Pending[] = [],
+    diagnostics: Diagnosis[] = [],
+    additional: Rating[] = [],
+    accepted: string[] = [];
+  const blocked = new Set<string>();
+  const complete = progress.every((x) => x.status === 'complete');
+  const ordered = [...rows.values()].sort((a, b) => order(a.id, b.id));
+  // A disagreeing operand may be on an uncited page. Read the complete
+  // retained index for competing literal rows, independent of packet order.
+  const independent = p.document_extractions.flatMap((doc) =>
+    doc.blocks.flatMap((b) => {
+      const item =
+        b.content && ['text_block', 'paragraph', 'list_item'].includes(b.kind)
+          ? electricalOperand(b.content, p.intake.product_model)
+          : undefined;
+      return item
+        ? [{ meaning: item.meaning, text: b.content!, locator: b.locator.path ?? b.id }]
+        : [];
+    }),
+  );
+  const held = new Set<string>(),
+    scoped = new Set<string>();
+  const affected = (m: ConsumerMeaning) => held.has(m.quantity) || scoped.has(operand(m));
+  for (const row of ordered) {
+    const f = row.finding;
+    if (row.reason === 'unverified_locator' || row.reason === 'subject_mismatch') continue;
+    if (row.reason !== 'confirmed_literal') {
+      if (row.meaning) scoped.add(operand(row.meaning));
+      else {
+        const condition = f.conditions.length === 1 ? f.conditions[0] : undefined;
+        const nominal =
+          condition &&
+          row.lines.some((x) => x.text.includes(condition)) &&
+          /^nominal battery (\d+) V$/.exec(condition);
+        if (nominal && f.concept === 'charge_power_limit')
+          scoped.add(
+            key([
+              f.concept,
+              'charging',
+              [{ key: 'battery_voltage_v', value: Number(nominal[1]), unit: 'V' }],
+            ]),
+          );
+        else held.add(f.concept);
+      }
+    }
+  }
+  for (const r of source) {
+    if (
+      affected(r.meaning) ||
+      independent.some(
+        (v) => operand(r.meaning) === operand(v.meaning) && !same(r.meaning.value, v.meaning.value),
+      )
+    )
+      blocked.add(r.id);
+  }
+  for (const [index, row] of ordered.entries()) {
+    const { capture, lines, meaning: m, finding: f } = row;
+    const diagnostic: Diagnosis = {
+      index,
+      decision: 'held',
+      reason: row.reason,
+      provider: lines,
+      local: [],
+      changes: [],
+    };
+    diagnostics.push(diagnostic);
+    if (row.reason === 'confirmed_literal' && m) {
+      const pub = plans.find((x) => x.binding.source === capture)!;
+      const edition =
+        p.status === 'review_ready'
+          ? p.bridge.publications?.find((b) => b.capture_digest === capture)?.edition
+          : undefined;
+      const { anchor, publication } = interpretationWitness(
+        p,
+        {
+          version: 'source-excerpt.v1',
+          model: p.intake.product_model,
+          part: p.intake.manufacturer_part_number ?? null,
+          edition: edition ?? null,
+          publication: pub.binding.digest,
+          excerpts: lines,
+        },
+        capture,
+      );
+      const matches = source.filter((x) => operand(x.meaning) === operand(m));
+      const competitors = independent.filter(
+        (i) => operand(i.meaning) === operand(m) && !same(i.meaning.value, m.value),
+      );
+      if (
+        publication?.publication_authority?.technical_restrictions.some((x) =>
+          /\b(?:charg(?:e|ing)|output|current|watts?|power|derat\w*)\b/i.test(
+            [x.text, x.continuation?.text].join(' '),
+          ),
+        )
+      )
+        diagnostic.reason = 'unresolved_publication_restriction';
+      else if (!complete) diagnostic.reason = 'missing_companion_or_section';
+      else if (affected(m)) diagnostic.reason = 'applicability_contested';
+      else if (competitors.length || matches.some((x) => !same(x.meaning.value, m.value))) {
+        diagnostic.reason = 'contradictory_values';
+        diagnostic.local = competitors.map(({ text, locator }) => ({ text, locator }));
+      } else if (
+        !anchor ||
+        publication?.review_evidence?.eligibility !== 'supported' ||
+        pub.extraction_status !== 'extracted' ||
+        (p.intake.manufacturer_part_number &&
+          p.intake.manufacturer_part_number !== p.intake.product_model)
+      )
+        diagnostic.reason = 'unbound_publication_or_order_code';
+      else if (matches.length) {
+        diagnostic.decision = 'existing';
+        diagnostic.binding = matches[0]!.id;
+        continue;
+      } else {
+        const suffix = key({ capture, edition: edition ?? null, meaning: m, lines }).slice(7, 31),
+          id = 'nominated.' + suffix;
+        diagnostic.decision = 'offered';
+        diagnostic.binding = id;
+        if (!accepted.includes(id)) {
+          additional.push({
+            id,
+            anchor_id: anchor.id,
+            proposal_id: 'nominated-proposal.' + suffix,
+            source: anchor.source,
+            declared_publisher: anchor.declared_publisher,
+            proof: { ...anchor.proof, locator: lines[0]!.locator },
+            meaning: m,
+            literal: lines[0]!.text,
+            evidence: row.blocks.map((b) => ({
+              role: 'value' as const,
+              text: b.content!,
+              locator: b.locator,
+            })),
+            question:
+              'Confirm ' +
+              m.quantity +
+              ' on the printed DC ' +
+              m.direction +
+              ' for ' +
+              p.intake.product_model +
+              ' with ' +
+              m.basis +
+              ' basis. Do any notes restrict this use?',
+          });
+          accepted.push(id);
+        }
+        continue;
+      }
+    }
+    const id = 'held.' + row.id.slice(7, 31);
+    const literal = lines.map((x) => x.text).join(' · ');
+    leads.push({
+      id,
+      fact: id,
+      capture,
+      model: p.intake.product_model,
+      label: f.concept,
+      literal,
+      qualifiers: { source_conditions: f.conditions },
+      target: 'source_relationship',
+      value: f.literal,
+      unit: 'text',
+      rule: replay.kind,
+      projected: false,
+      reason: diagnostic.reason,
+      question:
+        'Which exact model, rating and conditions does this statement govern? Resolve ' +
+        diagnostic.reason.replaceAll('_', ' ') +
+        ' before use.',
+      evidence: [...lines, ...diagnostic.local].map((e) => ({ ...e, role: 'qualifier' })),
+    });
+  }
+  return {
+    request_digest: replay.capture,
+    response_digest: key(replay.response),
+    additional,
+    accepted,
+    leads,
+    diagnostics,
+    rejected: [] as { index: number; reason: string }[],
+    coverage: progress,
+    withheld: [...blocked],
+  };
+}
+
+// The store accepts a strict append to the same publication plan only.
+// A late packet cannot rewrite or drop an earlier reply or a failed attempt.
+export function extendsDiscovery(
+  before: LocalInterpretation | undefined,
+  after: LocalInterpretation,
+) {
+  if (
+    before?.kind !== 'document-replay.v1' ||
+    after.kind !== before.kind ||
+    after.capture !== before.capture ||
+    !same(before.locators, after.locators)
+  )
+    return false;
+  try {
+    const a: Bundle = JSON.parse(before.response),
+      b: Bundle = JSON.parse(after.response);
+    return (
+      same(a.views, b.views) &&
+      a.packets.length < b.packets.length &&
+      same(a.packets, b.packets.slice(0, a.packets.length)) &&
+      b.packets.slice(a.packets.length).some((x) => !a.packets.some((y) => same(y, x)))
+    );
+  } catch {
+    return false;
+  }
+}

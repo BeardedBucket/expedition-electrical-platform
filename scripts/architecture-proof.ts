@@ -268,7 +268,20 @@ const accounting: Expectations = {
     incremental: 0,
   },
 };
+const documents: Expectations = {
+  published: {
+    baseline: 'UNKNOWN',
+    offered: 'YES',
+    excess: 'NO',
+    verified: 'YES',
+    withdrawn: 'UNKNOWN',
+    restored: 'YES',
+    other: 'YES',
+    class_missing: 'UNKNOWN',
+  },
+};
 export const obligations = {
+  documents,
   accounting,
   contract,
   pilot,
@@ -302,6 +315,11 @@ export function verifyObservations(key: Proof, rows: Observation[], origins?: Tr
     assert.deepEqual(result, required[scenario]![id], key + ' wrong result ' + path);
   }
   assert.equal(remaining.size, 0, key + ' missing ' + [...remaining].slice(0, 3).join(', '));
+  if (key === 'documents')
+    for (const row of rows)
+      assert.deepEqual(row.evidence, [
+        'CONT-412 DC output rated charge power = 975 W; nominal battery 48 V',
+      ]);
   if (key === 'accounting')
     for (const row of rows)
       assert.deepEqual(row.evidence, ['review_with_rejections', 'duplicate', 'usage']);

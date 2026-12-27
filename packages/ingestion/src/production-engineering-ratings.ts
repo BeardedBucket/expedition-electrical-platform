@@ -61,9 +61,10 @@ export function preparedEngineeringRatings(
   inspectPending = false,
 ) {
   const { ratings } = compileEngineeringEvidence(preparation, inspectPending);
-  return replay
-    ? ratings.concat(reconcileInterpretation(preparation, ratings, replay).additional)
-    : ratings;
+  if (!replay) return ratings;
+  const result = reconcileInterpretation(preparation, ratings, replay);
+  const held = result.withheld ?? [];
+  return ratings.filter((r) => !held.includes(r.id)).concat(result.additional);
 }
 
 // The provisional interpretation has its own trust boundary. It can survive

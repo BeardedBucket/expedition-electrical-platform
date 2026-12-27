@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  extendsDiscovery,
   validateAuthoredReviewRequest,
   currentPublicationMandate,
   type ManufacturerAcquisitionProfile,
@@ -455,7 +456,7 @@ export class IngestionJobService {
         job.authored_draft_imports?.length ||
         job.approval ||
         job.finalization_request ||
-        activePassageReplay(job)
+        (activePassageReplay(job) && !extendsDiscovery(activePassageReplay(job), packet))
       )
         throw new JobStoreConflictError(
           'Passage replay requires a current, unselected preparation',
@@ -463,7 +464,9 @@ export class IngestionJobService {
       const report = productReviewPlan(job.preparation, { replay: packet }).interpretation;
       if (
         !report ||
-        (!report.recovered.length && !(packet.kind === 'local-replay.v2' && report.leads.length)) ||
+        (!report.coverage?.length &&
+          !report.recovered.length &&
+          !(packet.kind === 'local-replay.v2' && report.leads.length)) ||
         report.rejected.length ||
         !report.recovered.every((id) => report.offered.includes(id))
       )

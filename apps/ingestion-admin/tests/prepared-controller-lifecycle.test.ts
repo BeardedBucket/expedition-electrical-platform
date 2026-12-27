@@ -1,3 +1,5 @@
+import { recordProof } from '../../../scripts/architecture-proof.js';
+import { proposeElectricalDesign } from '@expedition/engineering-core/recommendation';
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
 import { listenForOperatorTest } from './fetchable-loopback.js';
@@ -9,7 +11,12 @@ import { join } from 'node:path';
 import { it } from 'vitest';
 import {
   LocalSnapshotStore,
+  previewPreparedDesign,
   productReviewPlan,
+  documentReplay,
+  expectedPublications,
+  artifactDigest as docKey,
+  type DiscoveryPacket,
   prepareInterpretationContract,
   bindInterpretationReply,
   prepareInterpretationRequest,
@@ -84,6 +91,9 @@ const input = 'charge_controller.input',
 // Withdrawal supersedes one review before approval. It never edits a verified record.
 async function runOperator(
   scope:
+    | 'document'
+    | 'withdraw-document'
+    | 'restore-document'
     | 'passage'
     | 'withdraw-passage'
     | 'restore-passage'
@@ -99,14 +109,18 @@ async function runOperator(
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
   const sides = scope === 'sides' || scope === 'without-input';
-  const nominate = scope.endsWith('passage');
+  const whole = scope.endsWith('document');
+  const nominate = scope.endsWith('passage') || whole;
+  const printed = 'CONT-412 DC output rated charge power = 975 W; nominal battery 48 V';
   const source = controllerLayoutPdf(
     sides ? 'charger-sides' : 'equal-outputs',
-    nominate
-      ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
-      : firstAcquisition
-        ? { withoutImprint: true }
-        : {},
+    whole
+      ? { extra: printed }
+      : nominate
+        ? { extra: 'CONT-412 Ambient operating temperature: -12 degC to +44 degC' }
+        : firstAcquisition
+          ? { withoutImprint: true }
+          : {},
   );
   const profilePath = join(root, 'data/ingestion/manufacturer-acquisition-profiles');
   const profileFile = join(profilePath, 'distribution.json');
@@ -200,7 +214,130 @@ async function runOperator(
       assert.equal(prepared.bridge.publications?.[0]?.issuer, undefined);
     }
     let replayProof;
-    if (nominate) {
+    if (whole) {
+      const store = new FileIngestionJobStore(join(root, 'jobs'));
+      const before = await store.loadVersioned(job.id);
+      const automatic = productReviewPlan(prepared);
+      assert(!automatic.groups.flatMap((g) => g.ratings).some((r) => r.value === 975));
+      const plan = expectedPublications(prepared)[0]!,
+        section = plan.sections[0]!;
+      const location = plan.lines.find((l) => l.text === printed)!.path!;
+      const empty: DiscoveryPacket = {
+        id: section.id,
+        coverage: 'incomplete',
+        omissions: ['review remaining pages'],
+        findings: [],
+        revision: 0,
+        previous: null,
+      };
+      const complete: DiscoveryPacket = {
+        id: section.id,
+        coverage: 'complete',
+        omissions: [],
+        revision: 1,
+        previous: docKey(empty),
+        findings: [
+          {
+            subject: 'CONT-412',
+            concept: 'charge_power_limit',
+            literal: '975 W',
+            unit: 'W',
+            conditions: ['nominal battery 48 V'],
+            kind: 'assertion',
+            citations: [{ location, quote: printed }],
+          },
+        ],
+      };
+      const offer = (packets: DiscoveryPacket[]) =>
+        productReviewPlan(prepared, { replay: documentReplay(prepared, packets) }).interpretation!;
+      const report = offer([empty, complete]);
+      assert.equal(report.incremental.length, 1, JSON.stringify(report));
+      assert.deepEqual(offer([complete, empty, complete]).incremental, report.incremental);
+      for (const edit of [
+        { unit: 'V' },
+        { subject: 'CONT-413' },
+        { conditions: [] },
+        { literal: '976 W' },
+        { kind: 'conflict' as const },
+      ])
+        assert.equal(
+          offer([empty, { ...complete, findings: [{ ...complete.findings[0]!, ...edit }] }])
+            .incremental.length,
+          0,
+        );
+      const late = {
+        ...complete,
+        previous: docKey(complete),
+        revision: 2,
+        findings: [{ ...complete.findings[0]!, kind: 'restriction' as const }],
+      };
+      assert.equal(offer([empty, complete, late]).incremental.length, 0);
+      const prior = documentReplay(prepared, [empty]);
+      await service.stagePassageReplay(job.id, before.version, prior);
+      const mid = await store.loadVersioned(job.id);
+      const packet = documentReplay(prepared, [empty, complete]);
+      await assert.rejects(service.stagePassageReplay(job.id, before.version, packet));
+      await service.stagePassageReplay(job.id, mid.version, packet);
+      const reopened = await store.loadVersioned(job.id);
+      assert.deepEqual(reopened.job.passage_replays!.at(-1)!.packet, packet);
+      assert.deepEqual(
+        productReviewPlan(reopened.job.preparation!, { replay: packet }).interpretation,
+        report,
+      );
+      const provisional = (discovery: boolean, watts: number) => {
+        const preview = previewPreparedDesign(
+          prepared,
+          [],
+          discovery ? { replay: packet } : undefined,
+        );
+        const record = preview.alternatives[0]?.record;
+        assert(record);
+        assert.equal(record.verification_status, 'unverified');
+        return proposeElectricalDesign({
+          design: {
+            schema_version: '2.0.0',
+            assumptions: [],
+            requirements: {
+              id: 'fixture.early',
+              fixed_house_voltage_v: 48,
+              loads: [],
+              storage: { required: true },
+              charging_sources: [
+                {
+                  id: 'sun',
+                  kind: 'solar',
+                  domain: { kind: 'pv_dc', nominal_voltage_v: 40 },
+                  required_output_power_w: watts,
+                },
+              ],
+            },
+          },
+          equipment: [{ id: 'regulator', record }],
+          fixed: { solar_charge_control: 'regulator' },
+          operations: {
+            regulator: {
+              mode: 'charging',
+              direction: 'forward',
+              conditions: [],
+              battery_nominal_voltage_v: 48,
+              output_power_w: watts,
+              current_a: 30,
+              required_rating_checks: ['rated_charging_power'],
+            },
+          },
+        }).alternatives[0]!;
+      };
+      const proposals = [provisional(false, 975), provisional(true, 975), provisional(true, 976)];
+      const readings = proposals.map(
+        (a) => a.checks.find((x) => x.id === 'solar_charge_control.rated_charging_power')?.truth,
+      );
+      assert.deepEqual(
+        readings,
+        ['UNKNOWN', 'YES', 'NO'],
+        JSON.stringify([readings, proposals[1]?.holds, proposals[1]?.checks.map((c) => c.id)]),
+      );
+      replayProof = { automatic: automatic.groups, report, packet, proposals };
+    } else if (nominate) {
       const store = new FileIngestionJobStore(join(root, 'jobs'));
       const before = await store.loadVersioned(job.id);
       const automatic = productReviewPlan(prepared);
@@ -338,7 +475,9 @@ async function runOperator(
       });
       return payload as T;
     }
-    const view = (await request('source_reviewer', '')).prepared_consumer_review!;
+    const detail = await request('source_reviewer', '');
+    if (scope === 'document') captureEngineeringProof('document-operator', detail);
+    const view = detail.prepared_consumer_review!;
     if (native) {
       const audit = view.passage_audit?.[0];
       assert.equal(audit?.decision, 'offered');
@@ -364,7 +503,7 @@ async function runOperator(
       );
     } else {
       assert.equal(group.ratings.length, nominate ? 5 : 4);
-      assert.equal(charging.length, 3);
+      assert.equal(charging.length, whole ? 4 : 3);
       assert.equal(charging.find((r) => r.quantity === 'rated_charge_current')!.value, 30);
       assert.equal(loadCurrent.requires_port, load);
       assert.equal(loadCurrent.value, 30);
@@ -376,6 +515,7 @@ async function runOperator(
         [
           [390, 'W', [{ key: 'battery_voltage_v', value: 12, unit: 'V' }]],
           [780, 'W', [{ key: 'battery_voltage_v', value: 24, unit: 'V' }]],
+          ...(whole ? [[975, 'W', [{ key: 'battery_voltage_v', value: 48, unit: 'V' }]]] : []),
         ],
       );
     }
@@ -511,12 +651,16 @@ async function runOperator(
     if (
       scope === 'withdraw' ||
       scope === 'without-input' ||
+      scope === 'withdraw-document' ||
+      scope === 'restore-document' ||
       scope === 'withdraw-passage' ||
       scope === 'restore-passage'
     ) {
       const target = reviewed.facts.find((f) =>
         nominate
-          ? f.fact.quantity === 'ambient_temperature_range'
+          ? whole
+            ? f.fact.quantity === 'charge_power_limit' && f.fact.normalized.value === 975
+            : f.fact.quantity === 'ambient_temperature_range'
           : sides
             ? f.fact.quantity === 'input_voltage_range'
             : f.fact.quantity === 'charge_power_limit' && f.fact.normalized.value === 390,
@@ -556,7 +700,7 @@ async function runOperator(
         409,
       );
       assert(!(await service.getJob(job.id)).approval);
-      if (scope === 'restore-passage') {
+      if (scope === 'restore-passage' || scope === 'restore-document') {
         const restored = (
           await review(after, [
             {
@@ -619,7 +763,7 @@ async function runOperator(
       );
       assert.equal(
         facts.filter((f) => f.quantity === 'charge_power_limit').length,
-        scope === 'withdraw' ? 1 : 2,
+        whole ? (scope === 'withdraw-document' ? 2 : 3) : scope === 'withdraw' ? 1 : 2,
       );
       assert(!facts.some((f) => /overload|timing/i.test(f.quantity)));
     }
@@ -1123,3 +1267,60 @@ it.each([false, true])(
   },
   180000,
 );
+
+it('reconciles a new rated power class from a complete publication and isolates its decision [documents]', async ({
+  task,
+}) => {
+  const original = await runOperator('document'),
+    removed = await runOperator('withdraw-document'),
+    again = await runOperator('restore-document');
+  const record = component(original.verified.record),
+    at = { volts: 48, watts: 975 };
+  const runs = {
+    at: connect(record, at),
+    above: connect(record, { ...at, watts: 976 }),
+    missing: connect(record, { ...at, omitClass: true }),
+    withdrawn: connect(component(removed.verified.record), at),
+    restored: connect(component(again.verified.record), at),
+    other: connect(component(removed.verified.record), { volts: 24, watts: 780 }),
+  };
+  for (const x of Object.values(runs)) check(x, charge, 'satisfied');
+  for (const name of ['at', 'restored', 'other'] as const) check(runs[name], power, 'satisfied');
+  check(runs.above, power, 'blocked');
+  check(runs.missing, power, 'unresolved');
+  check(runs.withdrawn, power, 'unresolved');
+  assert.deepEqual(compare(runs.at, runs.restored), []);
+  const proof = original.replayProof!;
+  if (!('proposals' in proof) || !proof.proposals) throw Error('Missing provisional comparison');
+  const [baseline, offered, excess] = proof.proposals.map(
+    (a) => a.checks.find((x) => x.id === 'solar_charge_control.rated_charging_power')?.truth,
+  );
+  const truth = (x: Run) =>
+    x.installed.functional_engineering!.checks.find((c) => c.id === power)!.truth;
+  recordProof(
+    task,
+    'documents',
+    Object.entries({
+      baseline,
+      offered,
+      excess,
+      verified: truth(runs.at),
+      withdrawn: truth(runs.withdrawn),
+      restored: truth(runs.restored),
+      other: truth(runs.other),
+      class_missing: truth(runs.missing),
+    }).map(([id, result]) => ({
+      scenario: 'published',
+      id,
+      result,
+      evidence: proof.report!.diagnostics![0]!.provider.map((x) => x.text),
+    })),
+  );
+  captureEngineeringProof('publication-reader', { original, removed, again, runs });
+  assert.deepEqual(
+    compare(runs.at, runs.withdrawn)
+      .filter((d) => d.id.startsWith('functional:'))
+      .map((d) => d.id),
+    ['functional:' + power],
+  );
+}, 180000);

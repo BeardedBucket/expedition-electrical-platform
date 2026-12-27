@@ -355,6 +355,39 @@ export function serviceRating(
 
 const conditions = (...rows: [string, number | string, string][]): Fact['conditions'] =>
   rows.map(([key, value, unit]) => ({ key, value, unit }));
+// Both independent and conventional readers must first establish the
+// printed quantity, DC function and basis. Share the meaning of a nominal
+// battery class without making it an observed terminal voltage.
+export function controllerRating(
+  quantity: 'charge_power_limit' | 'rated_charge_current' | 'rated_discharge_current',
+  value: number,
+  voltage?: number,
+): ConsumerMeaning | undefined {
+  const power = quantity === 'charge_power_limit',
+    load = quantity === 'rated_discharge_current';
+  if (
+    !(value > 0) ||
+    !Number.isFinite(value) ||
+    (power ? !(voltage && voltage > 0 && Number.isFinite(voltage)) : voltage !== undefined)
+  )
+    return;
+  return {
+    target: power
+      ? 'electrical.rated_power_w'
+      : load
+        ? 'electrical.discharge_current_a'
+        : 'electrical.charge_current_a',
+    quantity,
+    value,
+    unit: power ? 'W' : 'A',
+    mode: load ? 'load_output' : 'charging',
+    basis: 'rated',
+    direction: 'output',
+    domain: 'dc',
+    conditions: power ? conditions(['battery_voltage_v', voltage!, 'V']) : [],
+    review: load ? 'controller_load' : 'controller_battery',
+  };
+}
 function testProtocol(fact: QualifiedFactArtifact, value: number) {
   const raw = String(fact.metadata.raw_value);
   const rate = /^(\d+(?:\.\d+)?)\s*Ah\s*(?:@|at)\s*(\d+(?:\.\d+)?)\s*[- ]?(?:h|hrs?|hours?)$/i.exec(
@@ -1006,18 +1039,21 @@ export function consumerRatingMeaning(
       typeof q.battery_voltage_v === 'number' &&
       q.battery_voltage_v > 0
     )
-      return body('charge_power_limit', 'W', 'charging', 'rated', 'output', 'dc', {
-        review: 'controller_battery',
-        conditions: conditions(['battery_voltage_v', q.battery_voltage_v, 'V']),
-      });
-    if (target === 'electrical.charge_current_a' && /^rated charg(?:e|ing) current$/i.test(label))
-      return body('rated_charge_current', 'A', 'charging', 'rated', 'output', 'dc', {
-        review: 'controller_battery',
-      });
-    if (target === 'electrical.discharge_current_a' && /^rated discharge current$/i.test(label))
-      return body('rated_discharge_current', 'A', 'load_output', 'rated', 'output', 'dc', {
-        review: 'controller_load',
-      });
+      return typeof value === 'number'
+        ? controllerRating('charge_power_limit', value, q.battery_voltage_v)
+        : undefined;
+    if (
+      target === 'electrical.charge_current_a' &&
+      /^rated charg(?:e|ing) current$/i.test(label) &&
+      typeof value === 'number'
+    )
+      return controllerRating('rated_charge_current', value);
+    if (
+      target === 'electrical.discharge_current_a' &&
+      /^rated discharge current$/i.test(label) &&
+      typeof value === 'number'
+    )
+      return controllerRating('rated_discharge_current', value);
   }
   if (
     target === 'electrical.input_voltage_v' &&

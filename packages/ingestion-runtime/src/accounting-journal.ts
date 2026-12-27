@@ -59,7 +59,7 @@ type Fold = {
 // No PID lock recovery and no partial final record: publish a synced inode
 // with a no-replace hard link. Each competing writer must reread and reduce
 // the winning prefix before it can claim another sequence number.
-export function filePilotLedger(path: string) {
+export function filePilotLedger(path: string, rehearsalSeal?: string) {
   const root = resolve(path);
   async function directory(create = true) {
     let d = root;
@@ -92,9 +92,43 @@ export function filePilotLedger(path: string) {
 
   async function read(): Promise<Fold> {
     const state: Fold = { book: new AccountingBook(), last: '', size: 0, positions: new Map() };
-    if (!(await directory(false))) return state;
-    const names = (await readdir(root)).filter((x) => !temporary.test(x));
+    if (!(await directory(false))) {
+      if (rehearsalSeal !== undefined) throw Error('Missing transition');
+      return state;
+    }
+    let names = (await readdir(root)).filter((x) => !temporary.test(x));
     for (const n of names) if (!(await lstat(join(root, n))).isFile()) throw Error('Unsafe member');
+    // A rehearsal uses exactly one root. The old writer refuses the
+    // unknown seal member. The new writer must prove every original member
+    // and the path-bound immutable prefix before each subsequent append.
+    if (rehearsalSeal !== undefined) {
+      if (!names.includes('reconciled') || !keyPattern.test(rehearsalSeal))
+        throw Error('Incomplete transition');
+      const bytes = await readFile(join(root, 'reconciled'), 'utf8');
+      if (sha(bytes) !== rehearsalSeal) throw Error('Seal mismatch');
+      const prefix = JSON.parse(bytes) as {
+        path: string;
+        members: [string, string][];
+        events: Event[];
+      };
+      if (prefix.path !== sha(resolve(root, '..')) || resolve(root, '..', 'legacy') !== root)
+        throw Error('Copied prefix');
+      const ignore = new Set(['reconciled']);
+      for (const [name, digest] of prefix.members) {
+        if (
+          !names.includes(name) ||
+          !(legacy.test(name) || sent.test(name)) ||
+          sha(await readFile(join(root, name), 'utf8')) !== digest
+        )
+          throw Error('Legacy member changed');
+        ignore.add(name);
+      }
+      for (const event of prefix.events)
+        if (state.book.apply(event) !== 'ok') throw Error('Invalid historical prefix');
+      names = names.filter((n) => !ignore.has(n));
+      if (names.some((n) => legacy.test(n))) throw Error('Unaccounted legacy member');
+      state.last = rehearsalSeal;
+    }
     if (names.some((n) => legacy.test(n))) {
       // Never upgrade a v1 installation in place or treat a text status
       // as evidence of actual charges. Its every reservation stays held.

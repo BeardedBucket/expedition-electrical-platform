@@ -622,6 +622,9 @@ export function productReviewPlan(
   const report = reconciliation && {
     request_digest: reconciliation.request_digest,
     response_digest: reconciliation.response_digest,
+    ...('coverage' in reconciliation
+      ? { coverage: reconciliation.coverage, withheld: reconciliation.withheld }
+      : {}),
     recovered: additional.map((r) => r.id),
     accepted: reconciliation.accepted,
     leads: reconciliation.leads,
@@ -631,7 +634,9 @@ export function productReviewPlan(
   // Both proposers share the source validator and existing group composition.
   // No field from a response is copied into a product or treated as consent.
   const automatic = evidence.ratings.filter(
-    (r) => !comparison?.without_automatic?.includes(r.meaning.quantity),
+    (r) =>
+      !report?.withheld?.includes(r.id) &&
+      !comparison?.without_automatic?.includes(r.meaning.quantity),
   );
   const nominated = new Set([...automatic.map((r) => r.id), ...(report?.accepted ?? [])]);
   const groups = available(

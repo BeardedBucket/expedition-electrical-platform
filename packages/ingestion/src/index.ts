@@ -91,3 +91,18 @@ export {
 
 export { planDiscoveryWindows } from './discovery-windows.js';
 export { bindInterpretationReply } from './interpretation-contract.js';
+
+export {
+  publicationRequest,
+  preparePublication,
+  readerInstructions,
+  readerContract,
+} from './publication-request.js';
+export {
+  extendsDiscovery,
+  documentReplay,
+  expectedPublications,
+  type DiscoveryView,
+  type DiscoveryFinding,
+  type DiscoveryPacket,
+} from './document-reconciliation.js';

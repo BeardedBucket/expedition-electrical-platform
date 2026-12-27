@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  extendsDiscovery,
   promoteAuthoredAdmission,
   validateAuthoredImports,
   validateAuthoredReviewHistory,
@@ -565,7 +566,8 @@ export class FileIngestionJobStore implements IngestionJobStore {
           previous.job.finalization_request ||
           entry.base_version !== expectedVersion ||
           entry.preparation_digest !== artifactDigest(previous.job.preparation) ||
-          entry.preparation_digest === earlier.at(-1)?.preparation_digest ||
+          (entry.preparation_digest === earlier.at(-1)?.preparation_digest &&
+            !extendsDiscovery(earlier.at(-1)?.packet, entry.packet)) ||
           serializeJob({ ...previous.job, updated_at: job.updated_at, passage_replays: next }) !==
             serializeJob(job)
         )
