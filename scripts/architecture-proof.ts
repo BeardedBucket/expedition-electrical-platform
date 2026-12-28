@@ -341,9 +341,20 @@ const study: Expectations = {
   },
 };
 const research: Expectations = {
-  research: { items: 4, ceiling: 25000000, covered: false, long: 4352076, maximum: 23211840 },
+  research: { items: 4, ceiling: 25000000, covered: false, long: 4352076, maximum: 20651840 },
+};
+const counting: Expectations = {
+  counting: {
+    known: 4,
+    input: 922000,
+    full: 91274400,
+    manual: 20651840,
+    disclosure: false,
+    overLimit: false,
+  },
 };
 export const obligations = {
+  counting,
   research,
   study,
   assetgap,

@@ -1,0 +1,161 @@
+import { sha } from './accounting.js';
+import { uniqueResponse, type ProviderPlan } from './interpretation-provider.js';
+import { capability, fitsWindow, referencePolicy, researchCost } from './reference-policy.js';
+
+// Responses input-token counting is a separate data disclosure. This module
+// only prepares bytes and checks simulated receipts. No network or authority.
+// The documented count result carries neither a price lock nor a hard meter.
+export const countEndpoint = 'https://api.openai.com/v1/responses/input_tokens';
+const generationOnly = [
+  'max_output_tokens',
+  'prompt_cache_options',
+  'service_tier',
+  'store',
+  'stream',
+];
+const counted = ['model', 'instructions', 'input', 'reasoning', 'text', 'truncation'];
+const exact = (v: unknown, keys: string[]) =>
+  !!v &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  Object.keys(v).length === keys.length &&
+  keys.every((k) => Object.hasOwn(v, k));
+const hash = (v: unknown) => sha(JSON.stringify(v));
+export function countProjection(plan: ProviderPlan) {
+  const w = uniqueResponse(plan.payload);
+  const limits = capability(plan.model);
+  const first = w.input?.[0],
+    pdf = first?.content?.[1];
+  if (
+    plan.provider !== 'openai' ||
+    plan.destination !== 'https://api.openai.com/v1/responses' ||
+    plan.context !== limits.context ||
+    plan.meter ||
+    !fitsWindow(limits, plan.input_bound, plan.output_limit) ||
+    !exact(w, [...counted, ...generationOnly]) ||
+    w.model !== plan.model ||
+    w.max_output_tokens !== plan.output_limit ||
+    w.store !== false ||
+    w.stream !== false ||
+    w.service_tier !== 'default' ||
+    w.truncation !== 'disabled' ||
+    !exact(w.prompt_cache_options, ['mode', 'ttl']) ||
+    w.prompt_cache_options.mode !== 'implicit' ||
+    w.prompt_cache_options.ttl !== '30m' ||
+    !exact(w.reasoning, ['effort', 'context']) ||
+    w.reasoning.context !== 'all_turns' ||
+    w.reasoning.effort !== 'high' ||
+    !exact(w.text, ['format']) ||
+    w.text.format?.type !== 'json_schema' ||
+    w.text.format.strict !== true ||
+    !w.text.format.schema ||
+    typeof w.instructions !== 'string' ||
+    !w.instructions.trim() ||
+    !Array.isArray(w.input) ||
+    first?.role !== 'user' ||
+    !Array.isArray(first.content) ||
+    first.content.length !== 2 ||
+    first.content[0]?.type !== 'input_text' ||
+    !exact(pdf, ['type', 'detail', 'filename', 'file_data']) ||
+    pdf.type !== 'input_file' ||
+    pdf.detail !== 'high' ||
+    typeof pdf.file_data !== 'string' ||
+    !pdf.file_data.startsWith('data:application/pdf;base64,') ||
+    !Buffer.from(pdf.file_data.split(',')[1], 'base64').subarray(0, 5).equals(Buffer.from('%PDF-'))
+  )
+    throw Error('Uncountable research request');
+  // The generator validates the actual sealed prefix. Do not turn a planning
+  // placeholder, partial replay or foreign message into a countable challenge.
+  if (w.input.length !== 1) {
+    const update = w.input.at(-2),
+      last = w.input.at(-1);
+    if (
+      w.input.length < 5 ||
+      !(limits.efforts as readonly string[]).includes('xhigh') ||
+      !w.input
+        .slice(1, -2)
+        .every(
+          (
+            item: { type: string; encrypted_content?: string; role?: string; phase?: string },
+            i: number,
+          ) =>
+            item.type === 'reasoning'
+              ? !!item.encrypted_content
+              : item.type === 'message' &&
+                item.role === 'assistant' &&
+                item.phase === (i === w.input.length - 4 ? 'final_answer' : 'commentary'),
+        ) ||
+      !w.input.slice(1, -2).some((item: { type: string }) => item.type === 'reasoning') ||
+      w.input.at(-3)?.phase !== 'final_answer' ||
+      update?.type !== 'configuration_update' ||
+      update.reasoning?.effort !== 'xhigh' ||
+      update.text?.format?.strict !== true ||
+      update.text.format.type !== 'json_schema' ||
+      last?.role !== 'user' ||
+      typeof last.content !== 'string'
+    )
+      throw Error('Unsealed challenge cannot be counted');
+  }
+  const payload = JSON.stringify(Object.fromEntries(counted.map((k) => [k, w[k]])));
+  const binding = {
+    endpoint: countEndpoint,
+    method: 'POST',
+    model: plan.model,
+    policy: referencePolicy,
+    generation_sha256: sha(plan.payload),
+    count_sha256: sha(payload),
+    output: plan.output_limit,
+    omitted: generationOnly.slice(),
+    bytes: Buffer.byteLength(payload),
+  };
+  return { payload, binding };
+}
+
+export type CountScope = { grant: string; task: string; start: number; expires: number };
+export function simulatedCount(plan: ProviderPlan, scope: CountScope, raw: string, at: number) {
+  const { binding } = countProjection(plan);
+  const body = uniqueResponse(raw),
+    input = body.input_tokens;
+  if (
+    !exact(body, ['object', 'input_tokens']) ||
+    body.object !== 'response.input_tokens' ||
+    !fitsWindow(capability(plan.model), input, plan.output_limit) ||
+    ![scope.grant, scope.task].every((k) => /^[a-f0-9]{64}$/.test(k)) ||
+    ![scope.start, scope.expires, at].every(Number.isSafeInteger) ||
+    scope.start > at ||
+    at >= scope.expires
+  )
+    throw Error('Unusable count or stale scope');
+  const value = {
+    simulation: true,
+    scope: { ...scope },
+    binding,
+    raw,
+    at,
+    input,
+    // Sensitivity at the observed volume only. Never supply this to exposure().
+    allWrites: researchCost(plan.model, input, plan.output_limit, {
+      reads: 0,
+      shortWrites: input,
+      extendedWrites: 0,
+    }),
+  };
+  return { ...value, digest: hash(value) };
+}
+export type CountReceipt = ReturnType<typeof simulatedCount>;
+export function verifyCount(
+  plan: ProviderPlan,
+  scope: CountScope,
+  receipt: CountReceipt,
+  now: number,
+) {
+  const expected = simulatedCount(plan, scope, receipt.raw, receipt.at);
+  if (
+    !Number.isSafeInteger(now) ||
+    receipt.at > now ||
+    now >= scope.expires ||
+    hash(receipt) !== hash(expected)
+  )
+    throw Error('Count does not bind this generation');
+  return expected;
+}

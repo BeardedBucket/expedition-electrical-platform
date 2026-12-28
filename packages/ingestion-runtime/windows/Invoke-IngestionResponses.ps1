@@ -16,7 +16,7 @@ function Confirm-AccountingTicket($ledger,$packet){
  $key=[string]$packet.ticket.key
  $attempt=[int]$packet.ticket.attempt
  if ($key -cnotmatch '^[0-9a-f]{64}$' -or $attempt -ne 0 -or
-     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v1') -or
+     $packet.intent -cnotin @('reserved.responses.v2','reserved.publication.v1','simulation.research.v2') -or
      [long]$packet.expires -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {return $false}
  $ticket=$packet.ticket
  if ($ticket.reservation -notmatch '^[1-9][0-9]*$' -or $ticket.dispatch -notmatch '^[1-9][0-9]*$' -or
@@ -36,7 +36,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $claim.plan -cne $entry.plan -or $claim.pricing -cne $entry.pricing -or $entry.permission -cnotmatch '^[0-9a-f]{64}$' -or
      $entry.payload_sha256 -cne $hash -or $claim.payload_sha256 -cne $hash -or $claim.attempt -ne 0 -or $entry.attempt -ne 0 -or
      $entry.expires -ne $packet.expires -or $entry.output_limit -ne $wire.max_output_tokens -or
-     $entry.basis -cne 'context_fallback' -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)) {return $false}
+     ($packet.intent -cne 'simulation.research.v2' -and $entry.basis -cne 'context_fallback') -or $entry.period -cne [DateTime]::UtcNow.ToString('yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)) {return $false}
  if($packet.intent -ceq 'reserved.publication.v1'){
    # The new path requires the exact successor seal, pricing and plan.
    # It cannot consume an excerpt claim or an unmigrated installation.
@@ -46,12 +46,21 @@ function Confirm-AccountingTicket($ledger,$packet){
        ((Get-Item -Force -LiteralPath $prefix).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
        (Get-FileHash -LiteralPath $prefix -Algorithm SHA256).Hash.ToLowerInvariant() -cne $packet.seal){return $false}
  }
- if($packet.intent -ceq 'simulation.research.v1'){
+ if($packet.intent -ceq 'simulation.research.v2'){
    # This additional defense accepts only the pinned research contract.
    # The two established production intents still require their own rates.
    if ($Action -cne 'RehearseResearch' -or $entry.plan -cne $packet.plan -or
-     $entry.research.version -cne 'research.standard.2026-12-28.v1' -or
-     $entry.research.model -cne $wire.model -or $entry.input_limit -ne 1050000 -or
+     $entry.research.version -cne 'research.standard.2026-12-28.v2' -or
+     $entry.research.model -cne $wire.model -or $entry.basis -cne 'model_input_maximum' -or
+     # Mirror the versioned capability table independently at the process boundary.
+     $entry.input_limit -ne 922000 -or $entry.input_budget -ne $entry.input_limit -or
+     ($null -ne $entry.research.PSObject.Properties['count'] -and (
+       $entry.research.count.digest -cnotmatch '^[0-9a-f]{64}$' -or
+       $entry.research.count.input -isnot [long] -or $entry.research.count.input -lt 1 -or
+       $entry.research.count.input -gt $entry.input_limit -or
+       ($entry.research.count.input + $wire.max_output_tokens) -gt 1050000)) -or
+     ($entry.input_limit + $entry.output_limit) -gt 1050000 -or
+     $entry.amount -ne [Math]::Ceiling(($entry.input_limit * [long]$entry.input_rate + $entry.output_limit * [long]$entry.output_rate)/1000) -or
      $entry.limits.lifetime -ne 25000000 -or $entry.amount -gt 25000000 -or
      $wire.model -cnotin @('gpt-6.2-sol','gpt-6.3-astra') -or
      $wire.reasoning.effort -cne 'high' -or $wire.reasoning.context -cne 'all_turns' -or
@@ -60,7 +69,7 @@ function Confirm-AccountingTicket($ledger,$packet){
      $wire.input[0].content[1].detail -cne 'high' -or $wire.input[0].content[1].type -cne 'input_file' -or
      $wire.truncation -cne 'disabled' -or $wire.tools -or $wire.previous_response_id -or $wire.conversation -or
      $wire.text.format.name -cne 'publication_inventory' -or $wire.text.format.strict -ne $true -or
-     $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
+     $wire.max_output_tokens -isnot [long] -or $wire.max_output_tokens -lt 1 -or $wire.max_output_tokens -gt 128000 -or
      [Text.Encoding]::UTF8.GetByteCount($packet.payload) -gt 33554432){return $false}
    if ($wire.model -ceq 'gpt-6.2-sol'){
      if($entry.input_rate -ne 5000 -or $entry.output_rate -ne 15000){return $false}
@@ -84,14 +93,14 @@ function Invoke-ResearchRehearsal {
  # Return the bound payload digest to the simulated transport. Never initialize
  # a client or even resolve the credential path during rehearsal.
  $packet=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 100
- if ($packet.intent -cne 'simulation.research.v1'){return 'unsupported'}
+ if ($packet.intent -cne 'simulation.research.v2'){return 'unsupported'}
  $project=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
  $archive=Join-Path $project 'review-archive'
  $runs=Join-Path $archive 'runs'
  $run=[IO.Path]::GetFullPath($packet.root)
  if ([IO.Path]::GetDirectoryName($run) -cne $runs -or
      [IO.Path]::GetFileName($run) -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]+$'){return 'unsupported'}
- $ledger=Join-Path $run 'research-v1'
+ $ledger=Join-Path $run 'research-v2'
  foreach($item in @($project,$archive,$runs,$run,$ledger)){
   if (((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'unsupported'}
  }

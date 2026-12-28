@@ -167,4 +167,4 @@ Follow [independent research](REFERENCE_PREPARATION.md) before renewing an indep
 
 ## Automated independent reference studies
 
-The [optional reference coordinator](REFERENCE_PREPARATION.md) keeps the nano study historical. The v4 provisional research policy has a separate purpose, model contract, journal, ceiling and approval. It reuses shared accounting safeguards. No automatic model switch, provider call, credit transition or authority follows from this configuration. Keep common model limitations, unverified rendering and external retention visible.
+The [optional reference coordinator](REFERENCE_PREPARATION.md) keeps the nano study historical. The v5 provisional research policy has a separate purpose, model contract, journal, ceiling and approval. It reuses shared accounting safeguards. No automatic model switch, provider call, credit transition or authority follows from this configuration. Keep common model limitations, unverified rendering and external retention visible.

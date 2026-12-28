@@ -7,6 +7,12 @@ import { fileResearchLedger, type Ticket } from './accounting-journal.js';
 import { pricedResponse } from './openai-interpretation.js';
 import type { ReadLedger } from './publication-dispatch.js';
 import { referencePolicy, usageClasses } from './reference-policy.js';
+import {
+  countProjection,
+  simulatedCount,
+  verifyCount,
+  type CountReceipt,
+} from './reference-count.js';
 import { researchModel } from './reference-plan.js';
 const historicalBinding = (statement: Statement) => sha(JSON.stringify(statement));
 import {
@@ -50,6 +56,7 @@ type Summary = {
 };
 type Draft = { queue: string; actions: Record<string, unknown>; effort: unknown };
 type Connection = {
+  simulateCount?: (body: string) => Promise<string>;
   principal?: string;
   ledger: ReadLedger;
   send: Provider;
@@ -60,6 +67,7 @@ type Step = {
   slot: string;
   state: string;
   reserved: number;
+  count?: { input: number; allWrites: number };
   usage?: number;
   response?: string;
   seal?: string;
@@ -170,6 +178,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   const { ledger, send, funding } = connection;
 
   const { limits, cap } = plan.scope;
+  check(
+    !!terms.counting === !!connection.simulateCount,
+    'Missing or unexpected counting installation',
+  );
   check(terms.mode === 'simulation', 'Reference processing is not activated');
   const file = (name: string) => join(config.root, 'study-' + name + '.json');
   const auth = file('grant');
@@ -253,6 +265,67 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       if (!prior) check(body === task.quote.payload_sha256, 'Changed initial request');
       const taskId = hash([plan.digest, slot, body, step.context ?? null]);
       const operation = sha(JSON.stringify([plan.scope.version, task.original, terms.pin, side]));
+      // A count uses its own durable one-shot claim, even though it cannot
+      // release money. Never count a challenge before the actual seals and
+      // coverage gate. A crash after the claim cannot mint another attempt.
+      const countScope = {
+        grant: hash(r),
+        task: taskId,
+        start: r.time,
+        expires: Math.min(
+          expires,
+          Date.UTC(new Date(r.time).getUTCFullYear(), new Date(r.time).getUTCMonth() + 1, 1),
+        ),
+      };
+      let counted: CountReceipt | undefined;
+      if (connection.simulateCount) {
+        const claimPath = file(slot + '-count-claim'),
+          resultPath = file(slot + '-count');
+        const { payload, binding: countBinding } = countProjection(wire);
+        if (!prior) check(hash(task.count) === hash(countBinding), 'Count request drift');
+        const claim = { scope: countScope, binding: countBinding };
+        const savedClaim = await existing<typeof claim>(claimPath);
+        counted = await existing<CountReceipt>(resultPath);
+        if (!savedClaim) {
+          // A lost claim is not evidence of an unsent request. Look for
+          // independent traces before creating the only allowed attempt.
+          check(
+            !counted &&
+              Date.now() < countScope.expires &&
+              !(await existing(file(slot + '-count-raw'))) &&
+              !(await existing(file(slot + '-request'))) &&
+              !(await statement()).transactions.some((t) => t.id === operation),
+            'Foreign, missing or expired count',
+          );
+          await custody(r);
+          // Exclusive create is intentional. A partial claim also fails closed.
+          const handle = await open(claimPath, 'wx', 0o600);
+          try {
+            await handle.writeFile(JSON.stringify(claim));
+            await handle.sync();
+          } finally {
+            await handle.close();
+          }
+          check(Date.now() < countScope.expires, 'Expired before count');
+          const raw = await connection.simulateCount(payload);
+          await preserve(file(slot + '-count-raw'), { claim: hash(claim), raw });
+          counted = await preserve(resultPath, simulatedCount(wire, countScope, raw, Date.now()));
+        }
+        check(
+          counted &&
+            hash(await existing(claimPath)) === hash(claim) &&
+            hash(await existing(file(slot + '-count-raw'))) ===
+              hash({ claim: hash(claim), raw: counted.raw }),
+          'Missing or uncertain count. No retry.',
+        );
+        // A settled generation may reopen after expiry. A saved count alone
+        // never extends the time to dispatch a new request.
+        verifyCount(wire, countScope, counted, counted.at);
+        records.set(claimPath, hash(claim));
+        records.set(resultPath, hash(counted));
+        records.set(file(slot + '-count-raw'), hash({ claim: hash(claim), raw: counted.raw }));
+        step.count = { input: counted.input, allWrites: counted.allWrites };
+      }
       const base = makeReservation(
         wire,
         operation,
@@ -261,7 +334,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           project: terms.project,
           run: plan.digest,
           plan_sha256: taskId,
-          permission_receipt_sha256: hash([hash(r), taskId]),
+          permission_receipt_sha256: hash([hash(r), taskId, ...(counted ? [counted.digest] : [])]),
           expires_utc: terms.expires,
           product_micro_usd: limits.product,
           lifetime_micro_usd: limits.lifetime,
@@ -269,7 +342,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           run_micro_usd: cap,
           request_micro_usd: task.quote.amount,
           credits_micro_usd: Math.min(limits.lifetime, r.initial.committed_micro_usd + r.credits),
-          input_token_budget: wire.context - wire.output_limit,
+          input_token_budget:
+            task.model === researchModel
+              ? wire.context - wire.output_limit
+              : task.quote.input_limit,
         },
         r.time,
       );
@@ -277,7 +353,11 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         task.model !== researchModel
           ? {
               ...base,
-              research: { version: referencePolicy as typeof referencePolicy, model: task.model },
+              research: {
+                version: referencePolicy as typeof referencePolicy,
+                model: task.model,
+                ...(counted ? { count: { digest: counted.digest, input: counted.input } } : {}),
+              },
               estimate_micro_usd: task.quote.estimate_micro_usd,
             }
           : base;
@@ -288,6 +368,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         slot,
         match,
         context: step.context ?? null,
+        ...(counted ? { count: counted.digest } : {}),
         body: wire.payload,
       };
       await preserve(file(slot + '-request'), request);
@@ -316,7 +397,8 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           tail.length === complete.length + Number(!!found) && Date.now() < entry.expires,
           'Authorization expired or journal changed',
         );
-        if (side !== 'C') await custody(r);
+        if (counted) verifyCount(wire, countScope, counted, Date.now());
+        if (side !== 'C' || counted) await custody(r);
         const available = await funding();
         check(
           Number.isSafeInteger(available) && available >= task.quote.amount,
@@ -348,6 +430,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         try {
           step.state = 'dispatch';
           check(Date.now() < entry.expires, 'Expired');
+          if (counted) {
+            await custody(r);
+            verifyCount(wire, countScope, counted, Date.now());
+          }
           const raw = await send(wire.payload, ticket, entry.expires, taskId);
           reply = await preserve(rawPath, { raw, task: taskId, sha256: sha(raw) });
         } catch {
@@ -397,6 +483,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       records.set(file(slot + '-settled'), hash(settlement));
       step.usage = amount;
       step.response = reply.sha256;
+      check(
+        !counted || counted.input === input_tokens,
+        'Count and settled input disagree. Investigate before continuing.',
+      );
       const output = (() => {
         try {
           return readStudyOutput(reply.raw, task.pages, side, wire);
@@ -646,6 +736,7 @@ export type ReferenceStudy = Awaited<ReturnType<typeof createStudy>>;
 // The application binds a private installation, authenticated owner and
 // freshly vouched included-only funds. No supplied field grants live access.
 export type ResearchInstallation = {
+  simulateCount?: (body: string) => Promise<string>;
   owner: string;
   project: string;
   installation: string;
@@ -671,10 +762,11 @@ export function windowsReferenceStudy(options: StudyOptions, session: ResearchIn
       session.installation === terms.transition,
     'Unbound Windows study',
   );
-  const ledgerRoot = join(root, 'research-v1');
+  const ledgerRoot = join(root, 'research-v2');
   return createStudy(options, {
     ledger: fileResearchLedger(ledgerRoot),
     principal: session.owner,
+    ...(session.simulateCount ? { simulateCount: session.simulateCount } : {}),
     funding: async () => {
       // Require a new attestation at each decision, including on resume.
       const since = Date.now();
@@ -697,7 +789,7 @@ export function windowsReferenceStudy(options: StudyOptions, session: ResearchIn
     send: async (payload, ticket, expires, plan) => {
       // Drive the native one-shot worker guard before the fake transport. This
       // action cannot execute the credential or network branch, even on error.
-      const input = { intent: 'simulation.research.v1', payload, ticket, expires, plan, root };
+      const input = { intent: 'simulation.research.v2', payload, ticket, expires, plan, root };
       const approved = await new Promise<boolean>((done) => {
         const child = spawn(
           'pwsh',

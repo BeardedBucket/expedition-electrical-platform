@@ -1,7 +1,7 @@
 // Source and planning assumptions: docs/REFERENCE_PREPARATION.md.
 // Rates in nano-USD per token. Neither registration nor a planning ceiling
 // authorizes any spend. The pilot and historical discovery keep their own book.
-export const referencePolicy = 'research.standard.2026-12-28.v1';
+export const referencePolicy = 'research.standard.2026-12-28.v2';
 export const researchMaximum = 25_000_000;
 export const selected = {
   A: 'gpt-6.2-sol',
@@ -11,14 +11,16 @@ export const selected = {
 export const longThreshold = 272_000;
 export const capabilities = {
   'gpt-6.2-sol': {
-    context: 1050000,
+    context: 1_050_000,
+    maxInput: 922_000,
     maxOutput: 128000,
     efforts: ['high'],
     standard: [2000, 100, 2500, 5000, 10000],
     long: [4000, 200, 5000, 10000, 15000],
   },
   'gpt-6.3-astra': {
-    context: 1050000,
+    context: 1_050_000,
+    maxInput: 922_000,
     maxOutput: 128000,
     efforts: ['high', 'xhigh'],
     standard: [8000, 400, 10000, 20000, 40000],
@@ -29,6 +31,27 @@ export function capability(model: string) {
   if (!Object.hasOwn(capabilities, model)) throw Error('Unsupported research model');
   return capabilities[model as keyof typeof capabilities];
 }
+// These limits constrain different quantities. Never price input using total
+// context or let spare output capacity increase the input allowance.
+export type TokenWindow = { maxInput: number; maxOutput: number; context: number };
+export function fitsWindow(limits: TokenWindow, input: number, output: number) {
+  return (
+    [input, output, limits.maxInput, limits.maxOutput, limits.context].every(
+      (n) => Number.isSafeInteger(n) && n > 0,
+    ) &&
+    input <= limits.maxInput &&
+    output <= limits.maxOutput &&
+    input <= limits.context - output
+  );
+}
+export function maximumInput(model: string, output: number) {
+  const limits = capability(model);
+  const max = Math.min(limits.maxInput, limits.context - output);
+  if (!fitsWindow(limits, max, output)) throw Error('Unsupported research allowance');
+  return max;
+}
+// Keep price evaluation defined beyond the operational limits. An overrun
+// must still be measured and quarantined by accounting, never discarded.
 export type CacheCounts = { reads: number; shortWrites: number; extendedWrites: number };
 export const uncached = { reads: 0, shortWrites: 0, extendedWrites: 0 };
 export function researchCost(model: string, input: number, output: number, cache: CacheCounts) {

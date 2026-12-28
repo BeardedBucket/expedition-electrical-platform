@@ -66,7 +66,7 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
 // Different purpose, different directory, same append-only transaction guards.
 // A research book must never migrate or open a pilot ledger.
 export function fileResearchLedger(path: string) {
-  if (basename(resolve(path)) !== 'research-v1') throw Error('Dedicated research journal required');
+  if (basename(resolve(path)) !== 'research-v2') throw Error('Dedicated research journal required');
   return journal(path, undefined, referencePolicy);
 }
 function journal(path: string, rehearsalSeal?: string, study?: typeof referencePolicy) {

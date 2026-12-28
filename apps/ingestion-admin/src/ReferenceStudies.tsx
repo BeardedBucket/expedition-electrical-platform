@@ -253,7 +253,8 @@ export function ReferenceStudies() {
                 'Publication',
                 'Pass',
                 'Model',
-                'Input / output limits',
+                'Input limit / planned output cap',
+                'Simulated input count',
                 'Estimate',
                 'Maximum',
                 'State',
@@ -275,6 +276,10 @@ export function ReferenceStudies() {
                 <td>
                   {x.quote.input_limit} / {x.quote.output_limit}
                 </td>
+                <td>
+                  {s.steps[i]?.count?.input ??
+                    (x.template ? 'Requires both sealed readings' : 'Unmeasured')}
+                </td>
                 <td>{dollars(x.quote.estimate_micro_usd)}</td>
                 <td>{dollars(x.quote.amount)}</td>
                 <td>{s.steps[i]?.state ?? 'Waiting'}</td>
@@ -290,6 +295,29 @@ export function ReferenceStudies() {
           <pre>{JSON.stringify(scope, null, 2)}</pre>
         </details>
       </details>
+      {scope.tariff && (
+        <div>
+          {Object.entries(scope.tariff.capabilities).map(([model, c]) => (
+            <p key={model}>
+              {model} · {c.maxInput.toLocaleString('en-US')} maximum input ·{' '}
+              {c.maxOutput.toLocaleString('en-US')} maximum output including reasoning ·{' '}
+              {c.context.toLocaleString('en-US')} total context
+            </p>
+          ))}
+          <p>
+            Counting is separate from generation.{' '}
+            {scope.terms.counting ? 'Simulate counts for each complete request. ' : ''}Counts cannot
+            lower reservations or establish inventory completeness.
+          </p>
+          <p>
+            Next whole reservation ·{' '}
+            {s.steps.filter((x) => x.seal).length === scope.tasks.length
+              ? 'No remaining request'
+              : dollars(scope.tasks[s.steps.filter((x) => x.seal).length]!.quote.amount)}
+            . Funding and authority are checked before dispatch.
+          </p>
+        </div>
+      )}
       {!scope.completionCovered && (
         <p>
           Full reservations total {dollars(scope.total)}. Completion is uncertain. Stop before a

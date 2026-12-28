@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import { countProjection, countEndpoint } from './reference-count.js';
 import { exposure, sha } from './accounting.js';
 import {
   longThreshold,
+  fitsWindow,
   capability,
   referencePolicy,
   researchMaximum,
@@ -24,6 +26,7 @@ export type Terms = {
   transition: string;
   models: { A: string; B: string; efforts?: { A: string; B: string; C: string } };
   mode: 'simulation' | 'included';
+  counting?: 'simulation';
 };
 type Item = {
   identity: { manufacturer: string; model: string; part: string | null };
@@ -275,6 +278,7 @@ export function referenceWire(
     output_rate: caps?.long[4] ?? 1250,
     payload: JSON.stringify(wire),
   };
+  if (caps && !fitsWindow(caps, bound, output)) throw Error('Research model limits exceeded');
   if (Buffer.byteLength(plan.payload) > 32 * 1024 * 1024) throw Error('Document wire too large');
   return plan;
 }
@@ -288,6 +292,11 @@ export function referenceSchedule(source: Materials, t: Terms) {
   )
     throw Error('Invalid study terms');
   const current = terms.models.A !== researchModel || terms.models.B !== researchModel;
+  if (
+    terms.counting !== undefined &&
+    (!current || terms.mode !== 'simulation' || terms.counting !== 'simulation')
+  )
+    throw Error('Counting is offline only');
   if (current) {
     const { A, B, efforts } = terms.models;
     if (
@@ -340,6 +349,7 @@ export function referenceSchedule(source: Materials, t: Terms) {
         original: item.sha256,
         pages: item.pages,
         effort: terms.models.efforts?.[side] ?? 'none',
+        count: current && side !== 'C' ? countProjection(plan).binding : null,
         allowance: current ? sizing(item.pages, side === 'C') : null,
         allWrites: current
           ? researchCost(plan.model, plan.input_bound, plan.output_limit, {
@@ -364,7 +374,7 @@ export function referenceSchedule(source: Materials, t: Terms) {
   )
     throw Error('Study exceeds shared ceiling');
   const scope = {
-    version: current ? 'reference.responses.v4' : 'reference.simulation.v3',
+    version: current ? 'reference.responses.v5' : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,
@@ -402,6 +412,34 @@ export function referenceSchedule(source: Materials, t: Terms) {
 }
 export type Schedule = ReturnType<typeof referenceSchedule>;
 
+// Count-only consent has its own identity. No template, generation permission,
+// provider secret or unrelated publication goes into an individual count.
+export function initialCounts(source: Materials, terms: Terms) {
+  const schedule = referenceSchedule(source, terms);
+  const initial = schedule.scope.tasks
+    .filter((t) => !t.template)
+    .map((t) => {
+      if (!t.count) throw Error('Missing initial count binding');
+      return { key: t.key, side: t.side, original: t.original, request: t.count };
+    });
+  if (initial.length !== 4) throw Error('Incomplete first-read set');
+  const scope = {
+    version: 'research.count-only.v1',
+    project: terms.project,
+    expires: terms.expires,
+    pin: terms.pin,
+    generationPlan: schedule.digest,
+    destination: countEndpoint,
+    initial,
+    attemptsPerInput: 1,
+    retries: 0,
+    maximumMicroUsd: 0,
+    authorized: false,
+    generation: false,
+  };
+  return { scope, digest: hash(scope) };
+}
+
 export function readStudyOutput(raw: string, pages: number, side: Side, wire?: ProviderPlan) {
   const body = uniqueResponse(raw);
   const modern = wire && wire.model !== researchModel;
@@ -423,6 +461,9 @@ export function readStudyOutput(raw: string, pages: number, side: Side, wire?: P
       body.output.length < 2 ||
       (body.input_transformations != null &&
         (!Array.isArray(body.input_transformations) || body.input_transformations.length)) ||
+      !fitsWindow(capability(wire.model), body.usage?.input_tokens, wire.output_limit) ||
+      !fitsWindow(capability(wire.model), body.usage?.input_tokens, body.usage?.output_tokens) ||
+      body.usage.total_tokens !== body.usage.input_tokens + body.usage.output_tokens ||
       body.usage?.output_tokens > wire.output_limit ||
       body.usage?.total_tokens > wire.context ||
       !body.usage?.output_tokens_details?.reasoning_tokens

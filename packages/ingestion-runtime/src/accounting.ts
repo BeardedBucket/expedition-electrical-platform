@@ -2,6 +2,9 @@ import {
   referencePolicy,
   researchMaximum,
   capability,
+  capabilities,
+  maximumInput,
+  fitsWindow,
   researchCost,
   type CacheCounts,
 } from './reference-policy.js';
@@ -57,7 +60,21 @@ export function exposure(plan: ProviderPlan) {
       meter.input_tokens + meter.overhead_tokens !== input_bound)
   )
     throw Error('Unbound input meter');
-  const input_limit = meter ? input_bound : context;
+  const research = Object.hasOwn(capabilities, plan.model) ? capability(plan.model) : undefined;
+  if (
+    research &&
+    (meter ||
+      context !== research.context ||
+      !fitsWindow(research, input_bound, output_limit) ||
+      input_rate !== research.long[2] ||
+      output_rate !== research.long[4])
+  )
+    throw Error('Invalid research exposure');
+  const input_limit = research
+    ? maximumInput(plan.model, output_limit)
+    : meter
+      ? input_bound
+      : context;
   const pricing = hash([
     plan.provider,
     plan.model,
@@ -72,7 +89,11 @@ export function exposure(plan: ProviderPlan) {
     output_rate,
     input_limit,
     output_limit,
-    basis: meter ? ('enforced_request' as const) : ('context_fallback' as const),
+    basis: research
+      ? ('model_input_maximum' as const)
+      : meter
+        ? ('enforced_request' as const)
+        : ('context_fallback' as const),
     // An advisory wire allowance plus the complete output limit is a
     // planning scenario. It cannot substitute for the enforced exposure.
     estimate_micro_usd: charge(plan, input_bound, output_limit),
@@ -89,7 +110,11 @@ type Limits = {
   credits: number;
 };
 export type Reservation = Quote & {
-  research?: { version: typeof referencePolicy; model: string };
+  research?: {
+    version: typeof referencePolicy;
+    model: string;
+    count?: { digest: string; input: number };
+  };
   key: string;
   plan: string;
   permission: string;
@@ -224,7 +249,9 @@ const check = (r: Reservation) => {
       r.limits.lifetime,
       r.limits.credits,
     ].every(positive) ||
-    !['context_fallback', 'enforced_request'].includes(r.basis) ||
+    !(r.research
+      ? r.basis === 'model_input_maximum'
+      : ['context_fallback', 'enforced_request'].includes(r.basis)) ||
     r.amount !== charge(r, r.input_limit, r.output_limit) ||
     !positive(r.estimate_micro_usd) ||
     r.estimate_micro_usd > r.amount ||
@@ -332,7 +359,12 @@ export class AccountingBook {
         if (!r.research || r.research.version !== referencePolicy) return 'budget';
         const c = capability(r.research.model);
         if (
-          r.input_limit !== c.context ||
+          !fitsWindow(c, r.input_limit, r.output_limit) ||
+          (r.research.count !== undefined &&
+            (!digest(r.research.count.digest) ||
+              !fitsWindow(c, r.research.count.input, r.output_limit))) ||
+          r.input_limit !== maximumInput(r.research.model, r.output_limit) ||
+          r.input_budget !== r.input_limit ||
           r.input_rate !== c.long[2] ||
           r.output_rate !== c.long[4] ||
           r.output_limit > c.maxOutput ||
@@ -468,6 +500,8 @@ export class AccountingBook {
       }
       const cost = settledCharge(r, event);
       if (
+        (r.research &&
+          !fitsWindow(capability(r.research.model), event.input_tokens, r.output_limit)) ||
         event.input_tokens > Math.min(r.input_budget, r.input_limit) ||
         event.output_tokens > r.output_limit ||
         cost > r.amount
