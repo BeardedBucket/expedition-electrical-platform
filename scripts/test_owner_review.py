@@ -198,6 +198,101 @@ class OwnerReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, pattern):
                 self.verify()
 
+    def test_compact_alias_preserves_pointer_and_direct_link_offline(self):
+        from owner_review import compact, logical_members, parse_json
+        self.evidence('evidence/alias.json', parse_json(self.entries['evidence/facts.json']))
+        # Make the two sources byte-identical, not merely equal objects.
+        self.entries['evidence/facts.json'] = self.entries['evidence/alias.json']
+        self.data['artifacts'][0]['origin'].update(bytes=len(self.entries['evidence/facts.json']),
+                                                   sha256=digest(self.entries['evidence/facts.json']))
+        self.data['sections'][0]['path'] = 'evidence/alias.json'
+        expected = (self.head, self.tree)
+        def reduce(entries):
+            entries.pop(MANIFEST)
+            packed = compact(entries, expected)
+            entries.clear()
+            entries.update(packed)
+        self.pack(reduce)
+        self.assertEqual(self.verify()['content_references'], 1)
+        with ZipFile(self.folder / ZIP) as z:
+            entries = {n: z.read(n) for n in z.namelist()}
+        self.assertNotIn('evidence/alias.json', entries)
+        manifest = parse_json(entries[MANIFEST])
+        self.assertEqual(logical_members(entries, manifest, expected)['evidence/alias.json'],
+                         entries['evidence/facts.json'])
+        alias = next(x for x in manifest['members'] if 'stored_as' in x)
+        for target in ['../outside', 'evidence/alias.json', 'continuation/resume.md']:
+            alias['stored_as'] = target
+            with self.assertRaises(ValueError):
+                logical_members(entries, manifest, expected)
+
+    def test_compact_shared_payload_corruption_is_detected(self):
+        from owner_review import compact
+        def corrupt(entries):
+            entries.pop(MANIFEST)
+            stored = compact(entries, (self.head, self.tree))
+            stored['evidence/facts.json'] = b'{}'
+            entries.clear()
+            entries.update(stored)
+        self.pack(corrupt)
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_cleanup_requires_verified_successor_and_recovers_only_bound_interruption(self):
+        import owner_delivery as deliveries
+        import os
+        import shutil
+        self.pack()
+        repo = self.folder.parent / 'repository'
+        repo.mkdir()
+        runs = repo.parent / 'review-archive' / 'runs'
+        old, new, work = [runs / ('pr91-' + k) for k in ['old', 'new', 'work']]
+        work.mkdir(parents=True)
+        for run in [old, new]:
+            shutil.copytree(self.folder, run / 'handoff')
+            receipt = verify(run / 'handoff', (self.head, self.tree))
+            (run / 'PACKAGE_READBACK.json').write_bytes(json_bytes(receipt))
+        os.utime(old / 'handoff' / ZIP, (5, 5))
+        (old / 'keep').write_text('original')
+        with patch('owner_delivery.recoverable'):
+            info = deliveries.inventory(repo, work, new.name, {})
+            self.assertEqual(len(info['eligible']), 1)
+            pin = digest(json_bytes(info))
+            (work / 'DELIVERIES.json').write_bytes(json_bytes(info))
+            with patch('owner_delivery.verify', side_effect=ValueError):
+                with self.assertRaises(ValueError):
+                    deliveries.apply(repo, work, pin)
+            self.assertEqual(len(list((old / 'handoff').iterdir())), 2)
+            unlink = Path.unlink
+            def stop(path):
+                if path.name == MARKDOWN:
+                    raise OSError('interruption')
+                unlink(path)
+            with patch.object(Path, 'unlink', stop):
+                with self.assertRaises(OSError):
+                    deliveries.apply(repo, work, pin)
+            self.assertFalse((old / 'handoff' / ZIP).exists())
+            self.assertTrue((old / 'handoff' / MARKDOWN).exists())
+            self.assertEqual(deliveries.apply(repo, work, pin)['files'], 2)
+            self.assertTrue((old / 'keep').exists())
+            self.assertTrue((new / 'handoff' / ZIP).is_file())
+            self.assertFalse(any((old / 'handoff').iterdir()))
+
+    def test_cleanup_rejects_ambiguous_or_changed_pairs(self):
+        import owner_delivery as deliveries
+        self.pack()
+        for name in ['../pr91-old', 'pr91-old/handoff', 'pr91-old.', 'pr91-/']:
+            with self.assertRaises(ValueError):
+                deliveries.inside(self.folder.parent, name)
+        expected = {n: deliveries.file_id(self.folder / n) for n in (MARKDOWN, ZIP)}
+        (self.folder / 'extra').write_text('protected')
+        with self.assertRaises(ValueError):
+            deliveries.check_files(self.folder.parent, expected)
+        (self.folder / 'extra').unlink()
+        (self.folder / ZIP).write_bytes(b'altered')
+        with self.assertRaises(ValueError):
+            deliveries.check_files(self.folder.parent, expected)
+
     def test_writer_validates_staged_pair_and_refuses_an_existing_handoff(self):
         checkout = self.folder.parent / 'repository'
         checkout.mkdir()

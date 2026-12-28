@@ -185,3 +185,7 @@ Require shared per-request admission for research, targeted interpretation, inde
 ## Publication-First Product Family Ingestion and Consolidated Review
 
 This permanent architecture requirement is the next development round immediately after the independent discovery experiment has been sealed and scored. Freeze the existing independent discovery scorecard v1 and all eight historical requests throughout the experiment. Keep its results interpretable by deferring the ingestion change until then. Prepare one retained publication and edition across its exact product family, retain each variant's evidence and conditions, and present shared findings and exceptions together for explicit scoped review. Prove no cross-model borrowing, authority transfer or loss of independent decisions. Preserve one integrated milestone gate.
+
+### Provider-counted risk and delivery custody
+
+Version 7 keeps strict maximum reservations by default and adds separately consented simulated counted risk. Recheck shared financial limits, actual usage, active-reservation advisories and independently recoverable handoffs. Live authority remains zero. Publication-First Product Family Ingestion and Consolidated Review remains immediately after sealed and scored independent discovery.

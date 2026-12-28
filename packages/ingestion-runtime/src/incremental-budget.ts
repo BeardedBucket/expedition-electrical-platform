@@ -119,8 +119,9 @@ export function financialPosition(
     expires: f.expires,
     until: e.until,
     thresholdPercent,
-    advisory:
-      BigInt(charged - runHeld) * 100n >= BigInt(e.authorization) * BigInt(thresholdPercent),
+    // charged already includes this run's unsettled liabilities once. Quotes
+    // are outside the book, including during the pre-count affordability check.
+    advisory: BigInt(charged) * 100n >= BigInt(e.authorization) * BigInt(thresholdPercent),
   };
 }
 export type BudgetPosition = ReturnType<typeof financialPosition>;

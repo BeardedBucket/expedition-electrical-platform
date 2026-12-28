@@ -322,7 +322,7 @@ def record_blind_freeze(checkout, run, settings_path, products, scenarios, built
             'inventory': {key: {'files': len(v['files']), 'sha256': v['sha256']} for key, v in inventories.items()}}
 
 
-def validate_payloads(entries, expected):
+def validate_payloads(entries, expected, direct=None):
     data = parse_json(entries[DATA])
     require(data['version'] == 'owner-review.v2' and identity(data) == expected,
             'Stale review data or unsupported version')
@@ -395,7 +395,10 @@ def validate_payloads(entries, expected):
                 elif part != '.':
                     require(part, f'Nonportable link {link}')
                     parts.append(part)
-            reference(filename('/'.join(parts)), unquote(url.fragment))
+            target = filename('/'.join(parts))
+            if direct is not None:
+                direct.add(target)
+            reference(target, unquote(url.fragment))
     return {'evidence_paths_checked': destinations, 'json_pointers_checked': pointers,
             'attributed_payloads': len(artifacts), 'checkpoints': len(checkpoints), 'status': status,
             **blind}
@@ -404,6 +407,56 @@ def validate_payloads(entries, expected):
 def receipt(path):
     body = ordinary_file(path).read_bytes()
     return {'path': str(path), 'bytes': len(body), 'sha256': digest(body)}
+
+
+def compact(entries, expected):
+    """Keep navigable files physical. All other logical members can share exact bytes."""
+    pinned = set(ROOT_FILES)
+    validate_payloads(entries, expected, pinned)
+    pinned.update(n for n in entries if n.endswith('.md') or n.startswith('evidence/readers/'))
+    by_content, rows, stored = {}, [], {}
+    # Pick a readable canonical name, preferring directly linked members.
+    for name in sorted(entries, key=lambda s: (s not in pinned, s)):
+        body = entries[name]
+        key = digest(body)
+        row = dict(path=name, bytes=len(body), sha256=key)
+        target = by_content.setdefault(key, name)
+        if name in pinned or name == target or stored[target] != body:
+            stored[name] = body
+        else:
+            row['stored_as'] = target
+        rows.append(row)
+    stored[MANIFEST] = json_bytes(dict(version='owner-review.manifest.v3', head=expected[0],
+                                      tree=expected[1], members=sorted(rows, key=lambda r: r['path'])))
+    return stored
+
+
+def logical_members(entries, manifest, expected):
+    """Resolve one hop inside this ZIP only, including conventional v2 archives."""
+    version = manifest['version']
+    require(version in ('owner-review.manifest.v2', 'owner-review.manifest.v3') and
+            identity(manifest) == expected, 'Stale manifest or unsupported version')
+    listed = manifest['members']
+    names = [filename(row['path']) for row in listed]
+    paths = {name.lower() for name in names}
+    require(len(paths) == len(names) and MANIFEST not in names and
+            not any('/'.join(n.split('/')[:i]) in paths for n in paths
+                    for i in range(1, len(n.split('/')))), 'Duplicate or shadowed logical member')
+    physical = {r['path'] for r in listed if 'stored_as' not in r}
+    require(physical == set(entries) - {MANIFEST}, 'Manifest inventory differs from ZIP')
+    logical = {}
+    for row in listed:
+        name = row['path']
+        target = row.get('stored_as', name)
+        require(target in physical and ('stored_as' not in row or (
+            version == 'owner-review.manifest.v3' and name != target and
+            name not in ROOT_FILES and not name.startswith('evidence/readers/') and
+            not name.endswith('.md'))), 'Invalid content reference')
+        body = entries[target]
+        require(type(row['bytes']) is int and (len(body), digest(body)) == (row['bytes'], row['sha256']),
+                f'Member size or SHA-256 differs: {name}')
+        logical[name] = body
+    return logical
 
 
 def verify(folder, expected):
@@ -424,18 +477,14 @@ def verify(folder, expected):
         entries = {name: packed.read(name) for name in names}
     require(entries[MARKDOWN] == markdown.read_bytes(), 'Standalone Markdown differs')
     manifest = parse_json(entries[MANIFEST])
-    require(manifest['version'] == 'owner-review.manifest.v2' and identity(manifest) == expected,
-            'Stale manifest or unsupported version')
-    listed = manifest['members']
-    require(len(listed) == len(names) - 1 and {r['path'] for r in listed} == set(names) - {MANIFEST},
-            'Manifest inventory differs from ZIP')
-    for row in listed:
-        body = entries[row['path']]
-        require((len(body), digest(body)) == (row['bytes'], row['sha256']),
-                f'Member size or SHA-256 differs: {row["path"]}')
+    logical = logical_members(entries, manifest, expected)
+    direct = set()
+    checks = validate_payloads(logical, expected, direct)
+    require(direct <= entries.keys(), 'Markdown link needs a physical member')
     return {'head': expected[0], 'tree': expected[1], 'members': len(names),
-            'member_hashes_checked': len(listed), 'markdown_identical': True,
-            **validate_payloads(entries, expected), 'files': [receipt(markdown), receipt(archive)]}
+            'logical_members': len(logical) + 1, 'content_references': len(logical) + 1 - len(names),
+            'member_hashes_checked': len(logical), 'markdown_identical': True,
+            **checks, 'files': [receipt(markdown), receipt(archive)]}
 
 
 def build(checkout, run, plan_path):
@@ -475,10 +524,7 @@ def build(checkout, run, plan_path):
         artifacts.append({'path': name, 'head': row['head'], 'tree': row['tree'], 'origin': origin})
     entries[DATA] = json_bytes({k: v for k, v in plan.items() if k not in ('artifacts', 'markdown')} |
                                {'artifacts': artifacts, 'version': 'owner-review.v2'})
-    entries[MANIFEST] = json_bytes({'version': 'owner-review.manifest.v2', 'head': expected[0],
-                                   'tree': expected[1], 'members': [
-                                       {'path': name, 'bytes': len(body), 'sha256': digest(body)}
-                                       for name, body in sorted(entries.items())]})
+    entries = compact(entries, expected)
     final = run / 'handoff'
     # Verify before reserving the public pair. The exclusive mkdir and writes
     # protect earlier handoffs. Only this invocation's partial pair is removed.

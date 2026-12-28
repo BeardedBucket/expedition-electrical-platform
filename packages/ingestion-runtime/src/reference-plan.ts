@@ -7,6 +7,9 @@ import {
   longThreshold,
   fitsWindow,
   capability,
+  countedPolicy,
+  defaultPaddingPercent,
+  padding,
   referencePolicy,
   researchMaximum,
   researchCost,
@@ -28,6 +31,7 @@ export type Terms = {
   models: { A: string; B: string; efforts?: { A: string; B: string; C: string } };
   mode: 'simulation' | 'included';
   counting?: 'simulation';
+  countedRisk?: { policy: typeof countedPolicy; paddingPercent?: number };
   advisoryPercent?: number;
 };
 type Item = {
@@ -299,6 +303,18 @@ export function referenceSchedule(source: Materials, t: Terms) {
     (!current || terms.mode !== 'simulation' || terms.counting !== 'simulation')
   )
     throw Error('Counting is offline only');
+  if (terms.countedRisk !== undefined) {
+    if (
+      !current ||
+      !terms.counting ||
+      terms.countedRisk?.policy !== countedPolicy ||
+      Object.keys(terms.countedRisk).some((k) => k !== 'policy' && k !== 'paddingPercent')
+    )
+      throw Error('Invalid counted risk scope');
+    terms.countedRisk.paddingPercent = padding(
+      terms.countedRisk.paddingPercent ?? defaultPaddingPercent,
+    );
+  }
   if (current) {
     const { A, B, efforts } = terms.models;
     if (
@@ -372,7 +388,7 @@ export function referenceSchedule(source: Materials, t: Terms) {
     throw Error('Request exceeds independent limit');
   const scope = {
     advisoryPercent: threshold(terms.advisoryPercent ?? defaultAdvisory),
-    version: current ? 'reference.responses.v6' : 'reference.simulation.v3',
+    version: current ? 'reference.responses.v7' : 'reference.simulation.v3',
     tariff: current
       ? { version: referencePolicy, capabilities, threshold: longThreshold, cache: 'implicit 30m' }
       : null,

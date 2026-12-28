@@ -4,7 +4,7 @@ Before returning work to the owner, create a fresh run under
 `review-archive/runs/<run>/`. Put exactly `OWNER_REVIEW.md` and
 `OWNER_REVIEW.zip` under that run's `handoff/`. Keep build plans, work files
 and receipts elsewhere in the run. Use a distinct run even for a blocker,
-decision request or recovery of a previous return. Keep all previous runs.
+decision request or recovery of a previous return. Keep previous runs. Apply the delivery-only exception below.
 
 Start the Markdown title with `# INCOMPLETE ` while any milestone obligation
 remains open. A handoff records the current scope and resume state. The
@@ -162,8 +162,25 @@ Include the current version pin, before and after workload, excluded or disputed
 
 For automated studies include the pinned deployment and schedule, original reader packets, disclosure screen, first score strata, same-product continuation proof, scope and cost controls, raw disposition, exception and sample decisions, and a reproducible fictional operator demonstration. Keep simulated and actual activity separate. Record every unperformed stage and outstanding permission. Keep subscription and discovery proposals historical. Exclude session secrets, browser profiles and live journals.
 
-For v6 supply the planning tariff, request/template hashes, per-request and aggregate reservations, input and output assumptions, cache sensitivity, worst-case stop point, remaining included funding and exact external prerequisites. Keep the historical nano comparison distinct. Demonstrate the built host, Windows guard, ordered same-product replay, coverage resolution and adverse stops. Include all affected and independent proof results. Retain private research custody outside Git.
+For v7 supply the planning tariff, request/template hashes, per-request and aggregate reservations, input and output assumptions, cache sensitivity, worst-case stop point, remaining included funding and exact external prerequisites. Keep the historical nano comparison distinct. Demonstrate the built host, Windows guard, ordered same-product replay, coverage resolution and adverse stops. Include all affected and independent proof results. Retain private research custody outside Git.
 
 Record the model input maximum independently of context, the proposed count payload and generation hashes, measured versus simulated counts, consent, unknown challenge inputs, and independent conclusions on affordability of the next request, whole-study coverage and inventory completeness. Carry the frozen scorecard v1 and the scheduled Publication-First Product Family Ingestion and Consolidated Review round into continuation.
 
 For resumable work include the per-request exposure and any financial shortfall separately from completion forecasts. Identify observed credit period, settled prefix, retained liabilities, current and previous authority, hard limits, advisory state and next safe operation. Include the shared-pool contention proof, read-only inspection, stage interruption receipts, count and generation attempts and replayed seals. Carry all remaining holds forward without starting readers or replacing the frozen scorecard.
+
+## Delivery lifecycle
+
+At prompt startup identify the last independently verified pair, its readback receipt and every active dependency. Inspect both the build plan and working scripts for dependencies on earlier deliveries. Replace avoidable references with the retained source and its pinned digest. Retain unique records, active dependencies, frozen evidence and at least one verified resumable pair. The owner has superseded blanket retention only for redundant local delivery pairs. Keep earlier runs and their original inputs, plans, receipts, scripts and results. Never touch cloud copies.
+
+Use the following procedure for authorized PR 91 cleanup. In a fresh validated run provide RETAIN.json as a mapping of protected run names to reasons. The named keeper can be the last verified recovery point for a startup sweep of older redundant pairs. Retire that keeper only in a later sweep after independent verification of its standalone successor. The CLI validates the entire keeper again. Review the exact eligible names, source checks and protected list before applying the pinned inventory. No wildcard deletion or deletion of directories is permitted.
+
+```powershell
+python -B scripts/owner_delivery.py ../review-archive/runs/<run> --keep <verified-run> --dependencies ../review-archive/runs/<run>/RETAIN.json
+python -B scripts/owner_delivery.py ../review-archive/runs/<run> --apply-reviewed-sha256 <inventory-digest>
+```
+
+DELIVERIES.json names only earlier verified pairs with independently retained sources. A change to either hash, an extra file, a missing input, uncertain custody or a redirected path must prevent removal. Preserve the exclusive intent before removing the ZIP and then the Markdown. Rerun only with the same reviewed digest to recover an interruption. Keep RETIRED.json and report file counts, removed file bytes and every exception. Do not preserve redundant ZIP copies. Logical byte recovery on disk does not measure filesystem allocation.
+
+### Compact inspection
+
+The v3 MANIFEST.json lists logical path, uncompressed bytes and SHA-256. To read a row, open the member named by `row.get("stored_as", row["path"])` in this same ZIP and verify both length and hash. There is at most one hop. Inspect REVIEW_DATA.json for the original per-path provenance, head, tree, sections and pointers. Root documents, linked destinations, Markdown and the two clean reader packets stay directly readable. The verifier still accepts v2. Keep the conventional layout if shared storage would lose information. Prefer relevant historical controls and exact comparisons over repeated obsolete runs. Carry no prerequisite delivery archives. Verify once more using only the finished bytes and report logical and stored counts, conventional and compact lengths, all aliases, links and recovery checks.

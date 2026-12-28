@@ -360,3 +360,7 @@ For research v2 use reference.coverage before disclosure, reference.identity and
 ## Automated independent reference studies
 
 The study proof registers the isolation and continuation contract. ReferenceInventoryTest covers technical identity, printed ownership, independent quantities on the same line, sampling, counterexamples, challenge and corrected denominators. A two-reader agreement cannot change array.whole_input_isc, charger.rated_charging_power or required evidence in any family. Require the same evidence for selection, logical construction, operational comparison, terminal fit and actual installation after this research step.
+
+## Financial and delivery proofs
+
+The counting and incremental proofs cover strict fallback, padded input, cost tier selection, run commitments and pending quotes. The accounting book retains disputed metered costs even inside padding. Test an unchanged unrelated scope and changed count or rate before replay. The owner handoff tests verify independent payload and permission evidence recovery. These operational changes leave all 36 engineering families, evidence requirements and authority boundaries unchanged.

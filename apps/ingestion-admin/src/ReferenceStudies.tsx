@@ -123,6 +123,8 @@ export function ReferenceStudies() {
   const [until, changeUntil] = useState('');
   const [successor, consent] = useState(false);
   const [confirmed, confirm] = useState(false);
+  const [risk, acceptRisk] = useState(false);
+  const [counts, allowCounts] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     let active = true,
@@ -165,12 +167,17 @@ export function ReferenceStudies() {
               until: until ? Date.parse(until) : Date.parse(s.plan.scope.terms.expires),
             }
           : {}),
+        ...(intent === 'authorize' && s.plan.scope.terms.countedRisk
+          ? { acceptCountRisk: risk, authorizeCounts: counts }
+          : {}),
         confirmed: intent === 'successor' ? successor : confirmed,
         work,
         reference: s.summary?.reference,
       });
       set(value);
       consent(false);
+      acceptRisk(false);
+      allowCounts(false);
       confirm(false);
       changeAmount('');
       changeUntil('');
@@ -372,7 +379,11 @@ export function ReferenceStudies() {
                 'Input limit / planned output cap',
                 'Simulated input count',
                 'Estimate',
-                'Maximum',
+                'Strict fallback',
+                'Padded tokens',
+                'Selected reservation',
+                'Generation meter (input / output)',
+                'Usage at tariff',
                 'State',
               ].map((x) => (
                 <th key={x}>{x}</th>
@@ -398,6 +409,16 @@ export function ReferenceStudies() {
                 </td>
                 <td>{dollars(x.quote.estimate_micro_usd)}</td>
                 <td>{dollars(x.quote.amount)}</td>
+                <td>{s.steps[i]?.paddedInput ?? '—'}</td>
+                <td>
+                  {s.steps[i]?.selected === undefined ? 'Pending' : dollars(s.steps[i]!.selected!)}
+                </td>
+                <td>
+                  {s.steps[i]?.meteredInput === undefined
+                    ? '—'
+                    : s.steps[i]?.meteredInput + ' / ' + s.steps[i]?.meteredOutput}
+                </td>
+                <td>{s.steps[i]?.usage === undefined ? '—' : dollars(s.steps[i]!.usage!)}</td>
                 <td>{s.steps[i]?.state ?? 'Waiting'}</td>
               </tr>
             ))}
@@ -422,8 +443,12 @@ export function ReferenceStudies() {
           ))}
           <p>
             Counting is separate from generation.{' '}
-            {scope.terms.counting ? 'Simulate counts for each complete request. ' : ''}Counts cannot
-            lower reservations or establish inventory completeness.
+            {scope.terms.countedRisk
+              ? 'Provider-counted risk with ' +
+                scope.terms.countedRisk.paddingPercent +
+                '% padding. Actual charges could exceed the selected reservation and remaining ceiling. No enforced meter. Differences suspend the study.'
+              : 'Strict maximum input. Counts cannot lower this reservation.'}{' '}
+            Counts do not establish completeness.
           </p>
           <p>
             Proposed next maximum ·{' '}
@@ -460,7 +485,32 @@ export function ReferenceStudies() {
             {scope.terms.mode === 'simulation' ? 'simulation' : 'research study'} and confirm
             handling rights, isolated processing, retention, rates and included-only funding.
           </label>
-          <button disabled={!confirmed || pending} onClick={() => void act('authorize')}>
+          {scope.terms.countedRisk && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={counts}
+                  onChange={(e) => allowCounts(e.target.checked)}
+                />{' '}
+                I authorize the separate count disclosures, including when the strict fallback
+                cannot fit.
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={risk}
+                  onChange={(e) => acceptRisk(e.target.checked)}
+                />{' '}
+                I accept this exact padded count policy and the risk of actual usage above the
+                reservation.
+              </label>
+            </>
+          )}
+          <button
+            disabled={!confirmed || pending || (!!scope.terms.countedRisk && !(risk && counts))}
+            onClick={() => void act('authorize')}
+          >
             Authorize bounded study
           </button>
         </div>

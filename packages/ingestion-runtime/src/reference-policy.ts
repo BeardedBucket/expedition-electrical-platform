@@ -50,6 +50,36 @@ export function maximumInput(model: string, output: number) {
   if (!fitsWindow(limits, max, output)) throw Error('Unsupported research allowance');
   return max;
 }
+// The counted option is a disclosed source of residual risk, never a meter.
+// Pin the policy and permitted cache class independently of the model table.
+export const countedPolicy = 'provider-counted.30m.v1';
+export const defaultPaddingPercent = 10; // Owner's initial margin, not a confidence bound.
+export function padding(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0) throw Error('Invalid input padding');
+  return value;
+}
+export function countedExposure(
+  model: string,
+  input: number,
+  output: number,
+  percent = defaultPaddingPercent,
+) {
+  const c = capability(model);
+  if (!fitsWindow(c, input, output)) throw Error('Invalid count window');
+  const maximum = maximumInput(model, output);
+  // Integer ceiling first. Cap only at the independent physical model limit.
+  const padded = BigInt(input) * (100n + BigInt(padding(percent)));
+  const tokens = Math.min(maximum, Number((padded + 99n) / 100n));
+  const writes = (n: number) =>
+    researchCost(model, n, output, { reads: 0, shortWrites: n, extendedWrites: 0 });
+  return {
+    tokens,
+    maximum,
+    selected: writes(tokens),
+    fallback: writes(maximum),
+    observed: writes(input),
+  };
+}
 // Keep price evaluation defined beyond the operational limits. An overrun
 // must still be measured and quarantined by accounting, never discarded.
 export type CacheCounts = { reads: number; shortWrites: number; extendedWrites: number };

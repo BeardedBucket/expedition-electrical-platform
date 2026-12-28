@@ -61,11 +61,44 @@ function Confirm-AccountingTicket($ledger,$packet){
         $event.time -ge $f.expires -or $f.expires -gt $f.ends -or $event.time -ge $e.until -or $e.until -gt $entry.expires){return $false}
    }
    if($now -ge $claim.funding.until -or $now -ge $claim.funding.funds.expires){return $false}
+   # Recompute the risk price independently. The original model limit,
+   # payload and long-tier fallback remain bound even in counted mode.
+   $expectedBasis='model_input_maximum'
+   $expectedAmount=[Math]::Ceiling(($entry.input_limit * [long]$entry.input_rate + $entry.output_limit * [long]$entry.output_rate)/1000)
+   if($null -ne $entry.research.PSObject.Properties['risk']){
+     # The ticket binds every receipt field, including the tariff and
+     # generation-only settings. Hash the original JSON token, not a
+     # PowerShell reserialization that can change escaping and number types.
+     $recordPath=Join-Path $ledger ($ticket.reservation.ToString()+'.event')
+     $parsed=[System.Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($recordPath),[System.Text.Json.JsonDocumentOptions]::new())
+     try {
+       $serialized=$parsed.RootElement.GetProperty('event').GetProperty('entry').GetRawText()
+       $bound=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($serialized))).ToLowerInvariant()
+       if($bound -cne $ticket.transaction){return $false}
+     } finally {$parsed.Dispose()}
+     $risk=$entry.research.risk
+     $rc=$risk.receipt
+     if ($risk.policy -cne 'provider-counted.30m.v1' -or $risk.percent -isnot [long] -or $risk.percent -lt 0 -or
+         $rc.scope.task -cne $entry.plan -or $rc.scope.expires -ne $entry.expires -or
+         $rc.at -lt $rc.scope.start -or $rc.at -gt $reservation.time -or $rc.simulation -ne $true -or
+         $rc.binding.generation_sha256 -cne $hash -or $rc.binding.model -cne $wire.model -or
+         $rc.binding.output -ne $wire.max_output_tokens -or $rc.binding.policy -cne $entry.research.version -or
+         $rc.input -ne $entry.research.count.input -or $rc.digest -cne $entry.research.count.digest -or
+         $risk.fallback -ne $expectedAmount -or $risk.maximum -ne 922000){return $false}
+     $padded=[Math]::Min([decimal]922000,[Math]::Ceiling([decimal]$rc.input*(100+[decimal]$risk.percent)/100))
+     if($padded -ne $risk.tokens){return $false}
+     $expectedBasis='provider_counted_risk'
+     $write=2500;$outRate=10000
+     if($wire.model -ceq 'gpt-6.3-astra'){$write=10000;$outRate=40000}
+     if($padded -gt 272000){$write*=2;$outRate=$outRate*3/2}
+     $expectedAmount=[Math]::Ceiling(($padded*$write + $entry.output_limit*$outRate)/1000)
+     if($expectedAmount -ne $risk.selected){return $false}
+   }
    # This additional defense accepts only the pinned research contract.
    # The two established production intents still require their own rates.
    if ($Action -cne 'RehearseResearch' -or $entry.plan -cne $packet.plan -or
      $entry.research.version -cne 'research.standard.2026-12-28.v2' -or
-     $entry.research.model -cne $wire.model -or $entry.basis -cne 'model_input_maximum' -or
+     $entry.research.model -cne $wire.model -or $entry.basis -cne $expectedBasis -or
      # Mirror the versioned capability table independently at the process boundary.
      $entry.input_limit -ne 922000 -or $entry.input_budget -ne $entry.input_limit -or
      ($null -ne $entry.research.PSObject.Properties['count'] -and (
@@ -74,7 +107,7 @@ function Confirm-AccountingTicket($ledger,$packet){
        $entry.research.count.input -gt $entry.input_limit -or
        ($entry.research.count.input + $wire.max_output_tokens) -gt 1050000)) -or
      ($entry.input_limit + $entry.output_limit) -gt 1050000 -or
-     $entry.amount -ne [Math]::Ceiling(($entry.input_limit * [long]$entry.input_rate + $entry.output_limit * [long]$entry.output_rate)/1000) -or
+     $entry.amount -ne $expectedAmount -or
      $entry.limits.lifetime -ne 25000000 -or $entry.amount -gt 25000000 -or
      $wire.model -cnotin @('gpt-6.2-sol','gpt-6.3-astra') -or
      $wire.reasoning.effort -cne 'high' -or $wire.reasoning.context -cne 'all_turns' -or

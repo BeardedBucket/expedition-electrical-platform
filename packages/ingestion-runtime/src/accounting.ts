@@ -6,6 +6,9 @@ import {
 } from './incremental-budget.js';
 import {
   referencePolicy,
+  countedPolicy,
+  countedExposure,
+  longThreshold,
   researchMaximum,
   capability,
   capabilities,
@@ -107,6 +110,52 @@ export function exposure(plan: ProviderPlan) {
   };
 }
 type Quote = ReturnType<typeof exposure>;
+type Receipt = import('./reference-count.js').CountReceipt;
+// A permission covers the exact margin and tariff. A count by itself is
+// neither consent nor a provider-enforced generation ceiling.
+export function priceCount(receipt: Receipt, percent: number) {
+  const { model, output } = receipt.binding;
+  return {
+    policy: countedPolicy,
+    percent,
+    receipt,
+    tariff: hash([referencePolicy, capability(model), longThreshold, 'implicit 30m']),
+    ...countedExposure(model, receipt.input, output, percent),
+  };
+}
+function validCountedEntry(r: Reservation, time: number) {
+  const risk = r.research?.risk;
+  if (!risk) return r.basis !== 'provider_counted_risk';
+  const { receipt, percent } = risk;
+  const { digest: id, ...unsigned } = receipt;
+  const { scope, binding: b } = receipt;
+  const raw = JSON.parse(receipt.raw);
+  return (
+    r.basis === 'provider_counted_risk' &&
+    receipt.simulation === true &&
+    r.research?.count?.digest === id &&
+    r.research.count.input === receipt.input &&
+    digest(scope.grant) &&
+    scope.task === r.plan &&
+    scope.expires === r.expires &&
+    [scope.start, scope.expires, receipt.at].every(Number.isSafeInteger) &&
+    scope.start <= receipt.at &&
+    receipt.at <= time &&
+    time < scope.expires &&
+    raw.object === 'response.input_tokens' &&
+    raw.input_tokens === receipt.input &&
+    b.model === r.research.model &&
+    b.policy === referencePolicy &&
+    b.output === r.output_limit &&
+    b.generation_sha256 === r.payload_sha256 &&
+    digest(b.count_sha256) &&
+    hash(unsigned) === id &&
+    hash(priceCount(receipt, percent)) === hash(risk) &&
+    r.permission === hash([scope.grant, r.plan, id, countedPolicy, percent, risk.tariff]) &&
+    r.amount === risk.selected &&
+    risk.fallback === charge(r, r.input_limit, r.output_limit)
+  );
+}
 type Limits = {
   request: number;
   product: number;
@@ -115,12 +164,14 @@ type Limits = {
   lifetime: number;
   credits: number;
 };
-export type Reservation = Quote & {
+export type Reservation = Omit<Quote, 'basis'> & {
+  basis: Quote['basis'] | 'provider_counted_risk';
   incremental?: true;
   research?: {
     version: typeof referencePolicy;
     model: string;
     count?: { digest: string; input: number };
+    risk?: ReturnType<typeof priceCount>;
   };
   key: string;
   plan: string;
@@ -232,6 +283,7 @@ type Account = {
   dispute?: boolean;
   overrun?: number;
   conflict?: boolean;
+  countDispute?: boolean;
 };
 const same = (a: Settlement, b: Settlement) =>
   JSON.stringify(a.cache) === JSON.stringify(b.cache) &&
@@ -258,11 +310,11 @@ const check = (r: Reservation) => {
       r.limits.credits,
     ].every(positive) ||
     !(r.research
-      ? r.basis === 'model_input_maximum'
+      ? r.basis === (r.research.risk ? 'provider_counted_risk' : 'model_input_maximum')
       : ['context_fallback', 'enforced_request'].includes(r.basis)) ||
-    r.amount !== charge(r, r.input_limit, r.output_limit) ||
+    r.amount !== (r.research?.risk?.selected ?? charge(r, r.input_limit, r.output_limit)) ||
     !positive(r.estimate_micro_usd) ||
-    r.estimate_micro_usd > r.amount ||
+    r.estimate_micro_usd > (r.research?.risk?.fallback ?? r.amount) ||
     !/^\d{4}-\d{2}$/.test(r.period)
   )
     throw Error('Invalid reservation');
@@ -409,7 +461,13 @@ export class AccountingBook {
   private permits(r: Reservation, event: { funding?: Eligibility; time: number }) {
     if (!r.incremental) return !event.funding;
     const e = event.funding;
-    if (!e || e.authorization > r.limits.batch || e.until > r.expires) return false;
+    if (
+      !e ||
+      e.authorization > r.limits.batch ||
+      e.until > r.expires ||
+      !validCountedEntry(r, event.time)
+    )
+      return false;
     return !this.position(r, e, event.time).reason;
   }
   apply(event: Event): Decision {
@@ -571,6 +629,21 @@ export class AccountingBook {
       }
       const cost = settledCharge(r, event);
       if (
+        r.research?.risk &&
+        (event.input_tokens !== r.research.count?.input ||
+          event.output_tokens > r.output_limit ||
+          cost > r.amount)
+      ) {
+        // A real charge is evidence even above the selected exposure. Retain
+        // the complete meter and freeze this pool, also inside the margin.
+        a.usage = structuredClone(event);
+        a.dispute = true;
+        a.countDispute = true;
+        a.overrun = cost;
+        for (const id of ids) this.receipts.set(id, event.transaction);
+        return cost > r.amount ? 'overrun' : 'conflict';
+      }
+      if (
         (r.research &&
           !fitsWindow(capability(r.research.model), event.input_tokens, r.output_limit)) ||
         event.input_tokens > Math.min(r.input_budget, r.input_limit) ||
@@ -595,7 +668,7 @@ export class AccountingBook {
     if (this.receipts.has(event.invoice_sha256)) return 'duplicate';
     if (event.previous !== (a.bill?.invoice_sha256 ?? null)) return 'conflict';
     a.bill = structuredClone(event);
-    a.dispute = event.amount > r.amount;
+    a.dispute = !!a.countDispute || event.amount > r.amount;
     a.uncertain = false;
     this.receipts.set(event.invoice_sha256, event.transaction);
     return 'ok';

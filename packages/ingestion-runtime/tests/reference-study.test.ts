@@ -10,6 +10,9 @@ import {
 import { countProjection, simulatedCount, verifyCount } from '../src/reference-count.js';
 import {
   selected,
+  countedExposure,
+  countedPolicy,
+  referencePolicy,
   capability,
   fitsWindow,
   maximumInput,
@@ -17,7 +20,15 @@ import {
   uncached,
   usageClasses,
 } from '../src/reference-policy.js';
-import { sha, exposure } from '../src/accounting.js';
+import {
+  sha,
+  exposure,
+  priceCount,
+  AccountingBook,
+  makeReservation,
+  binding,
+  type Reservation,
+} from '../src/accounting.js';
 
 function publication(model: string, pages: number) {
   const original = '%PDF-' + model;
@@ -382,7 +393,40 @@ it('counts complete inputs separately from exposure and execution [counting]', (
   expect(() =>
     referenceSchedule(source, { ...scoped, mode: 'included', counting: 'simulation' }),
   ).toThrow();
+  const counted = {
+    ...scoped,
+    counting: 'simulation' as const,
+    countedRisk: { policy: countedPolicy },
+  };
+  const risk = referenceSchedule(source, counted);
+  expect(risk.digest).not.toBe(
+    referenceSchedule(source, { ...scoped, counting: 'simulation' }).digest,
+  );
+  expect(risk.scope.terms.countedRisk?.paddingPercent).toBe(10);
+  expect(() =>
+    referenceSchedule(source, { ...scoped, countedRisk: counted.countedRisk }),
+  ).toThrow();
+  for (const paddingPercent of [NaN, -1, 0.5]) {
+    expect(() =>
+      referenceSchedule(source, {
+        ...counted,
+        countedRisk: { policy: countedPolicy, paddingPercent },
+      }),
+    ).toThrow();
+  }
+  const sample = [24366, 296744, 24366, 296744, 77683, 374637].map((input, i) =>
+    countedExposure(i < 2 ? A : B, input, i % 2 ? 36864 : 24576),
+  );
+  const lower = countedExposure(A, 247272, 24576);
+  const upper = countedExposure(A, 247273, 24576);
+  expect(lower.selected).toBe(925760);
+  expect(upper.selected).toBe(1728645);
+  expect(countedExposure(A, 922000, 24576).selected).toBe(4978640);
   const observed = {
+    lower: lower.tokens,
+    upper: upper.tokens,
+    unpadded: sample.reduce((s, x) => s + x.observed, 0),
+    padded: sample.reduce((s, x) => s + x.selected, 0),
     known: counts.scope.initial.length,
     input: plan.scope.tasks[0]!.quote.input_limit,
     full: plan.scope.total,
@@ -400,4 +444,123 @@ it('counts complete inputs separately from exposure and execution [counting]', (
       evidence: [counts.digest, projection.binding.generation_sha256, id],
     })),
   );
+});
+
+it('replays counted decisions with exact price, count and funding proof and freezes discrepancies', () => {
+  const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high');
+  const scope = { grant: sha('count-grant'), task: sha('task'), start: 100, expires: 500 };
+  const receipt = simulatedCount(
+    wire,
+    scope,
+    JSON.stringify({ object: 'response.input_tokens', input_tokens: 24366 }),
+    120,
+  );
+  const risk = priceCount(receipt, 10);
+  const hash = (v: unknown) => sha(JSON.stringify(v));
+  const entry: Reservation = {
+    ...makeReservation(
+      wire,
+      sha('slot'),
+      sha('product'),
+      {
+        project: 'test',
+        run: 'counted',
+        expires_utc: new Date(500).toISOString(),
+        run_micro_usd: 25000000,
+        product_micro_usd: 25000000,
+        period_micro_usd: 25000000,
+        lifetime_micro_usd: 25000000,
+        credits_micro_usd: 25000000,
+        input_token_budget: 922000,
+        plan_sha256: scope.task,
+        permission_receipt_sha256: hash([
+          scope.grant,
+          scope.task,
+          receipt.digest,
+          countedPolicy,
+          10,
+          risk.tariff,
+        ]),
+      },
+      100,
+    ),
+    incremental: true,
+    basis: 'provider_counted_risk',
+    amount: risk.selected,
+    research: {
+      model: wire.model,
+      version: referencePolicy,
+      count: { input: receipt.input, digest: receipt.digest },
+      risk,
+    },
+  };
+  const trial = (candidate: Reservation, actual = 24366) => {
+    const book = new AccountingBook(referencePolicy);
+    const funding = () => ({
+      authorization: 25000000,
+      until: 500,
+      receipt: scope.grant,
+      advisoryPercent: 80,
+      funds: {
+        reflected: hash(book.report()),
+        period: 'simulation',
+        starts: 1,
+        asOf: 120,
+        expires: 500,
+        ends: 500,
+        available: risk.selected,
+      },
+    });
+    const decision = book.apply({
+      kind: 'reserve',
+      entry: candidate,
+      time: 125,
+      funding: funding(),
+    });
+    if (decision !== 'ok') return { decision, report: book.report() };
+    const match = binding(candidate);
+    expect(
+      book.apply({
+        kind: 'dispatch',
+        ...match,
+        time: 126,
+        nonce_sha256: sha('once'),
+        funding: funding(),
+      }),
+    ).toBe('ok');
+    const outcome = book.apply({
+      kind: 'usage',
+      ...match,
+      input_tokens: actual,
+      output_tokens: wire.output_limit,
+      provider_id_sha256: sha('id'),
+      response_sha256: sha('raw'),
+      cache: { reads: 0, shortWrites: actual, extendedWrites: 0 },
+    });
+    return { decision: outcome, report: book.report() };
+  };
+  expect(trial(entry).report.recognized_micro_usd).toBe(306675);
+  const inside = trial(entry, 24367);
+  expect(inside.decision).toBe('conflict');
+  expect(inside.report.recognized_micro_usd).toBe(306678);
+  expect(inside.report.held_micro_usd).toBe(312768);
+  const above = trial(entry, 350000);
+  expect(above.decision).toBe('overrun');
+  expect(above.report.recognized_micro_usd).toBe(2118640);
+  expect(above.report.held_micro_usd).toBe(2118640);
+  for (const replacement of [
+    { tariff: sha('stale') },
+    { percent: 5 },
+    { receipt: { ...receipt, at: 510 } },
+    { receipt: { ...receipt, input: 1 } },
+  ]) {
+    expect(
+      trial({ ...entry, research: { ...entry.research!, risk: { ...risk, ...replacement } } })
+        .decision,
+    ).toBe('budget');
+  }
+  expect(trial({ ...entry, permission: sha('different') }).decision).toBe('budget');
+  const missing = structuredClone(entry);
+  delete missing.research!.count;
+  expect(trial(missing).decision).toBe('budget');
 });

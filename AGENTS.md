@@ -61,7 +61,7 @@ and continue through correctable findings without pausing for checkpoints.
 
 Validate the physical checkout and archive relationship before writing private
 reports. Reject escaping paths and redirected output directories. Use exclusive
-writes for immutable artifacts. Preserve earlier reviewed packages as separate
+writes for immutable artifacts. Preserve original evidence and keep prior work in separate
 runs. Test fixtures may use temporary data that the test disposes of. See
 `docs/ARCHITECTURE.md` for the archive boundary and path validation.
 
@@ -172,10 +172,16 @@ Use one versioned research assertion identity throughout reconciliation and scor
 
 Automated Independent Reference Study Orchestration is permanent. Preserve the optional Ingestion Admin workflow of one bounded authorization, consolidated review and explicit research acceptance. Require all original first seals and a clean visual coverage screen before any disclosure. Carry content-bound B history, financial reconciliation, ownership and denominator proofs into checkpoints. Uncertainty stops disclosure or expenditure. Preserve historical grants without reusing them.
 
-For v6 reference research require the [separate offline research contract](docs/REFERENCE_PREPARATION.md). Never inherit a pilot or discovery grant, model or balance. Prove ordered reasoning replay, matched publication, complete coverage, scoped page exceptions, unique applicability, charge rounding and safe refusal before any successor request. Keep the single milestone gate open.
+For v7 reference research require the [separate offline research contract](docs/REFERENCE_PREPARATION.md). Never inherit a pilot or discovery grant, model or balance. Prove ordered reasoning replay, matched publication, complete coverage, scoped page exceptions, unique applicability, charge rounding and safe refusal before any successor request. Keep the single milestone gate open.
 
 Publication-First Product Family Ingestion and Consolidated Review is a permanent architecture requirement. Implement it in the next development round immediately after independent discovery is sealed and scored. Preserve frozen scorecard v1, current inputs and comparison arms until then. Treat count-only consent as separate from generation, and preserve independent input, output and context guards.
 
 ## Incremental financial admission and continuation
 
 Use the [shared spending contract](docs/ARCHITECTURE.md#incremental-admission-and-resumable-work) for independent reference research, discovery, targeted assistance, AI-assisted ingestion, product families and future bulk catalog work. Whole-work forecasts are advisory by default. Admit the next defensible maximum before disclosure and recheck it atomically at reservation and dispatch. Keep independent hard limits, actual eligible credit periods, scope, approvals and financial liabilities distinct. Persist pauses and recover saved work before any new attempt. Never retry an uncertain operation or treat renewed funds as renewed permission. Current research remains offline with zero live authority.
+
+## Delivery and financial evidence
+
+At the start of every development prompt identify the latest independently verified handoff, its working inputs, protected records and active delivery dependencies. Follow the [delivery lifecycle](docs/OWNER_HANDOFF.md#delivery-lifecycle). Owner authorization to retire redundant delivery pairs applies only to the two named, verified files in an eligible local handoff. Keep run roots, original evidence and a recoverable anchor. Never depend on an older owner ZIP to inspect the current one.
+
+Distinguish provider enforcement, explicitly accepted provider-counted risk and strict fallback in all assisted ingestion and research. Preserve strict terms unless the owner expressly accepts the exact counted scope and count disclosures. Treat a count as an observation. Record full usage and suspend discrepancies. Measure the advisory on run commitments, including active holds once. Keep current authority at zero.

@@ -4,11 +4,18 @@ import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { link, open, readFile, realpath, lstat, unlink } from 'node:fs/promises';
-import { sha, binding, makeReservation, settledCharge, type Statement } from './accounting.js';
+import {
+  sha,
+  binding,
+  makeReservation,
+  priceCount,
+  settledCharge,
+  type Statement,
+} from './accounting.js';
 import { fileResearchLedger, type Ticket } from './accounting-journal.js';
 import { pricedResponse } from './openai-interpretation.js';
 import type { ReadLedger } from './publication-dispatch.js';
-import { referencePolicy, usageClasses } from './reference-policy.js';
+import { countedExposure, referencePolicy, usageClasses } from './reference-policy.js';
 import {
   countProjection,
   simulatedCount,
@@ -45,6 +52,7 @@ type Receipt = {
   authorization: number;
   until: number;
   version: 'incremental.v1';
+  riskConsent?: string;
   initial: Statement;
 };
 type Queue = {
@@ -73,6 +81,10 @@ type Step = {
   slot: string;
   state: string;
   reserved: number;
+  selected?: number;
+  paddedInput?: number;
+  meteredInput?: number;
+  meteredOutput?: number;
   count?: { input: number; allWrites: number };
   usage?: number;
   response?: string;
@@ -197,6 +209,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
   const { ledger, send, funding } = connection;
 
   const { limits, cap } = plan.scope;
+  const riskPolicy = plan.scope.terms.countedRisk;
+  const riskConsent = riskPolicy
+    ? hash([plan.digest, riskPolicy, 'count-disclosure', 'accept-meter-risk'])
+    : undefined;
   check(
     !!terms.counting === !!connection.simulateCount,
     'Missing or unexpected counting installation',
@@ -226,6 +242,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         historicalBinding(r.initial) === terms.accounting &&
         r.time < expires &&
         r.version === 'incremental.v1' &&
+        r.riskConsent === riskConsent &&
         r.credits >= 0 &&
         Number.isSafeInteger(r.authorization) &&
         r.authorization > 0 &&
@@ -378,6 +395,8 @@ export async function createStudy(options: StudyOptions, connection: Connection)
       const taskId = hash([plan.digest, slot, body, step.context ?? null]);
       const operation = sha(JSON.stringify([plan.scope.version, task.original, terms.pin, side]));
       const prepare = (counted?: CountReceipt) => {
+        const risk =
+          counted && riskPolicy ? priceCount(counted, riskPolicy.paddingPercent!) : undefined;
         const base = {
           ...makeReservation(
             wire,
@@ -391,6 +410,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
                 hash(r),
                 taskId,
                 ...(counted ? [counted.digest] : []),
+                ...(risk ? [risk.policy, risk.percent, risk.tariff] : []),
               ]),
               expires_utc: terms.expires,
               product_micro_usd: limits.product,
@@ -412,7 +432,9 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         return task.model !== researchModel
           ? {
               ...base,
+              ...(risk ? { basis: 'provider_counted_risk' as const, amount: risk.selected } : {}),
               research: {
+                ...(risk ? { risk } : {}),
                 version: referencePolicy as typeof referencePolicy,
                 model: task.model,
                 ...(counted ? { count: { digest: counted.digest, input: counted.input } } : {}),
@@ -421,8 +443,8 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             }
           : base;
       };
-      // A count uses its own durable one-shot claim, even though it cannot
-      // release money. Never count a challenge before the actual seals and
+      // The separate one-shot count claim cannot release funds or establish
+      // an enforced bound. Never count a challenge before the actual seals and
       // coverage gate. A crash after the claim cannot mint another attempt.
       const countScope = {
         grant: hash(r),
@@ -444,7 +466,18 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           rawPath,
         );
         if (!savedClaim) {
-          await affordable(r, prepare());
+          // A result below the minimum valid input is impossible. Only a
+          // separately accepted risk scope may disclose against this floor.
+          // No provisional floor ever enters the reservation journal.
+          const preflight = prepare();
+          if (riskPolicy)
+            preflight.amount = countedExposure(
+              task.model,
+              1,
+              wire.output_limit,
+              riskPolicy.paddingPercent,
+            ).selected;
+          await affordable(r, preflight);
           // A lost claim is not evidence of an unsent request. Look for
           // independent traces before creating the only allowed attempt.
           check(
@@ -509,7 +542,16 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         records.set(file(slot + '-count-raw'), hash(savedRaw));
         step.count = { input: counted.input, allWrites: counted.allWrites };
       }
+      check(!riskPolicy || counted, 'Missing authorized count');
       const entry = prepare(counted);
+      step.selected = entry.amount;
+      if (riskPolicy && counted)
+        step.paddedInput = countedExposure(
+          task.model,
+          counted.input,
+          wire.output_limit,
+          riskPolicy.paddingPercent,
+        ).tokens;
       const match = binding(entry);
       const request = {
         scope: plan.digest,
@@ -564,7 +606,14 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         }
         step.state = 'reserved';
         await affordable(r, entry);
-        const ticket = await ledger.begin(entry, guard(r));
+        const ticket = await ledger.begin(entry, async (checkpoint) => {
+          const current = await guard(r)(checkpoint);
+          if (counted) {
+            await custody(r);
+            verifyCount(wire, countScope, counted, Date.now());
+          }
+          return current;
+        });
         if (typeof ticket === 'string') await affordable(r, entry);
         check(
           typeof ticket !== 'string' &&
@@ -602,6 +651,9 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         provider_id_sha256: sha(envelope.id),
         response_sha256: reply.sha256,
       };
+      step.meteredInput = input_tokens;
+      step.meteredOutput = output_tokens;
+      step.usage = settledCharge(entry, usage);
       const priorSettlement = await existing<{ usage: typeof usage; amount: number }>(
         file(slot + '-settled'),
       );
@@ -612,6 +664,13 @@ export async function createStudy(options: StudyOptions, connection: Connection)
         );
       } else {
         const result = await ledger.append(usage);
+        if (
+          riskPolicy &&
+          (result === 'conflict' || result === 'overrun' || found?.state === 'disputed')
+        )
+          throw new StudyFailure(
+            'Count and generation meter require reconciliation. Full reported cost and liability preserved.',
+          );
         check(result === 'ok' || result === 'duplicate', 'Usage reconciliation required');
       }
       const amount = settledCharge(entry, usage);
@@ -804,8 +863,20 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           )
             ? 'uncertain_dispatch'
             : 'reconciliation';
+          // A disputed meter can exceed the last approved reservation. Show
+          // the journal's current liability, including after a fresh reopen.
+          // Never attribute another workload's settlement to this one.
+          const ids = new Set(
+            plan.scope.tasks.map((t) => hash([plan.scope.version, t.original, terms.pin, t.side])),
+          );
+          const rows = account.transactions.filter((t) => ids.has(t.id));
+          const charged = rows.reduce((n, t) => n + t.net, 0);
           state.budget = {
             ...state.budget,
+            recognized: rows.reduce((n, t) => n + (t.recognized ?? 0), 0),
+            runHeld: rows.reduce((n, t) => n + t.hold, 0),
+            charged,
+            remainingAuthorization: Math.max(0, state.budget.authorization - charged),
             held: account.held_micro_usd,
             committed: account.committed_micro_usd,
           };
@@ -859,6 +930,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           !initial &&
             state.phase === 'proposed' &&
             input.confirmed === true &&
+            (!riskPolicy || (input.acceptCountRisk === true && input.authorizeCounts === true)) &&
             Date.now() < expires,
           'Consent unavailable',
         );
@@ -895,6 +967,7 @@ export async function createStudy(options: StudyOptions, connection: Connection)
           authorization,
           until,
           version: 'incremental.v1',
+          ...(riskConsent ? { riskConsent } : {}),
           initial: statement0,
         });
         launch(r);

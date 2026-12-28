@@ -115,13 +115,20 @@ it('admits one whole request and rechecks the current pool under contention [inc
     ).toBe('ledger_unavailable');
     expect(await b.reserve(winner, check)).toBe('duplicate');
     const e = await check('history');
-    const view = (spent: number, need: number, credits: number) =>
+    const view = (spent: number, need: number, credits: number, hold = 0) =>
       financialPosition(
         { ...e, funds: { ...e.funds, available: credits } },
         'history',
         Date.now(),
         need,
-        { charged: spent, committed: spent, recognized: spent, runHeld: 0, held: 0, ownHold: 0 },
+        {
+          charged: spent + hold,
+          committed: spent + hold,
+          recognized: spent,
+          runHeld: hold,
+          held: hold,
+          ownHold: 0,
+        },
         {
           request: hard,
           product: hard - spent,
@@ -130,6 +137,11 @@ it('admits one whole request and rechecks the current pool under contention [inc
           lifetime: hard - spent,
         },
       );
+    const active = view(19000000, 5000000, 6000000, 1000000);
+    expect(active.reason).toBeNull();
+    expect(active.remainingAuthorization).toBe(5000000);
+    expect(view(19000000, 1000000, 6000000).advisory).toBe(false);
+    expect(view(18000000, 1000000, 6000000, 1000000).advisory).toBe(false);
     const after = view(18000000, 9000000, 50000000);
     expect(view(18000000, 9000000, 9000000).shortfall).toBe(after.shortfall);
     expect(view(19999999, 100, 50000000).advisory).toBe(false);
@@ -170,6 +182,7 @@ it('admits one whole request and rechecks the current pool under contention [inc
       claims: pair.filter((x) => x === 'ok').length,
       renewed: fresh.shortfall,
       warning: warning.advisory,
+      active: active.advisory,
       shortfall: after.shortfall,
       successor: successor.mandate.authorization,
     };

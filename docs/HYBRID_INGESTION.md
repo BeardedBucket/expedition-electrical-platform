@@ -167,6 +167,10 @@ Follow [independent research](REFERENCE_PREPARATION.md) before renewing an indep
 
 ## Automated independent reference studies
 
-The [optional reference coordinator](REFERENCE_PREPARATION.md) keeps the nano study historical. The v6 workflow with the v5 pricing and provisional research policy has a separate purpose, model contract, journal, ceiling and approval. It reuses shared accounting safeguards. No automatic model switch, provider call, credit transition or authority follows from this configuration. Keep common model limitations, unverified rendering and external retention visible.
+The [optional reference coordinator](REFERENCE_PREPARATION.md) keeps the nano study historical. The v7 workflow with the v5 pricing and provisional research policy has a separate purpose, model contract, journal, ceiling and approval. It reuses shared accounting safeguards. No automatic model switch, provider call, credit transition or authority follows from this configuration. Keep common model limitations, unverified rendering and external retention visible.
 
 Follow the [incremental budget contract](ARCHITECTURE.md#incremental-admission-and-resumable-work). The same per-request gates cover targeted, discovery, family and bulk workloads. Keep historical grants and static allocations immutable. Fresh funding is supplied by a trusted backend against the exact journal checkpoint. Resume discovery only from previously sealed bytes bound to the same operation. Never send to reconstruct missing output. Deterministic preparation and review remain available during a pause.
+
+## Counted exposure
+
+The shared reservation contract distinguishes an enforceable wire-bound meter, strict maximum and explicitly accepted counted risk. Only registered offline reference simulation supports the latter. Existing assistance and discovery grants retain their original limits. Count disclosure needs separate permission. An input discrepancy stops subsequent work even when padded funds cover the observed cost.
