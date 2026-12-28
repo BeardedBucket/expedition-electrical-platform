@@ -210,14 +210,8 @@ describe('Wave 2 native source to durable human correction', () => {
       await mkdir(destinationRoot);
       const admitted = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
       expect(admitted.final_result?.write_result.status).toBe('written');
-      const pending = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
-      expect(pending.current).toBe(false);
-      await f.service.verifyEngineering(
-        f.job.id,
-        destinationRoot,
-        pending.snapshot,
-        'Fictional engineering verifier',
-      );
+      const pending = { record: admitted.final_result!.write_result.proposal! };
+      expect(pending.record.verification_status).toBe('unverified');
       const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
       const parsed = validateComponentLibraryRecord(verified.record);
       if (!parsed.ok) throw Error(parsed.errors.join(', '));
@@ -478,14 +472,7 @@ describe('Wave 2 native source to durable human correction', () => {
       admitted.final_result?.write_result.status,
       JSON.stringify(admitted.final_result?.write_result.issues),
     ).toBe('written');
-    const verification = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
-    expect(verification.current).toBe(false);
-    await f.service.verifyEngineering(
-      f.job.id,
-      destinationRoot,
-      verification.snapshot,
-      'Fictional engineering verifier',
-    );
+    expect(admitted.verification_attempts?.at(-1)?.status).toBe('verified');
     const verified = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
     expect(verified.current).toBe(true);
     expect(verified.record.ports).toEqual(preview.candidate?.ports);
@@ -598,14 +585,8 @@ describe('Wave 2 native source to durable human correction', () => {
     await mkdir(destinationRoot);
     const finalization = await f.service.finalizeJob(f.job.id, { destinationRoot, write: true });
     expect(finalization.final_result?.write_result.status).toBe('written');
-    const before = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
-    expect(before.current).toBe(false);
-    await f.service.verifyEngineering(
-      f.job.id,
-      destinationRoot,
-      before.snapshot,
-      'Fictional battery engineering verifier',
-    );
+    const before = { record: finalization.final_result!.write_result.proposal! };
+    expect(before.record.verification_status).toBe('unverified');
     const after = await f.service.engineeringVerificationPreview(f.job.id, destinationRoot);
     expect(after.current).toBe(true);
     const point = {

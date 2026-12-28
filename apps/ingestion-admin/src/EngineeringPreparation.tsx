@@ -42,8 +42,9 @@ export function EngineeringPreparation() {
         evidence. Missing facts remain unknown.
       </p>
       <p>
-        Source qualification, product approval, promotion and engineering verification require
-        separate human actions. This preview has no admission authority.
+        A person reviews the sources and approves the selected scope once. After authorized
+        admission, software checks the persisted content. A stricter policy may require another
+        person. This preview has no admission authority.
       </p>
       <label>
         Proposed engineering profile JSON

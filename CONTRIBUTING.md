@@ -112,3 +112,7 @@ Measure the extra work in this same suite and record any excluded scope.
 ## Changes affecting visual evidence
 
 Exercise the visual evidence and prepared controller lifecycle tests, including the registered visual proof. For operator changes use the production build in a native browser on isolated fictional jobs. Inspect screenshots at multiple scales, the unmarked page, nearby variants, navigation, keyboard focus, labels and saved history. Include the actual pixels and the versioned decision trail privately. DOM or HTTP success alone is insufficient. Keep restricted assets out of Git. A pixel-only assertion must remain reviewable without an AI provider or a duplicate text extraction.
+
+## Approval and replay changes
+
+Use the [single review contract](docs/ARCHITECTURE.md#single-human-review-and-automated-content-bound-verification). Run the prepared controller lifecycle, engineering verification, job service and operator UI tests. Build dependency packages before exercising their exports. After the full build set `EEP_TEST_BUILT_OPERATOR=1` and rerun the complete prepared controller lifecycle with the registered proofs. Check one successful approval and zero routine manual verification requests per new fictional scope. Retain explicit stricter policy tests. Include persistence faults, a coherent rehash, replay without renewed approval and a changed leaf with the same bytes. Inspect native operator rendering. Use isolated stores and fictional roles exclusively.

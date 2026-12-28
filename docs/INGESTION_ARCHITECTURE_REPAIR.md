@@ -149,17 +149,9 @@ facts: no empirical recovery of the five empty packages is claimed.
 
 ## Separate engineering verification
 
-The current application is a trusted, loopback-only local operator tool.
-`operator_label` is operator-supplied audit text, **not authenticated identity**.
-No login/RBAC subsystem or public deployment is introduced. The service owns
-timestamp, canonical path, promotion origin, and record content; the browser
-supplies only its expected snapshot and explicit verification intent.
+For new approved admissions the service performs separate software verification after recording the successful unverified write. Only a human can authorize the exact scope. The guarded write requires canonical admission permission. A browser cannot set a verification policy, promotion origin, trusted actor, record, path or timestamp. An explicit independent-person policy preserves the separate human verification action and requires another authorized principal. Historical jobs lacking an approval contract retain their original workflow. See [the current contract](ARCHITECTURE.md#single-human-review-and-automated-content-bound-verification).
 
-Promotion continues to write `unverified`. After a successful approved promotion
-and recorded canonical write, the operator can separately load the exact record,
-inspect it, enter a label, acknowledge verification intent, and verify. Semantic
-completion, approval, finalization, batch preparation, or candidate recognition
-never invokes verification. The API requires the matching finalized durable job,
+A preparation, approval, dry run, failed admission or candidate alone grants no verification. The API requires the matching finalized durable job,
 approval, promotion and successful write identities. It refuses stale snapshots,
 wrong lifecycle states, malformed history, and historical origin mismatches.
 

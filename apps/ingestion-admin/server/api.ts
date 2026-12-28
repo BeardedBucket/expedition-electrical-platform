@@ -62,6 +62,7 @@ export type OperatorService = Pick<
       | 'humanEvidence'
       | 'humanProperties'
       | 'finalizeJob'
+      | 'recoverAdmission'
       | 'engineeringVerificationPreview'
       | 'verifyEngineering'
       | 'authoredSourceBytes'
@@ -630,7 +631,7 @@ export function createOperatorApi(
         return;
       }
       const jobMatch =
-        /^\/api\/ingestion\/jobs\/([^/]+)(\/engineering-verification|\/prepare|\/preparation\/reopen|\/review\/(?:approve|reject|defer|resume|semantic-decisions|human-adjudication|human-preview|human-evidence|human-properties)|\/review\/semantic-proposals\/([^/]+)\/(?:targets|preview)|\/finalize|\/source-resolution\/(?:candidates|accept|reject|reopen))?$/.exec(
+        /^\/api\/ingestion\/jobs\/([^/]+)(\/engineering-verification|\/prepare|\/preparation\/reopen|\/review\/(?:approve|reject|defer|resume|semantic-decisions|human-adjudication|human-preview|human-evidence|human-properties)|\/review\/semantic-proposals\/([^/]+)\/(?:targets|preview)|\/recover-admission|\/finalize|\/source-resolution\/(?:candidates|accept|reject|reopen))?$/.exec(
           pathname,
         );
       const batchMatch =
@@ -960,6 +961,18 @@ export function createOperatorApi(
                 : undefined,
             ),
           ),
+        );
+      }
+      if (jobMatch[2] === '/recover-admission' && req.method === 'POST') {
+        await requirePermission('canonical.admit', 'job', jobMatch[1]);
+        if (!canonicalRoot || !service.recoverAdmission)
+          throw new RequestError(409, 'Recovery is not configured');
+        if (Object.keys(await jsonBody(req)).length)
+          throw new RequestError(400, 'Recovery accepts no replacement inputs');
+        return send(
+          res,
+          200,
+          jobDetail(await service.recoverAdmission(jobMatch[1], canonicalRoot)),
         );
       }
       if (jobMatch[2] === '/finalize' && req.method === 'POST') {

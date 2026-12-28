@@ -385,8 +385,7 @@ without interrupting development merely to package a commit.
   superseded by the integrated evidence requirements above.
 
 Retain historical documents, test evidence and immutable review packages in
-their recorded scope. Real canonical changes and current-content engineering
-verification each retain their separate human authorization.
+their recorded scope. Real canonical changes retain their own authorization. Historical records keep their original authority requirements. New scoped approvals use the separate automated verification contract.
 
 ## Isolated source decisions
 
@@ -441,3 +440,7 @@ Before adding an independent requirement, test whether another applicable, autho
 For each new visual meaning specify what the publication shows, how the variant and restrictions are established, what interpretation a human can make and which decision could use it. Require an inspectable path from preserved bytes through ordinary review and correction to scoped admission and separate verification even without technical text recovery. Keep graph uncertainty, recommendation, option, illustration, mandatory requirement and unknown applicability distinct.
 
 The visual proof uses a raster-only specification, diagram, curve, competing model and later restriction. Exercise empty extraction of the relevant values, adverse geometry and axes, revision and authority failures, selective withdrawal, restoration and an unaffected decision. Check the built operator with native visual evidence. Preserve alternate representations and historical proofs. Record new supported uses separately from reference observations.
+
+## Single human review and automated content-bound verification
+
+Apply the [approval and replay contract](ARCHITECTURE.md#single-human-review-and-automated-content-bound-verification) permanently. Keep one explicit human approval of selected meaning, separate authorized admission and a separate software replay from retained evidence and persisted content. Preserve stricter policies, partial scope, historical verification and the minimum evidence for each actual consumer. Technical failure requires recovery of exact inputs. Only a changed or disputed judgment requires targeted human work. Record the ordinary and strict paths separately. Carry the registered automatic proof, visual source inspection and an independent nonvisual comparison through the built operator, engineering decisions and two-file continuation.

@@ -38,3 +38,7 @@ Stationary/off-grid installations are a planned future domain. The proof of conc
 ## Independent system design
 
 Keep the open-source system usable without any model provider, subscription, key, proprietary service or network interpreter. Optional ingestion assistance can nominate passages for ordinary review. Its absence must leave deterministic preparation, design, calculations and verification usable. Independent human authority and the integrated evidence gate apply regardless of how a passage was found.
+
+## Human responsibility and software verification
+
+One authorized human decides what the original manufacturer evidence supports and approves a selected scope. Preserve distinct guarded admission and automated verification of the persisted meaning against that approval. Never substitute a machine judgment for review. Preserve explicit stricter person requirements and historical authority. Missing evidence, compatibility, installation, mission and safety remain independent decisions.

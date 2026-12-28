@@ -157,3 +157,7 @@ authorized integration and verified successful main CI.
 ## Visual evidence gate within the integrated milestone
 
 Require original-source inspection, attributable versioned human interpretation and independent verification for visual-only facts. Prove a connected consumer and selective withdrawal on isolated fictional evidence, plus actual built-browser rendering and operator controls. Carry limitations by medium and decision into every continuation. Do not award engineering credit for a highlighted region or close the milestone on a fictional demonstration.
+
+## Single review gate within the same milestone
+
+Require a single authorized human approval followed by auditable admission and automatic independent content checks. Preserve explicit independent-person policy. Demonstrate the visual and nonvisual paths with no routine verification action, incorrect persistence, stale approval, loss of evidence or conditions, interruptions, partial selection, withdrawal and restoration. Preserve unaffected operating results, minimum viable evidence and real authority boundaries. The new proof does not close other obligations or replace fresh blind qualification.

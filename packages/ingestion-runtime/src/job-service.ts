@@ -1,5 +1,12 @@
+import { resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  bindApprovedVerification,
+  assertApprovedInterpretation,
+  verifyApprovedAdmission,
+  type ApprovedVerification,
+  InterpretationMismatch,
+  promoteProductionCandidate,
   extendsDiscovery,
   visualPage,
   validateVisualDecision,
@@ -226,6 +233,14 @@ export type IngestionJobState =
   | 'finalized'
   | 'finalization_failed';
 
+export interface VerificationOutcome {
+  readonly status:
+    'verified' | 'independent_person_required' | 'content_mismatch' | 'technical_hold';
+  readonly recorded_at: string;
+  readonly event?: string;
+  readonly differences?: string[];
+  readonly reason?: string;
+}
 export interface FinalizationRequest {
   readonly requested_at: string;
   readonly write_request: Omit<CanonicalWriteRequest, 'promotion'>;
@@ -307,6 +322,9 @@ export interface IngestionJob {
   readonly approval?: ProductionApproval;
   readonly product_review_history?: readonly ProductReviewEvent[];
   readonly finalization_request?: FinalizationRequest;
+  readonly approved_verification?: ApprovedVerification;
+  readonly admission_ticket?: string;
+  readonly verification_attempts?: readonly VerificationOutcome[];
   readonly final_result?: ProductionIngestFinalizeResult;
   readonly error?: { readonly operation: 'prepare' | 'finalize'; readonly message: string };
 }
@@ -323,6 +341,7 @@ export interface IngestionRuntimeDependencies {
     ProductionIngestWorkflowRequest['reviewed_publisher_catalog']
   >;
   readonly prepare?: typeof prepareProductionIngestReview;
+  readonly verificationPolicy?: ApprovedVerification['policy'];
   readonly finalize?: typeof finalizeProductionIngest;
   readonly now?: () => string;
   readonly newId?: () => string;
@@ -1151,6 +1170,113 @@ export class IngestionJobService {
       return updated;
     });
   }
+  private requiresIndependentPerson(job: IngestionJob) {
+    return (
+      !job.approved_verification ||
+      job.approved_verification.policy === 'independent-person' ||
+      this.dependencies.verificationPolicy === 'independent-person'
+    );
+  }
+
+  // This contract is saved in the human approval transaction, before the
+  // writer ever sees the proposal. Retain the whole selected projection and
+  // the supporting judgments, including exclusions and explicit holds.
+  private expectation(
+    job: IngestionJob,
+    approval: ProductionApproval,
+    authored: AuthoredAdmissionRequest | undefined,
+    policy: ApprovedVerification['policy'],
+  ) {
+    const p = job.preparation;
+    if (p?.status !== 'review_ready') throw Error('No approved preparation');
+    const promotion = authored
+      ? promoteAuthoredAdmission(this.authoredAdmissionInput(job, authored), approval)
+      : promoteProductionCandidate(approval, p.review_package, p.bridge);
+    if (promotion.result.status !== 'success' || !promotion.result.proposal) return undefined;
+    const scope = artifactDigest({
+      job: job.id,
+      policy,
+      approval,
+      authored: authored ?? null,
+      preparation: artifactDigest(p),
+      publications: job.publication_reviews ?? [],
+      source_reviews: job.authored_fact_reviews ?? [],
+      visual: job.visual_reviews ?? [],
+      nomination: job.passage_replays?.at(-1)?.packet_digest ?? null,
+    });
+    return bindApprovedVerification(approval, promotion.result.proposal, scope, policy);
+  }
+  private async replayExpectation(job: IngestionJob) {
+    const binding = job.approved_verification;
+    if (!binding || !job.approval || job.preparation?.status !== 'review_ready')
+      throw new InterpretationMismatch(['/approval']);
+    const entry = job.authored_admission ? job.authored_draft_imports?.at(-1) : undefined;
+    await this.requireCurrentAttribution(
+      entry?.supporting_preparations ?? [job.preparation],
+      entry?.proposal,
+    );
+    const replay = this.expectation(job, job.approval, job.authored_admission, binding.policy);
+    if (!replay) throw new InterpretationMismatch(['/promotion']);
+    assertApprovedInterpretation(binding, {
+      ...replay.expected,
+      verification_status: 'unverified',
+    });
+    if (artifactDigest(replay) !== artifactDigest(binding))
+      throw new InterpretationMismatch(['/approved_scope']);
+    const items = visualScope(job, binding.expected);
+    if (items.length) {
+      // Reopen the reviewed originals. These are machine comparisons with
+      // existing source inspection stamps, never a second person's signature.
+      const inspected = [...new Set(items.flatMap((x) => x.history.at(-1)!.inspected ?? []))];
+      await checkVisualPages(job.preparation, items, inspected);
+    }
+    return binding;
+  }
+
+  private async reconcileAdmission(id: string, root: string) {
+    // The write result, job and canonical file are reopened independently.
+    // A crash after recording the canonical event is idempotent on recovery.
+    const { job, version } = await this.readVersionedJob(id);
+    const origin = this.verificationOrigin(job);
+    const recorded_at = this.timestamp();
+    let outcome: VerificationOutcome;
+    try {
+      const binding = await this.replayExpectation(job);
+      const strict = this.requiresIndependentPerson(job);
+      const event = await verifyApprovedAdmission(
+        root,
+        origin,
+        binding,
+        recorded_at,
+        strict,
+        job.admission_ticket,
+        job.verification_attempts?.filter((x) => x.status === 'verified').at(-1)?.event,
+      );
+      outcome = event
+        ? { status: 'verified', event, recorded_at }
+        : { status: 'independent_person_required', recorded_at };
+    } catch (e) {
+      outcome =
+        e instanceof InterpretationMismatch
+          ? { status: 'content_mismatch', differences: e.differences, recorded_at }
+          : {
+              status: 'technical_hold',
+              reason:
+                'Could not validate the original sources, write destination or canonical receipt. Inspect local storage and locks before retrying.',
+              recorded_at,
+            };
+    }
+    const prior = job.verification_attempts ?? [];
+    if (
+      outcome.status === 'verified' &&
+      prior.at(-1)?.event === outcome.event &&
+      prior.at(-1)?.status === 'verified'
+    )
+      return job;
+    const updated = { ...job, verification_attempts: [...prior, outcome], updated_at: recorded_at };
+    await this.dependencies.store.save(updated, version);
+    return updated;
+  }
   private verificationOrigin(job: IngestionJob) {
     if (job.state !== 'finalized' || !job.approval || !job.final_result)
       throw new Error(
@@ -1164,6 +1290,32 @@ export class IngestionJobService {
       canonicalRoot,
       this.verificationOrigin(job),
     );
+    if (job.approved_verification) {
+      const binding = await this.replayExpectation(job);
+      assertApprovedInterpretation(binding, preview.record);
+      const prior = job.verification_attempts?.filter((x) => x.status === 'verified').at(-1)?.event;
+      if (
+        prior &&
+        (!preview.current ||
+          (preview.record.engineering_verification_history as { id: string }[]).at(-1)?.id !==
+            prior)
+      )
+        throw new InterpretationMismatch(['/engineering_verification_history']);
+      if (preview.current) {
+        const events = preview.record.engineering_verification_history as {
+          interpretation?: unknown;
+          actor?: { identifier: string };
+        }[];
+        const last = events.at(-1)!;
+        if (
+          this.requiresIndependentPerson(job)
+            ? !last.actor || last.actor.identifier === job.approval?.reviewer_id
+            : !last.interpretation ||
+              artifactDigest(last.interpretation) !== artifactDigest(binding.interpretation)
+        )
+          throw Error('Verification event differs from the approved policy or scope');
+      }
+    }
     const visuals = visualScope(job, preview.record);
     return { ...preview, ...(visuals.length ? { visuals } : {}) };
   }
@@ -1181,6 +1333,15 @@ export class IngestionJobService {
         canonicalRoot,
         this.verificationOrigin(job),
       );
+      if (!this.requiresIndependentPerson(job))
+        throw new JobStoreConflictError(
+          'Automatic scope cannot receive a human verification event',
+        );
+      if (job.approved_verification) {
+        if (operatorLabel.trim() === job.approval?.reviewer_id.trim())
+          throw Error('Independent verifier required by policy');
+        await this.replayExpectation(job);
+      }
       const items = visualScope(job, preview.record);
       if (items.length) {
         if (items.some((i) => i.history.some((h) => h.actor === operatorLabel)))
@@ -1191,17 +1352,25 @@ export class IngestionJobService {
         ...(items.length ? { inspected_visual_locators: items.map((v) => v.locator!) } : {}),
         root: canonicalRoot,
         origin: this.verificationOrigin(job),
+        approved: job.approved_verification,
         expected_snapshot: expectedSnapshot,
         operator_label: operatorLabel,
         recorded_at: this.timestamp(),
       });
+      if (job.approved_verification) await this.reconcileAdmission(id, canonicalRoot);
       return this.engineeringVerificationPreview(id, canonicalRoot);
     });
   }
   private readonly busy = new Set<string>();
   // This queue reduces same-process contention; durable store CAS is authoritative.
   private readonly decisionTails = new Map<string, Promise<void>>();
-  constructor(private readonly dependencies: IngestionRuntimeDependencies) {}
+  constructor(private readonly dependencies: IngestionRuntimeDependencies) {
+    if (
+      dependencies.verificationPolicy !== undefined &&
+      !['automatic', 'independent-person'].includes(dependencies.verificationPolicy)
+    )
+      throw Error('Invalid verification policy');
+  }
 
   private timestamp(): string {
     return (this.dependencies.now ?? (() => new Date().toISOString()))();
@@ -1791,8 +1960,18 @@ export class IngestionJobService {
             completion.required_dispositions.map((requirement) => requirement.proposal_id),
           );
       }
+      const binding =
+        approval.decision === 'approved'
+          ? this.expectation(
+              job,
+              approval,
+              authored,
+              this.dependencies.verificationPolicy ?? 'automatic',
+            )
+          : undefined;
       const updated: IngestionJob = {
         ...job,
+        ...(binding ? { approved_verification: binding } : {}),
         state:
           approval.decision === 'approved'
             ? 'approved'
@@ -2359,49 +2538,120 @@ export class IngestionJobService {
           ...(catalogContext === undefined ? {} : { catalog_context: catalogContext }),
         }),
       ) as FinalizationRequest;
+      if (job.approved_verification) await this.replayExpectation(job);
       const finalizingJob: IngestionJob = {
         ...job,
         state: 'finalizing',
         finalization_request,
+        ...(job.approved_verification &&
+        finalization_request.write_request.write === true &&
+        !this.dependencies.finalize
+          ? { admission_ticket: randomUUID() }
+          : {}),
         updated_at: this.timestamp(),
       };
       const finalizingVersion = await this.dependencies.store.save(finalizingJob, version);
-      let final_result: ProductionIngestFinalizeResult;
-      try {
-        final_result = authored
-          ? {
-              promotion: authored,
-              write_result: await writeProductionPromotion(
-                authored,
-                finalization_request.write_request,
-              ),
-            }
-          : await (this.dependencies.finalize ?? finalizeProductionIngest)(
-              job.preparation as ReviewReadyProductionIngest,
-              job.approval,
-              finalization_request.write_request,
-              finalization_request.catalog_context,
-            );
-      } catch (error) {
-        const updated: IngestionJob = {
-          ...finalizingJob,
-          state: 'finalization_failed',
-          finalization_request,
-          updated_at: this.timestamp(),
-          error: { operation: 'finalize', message: String(error) },
-        };
-        await this.dependencies.store.save(updated, finalizingVersion);
-        return updated;
+      return this.finishAdmission(finalizingJob, finalizingVersion, authored);
+    });
+  }
+  // Recovery accepts no replacement scope, identity, destination or new
+  // authority. Only a previously authorized create or its receipt is replayed.
+  async recoverAdmission(id: string, root: string): Promise<IngestionJob> {
+    return this.exclusive(id, async () => {
+      const { job, version } = await this.readVersionedJob(id);
+      const req = job.finalization_request;
+      if (
+        !job.approved_verification ||
+        !req ||
+        !req.write_request.write ||
+        req.write_request.overwrite ||
+        resolve(root) !== resolve(req.write_request.destinationRoot)
+      )
+        throw new JobStoreConflictError('No matching authorized write to recover');
+      if (job.state === 'finalized' && job.final_result?.write_result.status === 'written') {
+        return this.reconcileAdmission(id, root);
       }
+      if (
+        !job.admission_ticket ||
+        !job.approval ||
+        !(
+          ['finalizing', 'finalization_failed'].includes(job.state) ||
+          (job.state === 'finalized' &&
+            job.final_result?.write_result.issues.some((x) => x.code === 'write_failed'))
+        )
+      )
+        throw new JobStoreConflictError('No interrupted admission to recover');
+      await this.replayExpectation(job);
+      const authored = job.authored_admission
+        ? promoteAuthoredAdmission(
+            this.authoredAdmissionInput(job, job.authored_admission),
+            job.approval,
+            req.catalog_context,
+          )
+        : undefined;
+      const retry: IngestionJob = {
+        ...job,
+        state: 'finalizing',
+        error: undefined,
+        final_result: undefined,
+        updated_at: this.timestamp(),
+      };
+      const locked = await this.dependencies.store.save(retry, version);
+      return this.finishAdmission(retry, locked, authored);
+    });
+  }
+  private async finishAdmission(
+    finalizingJob: IngestionJob,
+    finalizingVersion: string,
+    authored: ReturnType<typeof promoteAuthoredAdmission> | undefined,
+  ) {
+    const job = finalizingJob,
+      finalization_request = job.finalization_request!;
+    let final_result: ProductionIngestFinalizeResult;
+    try {
+      final_result = authored
+        ? {
+            promotion: authored,
+            write_result: await writeProductionPromotion(
+              authored,
+              finalization_request.write_request,
+              finalizingJob.admission_ticket,
+            ),
+          }
+        : await (this.dependencies.finalize ?? finalizeProductionIngest)(
+            job.preparation as ReviewReadyProductionIngest,
+            job.approval!,
+            finalization_request.write_request,
+            finalization_request.catalog_context,
+            ...(this.dependencies.finalize || !finalizingJob.admission_ticket
+              ? []
+              : ([finalizingJob.admission_ticket] as const)),
+          );
+    } catch (error) {
       const updated: IngestionJob = {
         ...finalizingJob,
-        state: 'finalized',
+        state: 'finalization_failed',
         finalization_request,
-        final_result,
         updated_at: this.timestamp(),
+        error: { operation: 'finalize', message: String(error) },
       };
       await this.dependencies.store.save(updated, finalizingVersion);
       return updated;
-    });
+    }
+    const updated: IngestionJob = {
+      ...finalizingJob,
+      state: 'finalized',
+      finalization_request,
+      final_result,
+      updated_at: this.timestamp(),
+    };
+    await this.dependencies.store.save(updated, finalizingVersion);
+    if (updated.approved_verification && final_result.write_result.status === 'written') {
+      return this.reconcileAdmission(
+        updated.id,
+        finalization_request.write_request.destinationRoot,
+      );
+    }
+    return updated;
   }
 }

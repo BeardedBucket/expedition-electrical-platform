@@ -142,4 +142,8 @@ while proof is missing.
 
 ## Visual work in the same two-file return
 
-Include the original fictional publication, page and region bindings, nomination, corrections, reviewer and independent verifier evidence, comparison IDs, adverse controls and native browser captures. Identify renderer, build, geometry, inspection limits and untested authority. Carry the affected and unchanged decisions and remaining retests into continuation. Keep real restricted material private and separate from public fixtures.
+Include the original fictional publication, page and region bindings, nomination, corrections, human review and independent replay evidence including any stricter person requirement, comparison IDs, adverse controls and native browser captures. Identify renderer, build, geometry, inspection limits and untested authority. Carry the affected and unchanged decisions and remaining retests into continuation. Keep real restricted material private and separate from public fixtures.
+
+## Approval and recovery evidence
+
+Include the human decision and selected scope, the unverified admission receipt and distinct software comparison evidence. Count successful approvals, failed stale attempts, routine human verification actions and stricter policy actions separately. Do not manufacture a person or infer review time. Carry exact affected and unaffected decision IDs, discrepancies, technical holds, recovery receipts, remaining proof and retests into continuation. Identify fictional and historical controls explicitly.

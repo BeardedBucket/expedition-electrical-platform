@@ -556,14 +556,9 @@ async function admitAuthoredFixture(
   await runtime.submitApproval(job.id, approval, undefined, selection);
   const finished = await runtime.finalizeJob(job.id, { destinationRoot, write: true });
   expect(finished.final_result?.write_result.status).toBe('written');
-  const pending = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
-  expect(pending.current).toBe(false);
-  await runtime.verifyEngineering(
-    job.id,
-    destinationRoot,
-    pending.snapshot,
-    'Fictional engineering verifier',
-  );
+  const pending = { record: finished.final_result!.write_result.proposal! };
+  expect(pending.record.verification_status).toBe('unverified');
+  expect(finished.verification_attempts?.at(-1)?.status).toBe('verified');
   const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
   const product = validateComponentLibraryRecord(verified.record);
   const previous = validateComponentLibraryRecord(pending.record);
@@ -3256,18 +3251,11 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       const finished = await runtime.finalizeJob(job.id, { destinationRoot: target, write: true });
       expect(finished.final_result?.write_result.status).toBe('written');
       const path = join(target, preview.target_filename);
-      const unverified = await loadComponentLibraryFile(path);
-      expect(unverified.ok && unverified.value.verification_status).toBe('unverified');
-      const verification = await runtime.engineeringVerificationPreview(job.id, target);
+      expect(finished.final_result?.write_result.proposal?.verification_status).toBe('unverified');
+      const verified = await runtime.engineeringVerificationPreview(job.id, target);
       await expect(
-        runtime.verifyEngineering(job.id, target, 'sha256:' + '0'.repeat(64), 'Synthetic verifier'),
-      ).rejects.toThrow(/stale|changed/i);
-      const verified = await runtime.verifyEngineering(
-        job.id,
-        target,
-        verification.snapshot,
-        'Synthetic verifier',
-      );
+        runtime.verifyEngineering(job.id, target, verified.snapshot, 'Synthetic verifier'),
+      ).rejects.toThrow(/automatic/i);
       expect(verified.current).toBe(true);
       const canonical = await loadComponentLibraryFile(path);
       if (!canonical.ok) throw Error(canonical.errors.join('; '));
@@ -3991,14 +3979,7 @@ describe('authored engineering admission using a synthetic manufacturer', () => 
       expect(finished.authored_draft_imports?.[0]?.proposal_digest).toBe(
         finalSelection.proposal_digest,
       );
-      const verification = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
-      expect(verification.current).toBe(false);
-      await runtime.verifyEngineering(
-        job.id,
-        destinationRoot,
-        verification.snapshot,
-        'Fictional engineering verifier',
-      );
+      expect(finished.verification_attempts?.at(-1)?.status).toBe('verified');
       const verified = await runtime.engineeringVerificationPreview(job.id, destinationRoot);
       const parsed = validateComponentLibraryRecord(verified.record);
       if (!parsed.ok) throw Error(parsed.errors.join(', '));
@@ -4570,8 +4551,10 @@ describe('persistent ingestion job runtime', () => {
     expect(finalized.state).toBe('finalized');
     expect(finalized.final_result?.write_result.status).toBe('written');
     expect((await b.runtime.getJob(job.id)).final_result).toEqual(finalized.final_result);
+    const reloaded = await b.runtime.engineeringVerificationPreview(job.id, destinationRoot);
+    expect(reloaded.current).toBe(true);
     expect(parseYaml(await readFile(finalized.final_result!.write_result.path!, 'utf8'))).toEqual(
-      finalized.final_result!.promotion.result.proposal,
+      reloaded.record,
     );
     expect(a.prepareSpy).toHaveBeenCalledTimes(1);
     expect(b.prepareSpy).not.toHaveBeenCalled();

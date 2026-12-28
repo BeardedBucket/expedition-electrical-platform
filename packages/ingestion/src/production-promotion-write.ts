@@ -9,6 +9,7 @@ import type { ProductionPromotionResult } from './production-promotion.js';
 export const writeProductionPromotion = async (
   production: ProductionPromotionResult,
   request: Omit<CanonicalWriteRequest, 'promotion'>,
+  ticket?: string,
 ): Promise<CanonicalWriteResult> => {
   const promotion = production.result;
   if (promotion.status !== 'success' || !promotion.proposal)
@@ -19,5 +20,5 @@ export const writeProductionPromotion = async (
       collision: false,
     };
 
-  return writeCanonicalComponent({ ...request, promotion });
+  return writeCanonicalComponent({ ...request, promotion }, ticket);
 };

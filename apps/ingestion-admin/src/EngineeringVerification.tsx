@@ -71,8 +71,8 @@ export function EngineeringVerification({
           ) : null}
           <ReviewValue value={preview.record} />
           <p>
-            This action uses the trusted local operator boundary. The label is operator-supplied and
-            unauthenticated.
+            This separate action applies to stricter policy or historical records. The local service
+            records the authorized principal. A typed label alone grants no authority.
           </p>
           <label>
             Verifier operator label

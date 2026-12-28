@@ -960,6 +960,23 @@ export const jobDetail = (
       : undefined,
     finalization: job.finalization_request
       ? {
+          ...(job.approved_verification
+            ? {
+                verification: {
+                  policy:
+                    job.verification_attempts?.at(-1)?.status === 'independent_person_required'
+                      ? ('independent-person' as const)
+                      : job.approved_verification.policy,
+                  approved: job.approved_verification.interpretation,
+                  attempts: job.verification_attempts ?? [],
+                  recoverable:
+                    !!job.admission_ticket &&
+                    (!job.final_result ||
+                      job.final_result.write_result.status === 'written' ||
+                      job.final_result.write_result.issues.some((i) => i.code === 'write_failed')),
+                },
+              }
+            : {}),
           requested_at: job.finalization_request.requested_at,
           write_authorized: job.finalization_request.write_request.write === true,
           promotion_status: job.final_result?.promotion.result.status,

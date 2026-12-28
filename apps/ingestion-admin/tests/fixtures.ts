@@ -152,8 +152,10 @@ export function fixtureService(
   withCandidate: boolean | 'qualified' | 'mixed' | 'semantic' | 'provenance' = true,
   failedCapture = false,
   preparationRevision?: Parameters<typeof prepareProductionIngestReview>[0]['preparation_revision'],
+  verificationPolicy: 'automatic' | 'independent-person' = 'automatic',
 ) {
   return new IngestionJobService({
+    verificationPolicy,
     store: new FileIngestionJobStore(root),
     preparationRequest: () => ({
       adapter: fixtureAdapter(withCandidate, failedCapture),

@@ -891,14 +891,9 @@ describe('source-backed human adjudication', () => {
         issues: finalized.final_result?.promotion.issues,
       }),
     ).toBe('written');
-    const pending = await f.service.engineeringVerificationPreview(f.id, destinationRoot);
-    expect(pending.current).toBe(false);
-    const audited = await f.service.verifyEngineering(
-      f.id,
-      destinationRoot,
-      pending.snapshot,
-      'Fictional load verifier',
-    );
+    const pending = { record: finalized.final_result!.write_result.proposal! };
+    const audited = await f.service.engineeringVerificationPreview(f.id, destinationRoot);
+    expect(audited.current).toBe(true);
     const evaluate = (record: ComponentLibraryRecord, state: 'sleep' | 'standby') =>
       evaluateInstalledSystem(
         singleDeviceSystem(

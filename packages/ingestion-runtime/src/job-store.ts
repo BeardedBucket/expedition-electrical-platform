@@ -182,6 +182,33 @@ const validJob = (value: unknown, id: string): value is IngestionJob => {
       ...(job.preparation_recovery_history ?? []).map((h) => h.preparation),
       ...(job.source_resolution_recovery_history ?? []).map((h) => h.preparation),
     ]);
+    if (job.approved_verification) {
+      const binding = job.approved_verification;
+      if (
+        !job.approval ||
+        job.approval.decision !== 'approved' ||
+        artifactDigest(job.approval) !== binding.approval_digest ||
+        !['automatic', 'independent-person'].includes(binding.policy) ||
+        !binding.interpretation ||
+        !binding.expected
+      )
+        return false;
+    }
+    if (
+      job.admission_ticket &&
+      (!job.approved_verification ||
+        !job.finalization_request?.write_request.write ||
+        !/^[0-9a-f-]{36}$/.test(job.admission_ticket))
+    )
+      return false;
+    if (
+      job.verification_attempts &&
+      (!job.approved_verification ||
+        !Array.isArray(job.verification_attempts) ||
+        job.state !== 'finalized' ||
+        job.final_result?.write_result.status !== 'written')
+    )
+      return false;
     if (job.authored_admission) {
       const entry = job.authored_draft_imports?.at(-1);
       if (
@@ -616,6 +643,33 @@ export class FileIngestionJobStore implements IngestionJobStore {
             (previous.job.preparation_recovery_history?.length ?? 0) + 1)
       )
         throw new JobStoreConflictError(HISTORICAL_REVIEW_READ_ONLY);
+      if (previous.job.approved_verification) {
+        if (
+          !job.approved_verification ||
+          artifactDigest(previous.job.approved_verification) !==
+            artifactDigest(job.approved_verification) ||
+          serializeJob(job.approval) !== serializeJob(previous.job.approval) ||
+          (previous.job.finalization_request &&
+            serializeJob(job.finalization_request) !==
+              serializeJob(previous.job.finalization_request)) ||
+          (previous.job.admission_ticket &&
+            job.admission_ticket !== previous.job.admission_ticket) ||
+          (previous.job.final_result?.write_result.status === 'written' &&
+            serializeJob(previous.job.final_result) !== serializeJob(job.final_result))
+        )
+          throw new JobStoreConflictError('Approved scope and durable admission cannot be edited');
+      } else if (
+        job.approved_verification &&
+        (previous.job.state !== 'review_ready' || job.state !== 'approved')
+      )
+        throw new JobStoreConflictError('A verification basis requires fresh approval');
+      const pastChecks = previous.job.verification_attempts ?? [],
+        checks = job.verification_attempts ?? [];
+      if (
+        checks.length > pastChecks.length + 1 ||
+        serializeJob(checks.slice(0, pastChecks.length)) !== serializeJob(pastChecks)
+      )
+        throw new JobStoreConflictError('Verification attempts must be appended');
       if (previous.job.authored_admission) {
         if (
           serializeJob(previous.job.authored_admission) !== serializeJob(job.authored_admission) ||

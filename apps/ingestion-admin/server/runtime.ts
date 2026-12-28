@@ -36,6 +36,13 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
   const catalogue = env.INGESTION_PDF_SCOPE;
   if (catalogue && catalogue !== 'catalogue_review')
     throw Error('Unsupported INGESTION_PDF_SCOPE.');
+  const verificationPolicy = env.INGESTION_VERIFICATION_POLICY;
+  if (
+    verificationPolicy !== undefined &&
+    verificationPolicy !== 'automatic' &&
+    verificationPolicy !== 'independent-person'
+  )
+    throw Error('Invalid INGESTION_VERIFICATION_POLICY');
   const defaultJobRoot = join(repositoryRoot, '.local-ingestion', 'jobs');
   const defaultBatchRoot = join(repositoryRoot, '.local-ingestion', 'batches');
   return {
@@ -45,6 +52,9 @@ export function operatorConfiguration(env: NodeJS.ProcessEnv = process.env) {
     repositoryRoot,
     ...(snapshotRoot ? { snapshotRoot: resolve(snapshotRoot) } : {}),
     ...(catalogue ? { pdfItemBudget: 'catalogue_review' as const } : {}),
+    ...(verificationPolicy === 'independent-person'
+      ? { verificationPolicy: 'independent-person' as const }
+      : {}),
     jobRoot: resolve(env.INGESTION_JOB_ROOT ?? defaultJobRoot),
     batchRoot: resolve(env.INGESTION_BATCH_ROOT ?? defaultBatchRoot),
     canonicalRoot: resolve(env.INGESTION_CANONICAL_ROOT ?? join(repositoryRoot, 'data/components')),
@@ -69,6 +79,7 @@ export async function createProductionOperatorService(
   const adapter = transport ?? new HttpSourceCaptureAdapter();
   const loadProfiles = () => loadReviewedProfiles(config.profileRoot);
   const jobService = new IngestionJobService({
+    verificationPolicy: config.verificationPolicy,
     store: new FileIngestionJobStore(config.jobRoot),
     loadCurrentProfiles: loadProfiles,
     preparationRequest: async () => ({
@@ -102,6 +113,10 @@ export async function createProductionOperatorService(
   });
   return Object.assign(batchService, {
     jobService,
+    visualEvidencePage: (...args: Parameters<IngestionJobService['visualEvidencePage']>) =>
+      jobService.visualEvidencePage(...args),
+    reviewVisual: (...args: Parameters<IngestionJobService['reviewVisual']>) =>
+      jobService.reviewVisual(...args),
     reviewPublication: (...args: Parameters<IngestionJobService['reviewPublication']>) =>
       jobService.reviewPublication(...args),
     prepareConsumerDraft: (...args: Parameters<IngestionJobService['prepareConsumerDraft']>) =>

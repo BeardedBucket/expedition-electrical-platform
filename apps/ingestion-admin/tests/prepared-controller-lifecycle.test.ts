@@ -8,6 +8,7 @@ import { proposeElectricalDesign } from '@expedition/engineering-core/recommenda
 import { fictionalDistribution } from '../../../packages/ingestion/tests/fixtures/distribution-review.js';
 // @vitest-environment node
 import { listenForOperatorTest } from './fetchable-loopback.js';
+import { stringify } from 'yaml';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -113,6 +114,7 @@ async function runOperator(
     | 'without-input',
   firstAcquisition = false,
   native = false,
+  single = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'controller-operator-'));
   const canonical = join(root, 'canonical');
@@ -166,6 +168,7 @@ async function runOperator(
     return (
       await createProductionOperatorService(
         operatorConfiguration({
+          INGESTION_VERIFICATION_POLICY: 'independent-person',
           INGESTION_REPOSITORY_ROOT: root,
           INGESTION_SNAPSHOT_ROOT: join(root, 'snapshots'),
           INGESTION_CANONICAL_ROOT: canonical,
@@ -183,6 +186,7 @@ async function runOperator(
   const service = firstAcquisition
     ? await firstService()
     : new IngestionJobService({
+        ...(single ? {} : { verificationPolicy: 'independent-person' as const }),
         store: new FileIngestionJobStore(join(root, 'jobs')),
         preparationRequest: () => ({
           adapter: {
@@ -200,8 +204,14 @@ async function runOperator(
   let actor: Actor = 'source_reviewer';
   const authority = createMaintenanceAuthority({
     corpusId: 'fictional-controller-test',
-    principals: roles.map((id) => ({ id, kind: 'human', auditLabel: label(id) })),
-    grants: roles.map((role) => ({ principalId: role, role, resource: { kind: 'job' } })),
+    principals: single
+      ? [{ id: 'source_reviewer', kind: 'human', auditLabel: label('source_reviewer') }]
+      : roles.map((id) => ({ id, kind: 'human', auditLabel: label(id) })),
+    grants: single
+      ? roles
+          .filter((r) => r !== 'engineering_verifier')
+          .map((role) => ({ principalId: 'source_reviewer', role, resource: { kind: 'job' } }))
+      : roles.map((role) => ({ principalId: role, role, resource: { kind: 'job' } })),
   });
   const server = createOperatorApi(service, undefined, undefined, canonical, undefined, {
     authority,
@@ -490,7 +500,7 @@ async function runOperator(
       body?: unknown,
       status = 200,
     ): Promise<T> {
-      actor = as;
+      actor = single && status !== 403 ? 'source_reviewer' : as;
       const response = await fetch(
         url + path,
         body === undefined
@@ -755,7 +765,7 @@ async function runOperator(
             review_package: artifactReference('review_package', reviewPackage),
             review_package_snapshot: reviewPackageSnapshot(reviewPackage),
             semantic_snapshot: reviewPackage.semantic_snapshot,
-            reviewer_id: label('product_reviewer'),
+            reviewer_id: label(single ? 'source_reviewer' : 'product_reviewer'),
             decision: 'approved',
             reviewed_at: new Date().toISOString(),
             promotion_decisions: {
@@ -865,51 +875,138 @@ async function runOperator(
     const admitted = await request('corpus_maintainer', '/finalize', { write: true });
     assert.equal(admitted.finalization?.write_status, 'written');
     const path = '/engineering-verification';
-    const pending = await request<Verification>('engineering_verifier', path);
-    assert.equal(pending.current, false);
-    if (visual && scope !== 'withdraw-visual') {
-      assert.equal(pending.visuals?.length, 1);
-      assert.equal(pending.visuals![0]!.history.at(-1)?.correction?.literal, '960');
-      await request(
-        'engineering_verifier',
-        path,
-        { expected_snapshot: pending.snapshot, operator_label: 'missing inspection' },
-        409,
-      );
-      await request(
-        'engineering_verifier',
-        path,
-        {
-          expected_snapshot: pending.snapshot,
-          operator_label: 'wrong inspection',
-          inspected: ['stale'],
-        },
-        409,
-      );
-    }
-    const checkedPages = new Set<string>();
-    for (const item of pending.visuals ?? [])
-      for (const region of item.finding.visual.regions) {
-        const page = await request<VisualPage>(
+    const verifyStrict = async () => {
+      const pending = await request<Verification>('engineering_verifier', path);
+      assert.equal(pending.current, false);
+      if (visual && scope !== 'withdraw-visual') {
+        assert.equal(pending.visuals?.length, 1);
+        assert.equal(pending.visuals![0]!.history.at(-1)?.correction?.literal, '960');
+        await request(
           'engineering_verifier',
-          '/visual-page/verify/' + region.capture + '/' + region.page,
+          path,
+          { expected_snapshot: pending.snapshot, operator_label: 'missing inspection' },
+          409,
         );
-        checkedPages.add(page.stamp);
+        await request(
+          'engineering_verifier',
+          path,
+          {
+            expected_snapshot: pending.snapshot,
+            operator_label: 'wrong inspection',
+            inspected: ['stale'],
+          },
+          409,
+        );
       }
-    const verification = {
-      ...(pending.visuals?.length ? { inspected: [...checkedPages] } : {}),
-      expected_snapshot: pending.snapshot,
-      operator_label: label('engineering_verifier'),
+      const checkedPages = new Set<string>();
+      for (const item of pending.visuals ?? [])
+        for (const region of item.finding.visual.regions) {
+          const page = await request<VisualPage>(
+            'engineering_verifier',
+            '/visual-page/verify/' + region.capture + '/' + region.page,
+          );
+          checkedPages.add(page.stamp);
+        }
+      const verification = {
+        ...(pending.visuals?.length ? { inspected: [...checkedPages] } : {}),
+        expected_snapshot: pending.snapshot,
+        operator_label: label('engineering_verifier'),
+      };
+      await request('product_reviewer', path, verification, 403);
+      await request(
+        'engineering_verifier',
+        path,
+        { ...verification, expected_snapshot: 'sha256:' + '0'.repeat(64) },
+        409,
+      );
+      assert(!(await request<Verification>('engineering_verifier', path)).current);
+      const verified = await request<Verification>('engineering_verifier', path, verification);
+      return { pending, verified };
     };
-    await request('product_reviewer', path, verification, 403);
-    await request(
-      'engineering_verifier',
-      path,
-      { ...verification, expected_snapshot: 'sha256:' + '0'.repeat(64) },
-      409,
-    );
-    assert(!(await request<Verification>('engineering_verifier', path)).current);
-    const verified = await request<Verification>('engineering_verifier', path, verification);
+    async function readAutomatic() {
+      assert.equal(
+        admitted.finalization?.verification?.attempts.at(-1)?.status,
+        'verified',
+        JSON.stringify(admitted.finalization?.verification),
+      );
+      const durable = await service.getJob(job.id);
+      const verified = await request<Verification>('source_reviewer', path);
+      assert.equal(verified.current, true);
+      assert.equal(audit.filter((x) => x.status === 200 && x.path === '/review/approve').length, 1);
+      assert(!audit.some((x) => x.body && x.path === path));
+      assert.deepEqual(
+        [...new Set(audit.filter((x) => x.status === 200).map((x) => x.actor))],
+        ['source_reviewer'],
+      );
+      const events = verified.record.engineering_verification_history as {
+        actor?: unknown;
+        policy_version: string;
+      }[];
+      assert.equal(events.length, 1);
+      assert(!('actor' in events[0]!));
+      assert.equal(events[0]!.policy_version, 'canonical-engineering-verification.v3');
+      const pending = { record: durable.final_result!.write_result.proposal! };
+      assert.equal(pending.record.verification_status, 'unverified');
+      if (scope === 'visual') {
+        const file = durable.final_result!.write_result.path!;
+        const bytes = await readFile(file);
+        const approved = structuredClone(pending.record) as unknown as {
+          engineering_profile: {
+            source_specification: { facts: { locator: string; conditions: unknown[] }[] };
+          };
+          weight_kg?: number;
+        };
+        const facts = approved.engineering_profile.source_specification.facts;
+        const n = facts.findIndex((x) => x.locator.startsWith('visual.v1/'));
+        assert(n >= 0 && facts[n].conditions.length > 0);
+        const outcomes = [];
+        const recover = async () =>
+          (
+            await request('source_reviewer', '/recover-admission', {})
+          ).finalization!.verification!.attempts.at(-1)!;
+        await request('source_reviewer', '/recover-admission', { approve: true }, 400);
+        try {
+          for (const change of ['lost condition', 'different evidence', 'omission', 'addition']) {
+            const mutated = structuredClone(approved);
+            const selected = mutated.engineering_profile.source_specification.facts;
+            if (change === 'lost condition') selected[n].conditions = [];
+            if (change === 'different evidence') selected[n].locator += '-substituted';
+            if (change === 'omission') selected.splice(n, 1);
+            if (change === 'addition') mutated.weight_kg = 99;
+            const changed = stringify(mutated);
+            await writeFile(file, changed);
+            const result = await recover();
+            assert.equal(result.status, 'content_mismatch');
+            const path =
+              change === 'addition'
+                ? '/weight_kg'
+                : '/engineering_profile/source_specification/facts/' +
+                  n +
+                  (change === 'lost condition'
+                    ? '/conditions'
+                    : change === 'different evidence'
+                      ? '/locator'
+                      : '');
+            assert(
+              result.differences?.some((x) => x.startsWith(path)),
+              JSON.stringify(result),
+            );
+            assert.equal(await readFile(file, 'utf8'), changed);
+            outcomes.push({ change, result });
+          }
+        } finally {
+          await writeFile(file, bytes);
+        }
+        const restored = await recover();
+        assert.equal(restored.status, 'verified');
+        assert.deepEqual(await recover(), restored);
+        assert.deepEqual((await service.getJob(job.id)).approval, durable.approval);
+        assert.deepEqual(await readFile(file), bytes);
+        captureEngineeringProof('automatic-challenges', { execution, outcomes, restored });
+      }
+      return { verified, pending };
+    }
+    const { pending, verified } = await (single ? readAutomatic() : verifyStrict());
     assert.equal(verified.current, true);
     const profile = component(verified.record).engineering_profile!.source_specification!;
     assert(profile.holds.some((note) => note.includes(disputedReason)));
@@ -946,6 +1043,7 @@ async function runOperator(
       audit,
       preview: current.preview,
       finalization: admitted.finalization,
+      ...(single ? { approved: (await service.getJob(job.id)).approved_verification } : {}),
       pending,
       verified,
     };
@@ -1557,3 +1655,69 @@ it('requires inspected original pixels before independent visual admission and u
     publication_base64: Buffer.from(visualManual().body.bytes).toString('base64'),
   });
 }, 180000);
+
+it('reopens one approved selection without a verifier principal [automatic]', async ({ task }) => {
+  const visual = await runOperator('visual', false, false, true);
+  const nonvisual = await runOperator('partial', false, false, true);
+  const withdrawn = await runOperator('withdraw-visual', false, false, true);
+  const restored = await runOperator('restore-visual', false, false, true);
+  const at = { volts: 48, watts: 960, current: 20 };
+  const device = component(visual.verified.record);
+  const runs = {
+    at: connect(device, at),
+    above: connect(device, { ...at, watts: 961 }),
+    missing: connect(device, { ...at, omitClass: true }),
+    withdrawn: connect(component(withdrawn.verified.record), at),
+    restored: connect(component(restored.verified.record), at),
+    other: connect(device, { volts: 24, watts: 780 }),
+    nonvisual: connect(component(nonvisual.verified.record), { volts: 12, watts: 390 }),
+  };
+  for (const x of Object.values(runs)) check(x, charge, 'satisfied');
+  for (const name of ['above', 'missing', 'withdrawn', 'restored'] as const)
+    assert.deepEqual(
+      compare(runs.at, runs[name])
+        .filter((x) => x.id.startsWith('functional:'))
+        .map((x) => x.id),
+      name === 'restored' ? [] : ['functional:' + power],
+    );
+  const rows = Object.entries(runs).map(([id, x]) => {
+    const result = check(
+      x,
+      power,
+      id === 'above'
+        ? 'blocked'
+        : ['missing', 'withdrawn'].includes(id)
+          ? 'unresolved'
+          : 'satisfied',
+    );
+    return {
+      scenario: 'ordinary',
+      id,
+      result: result.truth,
+      evidence: [visual.source_digest, nonvisual.source_digest, power],
+    };
+  });
+  const authority = {
+    approvals: visual.audit.filter((x) => x.path === '/review/approve' && x.status === 200).length,
+    manual: visual.audit.filter((x) => x.path === '/engineering-verification' && x.body).length,
+    automatic: visual.finalization.verification?.attempts.at(-1)?.status,
+    independent: check(runs.withdrawn, charge, 'satisfied').truth,
+  };
+  recordProof(task, 'automatic', [
+    ...rows,
+    ...Object.entries(authority).map(([id, result]) => ({
+      scenario: 'ordinary',
+      id,
+      result,
+      evidence: [visual.source_digest, nonvisual.source_digest],
+    })),
+  ]);
+  captureEngineeringProof('automatic-admission', {
+    authority,
+    visual,
+    nonvisual,
+    withdrawn,
+    restored,
+    runs,
+  });
+}, 240000);

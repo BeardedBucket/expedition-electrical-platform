@@ -1,3 +1,5 @@
+import type { SourceGroundedFact } from './source-grounded-draft.js';
+import { qualifyEngineeringProperty } from './qualified-engineering-properties.js';
 import {
   digestPortableText,
   isOwnedPortableSnapshot,
@@ -62,8 +64,28 @@ export interface LegacyCanonicalVerificationEvent extends Omit<
     readonly approval_digest: string;
   };
 }
+export const AUTOMATED_VERIFICATION_REVISION = 'canonical-engineering-verification.v3';
+export type VerificationPolicy = 'automatic' | 'independent-person';
+export interface ApprovedInterpretation {
+  readonly approved_digest: string;
+  readonly consumer_digest: string;
+  readonly scope_digest: string;
+  readonly selection_digest: string;
+}
+// No operator identity is minted. The event is a replay receipt rooted in a
+// distinct, pre-write human approval held by the trusted ingestion job.
+export interface AutomatedVerificationEvent extends Omit<
+  CanonicalVerificationEvent,
+  'actor' | 'authority_boundary' | 'policy_version'
+> {
+  readonly policy_version: typeof AUTOMATED_VERIFICATION_REVISION;
+  readonly authority_boundary: 'approved_content_replay';
+  readonly approved_content: Record<string, unknown>;
+  readonly interpretation: ApprovedInterpretation;
+}
+
 export type AnyCanonicalVerificationEvent =
-  CanonicalVerificationEvent | LegacyCanonicalVerificationEvent;
+  CanonicalVerificationEvent | LegacyCanonicalVerificationEvent | AutomatedVerificationEvent;
 
 /** Conservative whole-record binding: only authority state and its own history
  * are excluded to avoid a self-referential digest. Evidence, amendments, model
@@ -90,8 +112,30 @@ export const canonicalLineageDigest = (record: Record<string, unknown>): string 
       ? { current_source_bindings: record.current_source_bindings }
       : {}),
   });
+// Bind the interpretation used by ordinary consumers, including withheld
+// properties. Never turn eligibility into a presumption of operating fit.
+// A change in qualification results invalidates automatic authority.
+export function consumerInterpretationDigest(record: Record<string, unknown>) {
+  const profile = record.engineering_profile as
+    { source_specification?: { facts: SourceGroundedFact[] } } | undefined;
+  const properties = (profile?.source_specification?.facts ?? []).map((fact) => {
+    const q = qualifyEngineeringProperty(fact, 'functional-v1');
+    return { fact, typed: q.typed, missing: q.missing, errors: q.representation_errors };
+  });
+  return passportDigest({
+    properties,
+    profile: profile ?? null,
+    interfaces: record.ports ?? null,
+    paths: record.power_paths ?? null,
+    role: record.product_role ?? null,
+  });
+}
+
 export const canonicalVerificationEventId = (
-  event: Omit<CanonicalVerificationEvent, 'id'> | Omit<LegacyCanonicalVerificationEvent, 'id'>,
+  event:
+    | Omit<CanonicalVerificationEvent, 'id'>
+    | Omit<LegacyCanonicalVerificationEvent, 'id'>
+    | Omit<AutomatedVerificationEvent, 'id'>,
 ): string => `engineering-verification.${passportDigest(event).slice(7)}`;
 
 export const canonicalVerificationHistoryValid = (record: Record<string, unknown>): boolean => {
@@ -106,14 +150,18 @@ export const canonicalVerificationHistoryValid = (record: Record<string, unknown
       const e = raw as AnyCanonicalVerificationEvent;
       if (
         !e ||
-        ![CANONICAL_VERIFICATION_REVISION, LEGACY_VERIFICATION_REVISION].includes(
-          e.policy_version,
-        ) ||
+        ![
+          CANONICAL_VERIFICATION_REVISION,
+          LEGACY_VERIFICATION_REVISION,
+          AUTOMATED_VERIFICATION_REVISION,
+        ].includes(e.policy_version) ||
         e.revision !== i + 1 ||
         e.component_id !== record.id ||
-        e.actor?.kind !== 'operator_label' ||
-        !e.actor.identifier.trim() ||
-        e.authority_boundary !== 'trusted_local_operator' ||
+        (e.policy_version === AUTOMATED_VERIFICATION_REVISION
+          ? !automatedEventValid(e)
+          : e.actor?.kind !== 'operator_label' ||
+            !e.actor.identifier.trim() ||
+            e.authority_boundary !== 'trusted_local_operator') ||
         !Number.isFinite(Date.parse(e.recorded_at)) ||
         e.content_digest !== passportDigest(e.content_snapshot) ||
         e.content_snapshot.id !== e.component_id ||
@@ -135,7 +183,7 @@ export const canonicalVerificationHistoryValid = (record: Record<string, unknown
           ].every(isVerificationDigest)
         )
           return false;
-      } else {
+      } else if (e.policy_version === LEGACY_VERIFICATION_REVISION) {
         if (
           !legacyEventValid(e, history.slice(0, i)) ||
           approvals.has(e.origin.approval.preview_digest)
@@ -165,6 +213,54 @@ const exactKeys = (value: object, keys: readonly string[]) =>
 
 export const legacyVerificationPreviewDigest = (binding: LegacyVerificationBinding) =>
   passportDigest({ kind: 'legacy-current-content-preview.v1', binding });
+
+// Bind the selection before admission. A downstream reader can compare this
+// commitment without depending on a live job store. Ordinary recovery also
+// checks the independent job, even when the file's own hashes are coherent.
+export function approvedSelectionDigest(
+  approval: string,
+  scope: string,
+  expected: Record<string, unknown>,
+) {
+  return passportDigest({ approval, scope, expected });
+}
+function automatedEventValid(event: AutomatedVerificationEvent) {
+  const x = event.interpretation,
+    b = event.promotion_binding;
+  return (
+    event.revision === 1 &&
+    event.authority_boundary === 'approved_content_replay' &&
+    exactKeys(event, [
+      'id',
+      'revision',
+      'authority_boundary',
+      'policy_version',
+      'recorded_at',
+      'component_id',
+      'content_snapshot',
+      'content_digest',
+      'lineage_digest',
+      'promotion_binding',
+      'interpretation',
+      'approved_content',
+    ]) &&
+    exactKeys(x, ['approved_digest', 'consumer_digest', 'scope_digest', 'selection_digest']) &&
+    exactKeys(b, ['job_id', 'approval_digest', 'promotion_digest', 'write_digest']) &&
+    typeof b.job_id === 'string' &&
+    !!b.job_id.trim() &&
+    [b.approval_digest, b.promotion_digest, b.write_digest, x.scope_digest].every(
+      isVerificationDigest,
+    ) &&
+    // A correctly rehashed disk snapshot still cannot grant authority to
+    // changes outside the separately retained pre-admission selection.
+    serializePassportValue(event.approved_content) ===
+      serializePassportValue(event.content_snapshot) &&
+    x.selection_digest ===
+      approvedSelectionDigest(b.approval_digest, x.scope_digest, event.content_snapshot) &&
+    x.approved_digest === event.content_digest &&
+    x.consumer_digest === consumerInterpretationDigest(event.content_snapshot)
+  );
+}
 
 function legacyEventValid(event: LegacyCanonicalVerificationEvent, prior: unknown[]) {
   const { origin, content_snapshot: content } = event;
@@ -277,6 +373,6 @@ export function hasCurrentCanonicalVerification(record: Record<string, unknown>)
  * editable claim about its origin. The trusted filesystem is still an authority
  * boundary; coherently forged authoritative inputs are not authenticated by hashes. */
 export const verificationMatchesPromotion = (
-  event: CanonicalVerificationEvent,
+  event: CanonicalVerificationEvent | AutomatedVerificationEvent,
   expected: CanonicalVerificationEvent['promotion_binding'],
 ): boolean => serializePassportValue(event.promotion_binding) === serializePassportValue(expected);

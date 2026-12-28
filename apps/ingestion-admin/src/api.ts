@@ -161,8 +161,9 @@ export interface EngineeringVerificationPreview {
   content_digest: string;
   current: boolean;
 }
-// Kept separate from intake/review commands: neither finalization nor an ordinary
-// job refresh can request this authority transition.
+// Manual verification is reserved for stricter deployments and historical jobs.
+export const recoverAdmission = (id: string) =>
+  request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/recover-admission', 'POST', {});
 export const verificationApi = {
   preview: (id: string) =>
     request<EngineeringVerificationPreview>(`/${encodeURIComponent(id)}/engineering-verification`),

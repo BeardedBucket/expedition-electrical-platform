@@ -2476,7 +2476,7 @@
       "items": {
         "$ref": "#/$defs/engineeringVerificationEvent"
       },
-      "description": "Append-only explicit human verification events. Operator labels are unauthenticated trusted-local labels. Hashes bind exact content and origin, not authenticated identity; changed content requires a new explicit action."
+      "description": "Append-only content-bound receipts. Version 3 records software comparison to the separately approved scope without an operator identity. Preserve explicit operator and legacy events."
     },
     "integral_source_protection": {
       "type": "array",
@@ -11198,6 +11198,9 @@
         },
         {
           "$ref": "#/$defs/engineeringVerificationLegacyEvent"
+        },
+        {
+          "$ref": "#/$defs/engineeringVerificationAutomatedEvent"
         }
       ]
     },
@@ -11356,6 +11359,78 @@
             "approval_digest": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "engineeringVerificationAutomatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision",
+        "policy_version",
+        "authority_boundary",
+        "recorded_at",
+        "component_id",
+        "content_digest",
+        "content_snapshot",
+        "lineage_digest",
+        "promotion_binding",
+        "approved_content",
+        "interpretation"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/revision"
+        },
+        "policy_version": {
+          "const": "canonical-engineering-verification.v3"
+        },
+        "authority_boundary": {
+          "const": "approved_content_replay"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/recorded_at"
+        },
+        "component_id": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/component_id"
+        },
+        "content_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+        },
+        "content_snapshot": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_snapshot"
+        },
+        "lineage_digest": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/lineage_digest"
+        },
+        "approved_content": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_snapshot"
+        },
+        "promotion_binding": {
+          "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/promotion_binding"
+        },
+        "interpretation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["approved_digest", "consumer_digest", "selection_digest", "scope_digest"],
+          "properties": {
+            "selection_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "approved_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "consumer_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
+            },
+            "scope_digest": {
+              "$ref": "#/$defs/engineeringVerificationPromotionEvent/properties/content_digest"
             }
           }
         }

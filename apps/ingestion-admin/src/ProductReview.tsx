@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProductionPromotionDecisions } from '@expedition/ingestion';
 import type { HumanReviewInput, OperatorApi, OperatorJobDetail } from './api.js';
-import { OperatorApiError } from './api.js';
+import { OperatorApiError, recoverAdmission } from './api.js';
 import { EngineeringVerification } from './EngineeringVerification.js';
 import { SemanticAdjudication } from './SemanticAdjudication.js';
 import { PreparedConsumerReview } from './PreparedConsumerReview.js';
@@ -161,6 +161,19 @@ export function ProductReview({
         ...(action === 'defer' && deferReason ? { defer_reason: deferReason } : {}),
       },
     });
+  }
+  const verification = job.finalization?.verification;
+  const latest = verification?.attempts.at(-1);
+  async function recover() {
+    setBusy(true);
+    setError('');
+    try {
+      onUpdate(await recoverAdmission(job.summary.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Recovery unavailable');
+    } finally {
+      setBusy(false);
+    }
   }
   async function persist() {
     if (!pending) return;
@@ -848,8 +861,9 @@ export function ProductReview({
           {pending.action === 'write' ? (
             <p>
               Write {review?.canonical_id} into server-configured canonical storage? This creates a
-              new file only and never overwrites an existing component. Finalization ends this job,
-              including blocked outcomes.
+              new file only and never overwrites an existing component. Software independently
+              checks the persisted scope against your approval. A stricter policy may also require
+              another person.
             </p>
           ) : (
             <>
@@ -893,16 +907,60 @@ export function ProductReview({
           <ReviewValue value={job.finalization.write_issues} />
         </article>
       )}
-      {['finalizing', 'finalization_failed'].includes(job.summary.state) && (
+      {verification && (
+        <article aria-label="Admission verification">
+          <h3>Approved scope and verification</h3>
+          <p>Approval, canonical admission and verification have separate records.</p>
+          <p role="status">
+            {latest?.status === 'verified'
+              ? verification.policy === 'automatic'
+                ? 'Software verified the approved content at the last recorded check.'
+                : 'Independent verification recorded at the last check.'
+              : latest?.status === 'independent_person_required'
+                ? 'Software comparison passed. Policy requires a different authorized person.'
+                : latest?.status === 'content_mismatch'
+                  ? 'Approved and persisted content differ. Use the differences below to investigate the affected findings. Do not approve the stored change.'
+                  : latest?.status === 'technical_hold'
+                    ? 'Technical check interrupted. Resolve the cause and resume the same scope.'
+                    : 'No completed verification receipt.'}
+          </p>
+          <p>
+            Only the approved scope is covered. Missing operating and installation evidence stays
+            unresolved.
+          </p>
+          {latest?.reason && <p role="alert">{latest.reason}</p>}
+          {latest?.differences && (
+            <ul>
+              {latest.differences.map((path) => (
+                <li key={path}>{path}</li>
+              ))}
+            </ul>
+          )}
+          <details>
+            <summary>Approval binding and verification history</summary>
+            <ReviewValue value={verification} />
+          </details>
+          {verification.recoverable && latest?.status !== 'independent_person_required' && (
+            <button disabled={busy} onClick={() => void recover()}>
+              {latest?.status === 'verified'
+                ? 'Recheck persisted scope'
+                : 'Resume existing admission and check'}
+            </button>
+          )}
+        </article>
+      )}
+      {!verification && ['finalizing', 'finalization_failed'].includes(job.summary.state) && (
         <p>
           Finalization is {job.summary.state === 'finalizing' ? 'running or interrupted' : 'failed'}
           . Inspect local service diagnostics. The runtime does not support retry or recovery for
           this job.
         </p>
       )}
-      {job.summary.state === 'finalized' && job.finalization?.write_status === 'written' && (
-        <EngineeringVerification key={job.summary.id} jobId={job.summary.id} />
-      )}
+      {(!verification || latest?.status === 'independent_person_required') &&
+        job.summary.state === 'finalized' &&
+        job.finalization?.write_status === 'written' && (
+          <EngineeringVerification key={job.summary.id} jobId={job.summary.id} />
+        )}
     </section>
   );
 }

@@ -26,3 +26,5 @@ verification authority.
 - [ ] List published signed checkpoints, exact-commit CI links, unpublished delta and outstanding continuation actions. Recheck the latest exact head at resume and before acceptance.
 
 - [ ] For visual evidence, link the original-source review, correction history, separate verification, native built-browser captures, affected and unaffected decision IDs and adverse regression proof. Record untested media and remaining holds.
+
+- [ ] For approval changes include one explicit scoped human approval, separate unverified admission, independent software replay, zero routine verifier actions and recovery and stricter policy evidence. Identify any changed judgments and remaining authority holds.

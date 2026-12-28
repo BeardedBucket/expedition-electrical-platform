@@ -293,7 +293,23 @@ const visual: Expectations = {
     independent: 'YES',
   },
 };
+const automatic: Expectations = {
+  ordinary: {
+    at: 'YES',
+    above: 'NO',
+    missing: 'UNKNOWN',
+    withdrawn: 'UNKNOWN',
+    restored: 'YES',
+    other: 'YES',
+    nonvisual: 'YES',
+    approvals: 1,
+    manual: 0,
+    automatic: 'verified',
+    independent: 'YES',
+  },
+};
 export const obligations = {
+  automatic,
   visual,
   documents,
   accounting,

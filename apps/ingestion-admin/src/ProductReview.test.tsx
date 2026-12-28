@@ -1010,6 +1010,52 @@ describe('field oriented human product review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm write' }));
     await waitFor(() => expect(client.finalize).toHaveBeenCalledWith('test'));
   });
+  it.each(['verified', 'content_mismatch', 'independent_person_required'] as const)(
+    'distinguishes approval from %s on reopen',
+    (status) => {
+      const job = detail();
+      const strict = status === 'independent_person_required';
+      job.summary.state = 'finalized';
+      job.finalization = {
+        requested_at: 'now',
+        write_authorized: true,
+        write_status: 'written',
+        promotion_issues: [],
+        write_issues: [],
+        promotion_status: 'success',
+        collision: false,
+        schema_valid: true,
+        verification: {
+          policy: strict ? 'independent-person' : 'automatic',
+          approved: {
+            scope_digest: 'scope',
+            selection_digest: 'selection',
+            consumer_digest: 'consumer',
+            approved_digest: 'approved',
+          },
+          recoverable: true,
+          attempts: [
+            {
+              status,
+              recorded_at: 'now',
+              ...(status === 'content_mismatch' ? { differences: ['/ports/1/voltage'] } : {}),
+            },
+          ],
+        },
+      };
+      const { client } = setup(job);
+      expect(client.finalize).not.toHaveBeenCalled();
+      expect(!!screen.queryByText('Human engineering verification')).toBe(strict);
+      if (status === 'verified')
+        expect(screen.getByText(/Software verified the approved content/)).toBeInTheDocument();
+      if (status === 'content_mismatch') {
+        expect(screen.getAllByText('/ports/1/voltage').some((item) => item.tagName === 'LI')).toBe(
+          true,
+        );
+        expect(screen.getByRole('button', { name: /Resume existing admission/ })).toBeEnabled();
+      }
+    },
+  );
   it.each(['blocked', 'invalid'] as const)(
     'displays %s finalization distinctly with collision information',
     (status) => {
