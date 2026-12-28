@@ -509,7 +509,11 @@ export function AuthoredFactReview({
         </button>
       )}
       {error && <p role="alert">{error}</p>}
-      {saved && <p role="status">{saved}</p>}
+      {saved && (
+        <p role="status">
+          {saved} Open Reviewable fields to inspect the proposed scope before product approval.
+        </p>
+      )}
       <button disabled={!view.history.length} onClick={exportHistory}>
         Export saved source-decision worksheet
       </button>

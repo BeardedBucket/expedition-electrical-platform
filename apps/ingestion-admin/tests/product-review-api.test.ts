@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { runInNewContext } from 'node:vm';
 import { listenForOperatorTest } from './fetchable-loopback.js';
 import { mkdtemp, rm, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1558,8 +1559,17 @@ it('reallocates only a Fetch-forbidden loopback port before any review action', 
   await expect(listenForOperatorTest(other, fail)).rejects.toBe(error);
   expect(fail).toHaveBeenCalledTimes(1);
   expect(other.listening).toBe(false);
+  const remoteError = runInNewContext(
+    "new TypeError('fetch failed',{cause:new Error('bad port')})",
+  );
+  const sequence = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 405 }));
+  for (let n = 0; n < 5; n++) sequence.mockRejectedValueOnce(remoteError);
+  const next = createServer();
+  servers.push(next);
+  await listenForOperatorTest(next, sequence);
+  expect(sequence.mock.calls.map(([, args]) => args?.method)).toEqual(Array(6).fill('OPTIONS'));
   const repeated = vi.fn<typeof fetch>().mockRejectedValue(denied);
   await expect(listenForOperatorTest(other, repeated)).rejects.toBe(denied);
-  expect(repeated).toHaveBeenCalledTimes(3);
+  expect(repeated).toHaveBeenCalledTimes(8);
   expect(other.listening).toBe(false);
 });

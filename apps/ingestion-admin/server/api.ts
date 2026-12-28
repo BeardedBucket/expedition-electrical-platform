@@ -1,5 +1,7 @@
 import {
   validateProductIntake,
+  artifactReference,
+  reviewPackageSnapshot,
   validateHumanAdjudicationIntent,
   assertAuthoredAdmissionRequest,
   AuthoredAdmissionError,
@@ -496,9 +498,10 @@ export function createOperatorApi(
           ),
         );
       }
-      const admissionMatch = /^\/api\/ingestion\/jobs\/([^/]+)\/authored-admission-preview$/.exec(
-        pathname,
-      );
+      const admissionMatch =
+        /^\/api\/ingestion\/jobs\/([^/]+)\/authored-admission-preview(\/selection)?$/.exec(
+          pathname,
+        );
       if (admissionMatch && req.method === 'POST') {
         const id = admissionMatch[1]!;
         if (!validId.test(id) || !service.previewAuthoredProductAdmission)
@@ -509,12 +512,36 @@ export function createOperatorApi(
         } catch {
           throw new RequestError(400, 'Invalid authored admission selection.');
         }
+        const principal = admissionMatch[2]
+          ? await requirePermission('product.review', 'job', id)
+          : undefined;
         const components = canonicalRoot ? await loadCanonicalCatalog(canonicalRoot) : undefined;
-        return send(
-          res,
-          200,
-          await service.previewAuthoredProductAdmission(id, input, { components }),
-        );
+        const preview = await service.previewAuthoredProductAdmission(id, input, { components });
+        if (!principal) return send(res, 200, preview);
+        // Exact review references belong to the server. This read-only
+        // response has no decision, consent, timestamp or promotion command.
+        const { reviewPackage: pkg, selection: s } = preview;
+        return send(res, 200, {
+          assignment: {
+            reviewer_id: principal.auditLabel,
+            id: s.id,
+            review_package: artifactReference('review_package', pkg),
+            review_package_snapshot: reviewPackageSnapshot(pkg),
+            semantic_snapshot: pkg.semantic_snapshot,
+          },
+          fields: s.approved_fields,
+          role: s.product_role,
+          category: s.category,
+          topology: s.topology_evidence,
+          rows: preview.engineeringScope?.rows ?? [],
+          pending: [...preview.pendingFacts, ...preview.pendingRoles],
+          checks: preview.unacknowledgedChecks,
+          target: preview.target_filename,
+          digest: preview.content_digest,
+          proposal: preview.preview.proposal,
+          issues: preview.preview.issues,
+          existing: !!preview.canonicalComparisons?.length,
+        });
       }
       if (pathname === '/api/ingestion/accounting') {
         if (req.method !== 'GET')

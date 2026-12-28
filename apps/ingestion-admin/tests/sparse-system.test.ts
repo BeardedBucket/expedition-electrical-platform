@@ -334,11 +334,15 @@ async function admitFixture(
     | ReturnType<typeof publication>
     | ReturnType<typeof converterSupply>,
   withdraw?: string,
+  single = false,
 ) {
   const { source, input } = publicationData;
   const root = await mkdtemp(join(tmpdir(), 'fictional-switch-'));
   const canonical = join(root, 'canonical');
   const service = new IngestionJobService({
+    // Preserve the stricter multi-person controls. The independent switch
+    // series exercises the routine single-principal policy.
+    verificationPolicy: single ? 'automatic' : 'independent-person',
     store: new FileIngestionJobStore(join(root, 'jobs')),
     preparationRequest: () => ({
       ...('profiles' in publicationData ? { profiles: publicationData.profiles } : {}),
@@ -357,8 +361,14 @@ async function admitFixture(
   let actor: Actor = 'source_reviewer';
   const authority = createMaintenanceAuthority({
     corpusId: 'fictional-switch-test',
-    principals: roles.map((id) => ({ id, kind: 'human', auditLabel: label(id) })),
-    grants: roles.map((role) => ({ principalId: role, role, resource: { kind: 'job' } })),
+    principals: single
+      ? [{ id: 'source_reviewer', kind: 'human', auditLabel: label('source_reviewer') }]
+      : roles.map((id) => ({ id, kind: 'human', auditLabel: label(id) })),
+    grants: single
+      ? roles
+          .filter((r) => r !== 'engineering_verifier')
+          .map((role) => ({ principalId: 'source_reviewer', role, resource: { kind: 'job' } }))
+      : roles.map((role) => ({ principalId: role, role, resource: { kind: 'job' } })),
   });
   const server = createOperatorApi(service, undefined, undefined, canonical, undefined, {
     authority,
@@ -382,7 +392,7 @@ async function admitFixture(
       body?: unknown,
       status = 200,
     ): Promise<T> {
-      actor = as;
+      actor = single ? 'source_reviewer' : as;
       const response = await fetch(
         url + path,
         body === undefined
@@ -489,7 +499,7 @@ async function admitFixture(
             review_package: artifactReference('review_package', reviewPackage),
             review_package_snapshot: reviewPackageSnapshot(reviewPackage),
             semantic_snapshot: reviewPackage.semantic_snapshot,
-            reviewer_id: label('product_reviewer'),
+            reviewer_id: label(single ? 'source_reviewer' : 'product_reviewer'),
             decision: 'approved',
             reviewed_at: new Date().toISOString(),
             promotion_decisions: {
@@ -532,6 +542,24 @@ async function admitFixture(
     const admitted = await request('corpus_maintainer', '/finalize', { write: true });
     assert.equal(admitted.finalization?.write_status, 'written');
     const path = '/engineering-verification';
+    if (single) {
+      const checked = await request<Verification>('source_reviewer', path);
+      assert.equal(checked.current, true);
+      const saved = await service.getJob(job.id);
+      assert.equal(saved.final_result!.write_result.proposal!.verification_status, 'unverified');
+      assert.equal(saved.verification_attempts?.at(-1)?.status, 'verified');
+      assert.equal(audit.filter((r) => r.path === '/review/approve' && r.status === 200).length, 1);
+      assert(!audit.some((r) => r.path === path && r.body));
+      const record = component(checked.record);
+      assert(!('actor' in (checked.record.engineering_verification_history as object[])[0]!));
+      return {
+        record,
+        audit,
+        group,
+        profile: record.engineering_profile!.source_specification!,
+        checks: saved.verification_attempts,
+      };
+    }
     const pending = await request<Verification>('engineering_verifier', path);
     assert.equal(pending.current, false);
     const verification = {
@@ -811,7 +839,7 @@ it('constructs from independent sparse publications and compares the same contac
     assert.equal(measure(49), 'NO');
     for (const extra of [['Maximum contact voltage: 60 VDC'], ['No load only'], ['SW-99 only']])
       assert(!(await prepare(1, 21, extra)).v.alternatives[0]?.record);
-    const approved = await admitFixture(publication(1, 21));
+    const approved = await admitFixture(publication(1, 21), undefined, true);
     assert.equal(
       measure(48, approved.record),
       'YES',
@@ -823,9 +851,9 @@ it('constructs from independent sparse publications and compares the same contac
       ]),
     );
     assert.equal(measure(49, approved.record), 'NO');
-    const withdrawn = await admitFixture(publication(1, 21), 'max_contact_voltage');
+    const withdrawn = await admitFixture(publication(1, 21), 'max_contact_voltage', true);
     assert.equal(measure(49, withdrawn.record), 'UNKNOWN');
-    const restored = await admitFixture(publication(1, 21));
+    const restored = await admitFixture(publication(1, 21), undefined, true);
     assert.equal(measure(49, restored.record), 'NO');
     assert.equal(measure(48, restored.record), 'YES');
     if (process.env.WAVE3_ENGINEERING_PROOFS) {

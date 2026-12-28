@@ -1,9 +1,75 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, it, expect, vi } from 'vitest';
+import { ReviewedScope } from './ReviewedScope.js';
 import { AuthoredFactReview } from './AuthoredFactReview.js';
 import { OperatorApiError, type OperatorApi, type OperatorJobDetail } from './api.js';
 afterEach(cleanup);
+it('previews exact authored holds, never preselects consent and discards stale scope', async () => {
+  const { job } = fixture(),
+    onUpdate = vi.fn();
+  const view = {
+    assignment: { reviewer_id: 'Fictional operator', id: 'approval.review' },
+    target: 'fixture.yaml',
+    checks: ['Missing terminals'],
+    rows: [
+      {
+        quantity: 'voltage',
+        fact_id: 'invented.fact',
+        locator: 'Table A',
+        engineering_use: 'selected',
+      },
+    ],
+    fields: ['engineering_profile'],
+    pending: [],
+    issues: [],
+    category: 'solar',
+    role: 'module',
+  };
+  const client = {
+    preview: vi
+      .fn()
+      .mockResolvedValueOnce(view)
+      .mockResolvedValueOnce({
+        ...view,
+        checks: [],
+        digest: 'approved-preview',
+        proposal: { id: 'fixture' },
+      }),
+    approve: vi.fn().mockRejectedValue(new Error('Job changed')),
+  };
+  render(<ReviewedScope job={job} client={client} onUpdate={onUpdate} />);
+  expect(client.preview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Preview reviewed product'));
+  const held = await screen.findByText('Preview with stated holds');
+  expect(held).toBeDisabled();
+  expect(screen.queryByText('Approve this reviewed scope')).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Reason to keep unresolved/), {
+    target: { value: 'No reviewed contact assignment.' },
+  });
+  fireEvent.click(held);
+  const approve = await screen.findByText('Approve this reviewed scope');
+  expect(approve).toBeDisabled();
+  expect(client.approve).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(approve);
+  await screen.findByText(/Job changed/);
+  expect(screen.queryByText('Approve this reviewed scope')).toBeNull();
+  expect(client.approve).toHaveBeenCalledTimes(1);
+  expect(client.approve).toHaveBeenCalledWith(
+    job.summary.id,
+    expect.objectContaining({
+      expected_job_version: 'version',
+      engineering_scope: {
+        version: 'reviewed-engineering-scope.v1',
+        exclusions: [],
+        held_checks: [{ check: 'Missing terminals', rationale: 'No reviewed contact assignment.' }],
+      },
+    }),
+    expect.objectContaining({ reviewer_id: 'Fictional operator', decision: 'approved' }),
+  );
+  expect(onUpdate).not.toHaveBeenCalled();
+});
 function fixture() {
   // Project-authored statement and hashes, never a real product/source or actor.
   const fact = {

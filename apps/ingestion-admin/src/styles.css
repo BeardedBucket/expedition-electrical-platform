@@ -1778,3 +1778,61 @@ button:hover:not(:disabled) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.admission-result,
+.reviewed-scope {
+  padding: 1rem;
+  margin: 1.1rem 0;
+  border-left: 4px solid #176b73;
+  overflow-wrap: anywhere;
+}
+.admission-result {
+  background: #f1f7f9;
+}
+.admission-result [role='status'] {
+  font-weight: 650;
+}
+.admission-result details {
+  margin: 1rem 0;
+}
+.reviewed-scope ul {
+  padding: 0;
+  margin: 1rem 0;
+}
+.reviewed-scope li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0.75rem;
+  border-top: 1px solid #c3d3de;
+}
+.reviewed-scope li[data-use='selected'] strong {
+  color: #08615f;
+}
+.reviewed-scope li p,
+.reviewed-scope .remaining-holds p {
+  margin: 0.2rem 0;
+}
+.reviewed-scope pre {
+  white-space: pre-wrap;
+  max-height: 24rem;
+  overflow: auto;
+}
+.reviewed-scope .remaining-holds {
+  padding: 0.8rem;
+  background: #fff5df;
+  color: #66410f;
+}
+.reviewed-scope label {
+  display: block;
+  margin: 0.75rem 0;
+}
+.reviewed-scope textarea {
+  display: block;
+  width: 100%;
+}
+@media (max-width: 800px) {
+  .reviewed-scope li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

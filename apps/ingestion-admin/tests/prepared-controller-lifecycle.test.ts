@@ -780,6 +780,28 @@ async function runOperator(
       };
     };
     const before = await prepareApproval(reviewed);
+    if (single) {
+      const endpoint = '/authored-admission-preview/selection';
+      await request('engineering_verifier', endpoint, before.consent.authored_admission, 403);
+      const projected = await request<import('../src/api.js').ReviewedSelection>(
+        'source_reviewer',
+        endpoint,
+        before.consent.authored_admission,
+      );
+      assert.equal(projected.digest, before.preview.content_digest);
+      assert(projected.digest && projected.proposal);
+      assert.deepEqual(
+        projected.fields,
+        before.consent.approval.promotion_decisions.approved_fields,
+      );
+      assert.equal(
+        projected.assignment.review_package_snapshot,
+        before.consent.approval.review_package_snapshot,
+      );
+      assert.equal(projected.assignment.reviewer_id, label('source_reviewer'));
+      assert(!('decision' in projected.assignment));
+      assert(!(await service.getJob(job.id)).approval);
+    }
     let current = before;
     if (
       scope === 'withdraw' ||

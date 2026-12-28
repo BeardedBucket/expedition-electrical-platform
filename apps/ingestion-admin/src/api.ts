@@ -162,6 +162,40 @@ export interface EngineeringVerificationPreview {
   current: boolean;
 }
 // Manual verification is reserved for stricter deployments and historical jobs.
+type Selection = import('@expedition/ingestion').AuthoredAdmissionRequest;
+type Approval = import('@expedition/ingestion').ProductionApproval;
+type ScopePreview = Awaited<ReturnType<IngestionJobService['previewAuthoredProductAdmission']>>;
+export interface ReviewedSelection {
+  assignment: Pick<
+    Approval,
+    'id' | 'reviewer_id' | 'review_package' | 'review_package_snapshot' | 'semantic_snapshot'
+  >;
+  fields: ProductionPromotionDecisions['approved_fields'];
+  role: ProductionPromotionDecisions['product_role'];
+  category: ProductionPromotionDecisions['category'];
+  topology: ProductionPromotionDecisions['topology_evidence'];
+  rows: NonNullable<ScopePreview['engineeringScope']>['rows'];
+  pending: string[];
+  checks: string[];
+  target: string;
+  digest: string | null;
+  proposal?: unknown;
+  issues: unknown[];
+  existing: boolean;
+}
+export const scopeReview = {
+  preview: (id: string, input: Selection) =>
+    request<ReviewedSelection>(
+      '/' + encodeURIComponent(id) + '/authored-admission-preview/selection',
+      'POST',
+      input,
+    ),
+  approve: (id: string, authored_admission: Selection, approval: Approval) =>
+    request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/review/approve', 'POST', {
+      authored_admission,
+      approval,
+    }),
+};
 export const recoverAdmission = (id: string) =>
   request<OperatorJobDetail>('/' + encodeURIComponent(id) + '/recover-admission', 'POST', {});
 export const verificationApi = {

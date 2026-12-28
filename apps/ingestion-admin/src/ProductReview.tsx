@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProductionPromotionDecisions } from '@expedition/ingestion';
 import type { HumanReviewInput, OperatorApi, OperatorJobDetail } from './api.js';
 import { OperatorApiError, recoverAdmission } from './api.js';
+import { ReviewedScope } from './ReviewedScope.js';
 import { EngineeringVerification } from './EngineeringVerification.js';
 import { SemanticAdjudication } from './SemanticAdjudication.js';
 import { PreparedConsumerReview } from './PreparedConsumerReview.js';
@@ -214,11 +215,175 @@ export function ProductReview({
   return (
     <section className="product-review">
       <h2>Human product review</h2>
+      {job.summary.state === 'approved' && (
+        <article>
+          <h3>Canonical write</h3>
+          <p>
+            Component: {review?.canonical_id ?? job.summary.product_model}. Destination:
+            server-configured canonical component storage. Writes are create-only and collision
+            protected.
+          </p>
+          <p>
+            No canonical write is recorded. Confirm creation separately. If the service is
+            interrupted, reload this job and resume the recorded request.
+          </p>
+          <button disabled={busy || !!pending} onClick={() => setPending({ action: 'write' })}>
+            Write canonical component
+          </button>
+        </article>
+      )}
+      {pending && (
+        <div role="dialog" aria-label="Confirm operator decision" aria-modal="true">
+          <h3>
+            {pending.action === 'write'
+              ? 'Confirm canonical write'
+              : 'Confirm human review decision'}
+          </h3>
+          {pending.action === 'write' ? (
+            <p>
+              Write {review?.canonical_id} into server-configured canonical storage? This creates a
+              new file only and never overwrites an existing component. Software independently
+              checks the persisted scope against your approval. A stricter policy may also require
+              another person.
+            </p>
+          ) : (
+            <>
+              <p>
+                {pending.action === 'approve'
+                  ? 'Persist approval of the selected fields? No canonical write occurs with approval.'
+                  : pending.action === 'defer'
+                    ? 'Pause this job without promotion. Evidence and review history are preserved and the job may be explicitly resumed later.'
+                    : pending.action === 'resume'
+                      ? 'Resume this same deferred review without changing evidence or semantic decisions? Re-preparation remains a separate explicit action.'
+                      : 'End this job without promotion. Reject is a terminal review decision; this job cannot be reopened.'}
+              </p>
+              <ReviewValue value={pending.input} />
+            </>
+          )}
+          <button disabled={busy} onClick={() => void persist()}>
+            Confirm {pending.action === 'write' ? 'write' : pending.action}
+          </button>
+          <button disabled={busy} onClick={() => setPending(undefined)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {job.finalization && (
+        <article>
+          <h3>Finalization outcome</h3>
+          <p>Runtime state: {job.summary.state}</p>
+          <p>
+            Requested at: {job.finalization.requested_at}. Explicit write authorization:{' '}
+            {String(job.finalization.write_authorized)}
+          </p>
+          <p>
+            Promotion: {job.finalization.promotion_status ?? 'No result recorded'} · Canonical
+            write: {job.finalization.write_status ?? 'No result recorded'}
+          </p>
+          {job.finalization.collision && (
+            <p>Canonical path collision. No overwrite was performed.</p>
+          )}
+          <ReviewValue value={job.finalization.promotion_issues} />
+          <ReviewValue value={job.finalization.write_issues} />
+        </article>
+      )}
+      {verification && (
+        <article className="admission-result" aria-label="Admission verification">
+          <h3>Approved scope and verification</h3>
+          <p>
+            {job.summary.manufacturer} {job.summary.product_model} ·{' '}
+            {latest?.recorded_at ?? 'Pending comparison'}
+          </p>
+          <p role="status">
+            {latest?.status === 'verified'
+              ? verification.policy === 'automatic'
+                ? 'Software verified the approved content at the last recorded check.'
+                : 'Independent verification recorded at the last check.'
+              : latest?.status === 'independent_person_required'
+                ? 'Software comparison passed. Policy requires a different authorized person.'
+                : latest?.status === 'content_mismatch'
+                  ? 'Approved and persisted content differ. Use the differences below to investigate the affected findings. Do not approve the stored change.'
+                  : latest?.status === 'technical_hold'
+                    ? 'Technical check interrupted. Resolve the cause and resume the same scope.'
+                    : 'No completed verification receipt.'}
+          </p>
+          <p>
+            Only the approved scope is covered. Missing operating and installation evidence stays
+            unresolved.
+          </p>
+          {latest?.reason && <p role="alert">{latest.reason}</p>}
+          {latest?.differences && (
+            <ul>
+              {latest.differences.map((path) => (
+                <li key={path}>{path}</li>
+              ))}
+            </ul>
+          )}
+          <details>
+            <summary>Approval binding and verification history</summary>
+            <ReviewValue value={verification} />
+          </details>
+          {verification.recoverable && latest?.status !== 'independent_person_required' && (
+            <button disabled={busy} onClick={() => void recover()}>
+              {latest?.status === 'verified'
+                ? 'Recheck persisted scope'
+                : 'Resume existing admission and check'}
+            </button>
+          )}
+        </article>
+      )}
+      {!verification && ['finalizing', 'finalization_failed'].includes(job.summary.state) && (
+        <p>
+          Finalization is {job.summary.state === 'finalizing' ? 'running or interrupted' : 'failed'}
+          . Inspect local service diagnostics. The runtime does not support retry or recovery for
+          this job.
+        </p>
+      )}
+      {(!verification || latest?.status === 'independent_person_required') &&
+        job.summary.state === 'finalized' &&
+        job.finalization?.write_status === 'written' && (
+          <EngineeringVerification key={job.summary.id} jobId={job.summary.id} />
+        )}
+      {job.approval && (
+        <article>
+          <h3>Persisted human decision</h3>
+          <dl>
+            <dt>Decision</dt>
+            <dd>{job.approval.decision}</dd>
+            <dt>Reviewer</dt>
+            <dd>{job.approval.reviewer_label}</dd>
+            <dt>Reviewed at</dt>
+            <dd>{job.approval.reviewed_at}</dd>
+          </dl>
+          <details>
+            <summary>Promotion scope and review decisions</summary>
+            <ReviewValue value={job.approval.promotion_decisions} />
+            <ReviewValue value={job.approval.reviewed_decisions} />
+          </details>
+          <details>
+            <summary>Exact source / review binding</summary>
+            <ReviewValue value={job.approval.review_package} />
+            <p>Review snapshot: {job.approval.review_package_snapshot}</p>
+            <p>Semantic snapshot: {job.approval.semantic_snapshot}</p>
+            <ReviewValue value={job.source_resolution?.accepted_reference} />
+          </details>
+          {job.approval.decision === 'deferred' && (
+            <p>Resuming this job retains the original deferral.</p>
+          )}
+        </article>
+      )}
       <p>
         Compare each proposed field and qualified assertion with the authoritative source. Extracted
         claims remain provisional until you review them.
       </p>
-      {job.candidate && !job.candidate.present && (
+      {job.authored_review?.editable &&
+        editable &&
+        !job.replay_inspection &&
+        !job.historical_review && (
+          <ReviewedScope key={job.authored_review.job_version} job={job} onUpdate={onUpdate} />
+        )}
+      {!job.authored_review && job.candidate && !job.candidate.present && (
         <p>
           No promotable candidate was produced. Review the retained evidence below; product approval
           remains unavailable.
@@ -735,7 +900,7 @@ export function ProductReview({
               Human review rationale (required for Defer)
               <textarea value={notes} maxLength={4000} onChange={(e) => setNotes(e.target.value)} />
             </label>
-            {job.candidate?.present && (
+            {!job.authored_review && job.candidate?.present && (
               <button disabled={!canApprove} onClick={() => confirm('approve')}>
                 Approve selected assertions
               </button>
@@ -775,29 +940,6 @@ export function ProductReview({
           <ReviewValue value={job.review_package.conflicts} />
         </div>
       )}
-      {job.approval && (
-        <article>
-          <h3>Persisted human decision</h3>
-          <dl>
-            <dt>Decision</dt>
-            <dd>{job.approval.decision}</dd>
-            <dt>Reviewer label (operator entered)</dt>
-            <dd>{job.approval.reviewer_label}</dd>
-            <dt>Reviewed at</dt>
-            <dd>{job.approval.reviewed_at}</dd>
-          </dl>
-          <ReviewValue value={job.approval.promotion_decisions} />
-          <ReviewValue value={job.approval.reviewed_decisions} />
-          <details>
-            <summary>Exact source / review binding</summary>
-            <ReviewValue value={job.approval.review_package} />
-            <p>Review snapshot: {job.approval.review_package_snapshot}</p>
-            <p>Semantic snapshot: {job.approval.semantic_snapshot}</p>
-            <ReviewValue value={job.source_resolution?.accepted_reference} />
-          </details>
-          <p>The recorded decision remains historical; resuming a deferral does not erase it.</p>
-        </article>
-      )}
       {!!job.product_review_lifecycle?.history.length && (
         <details>
           <summary>Product pause / resume history</summary>
@@ -834,133 +976,6 @@ export function ProductReview({
           </button>
         </article>
       )}
-      {job.summary.state === 'approved' && (
-        <article>
-          <h3>Canonical write</h3>
-          <p>
-            Component: {review?.canonical_id ?? job.summary.product_model}. Destination:
-            server-configured canonical component storage. Writes are create-only and collision
-            protected.
-          </p>
-          <p>
-            No canonical write has happened for this job. A reusable dry-run is unavailable:
-            finalization is terminal even with write disabled.
-          </p>
-          <button disabled={busy || !!pending} onClick={() => setPending({ action: 'write' })}>
-            Write canonical component
-          </button>
-        </article>
-      )}
-      {pending && (
-        <div role="dialog" aria-label="Confirm operator decision" aria-modal="true">
-          <h3>
-            {pending.action === 'write'
-              ? 'Confirm canonical write'
-              : 'Confirm human review decision'}
-          </h3>
-          {pending.action === 'write' ? (
-            <p>
-              Write {review?.canonical_id} into server-configured canonical storage? This creates a
-              new file only and never overwrites an existing component. Software independently
-              checks the persisted scope against your approval. A stricter policy may also require
-              another person.
-            </p>
-          ) : (
-            <>
-              <p>
-                {pending.action === 'approve'
-                  ? 'Persist approval of the selected fields? No canonical write occurs with approval.'
-                  : pending.action === 'defer'
-                    ? 'Pause this job without promotion. Evidence and review history are preserved and the job may be explicitly resumed later.'
-                    : pending.action === 'resume'
-                      ? 'Resume this same deferred review without changing evidence or semantic decisions? Re-preparation remains a separate explicit action.'
-                      : 'End this job without promotion. Reject is a terminal review decision; this job cannot be reopened.'}
-              </p>
-              <ReviewValue value={pending.input} />
-            </>
-          )}
-          <button disabled={busy} onClick={() => void persist()}>
-            Confirm {pending.action === 'write' ? 'write' : pending.action}
-          </button>
-          <button disabled={busy} onClick={() => setPending(undefined)}>
-            Cancel
-          </button>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {job.finalization && (
-        <article>
-          <h3>Finalization outcome</h3>
-          <p>Runtime state: {job.summary.state}</p>
-          <p>
-            Requested at: {job.finalization.requested_at}. Explicit write authorization:{' '}
-            {String(job.finalization.write_authorized)}
-          </p>
-          <p>
-            Promotion: {job.finalization.promotion_status ?? 'No result recorded'} · Canonical
-            write: {job.finalization.write_status ?? 'No result recorded'}
-          </p>
-          {job.finalization.collision && (
-            <p>Canonical path collision. No overwrite was performed.</p>
-          )}
-          <ReviewValue value={job.finalization.promotion_issues} />
-          <ReviewValue value={job.finalization.write_issues} />
-        </article>
-      )}
-      {verification && (
-        <article aria-label="Admission verification">
-          <h3>Approved scope and verification</h3>
-          <p>Approval, canonical admission and verification have separate records.</p>
-          <p role="status">
-            {latest?.status === 'verified'
-              ? verification.policy === 'automatic'
-                ? 'Software verified the approved content at the last recorded check.'
-                : 'Independent verification recorded at the last check.'
-              : latest?.status === 'independent_person_required'
-                ? 'Software comparison passed. Policy requires a different authorized person.'
-                : latest?.status === 'content_mismatch'
-                  ? 'Approved and persisted content differ. Use the differences below to investigate the affected findings. Do not approve the stored change.'
-                  : latest?.status === 'technical_hold'
-                    ? 'Technical check interrupted. Resolve the cause and resume the same scope.'
-                    : 'No completed verification receipt.'}
-          </p>
-          <p>
-            Only the approved scope is covered. Missing operating and installation evidence stays
-            unresolved.
-          </p>
-          {latest?.reason && <p role="alert">{latest.reason}</p>}
-          {latest?.differences && (
-            <ul>
-              {latest.differences.map((path) => (
-                <li key={path}>{path}</li>
-              ))}
-            </ul>
-          )}
-          <details>
-            <summary>Approval binding and verification history</summary>
-            <ReviewValue value={verification} />
-          </details>
-          {verification.recoverable && latest?.status !== 'independent_person_required' && (
-            <button disabled={busy} onClick={() => void recover()}>
-              {latest?.status === 'verified'
-                ? 'Recheck persisted scope'
-                : 'Resume existing admission and check'}
-            </button>
-          )}
-        </article>
-      )}
-      {!verification && ['finalizing', 'finalization_failed'].includes(job.summary.state) && (
-        <p>
-          Finalization is {job.summary.state === 'finalizing' ? 'running or interrupted' : 'failed'}
-          . Inspect local service diagnostics. The runtime does not support retry or recovery for
-          this job.
-        </p>
-      )}
-      {(!verification || latest?.status === 'independent_person_required') &&
-        job.summary.state === 'finalized' &&
-        job.finalization?.write_status === 'written' && (
-          <EngineeringVerification key={job.summary.id} jobId={job.summary.id} />
-        )}
     </section>
   );
 }
