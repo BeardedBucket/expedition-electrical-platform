@@ -175,3 +175,43 @@ export async function rehearseTransition(
     activation: false,
   };
 }
+
+// Prepare bytes only. Reconcile an authenticated, quiescent six-member
+// inventory before requesting a separate owner decision. No directory read,
+// migration endpoint or installation state is implied by this projection.
+export function transitionProposal(
+  target: string,
+  rehearsal: string,
+  seal: string,
+  inventory: ReadonlyArray<readonly [string, string]>,
+) {
+  const path = resolve(target);
+  if (basename(path) !== 'ingestion-usage-v1' || path !== target || sha(rehearsal) !== seal)
+    throw Error('Unbound historical transition');
+  const { members, events } = JSON.parse(rehearsal) as {
+    members: [string, string][];
+    events: Parameters<AccountingBook['apply']>[0][];
+  };
+  const expected = new Map(inventory);
+  if (
+    !expected.size ||
+    expected.size !== inventory.length ||
+    members.length !== expected.size ||
+    new Set(members.map(([k]) => k)).size !== members.length ||
+    members.some(([k, v]) => !expected.has(k) || expected.get(k) !== v)
+  )
+    throw Error('Historical inventory mismatch');
+  const book = new AccountingBook();
+  for (const e of events) if (book.apply(e) !== 'ok') throw Error('Unsafe historical prefix');
+  const statement = book.report();
+  if (
+    statement.status !== 'available' ||
+    statement.reservations * 3 !== members.length ||
+    !statement.transactions.every((t) =>
+      ['.reserve', '.usage', '.0.sent'].every((s) => expected.has(t.id + s)),
+    )
+  )
+    throw Error('Unsettled history');
+  const content = JSON.stringify({ path: sha(path), members, events });
+  return { content, digest: sha(content), statement, activated: false };
+}

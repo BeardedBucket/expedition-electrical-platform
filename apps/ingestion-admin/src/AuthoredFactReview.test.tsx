@@ -258,3 +258,49 @@ it('narrows a fictional assertion without retyping a literal and forces a fresh 
     ],
   });
 });
+
+it('keeps rated and regulated charge separate with explicit, reversible gap acknowledgments', async () => {
+  const { job } = fixture();
+  const view = {
+    assignment: { reviewer_id: 'Fictional', id: 'approval.review' },
+    target: 'fixture.yaml',
+    checks: ['battery charging current', 'max_input_voc'],
+    rows: [],
+    fields: [],
+    pending: [],
+    issues: [],
+    category: 'other',
+    role: 'solar_charge_controller',
+  };
+  const client = {
+    preview: vi
+      .fn()
+      .mockResolvedValueOnce(view)
+      .mockResolvedValueOnce({
+        ...view,
+        checks: [],
+        digest: 'preview',
+        proposal: { id: 'fixture' },
+      }),
+    approve: vi.fn(),
+  };
+  render(<ReviewedScope job={job} client={client} onUpdate={vi.fn()} />);
+  fireEvent.click(screen.getByText('Preview reviewed product'));
+  const hold = await screen.findByText('Preview with stated holds');
+  const current = screen.getByLabelText(/Keep unresolved as explained · battery/);
+  expect(screen.getByText(/rated current checks the published nameplate/)).toBeVisible();
+  expect(current).not.toBeChecked();
+  fireEvent.click(current);
+  expect(hold).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Keep unresolved as explained · max/));
+  expect(hold).toBeEnabled();
+  fireEvent.click(current);
+  expect(hold).toBeDisabled();
+  fireEvent.click(current);
+  fireEvent.click(hold);
+  expect(await screen.findByText('Approve this reviewed scope')).toBeDisabled();
+  expect(client.preview.mock.calls[1]![1].engineering_scope.held_checks[0].rationale).toContain(
+    'regulated delivery',
+  );
+  expect(client.approve).not.toHaveBeenCalled();
+});

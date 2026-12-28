@@ -147,3 +147,7 @@ Include the original fictional publication, page and region bindings, nomination
 ## Approval and recovery evidence
 
 Include the human decision and selected scope, the unverified admission receipt and distinct software comparison evidence. Count successful approvals, failed stale attempts, routine human verification actions and stricter policy actions separately. Do not manufacture a person or infer review time. Carry exact affected and unaffected decision IDs, discrepancies, technical holds, recovery receipts, remaining proof and retests into continuation. Identify fictional and historical controls explicitly.
+
+## Complete publication readiness
+
+Include the frozen A through D arms, exact plan and wire digests, attachment readback, absent assets, input comparisons, costs in integer units, stop conditions, historical prefix rehearsal and separate transfer and transition decisions. Keep restricted publication bytes and unredacted request bodies in the private archive. Give portable manifests, byte counts, locators and a reconstruction recipe. Preserve raw replies and failures before scoring. Report exact coverage, semantic counterexamples and unmatched variations. Offline receipts have no live effectiveness or billing credit. A ready experiment can coexist with an incomplete integrated milestone.

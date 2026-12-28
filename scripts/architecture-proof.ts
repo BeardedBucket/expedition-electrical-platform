@@ -295,6 +295,7 @@ const visual: Expectations = {
 };
 const automatic: Expectations = {
   ordinary: {
+    unmatched: 19,
     at: 'YES',
     above: 'NO',
     missing: 'UNKNOWN',
@@ -308,7 +309,19 @@ const automatic: Expectations = {
     independent: 'YES',
   },
 };
+const publication: Expectations = {
+  reader: {
+    mode: 'settled',
+    attached: true,
+    nomination: '945W',
+    condition: 'nominal battery 48 V',
+    disposition: 'unsupported_schema',
+    retained: 2,
+    unmatched: false,
+  },
+};
 export const obligations = {
+  publication,
   automatic,
   visual,
   documents,

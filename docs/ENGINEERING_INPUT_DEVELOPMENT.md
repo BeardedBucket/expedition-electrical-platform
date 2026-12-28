@@ -444,3 +444,9 @@ The visual proof uses a raster-only specification, diagram, curve, competing mod
 ## Single human review and automated content-bound verification
 
 Apply the [approval and replay contract](ARCHITECTURE.md#single-human-review-and-automated-content-bound-verification) permanently. Keep one explicit human approval of selected meaning, separate authorized admission and a separate software replay from retained evidence and persisted content. Preserve stricter policies, partial scope, historical verification and the minimum evidence for each actual consumer. Technical failure requires recovery of exact inputs. Only a changed or disputed judgment requires targeted human work. Record the ordinary and strict paths separately. Carry the registered automatic proof, visual source inspection and an independent nonvisual comparison through the built operator, engineering decisions and two-file continuation.
+
+## Independent discovery comparison gate
+
+Freeze A as complete ordinary ingestion, B as actual targeted evidence or a clearly hypothetical predeclared map, C as the independent whole publication and D as local A plus C. Keep a simple and a complex printed reference audit outside every reader. Require raw receipts and explicit dispositions, including omissions, before claiming recall, time saved, cost per useful assertion or new engineering coverage. Preserve unauthorized and failed cases. A packet's completeness declaration cannot certify coverage.
+
+Use the [operating comparison contract](HYBRID_INGESTION.md#complete-publication-execution) on all material paired requests before attributing a new or lost decision. Preserve discovery and semantic counterexamples in the registered tests. Readiness for a separately authorized experiment is an internal milestone state. Original design and fresh blind obligations still govern final acceptance.

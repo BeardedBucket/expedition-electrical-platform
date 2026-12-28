@@ -116,3 +116,7 @@ Exercise the visual evidence and prepared controller lifecycle tests, including 
 ## Approval and replay changes
 
 Use the [single review contract](docs/ARCHITECTURE.md#single-human-review-and-automated-content-bound-verification). Run the prepared controller lifecycle, engineering verification, job service and operator UI tests. Build dependency packages before exercising their exports. After the full build set `EEP_TEST_BUILT_OPERATOR=1` and rerun the complete prepared controller lifecycle with the registered proofs. Check one successful approval and zero routine manual verification requests per new fictional scope. Retain explicit stricter policy tests. Include persistence faults, a coherent rehash, replay without renewed approval and a changed leaf with the same bytes. Inspect native operator rendering. Use isolated stores and fictional roles exclusively.
+
+### Reader and comparison regressions
+
+Run the publication discovery, document reader, provider and accounting suites together, then the full built operator lifecycle. The publication test uses a local transport, a real attachment and an isolated journal. Run it without provider credentials. Check the working UI for explicit unresolved evidence acknowledgments, the separate consent and the retained verification receipt. The registered current crossover detects false attribution. Verify that a changed condition fails a separately authored semantic check even if approval and verification agree. Include the request manifests and coverage gaps in private continuation records.

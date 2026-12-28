@@ -111,8 +111,14 @@ export function filePilotLedger(path: string, rehearsalSeal?: string) {
         members: [string, string][];
         events: Event[];
       };
-      if (prefix.path !== sha(resolve(root, '..')) || resolve(root, '..', 'legacy') !== root)
-        throw Error('Copied prefix');
+      // Historical rehearsals are pinned to parent/legacy. The successor
+      // contract also admits an exact installation leaf bound by its full
+      // canonical path. A copied rehearsal seal must never activate it.
+      const rehearsal =
+        prefix.path === sha(resolve(root, '..')) && resolve(root, '..', 'legacy') === root;
+      const installation =
+        prefix.path === sha(root) && resolve(root, '..', 'ingestion-usage-v1') === root;
+      if (!rehearsal && !installation) throw Error('Copied prefix');
       const ignore = new Set(['reconciled']);
       for (const [name, digest] of prefix.members) {
         if (

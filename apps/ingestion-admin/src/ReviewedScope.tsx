@@ -8,6 +8,23 @@ import { scopeReview, type OperatorJobDetail, type ReviewedSelection } from './a
 function literal(value: unknown) {
   return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
+// A held evidence gap can be acknowledged. This never supplies a value,
+// adjudicates a disputed finding or bypasses a specific exclusion rationale.
+function explanation(check: string) {
+  const descriptions: Record<string, string> = {
+    'battery charging current':
+      'The rated current checks the published nameplate. To check regulated delivery at the requested voltage we still need applicable charging output current. A documented adjustment range can support a setting check only.',
+    max_input_voc:
+      'The maximum open-circuit input voltage is missing for this selection. The array voltage check stays open.',
+    max_input_isc:
+      'The short-circuit input current limit is missing for this selection. The array current check stays open.',
+    output_voltage_range:
+      'The supported output voltage range is missing for this selection. Regulation at the requested voltage stays open.',
+  };
+  return Object.hasOwn(descriptions, check)
+    ? descriptions[check]
+    : 'The selected evidence does not establish this requirement. Keep the dependent check unresolved.';
+}
 export function ReviewedScope({
   job,
   onUpdate,
@@ -21,6 +38,7 @@ export function ReviewedScope({
       view: ReviewedSelection;
       request: AuthoredAdmissionRequest;
     }>(),
+    [ack, setAck] = useState<Set<string>>(new Set()),
     [reasons, setReasons] = useState<Record<string, string>>({}),
     [reload, setReload] = useState(false),
     [confirmed, setConfirmed] = useState(false),
@@ -46,7 +64,10 @@ export function ReviewedScope({
             engineering_scope: {
               version: 'reviewed-engineering-scope.v1',
               exclusions: [],
-              held_checks: checks.map((check) => ({ check, rationale: reasons[check].trim() })),
+              held_checks: checks.map((check) => ({
+                check,
+                rationale: ack.has(check) ? explanation(check) : reasons[check]!.trim(),
+              })),
             },
           }
         : {}),
@@ -111,6 +132,7 @@ export function ReviewedScope({
         disabled={busy || reload}
         onClick={() => {
           setReasons({});
+          setAck(new Set());
           void preview();
         }}
       >
@@ -157,6 +179,13 @@ export function ReviewedScope({
                         ))}
                       </>
                     )}
+                    {row.quantity === 'rated_charge_current' && (
+                      <p>
+                        This rating compares the requested charging current with the nameplate. It
+                        does not promise sustained output at a particular voltage or battery
+                        acceptance.
+                      </p>
+                    )}
                     {row.reason && <p>{row.reason}</p>}
                   </div>
                   <details>
@@ -175,19 +204,42 @@ export function ReviewedScope({
             <p>An existing record requires separate comparison. Creation is unavailable.</p>
           )}
           {current.checks.map((check) => (
-            <label key={check}>
-              {check}
-              <textarea
-                aria-label={'Reason to keep unresolved · ' + check}
-                value={reasons[check] ?? ''}
-                onChange={(e) => setReasons({ ...reasons, [check]: e.target.value })}
-              />
-            </label>
+            <fieldset key={check}>
+              <legend>
+                {check === 'battery charging current'
+                  ? 'Battery charging current for regulated delivery'
+                  : check.replaceAll('_', ' ')}
+              </legend>
+              <p>{explanation(check)}</p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={ack.has(check)}
+                  disabled={!!reasons[check]?.trim()}
+                  onChange={(e) => {
+                    const next = new Set(ack);
+                    if (e.target.checked) next.add(check);
+                    else next.delete(check);
+                    setAck(next);
+                  }}
+                />{' '}
+                Keep unresolved as explained · {check}
+              </label>
+              <label>
+                Different reason
+                <textarea
+                  disabled={ack.has(check)}
+                  aria-label={'Reason to keep unresolved · ' + check}
+                  value={reasons[check] ?? ''}
+                  onChange={(e) => setReasons({ ...reasons, [check]: e.target.value })}
+                />
+              </label>
+            </fieldset>
           ))}
           {!!current.checks.length && (
             <button
               type="button"
-              disabled={busy || current.checks.some((c) => !reasons[c]?.trim())}
+              disabled={busy || current.checks.some((c) => !ack.has(c) && !reasons[c]?.trim())}
               onClick={() => void preview(current.checks)}
             >
               Preview with stated holds

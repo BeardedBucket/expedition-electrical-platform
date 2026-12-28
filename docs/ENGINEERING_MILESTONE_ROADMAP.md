@@ -161,3 +161,7 @@ Require original-source inspection, attributable versioned human interpretation 
 ## Single review gate within the same milestone
 
 Require a single authorized human approval followed by auditable admission and automatic independent content checks. Preserve explicit independent-person policy. Demonstrate the visual and nonvisual paths with no routine verification action, incorrect persistence, stale approval, loss of evidence or conditions, interruptions, partial selection, withdrawal and restoration. Preserve unaffected operating results, minimum viable evidence and real authority boundaries. The new proof does not close other obligations or replace fresh blind qualification.
+
+## PR #91 discovery readiness
+
+Prepare whole publications, controls, independent scoring references, asset gaps, signed implementation, sequential accounting rehearsal and one scoped owner decision with separate historical transition authority. The next evidence is an owner-authorized independent reading, conditional on the frozen terms. Preserve provider-free design, the single human review, separate software comparison, stricter policies and the original adverse controls. Use measured results before changing extraction strategy. Experimental readiness does not require closing unrelated designs and grants no milestone acceptance.

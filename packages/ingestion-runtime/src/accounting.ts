@@ -99,7 +99,21 @@ export function makeReservation(
   plan: ProviderPlan,
   key: string,
   product: string,
-  g: PilotGrant,
+  g: Pick<
+    PilotGrant,
+    | 'request_micro_usd'
+    | 'product_micro_usd'
+    | 'run_micro_usd'
+    | 'period_micro_usd'
+    | 'lifetime_micro_usd'
+    | 'credits_micro_usd'
+    | 'plan_sha256'
+    | 'run'
+    | 'permission_receipt_sha256'
+    | 'input_token_budget'
+    | 'expires_utc'
+    | 'project'
+  >,
   now: number,
 ): Reservation {
   const q = exposure(plan);

@@ -1,4 +1,4 @@
-import { rehearseTransition } from '../src/accounting-transition.js';
+import { rehearseTransition, transitionProposal } from '../src/accounting-transition.js';
 import { mkdir as makeDirectory, cp } from 'node:fs/promises';
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
@@ -394,6 +394,20 @@ it('resumes one path-bound historical cutover and denies copied history and the 
     recognized_micro_usd: 70,
     authorized_micro_usd: 0,
   });
+  // Prove path binding with a fictional installation under the disposable
+  // test directory. Planning never touches or creates its target.
+  const mock = join(await directory(), 'ingestion-usage-v1');
+  const seal = await readFile(join(path, 'reconciled'), 'utf8');
+  const members = JSON.parse(seal).members;
+  const preview = transitionProposal(mock, seal, a.seal, members);
+  expect(preview.activated).toBe(false);
+  await expect(readdir(mock)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(() => transitionProposal(mock, seal, a.seal, members.slice(1))).toThrow();
+  await cp(path, mock, { recursive: true });
+  expect((await filePilotLedger(mock, a.seal).accounting()).status).toBe('ledger_unavailable');
+  await writeFile(join(mock, 'reconciled'), preview.content);
+  expect(await filePilotLedger(mock, preview.digest).accounting()).toEqual(a.current);
+  expect((await filePilotLedger(mock).accounting()).status).toBe('ledger_unavailable');
   const next = filePilotLedger(path, a.seal);
   expect(await next.reserve(r)).toBe('duplicate');
   const second = setup(19).r;

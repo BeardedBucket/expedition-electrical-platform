@@ -1,4 +1,8 @@
 import {
+  compareOperatingRequests,
+  freezeOperatingRequest,
+} from '../../../packages/ingestion-runtime/src/operating-comparison.js';
+import {
   visualManual,
   visualNominations,
 } from '../../../packages/ingestion/tests/fixtures/visual-publication.js';
@@ -1725,7 +1729,92 @@ it('reopens one approved selection without a verifier principal [automatic]', as
     automatic: visual.finalization.verification?.attempts.at(-1)?.status,
     independent: check(runs.withdrawn, charge, 'satisfied').truth,
   };
+
+  // Controlled cross-over. The original visual test asks for 30 A, so P/I
+  // gives 32 V at 960 W. At 20 A it gives 48 V. A policy comparison has to
+  // replay equal demand, not attribute the resulting bank changes to a reader.
+  // Compare both independent copies to the printed test fixture. A mutually
+  // consistent authoring and readback error must still fail this witness.
+  const printed = (record: unknown) => {
+    const facts = component(record).engineering_profile!.source_specification!.facts;
+    const powers = facts
+      .filter((f) => f.quantity === 'charge_power_limit')
+      .map((f) => [f.normalized, f.conditions, f.mode, f.direction, f.basis])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    assert.deepEqual(
+      powers,
+      [
+        [390, 12],
+        [780, 24],
+        [960, 48],
+      ].map(([w, v]) => [
+        { unit: 'W', value: w },
+        [{ key: 'battery_voltage_v', unit: 'V', value: v }],
+        'charging',
+        'output',
+        'rated',
+      ]),
+    );
+    assert.deepEqual(
+      facts
+        .filter((f) => f.quantity === 'rated_charge_current')
+        .map((f) => [f.normalized, f.direction, f.mode, f.basis]),
+      [[{ unit: 'A', value: 30 }, 'output', 'charging', 'rated']],
+    );
+  };
+  printed(visual.pending.record);
+  printed(visual.verified.record);
+  const shifted = structuredClone(visual.pending.record) as {
+    engineering_profile: {
+      source_specification: {
+        facts: Array<{ normalized: { value: unknown }; conditions: { value: number }[] }>;
+      };
+    };
+  };
+  shifted.engineering_profile.source_specification.facts.find(
+    (f) => f.normalized.value === 960,
+  )!.conditions[0]!.value = 24;
+  assert.throws(() => printed(shifted));
+  const project = { fixed_house_voltage_v: 48, charging: 'solar', storage: true };
+  const equipment = [controllerId(visual.verified.record), 'fixture.operational.battery'];
+  function controllerId(record: unknown) {
+    return component(record).id;
+  }
+  const freeze = (operation: Record<string, unknown>) =>
+    freezeOperatingRequest({ project, operation, equipment });
+  let apparent = 0;
+  for (const [name, point, record] of [
+    ['at', at, device],
+    ['above', { ...at, watts: 961 }, device],
+    ['missing', { ...at, omitClass: true }, device],
+    ['withdrawn', at, component(withdrawn.verified.record)],
+    ['restored', at, component(restored.verified.record)],
+  ] as const) {
+    const other = { ...point, current: 30 };
+    assert.throws(() => compareOperatingRequests(freeze(point), freeze(other)));
+    assert.equal(
+      compareOperatingRequests(freeze(point), freeze(other), 'requested charging current')
+        .attributable,
+      false,
+    );
+    const delta = compare(runs[name], connect(record, other));
+    const affected = [
+      'functional:bank.voltage',
+      'functional:charge-link.acceptance',
+      'inherited:storage',
+      ...(name === 'above' ? [] : ['inherited:charging.sun']),
+    ];
+    assert.deepEqual(delta.map((x) => x.id).sort(), affected.sort());
+    apparent += delta.length;
+  }
+  assert.equal(apparent, 19);
   recordProof(task, 'automatic', [
+    {
+      scenario: 'ordinary',
+      id: 'unmatched',
+      result: apparent,
+      evidence: ['960 W / 20 A = 48 V', '960 W / 30 A = 32 V'],
+    },
     ...rows,
     ...Object.entries(authority).map(([id, result]) => ({
       scenario: 'ordinary',

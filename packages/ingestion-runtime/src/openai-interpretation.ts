@@ -17,6 +17,37 @@ import {
 
 // This optional backend is intentionally outside the browser and engineering
 // packages. No account lookup, API initialization or file access on import.
+// Both Responses contracts have the same price boundary. This verifies the
+// usage envelope independently of JSON output quality or completed status.
+export function pricedResponse(raw: string, model: string, limit: number) {
+  const body = uniqueResponse(raw);
+  const usage = body.usage;
+  const zero = (v: unknown): boolean =>
+    v === 0 || (!!v && typeof v === 'object' && Object.values(v).every(zero));
+  if (
+    !['completed', 'incomplete'].includes(body.status) ||
+    body.model !== model ||
+    body.error ||
+    body.object !== 'response' ||
+    typeof body.id !== 'string' ||
+    !/^resp_[a-zA-Z0-9_-]+$/.test(body.id) ||
+    body.service_tier !== 'default' ||
+    body.max_output_tokens !== limit ||
+    !Array.isArray(body.tools) ||
+    body.tools.length ||
+    (body.tool_usage !== undefined && !zero(body.tool_usage)) ||
+    !usage ||
+    !Number.isSafeInteger(usage.input_tokens) ||
+    usage.input_tokens <= 0 ||
+    !Number.isSafeInteger(usage.output_tokens) ||
+    usage.output_tokens < 0 ||
+    usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
+    !Number.isSafeInteger(usage.total_tokens)
+  )
+    return undefined;
+
+  return body;
+}
 const model = 'gpt-5.4-mini-2026-03-17';
 // One protocol across publications. Do not steer discovery with selected
 // findings, target quantities, earlier nominations or engineering outcomes.
@@ -89,7 +120,11 @@ export function openAIPlan(input: InterpretationRequest, outputLimit: number) {
   };
 }
 
-type Worker = (action: 'Status' | 'Execute', message?: string) => Promise<string>;
+type Worker = (
+  action: 'Status' | 'Execute',
+  message?: string,
+  publication?: boolean,
+) => Promise<string>;
 // Select an installed PowerShell 7 host beneath Program Files only. Never
 // launch an unqualified executable, a profile, or override execution policy.
 async function installedShell() {
@@ -106,7 +141,7 @@ async function installedShell() {
       return exe;
   }
 }
-const windows: Worker = async (action, message) => {
+const windows: Worker = async (action, message, publication = false) => {
   const system = process.env.SystemRoot;
   if (process.platform !== 'win32' || !system) return 'unavailable';
   const shell = await installedShell();
@@ -133,11 +168,11 @@ const windows: Worker = async (action, message) => {
     );
     // Allow the backend 15 seconds beyond its 60 second HTTP timeout for
     // process setup and cleanup. Never expose stdout in diagnostic failures.
-    const timer = setTimeout(() => child.kill(), 75000);
+    const timer = setTimeout(() => child.kill(), publication ? 915000 : 75000);
     let raw = '';
     child.stdout.setEncoding('utf8').on('data', (s: string) => {
       raw += s;
-      if (raw.length > 1048576) child.kill();
+      if (raw.length > (publication ? 16 * 1048576 : 1048576)) child.kill();
     });
     child.once('error', () => {
       clearTimeout(timer);
@@ -189,34 +224,12 @@ export function responsesProvider(
         // text privately before interpretation, never headers or error bodies.
         // Receipt failure consumes the reservation and prevents reuse.
         await preserve?.({ key: ticket.key, payload: plan.payload, response: raw });
-        const body = uniqueResponse(raw);
+        const body = pricedResponse(raw, model, plan.output_limit);
+        if (!body) return { status: 'incomplete' };
         const usage = body.usage;
         // Only the pinned worker's successful response can attest usage.
         // Meter validation precedes interpretation and is independent of
         // any suggestion. Unknown pricing tiers and tools fail closed.
-        const zero = (v: unknown): boolean =>
-          v === 0 || (!!v && typeof v === 'object' && Object.values(v).every(zero));
-        if (
-          !['completed', 'incomplete'].includes(body.status) ||
-          body.model !== model ||
-          body.error ||
-          body.object !== 'response' ||
-          typeof body.id !== 'string' ||
-          !/^resp_[a-zA-Z0-9_-]+$/.test(body.id) ||
-          body.service_tier !== 'default' ||
-          body.max_output_tokens !== plan.output_limit ||
-          !Array.isArray(body.tools) ||
-          body.tools.length ||
-          (body.tool_usage !== undefined && !zero(body.tool_usage)) ||
-          !usage ||
-          !Number.isSafeInteger(usage.input_tokens) ||
-          usage.input_tokens <= 0 ||
-          !Number.isSafeInteger(usage.output_tokens) ||
-          usage.output_tokens < 0 ||
-          usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-          !Number.isSafeInteger(usage.total_tokens)
-        )
-          return { status: 'incomplete' };
         const metered = {
           input_tokens: usage.input_tokens,
           output_tokens: usage.output_tokens,
@@ -320,4 +333,18 @@ export function proposeOpenAIInterpretation(
       append: async () => 'ledger_unavailable',
     });
   return interpretWithProvider(p, target, responsesProvider(windows, preserve), ledger, grant);
+}
+
+// Internal transport only. The document runner owns grant and ledger checks.
+// No public endpoint or auto-configuration loads a credential for this path.
+export function reservedPublicationTransport(seal: string, plans: ReadonlyMap<string, string>) {
+  return (payload: string, ticket: import('./accounting-journal.js').Ticket, expires: number) => {
+    const plan = plans.get(sha(payload));
+    if (!plan || !seal) throw Error('Unbound publication');
+    return windows(
+      'Execute',
+      JSON.stringify({ intent: 'reserved.publication.v1', expires, ticket, payload, plan, seal }),
+      true,
+    );
+  };
 }

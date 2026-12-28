@@ -90,6 +90,11 @@ export {
 } from './interpretation-replay.js';
 
 export { planDiscoveryWindows } from './discovery-windows.js';
+export {
+  discoveryMaterial,
+  type DiscoveryMaterial,
+  type PageAsset,
+} from './publication-material.js';
 export { bindInterpretationReply } from './interpretation-contract.js';
 
 export {
