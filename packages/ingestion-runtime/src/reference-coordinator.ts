@@ -105,6 +105,7 @@ type State = {
     | 'complete'
     | 'reconciliation';
   budget?: BudgetPosition;
+  liability?: Pick<BudgetPosition, 'recognized' | 'runHeld' | 'charged' | 'held' | 'committed'>;
   advisory?: boolean;
   control?: string;
   authorization?: number;
@@ -117,6 +118,55 @@ type State = {
   queue?: Queue;
   summary?: Summary;
 };
+// The operator stops polling at the first blocked snapshot. Finish the
+// asynchronous liability read before publishing *any* terminal fields.
+// A restart can have ledger evidence without a fresh funding observation.
+export async function blockedStudy(
+  current: State,
+  failure: unknown,
+  statement: () => Promise<Statement>,
+  ids: Set<string>,
+): Promise<State> {
+  const account = await statement().catch(() => null);
+  const next: State = {
+    ...current,
+    phase: 'blocked',
+    reason:
+      failure instanceof StudyFailure && /uncertain|unconfirmed provider/i.test(failure.message)
+        ? 'uncertain_dispatch'
+        : 'integrity_failure',
+    issue:
+      failure instanceof StudyFailure
+        ? failure.message
+        : 'Unusable response, settlement or study record. Check the local sealed receipts.',
+  };
+  if (!account?.held_micro_usd) return next;
+  // Pending operations in the common pool prevent another dispatch. Report
+  // only this schedule's charges as run usage, including disputed overruns.
+  const rows = account.transactions.filter((t) => ids.has(t.id));
+  const liability = {
+    recognized: rows.reduce((n, t) => n + (t.recognized ?? 0), 0),
+    runHeld: rows.reduce((n, t) => n + t.hold, 0),
+    charged: rows.reduce((n, t) => n + t.net, 0),
+    held: account.held_micro_usd,
+    committed: account.committed_micro_usd,
+  };
+  if (liability.runHeld) {
+    next.reason = rows.some((t) => t.state === 'uncertain' || t.state === 'in_flight')
+      ? 'uncertain_dispatch'
+      : 'reconciliation';
+    if (!(failure instanceof StudyFailure) && next.reason === 'uncertain_dispatch')
+      next.issue = 'Dispatch uncertain. Reconcile before any further use.';
+  }
+  next.liability = liability;
+  if (current.budget)
+    next.budget = {
+      ...current.budget,
+      ...liability,
+      remainingAuthorization: Math.max(0, current.budget.authorization - liability.charged),
+    };
+  return next;
+}
 const pathSafe = async (p: string) => {
   check(
     (await realpath(p)) === p && !(await lstat(p)).isSymbolicLink(),
@@ -851,40 +901,10 @@ export async function createStudy(options: StudyOptions, connection: Connection)
             if (err instanceof Stopped) return;
           }
         }
-        state.phase = 'blocked';
-        state.reason =
-          e instanceof StudyFailure && /uncertain|unconfirmed provider/i.test(e.message)
-            ? 'uncertain_dispatch'
-            : 'integrity_failure';
-        const account = await statement().catch(() => null);
-        if (account && account.held_micro_usd && state.budget) {
-          state.reason = account.transactions.some(
-            (t) => t.state === 'uncertain' || t.state === 'in_flight',
-          )
-            ? 'uncertain_dispatch'
-            : 'reconciliation';
-          // A disputed meter can exceed the last approved reservation. Show
-          // the journal's current liability, including after a fresh reopen.
-          // Never attribute another workload's settlement to this one.
-          const ids = new Set(
-            plan.scope.tasks.map((t) => hash([plan.scope.version, t.original, terms.pin, t.side])),
-          );
-          const rows = account.transactions.filter((t) => ids.has(t.id));
-          const charged = rows.reduce((n, t) => n + t.net, 0);
-          state.budget = {
-            ...state.budget,
-            recognized: rows.reduce((n, t) => n + (t.recognized ?? 0), 0),
-            runHeld: rows.reduce((n, t) => n + t.hold, 0),
-            charged,
-            remainingAuthorization: Math.max(0, state.budget.authorization - charged),
-            held: account.held_micro_usd,
-            committed: account.committed_micro_usd,
-          };
-        }
-        state.issue =
-          e instanceof StudyFailure
-            ? e.message
-            : 'Unusable response, settlement or study record. Check the local sealed receipts.';
+        const ids = new Set(
+          plan.scope.tasks.map((t) => hash([plan.scope.version, t.original, terms.pin, t.side])),
+        );
+        state = await blockedStudy(state, e, statement, ids);
       })
       .finally(() => {
         busy = false;

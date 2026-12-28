@@ -1,3 +1,4 @@
+import { blockedStudy } from '../src/reference-coordinator.js';
 import { it, expect } from 'vitest';
 import { recordProof } from '../../../scripts/architecture-proof.js';
 import {
@@ -446,7 +447,7 @@ it('counts complete inputs separately from exposure and execution [counting]', (
   );
 });
 
-it('replays counted decisions with exact price, count and funding proof and freezes discrepancies', () => {
+it('replays counted decisions with exact price, count and funding proof and freezes discrepancies', async () => {
   const wire = referenceWire(source, '1', 'A', selected.A, undefined, 'high');
   const scope = { grant: sha('count-grant'), task: sha('task'), start: 100, expires: 500 };
   const receipt = simulatedCount(
@@ -548,6 +549,36 @@ it('replays counted decisions with exact price, count and funding proof and free
   expect(above.decision).toBe('overrun');
   expect(above.report.recognized_micro_usd).toBe(2118640);
   expect(above.report.held_micro_usd).toBe(2118640);
+  // Hold the journal read across a poll. A terminal snapshot ends polling.
+  const pending = { phase: 'reading' as const, steps: [] };
+  const ids = new Set([entry.key]);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocked = blockedStudy(
+    pending,
+    Error('internal'),
+    async () => {
+      await gate;
+      return above.report;
+    },
+    ids,
+  );
+  await Promise.resolve();
+  expect(pending).toEqual({ phase: 'reading', steps: [] });
+  release();
+  const terminal = await blocked;
+  expect(terminal).toMatchObject({
+    phase: 'blocked',
+    reason: 'reconciliation',
+    liability: { recognized: 2118640, runHeld: 2118640, charged: 2118640 },
+  });
+  expect(terminal.issue).toBeTruthy();
+  expect(terminal.budget).toBeUndefined();
+  const other = await blockedStudy(pending, Error(), async () => above.report, new Set());
+  expect(other.liability).toMatchObject({ runHeld: 0, recognized: 0, held: 2118640 });
+  expect(other.reason).toBe('integrity_failure');
   for (const replacement of [
     { tariff: sha('stale') },
     { percent: 5 },

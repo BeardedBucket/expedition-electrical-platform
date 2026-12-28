@@ -264,6 +264,13 @@ export function ReferenceStudies() {
           {s.reason ?? s.phase} · hard lifetime ceiling {dollars(scope.limits.lifetime)} · threshold{' '}
           {scope.advisoryPercent}%
         </p>
+        {!s.budget && s.liability && (
+          <p>
+            Reopened journal · run usage {dollars(s.liability.recognized)} · run holds{' '}
+            {dollars(s.liability.runHeld)} · pool holds {dollars(s.liability.held)}. No current
+            funding assessment.
+          </p>
+        )}
         {s.budget ? (
           <>
             <p>
